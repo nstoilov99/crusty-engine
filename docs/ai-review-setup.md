@@ -39,6 +39,11 @@ Until steps 1 to 3 are done the Claude jobs skip instead of failing. The
 app token the way the action does; a "not installed" answer skips the jobs
 with a notice. Any other answer runs them, so a real failure still shows.
 
+A PR that changes `ai-review.yml` is refused an app token. `preflight` then
+has the reviewers use the workflow's own token, so their comments come from
+`github-actions[bot]` instead of `claude[bot]`, and the fixer does not run
+for them.
+
 ## How a PR flows
 
 1. PR opened or pushed: Fable and Opus review within minutes; Codex reviews on

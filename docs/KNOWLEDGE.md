@@ -684,14 +684,26 @@ pub struct EntityRef {
 - **`actions/cache` saves only when the job succeeds.** While `main` is red
   every run is a cold build (Linux 32 minutes, Windows 76, measured on
   #17 with both feature sets).
-- **A PR that edits `ai-review.yml` or `ai-fix.yml` gets no Claude review.**
-  The action refuses a workflow file that differs from the default branch
-  and exits green with a warning. Get another review for such a PR.
-- **The `preflight` step is repeated in both AI workflows.** Change both.
-  `.scratch/` is not committed, so to test a change, run the step with a
-  fake `curl` first on `PATH` that returns each response the exchange can
-  give (200 with a token, 401 "not installed", 401 "workflow validation",
-  5xx, a network failure) and check `enabled=` in `$GITHUB_OUTPUT`.
+- **A PR that edits `ai-review.yml` is reviewed with the workflow token.**
+  The Claude app gives no token to a workflow file that differs from the
+  default branch. `preflight` sees that answer and the reviewers run with
+  `github.token` instead (seen on #17). Their comments come from
+  `github-actions[bot]`, and events made with that token start no workflow,
+  so `ai-fix.yml` does not run: act on those comments by hand.
+- **The fixer has no such fallback.** A push made with the workflow token
+  would not start CI. If the app refuses a PR that edits `ai-fix.yml`, the
+  fixer exits green without fixing (expected from the action's source, not
+  observed).
+- **The `preflight` step is in both AI workflows.** They differ only in the
+  workflow-token branch and its output, which `ai-review.yml` alone has;
+  change anything else in both. `.scratch/` is not committed, so to test a
+  change, run the step with a fake `curl` first on `PATH` that returns each
+  response the exchange can give (200 with a token, 401 "not installed",
+  401 "workflow validation", 5xx, a network failure) and check `enabled=`
+  and `workflow_token=` in `$GITHUB_OUTPUT`.
+- **`CARGO_INCREMENTAL` must match between `ci.yml` and `ai-fix.yml`.** The
+  fixer restores the Linux job's cache, and cargo keeps separate artifacts
+  for each setting, so a mismatch rebuilds every workspace crate.
 
 ## Performance Gotchas
 

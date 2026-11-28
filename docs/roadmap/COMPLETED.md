@@ -2671,6 +2671,8 @@ Checked against `f863aee`:
 | 3 | `ci: build, test and lint the editor feature on Linux` | Three steps in the Linux job, in the Windows job's order |
 | 4 | `ci: skip AI review when the Claude app is not installed` | The same `preflight` step in `ai-review.yml` and `ai-fix.yml`; `docs/ai-review-setup.md` |
 | 5 | `build: pin the Rust toolchain to 1.100.1` | `rust-toolchain.toml`; CI runs `rustup toolchain install`, which reads it; the cargo cache key includes the file's hash |
+| 6 | `ci: review PRs that change ai-review.yml with the workflow token` | A branch in `ai-review.yml`'s `preflight`, and `github_token` on the review step |
+| 7 | `ci: apply the AI review findings` | The probe no longer revokes the token; comments and docs say how the two `preflight` copies differ |
 
 **Decisions**
 
@@ -2686,7 +2688,8 @@ Checked against `f863aee`:
   the app token the way `anthropics/claude-code-action` does and skips only
   on HTTP 401 with a message that contains "not installed". Every other
   answer runs the jobs, so an outage or an expired secret still shows as a
-  failed check. A token it is given is masked and revoked. Rejected: a
+  failed check. A token it is given is never read and expires within the
+  hour (it was revoked at first; see the review notes). Rejected: a
   repository variable `AI_REVIEW` (a second manual switch that would have
   turned working review off at merge until the owner set it), and
   `continue-on-error` on the action (turns every failure green). Cost: the
@@ -2701,6 +2704,18 @@ Checked against `f863aee`:
   1.100.1 between two runs. With required checks, a floating `stable` can
   block every merge on a release day. The version is written only in
   `rust-toolchain.toml`. It is its own commit so the owner can drop it.
+- **D7. A PR that changes `ai-review.yml` is reviewed with the workflow
+  token.** Asked for by the owner on #17, after its Claude reviewers ended
+  green without reviewing. The Claude app gives no token to a workflow file
+  that differs from the default branch. `preflight` already sees that
+  answer, so it sets `workflow_token` and the review step passes
+  `github.token` to the action, which then skips the app. Cost: those
+  comments come from `github-actions[bot]`, and events made with that token
+  start no workflow, so the fixer does not run for them. Nothing is opened
+  up: on a `pull_request` event the workflow file already comes from the
+  PR, and a fork gets neither the secret nor a write token. Rejected:
+  always passing `github.token` (no PR's review would start the fixer), and
+  the same fallback in `ai-fix.yml` (its pushes would not start CI).
 
 The owner did not answer the two plan questions (D4 and D6) within the 15
 minutes they set, so a council decided them: Claude Opus 5.5 and Claude
@@ -2713,7 +2728,8 @@ pin.
 |---|---|---|---|
 | Windows, Linux, wasm32 and design-lint jobs green on `main` | All four jobs pass on #17 at `81ccb67` (run 46123212058), on rustc 1.100.1 installed from `rust-toolchain.toml`. Both Windows clippy steps ran and passed. Locally on Ubuntu 24.04: `bash scripts/ci_local.sh` passes | Linux: 2,355 pass, 0 fail, 46 ignored. Windows: 2,356 pass, 0 fail, 46 ignored. Both feature sets. `variable_groups_are_metadata_and_round_trip` passes on both | The jobs on `main` itself, until #17 merges |
 | The Linux job builds, tests and lints `--features editor` | The three steps pass in the Linux job of the same run | | |
-| A PR without the Claude GitHub App shows no failed check | | The `preflight` step from both workflow files, run under `bash -e` and `bash -eo pipefail` against eight responses (no secret, no OIDC token, installed, not installed, workflow validation, other 401, 502, network failure): 32 of 32 as expected | Live. The app is installed, and a PR that edits a workflow file is skipped by the action itself, so neither path can run on #17 |
+| A PR without the Claude GitHub App shows no failed check | | The `preflight` step from both workflow files, run under `bash -e` and `bash -eo pipefail` against eight responses (no secret, no OIDC token, installed, not installed, workflow validation, other 401, 502, network failure): 32 of 32 as expected | Live. The app is installed, and the app refuses #17 because it changes `ai-review.yml`, so neither the skip nor the plain installed path can run on it |
+| A PR that changes `ai-review.yml` is still reviewed (D7, added on the PR) | On #17 at `719b622` (run 46153404435): `preflight` printed "reviewing with the workflow token", and both reviewers ran and posted six inline comments as `github-actions[bot]` | The workflow-validation response in the same 32 cases sets `workflow_token=true` in `ai-review.yml` only | |
 | The PR lists the four check names | Listed in #17's description, `ROADMAP.md` ▸ Owner actions and `docs/ai-review-setup.md` step 7 | | |
 
 **Review notes.** An independent review of the finished diff found no
@@ -2727,6 +2743,19 @@ while CI ran 1.100.1; the `@stable` installs were four in two workflows, not
 three workflows; the failing test reads one graph, not three; the cargo
 cache has never been saved on `main`, because `actions/cache` saves only
 when a job succeeds; and `docs/ARCHITECTURE.md` had no reason to change.
+
+**AI review on the PR.** Codex reported no findings. The two Claude
+reviewers, once D7 let them run, posted six comments. Fixed: the stale
+"gets no Claude review" gotcha (both reviewers), the setup doc not
+describing the workflow-token case, the two "the same step" comments that
+were no longer true, and the probe revoking the token it was given (if the
+exchange ever handed out one token per installation, revoking it would
+break the review job seconds later; the path has never run live, and the
+token expires by itself). Dismissed: moving the probe into a shared script
+(D5 stands; the comments now state the one intended difference), and
+dropping `CARGO_INCREMENTAL: 0` from `ai-fix.yml` (the fixer restores the
+Linux job's cache, and cargo keeps separate artifacts for each setting, so
+it would rebuild every workspace crate; checked locally).
 
 **Deferred ledger**
 
@@ -2745,6 +2774,9 @@ when a job succeeds; and `docs/ARCHITECTURE.md` had no reason to change.
   `rust-toolchain.toml` in a PR that also fixes the new lints.
 - **The missing-app skip is unproven live.** The first PR opened after an
   uninstall would show it.
+- **The probe's plain "installed" answer (HTTP 200) is unproven live.** The
+  first PR after #17 that leaves `ai-review.yml` alone shows it: `preflight`
+  prints no notice and the reviewers comment as `claude[bot]`.
 - **The pipette on Linux.** `drive_eyedropper` is a no-op off Windows, but
   the colour picker can still arm it; it then never picks, and Escape or
   right-click cancels. Not checked in a running editor.
