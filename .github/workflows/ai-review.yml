@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      workflow_token: ${{ steps.check.outputs.workflow_token }}
     steps:
       - id: check
         env:
@@ -46,6 +47,7 @@ jobs:
           # answer skips; anything else leaves the jobs enabled, so a real
           # failure still shows as a failed check.
           enabled=true
+          workflow_token=false
           oidc=$(curl -sS --max-time 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=claude-code-github-action" | jq -r '.value // empty' || true)
           if [ -z "$oidc" ]; then
@@ -66,12 +68,19 @@ jobs:
             elif [ "$status" = "401" ] && jq -r '.error.message // .message // empty' exchange.json 2>/dev/null | grep -qi 'not installed'; then
               enabled=false
               echo "::notice::Claude GitHub App not installed; AI review skipped (see docs/ai-review-setup.md)"
+            elif [ "$status" = "401" ] && jq -r '.error.message // .message // empty' exchange.json 2>/dev/null | grep -qi 'workflow validation failed'; then
+              # The app gives no token to a PR that changes this file. Review
+              # with the workflow's own token instead: comments then come from
+              # github-actions[bot], and they do not start ai-fix.yml.
+              workflow_token=true
+              echo "::notice::This PR changes ai-review.yml; reviewing with the workflow token (see docs/ai-review-setup.md)"
             else
               echo "::notice::Claude app check inconclusive (HTTP $status); running AI review"
             fi
             rm -f exchange.json
           fi
           echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "workflow_token=$workflow_token" >> "$GITHUB_OUTPUT"
 
   review:
     name: ${{ matrix.reviewer.name }}
@@ -110,6 +119,8 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Empty means "use the Claude app", which is the normal case.
+          github_token: ${{ needs.preflight.outputs.workflow_token == 'true' && github.token || '' }}
           # The fixer (ai-fix.yml) pushes as claude[bot]; without this the
           # re-review of its push is refused as started by a non-human actor.
           # The loop stays bounded by AI_FIX_MAX_ROUNDS in ai-fix.yml.
