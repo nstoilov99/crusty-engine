@@ -2673,6 +2673,7 @@ Checked against `f863aee`:
 | 5 | `build: pin the Rust toolchain to 1.100.1` | `rust-toolchain.toml`; CI runs `rustup toolchain install`, which reads it; the cargo cache key includes the file's hash |
 | 6 | `ci: review PRs that change ai-review.yml with the workflow token` | A branch in `ai-review.yml`'s `preflight`, and `github_token` on the review step |
 | 7 | `ci: apply the AI review findings` | The probe no longer revokes the token; comments and docs say how the two `preflight` copies differ |
+| 8 | `ci: move the Claude app probe into one script` | `.github/scripts/claude-app-probe.sh`, called by both `preflight` jobs after a sparse checkout; the output is renamed `use_workflow_token` |
 
 **Decisions**
 
@@ -2696,8 +2697,11 @@ Checked against `f863aee`:
   endpoint is not documented; if it changes, the probe runs the jobs and
   behaviour is as before this task.
 - **D5. Both workflows get the probe.** The fixer runs the same action and
-  fails the same way when a Codex review triggers it. The step is repeated
-  inline because a shared action would need a checkout in `preflight`.
+  fails the same way when a Codex review triggers it. The probe is one
+  script, `.github/scripts/claude-app-probe.sh`; each `preflight` checks
+  out that directory and runs it. It was first repeated inline to save the
+  checkout, and the two copies had drifted within the PR (see the review
+  notes).
 - **D6. Pin the toolchain, outside the listed scope.** Five of the nine
   lint sites came from one lint that clippy added in 1.98
   (`chunks_exact_to_as_chunks`), and CI had already moved from 1.100.0 to
@@ -2708,7 +2712,7 @@ Checked against `f863aee`:
   token.** Asked for by the owner on #17, after its Claude reviewers ended
   green without reviewing. The Claude app gives no token to a workflow file
   that differs from the default branch. `preflight` already sees that
-  answer, so it sets `workflow_token` and the review step passes
+  answer, so it sets `use_workflow_token` and the review step passes
   `github.token` to the action, which then skips the app. Cost: those
   comments come from `github-actions[bot]`, and events made with that token
   start no workflow, so the fixer does not run for them. Nothing is opened
@@ -2728,8 +2732,8 @@ pin.
 |---|---|---|---|
 | Windows, Linux, wasm32 and design-lint jobs green on `main` | All four jobs pass on #17 at `81ccb67` (run 46123212058), on rustc 1.100.1 installed from `rust-toolchain.toml`. Both Windows clippy steps ran and passed. Locally on Ubuntu 24.04: `bash scripts/ci_local.sh` passes | Linux: 2,355 pass, 0 fail, 46 ignored. Windows: 2,356 pass, 0 fail, 46 ignored. Both feature sets. `variable_groups_are_metadata_and_round_trip` passes on both | The jobs on `main` itself, until #17 merges |
 | The Linux job builds, tests and lints `--features editor` | The three steps pass in the Linux job of the same run | | |
-| A PR without the Claude GitHub App shows no failed check | | The `preflight` step from both workflow files, run under `bash -e` and `bash -eo pipefail` against eight responses (no secret, no OIDC token, installed, not installed, workflow validation, other 401, 502, network failure): 32 of 32 as expected | Live. The app is installed, and the app refuses #17 because it changes `ai-review.yml`, so neither the skip nor the plain installed path can run on it |
-| A PR that changes `ai-review.yml` is still reviewed (D7, added on the PR) | On #17 at `719b622` (run 46153404435): `preflight` printed "reviewing with the workflow token", and both reviewers ran and posted six inline comments as `github-actions[bot]` | The workflow-validation response in the same 32 cases sets `workflow_token=true` in `ai-review.yml` only | |
+| A PR without the Claude GitHub App shows no failed check | | The `preflight` step from both workflow files, run under `bash -e` and `bash -eo pipefail` against eight responses (no secret, no OIDC token, installed, not installed, workflow validation, other 401, 502, network failure): all as expected. Run again on the shared script, as each workflow calls it, under plain `bash` as well: 48 of 48 | Live. The app is installed, and the app refuses #17 because it changes `ai-review.yml`, so neither the skip nor the plain installed path can run on it |
+| A PR that changes `ai-review.yml` is still reviewed (D7, added on the PR) | On #17 at `719b622` (run 46153404435): `preflight` printed "reviewing with the workflow token", and both reviewers ran and posted six inline comments as `github-actions[bot]` | The workflow-validation response sets `use_workflow_token=true` only when the script is called the way `ai-review.yml` calls it | |
 | The PR lists the four check names | Listed in #17's description, `ROADMAP.md` ▸ Owner actions and `docs/ai-review-setup.md` step 7 | | |
 
 **Review notes.** An independent review of the finished diff found no
@@ -2745,15 +2749,18 @@ cache has never been saved on `main`, because `actions/cache` saves only
 when a job succeeds; and `docs/ARCHITECTURE.md` had no reason to change.
 
 **AI review on the PR.** Codex reported no findings. The two Claude
-reviewers, once D7 let them run, posted six comments. Fixed: the stale
+reviewers, once D7 let them run, reviewed twice. The second round had no
+correctness findings and two design findings, both taken: the probe moved
+into one script (the design reviewer's first-round finding, declined then,
+and raised again once the copies needed a rule in `KNOWLEDGE.md` to stay
+in step), and the output was renamed from `workflow_token`, which read as
+if it carried a token. The first round posted six comments. Fixed: the stale
 "gets no Claude review" gotcha (both reviewers), the setup doc not
 describing the workflow-token case, the two "the same step" comments that
 were no longer true, and the probe revoking the token it was given (if the
 exchange ever handed out one token per installation, revoking it would
 break the review job seconds later; the path has never run live, and the
-token expires by itself). Dismissed: moving the probe into a shared script
-(D5 stands; the comments now state the one intended difference), and
-dropping `CARGO_INCREMENTAL: 0` from `ai-fix.yml` (the fixer restores the
+token expires by itself). Dismissed: dropping `CARGO_INCREMENTAL: 0` from `ai-fix.yml` (the fixer restores the
 Linux job's cache, and cargo keeps separate artifacts for each setting, so
 it would rebuild every workspace crate; checked locally).
 

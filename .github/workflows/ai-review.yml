@@ -23,59 +23,23 @@ permissions:
 jobs:
   # Skips (instead of failing) until CLAUDE_CODE_OAUTH_TOKEN exists and the
   # Claude GitHub App is installed. Job-level `if` cannot read secrets
-  # directly, hence the hop through an output. ai-fix.yml has the same step,
-  # without the workflow-token branch.
+  # directly, hence the hop through an output. ai-fix.yml runs the same
+  # script.
   preflight:
     # Drafts are never reviewed, so they need no check.
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
-      workflow_token: ${{ steps.check.outputs.workflow_token }}
+      use_workflow_token: ${{ steps.check.outputs.use_workflow_token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
       - id: check
         env:
           HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-        run: |
-          if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::notice::CLAUDE_CODE_OAUTH_TOKEN not set; AI review skipped (see docs/ai-review-setup.md)"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # The action fails when the Claude GitHub App is not installed, and
-          # the workflow token cannot ask GitHub whether it is. So ask for the
-          # app token the way the action does. Only a clear "not installed"
-          # answer skips; anything else leaves the jobs enabled, so a real
-          # failure still shows as a failed check.
-          enabled=true
-          workflow_token=false
-          oidc=$(curl -sS --max-time 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=claude-code-github-action" | jq -r '.value // empty' || true)
-          if [ -z "$oidc" ]; then
-            echo "::notice::Claude app check inconclusive (no OIDC token); running AI review"
-          else
-            echo "::add-mask::$oidc"
-            status=$(curl -sS --max-time 20 -o exchange.json -w '%{http_code}' -X POST \
-              -H "Authorization: Bearer $oidc" \
-              https://api.anthropic.com/api/github/github-app-token-exchange || true)
-            if [ "$status" = "401" ] && jq -r '.error.message // .message // empty' exchange.json 2>/dev/null | grep -qi 'not installed'; then
-              enabled=false
-              echo "::notice::Claude GitHub App not installed; AI review skipped (see docs/ai-review-setup.md)"
-            elif [ "$status" = "401" ] && jq -r '.error.message // .message // empty' exchange.json 2>/dev/null | grep -qi 'workflow validation failed'; then
-              # The app gives no token to a PR that changes this file. Review
-              # with the workflow's own token instead: comments then come from
-              # github-actions[bot], and they do not start ai-fix.yml.
-              workflow_token=true
-              echo "::notice::This PR changes ai-review.yml; reviewing with the workflow token (see docs/ai-review-setup.md)"
-            elif [ "$status" != "200" ]; then
-              echo "::notice::Claude app check inconclusive (HTTP $status); running AI review"
-            fi
-            # On 200 the app is installed. The token in the answer is never
-            # read, and it expires within the hour.
-            rm -f exchange.json
-          fi
-          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
-          echo "workflow_token=$workflow_token" >> "$GITHUB_OUTPUT"
+        run: bash .github/scripts/claude-app-probe.sh "AI review" --allow-workflow-token
 
   review:
     name: ${{ matrix.reviewer.name }}
@@ -115,7 +79,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Empty means "use the Claude app", which is the normal case.
-          github_token: ${{ needs.preflight.outputs.workflow_token == 'true' && github.token || '' }}
+          github_token: ${{ needs.preflight.outputs.use_workflow_token == 'true' && github.token || '' }}
           # The fixer (ai-fix.yml) pushes as claude[bot]; without this the
           # re-review of its push is refused as started by a non-human actor.
           # The loop stays bounded by AI_FIX_MAX_ROUNDS in ai-fix.yml.

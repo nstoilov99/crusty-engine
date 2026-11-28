@@ -694,13 +694,12 @@ pub struct EntityRef {
   would not start CI. If the app refuses a PR that edits `ai-fix.yml`, the
   fixer exits green without fixing (expected from the action's source, not
   observed).
-- **The `preflight` step is in both AI workflows.** They differ only in the
-  workflow-token branch and its output, which `ai-review.yml` alone has;
-  change anything else in both. `.scratch/` is not committed, so to test a
-  change, run the step with a fake `curl` first on `PATH` that returns each
-  response the exchange can give (200 with a token, 401 "not installed",
-  401 "workflow validation", 5xx, a network failure) and check `enabled=`
-  and `workflow_token=` in `$GITHUB_OUTPUT`.
+- **Both AI workflows decide whether to run in
+  `.github/scripts/claude-app-probe.sh`.** To test a change, run it with a
+  fake `curl` first on `PATH` that returns each response the exchange can
+  give (200 with a token, 401 "not installed", 401 "workflow validation",
+  5xx, a network failure) and check `enabled=` and `use_workflow_token=`
+  in `$GITHUB_OUTPUT`. It must exit 0 on every one of them.
 - **`CARGO_INCREMENTAL` must match between `ci.yml` and `ai-fix.yml`.** The
   fixer restores the Linux job's cache, and cargo keeps separate artifacts
   for each setting, so a mismatch rebuilds every workspace crate.
