@@ -56,6 +56,29 @@ for them.
 4. In Pyor, sort by label: `needs-human` first, then `bots-agree` with open
    threads, then `auto-fixed` as a skim. Approve and merge there.
 
+## One email per review round
+
+Each finding is its own comment, and GitHub emails the PR author for every
+one. When all reviewers are done with a push, the `Review finished` job
+posts one comment that @mentions the PR author, with the number of findings
+per reviewer. To get only that email:
+
+1. In Gmail: Settings > Filters and Blocked Addresses > Create a new filter.
+2. In "Has the words", enter:
+
+   ```
+   from:("github-actions[bot]" OR "claude[bot]" OR "chatgpt-codex-connector[bot]") -cc:mention@noreply.github.com
+   ```
+
+3. Create filter > tick "Skip the Inbox (Archive it)".
+
+GitHub adds `mention@noreply.github.com` to the Cc line of an email sent
+because of an @mention, which is what lets the summary through.
+
+Codex reviews only when a PR is opened or marked ready, not on every push.
+The summary waits up to ten minutes for a Codex review that is running on
+the head commit, and otherwise says that Codex did not review it.
+
 ## Opt-outs and knobs
 
 - Label a PR `no-ai-review` to skip the Claude reviewers, `no-ai-fix` to skip
