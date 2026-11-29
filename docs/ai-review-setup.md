@@ -25,7 +25,8 @@ comments, and a human merges from [Pyor](https://pyor.review) or GitHub.
    configurable per repo; what you control is the `## Code Review Rules`
    section of `AGENTS.md`, which Codex reads for every review. Codex posts as
    `chatgpt-codex-connector`; `ai-fix.yml` lists `chatgpt-codex-connector[bot]`.
-   If the author shown on its first review differs, update `allowed_bots`.
+   If the author shown on its first review differs, update `allowed_bots`
+   and the login in `.github/scripts/review-finished.sh`.
 6. **Install Pyor** (https://pyor.review/download) and connect this repository.
 7. **Protect main**: Settings > Rules > Rulesets > New branch ruleset, target
    `main`, enable "Require a pull request before merging" and "Require status

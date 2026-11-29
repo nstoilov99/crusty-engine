@@ -54,6 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         reviewer:
+          # The `notify` job lists these names in REVIEWERS; keep them in step.
           - name: Fable (correctness)
             model: claude-fable-5-1
             brief: |
@@ -125,6 +126,9 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT: ${{ github.event.action }}
+          # The names in the `review` matrix.
+          REVIEWERS: "Fable (correctness),Opus (design)"
           # The push or "ready for review" that started this round.
           STARTED: ${{ github.event.pull_request.updated_at }}
           REVIEW_RESULT: ${{ needs.review.result }}

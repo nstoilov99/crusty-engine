@@ -3,8 +3,9 @@
 # done with the head commit, so that a mail filter can drop the per-finding
 # emails and keep this one. The `notify` job of ai-review.yml calls it.
 #
-# Reads GH_TOKEN, GITHUB_REPOSITORY, PR, HEAD_SHA, AUTHOR, STARTED (UTC time
-# the review round began), REVIEW_RESULT (result of the reviewer jobs) and
+# Reads GH_TOKEN, GITHUB_REPOSITORY, PR, HEAD_SHA, AUTHOR, EVENT (the
+# pull_request action), STARTED (UTC time the review round began), REVIEWERS
+# (comma-separated names), REVIEW_RESULT (result of the reviewer jobs) and
 # RUN_URL. DRY_RUN=1 prints the comment instead of posting it.
 set -euo pipefail
 api="repos/$GITHUB_REPOSITORY"
@@ -12,15 +13,23 @@ codex="chatgpt-codex-connector[bot]"
 
 # Codex runs outside this workflow, and only when a PR is opened or marked
 # ready, not on every push. It keeps its state in one comment that it edits.
+# The same login is in `allowed_bots` in ai-fix.yml.
 codex_state() {
   gh api "$api/issues/$PR/comments" --paginate --jq ".[] | select(.user.login == \"$codex\") | .body" |
     sed -n 's/.*codex-review-state:v1 \({.*}\) -->.*/\1/p' | tail -1
 }
 deadline=$((SECONDS + ${CODEX_WAIT_SECONDS:-600}))
+# Wait until Codex is done with this commit. Its comment can appear after
+# the Claude reviewers finish, so on those two events its absence is not an
+# answer yet.
+expect_codex=false
+[ "$EVENT" = "synchronize" ] || expect_codex=true
 while :; do
   state=$(codex_state || true)
-  read -r codex_sha codex_status < <(jq -r '.code_review | "\(.commit_sha // "-") \(.status // "-")"' <<<"${state:-null}")
-  [ "$codex_sha" = "$HEAD_SHA" ] && [ "$codex_status" = "running" ] && [ "$SECONDS" -lt "$deadline" ] || break
+  read -r codex_sha codex_status < <(jq -r '.code_review | "\(.commit_sha // "-") \(.status // "-")"' <<<"${state:-null}" 2>/dev/null || echo "- -")
+  [ "$codex_sha" = "$HEAD_SHA" ] && [ "$codex_status" = "completed" ] && break
+  [ "$expect_codex" = true ] || [ "$codex_sha" = "$HEAD_SHA" ] || break
+  [ "$SECONDS" -lt "$deadline" ] || break
   sleep 20
 done
 
@@ -33,9 +42,11 @@ comments=$(
   gh api "$api/issues/$PR/comments" --paginate --jq \
     ".[] | select(.created_at >= \"$STARTED\" and .user.type == \"Bot\") | {login: .user.login, body, finding: false}"
 )
-rows=$(jq -rs '
-  map(select(.body | test("^\\[[^\\]]+\\]")) | .name = (.body | capture("^\\[(?<name>[^\\]]+)\\]").name))
-  | group_by(.name)[] | "| \(.[0].name) | \(map(select(.finding)) | length) |"' <<<"$comments")
+rows=$(jq -rs --arg reviewers "$REVIEWERS" '
+  . as $comments
+  | $reviewers | split(",")[] as $name
+  | [$comments[] | select(.body | startswith("[\($name)]"))] as $own
+  | "| \($name) | \(if $own == [] then "posted nothing" else ($own | map(select(.finding)) | length) end) |"' <<<"$comments")
 
 if [ "$codex_sha" != "$HEAD_SHA" ]; then
   codex_row="did not review this commit"
@@ -49,16 +60,12 @@ body="@$AUTHOR AI review finished on \`${HEAD_SHA:0:7}\`.
 
 | Reviewer | Findings |
 |---|---|
-${rows:+$rows
-}| Codex | $codex_row |"
+$rows
+| Codex | $codex_row |"
 if [ "$REVIEW_RESULT" != "success" ]; then
   body="$body
 
 The Claude reviewer jobs ended with \`$REVIEW_RESULT\`: $RUN_URL"
-elif [ -z "$rows" ]; then
-  body="$body
-
-The Claude reviewers posted nothing: $RUN_URL"
 fi
 
 if [ "${DRY_RUN:-}" = "1" ]; then
