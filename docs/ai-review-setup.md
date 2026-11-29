@@ -77,8 +77,10 @@ GitHub adds `mention@noreply.github.com` to the Cc line of an email sent
 because of an @mention, which is what lets the summary through.
 
 Codex reviews only when a PR is opened or marked ready, not on every push.
-The summary waits up to ten minutes for a Codex review that is running on
-the head commit, and otherwise says that Codex did not review it.
+On those two events the summary waits up to ten minutes for Codex to finish
+the head commit, and shows Codex's own status (for example `running`) if it
+has not finished by then. On a push it does not wait, and the Codex row says
+that Codex did not review the commit.
 
 ## Opt-outs and knobs
 

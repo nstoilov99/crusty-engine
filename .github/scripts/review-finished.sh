@@ -27,8 +27,12 @@ expect_codex=false
 while :; do
   state=$(codex_state || true)
   read -r codex_sha codex_status < <(jq -r '.code_review | "\(.commit_sha // "-") \(.status // "-")"' <<<"${state:-null}" 2>/dev/null || echo "- -")
-  [ "$codex_sha" = "$HEAD_SHA" ] && [ "$codex_status" = "completed" ] && break
-  [ "$expect_codex" = true ] || [ "$codex_sha" = "$HEAD_SHA" ] || break
+  if [ "$codex_sha" = "$HEAD_SHA" ]; then
+    # Any state on this commit that is not in progress is final.
+    case "$codex_status" in pending | queued | in_progress | running) ;; *) break ;; esac
+  elif [ "$expect_codex" = false ]; then
+    break
+  fi
   [ "$SECONDS" -lt "$deadline" ] || break
   sleep 20
 done
@@ -53,7 +57,7 @@ if [ "$codex_sha" != "$HEAD_SHA" ]; then
 elif [ "$codex_status" = "completed" ]; then
   codex_row=$(jq -s --arg codex "$codex" 'map(select(.finding and .login == $codex)) | length' <<<"$comments")
 else
-  codex_row="still $codex_status"
+  codex_row="$codex_status"
 fi
 
 body="@$AUTHOR AI review finished on \`${HEAD_SHA:0:7}\`.
