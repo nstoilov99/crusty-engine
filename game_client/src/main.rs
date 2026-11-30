@@ -518,13 +518,7 @@ impl ApplicationHandler for GameApp {
             return;
         }
 
-        app.begin_frame();
-        app.update();
-        // Render here directly — going via request_redraw → DWM gates to
-        // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
-        let render_result = app.render();
-        app.end_frame();
-        if let Err(e) = render_result {
+        if let Err(e) = standalone_frame(app) {
             eprintln!("Render error: {}", e);
         }
 
@@ -580,7 +574,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // No window and no event loop: this must work with no display server.
     if let Some(options) = headless::HeadlessOptions::from_args(&args)? {
-        return run_headless(options);
+        return run_headless(options, &args);
     }
 
     let event_loop = EventLoop::new()?;
@@ -611,17 +605,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Run `options.frames` frames with no window, then return. A failed frame
-/// or a missing capture is an error.
-fn run_headless(options: headless::HeadlessOptions) -> Result<(), Box<dyn std::error::Error>> {
+/// or a missing capture is an error. `args` carries the editor's flags.
+#[cfg_attr(not(feature = "editor"), allow(unused_variables))]
+fn run_headless(
+    options: headless::HeadlessOptions,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    // A capture of the wrong scene is worse than no capture, so neither
+    // build gets to fall back. Checked here, once for both.
+    if let Some(scene) = &options.scene {
+        if !rust_engine::assets::asset_source::exists(scene) {
+            return Err(format!("--scene: '{scene}' is not in the content directory").into());
+        }
+    }
     rust_engine::engine::utils::run_seed::set(options.seed);
     rust_engine::engine::utils::clock::use_frame_time();
     rust_engine::engine::utils::user_files::ignore();
     let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
-    let mut app = {
-        let flags = EditorRuntimeFlags::from_args(&std::env::args().collect::<Vec<_>>());
-        App::new(start, flags, plugin::client_plugin_set())?
-    };
+    let mut app = App::new(
+        start,
+        EditorRuntimeFlags::from_args(args),
+        plugin::client_plugin_set(),
+    )?;
     #[cfg(not(feature = "editor"))]
     let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
     for _ in 0..options.frames {
@@ -632,15 +638,22 @@ fn run_headless(options: headless::HeadlessOptions) -> Result<(), Box<dyn std::e
             prune_closed_editors(&mut app);
         }
         #[cfg(not(feature = "editor"))]
-        {
-            app.begin_frame();
-            app.update();
-            let rendered = app.render();
-            app.end_frame();
-            rendered?;
-        }
+        standalone_frame(&mut app)?;
     }
     app.finish_headless()
+}
+
+/// One standalone frame: update, then render. Shared by the windowed loop
+/// and `--headless`, so a capture shows the frame a player gets.
+#[cfg(not(feature = "editor"))]
+fn standalone_frame(app: &mut standalone::StandaloneApp) -> Result<(), Box<dyn std::error::Error>> {
+    app.begin_frame();
+    app.update();
+    // Render here directly — going via request_redraw → DWM gates to
+    // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
+    let render_result = app.render();
+    app.end_frame();
+    render_result
 }
 
 /// `--import-anim <source model> <out .anim> [--import-scale S]`: write only

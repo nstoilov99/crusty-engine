@@ -44,6 +44,16 @@ pub struct HeadlessOptions {
     pub seed: u64,
     pub capture_dir: Option<PathBuf>,
     pub capture_frames: Vec<u64>,
+    /// `--scene`, content-relative. `run_headless` checks it exists, once
+    /// for both builds. Without it the editor opens the project's start-up
+    /// scene and the standalone build its offline scene.
+    pub scene: Option<String>,
+}
+
+/// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
+/// works with a window too, so both apps read the flag through here.
+pub fn validate_requested(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--validate")
 }
 
 impl HeadlessOptions {
@@ -108,6 +118,7 @@ impl HeadlessOptions {
             seed: parsed(args, "--seed", 0)?,
             capture_dir,
             capture_frames,
+            scene: arg_value(args, "--scene"),
         }))
     }
 }
@@ -376,10 +387,13 @@ mod tests {
         assert_eq!(defaults.dt, 1.0 / 60.0);
         assert_eq!(defaults.seed, 0);
         assert!(defaults.capture_dir.is_none() && defaults.capture_frames.is_empty());
+        assert!(defaults.scene.is_none());
 
         let explicit = HeadlessOptions::from_args(&args(&[
             "game",
             "--headless",
+            "--scene",
+            "scenes/a.scene",
             "--size=320x200",
             "--frames",
             "120",
@@ -400,6 +414,18 @@ mod tests {
         assert_eq!(explicit.seed, 9);
         assert_eq!(explicit.capture_dir, Some(PathBuf::from("out")));
         assert_eq!(explicit.capture_frames, [0, 60, 119]);
+        assert_eq!(explicit.scene.as_deref(), Some("scenes/a.scene"));
+    }
+
+    #[test]
+    fn validate_is_read_with_or_without_headless() {
+        assert!(validate_requested(&args(&["game", "--validate"])));
+        assert!(validate_requested(&args(&[
+            "game",
+            "--headless",
+            "--validate"
+        ])));
+        assert!(!validate_requested(&args(&["game", "--headless"])));
     }
 
     #[test]

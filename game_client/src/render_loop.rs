@@ -106,8 +106,14 @@ struct MaterialOrder(std::collections::HashMap<usize, u32>);
 
 impl MaterialOrder {
     fn of(&mut self, set: &Arc<DescriptorSet>) -> u32 {
+        self.of_key(Arc::as_ptr(set) as usize)
+    }
+
+    /// The number for a set identified by `key` (its address): the next
+    /// free one on first use, the same one after.
+    fn of_key(&mut self, key: usize) -> u32 {
         let next = self.0.len() as u32;
-        *self.0.entry(Arc::as_ptr(set) as usize).or_insert(next)
+        *self.0.entry(key).or_insert(next)
     }
 }
 
@@ -705,10 +711,7 @@ mod tests {
         let mut order = MaterialOrder::default();
         let numbers: Vec<u32> = [a, b, a, c, b]
             .into_iter()
-            .map(|address| {
-                let next = order.0.len() as u32;
-                *order.0.entry(address).or_insert(next)
-            })
+            .map(|address| order.of_key(address))
             .collect();
         assert_eq!(numbers, [0, 1, 0, 2, 1]);
     }

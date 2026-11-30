@@ -566,15 +566,11 @@ impl App {
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
         let project_config =
             rust_engine::engine::editor::project_config::ProjectConfig::load_or_default();
-        let startup_scene = match headless.and(crate::bench::arg_value(&args, "--scene")) {
-            // A capture of the wrong scene is worse than no capture.
-            Some(scene) if !rust_engine::assets::asset_source::exists(&scene) => {
-                return Err(format!("--scene: '{scene}' is not in the content directory").into());
-            }
-            Some(scene) => scene,
-            None => project_config.startup_scene().to_string(),
-        };
-        let validate = args.iter().any(|a| a == "--validate");
+        // Headless: `run_headless` has checked that the scene exists.
+        let startup_scene = headless
+            .and_then(|options| options.scene.clone())
+            .unwrap_or_else(|| project_config.startup_scene().to_string());
+        let validate = crate::headless::validate_requested(&args);
         let present_preference = window_config.vsync.as_present_preference();
         if headless.is_none() {
             println!(

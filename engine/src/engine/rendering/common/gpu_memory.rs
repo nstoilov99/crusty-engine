@@ -19,9 +19,7 @@ use vulkano::memory::{DedicatedAllocation, ExternalMemoryHandleTypes, MemoryRequ
 use vulkano::DeviceSize;
 
 /// The allocator every engine buffer and image is created with.
-pub type GpuAllocator = CountingAllocator;
-
-pub struct CountingAllocator {
+pub struct GpuAllocator {
     inner: StandardMemoryAllocator,
     live_bytes: AtomicU64,
     /// Logical size of each live allocation, so a free subtracts what its
@@ -29,7 +27,7 @@ pub struct CountingAllocator {
     sizes: Mutex<HashMap<(usize, DeviceSize), DeviceSize>>,
 }
 
-impl CountingAllocator {
+impl GpuAllocator {
     pub fn new_default(device: Arc<Device>) -> Self {
         Self {
             inner: StandardMemoryAllocator::new_default(device),
@@ -86,7 +84,7 @@ fn logical_bytes(resource: DedicatedAllocation<'_>) -> DeviceSize {
 
 // Safety: every method forwards to the standard allocator unchanged, so its
 // guarantees are this type's guarantees. The bookkeeping touches no memory.
-unsafe impl MemoryAllocator for CountingAllocator {
+unsafe impl MemoryAllocator for GpuAllocator {
     fn find_memory_type_index(
         &self,
         memory_type_bits: u32,
@@ -159,7 +157,7 @@ unsafe impl MemoryAllocator for CountingAllocator {
     }
 }
 
-unsafe impl DeviceOwned for CountingAllocator {
+unsafe impl DeviceOwned for GpuAllocator {
     fn device(&self) -> &Arc<Device> {
         self.inner.device()
     }

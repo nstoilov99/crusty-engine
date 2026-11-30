@@ -114,16 +114,14 @@ impl StandaloneApp {
         let headless = start.headless();
         let args: Vec<String> = std::env::args().collect();
         let bench_flags = crate::bench::parse_flags(&args);
-        let offline_scene =
-            crate::bench::arg_value(&args, "--scene").unwrap_or_else(|| OFFLINE_SCENE.to_string());
-        println!("standalone: offline scene '{offline_scene}'");
-        // With a window a missing scene falls back to a test world. A capture
-        // of the wrong world is worse than no capture.
-        if headless.is_some() && !rust_engine::assets::asset_source::exists(&offline_scene) {
-            return Err(
-                format!("--scene: '{offline_scene}' is not in the content directory").into(),
-            );
+        // Headless: `run_headless` has checked that the scene exists. With a
+        // window a missing scene falls back to a test world (`load_world`).
+        let offline_scene = match headless {
+            Some(options) => options.scene.clone(),
+            None => crate::bench::arg_value(&args, "--scene"),
         }
+        .unwrap_or_else(|| OFFLINE_SCENE.to_string());
+        println!("standalone: offline scene '{offline_scene}'");
 
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
         // Bench runs measure frame time; an fps cap from the configured
@@ -137,7 +135,7 @@ impl StandaloneApp {
             "VSync = {:?} (present mode = {:?})",
             window_config.vsync, present_preference
         );
-        let validate = args.iter().any(|a| a == "--validate");
+        let validate = crate::headless::validate_requested(&args);
         let mut renderer = start.renderer(present_preference, validate)?;
         let (asset_manager, _hot_reload_stub, _reload_rx_stub) = {
             let asset_manager = Arc::new(AssetManager::new(
