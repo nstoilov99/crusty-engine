@@ -1,0 +1,523 @@
+//! `--headless`: run a fixed number of frames with no window and no
+//! swapchain, on a fixed time step, and optionally write frames to disk.
+//!
+//! ```text
+//! game --headless --scene scenes/locomotion_demo.scene --frames 120 \
+//!      --capture out --capture-frames 0,60,119 [--size 1280x720] [--dt 0.0166667] [--seed 0]
+//! ```
+//!
+//! `out/frame_00060.png` is frame 60. `out/counters.json` lists every
+//! captured frame with its `RenderCounters`, under the settings and the
+//! device the run used. Two runs with the same arguments on one machine
+//! write the same bytes.
+
+use crate::bench::arg_value;
+use rust_engine::engine::core::SwapchainPresentModePreference;
+use rust_engine::engine::rendering::capture::write_png;
+use rust_engine::engine::rendering::frame_packet::FrameOutput;
+use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
+use rust_engine::engine::rendering::RenderCounters;
+use rust_engine::Renderer;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Arc;
+use winit::dpi::PhysicalSize;
+use winit::window::Window;
+
+/// Flags that mean nothing with a window. `--seed` is not here: the
+/// windowed benchmark (`--benchmark --seed N`) has a flag of that name.
+const HEADLESS_ONLY: &[&str] = &[
+    "--frames",
+    "--dt",
+    "--size",
+    "--capture",
+    "--capture-frames",
+];
+
+#[derive(Debug, Clone)]
+pub struct HeadlessOptions {
+    /// Size of the offscreen target in pixels.
+    pub size: [u32; 2],
+    pub frames: u64,
+    /// Seconds every frame advances simulation and UI time by.
+    pub dt: f32,
+    pub seed: u64,
+    pub capture_dir: Option<PathBuf>,
+    pub capture_frames: Vec<u64>,
+    /// `--scene`, content-relative. `run_headless` checks it exists, once
+    /// for both builds. Without it the editor opens the project's start-up
+    /// scene and the standalone build its offline scene.
+    pub scene: Option<String>,
+}
+
+/// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
+/// works with a window too, so both apps read the flag through here.
+pub fn validate_requested(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--validate")
+}
+
+impl HeadlessOptions {
+    /// `Ok(None)` without `--headless`; an error names the bad argument.
+    pub fn from_args(args: &[String]) -> Result<Option<Self>, String> {
+        if !args.iter().any(|a| a == "--headless") {
+            // Silently ignoring `--frames 120` would open a window that
+            // never closes, which is the opposite of what was asked.
+            return match HEADLESS_ONLY
+                .iter()
+                .find(|name| arg_value(args, name).is_some())
+            {
+                Some(name) => Err(format!("{name} needs --headless")),
+                None => Ok(None),
+            };
+        }
+        fn parsed<T: std::str::FromStr>(
+            args: &[String],
+            name: &str,
+            default: T,
+        ) -> Result<T, String> {
+            match arg_value(args, name) {
+                Some(v) => v.parse().map_err(|_| format!("{name}: cannot read '{v}'")),
+                None => Ok(default),
+            }
+        }
+
+        let size = match arg_value(args, "--size") {
+            Some(v) => v
+                .split_once('x')
+                .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
+                .filter(|[w, h]: &[u32; 2]| *w > 0 && *h > 0)
+                .ok_or(format!("--size: expected WxH, got '{v}'"))?,
+            None => [1280, 720],
+        };
+        let frames: u64 = parsed(args, "--frames", 1)?;
+        let dt: f32 = parsed(args, "--dt", 1.0 / 60.0)?;
+        if !(dt > 0.0 && dt.is_finite()) {
+            return Err(format!("--dt: must be positive, got {dt}"));
+        }
+        let capture_dir = arg_value(args, "--capture").map(PathBuf::from);
+        let capture_frames = match arg_value(args, "--capture-frames") {
+            Some(v) => v
+                .split(',')
+                .map(|f| f.trim().parse::<u64>())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| format!("--capture-frames: expected a,b,c, got '{v}'"))?,
+            None => Vec::new(),
+        };
+        if capture_dir.is_none() && !capture_frames.is_empty() {
+            return Err("--capture-frames needs --capture <dir>".into());
+        }
+        if let Some(late) = capture_frames.iter().find(|f| **f >= frames) {
+            return Err(format!(
+                "--capture-frames: frame {late} is never run (--frames {frames})"
+            ));
+        }
+        Ok(Some(Self {
+            size,
+            frames,
+            dt,
+            seed: parsed(args, "--seed", 0)?,
+            capture_dir,
+            capture_frames,
+            scene: arg_value(args, "--scene"),
+        }))
+    }
+}
+
+impl HeadlessOptions {
+    fn offscreen(&self) -> OffscreenConfig {
+        OffscreenConfig {
+            size: self.size,
+            capture_frames: self.capture_frames.clone(),
+        }
+    }
+}
+
+/// How the client was started: with a window, or headless. Becomes an
+/// [`Output`] once the renderer exists.
+pub enum Start<'a> {
+    Window(Arc<Window>),
+    Headless(&'a HeadlessOptions),
+}
+
+impl<'a> Start<'a> {
+    pub fn headless(&self) -> Option<&'a HeadlessOptions> {
+        match self {
+            Start::Window(_) => None,
+            Start::Headless(options) => Some(options),
+        }
+    }
+
+    /// Size of the first frame in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        match self {
+            Start::Window(window) => {
+                let size = window.inner_size();
+                [size.width.max(1), size.height.max(1)]
+            }
+            Start::Headless(options) => options.size,
+        }
+    }
+
+    /// The renderer for this output: with a swapchain on the window, or
+    /// without one.
+    pub fn renderer(
+        &self,
+        present: SwapchainPresentModePreference,
+        validate: bool,
+    ) -> Result<Renderer, Box<dyn std::error::Error>> {
+        match self {
+            Start::Window(window) => {
+                Renderer::new_with_present_mode(window.clone(), present, validate)
+            }
+            Start::Headless(options) => Renderer::new_headless(options.size, validate),
+        }
+    }
+
+    /// Where the render thread sends frames.
+    pub fn render_output(&self, renderer: &Renderer) -> Result<RenderOutput, String> {
+        match self {
+            Start::Window(_) => renderer
+                .swapchain_state
+                .as_ref()
+                .map(|state| RenderOutput::Swapchain(state.into()))
+                .ok_or_else(|| "the windowed renderer has no swapchain".to_string()),
+            Start::Headless(options) => Ok(RenderOutput::Offscreen(options.offscreen())),
+        }
+    }
+
+    /// The run's output, once the device it renders on is known.
+    pub fn into_output(self, renderer: &Renderer) -> Output {
+        match self {
+            Start::Window(window) => Output::Window(window),
+            Start::Headless(options) => Output::Headless {
+                size: options.size,
+                capture: CaptureSink::new(options, renderer.gpu.device.physical_device()),
+            },
+        }
+    }
+}
+
+/// Where the client's frames go.
+pub enum Output {
+    Window(Arc<Window>),
+    /// No window: frames go to an offscreen target of `size`, in step with
+    /// the render thread, and `capture` writes the requested ones to disk.
+    Headless {
+        size: [u32; 2],
+        capture: CaptureSink,
+    },
+}
+
+impl Output {
+    pub fn window(&self) -> Option<&Arc<Window>> {
+        match self {
+            Output::Window(window) => Some(window),
+            Output::Headless { .. } => None,
+        }
+    }
+
+    pub fn is_headless(&self) -> bool {
+        matches!(self, Output::Headless { .. })
+    }
+
+    /// Size of a frame in pixels: the window's, or the target's.
+    pub fn size(&self) -> PhysicalSize<u32> {
+        match self {
+            Output::Window(window) => window.inner_size(),
+            Output::Headless { size, .. } => PhysicalSize::new(size[0], size[1]),
+        }
+    }
+
+    /// Headless: block until the render thread has finished `frame_number`
+    /// and write it if it was requested, so the next frame starts only once
+    /// this one is on disk. With a window the render thread runs ahead.
+    pub fn record_finished(
+        &mut self,
+        render_thread: &RenderThread,
+        frame_number: u64,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        match self {
+            Output::Window(_) => Ok(()),
+            Output::Headless { capture, .. } => capture.record(
+                frame_number,
+                render_thread.wait_frame_finished(frame_number)?,
+            ),
+        }
+    }
+
+    /// Headless: write `counters.json`. Fails when a requested frame never
+    /// arrived.
+    pub fn finish(&self) -> Result<(), Box<dyn std::error::Error>> {
+        match self {
+            Output::Window(_) => Ok(()),
+            Output::Headless { capture, .. } => capture.finish(),
+        }
+    }
+}
+
+/// Writes captured frames as they finish, then `counters.json`.
+pub struct CaptureSink {
+    dir: Option<PathBuf>,
+    wanted: Vec<u64>,
+    run: Run,
+    captured: Vec<Captured>,
+}
+
+/// The settings and device a run used: the head of `counters.json`.
+#[derive(Serialize)]
+struct Run {
+    size: [u32; 2],
+    dt: f32,
+    seed: u64,
+    device: String,
+    driver: String,
+}
+
+/// One captured frame in `counters.json`.
+#[derive(Serialize)]
+struct Captured {
+    frame: u64,
+    image: String,
+    counters: RenderCounters,
+}
+
+/// `counters.json`. serde keeps the field order, so two runs write the
+/// same bytes, and a new counter appears without a change here.
+#[derive(Serialize)]
+struct CountersFile<'a> {
+    #[serde(flatten)]
+    run: &'a Run,
+    frames: &'a [Captured],
+}
+
+fn frame_file(frame: u64) -> String {
+    format!("frame_{frame:05}.png")
+}
+
+impl CaptureSink {
+    pub fn new(
+        options: &HeadlessOptions,
+        device: &vulkano::device::physical::PhysicalDevice,
+    ) -> Self {
+        let properties = device.properties();
+        Self {
+            dir: options.capture_dir.clone(),
+            wanted: options.capture_frames.clone(),
+            run: Run {
+                size: options.size,
+                dt: options.dt,
+                seed: options.seed,
+                device: properties.device_name.clone(),
+                driver: properties.driver_info.clone().unwrap_or_default(),
+            },
+            captured: Vec::new(),
+        }
+    }
+
+    pub fn record(
+        &mut self,
+        frame_number: u64,
+        frame: FrameOutput,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (Some(dir), Some(capture)) = (&self.dir, &frame.capture) else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(dir)?;
+        let image = frame_file(frame_number);
+        write_png(&dir.join(&image), capture)?;
+        self.captured.push(Captured {
+            frame: frame_number,
+            image,
+            counters: frame.counters,
+        });
+        Ok(())
+    }
+
+    /// Fails when a requested frame never arrived.
+    pub fn finish(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        if let Some(missing) = self
+            .wanted
+            .iter()
+            .find(|f| !self.captured.iter().any(|c| c.frame == **f))
+        {
+            return Err(format!("frame {missing} was not captured").into());
+        }
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join("counters.json"), self.counters_json()?)?;
+        Ok(())
+    }
+
+    fn counters_json(&self) -> Result<String, serde_json::Error> {
+        let mut json = serde_json::to_string_pretty(&CountersFile {
+            run: &self.run,
+            frames: &self.captured,
+        })?;
+        json.push('\n');
+        Ok(json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn without_the_flag_there_are_no_options() {
+        assert!(
+            HeadlessOptions::from_args(&args(&["game", "--scene", "scenes/main.scene"]))
+                .expect("parses")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn defaults_and_explicit_values() {
+        let defaults = HeadlessOptions::from_args(&args(&["game", "--headless"]))
+            .expect("parses")
+            .expect("headless");
+        assert_eq!(defaults.size, [1280, 720]);
+        assert_eq!(defaults.frames, 1);
+        assert_eq!(defaults.dt, 1.0 / 60.0);
+        assert_eq!(defaults.seed, 0);
+        assert!(defaults.capture_dir.is_none() && defaults.capture_frames.is_empty());
+        assert!(defaults.scene.is_none());
+
+        let explicit = HeadlessOptions::from_args(&args(&[
+            "game",
+            "--headless",
+            "--scene",
+            "scenes/a.scene",
+            "--size=320x200",
+            "--frames",
+            "120",
+            "--dt",
+            "0.02",
+            "--seed",
+            "9",
+            "--capture",
+            "out",
+            "--capture-frames",
+            "0,60,119",
+        ]))
+        .expect("parses")
+        .expect("headless");
+        assert_eq!(explicit.size, [320, 200]);
+        assert_eq!(explicit.frames, 120);
+        assert_eq!(explicit.dt, 0.02);
+        assert_eq!(explicit.seed, 9);
+        assert_eq!(explicit.capture_dir, Some(PathBuf::from("out")));
+        assert_eq!(explicit.capture_frames, [0, 60, 119]);
+        assert_eq!(explicit.scene.as_deref(), Some("scenes/a.scene"));
+    }
+
+    #[test]
+    fn validate_is_read_with_or_without_headless() {
+        assert!(validate_requested(&args(&["game", "--validate"])));
+        assert!(validate_requested(&args(&[
+            "game",
+            "--headless",
+            "--validate"
+        ])));
+        assert!(!validate_requested(&args(&["game", "--headless"])));
+    }
+
+    #[test]
+    fn bad_arguments_are_named() {
+        for (bad, names) in [
+            (vec!["--size", "320"], "--size"),
+            (vec!["--size", "0x10"], "--size"),
+            (vec!["--frames", "ten"], "--frames"),
+            (vec!["--dt", "0"], "--dt"),
+            (vec!["--capture-frames", "0"], "--capture"),
+            (
+                vec!["--capture", "out", "--capture-frames", "1,x"],
+                "--capture-frames",
+            ),
+            // Frame 5 does not exist in a 5-frame run.
+            (
+                vec!["--frames", "5", "--capture", "out", "--capture-frames", "5"],
+                "--capture-frames",
+            ),
+        ] {
+            let mut list = vec!["game", "--headless"];
+            list.extend(bad);
+            let error = HeadlessOptions::from_args(&args(&list)).expect_err("rejected");
+            assert!(error.contains(names), "{error}");
+        }
+    }
+
+    /// `--benchmark --seed N` is a windowed run and must stay one.
+    #[test]
+    fn the_benchmark_keeps_its_seed_flag() {
+        let options = HeadlessOptions::from_args(&args(&["game", "--benchmark", "--seed", "5"]));
+        assert!(options.expect("not an error").is_none());
+    }
+
+    #[test]
+    fn headless_only_flags_need_the_flag() {
+        let error =
+            HeadlessOptions::from_args(&args(&["game", "--frames", "3"])).expect_err("rejected");
+        assert!(error.contains("--frames") && error.contains("--headless"));
+    }
+
+    #[test]
+    fn counters_file_lists_the_run_then_frames_in_capture_order() {
+        let sink = CaptureSink {
+            dir: None,
+            wanted: Vec::new(),
+            run: Run {
+                size: [320, 200],
+                dt: 0.02,
+                seed: 9,
+                device: "llvmpipe (LLVM 20, 256 bits)".into(),
+                driver: "Mesa 25.2.8".into(),
+            },
+            captured: vec![
+                Captured {
+                    frame: 0,
+                    image: frame_file(0),
+                    counters: RenderCounters {
+                        draw_calls: 6,
+                        triangles: 100,
+                        material_changes: 3,
+                        visible_entities: 16,
+                        gpu_memory_bytes: 5_000_000_000,
+                    },
+                },
+                Captured {
+                    frame: 7,
+                    image: frame_file(7),
+                    counters: RenderCounters::default(),
+                },
+            ],
+        };
+        let json = sink.counters_json().expect("serializes");
+        let expected = concat!(
+            "{\n",
+            "  \"size\": [\n    320,\n    200\n  ],\n",
+            "  \"dt\": 0.02,\n",
+            "  \"seed\": 9,\n",
+            "  \"device\": \"llvmpipe (LLVM 20, 256 bits)\",\n",
+            "  \"driver\": \"Mesa 25.2.8\",\n",
+            "  \"frames\": [\n",
+            "    {\n      \"frame\": 0,\n      \"image\": \"frame_00000.png\",\n",
+            "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
+            "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
+            "        \"gpu_memory_bytes\": 5000000000\n      }\n    },\n",
+            "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007.png\",\n",
+            "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
+            "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
+            "        \"gpu_memory_bytes\": 0\n      }\n    }\n",
+            "  ]\n",
+            "}\n",
+        );
+        assert_eq!(json, expected);
+    }
+}

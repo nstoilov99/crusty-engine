@@ -7,6 +7,8 @@
 //! between both halves behind a mutex (layout shapes text on the main
 //! thread, the renderer flushes queued glyph uploads while recording).
 
+use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::utils::clock;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -152,6 +154,8 @@ pub struct CrustyGui {
     pointer_pos: Option<Pos2>,
     modifiers: Modifiers,
     events: Vec<Event>,
+    /// On [`clock`](crate::engine::utils::clock), so a headless run's UI
+    /// time moves by the fixed step like every other editor timer.
     start: Instant,
     last_frame: Instant,
 
@@ -160,7 +164,9 @@ pub struct CrustyGui {
 }
 
 impl CrustyGui {
-    pub fn new(device: Arc<Device>, screen_size: [f32; 2]) -> Self {
+    /// `allocator` is the engine's, so the glyph atlas is part of
+    /// `RenderCounters::gpu_memory_bytes`.
+    pub fn new(device: Arc<Device>, allocator: Arc<GpuAllocator>, screen_size: [f32; 2]) -> Self {
         #[cfg_attr(not(feature = "editor"), allow(unused_mut))]
         let mut ctx = Context::new();
         // HUD-only builds keep crusty's default style; the editor maps its
@@ -169,7 +175,7 @@ impl CrustyGui {
         {
             ctx.style = style_from_theme(&EditorTheme::dark_default());
         }
-        let text = TextRenderer::new(device, [1024, 1024]);
+        let text = TextRenderer::with_allocator(allocator, device, [1024, 1024]);
         // TextRenderer falls back to the OS default font. (The previously
         // bundled Ubuntu-Light shortcut is gone with the old runtime.)
         Self {
@@ -179,11 +185,18 @@ impl CrustyGui {
             pointer_pos: None,
             modifiers: Modifiers::empty(),
             events: Vec::new(),
-            start: Instant::now(),
-            last_frame: Instant::now(),
+            start: clock::now(),
+            last_frame: clock::now(),
             dropped_files: Vec::new(),
             hovered_file_count: 0,
         }
+    }
+
+    /// Headless: text uses the bundled fonts only, so the UI is the same on
+    /// every machine. (UI time already follows `clock`, which the headless
+    /// loop advances by the fixed step.)
+    pub fn use_bundled_fonts_only(&mut self) {
+        self.text.lock().use_bundled_fonts_only();
     }
 
     /// Handle for the render thread's [`CrustyRenderer`].
@@ -229,10 +242,12 @@ impl CrustyGui {
     /// CPU-only UI pass: runs the context frame and returns the paint list
     /// plus input-gating flags. No GPU commands are recorded.
     pub fn layout(&mut self, ui_fn: impl FnOnce(&mut Ui)) -> CrustyLayoutResult {
-        let now = Instant::now();
-        let dt = (now - self.last_frame)
+        let now = clock::now();
+        let dt = now
+            .saturating_duration_since(self.last_frame)
             .as_secs_f32()
             .clamp(1.0 / 1000.0, 0.1);
+        let time = clock::elapsed(self.start).as_secs_f64();
         self.last_frame = now;
 
         let screen_rect = Rect::from_min_size(
@@ -242,7 +257,7 @@ impl CrustyGui {
         let input = RawInput {
             screen_rect,
             pixels_per_point: 1.0,
-            time: self.start.elapsed().as_secs_f64(),
+            time,
             predicted_dt: dt,
             modifiers: self.modifiers,
             events: std::mem::take(&mut self.events),
@@ -304,9 +319,12 @@ pub struct CrustyRenderer {
 
 impl CrustyRenderer {
     /// `format` must match the images later passed to [`render`](Self::render).
+    /// `allocator` is the engine's, so the UI's buffers and blur targets are
+    /// part of `RenderCounters::gpu_memory_bytes`.
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
+        allocator: Arc<GpuAllocator>,
         format: Format,
         text: SharedTextRenderer,
     ) -> Self {
@@ -315,7 +333,7 @@ impl CrustyRenderer {
             StandardCommandBufferAllocatorCreateInfo::default(),
         ));
         Self {
-            renderer: TargetRenderer::new(device, queue, cmd_alloc, format),
+            renderer: TargetRenderer::with_allocator(allocator, device, queue, cmd_alloc, format),
             text,
         }
     }
@@ -353,7 +371,7 @@ impl CrustyRenderer {
     pub fn upload_rgba_texture(
         &mut self,
         queue: Arc<Queue>,
-        memory_allocator: Arc<vulkano::memory::allocator::StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         rgba: &[u8],
         width: u32,
@@ -397,7 +415,7 @@ impl CrustyRenderer {
     pub fn load_hierarchy_icons(
         &mut self,
         queue: Arc<Queue>,
-        memory_allocator: Arc<vulkano::memory::allocator::StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> std::collections::HashMap<String, TextureId> {
         use crate::engine::editor::hierarchy_icons::{

@@ -1,3 +1,4 @@
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use uuid::Uuid;
 use vulkano::buffer::Subbuffer;
@@ -7,7 +8,6 @@ use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::{Device, Queue};
 use vulkano::image::sampler::Sampler;
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::pipeline::PipelineLayout;
 
 /// Default 1×1 fallback colors (RGBA8).
@@ -83,7 +83,7 @@ impl PbrMaterial {
         metallic_factor: f32,
         roughness_factor: f32,
         emissive_factor: [f32; 3],
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -183,7 +183,7 @@ impl PbrMaterialBuilder {
 
     pub fn build(
         self,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<PbrMaterial, Box<dyn std::error::Error>> {
@@ -220,7 +220,7 @@ impl Default for MaterialBaseId {
 
 impl MaterialBaseId {
     pub fn new() -> Self {
-        Self(Uuid::new_v4())
+        Self(crate::engine::utils::run_seed::new_uuid())
     }
 }
 
@@ -266,7 +266,7 @@ impl MaterialInstance {
         metallic_factor: f32,
         roughness_factor: f32,
         emissive_factor: [f32; 3],
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -367,7 +367,7 @@ impl MaterialInstanceBuilder<'_> {
 
     pub fn build(
         self,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<MaterialInstance, Box<dyn std::error::Error>> {
@@ -394,7 +394,7 @@ impl MaterialInstanceBuilder<'_> {
 /// unwanted sRGB-to-linear conversion.
 pub fn create_default_texture(
     _device: Arc<Device>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
     color: [u8; 4],
@@ -410,7 +410,7 @@ pub fn create_default_texture(
 
 /// Creates a 1×1 solid-color texture with an explicit Vulkan format.
 pub fn create_default_texture_with_format(
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
     color: [u8; 4],

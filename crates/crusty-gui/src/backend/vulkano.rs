@@ -35,6 +35,8 @@ use vulkano::image::sampler::{
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+
+use super::alloc::{DynAllocator, SharedAllocator, default_allocator};
 use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{
     AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState,
@@ -85,7 +87,7 @@ struct BlurPushConsts {
 /// 1×1 black "dummy" image for passes that don't need a real backdrop, and
 /// the shared sampler used by [`UiRenderer`] / [`BlurRenderer`].
 pub struct OffscreenTargets {
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: SharedAllocator,
     render_pass: Arc<RenderPass>,
     format: Format,
     extent: [u32; 2],
@@ -103,8 +105,17 @@ pub struct OffscreenTargets {
 
 impl OffscreenTargets {
     pub fn new(device: Arc<Device>, format: Format, extent: [u32; 2]) -> Self {
-        let memory_allocator = Arc::new(StandardMemoryAllocator::new_default(device.clone()));
+        Self::with_allocator(default_allocator(device.clone()), device, format, extent)
+    }
 
+    /// Like [`new`](Self::new), with the images allocated from the host's
+    /// allocator.
+    pub fn with_allocator(
+        memory_allocator: SharedAllocator,
+        device: Arc<Device>,
+        format: Format,
+        extent: [u32; 2],
+    ) -> Self {
         let render_pass = vulkano::single_pass_renderpass!(
             device.clone(),
             attachments: {
@@ -221,7 +232,7 @@ impl OffscreenTargets {
 }
 
 fn make_target(
-    memory_allocator: &Arc<StandardMemoryAllocator>,
+    memory_allocator: &SharedAllocator,
     render_pass: &Arc<RenderPass>,
     format: Format,
     extent: [u32; 2],
@@ -485,7 +496,7 @@ pub struct UiRenderer {
     /// Ring-buffer allocator for the per-frame vertex/index streams. Arenas
     /// are recycled once the frames referencing them finish, instead of
     /// allocating fresh device memory every draw.
-    stream_alloc: SubbufferAllocator,
+    stream_alloc: SubbufferAllocator<DynAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     set_layout: Arc<DescriptorSetLayout>,
     /// 1×1 RGBA fallback bound at the image / color-atlas slots when no real
@@ -496,14 +507,23 @@ pub struct UiRenderer {
 
 impl UiRenderer {
     pub fn new(device: Arc<Device>, subpass: Subpass) -> Self {
-        let memory_allocator = Arc::new(StandardMemoryAllocator::new_default(device.clone()));
+        Self::with_allocator(default_allocator(device.clone()), device, subpass)
+    }
+
+    /// Like [`new`](Self::new), with the vertex and index streams allocated
+    /// from the host's allocator.
+    pub fn with_allocator(
+        memory_allocator: SharedAllocator,
+        device: Arc<Device>,
+        subpass: Subpass,
+    ) -> Self {
         let descriptor_set_allocator = Arc::new(StandardDescriptorSetAllocator::new(
             device.clone(),
             Default::default(),
         ));
 
         let stream_alloc = SubbufferAllocator::new(
-            memory_allocator.clone(),
+            Arc::new(DynAllocator(memory_allocator.clone())),
             SubbufferAllocatorCreateInfo {
                 buffer_usage: BufferUsage::VERTEX_BUFFER | BufferUsage::INDEX_BUFFER,
                 memory_type_filter: MemoryTypeFilter::PREFER_HOST
@@ -842,7 +862,7 @@ fn ui_set_layout(device: &Arc<Device>) -> Arc<DescriptorSetLayout> {
 /// descriptor slots. Its contents are never sampled (the shader only reads
 /// these slots in `MODE_IMAGE` / `MODE_COLOR_GLYPH`), so it's left
 /// uninitialised — vulkano transitions it to a readable layout on bind.
-fn make_dummy_rgba(memory_allocator: &Arc<StandardMemoryAllocator>) -> Arc<ImageView> {
+fn make_dummy_rgba(memory_allocator: &SharedAllocator) -> Arc<ImageView> {
     let image = Image::new(
         memory_allocator.clone(),
         ImageCreateInfo {

@@ -1,11 +1,12 @@
 //! G-Buffer setup for deferred rendering
 
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, StandardMemoryAllocator};
+use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 /// G-Buffer attachments
@@ -23,7 +24,7 @@ pub struct GBuffer {
 impl GBuffer {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         width: u32,
         height: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {

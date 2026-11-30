@@ -56,12 +56,18 @@ struct ThumbnailResult {
 /// pixels to the render thread for GPU upload. The crusty texture id is
 /// returned via [`crusty_texture_id`](Self::crusty_texture_id).
 pub struct ThumbnailCache {
+    /// Headless: [`Self::poll_crusty`] waits for every thumbnail asked for
+    /// this frame, so a thumbnail appears on the same frame in every run.
+    pub synchronous: bool,
     /// Assets currently being generated
     pending: std::collections::HashSet<AssetId>,
     /// Channel to send requests to worker thread
     request_tx: Option<mpsc::Sender<ThumbnailRequest>>,
     /// Channel to receive results from worker thread
     result_rx: mpsc::Receiver<ThumbnailResult>,
+    /// The worker owns clones of the device and allocators; joined on drop
+    /// so they are released before the cache's owner finishes dropping.
+    worker: Option<thread::JoinHandle<()>>,
     _assets_root: PathBuf,
     /// Registered crusty texture ids.
     #[cfg(feature = "editor")]
@@ -87,14 +93,16 @@ impl ThumbnailCache {
 
         // Spawn worker thread
         let root = assets_root.clone();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             thumbnail_worker(request_rx, result_tx, root, gpu_ctx);
         });
 
         Self {
+            synchronous: false,
             pending: std::collections::HashSet::new(),
             request_tx: Some(request_tx),
             result_rx,
+            worker: Some(worker),
             _assets_root: assets_root,
             #[cfg(feature = "editor")]
             crusty_ids: HashMap::new(),
@@ -157,7 +165,12 @@ impl ThumbnailCache {
         &mut self,
     ) -> Vec<crate::engine::rendering::frame_packet::CrustyTextureUpload> {
         let mut out = Vec::new();
-        while let Ok(result) = self.result_rx.try_recv() {
+        // The worker answers every request, in request order.
+        let next = |cache: &Self| match cache.synchronous && !cache.pending.is_empty() {
+            true => cache.result_rx.recv().ok(),
+            false => cache.result_rx.try_recv().ok(),
+        };
+        while let Some(result) = next(self) {
             self.pending.remove(&result.id);
             if let Some(img) = result.image_data {
                 let (w, h) = (img.size[0] as u32, img.size[1] as u32);
@@ -238,7 +251,14 @@ impl ThumbnailCache {
 
 impl Drop for ThumbnailCache {
     fn drop(&mut self) {
+        // Closing the request channel ends the worker's loop. Wait for it:
+        // a detached worker could hold the last reference to the device,
+        // so the device would be destroyed at some later moment on that
+        // thread, after `--validate` has read its error count, or never.
         self.request_tx = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 

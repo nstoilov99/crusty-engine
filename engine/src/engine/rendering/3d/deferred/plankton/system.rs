@@ -3,6 +3,7 @@ use super::init_pass::PlanktonInitPass;
 use super::pool::PlanktonPool;
 use super::render_pass::{PlanktonRenderPass, PlanktonRenderPushConstants};
 use super::simulate_pass::{PlanktonSimulatePass, SimulatePushConstants};
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::frame_packet::PlanktonEmitterFrameData;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +12,6 @@ use vulkano::command_buffer::AutoCommandBufferBuilder;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 /// Maximum frames an emitter can be absent before its pool is evicted.
@@ -20,7 +20,7 @@ const ABSENCE_EVICTION_THRESHOLD: u32 = 60;
 pub struct PlanktonSystem {
     #[allow(dead_code)]
     device: Arc<Device>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     init_pass: PlanktonInitPass,
     emit_pass: PlanktonEmitPass,
@@ -44,7 +44,7 @@ impl PlanktonSystem {
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -209,7 +209,10 @@ impl PlanktonSystem {
                     ],
                     shape_params: emitter.emission.shape_params,
                     shape_type: emitter.emission.shape_type,
-                    random_seed: self.frame_counter.wrapping_mul(2654435761),
+                    // A headless run folds its `--seed` in.
+                    random_seed: crate::engine::utils::run_seed::mix(u64::from(
+                        self.frame_counter.wrapping_mul(2654435761),
+                    )) as u32,
                     dt,
                     emit_count,
                 };

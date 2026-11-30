@@ -4,6 +4,7 @@
 //! and sampled in the UI (SAMPLED). This enables rendering the 3D scene to a texture
 //! that can then be displayed inside a UI panel.
 
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
@@ -13,7 +14,7 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, StandardMemoryAllocator};
+use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::sync::GpuFuture;
 
 /// Manages a render target texture for the viewport
@@ -23,7 +24,7 @@ pub struct ViewportTexture {
     width: u32,
     height: u32,
     format: Format,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     device: Arc<Device>,
 }
 
@@ -31,7 +32,7 @@ impl ViewportTexture {
     /// Create a new viewport texture with the given dimensions
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         width: u32,
         height: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -52,7 +53,7 @@ impl ViewportTexture {
     }
 
     fn create_image(
-        allocator: &Arc<StandardMemoryAllocator>,
+        allocator: &Arc<GpuAllocator>,
         width: u32,
         height: u32,
         format: Format,

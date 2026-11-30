@@ -60,7 +60,7 @@ use std::sync::Arc;
 use winit::event::{MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Window};
+use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
@@ -92,7 +92,8 @@ pub(crate) struct PrePlayCameraState {
 /// Contains zero references to editor or gui types.
 #[allow(dead_code)]
 pub struct CoreApp {
-    pub window: Arc<Window>,
+    /// The window, or the headless target and capture.
+    pub output: crate::headless::Output,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub hot_reload: HotReloadWatcher,
@@ -526,35 +527,75 @@ fn record_skinned_preview(
     }
 }
 
+impl CoreApp {
+    /// Confine and hide the cursor. Nothing to do without a window.
+    fn capture_cursor(&self) {
+        let Some(window) = self.output.window() else {
+            return;
+        };
+        if window.set_cursor_grab(CursorGrabMode::Confined).is_err() {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+        }
+        window.set_cursor_visible(false);
+    }
+
+    fn release_cursor(&self) {
+        let Some(window) = self.output.window() else {
+            return;
+        };
+        let _ = window.set_cursor_grab(CursorGrabMode::None);
+        window.set_cursor_visible(true);
+    }
+}
+
 impl App {
+    /// Started headless, frames go to an offscreen target on a fixed time
+    /// step, `--scene` replaces the project's start-up scene, and there is
+    /// no file watcher, gamepad, audio device or network session. The caller
+    /// has already switched user files off (`utils::user_files::ignore`), so
+    /// layout, preferences and key map are the built-in ones.
     pub fn new(
-        window: Arc<Window>,
+        start: crate::headless::Start<'_>,
         runtime_flags: EditorRuntimeFlags,
         mut plugin_set: rust_engine::engine::plugins::PluginSet,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         println!("Rust Game Engine - Starting up...");
 
+        let headless = start.headless();
+        let args: Vec<String> = std::env::args().collect();
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
         let project_config =
             rust_engine::engine::editor::project_config::ProjectConfig::load_or_default();
-        let startup_scene = project_config.startup_scene().to_string();
+        // Headless: `run_headless` has checked that the scene exists.
+        let startup_scene = headless
+            .and_then(|options| options.scene.clone())
+            .unwrap_or_else(|| project_config.startup_scene().to_string());
+        let validate = crate::headless::validate_requested(&args);
         let present_preference = window_config.vsync.as_present_preference();
-        println!(
-            "VSync = {:?} (present mode = {:?})",
-            window_config.vsync, present_preference
-        );
-        let renderer = Renderer::new_with_present_mode(window.clone(), present_preference)?;
+        if headless.is_none() {
+            println!(
+                "VSync = {:?} (present mode = {:?})",
+                window_config.vsync, present_preference
+            );
+        }
+        let renderer = start.renderer(present_preference, validate)?;
+        let output_size = start.size();
 
         #[cfg(feature = "editor")]
         let crusty_gui = {
-            let size = window.inner_size();
-            rust_engine::engine::gui::crusty::CrustyGui::new(
+            let mut gui = rust_engine::engine::gui::crusty::CrustyGui::new(
                 renderer.gpu.device.clone(),
-                [size.width as f32, size.height as f32],
-            )
+                renderer.gpu.memory_allocator.clone(),
+                [output_size[0] as f32, output_size[1] as f32],
+            );
+            if headless.is_some() {
+                gui.use_bundled_fonts_only();
+            }
+            gui
         };
 
-        let (asset_manager, hot_reload, reload_rx) = game_setup::setup_asset_system(&renderer)?;
+        let (asset_manager, hot_reload, reload_rx) =
+            game_setup::setup_asset_system(&renderer, headless.is_none())?;
 
         let (mesh_indices, plane_mesh_index, cube_mesh_index) =
             game_setup::load_assets(&asset_manager)?;
@@ -565,8 +606,10 @@ impl App {
         // `schedule.validate()`.
         let mut game_world = GameWorld::new();
 
-        // Audio engine — no-audio fallback if initialization fails
-        if let Some(audio_engine) = AudioEngine::new() {
+        // Audio engine — no-audio fallback if initialization fails. Headless
+        // opens no device and takes the same fallback: `AudioSystem` does
+        // nothing without the resource.
+        if let Some(audio_engine) = headless.is_none().then(AudioEngine::new).flatten() {
             game_world.resources_mut().insert(audio_engine);
         }
         game_world.resources_mut().insert(AudioReloadQueue::new());
@@ -599,7 +642,8 @@ impl App {
         game_world
             .resources_mut()
             .insert(rust_engine::engine::ecs::events::Events::<InputEvent>::new());
-        if let Some(gamepad_state) = GamepadState::try_new() {
+        // A connected pad would feed a headless run input it did not ask for.
+        if let Some(gamepad_state) = headless.is_none().then(GamepadState::try_new).flatten() {
             game_world.resources_mut().insert(gamepad_state);
         }
 
@@ -836,13 +880,7 @@ impl App {
             render_mode: rust_engine::engine::rendering::frame_packet::RenderMode::Editor,
             initial_dimensions: [800, 600],
             palette_sync: skinning.sync().clone(),
-            swapchain_transfer: Some(
-                rust_engine::engine::rendering::render_thread::SwapchainTransfer {
-                    surface: renderer.swapchain_state.surface.clone(),
-                    swapchain: renderer.swapchain_state.swapchain.clone(),
-                    images: renderer.swapchain_state.images.clone(),
-                },
-            ),
+            output: start.render_output(&renderer)?,
             viewport_dimensions: Some([800, 600]),
             #[cfg(feature = "editor")]
             crusty_text: Some(crusty_gui.text_handle()),
@@ -881,8 +919,8 @@ impl App {
         }
 
         let core = CoreApp {
+            output: start.into_output(&renderer),
             renderer,
-            window: window.clone(),
             asset_manager,
             hot_reload,
             reload_rx,
@@ -916,6 +954,7 @@ impl App {
                 // Editor default: keep the whole world resident. The Debug
                 // menu toggles ring streaming for testing.
                 s.full_world = true;
+                s.synchronous = headless.is_some();
                 s
             },
         };
@@ -929,6 +968,7 @@ impl App {
         };
         let mut asset_browser =
             AssetBrowserPanel::new(std::path::PathBuf::from("content"), Some(gpu_ctx));
+        asset_browser.thumbnails.synchronous = headless.is_some();
         if !runtime_flags.benchmark_tools_enabled {
             asset_browser.set_hidden_paths([std::path::PathBuf::from(BENCHMARK_SCENE_RELATIVE)]);
         }
@@ -1102,8 +1142,10 @@ impl App {
         if scene_loaded {
             app.init_streaming_for_scene(&startup_scene);
         }
-        if let Some(addr) =
-            crate::net::NetSession::parse_connect_args(&std::env::args().collect::<Vec<_>>())
+        if let Some(addr) = headless
+            .is_none()
+            .then(|| crate::net::NetSession::parse_connect_args(&args))
+            .flatten()
         {
             let ps = &mut app.editor.ui.settings.prefs.play;
             ps.mode = rust_engine::engine::editor::play_settings::NetPlayMode::Client;
@@ -1119,6 +1161,10 @@ impl App {
     }
 
     pub fn save_layout_on_exit(&mut self) {
+        // Nothing to remember without a window (headless).
+        let Some(window) = self.core.output.window().cloned() else {
+            return;
+        };
         // Fold torn-off float windows back into the tree so their panels
         // reappear docked on next launch (float positions aren't persisted).
         #[cfg(feature = "editor")]
@@ -1137,10 +1183,10 @@ impl App {
             eprintln!("Warning: Failed to save layout on exit: {}", e);
         }
 
-        let size = self.core.window.inner_size();
-        let position = self.core.window.outer_position().unwrap_or_default();
-        let is_fullscreen = self.core.window.fullscreen().is_some();
-        let is_maximized = self.core.window.is_maximized();
+        let size = window.inner_size();
+        let position = window.outer_position().unwrap_or_default();
+        let is_fullscreen = window.fullscreen().is_some();
+        let is_maximized = window.is_maximized();
 
         // Preserve non-window fields (like vsync) by loading existing config first.
         let mut window_config = WindowConfig::load_or_default();
@@ -2332,7 +2378,6 @@ impl App {
 
         match event {
             WindowEvent::Resized(new_size) => {
-                self.core.renderer.swapchain_state.recreate_swapchain = true;
                 #[cfg(feature = "editor")]
                 self.crusty_gui
                     .set_screen_size(new_size.width as f32, new_size.height as f32);
@@ -2377,15 +2422,7 @@ impl App {
                     if keycode == Some(KeyCode::F1) && self.play_mode() == PlayMode::Playing {
                         if self.editor.play.cursor_released {
                             // Re-capture cursor
-                            if self
-                                .core
-                                .window
-                                .set_cursor_grab(CursorGrabMode::Confined)
-                                .is_err()
-                            {
-                                let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-                            }
-                            self.core.window.set_cursor_visible(false);
+                            self.core.capture_cursor();
                             if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
                                 im.set_use_raw_mouse(true);
                             }
@@ -2393,8 +2430,7 @@ impl App {
                             log::info!("Cursor captured (F1)");
                         } else {
                             // Release cursor
-                            let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-                            self.core.window.set_cursor_visible(true);
+                            self.core.release_cursor();
                             if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
                                 im.set_use_raw_mouse(false);
                             }
@@ -2458,8 +2494,7 @@ impl App {
             WindowEvent::Focused(false) => {
                 self.editor.viewport.camera.reset_active_drag();
                 if self.editor.viewport.cursor_locked {
-                    let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-                    self.core.window.set_cursor_visible(true);
+                    self.core.release_cursor();
                     self.editor.viewport.cursor_locked = false;
                     if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
                         im.set_use_raw_mouse(false);
@@ -2468,8 +2503,7 @@ impl App {
                 }
                 // Release play-mode cursor on unfocus
                 if self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released {
-                    let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-                    self.core.window.set_cursor_visible(true);
+                    self.core.release_cursor();
                     if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
                         im.set_use_raw_mouse(false);
                     }
@@ -2725,7 +2759,7 @@ impl App {
         }
     }
 
-    pub fn render(&mut self, _window: &Window) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn render(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         rust_engine::profile_function!();
 
         // Poll render thread events
@@ -2971,7 +3005,7 @@ impl App {
         #[cfg(not(debug_assertions))]
         let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
-        let window_size = self.core.window.inner_size();
+        let window_size = self.core.output.size();
         let (vp_w, vp_h) = self.editor.viewport.size;
         let mut packet = FramePacket::build_editor(
             std::mem::take(&mut self.core.mesh_data_buffer),
@@ -3029,7 +3063,7 @@ impl App {
         // (crusty runs at pixels_per_point = 1.0, so the values below are the
         // exact screen coordinates the panels draw to).
         use rust_engine::engine::editor::dock_crusty::{Pos2 as CPos2, Rect as CRect};
-        let size = self.core.window.inner_size();
+        let size = self.core.output.size();
         let screen_w = size.width as f32;
         let screen_h = size.height as f32;
         let crusty_screen_rect =
@@ -4023,7 +4057,7 @@ impl App {
             // cursor; feed its position into the main dock as an external
             // drag so the compass/drop-zones light up for re-docking.
             let mut float_ext: Option<dock_crusty::ExternalDrag> = None;
-            if let Ok(main_origin) = self.core.window.inner_position() {
+            if let Some(Ok(main_origin)) = self.core.output.window().map(|w| w.inner_position()) {
                 for (id, fw) in &self.crusty_floats {
                     if let (Some(drag), Some(screen)) = (&fw.drag_out, fw.drag_screen_pos()) {
                         float_ext = Some(dock_crusty::ExternalDrag {
@@ -5156,13 +5190,21 @@ impl App {
             packet.view_proj = self.editor.viewport.camera.view_projection_matrix();
         }
 
+        let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {
             if let Err(e) = rt.send(packet) {
                 log::error!("editor: failed to send frame packet: {}", e);
             }
+            self.core.output.record_finished(rt, frame_number)?;
         }
 
         Ok(())
+    }
+
+    /// Headless: write `counters.json` and stop the render thread.
+    pub fn finish_headless(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.core.render_thread = None;
+        self.core.output.finish()
     }
 
     /// Build a fresh `GameWorld` populated with the standard scene-local resources.
@@ -5176,7 +5218,9 @@ impl App {
         world.resources_mut().insert(CollisionWorld::new());
         world.resources_mut().insert(TransformCache::new());
         world.resources_mut().insert(AudioReloadQueue::new());
-        if let Some(audio_engine) = AudioEngine::new() {
+        // Headless opens no audio device, as at start-up.
+        let audio = (!self.core.output.is_headless()).then(AudioEngine::new);
+        if let Some(audio_engine) = audio.flatten() {
             world.resources_mut().insert(audio_engine);
         }
         world.resources_mut().insert(InputManager::new());
@@ -6081,9 +6125,9 @@ impl App {
         let Some(st) = self.editor.scene.blend_space_editors.get_mut(key) else {
             return false;
         };
-        let own = st
-            .last_saved_at
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
+        let own = st.last_saved_at.is_some_and(|t| {
+            rust_engine::engine::utils::clock::elapsed(t) < std::time::Duration::from_secs(1)
+        });
         if own {
             st.last_saved_at = None;
         }
@@ -6247,7 +6291,9 @@ impl App {
             .graph_editors
             .get(&key)
             .and_then(|s| s.last_saved_at)
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
+            .is_some_and(|t| {
+                rust_engine::engine::utils::clock::elapsed(t) < std::time::Duration::from_secs(1)
+            });
         if own_echo {
             if let Some(st) = self.editor.scene.graph_editors.get_mut(&key) {
                 st.last_saved_at = None;
@@ -6366,7 +6412,9 @@ impl App {
             .curve_editors
             .get(&key)
             .and_then(|s| s.last_saved_at)
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
+            .is_some_and(|t| {
+                rust_engine::engine::utils::clock::elapsed(t) < std::time::Duration::from_secs(1)
+            });
         if own_echo {
             if let Some(st) = self.editor.scene.curve_editors.get_mut(&key) {
                 st.last_saved_at = None;
@@ -6450,7 +6498,12 @@ impl App {
         if self.pending_crusty_floats.is_empty() {
             return;
         }
-        let main_origin = self.core.window.inner_position().unwrap_or_default();
+        // Floats are OS windows; a headless editor has none to anchor them to.
+        let Some(window) = self.core.output.window() else {
+            self.pending_crusty_floats.clear();
+            return;
+        };
+        let main_origin = window.inner_position().unwrap_or_default();
         let device = self.core.renderer.gpu.device.clone();
         let queue = self.core.renderer.gpu.queue.clone();
         let memory_allocator = self.core.renderer.gpu.memory_allocator.clone();
@@ -8365,15 +8418,7 @@ impl App {
 
         // Capture cursor for mouse look during gameplay
         self.editor.play.cursor_released = false;
-        if self
-            .core
-            .window
-            .set_cursor_grab(CursorGrabMode::Confined)
-            .is_err()
-        {
-            let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-        }
-        self.core.window.set_cursor_visible(false);
+        self.core.capture_cursor();
         if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
             im.set_use_raw_mouse(true);
         }
@@ -8467,8 +8512,7 @@ impl App {
         }
 
         // Release cursor capture
-        let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-        self.core.window.set_cursor_visible(true);
+        self.core.release_cursor();
         if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
             im.set_use_raw_mouse(false);
         }
@@ -8824,24 +8868,19 @@ impl App {
         let camera_dragging = !is_playing && self.editor.viewport.camera.is_active_drag();
         if camera_dragging && !self.editor.viewport.cursor_locked {
             self.editor.viewport.drag_start_cursor_pos = Some(input_manager.mouse_position());
-            if self
-                .core
-                .window
-                .set_cursor_grab(CursorGrabMode::Confined)
-                .is_err()
-            {
-                let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-            }
-            self.core.window.set_cursor_visible(false);
+            self.core.capture_cursor();
             self.editor.viewport.cursor_locked = true;
             input_manager.set_use_raw_mouse(true);
         } else if !camera_dragging && self.editor.viewport.cursor_locked {
-            let _ = self.core.window.set_cursor_grab(CursorGrabMode::None);
-            if let Some((x, y)) = self.editor.viewport.drag_start_cursor_pos.take() {
-                let pos = winit::dpi::PhysicalPosition::new(x as f64, y as f64);
-                let _ = self.core.window.set_cursor_position(pos);
+            let start = self.editor.viewport.drag_start_cursor_pos.take();
+            if let Some(window) = self.core.output.window() {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                if let Some((x, y)) = start {
+                    let pos = winit::dpi::PhysicalPosition::new(x as f64, y as f64);
+                    let _ = window.set_cursor_position(pos);
+                }
+                window.set_cursor_visible(true);
             }
-            self.core.window.set_cursor_visible(true);
             self.editor.viewport.cursor_locked = false;
             input_manager.set_use_raw_mouse(false);
         }

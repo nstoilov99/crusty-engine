@@ -156,6 +156,19 @@ pub struct CrustyTextureUpload {
     pub height: u32,
 }
 
+/// What one finished headless frame produced (see `RenderOutput::Offscreen`).
+pub struct FrameOutput {
+    pub counters: crate::engine::rendering::counters::RenderCounters,
+    /// The frame's pixels, when it was one of the frames to capture.
+    pub capture: Option<CapturedFrame>,
+}
+
+/// A frame read back from the offscreen target, as RGBA8 rows from the top.
+pub struct CapturedFrame {
+    pub size: [u32; 2],
+    pub rgba: Vec<u8>,
+}
+
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
@@ -177,6 +190,12 @@ pub enum RenderEvent {
     },
     RenderError {
         message: String,
+    },
+    /// Headless only: the GPU has finished this frame.
+    FrameFinished {
+        frame_number: u64,
+        /// The error says why the frame did not render.
+        result: Result<FrameOutput, String>,
     },
     /// Asset id → crusty texture id for uploads the render thread finished.
     #[cfg(feature = "editor")]

@@ -14,9 +14,9 @@ use glam::{IVec2, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
+use rust_engine::engine::rendering::common::GpuAllocator;
 use rust_engine::engine::rendering::rendering_3d::mesh_manager::MeshManager;
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 const SCENE: &str = "scenes/greybox.scene";
 
@@ -25,7 +25,7 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
-fn headless_allocator() -> Option<Arc<StandardMemoryAllocator>> {
+fn headless_allocator() -> Option<Arc<GpuAllocator>> {
     use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo, QueueFlags};
     use vulkano::instance::{Instance, InstanceCreateInfo};
     use vulkano::VulkanLibrary;
@@ -49,7 +49,7 @@ fn headless_allocator() -> Option<Arc<StandardMemoryAllocator>> {
         },
     )
     .ok()?;
-    Some(Arc::new(StandardMemoryAllocator::new_default(device)))
+    Some(Arc::new(GpuAllocator::new_default(device)))
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -63,11 +63,11 @@ struct Harness {
     world: hecs::World,
     meshes: MeshManager,
     collision: CollisionWorld,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
 }
 
 impl Harness {
-    fn new(allocator: Arc<StandardMemoryAllocator>) -> Self {
+    fn new(allocator: Arc<GpuAllocator>) -> Self {
         let mut streamer = WorldStreamer::default();
         let report = streamer.load_for_scene(SCENE);
         assert!(report.disabled.is_none(), "{:?}", report.disabled);
@@ -175,6 +175,56 @@ impl Harness {
         };
         self.streamer.flush(&mut ctx);
     }
+}
+
+// ------------------------------------------------- synchronous (headless)
+
+/// A headless run sets `synchronous`: one update leaves the whole load ring
+/// resident with nothing pending, so no frame depends on how fast IO was.
+#[test]
+fn synchronous_streaming_finishes_inside_one_update() {
+    init_content();
+    let Some(allocator) = headless_allocator() else {
+        eprintln!("skipping: no Vulkan device");
+        return;
+    };
+    let mut h = Harness::new(allocator);
+    h.streamer.synchronous = true;
+
+    let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
+    h.tick(home);
+    assert_eq!(
+        h.streamer.resident_cell_count(),
+        h.expected_ring(IVec2::ZERO)
+    );
+    assert_eq!(h.streamer.in_flight_count(), 0);
+    assert_eq!(h.streamer.ready_queue_depth(), 0);
+    let at_home = h.cell_guids();
+
+    // Four cells east: the far cells unload and the new ring loads, again
+    // in a single update.
+    let east = home + Vec3::new(4.0 * CHUNK_SIZE, 0.0, 0.0);
+    h.tick(east);
+    let east_cell = world_grid::chunk_coord(east);
+    let r_load = h.streamer.config.r_load;
+    let r_unload = h.streamer.config.r_unload;
+    let resident = h.cell_guids();
+    assert_eq!(h.streamer.in_flight_count(), 0);
+    assert!(resident
+        .keys()
+        .all(|c| chebyshev(*c, east_cell) <= r_unload));
+    assert_eq!(
+        resident
+            .keys()
+            .filter(|c| chebyshev(**c, east_cell) <= r_load)
+            .count(),
+        h.expected_ring(east_cell)
+    );
+    assert!(
+        at_home.keys().any(|c| !resident.contains_key(c)),
+        "cells behind the move unloaded"
+    );
+    h.flush();
 }
 
 // ----------------------------------------------------- collision parity

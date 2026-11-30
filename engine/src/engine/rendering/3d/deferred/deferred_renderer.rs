@@ -10,6 +10,7 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::ShadowPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::graph::RenderGraph;
@@ -37,7 +38,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::{Pipeline, PipelineBindPoint};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
@@ -55,7 +56,7 @@ pub struct DeferredRenderer {
     debug_draw_pass: DebugDrawPass,
     device: Arc<Device>,
     queue: Arc<Queue>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     debug_view: DebugView,
@@ -65,11 +66,13 @@ pub struct DeferredRenderer {
     default_material_set: Arc<DescriptorSet>,
     hdr_target: Arc<ImageView>,
     composite_render_pass: Arc<RenderPass>,
-    composite_present_render_pass: Arc<RenderPass>,
+    /// `None` on a device without `khr_swapchain` (headless): the
+    /// `PresentSrc` layout does not exist there.
+    composite_present_render_pass: Option<Arc<RenderPass>>,
     framebuffer_cache: HashMap<usize, Arc<Framebuffer>>,
     grid_framebuffer_cache: HashMap<usize, Arc<Framebuffer>>,
     grid_render_pass: Arc<RenderPass>,
-    grid_present_render_pass: Arc<RenderPass>,
+    grid_present_render_pass: Option<Arc<RenderPass>>,
     plankton_system: PlanktonSystem,
     skin_binds: SkinBindCache,
 }
@@ -89,7 +92,7 @@ struct PassSkinBind {
 }
 
 impl PassSkinBind {
-    fn new(allocator: &Arc<StandardMemoryAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
+    fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
         let make = || -> Result<Subbuffer<[[f32; 4]; 4]>, Box<dyn std::error::Error>> {
             Ok(vulkano::buffer::Buffer::from_data(
                 allocator.clone(),
@@ -167,7 +170,7 @@ struct SkinBindCache {
 }
 
 impl SkinBindCache {
-    fn new(allocator: &Arc<StandardMemoryAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
+    fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
         let identity_region = vulkano::buffer::Buffer::from_iter(
             allocator.clone(),
             vulkano::buffer::BufferCreateInfo {
@@ -209,6 +212,8 @@ impl SkinBindCache {
     }
 }
 
+const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DebugView {
     None,
@@ -220,7 +225,7 @@ pub enum DebugView {
 }
 
 fn create_hdr_target(
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     width: u32,
     height: u32,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
@@ -239,7 +244,7 @@ fn create_hdr_target(
 }
 
 fn create_ssao_fallback(
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
@@ -297,7 +302,7 @@ impl DeferredRenderer {
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         width: u32,
@@ -355,22 +360,27 @@ impl DeferredRenderer {
         // ShaderReadOnlyOptimal final layout above is illegal there — presenting
         // needs PresentSrc instead. Pipelines are shared (render-pass
         // compatibility ignores initial/final layouts).
-        let composite_present_render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: Format::B8G8R8A8_SRGB,
-                    samples: 1,
-                    load_op: Clear,
-                    store_op: Store,
-                    final_layout: vulkano::image::ImageLayout::PresentSrc,
+        let can_present = device.enabled_extensions().khr_swapchain;
+        let composite_present_render_pass = if can_present {
+            Some(vulkano::single_pass_renderpass!(
+                device.clone(),
+                attachments: {
+                    color: {
+                        format: Format::B8G8R8A8_SRGB,
+                        samples: 1,
+                        load_op: Clear,
+                        store_op: Store,
+                        final_layout: vulkano::image::ImageLayout::PresentSrc,
+                    }
+                },
+                pass: {
+                    color: [color],
+                    depth_stencil: {}
                 }
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {}
-            }
-        )?;
+            )?)
+        } else {
+            None
+        };
 
         let composite_pass = CompositePass::new(device.clone(), composite_render_pass.clone())?;
 
@@ -438,8 +448,13 @@ impl DeferredRenderer {
         };
         let grid_render_pass =
             make_grid_render_pass(vulkano::image::ImageLayout::ShaderReadOnlyOptimal)?;
-        let grid_present_render_pass =
-            make_grid_render_pass(vulkano::image::ImageLayout::PresentSrc)?;
+        let grid_present_render_pass = if can_present {
+            Some(make_grid_render_pass(
+                vulkano::image::ImageLayout::PresentSrc,
+            )?)
+        } else {
+            None
+        };
 
         let grid_pass = GridPass::new(device.clone(), grid_render_pass.clone())?;
         let debug_draw_pass = DebugDrawPass::new(device.clone(), grid_render_pass.clone())?;
@@ -732,7 +747,9 @@ impl DeferredRenderer {
         }
 
         let render_pass = if present {
-            self.composite_present_render_pass.clone()
+            self.composite_present_render_pass
+                .clone()
+                .ok_or(NO_SWAPCHAIN)?
         } else {
             self.composite_render_pass.clone()
         };
@@ -762,7 +779,7 @@ impl DeferredRenderer {
         }
 
         let render_pass = if present {
-            self.grid_present_render_pass.clone()
+            self.grid_present_render_pass.clone().ok_or(NO_SWAPCHAIN)?
         } else {
             self.grid_render_pass.clone()
         };
@@ -1220,6 +1237,7 @@ impl DeferredRenderer {
         graph.execute(&mut builder)?;
         drop(graph);
         self.render_counters = counters.into_inner();
+        self.render_counters.gpu_memory_bytes = self.allocator.live_bytes();
 
         let command_buffer = {
             crate::profile_scope!("command_buffer_build");

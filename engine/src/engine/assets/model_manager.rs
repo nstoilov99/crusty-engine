@@ -1,8 +1,8 @@
+use crate::engine::rendering::common::GpuAllocator;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::device::Device;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 use super::asset_source;
 use super::handle::{AssetId, Handle};
@@ -11,12 +11,12 @@ use super::model_loader::{load_model, load_model_from_bytes, Model};
 /// Manages 3D model loading and caching
 pub struct ModelManager {
     _device: Arc<Device>,
-    _allocator: Arc<StandardMemoryAllocator>,
+    _allocator: Arc<GpuAllocator>,
     cache: RwLock<HashMap<AssetId, Arc<Model>>>,
 }
 
 impl ModelManager {
-    pub fn new(device: Arc<Device>, allocator: Arc<StandardMemoryAllocator>) -> Self {
+    pub fn new(device: Arc<Device>, allocator: Arc<GpuAllocator>) -> Self {
         Self {
             _device: device,
             _allocator: allocator,

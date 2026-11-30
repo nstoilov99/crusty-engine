@@ -1,14 +1,14 @@
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::format::Format;
 use vulkano::image::view::{ImageView, ImageViewCreateInfo};
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 /// Creates a depth buffer image and view
 pub fn create_depth_buffer(
     _device: Arc<Device>,
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: Arc<GpuAllocator>,
     width: u32,
     height: u32,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {

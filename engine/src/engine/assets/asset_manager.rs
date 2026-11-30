@@ -1,8 +1,8 @@
+use crate::engine::rendering::common::GpuAllocator;
 use glam::Vec3;
 use std::sync::Arc;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::device::{Device, Queue};
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 use super::model_manager::ModelManager;
 use super::texture_manager::TextureManager;
@@ -18,14 +18,14 @@ pub struct AssetManager {
     pub models: ModelManager,
     pub meshes: Arc<parking_lot::RwLock<MeshManager>>,
     pub audio: AudioAssetManager,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
 }
 
 impl AssetManager {
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> Self {
         Self {

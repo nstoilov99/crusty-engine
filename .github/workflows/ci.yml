@@ -115,6 +115,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers vulkan-tools \
+            vulkan-validationlayers \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxi-dev libxcursor-dev libxrandr-dev
 
@@ -138,10 +139,17 @@ jobs:
       - name: Build (editor feature)
         run: cargo build -p game_client --features editor
 
+      # lavapipe (mesa-vulkan-drivers) is this job's Vulkan device, so the
+      # headless tests must run here: with the variable set, a missing device
+      # or validation layer fails them instead of skipping.
       - name: Test (default features)
+        env:
+          CRUSTY_REQUIRE_GPU_TESTS: "1"
         run: cargo test --workspace --lib --tests
 
       - name: Test (editor feature)
+        env:
+          CRUSTY_REQUIRE_GPU_TESTS: "1"
         run: cargo test --workspace --lib --tests --features editor
 
       - name: Clippy (default features)

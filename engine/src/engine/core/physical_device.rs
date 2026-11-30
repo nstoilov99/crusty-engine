@@ -2,11 +2,17 @@
 
 use std::sync::Arc;
 use vulkano::device::physical::PhysicalDevice;
-use vulkano::device::{DeviceExtensions, QueueFlags};
+use vulkano::device::DeviceExtensions;
 use vulkano::instance::Instance;
+use vulkano::swapchain::Surface;
 
-/// Selects best GPU: must have graphics queue + swapchain, prefers discrete GPU
-pub fn select_physical_device(instance: Arc<Instance>) -> Result<Arc<PhysicalDevice>, String> {
+/// Selects best GPU, preferring a discrete one. With a `surface` the device
+/// must have the swapchain extension and a graphics queue that can present
+/// to it; without one (headless) a graphics queue is enough.
+pub fn select_physical_device(
+    instance: Arc<Instance>,
+    surface: Option<&Arc<Surface>>,
+) -> Result<Arc<PhysicalDevice>, String> {
     let devices: Vec<_> = instance
         .enumerate_physical_devices()
         .map_err(|e| format!("Failed to enumerate devices: {}", e))?
@@ -20,18 +26,14 @@ pub fn select_physical_device(instance: Arc<Instance>) -> Result<Arc<PhysicalDev
 
     let device = devices
         .into_iter()
+        .filter(|d| super::logical_device::graphics_queue_family(d, surface).is_some())
         .filter(|d| {
-            // Must have graphics queue
-            d.queue_family_properties()
-                .iter()
-                .any(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))
-        })
-        .filter(|d| {
-            // Must support swapchain extension
-            d.supported_extensions().contains(&DeviceExtensions {
-                khr_swapchain: true,
-                ..DeviceExtensions::empty()
-            })
+            // Must support swapchain extension, unless nothing is presented
+            surface.is_none()
+                || d.supported_extensions().contains(&DeviceExtensions {
+                    khr_swapchain: true,
+                    ..DeviceExtensions::empty()
+                })
         })
         .min_by_key(|d| {
             // Prefer discrete GPU over integrated

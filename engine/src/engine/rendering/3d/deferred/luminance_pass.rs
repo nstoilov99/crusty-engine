@@ -1,4 +1,5 @@
 use super::pass_pipeline::PassPipelineBuilder;
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
 use std::sync::Arc;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -8,7 +9,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
@@ -57,7 +58,7 @@ pub struct LuminancePass {
 impl LuminancePass {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let sampler = Sampler::new(
             device.clone(),
@@ -172,7 +173,7 @@ impl LuminancePass {
 
     #[allow(clippy::type_complexity)]
     fn create_levels(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         render_pass: &Arc<RenderPass>,
         persistent_1x1: &Arc<ImageView>,
     ) -> Result<(Vec<Arc<ImageView>>, Vec<Arc<Framebuffer>>, Vec<u32>), Box<dyn std::error::Error>>
@@ -223,7 +224,7 @@ impl LuminancePass {
 
     pub fn resize(
         &mut self,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (images, framebuffers, sizes) =
             Self::create_levels(allocator, &self.render_pass, &self.persistent_1x1)?;

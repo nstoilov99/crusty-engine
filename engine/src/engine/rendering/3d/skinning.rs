@@ -45,13 +45,14 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use crate::engine::rendering::common::GpuAllocator;
 use glam::Mat4;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::DeviceOwned;
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::DeviceSize;
 
 /// Fence-ring slots (the render thread's ring) — release markers are keyed
@@ -193,7 +194,7 @@ struct RegionResidency {
 
 /// Main-thread palette writer over the SSBO ring.
 pub struct SkinningBackend {
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     sync: Arc<PaletteRingSync>,
     buffer: Subbuffer<[[f32; 16]]>,
     /// Region capacity in matrices; region byte size is a multiple of
@@ -228,15 +229,18 @@ pub struct SkinningBackend {
 }
 
 impl SkinningBackend {
-    pub fn new(
-        allocator: Arc<StandardMemoryAllocator>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(allocator: Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
+        // 256 is the largest `minStorageBufferOffsetAlignment` Vulkan lets a
+        // device report, so it satisfies every device. Using the device's own
+        // (smaller) value would size the rings, and so
+        // `RenderCounters::gpu_memory_bytes`, differently per driver.
         let align: DeviceSize = allocator
             .device()
             .physical_device()
             .properties()
             .min_storage_buffer_offset_alignment
-            .as_devicesize();
+            .as_devicesize()
+            .max(256);
         let align_mats = align.div_ceil(MAT_BYTES).max(1);
         let region_capacity = round_up(INITIAL_REGION_MATS, align_mats);
         let buffer = Self::alloc_buffer(&allocator, region_capacity)?;
@@ -277,7 +281,7 @@ impl SkinningBackend {
     /// Allocate a ring buffer of `4 * capacity` matrices and write the
     /// identity matrix into element 0 of each region.
     fn alloc_buffer(
-        allocator: &Arc<StandardMemoryAllocator>,
+        allocator: &Arc<GpuAllocator>,
         capacity: DeviceSize,
     ) -> Result<Subbuffer<[[f32; 16]]>, Box<dyn std::error::Error>> {
         let buffer = Buffer::new_slice::<[f32; 16]>(
@@ -304,7 +308,7 @@ impl SkinningBackend {
     /// Allocate an instance-metadata ring buffer of `4 * capacity` instances.
     /// No identity element — every draw's instances are written each frame.
     fn alloc_inst_buffer(
-        allocator: &Arc<StandardMemoryAllocator>,
+        allocator: &Arc<GpuAllocator>,
         capacity: DeviceSize,
     ) -> Result<Subbuffer<[InstanceData]>, Box<dyn std::error::Error>> {
         Ok(Buffer::new_slice::<InstanceData>(
@@ -540,7 +544,7 @@ impl SkinningBackend {
     /// These paths record a fresh buffer per call (no reuse), so no ring
     /// discipline applies.
     pub fn create_preview_set(
-        allocator: &Arc<StandardMemoryAllocator>,
+        allocator: &Arc<GpuAllocator>,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
         set_layout: Arc<DescriptorSetLayout>,
         palette: &[Mat4],

@@ -12,24 +12,38 @@ pub struct LogicalDeviceContext {
     pub queue: Arc<Queue>,   // For submitting commands
 }
 
-/// Creates logical device with queue that supports graphics + present
-pub fn create_logical_device(
-    physical_device: Arc<PhysicalDevice>,
-    surface: Arc<Surface>,
-) -> Result<LogicalDeviceContext, Box<dyn std::error::Error>> {
-    // Find queue family that supports graphics AND present
-    let queue_family_index = physical_device
+/// The first queue family that supports graphics and, when there is a
+/// `surface`, presenting to it. Device selection and device creation share
+/// this rule, so a device is only chosen if it can be created.
+pub(super) fn graphics_queue_family(
+    physical_device: &PhysicalDevice,
+    surface: Option<&Arc<Surface>>,
+) -> Option<u32> {
+    physical_device
         .queue_family_properties()
         .iter()
         .enumerate()
         .position(|(i, q)| {
             let has_graphics = q.queue_flags.intersects(QueueFlags::GRAPHICS);
-            let has_present = physical_device
-                .surface_support(i as u32, &surface)
-                .unwrap_or(false);
+            let has_present = surface.is_none_or(|surface| {
+                physical_device
+                    .surface_support(i as u32, surface)
+                    .unwrap_or(false)
+            });
             has_graphics && has_present
         })
-        .ok_or("No suitable queue family found")? as u32;
+        .map(|index| index as u32)
+}
+
+/// Creates logical device with queue that supports graphics + present.
+/// With no `surface` (headless) the queue only needs graphics, and
+/// `khr_swapchain` is not enabled.
+pub fn create_logical_device(
+    physical_device: Arc<PhysicalDevice>,
+    surface: Option<&Arc<Surface>>,
+) -> Result<LogicalDeviceContext, Box<dyn std::error::Error>> {
+    let queue_family_index =
+        graphics_queue_family(&physical_device, surface).ok_or("No suitable queue family found")?;
 
     let (device, mut queues) = Device::new(
         physical_device,
@@ -39,7 +53,7 @@ pub fn create_logical_device(
                 ..Default::default()
             }],
             enabled_extensions: DeviceExtensions {
-                khr_swapchain: true, // Required for presenting to screen
+                khr_swapchain: surface.is_some(), // Required for presenting to screen
                 ..DeviceExtensions::empty()
             },
             ..Default::default()

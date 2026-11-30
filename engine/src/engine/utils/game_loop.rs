@@ -23,14 +23,18 @@ impl GameLoop {
 
     /// Call this once per frame to update delta time
     /// Returns delta time in seconds
+    ///
+    /// In a headless run this is the frame clock's step (`utils::clock`),
+    /// whatever the wall clock says.
     pub fn tick(&mut self) -> f32 {
         let now = Instant::now();
-        self.delta_time = (now - self.last_frame).as_secs_f32();
+        self.delta_time = match super::clock::frame_step() {
+            Some(step) => step,
+            // Cap delta time to prevent "spiral of death"
+            // If game freezes for 5 seconds, don't try to catch up
+            None => (now - self.last_frame).as_secs_f32().min(0.1), // Max 100ms (10 FPS minimum)
+        };
         self.last_frame = now;
-
-        // Cap delta time to prevent "spiral of death"
-        // If game freezes for 5 seconds, don't try to catch up
-        self.delta_time = self.delta_time.min(0.1); // Max 100ms (10 FPS minimum)
 
         // Update FPS counter
         self.frame_count += 1;

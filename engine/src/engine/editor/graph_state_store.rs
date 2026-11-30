@@ -111,6 +111,9 @@ impl GraphStateStore {
     /// `content_root`. A missing or unparsable file is simply an empty store:
     /// losing a remembered viewport is not worth an error path.
     pub fn load(content_root: &Path) -> Self {
+        if crate::engine::utils::user_files::ignored() {
+            return Self::default();
+        }
         let mut store: Self = std::fs::read_to_string(Self::path())
             .ok()
             .and_then(|t| ron::from_str(&t).ok())
@@ -126,6 +129,9 @@ impl GraphStateStore {
     }
 
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if crate::engine::utils::user_files::ignored() {
+            return Ok(());
+        }
         let text = ron::ser::to_string_pretty(self, Default::default())?;
         std::fs::write(Self::path(), text)?;
         Ok(())

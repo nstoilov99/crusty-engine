@@ -251,6 +251,9 @@ pub struct WorldStreamer {
     /// Editor mode: keep the entire world resident instead of rings around
     /// the streaming center.
     pub full_world: bool,
+    /// Headless: every load the frame asks for finishes inside that frame,
+    /// with no time budget, so two runs stream identically.
+    pub synchronous: bool,
     pub(super) world: Option<LoadedWorld>,
     current_zone: Option<u32>,
     /// Lifecycle execution state (IO worker, residency, in-flight tokens).

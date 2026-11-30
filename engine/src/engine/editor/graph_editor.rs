@@ -2462,7 +2462,7 @@ impl GraphEditorState {
         if let Some(scope) = &mut self.rule_scope {
             if scope.child.doc.node(region_node).is_some() {
                 scope.child.select_only(region_node);
-                scope.child.flash = Some((region_node, Instant::now()));
+                scope.child.flash = Some((region_node, crate::engine::utils::clock::now()));
             }
         }
         true
@@ -3142,14 +3142,14 @@ impl Watch {
     pub fn observe(&mut self, value: &str) {
         if self.last.as_deref() != Some(value) {
             self.last = Some(value.to_string());
-            self.changed_at = Some(Instant::now());
+            self.changed_at = Some(crate::engine::utils::clock::now());
         }
     }
 
     /// Seconds since the value last changed, once past `after`. `None` while
     /// it is fresh, or when nothing has ever arrived.
     pub fn stale_for(&self, after: f32) -> Option<f32> {
-        let secs = self.changed_at?.elapsed().as_secs_f32();
+        let secs = crate::engine::utils::clock::elapsed(self.changed_at?).as_secs_f32();
         (secs > after).then_some(secs)
     }
 }
@@ -3342,7 +3342,7 @@ impl GraphEditorState {
         self.stack.mark_saved();
         self.migrated = false;
         self.dirty = false;
-        self.last_saved_at = Some(Instant::now());
+        self.last_saved_at = Some(crate::engine::utils::clock::now());
         // A save is a recompile point for the Preview panel: the files this
         // document nests may have changed since its plan was built.
         self.revision += 1;
@@ -4778,10 +4778,10 @@ impl GraphEditorState {
     /// Post a transient canvas message and drop any that have expired.
     pub fn toast(&mut self, text: impl Into<String>) {
         self.toasts
-            .retain(|t| t.at.elapsed().as_millis() < TOAST_MS);
+            .retain(|t| crate::engine::utils::clock::elapsed(t.at).as_millis() < TOAST_MS);
         self.toasts.push(CanvasToast {
             text: text.into(),
-            at: Instant::now(),
+            at: crate::engine::utils::clock::now(),
         });
     }
 

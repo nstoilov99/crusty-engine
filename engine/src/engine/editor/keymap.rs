@@ -724,6 +724,9 @@ impl Keymap {
     /// defaults and a message, because an editor that will not open is a worse
     /// outcome than an editor with the stock bindings.
     pub fn load() -> (Keymap, Vec<String>) {
+        if crate::engine::utils::user_files::ignored() {
+            return (Keymap::default(), Vec::new());
+        }
         let Ok(text) = std::fs::read_to_string(Self::path()) else {
             // No file is the normal case, not a problem.
             return (Keymap::default(), Vec::new());
@@ -790,6 +793,9 @@ impl Keymap {
     }
 
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if crate::engine::utils::user_files::ignored() {
+            return Ok(());
+        }
         let s = ron::ser::to_string_pretty(&self.to_file(), Default::default())?;
         std::fs::write(Self::path(), s)?;
         Ok(())

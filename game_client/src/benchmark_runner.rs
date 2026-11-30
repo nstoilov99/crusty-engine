@@ -120,7 +120,9 @@ impl ApplicationHandler for BenchmarkApp {
                 event_loop.exit();
             }
             WindowEvent::Resized(_) => {
-                runner.renderer.swapchain_state.recreate_swapchain = true;
+                if let Some(swapchain) = &mut runner.renderer.swapchain_state {
+                    swapchain.recreate_swapchain = true;
+                }
             }
             WindowEvent::RedrawRequested => {
                 if let Err(error) = runner.render() {
@@ -210,9 +212,10 @@ impl BenchmarkRunner {
         let mut renderer = Renderer::new_with_present_mode(
             window.clone(),
             benchmark_present_mode_preference(&config),
+            false,
         )?;
         let actual_present_mode = renderer
-            .swapchain_state
+            .swapchain_mut()?
             .swapchain
             .create_info()
             .present_mode;
@@ -373,7 +376,7 @@ impl BenchmarkRunner {
         );
         let light_data = render_loop::prepare_light_data(self.game_world.hecs(), &self.renderer);
 
-        if self.renderer.swapchain_state.recreate_swapchain {
+        if self.renderer.swapchain_mut()?.recreate_swapchain {
             match render_loop::handle_swapchain_recreation(
                 &mut self.renderer,
                 &mut self.deferred_renderer,
@@ -431,7 +434,7 @@ impl BenchmarkRunner {
                 .then_swapchain_present(
                     self.renderer.gpu.queue.clone(),
                     vulkano::swapchain::SwapchainPresentInfo::swapchain_image_index(
-                        self.renderer.swapchain_state.swapchain.clone(),
+                        self.renderer.swapchain_mut()?.swapchain.clone(),
                         image_index,
                     ),
                 )
@@ -493,7 +496,7 @@ impl BenchmarkRunner {
             present_mode: format!(
                 "{:?}",
                 self.renderer
-                    .swapchain_state
+                    .swapchain_mut()?
                     .swapchain
                     .create_info()
                     .present_mode

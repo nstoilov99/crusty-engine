@@ -76,7 +76,9 @@ fn is_editor_visible(world: &World, entity: hecs::Entity) -> bool {
 struct DrawRecord {
     material_index: usize,
     mesh_idx: usize,
-    mat_ptr: usize,
+    /// The material's number in this frame, by first use in the entity walk
+    /// (see [`MaterialOrder`]). Not its address: that changes every run.
+    mat_order: u32,
     in_camera: bool,
     is_skinned: bool,
     /// Push order — sort tiebreak so `sort_unstable_by_key` stays
@@ -89,11 +91,29 @@ struct DrawRecord {
 
 impl DrawRecord {
     /// Batch identity — one draw call per distinct key. `mesh_idx` names the
-    /// GPU submesh (its vertex/index buffers); the material set's Arc pointer
-    /// is stable per cached material, so it splits batches by material
-    /// cheaply (same discriminator the geometry pass uses for rebinds).
-    fn batch_key(&self) -> (usize, usize, usize) {
-        (self.material_index, self.mesh_idx, self.mat_ptr)
+    /// GPU submesh (its vertex/index buffers); `mat_order` is one number per
+    /// material descriptor set, so it splits batches by material.
+    fn batch_key(&self) -> (usize, usize, u32) {
+        (self.material_index, self.mesh_idx, self.mat_order)
+    }
+}
+
+/// Numbers the material descriptor sets a frame uses, in order of first use.
+/// Sorting by this number instead of the set's address keeps draw order, and
+/// with it `RenderCounters::material_changes`, the same from run to run.
+#[derive(Default)]
+struct MaterialOrder(std::collections::HashMap<usize, u32>);
+
+impl MaterialOrder {
+    fn of(&mut self, set: &Arc<DescriptorSet>) -> u32 {
+        self.of_key(Arc::as_ptr(set) as usize)
+    }
+
+    /// The number for a set identified by `key` (its address): the next
+    /// free one on first use, the same one after.
+    fn of_key(&mut self, key: usize) -> u32 {
+        let next = self.0.len() as u32;
+        *self.0.entry(key).or_insert(next)
     }
 }
 
@@ -102,8 +122,15 @@ impl DrawRecord {
 /// sort is deterministic frame to frame and allocates no merge scratch
 /// (the stable `sort_by_key` would, every frame, on the hot path).
 fn sort_draw_records(records: &mut [DrawRecord]) {
-    records
-        .sort_unstable_by_key(|r| (r.material_index, r.mesh_idx, r.mat_ptr, !r.in_camera, r.seq));
+    records.sort_unstable_by_key(|r| {
+        (
+            r.material_index,
+            r.mesh_idx,
+            r.mat_order,
+            !r.in_camera,
+            r.seq,
+        )
+    });
 }
 
 thread_local! {
@@ -112,6 +139,8 @@ thread_local! {
     /// would be a steady-state allocation on the hot path (review F1).
     static DRAW_RECORDS: std::cell::RefCell<Vec<DrawRecord>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// Reused like `DRAW_RECORDS`; cleared at the start of every frame.
+    static MATERIAL_ORDER: std::cell::RefCell<MaterialOrder> = Default::default();
 }
 
 /// Prepare mesh render data from ECS world into a reusable buffer.
@@ -165,6 +194,8 @@ pub fn prepare_mesh_data(
     // here, in entity iteration order — the ring's upload gate (R6) keys on
     // that write sequence and is untouched by batching.
     let mut records = DRAW_RECORDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let mut material_order = MATERIAL_ORDER.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    material_order.0.clear();
 
     for (entity, (_transform, mesh_renderer, skeleton)) in world
         .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
@@ -247,7 +278,7 @@ pub fn prepare_mesh_data(
                 records.push(DrawRecord {
                     material_index: mesh_renderer.material_index,
                     mesh_idx,
-                    mat_ptr: Arc::as_ptr(&mat_set) as usize,
+                    mat_order: material_order.of(&mat_set),
                     in_camera,
                     is_skinned,
                     seq: records.len() as u32,
@@ -334,6 +365,7 @@ pub fn prepare_mesh_data(
     // Return the scratch (cleared so material-set Arcs drop now, capacity kept).
     records.clear();
     DRAW_RECORDS.with(|r| *r.borrow_mut() = records);
+    MATERIAL_ORDER.with(|m| *m.borrow_mut() = material_order);
 
     skinning.end_frame()
 }
@@ -396,20 +428,18 @@ pub fn handle_swapchain_recreation(
 ) -> Result<bool, Box<dyn std::error::Error>> {
     use rust_engine::engine::core::swapchain::recreate_swapchain;
 
-    match recreate_swapchain(
-        renderer.gpu.device.clone(),
-        renderer.swapchain_state.surface.clone(),
-        renderer.swapchain_state.swapchain.clone(),
-    ) {
+    let device = renderer.gpu.device.clone();
+    let state = renderer.swapchain_mut()?;
+    match recreate_swapchain(device, state.surface.clone(), state.swapchain.clone()) {
         Ok((new_swapchain, new_images)) => {
             // Check if window is minimized
             if new_images.is_empty() {
-                renderer.swapchain_state.recreate_swapchain = false;
+                state.recreate_swapchain = false;
                 return Ok(false);
             }
 
-            renderer.swapchain_state.swapchain = new_swapchain;
-            renderer.swapchain_state.images = new_images.clone();
+            state.swapchain = new_swapchain;
+            state.images = new_images.clone();
 
             // NOTE: Do NOT update camera aspect ratio here!
             // The camera should use VIEWPORT PANEL dimensions, not window dimensions.
@@ -422,7 +452,7 @@ pub fn handle_swapchain_recreation(
             // - Recreating at window size caused stretching after minimize/restore
             deferred_renderer.clear_framebuffer_cache();
 
-            renderer.swapchain_state.recreate_swapchain = false;
+            state.recreate_swapchain = false;
             Ok(true)
         }
         Err(e) => {
@@ -436,17 +466,20 @@ pub fn handle_swapchain_recreation(
 pub fn acquire_swapchain_image(renderer: &mut Renderer) -> AcquireResult {
     rust_engine::profile_scope!("acquire_swapchain_image");
 
-    match acquire_next_image(renderer.swapchain_state.swapchain.clone(), None) {
+    let state = renderer
+        .swapchain_mut()
+        .map_err(|e| SwapchainError::AcquireFailed(e.to_string()))?;
+    match acquire_next_image(state.swapchain.clone(), None) {
         Ok((image_index, suboptimal, acquire_future)) => {
             if suboptimal {
-                renderer.swapchain_state.recreate_swapchain = true;
+                state.recreate_swapchain = true;
             }
-            let target_image = renderer.swapchain_state.images[image_index as usize].clone();
+            let target_image = state.images[image_index as usize].clone();
             Ok((image_index, target_image, acquire_future.boxed()))
         }
         Err(e) => match e {
             Validated::Error(VulkanError::OutOfDate) => {
-                renderer.swapchain_state.recreate_swapchain = true;
+                state.recreate_swapchain = true;
                 Err(SwapchainError::OutOfDate)
             }
             _ => Err(SwapchainError::AcquireFailed(format!("{:?}", e))),
@@ -656,11 +689,11 @@ pub fn prepare_plankton_data(
 mod tests {
     use super::*;
 
-    fn rec(material_index: usize, mesh_idx: usize, mat_ptr: usize, in_camera: bool) -> DrawRecord {
+    fn rec(material_index: usize, mesh_idx: usize, mat_order: u32, in_camera: bool) -> DrawRecord {
         DrawRecord {
             material_index,
             mesh_idx,
-            mat_ptr,
+            mat_order,
             in_camera,
             is_skinned: false,
             seq: 0,
@@ -668,6 +701,19 @@ mod tests {
             palette_base: 0,
             mat_set: None,
         }
+    }
+
+    /// Sorting must not see addresses: the same materials, used in the same
+    /// order, get the same numbers wherever they happen to be allocated.
+    #[test]
+    fn material_order_follows_first_use_not_address() {
+        let (a, b, c) = (0x9000usize, 0x1000usize, 0x5000usize);
+        let mut order = MaterialOrder::default();
+        let numbers: Vec<u32> = [a, b, a, c, b]
+            .into_iter()
+            .map(|address| order.of_key(address))
+            .collect();
+        assert_eq!(numbers, [0, 1, 0, 2, 1]);
     }
 
     /// Batching invariants (P7): equal batch keys adjacent after the sort,

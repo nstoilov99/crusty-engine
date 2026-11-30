@@ -643,7 +643,7 @@ pub struct EntityGuid(pub uuid::Uuid);
 
 impl EntityGuid {
     pub fn new() -> Self {
-        Self(uuid::Uuid::new_v4())
+        Self(crate::engine::utils::run_seed::new_uuid())
     }
 
     pub fn from_string(s: &str) -> Option<Self> {

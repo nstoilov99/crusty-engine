@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::engine::rendering::common::GpuAllocator;
 use crusty_gui::context::Ui;
 use crusty_gui::dock::{DockNode, DockState};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
@@ -19,7 +20,6 @@ use vulkano::command_buffer::PrimaryAutoCommandBuffer;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::swapchain::{self, Surface, Swapchain, SwapchainPresentInfo};
 use vulkano::sync::future::FenceSignalFuture;
 use vulkano::sync::GpuFuture;
@@ -107,7 +107,7 @@ impl CrustyFloatWindow {
         window: Arc<Window>,
         device: Arc<Device>,
         queue: Arc<Queue>,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         tab: String,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -117,8 +117,18 @@ impl CrustyFloatWindow {
         let format = images[0].format();
 
         let size = window.inner_size();
-        let gui = CrustyGui::new(device.clone(), [size.width as f32, size.height as f32]);
-        let mut renderer = CrustyRenderer::new(device, queue.clone(), format, gui.text_handle());
+        let gui = CrustyGui::new(
+            device.clone(),
+            memory_allocator.clone(),
+            [size.width as f32, size.height as f32],
+        );
+        let mut renderer = CrustyRenderer::new(
+            device,
+            queue.clone(),
+            memory_allocator.clone(),
+            format,
+            gui.text_handle(),
+        );
         let icons =
             renderer.load_hierarchy_icons(queue, memory_allocator, command_buffer_allocator);
 
@@ -284,7 +294,7 @@ impl CrustyFloatWindow {
     pub fn register_thumb(
         &mut self,
         queue: Arc<Queue>,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         id: crate::engine::assets::AssetId,
         rgba: &[u8],

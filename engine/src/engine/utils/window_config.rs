@@ -88,6 +88,9 @@ impl WindowConfig {
 
     /// Save config to the default file path
     pub fn save_to_default(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if super::user_files::ignored() {
+            return Ok(());
+        }
         self.save(&Self::default_path())
     }
 
@@ -99,6 +102,9 @@ impl WindowConfig {
 
     /// Load config from the default file path, or return default config
     pub fn load_or_default() -> Self {
+        if super::user_files::ignored() {
+            return Self::default();
+        }
         Self::load(&Self::default_path())
             .filter(|config| config.is_valid())
             .unwrap_or_default()

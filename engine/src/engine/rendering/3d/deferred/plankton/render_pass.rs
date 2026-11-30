@@ -1,5 +1,6 @@
 use super::super::pass_pipeline::PassPipelineBuilder;
 use super::pool::PlanktonPool;
+use crate::engine::rendering::common::GpuAllocator;
 use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::command_buffer::AutoCommandBufferBuilder;
@@ -10,7 +11,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::graphics::color_blend::{AttachmentBlend, BlendFactor, BlendOp};
 use vulkano::pipeline::graphics::input_assembly::PrimitiveTopology;
 use vulkano::pipeline::{GraphicsPipeline, PipelineBindPoint, PipelineLayout};
@@ -60,7 +61,7 @@ pub struct PlanktonRenderPass {
 impl PlanktonRenderPass {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<
             vulkano::command_buffer::allocator::StandardCommandBufferAllocator,
         >,
@@ -142,7 +143,7 @@ impl PlanktonRenderPass {
     }
 
     fn create_fallback_texture(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<
             vulkano::command_buffer::allocator::StandardCommandBufferAllocator,
         >,

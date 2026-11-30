@@ -1,4 +1,5 @@
 use super::pool::PlanktonPool;
+use crate::engine::rendering::common::GpuAllocator;
 use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::command_buffer::AutoCommandBufferBuilder;
@@ -9,7 +10,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::compute::ComputePipelineCreateInfo;
 use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{
@@ -56,7 +57,7 @@ pub struct PlanktonSimulatePass {
 impl PlanktonSimulatePass {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let cs = shader::load(device.clone())?
             .entry_point("main")
@@ -98,7 +99,7 @@ impl PlanktonSimulatePass {
     }
 
     fn create_fallback_noise(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
     ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
         let image = Image::new(
             allocator,

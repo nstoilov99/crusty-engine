@@ -14,6 +14,9 @@ pub struct RenderCounters {
     pub material_changes: u32,
     /// Number of entities that passed visibility checks and were rendered.
     pub visible_entities: u32,
+    /// Bytes of the buffers and images the engine holds on the GPU.
+    #[serde(default)]
+    pub gpu_memory_bytes: u64,
 }
 
 impl RenderCounters {

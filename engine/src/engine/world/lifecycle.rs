@@ -15,6 +15,7 @@ use crate::engine::assets::asset_source;
 use crate::engine::assets::model_loader::{load_model_from_bytes, Model};
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform};
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::mesh_manager::MeshManager;
 use game_shared::collision::format::fnv1a_64;
 use game_shared::world_grid;
@@ -22,7 +23,6 @@ use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 use super::streamer::{diff_ops, full_ops, WorldStreamer, ZoneChanged};
 
@@ -137,7 +137,7 @@ impl Drop for IoWorker {
 pub struct StreamingCtx<'a> {
     pub world: &'a mut hecs::World,
     pub meshes: &'a mut MeshManager,
-    pub allocator: Arc<StandardMemoryAllocator>,
+    pub allocator: Arc<GpuAllocator>,
     pub collision: &'a mut CollisionWorld,
 }
 
@@ -322,7 +322,11 @@ impl WorldStreamer {
     /// Cells before chunks (visuals first; chunk reads are tiny).
     fn dispatch(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {
         let world = self.world.as_ref().expect("active");
-        let max = self.config.max_in_flight;
+        let max = if self.synchronous {
+            usize::MAX
+        } else {
+            self.config.max_in_flight
+        };
 
         let mut requests: Vec<IoRequest> = Vec::new();
         {
@@ -381,7 +385,13 @@ impl WorldStreamer {
         let Some(worker) = rt.worker.as_ref() else {
             return;
         };
-        let drained: Vec<IoResult> = worker.rx.try_iter().collect();
+        let drained: Vec<IoResult> = if self.synchronous {
+            // One result per request, in request order (one worker thread).
+            let pending = rt.cells_in_flight.len() + rt.chunks_in_flight.len();
+            worker.rx.iter().take(pending).collect()
+        } else {
+            worker.rx.try_iter().collect()
+        };
         for result in drained {
             let current = match result.payload {
                 IoPayload::CellMesh(_) => rt.cells_in_flight.get(&result.coord),
@@ -412,7 +422,7 @@ impl WorldStreamer {
 
         let mut ops_done = 0usize;
         loop {
-            if ops_done > 0 && start.elapsed() >= budget {
+            if ops_done > 0 && !self.synchronous && start.elapsed() >= budget {
                 break;
             }
             if let Some(result) = self.runtime.ready.pop_front() {
@@ -554,11 +564,14 @@ impl WorldStreamer {
     /// releases meshes, removes chunks, cancels in-flight IO. Must run
     /// before scene swaps, tab parking, and asset hot-reload rebuilds.
     pub fn flush(&mut self, ctx: &mut StreamingCtx<'_>) {
-        let cells: Vec<IVec2> = self.runtime.resident_cells.keys().copied().collect();
+        // Sorted: hash order would vary entity and mesh-slot reuse per run.
+        let mut cells: Vec<IVec2> = self.runtime.resident_cells.keys().copied().collect();
+        cells.sort_by_key(|c| (c.y, c.x));
         for coord in cells {
             self.unload_cell(coord, ctx);
         }
-        let chunks: Vec<IVec2> = self.runtime.resident_chunks.iter().copied().collect();
+        let mut chunks: Vec<IVec2> = self.runtime.resident_chunks.iter().copied().collect();
+        chunks.sort_by_key(|c| (c.y, c.x));
         for coord in chunks {
             self.unload_chunk(coord, ctx);
         }

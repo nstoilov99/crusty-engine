@@ -76,6 +76,19 @@ impl TargetRenderer {
         cmd_alloc: Arc<StandardCommandBufferAllocator>,
         format: Format,
     ) -> Self {
+        let allocator = super::default_allocator(device.clone());
+        Self::with_allocator(allocator, device, queue, cmd_alloc, format)
+    }
+
+    /// Like [`new`](Self::new), with every buffer and image allocated from
+    /// the host's allocator, so the host can account for them.
+    pub fn with_allocator(
+        memory_allocator: super::SharedAllocator,
+        device: Arc<Device>,
+        queue: Arc<Queue>,
+        cmd_alloc: Arc<StandardCommandBufferAllocator>,
+        format: Format,
+    ) -> Self {
         let render_pass = vulkano::single_pass_renderpass!(
             device.clone(),
             attachments: {
@@ -111,9 +124,15 @@ impl TargetRenderer {
         .expect("failed to create clearing target render pass");
 
         // Starts at 1×1; the first `render` resizes it to the real target.
-        let offscreen = OffscreenTargets::new(device.clone(), format, [1, 1]);
+        let offscreen = OffscreenTargets::with_allocator(
+            memory_allocator.clone(),
+            device.clone(),
+            format,
+            [1, 1],
+        );
 
-        let ui = UiRenderer::new(
+        let ui = UiRenderer::with_allocator(
+            memory_allocator,
             device.clone(),
             Subpass::from(render_pass.clone(), 0).expect("render pass has subpass 0"),
         );

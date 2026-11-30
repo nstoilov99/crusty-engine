@@ -26,6 +26,7 @@ use std::sync::Arc;
 #[allow(clippy::type_complexity)]
 pub fn setup_asset_system(
     renderer: &Renderer,
+    watch_files: bool,
 ) -> Result<(Arc<AssetManager>, HotReloadWatcher, Receiver<ReloadEvent>), Box<dyn std::error::Error>>
 {
     let asset_manager = Arc::new(AssetManager::new(
@@ -39,11 +40,15 @@ pub fn setup_asset_system(
     let (reload_tx, reload_rx): (Sender<ReloadEvent>, Receiver<ReloadEvent>) = mpsc::channel();
 
     // Setup hot-reload watcher
+    // Without `watch_files` (headless) the watcher stays dormant: a file
+    // saved mid-run must not change which frame a reload lands on.
     let mut hot_reload = HotReloadWatcher::new(asset_manager.clone(), reload_tx);
-    let content_dir = rust_engine::assets::content_root();
-    hot_reload.watch_directory(&content_dir.to_string_lossy())?;
-    let duck_fs_path = rust_engine::assets::asset_source::resolve("models/Duck.glb");
-    hot_reload.track_asset(&duck_fs_path.to_string_lossy());
+    if watch_files {
+        let content_dir = rust_engine::assets::content_root();
+        hot_reload.watch_directory(&content_dir.to_string_lossy())?;
+        let duck_fs_path = rust_engine::assets::asset_source::resolve("models/Duck.glb");
+        hot_reload.track_asset(&duck_fs_path.to_string_lossy());
+    }
 
     Ok((asset_manager, hot_reload, reload_rx))
 }

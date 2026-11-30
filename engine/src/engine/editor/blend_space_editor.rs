@@ -289,7 +289,7 @@ impl BlendSpaceEditorState {
     /// then advance by the wall-clock frame time (capped so a stall does
     /// not leap). `mesh_assets` feeds the auto-pick.
     pub fn tick_preview(&mut self, mesh_assets: &[String]) {
-        let now = Instant::now();
+        let now = crate::engine::utils::clock::now();
         let dt = self
             .preview_last_frame
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))
@@ -345,7 +345,7 @@ impl BlendSpaceEditorState {
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         self.stack.mark_saved();
         self.dirty = false;
-        self.last_saved_at = Some(Instant::now());
+        self.last_saved_at = Some(crate::engine::utils::clock::now());
         Ok(())
     }
 
@@ -492,7 +492,7 @@ impl BlendSpaceEditorState {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), Instant::now()));
+        self.toast = Some((msg.into(), crate::engine::utils::clock::now()));
     }
 
     // ── document edits (apply + one undo entry each) ─────────────────────

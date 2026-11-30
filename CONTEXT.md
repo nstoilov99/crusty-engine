@@ -50,3 +50,24 @@ conversation use these words with exactly these meanings.
   the base result (attack over locomotion), then returns.
 - **Sync group** (minimal form): normalized-phase matching between clips in
   one blend node so cyclic clips blend without stutter.
+
+## Verification harness (M11)
+
+- **Headless run**: the client or the editor started with `--headless`. It
+  has no window, surface or swapchain, runs a fixed number of frames on a
+  fixed time step, and exits.
+- **Offscreen target**: the image a headless run renders into in place of a
+  swapchain image.
+- **Capture**: one frame of a headless run written to disk as a PNG, with
+  its render counters in `counters.json`.
+- **Frame time**: time that advances by the fixed step once per frame. In a
+  headless run it replaces the wall clock for simulation, UI and editor
+  timers.
+- **Run seed**: the `--seed` value every random source in a headless run is
+  derived from.
+- **User files**: the files that remember one person's editor (window
+  geometry, dock layout, preferences, key map, graph view state). A headless
+  run ignores them.
+- **Logical bytes**: the size the engine asked for when it created a buffer
+  or image. `gpu_memory_bytes` is a sum of logical bytes, so it is the same
+  on every driver.

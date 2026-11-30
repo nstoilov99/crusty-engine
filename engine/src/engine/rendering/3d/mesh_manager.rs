@@ -1,9 +1,10 @@
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
 use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 
 /// Stores vertex and index buffers for a mesh on GPU
 pub struct GpuMesh {
@@ -23,7 +24,7 @@ pub struct GpuMesh {
 impl GpuMesh {
     /// Creates GPU buffers from vertex and index data
     pub fn new(
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         vertices: &[Vertex3D],
         indices: &[u32],
         center: Vec3,
@@ -228,7 +229,7 @@ impl MeshManager<GpuMesh> {
     fn upload_meshes(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         let mut mesh_indices = Vec::with_capacity(model.meshes.len());
         for loaded_mesh in &model.meshes {
@@ -250,7 +251,7 @@ impl MeshManager<GpuMesh> {
     pub fn upload_model(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         self.upload_meshes(model, memory_allocator)
     }
@@ -259,7 +260,7 @@ impl MeshManager<GpuMesh> {
     pub fn upload_model_with_path(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         asset_path: Option<&str>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         // Pin wins: a path already resident gets promoted, no re-upload.
@@ -291,7 +292,7 @@ impl MeshManager<GpuMesh> {
         &mut self,
         path: &str,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         if let Some(indices) = self.touch_streamed(path) {
             return Ok(indices);

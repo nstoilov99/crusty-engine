@@ -3,13 +3,13 @@
 //! Provides creation, lookup, and update methods. The geometry pass resolves
 //! material descriptor sets through this manager at frame-packet build time.
 
+use crate::engine::rendering::common::GpuAllocator;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::image::sampler::Sampler;
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::pipeline::PipelineLayout;
 
 use super::material::{MaterialBase, MaterialBaseId, MaterialInstance, MaterialParamsGpu};
@@ -26,7 +26,7 @@ impl Default for MaterialInstanceId {
 
 impl MaterialInstanceId {
     pub fn new() -> Self {
-        Self(Uuid::new_v4())
+        Self(crate::engine::utils::run_seed::new_uuid())
     }
 }
 
@@ -105,7 +105,7 @@ impl MaterialManager {
         metallic_factor: f32,
         roughness_factor: f32,
         emissive_factor: [f32; 3],
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<MaterialInstanceId, Box<dyn std::error::Error>> {
@@ -133,7 +133,7 @@ impl MaterialManager {
         metallic_factor: f32,
         roughness_factor: f32,
         emissive_factor: [f32; 3],
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -169,7 +169,7 @@ impl MaterialManager {
         metallic_factor: f32,
         roughness_factor: f32,
         emissive_factor: [f32; 3],
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         geom_pipeline_layout: Arc<PipelineLayout>,
     ) -> Result<(), Box<dyn std::error::Error>> {

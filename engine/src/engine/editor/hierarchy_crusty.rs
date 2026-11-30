@@ -4,7 +4,7 @@
 //! validation, rename/duplicate/delete helpers live in `hierarchy_panel.rs`).
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crusty_gui::context::{Align, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -671,9 +671,9 @@ fn handle_drag_drop(
             if has_children && !is_expanded {
                 if panel.drag_hover_entity != Some(entity) {
                     panel.drag_hover_entity = Some(entity);
-                    panel.drag_hover_start = Some(Instant::now());
+                    panel.drag_hover_start = Some(crate::engine::utils::clock::now());
                 } else if let Some(start) = panel.drag_hover_start {
-                    if start.elapsed() > Duration::from_millis(500) {
+                    if crate::engine::utils::clock::elapsed(start) > Duration::from_millis(500) {
                         panel.expanded.insert(entity_id);
                         panel.drag_hover_entity = None;
                         panel.drag_hover_start = None;

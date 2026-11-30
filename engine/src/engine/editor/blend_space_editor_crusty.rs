@@ -1625,7 +1625,7 @@ fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut BlendSpaceEditorState) {
     let Some((msg, at)) = state.toast.clone() else {
         return;
     };
-    if at.elapsed().as_secs_f32() * 1000.0 > TOAST_MS {
+    if crate::engine::utils::clock::elapsed(at).as_secs_f32() * 1000.0 > TOAST_MS {
         state.toast = None;
         return;
     }

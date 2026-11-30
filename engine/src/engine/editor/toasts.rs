@@ -23,7 +23,7 @@ impl Toast {
         Self {
             kind,
             message: message.into(),
-            created_at: Instant::now(),
+            created_at: crate::engine::utils::clock::now(),
             duration: Duration::from_secs(4),
         }
     }
@@ -78,7 +78,7 @@ impl ToastStack {
 
     /// Drop expired toasts and return the survivors (oldest first).
     pub fn prune(&mut self) -> &[Toast] {
-        let now = Instant::now();
+        let now = crate::engine::utils::clock::now();
         self.toasts.retain(|toast| !toast.expired(now));
         &self.toasts
     }

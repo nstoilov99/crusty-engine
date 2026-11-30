@@ -1,4 +1,5 @@
 use super::pass_pipeline::PassPipelineBuilder;
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
 use std::sync::Arc;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -8,7 +9,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, StandardMemoryAllocator};
+use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{AttachmentBlend, BlendFactor, BlendOp};
 use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
@@ -90,7 +91,7 @@ pub struct BloomPass {
 impl BloomPass {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         width: u32,
         height: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -288,7 +289,7 @@ impl BloomPass {
 
     #[allow(clippy::type_complexity)]
     fn create_mip_chain(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         mip_render_pass: &Arc<RenderPass>,
         additive_render_pass: &Arc<RenderPass>,
         width: u32,
@@ -354,7 +355,7 @@ impl BloomPass {
 
     pub fn resize(
         &mut self,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         width: u32,
         height: u32,
     ) -> Result<(), Box<dyn std::error::Error>> {

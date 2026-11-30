@@ -1,3 +1,4 @@
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -10,7 +11,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::sync::GpuFuture;
 
 /// Loads image by content-relative path (e.g. `"textures/idle_animation.png"`),
@@ -20,7 +21,7 @@ pub fn load_texture(
     device: Arc<Device>,
     queue: Arc<Queue>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: Arc<GpuAllocator>,
     relative: &str,
 ) -> Result<(Arc<ImageView>, Arc<Sampler>), Box<dyn std::error::Error>> {
     use super::asset_source;
@@ -73,7 +74,7 @@ pub fn load_texture(
 pub fn upload_texture_data(
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: Arc<GpuAllocator>,
     image: Arc<Image>,
     data: &[u8],
 ) -> Result<(), Box<dyn std::error::Error>> {

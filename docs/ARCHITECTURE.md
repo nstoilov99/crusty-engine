@@ -1436,6 +1436,49 @@ RunIfNotPaused  → systems that stop on pause
 Always          → input, profiling, rendering
 ```
 
+## Headless Runs (M11.2)
+
+`game --headless` runs a fixed number of frames with no window, no surface
+and no swapchain, and can write chosen frames to disk. It is the same client
+or editor, driven by a plain loop instead of the `winit` event loop: a
+headless run exercises the frame code a player runs, not a copy of it.
+
+```text
+main ──► HeadlessOptions::from_args ──► run_headless
+                                          │  run_seed::set, clock::use_frame_time,
+                                          │  user_files::ignore
+                                          ▼
+        StandaloneApp::new(Start::Headless, …)  /  App::new(Start::Headless, …)
+                                          │  Renderer::new_headless (no surface)
+                                          │  RenderThread with RenderOutput::Offscreen
+                                          ▼
+   per frame:  clock::advance(dt) → begin_frame → update → render → end_frame
+                                          │ FramePacket
+                                          ▼
+   render thread: record → submit → wait for the fence → read back if captured
+                                          │ RenderEvent::FrameFinished
+                                          ▼
+   main thread: CaptureSink writes frame_NNNNN.png, then counters.json
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| Surfaceless bootstrap | `core/vulkan_context.rs`, `core/logical_device.rs`, `Renderer::new_headless` | Instance with no surface extension, device chosen by graphics queue alone, `khr_swapchain` not enabled. `Renderer::swapchain_state` is `None`. |
+| Offscreen target | `rendering/render_thread.rs` (`RenderOutput::Offscreen`) | A `B8G8R8A8_SRGB` image the size of `--size`. The standalone build composites the scene into it; the editor draws its UI into it over the viewport texture. |
+| Step lock | `RenderThread::wait_frame_finished`, `FrameAck` | The render thread answers every packet once the GPU has finished it. The main thread waits for the answer, so the two threads never overlap and events arrive on the same frame every run. |
+| Fixed time | `utils::clock` | `run_headless` advances it by `--dt` once per frame. `GameLoop` returns that step as the frame delta, and `CrustyGui` and the editor's timers read the same clock. |
+| Run seed | `utils::run_seed` | `--seed` replaces OS entropy for new entity and material ids and is folded into script-graph and particle seeds. |
+| Synchronous loading | `WorldStreamer::synchronous`, `ThumbnailCache::synchronous` | Every cell, collision chunk and thumbnail a frame asks for is ready before that frame is drawn. The IO workers stay; only the waiting changes. |
+| User files | `utils::user_files` | Window geometry, dock layout, preferences, key map and graph view state load as defaults and are never written. |
+| Validation | `--validate`, `core::validation_error_count` | Turns on `VK_LAYER_KHRONOS_validation`. `main` exits non-zero when any error was reported. Works with a window too. |
+| GPU memory | `rendering/common/gpu_memory.rs` (`GpuAllocator`) | Wraps vulkano's allocator and totals the logical size of every live buffer and image, including the UI library's. Reported as `RenderCounters::gpu_memory_bytes`. |
+
+`DeferredRenderer` builds its two `PresentSrc` render passes only when the
+device has `khr_swapchain`; a headless device has no such layout.
+
+A headless editor opens no audio device, file watcher, gamepad or network
+session, stays in Edit mode, and takes its scene from `--scene`.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:

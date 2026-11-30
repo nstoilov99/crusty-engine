@@ -6,13 +6,17 @@
 //! initialization to validate GPU object construction off the main thread.
 
 use crate::engine::rendering::common::gpu_context::GpuContext;
-use crate::engine::rendering::frame_packet::{FramePacket, RenderEvent, RenderMode};
+use crate::engine::rendering::counters::RenderCounters;
+use crate::engine::rendering::frame_packet::{
+    CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
+};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{DeferredRenderer, PaletteRingSync};
 use crossbeam_channel::{bounded, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use vulkano::image::Image;
+use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
+use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::swapchain::{acquire_next_image, Surface, Swapchain, SwapchainPresentInfo};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
@@ -24,12 +28,38 @@ pub struct SwapchainTransfer {
     pub images: Vec<Arc<Image>>,
 }
 
+impl From<&crate::engine::rendering::common::renderer::SwapchainState> for SwapchainTransfer {
+    fn from(state: &crate::engine::rendering::common::renderer::SwapchainState) -> Self {
+        Self {
+            surface: state.surface.clone(),
+            swapchain: state.swapchain.clone(),
+            images: state.images.clone(),
+        }
+    }
+}
+
+/// Headless output: frames go to an image of `size` instead of a swapchain.
+/// The render thread then answers every packet with
+/// [`RenderEvent::FrameFinished`] once the GPU is done with it, so the main
+/// thread can run in step (see [`RenderThread::wait_frame_finished`]).
+pub struct OffscreenConfig {
+    pub size: [u32; 2],
+    /// Frames whose pixels are read back into `FrameFinished`.
+    pub capture_frames: Vec<u64>,
+}
+
+/// Where finished frames go.
+pub enum RenderOutput {
+    Swapchain(SwapchainTransfer),
+    Offscreen(OffscreenConfig),
+}
+
 /// Configuration for spawning the render thread.
 pub struct RenderThreadConfig {
     pub gpu_context: Arc<GpuContext>,
     pub render_mode: RenderMode,
     pub initial_dimensions: [u32; 2],
-    pub swapchain_transfer: Option<SwapchainTransfer>,
+    pub output: RenderOutput,
     /// Palette-ring release handshake shared with the main thread's
     /// `SkinningBackend` (Task 41.5 P1). The render thread marks a frame's
     /// ring slot reusable once that frame's fence is reclaimed.
@@ -46,6 +76,8 @@ pub struct RenderThreadConfig {
 pub struct RenderThread {
     sender: Sender<FramePacket>,
     response_receiver: Receiver<RenderEvent>,
+    /// Events that arrived while waiting for a `FrameFinished`.
+    held_events: std::cell::RefCell<Vec<RenderEvent>>,
     join_handle: Option<JoinHandle<()>>,
 }
 
@@ -69,6 +101,7 @@ impl RenderThread {
         Self {
             sender: packet_tx,
             response_receiver: response_rx,
+            held_events: Default::default(),
             join_handle: Some(join_handle),
         }
     }
@@ -103,12 +136,36 @@ impl RenderThread {
             }
         };
 
-        let has_swapchain = config.swapchain_transfer.is_some();
-        let (mut sc_swapchain, mut sc_images, surface) = if let Some(st) = config.swapchain_transfer
-        {
-            (Some(st.swapchain), Some(st.images), Some(st.surface))
-        } else {
-            (None, None, None)
+        let mut output = match config.output {
+            RenderOutput::Swapchain(transfer) => Target::Swapchain(transfer),
+            // Same format as a swapchain image, so every pass and the UI
+            // render into it unchanged. SAMPLED because the composite pass
+            // leaves its target in ShaderReadOnlyOptimal; TRANSFER_SRC for
+            // the readback.
+            RenderOutput::Offscreen(off) => match Image::new(
+                gpu.memory_allocator.clone(),
+                ImageCreateInfo {
+                    image_type: ImageType::Dim2d,
+                    format: OFFSCREEN_FORMAT,
+                    extent: [off.size[0].max(1), off.size[1].max(1), 1],
+                    usage: ImageUsage::COLOR_ATTACHMENT
+                        | ImageUsage::SAMPLED
+                        | ImageUsage::TRANSFER_SRC,
+                    ..Default::default()
+                },
+                AllocationCreateInfo::default(),
+            ) {
+                Ok(image) => Target::Offscreen {
+                    image,
+                    capture_frames: off.capture_frames,
+                },
+                Err(e) => {
+                    let _ = response.send(RenderEvent::RenderError {
+                        message: format!("offscreen target creation failed: {}", e),
+                    });
+                    return;
+                }
+            },
         };
         // 3-slot fence ring. Why 3 and not 2: Vulkano's `FenceSignalFuture::Drop`
         // blocks on `fence.wait(None)` if the fence isn't signaled yet. On Windows
@@ -158,10 +215,10 @@ impl RenderThread {
         };
 
         #[cfg(any(feature = "editor", feature = "hud"))]
-        let sc_format = sc_swapchain
-            .as_ref()
-            .map(|sc| sc.image_format())
-            .unwrap_or(vulkano::format::Format::B8G8R8A8_SRGB);
+        let sc_format = match &output {
+            Target::Swapchain(transfer) => transfer.swapchain.image_format(),
+            Target::Offscreen { .. } => OFFSCREEN_FORMAT,
+        };
 
         #[cfg(any(feature = "editor", feature = "hud"))]
         let mut crusty_renderer = config.crusty_text.clone().map(|text| {
@@ -169,6 +226,7 @@ impl RenderThread {
             crate::engine::gui::crusty::CrustyRenderer::new(
                 gpu.device.clone(),
                 gpu.queue.clone(),
+                gpu.memory_allocator.clone(),
                 sc_format,
                 text,
             )
@@ -208,6 +266,18 @@ impl RenderThread {
         }
 
         loop {
+            // Headless: answers the packet when it drops, whichever path the
+            // frame takes, so the waiting main thread always wakes. Declared
+            // before the packet so it drops after it: by the time the main
+            // thread hears the frame is finished, the packet's resources and
+            // its palette slot are released.
+            let mut ack = FrameAck {
+                response: None,
+                frame_number: 0,
+                counters: Default::default(),
+                capture: None,
+                error: None,
+            };
             // Do NOT scope the blocking recv() — the idle wait would show up as work time
             // in the profiler (e.g. a scope stretching from 0ms through the whole frame).
             let packet = match receiver.recv() {
@@ -217,6 +287,8 @@ impl RenderThread {
                     break;
                 }
             };
+            ack.response = matches!(output, Target::Offscreen { .. }).then_some(&response);
+            ack.frame_number = packet.frame_number;
             crate::profile_scope!("render_frame");
 
             log::trace!("render_thread: received frame {}", packet.frame_number);
@@ -279,79 +351,91 @@ impl RenderThread {
             let mut palette_guard =
                 PaletteSlotGuard::new(&palette_sync, &gpu.device, slot, packet.frame_number);
 
-            if !has_swapchain {
-                continue;
-            }
+            // `present_to` is `None` for the offscreen target.
+            type Output = (
+                Option<(Arc<Swapchain>, u32)>,
+                Arc<Image>,
+                Box<dyn GpuFuture>,
+            );
+            let (present_to, target_image, acquire_future): Output = match &mut output {
+                Target::Offscreen { image, .. } => (
+                    None,
+                    image.clone(),
+                    vulkano::sync::now(gpu.device.clone()).boxed(),
+                ),
+                Target::Swapchain(transfer) => {
+                    // Handle swapchain recreation
+                    if needs_recreate {
+                        match crate::engine::core::swapchain::recreate_swapchain(
+                            gpu.device.clone(),
+                            transfer.surface.clone(),
+                            transfer.swapchain.clone(),
+                        ) {
+                            Ok((new_sc, new_imgs)) => {
+                                if new_imgs.is_empty() {
+                                    needs_recreate = false;
+                                    continue;
+                                }
+                                let dims = new_sc.image_extent();
+                                transfer.swapchain = new_sc;
+                                transfer.images = new_imgs;
+                                deferred_renderer.clear_framebuffer_cache();
+                                #[cfg(any(feature = "editor", feature = "hud"))]
+                                if let Some(ref mut cr) = crusty_renderer {
+                                    cr.clear_framebuffer_cache();
+                                }
+                                needs_recreate = false;
 
-            let swapchain_ref = sc_swapchain.as_ref().unwrap();
-            let images_ref = sc_images.as_ref().unwrap();
-            let surface_ref = surface.as_ref().unwrap();
+                                if dims[0] > 0 && dims[1] > 0 {
+                                    if let Err(e) = deferred_renderer.resize(dims[0], dims[1]) {
+                                        log::error!("render_thread: resize failed: {}", e);
+                                        let _ = response.send(RenderEvent::RenderError {
+                                            message: format!(
+                                                "deferred resize to {}x{} failed: {}",
+                                                dims[0], dims[1], e
+                                            ),
+                                        });
+                                    }
+                                }
 
-            // Handle swapchain recreation
-            if needs_recreate {
-                match crate::engine::core::swapchain::recreate_swapchain(
-                    gpu.device.clone(),
-                    surface_ref.clone(),
-                    swapchain_ref.clone(),
-                ) {
-                    Ok((new_sc, new_imgs)) => {
-                        if new_imgs.is_empty() {
-                            needs_recreate = false;
-                            continue;
-                        }
-                        let dims = new_sc.image_extent();
-                        sc_swapchain = Some(new_sc);
-                        sc_images = Some(new_imgs);
-                        deferred_renderer.clear_framebuffer_cache();
-                        #[cfg(any(feature = "editor", feature = "hud"))]
-                        if let Some(ref mut cr) = crusty_renderer {
-                            cr.clear_framebuffer_cache();
-                        }
-                        needs_recreate = false;
-
-                        if dims[0] > 0 && dims[1] > 0 {
-                            if let Err(e) = deferred_renderer.resize(dims[0], dims[1]) {
-                                log::error!("render_thread: resize failed: {}", e);
-                                let _ = response.send(RenderEvent::RenderError {
-                                    message: format!(
-                                        "deferred resize to {}x{} failed: {}",
-                                        dims[0], dims[1], e
-                                    ),
-                                });
+                                let _ = response
+                                    .send(RenderEvent::SwapchainRecreated { dimensions: dims });
+                            }
+                            Err(e) => {
+                                log::error!("render_thread: swapchain recreation failed: {}", e);
+                                needs_recreate = false;
+                                continue;
                             }
                         }
-
-                        let _ = response.send(RenderEvent::SwapchainRecreated { dimensions: dims });
-                    }
-                    Err(e) => {
-                        log::error!("render_thread: swapchain recreation failed: {}", e);
-                        needs_recreate = false;
                         continue;
                     }
-                }
-                continue;
-            }
 
-            // Acquire swapchain image
-            let (image_index, target_image, acquire_future) = {
-                crate::profile_scope!("acquire_image");
-                match acquire_next_image(swapchain_ref.clone(), None) {
-                    Ok((idx, suboptimal, future)) => {
-                        if suboptimal {
-                            needs_recreate = true;
+                    // Acquire swapchain image
+                    {
+                        crate::profile_scope!("acquire_image");
+                        match acquire_next_image(transfer.swapchain.clone(), None) {
+                            Ok((idx, suboptimal, future)) => {
+                                if suboptimal {
+                                    needs_recreate = true;
+                                }
+                                (
+                                    Some((transfer.swapchain.clone(), idx)),
+                                    transfer.images[idx as usize].clone(),
+                                    future.boxed(),
+                                )
+                            }
+                            Err(e) => match e {
+                                Validated::Error(VulkanError::OutOfDate) => {
+                                    needs_recreate = true;
+                                    continue;
+                                }
+                                _ => {
+                                    log::error!("render_thread: acquire failed: {:?}", e);
+                                    continue;
+                                }
+                            },
                         }
-                        (idx, images_ref[idx as usize].clone(), future)
                     }
-                    Err(e) => match e {
-                        Validated::Error(VulkanError::OutOfDate) => {
-                            needs_recreate = true;
-                            continue;
-                        }
-                        _ => {
-                            log::error!("render_thread: acquire failed: {:?}", e);
-                            continue;
-                        }
-                    },
                 }
             };
 
@@ -429,6 +513,7 @@ impl RenderThread {
                             Ok(cb) => Some(cb),
                             Err(e) => {
                                 log::error!("render_thread: deferred render error: {}", e);
+                                ack.fail(format!("deferred render failed: {}", e));
                                 let _ = response.send(RenderEvent::RenderError {
                                     message: format!("deferred render failed: {}", e),
                                 });
@@ -445,10 +530,14 @@ impl RenderThread {
                         (&mut crusty_renderer, packet.crusty_paint.as_deref())
                     {
                         crate::profile_scope!("record_crusty");
-                        match crusty_r.render(target_image, paint, None, None) {
+                        // A swapchain image is fully covered by the dock; the
+                        // offscreen image starts undefined, so clear it.
+                        let clear = present_to.is_none().then_some([0.0, 0.0, 0.0, 1.0]);
+                        match crusty_r.render(target_image.clone(), paint, None, clear) {
                             Ok(cb) => cb,
                             Err(e) => {
                                 log::error!("render_thread: crusty render error: {}", e);
+                                ack.fail(format!("UI render failed: {}", e));
                                 None
                             }
                         }
@@ -466,6 +555,9 @@ impl RenderThread {
 
                     let submit_result = if ui_cbs.is_empty() {
                         log::trace!("render_thread: editor frame with no UI command buffers");
+                        // With a window this frame is just not presented;
+                        // a headless capture of it would be stale pixels.
+                        ack.fail("the editor produced no UI pass".into());
                         None
                     } else {
                         let mut cbs = deferred_cb.into_iter().collect::<Vec<_>>();
@@ -475,17 +567,27 @@ impl RenderThread {
                         cbs.extend(packet.crusty_preview_cbs.iter().cloned());
                         cbs.extend(ui_cbs);
 
-                        let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future.boxed());
+                        let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future);
                         for cb in cbs {
                             match future.take().unwrap().then_execute(gpu.queue.clone(), cb) {
                                 Ok(f) => future = Some(f.boxed()),
                                 Err(e) => {
                                     log::error!("render_thread: editor execute error: {:?}", e);
+                                    ack.fail(format!("execute failed: {:?}", e));
                                     break;
                                 }
                             }
                         }
 
+                        let Some((swapchain, image_index)) = present_to else {
+                            ack.finish_offscreen(
+                                gpu,
+                                future,
+                                &output,
+                                deferred_renderer.render_counters(),
+                            );
+                            continue;
+                        };
                         let _submit_guard =
                             crate::engine::rendering::common::gpu_context::lock_queue_submit();
                         if let Some(future) = future {
@@ -500,7 +602,7 @@ impl RenderThread {
                                     .then_swapchain_present(
                                         gpu.queue.clone(),
                                         SwapchainPresentInfo::swapchain_image_index(
-                                            swapchain_ref.clone(),
+                                            swapchain,
                                             image_index,
                                         ),
                                     )
@@ -532,8 +634,14 @@ impl RenderThread {
                 // then composite the HUD overlay (if any) on top.
                 let deferred_cb = {
                     crate::profile_scope!("record_deferred");
-                    let render_target = RenderTarget::Swapchain {
-                        image: target_image.clone(),
+                    let render_target = if present_to.is_some() {
+                        RenderTarget::Swapchain {
+                            image: target_image.clone(),
+                        }
+                    } else {
+                        RenderTarget::Texture {
+                            image: target_image.clone(),
+                        }
                     };
                     match deferred_renderer.render(
                         &packet.mesh_data,
@@ -553,6 +661,7 @@ impl RenderThread {
                         Ok(cb) => cb,
                         Err(e) => {
                             log::error!("render_thread: render error: {}", e);
+                            ack.fail(format!("deferred render failed: {}", e));
                             let _ = response.send(RenderEvent::RenderError {
                                 message: format!("deferred render failed: {}", e),
                             });
@@ -569,10 +678,11 @@ impl RenderThread {
                     (&mut crusty_renderer, packet.crusty_paint.as_deref())
                 {
                     crate::profile_scope!("record_crusty");
-                    match crusty_r.render(target_image, paint, None, None) {
+                    match crusty_r.render(target_image.clone(), paint, None, None) {
                         Ok(cb) => cb,
                         Err(e) => {
                             log::error!("render_thread: crusty render error: {}", e);
+                            ack.fail(format!("UI render failed: {}", e));
                             None
                         }
                     }
@@ -585,16 +695,22 @@ impl RenderThread {
                 #[cfg(any(feature = "editor", feature = "hud"))]
                 cbs.extend(crusty_cb);
 
-                let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future.boxed());
+                let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future);
                 for cb in cbs {
                     match future.take().unwrap().then_execute(gpu.queue.clone(), cb) {
                         Ok(f) => future = Some(f.boxed()),
                         Err(e) => {
                             log::error!("render_thread: execute error: {:?}", e);
+                            ack.fail(format!("execute failed: {:?}", e));
                             break;
                         }
                     }
                 }
+
+                let Some((swapchain, image_index)) = present_to else {
+                    ack.finish_offscreen(gpu, future, &output, deferred_renderer.render_counters());
+                    continue;
+                };
 
                 // Flush + signal_finished before presenting, like the editor
                 // branch: the deferred renderer reuses per-frame GPU resources
@@ -613,10 +729,7 @@ impl RenderThread {
                         let present = future
                             .then_swapchain_present(
                                 gpu.queue.clone(),
-                                SwapchainPresentInfo::swapchain_image_index(
-                                    swapchain_ref.clone(),
-                                    image_index,
-                                ),
+                                SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),
                             )
                             .then_signal_fence_and_flush();
                         match present {
@@ -642,9 +755,7 @@ impl RenderThread {
                 prev.cleanup_finished();
             }
         }
-        if has_swapchain {
-            let _ = unsafe { gpu.device.wait_idle() };
-        }
+        let _ = unsafe { gpu.device.wait_idle() };
         log::info!("render_thread: GPU idle, dropping resources");
     }
 
@@ -665,9 +776,40 @@ impl RenderThread {
         self.sender.send(packet)
     }
 
+    /// Headless: block until the render thread has finished `frame_number`
+    /// on the GPU, and return its counters and (for a captured frame) pixels.
+    /// Other events that arrive first are kept for the next `poll_events`.
+    /// An error means the frame failed or the render thread is gone.
+    pub fn wait_frame_finished(&self, frame_number: u64) -> Result<FrameOutput, String> {
+        // Only a hung GPU or driver gets near this; it turns a CI job that
+        // would never end into a failure.
+        const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+        loop {
+            match self.response_receiver.recv_timeout(FRAME_TIMEOUT) {
+                Ok(RenderEvent::FrameFinished {
+                    frame_number: finished,
+                    result,
+                }) if finished == frame_number => {
+                    return result.map_err(|error| format!("frame {frame_number}: {error}"));
+                }
+                Ok(RenderEvent::FrameFinished { .. }) => {}
+                Ok(event) => self.held_events.borrow_mut().push(event),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    return Err(format!(
+                        "frame {frame_number}: no answer from the render thread in {} s",
+                        FRAME_TIMEOUT.as_secs()
+                    ));
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    return Err("render thread stopped".into());
+                }
+            }
+        }
+    }
+
     /// Non-blocking poll for response events from the render thread.
     pub fn poll_events(&self) -> Vec<RenderEvent> {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut *self.held_events.borrow_mut());
         while let Ok(event) = self.response_receiver.try_recv() {
             events.push(event);
         }
@@ -694,6 +836,153 @@ impl Drop for RenderThread {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Colour format of the offscreen target; the composite pass hard-codes it.
+const OFFSCREEN_FORMAT: vulkano::format::Format = vulkano::format::Format::B8G8R8A8_SRGB;
+
+/// [`RenderOutput`] once the thread owns it: the swapchain it recreates on
+/// resize, or the offscreen image it draws into.
+enum Target {
+    Swapchain(SwapchainTransfer),
+    Offscreen {
+        image: Arc<Image>,
+        capture_frames: Vec<u64>,
+    },
+}
+
+/// Sends `FrameFinished` for one packet when dropped (headless only:
+/// `response` is `None` with a swapchain).
+struct FrameAck<'a> {
+    response: Option<&'a Sender<RenderEvent>>,
+    frame_number: u64,
+    counters: RenderCounters,
+    capture: Option<CapturedFrame>,
+    error: Option<String>,
+}
+
+impl FrameAck<'_> {
+    /// Keeps the first failure; later ones are usually its consequences.
+    fn fail(&mut self, error: String) {
+        self.error.get_or_insert(error);
+    }
+
+    /// The end of a frame that is not presented, for both render modes:
+    /// run its command buffers to completion, take its counters, and read
+    /// the target back if this frame is captured. Does nothing when the
+    /// chain broke earlier (`future` is `None`; the break called `fail`).
+    fn finish_offscreen(
+        &mut self,
+        gpu: &GpuContext,
+        future: Option<Box<dyn GpuFuture>>,
+        output: &Target,
+        counters: &RenderCounters,
+    ) {
+        let (
+            Some(future),
+            Target::Offscreen {
+                image: target,
+                capture_frames,
+            },
+        ) = (future, output)
+        else {
+            return;
+        };
+        self.counters = counters.clone();
+        let fence = {
+            let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
+            future.then_signal_fence_and_flush()
+        };
+        if let Err(e) = fence
+            .map_err(|e| format!("flush failed: {:?}", e))
+            .and_then(|f| f.wait(None).map_err(|e| format!("wait failed: {:?}", e)))
+        {
+            self.fail(e);
+            return;
+        }
+        if capture_frames.contains(&self.frame_number) {
+            match read_back_rgba(gpu, target) {
+                Ok(capture) => self.capture = Some(capture),
+                Err(e) => self.fail(format!("readback failed: {}", e)),
+            }
+        }
+    }
+}
+
+impl Drop for FrameAck<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.fail("the render thread panicked".into());
+        }
+        if let Some(response) = self.response {
+            let result = match self.error.take() {
+                Some(error) => Err(error),
+                None => Ok(FrameOutput {
+                    counters: std::mem::take(&mut self.counters),
+                    capture: self.capture.take(),
+                }),
+            };
+            let _ = response.send(RenderEvent::FrameFinished {
+                frame_number: self.frame_number,
+                result,
+            });
+        }
+    }
+}
+
+/// Copies a finished `B8G8R8A8` target into host memory as opaque RGBA8.
+fn read_back_rgba(
+    gpu: &GpuContext,
+    target: &Arc<Image>,
+) -> Result<CapturedFrame, Box<dyn std::error::Error>> {
+    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
+    use vulkano::command_buffer::{
+        AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo,
+    };
+    use vulkano::memory::allocator::MemoryTypeFilter;
+
+    let [width, height, _] = target.extent();
+    let readback = Buffer::new_slice::<u8>(
+        gpu.memory_allocator.clone(),
+        BufferCreateInfo {
+            usage: BufferUsage::TRANSFER_DST,
+            ..Default::default()
+        },
+        AllocationCreateInfo {
+            memory_type_filter: MemoryTypeFilter::PREFER_HOST
+                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
+            ..Default::default()
+        },
+        u64::from(width) * u64::from(height) * 4,
+    )?;
+    let mut copy = AutoCommandBufferBuilder::primary(
+        gpu.command_buffer_allocator.clone(),
+        gpu.queue.queue_family_index(),
+        CommandBufferUsage::OneTimeSubmit,
+    )?;
+    copy.copy_image_to_buffer(CopyImageToBufferInfo::image_buffer(
+        target.clone(),
+        readback.clone(),
+    ))?;
+    let fence = {
+        let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
+        vulkano::sync::now(gpu.device.clone())
+            .then_execute(gpu.queue.clone(), copy.build()?)?
+            .then_signal_fence_and_flush()?
+    };
+    fence.wait(None)?;
+
+    // BGRA to RGBA. Alpha is whatever the last pass left behind and means
+    // nothing for a presented image, so a capture is opaque.
+    let mut rgba = readback.read()?.to_vec();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    Ok(CapturedFrame {
+        size: [width, height],
+        rgba,
+    })
 }
 
 /// Releases a frame's palette-ring slot when the frame produces no tracked
@@ -757,50 +1046,31 @@ impl Drop for PaletteSlotGuard<'_> {
 mod tests {
     use super::*;
 
-    /// Try to create a Vulkan-backed RenderThreadConfig.
-    /// Returns `None` when the CI / host has no Vulkan driver (headless runner).
-    fn try_test_config() -> Option<RenderThreadConfig> {
+    /// A device with no surface and no swapchain, as a headless run has.
+    /// `None` when the host has no Vulkan driver (hosted Windows runners).
+    fn try_test_gpu() -> Option<Arc<GpuContext>> {
+        use crate::engine::core::{
+            create_logical_device, select_physical_device, InstanceOptions, VulkanContext,
+        };
+        use crate::engine::rendering::common::GpuAllocator;
         use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
         use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
-        use vulkano::device::DeviceExtensions;
-        use vulkano::instance::{Instance, InstanceCreateInfo};
-        use vulkano::memory::allocator::StandardMemoryAllocator;
-        use vulkano::VulkanLibrary;
 
-        let library = VulkanLibrary::new().ok()?;
-        let instance = Instance::new(library, InstanceCreateInfo::default()).ok()?;
-        let physical_device = instance.enumerate_physical_devices().ok()?.next()?;
-        let queue_family_index = physical_device
-            .queue_family_properties()
-            .iter()
-            .position(|q| {
-                q.queue_flags
-                    .intersects(vulkano::device::QueueFlags::GRAPHICS)
-            })? as u32;
-        let (device, mut queues) = vulkano::device::Device::new(
-            physical_device,
-            vulkano::device::DeviceCreateInfo {
-                queue_create_infos: vec![vulkano::device::QueueCreateInfo {
-                    queue_family_index,
-                    ..Default::default()
-                }],
-                enabled_extensions: DeviceExtensions {
-                    // The deferred renderer's colour attachment ends in
-                    // `ImageLayout::PresentSrc`, which Vulkan only permits with
-                    // VK_KHR_swapchain enabled, exactly as the real app does.
-                    khr_swapchain: true,
-                    ..DeviceExtensions::empty()
-                },
-                ..Default::default()
+        let vulkan = VulkanContext::new(
+            "render thread test",
+            InstanceOptions {
+                headless: true,
+                validate: false,
             },
         )
         .ok()?;
-        let queue = queues.next()?;
-
-        let gpu = Arc::new(GpuContext {
+        let physical_device = select_physical_device(vulkan.instance.clone(), None).ok()?;
+        let context = create_logical_device(physical_device, None).ok()?;
+        let device = context.device;
+        Some(Arc::new(GpuContext {
             device: device.clone(),
-            queue,
-            memory_allocator: Arc::new(StandardMemoryAllocator::new_default(device.clone())),
+            queue: context.queue,
+            memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),
             command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
                 device.clone(),
                 Default::default(),
@@ -809,58 +1079,118 @@ mod tests {
                 device,
                 Default::default(),
             )),
-        });
+        }))
+    }
 
-        Some(RenderThreadConfig {
+    fn test_config(gpu: Arc<GpuContext>, capture_frames: Vec<u64>) -> RenderThreadConfig {
+        RenderThreadConfig {
             gpu_context: gpu,
             render_mode: RenderMode::Standalone,
-            initial_dimensions: [800, 600],
-            swapchain_transfer: None,
+            initial_dimensions: [64, 48],
+            output: RenderOutput::Offscreen(OffscreenConfig {
+                size: [64, 48],
+                capture_frames,
+            }),
             palette_sync: Arc::new(PaletteRingSync::new()),
             #[cfg(feature = "editor")]
             viewport_dimensions: None,
             #[cfg(any(feature = "editor", feature = "hud"))]
             crusty_text: None,
-        })
+        }
+    }
+
+    fn empty_packet(frame_number: u64) -> FramePacket {
+        FramePacket::build_standalone(
+            Vec::new(),
+            Vec::new(),
+            crate::engine::rendering::rendering_3d::LightUniformData {
+                camera_position: [0.0; 3],
+                shadow_bias: 0.005,
+                directional_light_dir: [0.0, -1.0, -1.0],
+                shadow_enabled: 0.0,
+                directional_light_color: [1.0; 3],
+                directional_light_intensity: 1.0,
+                ambient_color: [0.1; 3],
+                ambient_intensity: 0.3,
+                light_vp: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            },
+            glam::Mat4::IDENTITY,
+            glam::Vec3::ZERO,
+            (0.1, 100.0),
+            false,
+            crate::engine::debug_draw::DebugDrawData::empty(),
+            [64, 48],
+            frame_number,
+            Vec::new(),
+        )
+    }
+
+    fn wait_ready(rt: &RenderThread) {
+        match rt.wait_for_ready(std::time::Duration::from_secs(60)) {
+            Ok(RenderEvent::RenderThreadReady { .. }) => {}
+            Ok(RenderEvent::RenderError { message }) => panic!("render thread: {message}"),
+            Ok(_) => panic!("expected RenderThreadReady"),
+            Err(e) => panic!("{e}"),
+        }
     }
 
     #[test]
     fn test_render_thread_spawn_shutdown() {
-        let config = match try_test_config() {
-            Some(c) => c,
-            None => {
-                eprintln!("skipping: no Vulkan driver available");
-                return;
-            }
+        let Some(gpu) = try_test_gpu() else {
+            eprintln!("skipping: no Vulkan driver available");
+            return;
         };
-        let mut rt = RenderThread::spawn(config);
+        let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
         rt.shutdown();
     }
 
     #[test]
     fn test_render_thread_ready_handshake() {
-        let config = match try_test_config() {
-            Some(c) => c,
-            None => {
-                eprintln!("skipping: no Vulkan driver available");
-                return;
-            }
+        let Some(gpu) = try_test_gpu() else {
+            eprintln!("skipping: no Vulkan driver available");
+            return;
         };
-        let mut rt = RenderThread::spawn(config);
+        let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
+        wait_ready(&rt);
+        rt.shutdown();
+    }
 
-        let event = rt
-            .response_receiver
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("timed out waiting for RenderThreadReady");
+    /// The headless path end to end: every packet is answered, captured
+    /// frames come back as opaque RGBA of the target's size, and the same
+    /// packet gives the same pixels.
+    #[test]
+    fn offscreen_frames_are_answered_and_read_back() {
+        let Some(gpu) = try_test_gpu() else {
+            eprintln!("skipping: no Vulkan driver available");
+            return;
+        };
+        let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
+        wait_ready(&rt);
 
-        match event {
-            RenderEvent::RenderThreadReady { .. } => {}
-            RenderEvent::RenderError { message } => {
-                panic!("expected RenderThreadReady, got RenderError: {message}")
-            }
-            _ => panic!("expected RenderThreadReady, got different event"),
+        let mut captures = Vec::new();
+        for frame_number in 0..3 {
+            rt.send(empty_packet(frame_number))
+                .unwrap_or_else(|_| panic!("render thread stopped"));
+            let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
+            assert_eq!(frame.capture.is_some(), frame_number != 1);
+            assert!(frame.counters.gpu_memory_bytes > 0);
+            captures.extend(frame.capture);
         }
-
+        for capture in &captures {
+            assert_eq!(capture.size, [64, 48]);
+            assert_eq!(capture.rgba.len(), 64 * 48 * 4);
+            assert!(capture
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255));
+        }
+        assert!(
+            captures[0].rgba == captures[1].rgba,
+            "frames 0 and 2 differ"
+        );
+        assert!(rt.poll_events().is_empty(), "only FrameFinished was sent");
         rt.shutdown();
     }
 }

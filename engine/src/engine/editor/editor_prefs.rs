@@ -156,6 +156,10 @@ impl EditorPrefs {
     /// Load, returning `(prefs, file_existed)`. A missing or unparsable file
     /// yields defaults so the caller can seed migrated values.
     pub fn load() -> (Self, bool) {
+        if crate::engine::utils::user_files::ignored() {
+            // "Existed", so the caller does not migrate anything into it.
+            return (Self::default(), true);
+        }
         match std::fs::read_to_string(Self::path()) {
             Ok(s) => match ron::from_str::<Self>(&s) {
                 Ok(mut p) => {
@@ -203,6 +207,9 @@ impl EditorPrefs {
     }
 
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if crate::engine::utils::user_files::ignored() {
+            return Ok(());
+        }
         let ron_str = ron::ser::to_string_pretty(self, Default::default())?;
         // Atomic (39.8 §5.6) — the relaunch flow writes this then exits.
         super::atomic_file::atomic_write(&Self::path(), &ron_str)?;
