@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 done; M11.2 in progress | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2) |
+| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 and M11.2 done; M11.3 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -248,56 +248,10 @@ editor session that clicks widgets by id, and exits 0. The same command runs
 on Windows (proven in M11.5).
 
 **Done:** M11.1 Green `main` and required checks
-([#17](https://github.com/nstoilov99/crusty-engine/pull/17)); see
+([#17](https://github.com/nstoilov99/crusty-engine/pull/17)) and M11.2
+Surfaceless offscreen mode and frame capture
+([#19](https://github.com/nstoilov99/crusty-engine/pull/19)); see
 [COMPLETED.md](COMPLETED.md#m111-green-main-and-required-checks).
-
-### M11.2 Surfaceless offscreen mode and frame capture
-
-**Goal:** the client and the editor start, simulate and render with no
-window and no swapchain, deterministically, and write frames to disk.
-
-**Scope:**
-- A `--headless` flag for `game_client`, in the default and the `editor`
-  build. It creates no `winit` window and no swapchain; the final image goes
-  to an offscreen colour target (`--size WxH`, default 1280×720). Device
-  creation today requires a surface (`core/logical_device.rs`) and
-  `khr_swapchain`; headless must need neither.
-- `--frames N` runs N frames and exits. `--dt` fixes the time step (default
-  1/60) for simulation, animation, particles and physics. `--seed` fixes
-  every random source. Audio uses a null backend.
-- No wall-clock time in headless mode: world streaming and asset loads
-  finish synchronously inside the frame that asks for them. `WorldStreamer`
-  has a 1 ms wall-clock budget and an IO worker today, which would make two
-  runs differ.
-- A `gpu_memory_bytes` counter in `RenderCounters`: the sum of the engine's
-  own buffer and image allocations.
-- `--capture <dir>` with `--capture-frames a,b,c` writes those frames as PNG
-  and one `counters.json` holding the `RenderCounters` of each.
-- `--validate` turns on the Vulkan validation layers (open follow-up from
-  Refactor Checkpoint #6). A validation error makes the process exit
-  non-zero.
-- In the editor build the UI is laid out and composited into the same
-  target.
-
-**Out of scope:** comparing images (M11.3), input (M11.4), any change to the
-windowed path's behaviour.
-
-**Depends on:** M11.1.
-
-**Acceptance:**
-- `cargo run -p game_client -- --headless --scene
-  scenes/locomotion_demo.scene --frames 120 --capture out --capture-frames
-  0,60,119 --validate` exits 0 on Ubuntu with lavapipe, with three PNGs and a
-  `counters.json`.
-- The same command with `--features editor` captures the editor.
-- Two runs on one machine produce byte-identical PNGs and counters, for the
-  locomotion demo and for the streamed greybox world.
-- The windowed client and editor behave as before.
-- It builds on Windows. Running it on Windows is proven in M11.5, which is
-  the first task with a Windows device to run on.
-
-**Verify:** a test that runs the command twice and compares the output
-bytes; run the windowed editor once by hand (`run-app` skill).
 
 ### M11.3 Golden images and counter checks
 
@@ -1157,13 +1111,17 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Plugin-staged resources reach only the startup world | M18.1 |
 | `event_input_action` has only a Pressed output | M19 |
 | `GraphScriptRunnerSystem` understates its writes | M12.6 |
-| Vulkan validation layers are never enabled | M11.2 |
 | Animation content: jump, fall, land and cast clips, strafing, FK/IK split, pelvis-drop cap, additive layers | M19 |
 | Server ceiling of about 150 movers | M13 |
 | Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
 | `physics_rapier` cannot be stripped from exports | M18.2 |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
+| A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | M11.4, with the first replay that needs audio state |
+| A headless run uses a real GPU when the machine has one, so golden images need lavapipe pinned (`counters.json` records the device) | M11.3 |
+| Synchronous thumbnails and the editor's remaining hash-ordered lists are not covered by a capture: no scenario opens those panels yet | M11.4 |
+| GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
+| `--scene` is ignored by the windowed editor | M18 |
 | The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |
 
 ---

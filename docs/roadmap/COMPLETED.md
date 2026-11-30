@@ -2795,6 +2795,172 @@ it would rebuild every workspace crate; checked locally).
   agents open PRs under the owner's account. The owner may prefer a second
   account or a bot instead.
 
+### M11.2 Surfaceless offscreen mode and frame capture
+**Status:** ✅ **Complete** (2026-11-30),
+[#19](https://github.com/nstoilov99/crusty-engine/pull/19). Verified live on
+Ubuntu with lavapipe in both builds, and by the full local gate. Running it
+on Windows is not proven: the hosted Windows runner has no Vulkan driver, and
+M11.5 owns that proof.
+
+**Goal:** the client and the editor start, simulate and render with no
+window and no swapchain, deterministically, and write frames to disk.
+
+**What the roadmap said and what was true.** Checked against `1b85b92`:
+
+- Device creation needed a surface and `khr_swapchain`, as written. So did
+  `DeferredRenderer::new`: two of its render passes end in `PresentSrc`,
+  which only exists with `khr_swapchain`.
+- The render thread already accepted "no swapchain", and then dropped every
+  frame.
+- `WorldStreamer` had the 1 ms budget and the IO worker, as written, and a
+  cap of two requests in flight.
+- The two render-thread tests had never run. They asked for `khr_swapchain`
+  on an instance with no surface extension, device creation failed, and each
+  printed "skipping" and passed. They now run on a surfaceless device.
+- Draws were sorted by the address of the material's descriptor set, which
+  differs between runs.
+- `RenderCounters` never left the render thread.
+- The editor ignored `--scene`, and the tracked dock layout opens a graph
+  tab over the viewport.
+- The existing renderer is clean under the validation layer on lavapipe: no
+  error and no warning in any run. Nothing had to be fixed for `--validate`.
+
+**Commit map**
+
+| # | Commit | Package |
+|---|---|---|
+| 0 | `10486c2` | Claim M11 for M11.2 |
+| 1 | `cfaf2c3` | One counting allocator; `gpu_memory_bytes`; UI memory counted; ring sizes independent of the driver |
+| 2 | `e941bdd` | The headless mode itself: surfaceless device, offscreen render thread, fixed time, seed, synchronous loading, user files, `--headless` and `--validate` in both builds, and the tests |
+| 3 | `d835a0b` | CI installs the validation layer and forbids skipping the headless tests on Linux |
+| 4 | this commit | Close-out docs |
+
+The plan listed eight packages. They became three code commits because the
+allocator change and the headless wiring meet in the same files
+(`render_thread.rs`, `deferred_renderer.rs`, `app.rs`, `standalone.rs`):
+the mechanical change is commit 1, and everything that depends on the new
+`Renderer` and `RenderThread` signatures has to land together in commit 2.
+
+**Decisions**
+
+- **D1 One renderer with an optional swapchain.** `Renderer::new_headless`
+  makes an instance with no surface extension and a device with no
+  `khr_swapchain`. A headless surface with a real swapchain was rejected: it
+  still needs the extension the roadmap says headless must not need.
+- **D2 The render thread renders offscreen.** With `OffscreenConfig` it
+  draws into a `B8G8R8A8_SRGB` image. Rendering headless frames on the main
+  thread was rejected: it would test a path players do not run.
+- **D3 The threads run in step.** The render thread answers every packet
+  with `FrameFinished` after waiting for the frame's fence, and the main
+  thread waits for it. Counters and pixels travel in that event, so
+  `FramePacket` is unchanged.
+- **D4 One fixed step.** `GameLoop::fixed` feeds the ECS `Time`,
+  `CrustyGui::set_reproducible` the UI, and `utils::clock` the editor's
+  timers (about 30 `Instant::now()` and `.elapsed()` sites moved to it).
+  `--dt` is the frame interval; Rapier keeps its own fixed sub-step.
+- **D5 Loading finishes inside the frame.** `WorldStreamer::synchronous`
+  lifts the in-flight cap, waits for every result it asked for and ignores
+  the budget. `ThumbnailCache::synchronous` does the same for thumbnails.
+  Both keep their worker thread, so load order is request order.
+- **D6 `--seed` goes through `utils::run_seed`.** It replaces OS entropy for
+  entity and material ids and is folded into the script-graph and particle
+  seeds. Without `--headless` nothing changes.
+- **D7 Draw order by first use.** Materials are numbered in the order the
+  frame's entity walk meets them, and the sort uses that number instead of
+  an address. The windowed build's draw order within a batch key changes;
+  what is drawn does not.
+- **D8 `gpu_memory_bytes` counts logical bytes, UI included.**
+  `GpuAllocator` wraps vulkano's allocator. `crusty-gui` renderers gained
+  `with_allocator` constructors so the glyph atlas, UI vertex streams and
+  blur targets are counted too. The skinning rings now round to 256 bytes
+  instead of the device's alignment, which had made their size depend on
+  the driver.
+- **D9 `--validate` in both modes.** The messenger is never dropped, so
+  errors from tearing the device down are counted, and `main` checks the
+  count after everything is gone.
+- **D10 One switch for user files.** `utils::user_files::ignore()` makes
+  every user file load as its default and never be written. The headless
+  editor therefore shows the built-in layout. It stays in Edit mode;
+  pressing Play is M11.4's job.
+- **D11 Output.** `frame_00060.png` (opaque RGBA8) and `counters.json`: the
+  run's size, step, seed, device and driver, then one entry per captured
+  frame with its image name and counters. Written by hand, so no
+  dependency was added.
+- **D12 No audio device, and no audio.** The headless editor creates no
+  `AudioEngine`, which is the engine's existing no-audio path. The roadmap
+  says "a null backend"; Kira's mock backend would keep emitters ticking
+  but has to be pumped by frame time. Left for the first replay that needs
+  audio state. **The owner may want this done sooner.**
+- **D13 Hot paths changed here.** M11 runs alone, and this task's scope
+  names `game_client/` and the renderer, so they changed in this PR and not
+  in separate ones.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| `cargo run -p game_client -- --headless --scene scenes/locomotion_demo.scene --frames 120 --capture out --capture-frames 0,60,119 --validate` exits 0 on Ubuntu with lavapipe, with three PNGs and a `counters.json` | ✅ Verified live. Exit 0, the four files, no validation message. About 3 s once built (Mesa 25.2.8, 16 cores). |
+| The same command with `--features editor` captures the editor | ✅ Verified live. Exit 0; the frame shows the menu bar, Hierarchy, the scene in the viewport, Inspector and Console. |
+| Two runs produce byte-identical PNGs and counters, for the locomotion demo and the streamed greybox world | ✅ Verified live at 1280x720 and proven by `game_client/tests/headless.rs` in both feature sets (two processes per scene, plus a third run that captures only the last frame and must match). |
+| The windowed client and editor behave as before | ✅ Verified live under Xvfb on lavapipe, with `--validate`: the standalone client next to a build of `main` (same picture, both exit 0 after `--bench-secs`), and the editor (starts, draws its saved layout, no validation message). ❌ Not run on a real display or on Windows. |
+| It builds on Windows | Windows CI job on #19 (see the PR). Running it there is M11.5. |
+| A validation error makes the process exit non-zero (scope) | ✅ Proven by test: `a_validation_error_is_counted` creates an invalid buffer behind vulkano's checks and sees the count rise; `main` returns an error when the count is not 0. ❌ No live run has produced one, because the renderer has none. |
+| `gpu_memory_bytes` (scope) | ✅ Proven by test (`counts_what_was_asked_for_and_forgets_it_when_freed`) and live: 77.8 MB on frame 0 of the demo at 1280x720, 88.8 MB from frame 1 (the UI's three full-size blur targets appear on first use), then constant for 600 frames. |
+
+Full local gate (`scripts/ci_local.sh`) on Ubuntu: passed, 960 tests with
+default features and 1,429 with `editor`, none skipped for lack of a device.
+
+**Reviews.** A plan challenge by Claude Opus 5.5 before most of the code
+existed found three blocking problems and eleven lesser ones
+(`.scratch/m11-2/plan-challenge-opus.md`). Fixed: the editor's wall-clock
+timers and asynchronous thumbnails (D4, D5); UI memory missing from the
+counter and ring sizes that depended on the driver (D8); a render-thread
+panic that could exit 0; `--validate` not changing the exit code with a
+window, and teardown errors being lost (D9); a wrong `--scene` capturing a
+fallback world; scattered `headless` checks around user files (D10); system
+fonts and locale in UI text (headless uses the bundled fonts only); the
+`counters.json` shape (D11); headless-only flags accepted without
+`--headless`. Not done: a mock audio backend (D12) and a device selector
+(ledger).
+
+**Deferred ledger**
+
+- **Windows.** It builds there; running it is M11.5. The hosted runner has
+  no Vulkan driver, so every device test skips on it.
+- **Audio** (D12).
+- **Device choice.** `select_physical_device` prefers a discrete GPU, so a
+  machine with one renders headless frames on it. `counters.json` records
+  the device and driver; M11.3 has to pin lavapipe
+  (`VK_LOADER_DRIVERS_SELECT='*lvp*'` does it with no code) before it
+  compares images.
+- **Not covered by a capture yet.** Synchronous thumbnails, and the
+  hash-ordered lists the survey found in the asset browser, selection sets
+  and the pipeline registry, need a scenario that opens those panels
+  (M11.4).
+- **GPU particles.** The emit and simulate shaders take free slots with
+  atomics, so slot order follows thread scheduling. Neither acceptance scene
+  has an emitter.
+- **UI arena count across drivers.** The UI vertex streams come from
+  vulkano's arena allocator, which aligns to a device limit. The byte count
+  could differ by one arena on another driver. M11.3 compares counters on
+  Windows and will show it.
+- **Real time that remains.** The profiler, the build dialog's elapsed
+  label, the streamer's own timing figure for its overlay, and three
+  timeouts that only fire on failure (render thread ready, 10 s; palette
+  slot, 2 s; frame finished, 300 s).
+- **The greybox world in the editor.** The editor's default camera sees
+  almost none of it. Use the standalone build for the greybox golden, as
+  M11.3 already says.
+- **Other device tests still skip quietly.** `CRUSTY_REQUIRE_GPU_TESTS`
+  guards `game_client/tests/headless.rs` only. The engine's own device tests
+  skip without a driver and say so only on stderr.
+- **`app.rs` grew** and is still one file.
+- **`ROADMAP.md` ▸ Where we are** still says there is no frame capture. It
+  is outside this task's row and section.
+- **Packages on the agent machine.** `vulkan-validationlayers`, `xvfb`,
+  `x11-apps`, `netpbm` and `libxkbcommon-x11-0` were installed for this
+  task. CI gained only the first.
+
 ---
 
 ---

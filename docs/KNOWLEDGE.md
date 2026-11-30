@@ -704,6 +704,57 @@ pub struct EntityRef {
   fixer restores the Linux job's cache, and cargo keeps separate artifacts
   for each setting, so a mismatch rebuilds every workspace crate.
 
+## Headless Gotchas (M11.2)
+
+- **Run it.** `cargo run -p game_client -- --headless --scene
+  scenes/locomotion_demo.scene --frames 120 --capture out --capture-frames
+  0,60,119 --validate`; add `--features editor` for the editor. Other flags:
+  `--size WxH` (1280x720), `--dt` (1/60), `--seed` (0). The binary is called
+  `game`. Run it from the repository root: `content/` is found from the
+  working directory.
+- **The machine needs two packages** on Ubuntu: `mesa-vulkan-drivers`
+  (lavapipe) and, for `--validate`, `vulkan-validationlayers`. A windowed run
+  under `xvfb-run` also needs `libxkbcommon-x11-0`.
+- **A test that skips without a GPU can skip forever.** The two render-thread
+  tests asked for `khr_swapchain` on an instance with no surface extension,
+  so device creation failed and both printed "skipping" and passed on every
+  machine from the day they were written. `game_client/tests/headless.rs`
+  fails instead of skipping when `CRUSTY_REQUIRE_GPU_TESTS` is set, and the
+  Linux CI job sets it.
+- **New wall-clock reads break captures.** Use `utils::clock::now()` and
+  `clock::elapsed(t)` for anything a user can see (toasts, fades, hover
+  delays); they follow frame time in a headless run. Keep `Instant::now()`
+  for measuring how long work took.
+- **New random ids go through `utils::run_seed::new_uuid()`**, not
+  `Uuid::new_v4()`.
+- **Never sort or batch by an address.** `Arc::as_ptr` differs between runs.
+  `render_loop.rs` numbers materials by first use in the frame
+  (`MaterialOrder`); do the same for any new key.
+- **A new user file needs the `user_files::ignored()` check** in both its
+  loader (return the default) and its saver (return `Ok(())`). Otherwise a
+  headless run reads someone's settings or rewrites a tracked file.
+- **Background work must be able to finish inside the frame.** A worker
+  whose result lands "when it is ready" makes the frame it lands on differ
+  between runs. Give it a `synchronous` switch like the streamer's.
+- **The render thread answers every headless packet**, whatever path the
+  frame takes: `FrameAck` sends from `Drop`. A path that returns early
+  without calling `ack.fail(...)` reports success, so call it wherever a
+  frame is abandoned.
+- **`PresentSrc` needs `khr_swapchain`.** Any render pass that ends in it must
+  be optional, or a headless device cannot build the renderer.
+- **`gpu_memory_bytes` is logical, not driver memory.** It adds what was
+  asked for (buffer size; texels times bytes per texel). It will not match
+  a driver's or a profiler's number, and that is the point: it is the same on
+  every driver. Anything sized from a device limit breaks that; the skinning
+  rings round to 256 bytes for this reason.
+- **Allocate through `GpuContext::memory_allocator`.** A second allocator's
+  buffers are not counted. `crusty-gui` renderers take the engine's through
+  their `with_allocator` constructors.
+- **The headless editor shows the built-in layout**, not
+  `editor_layout_crusty.ron`, which opens a graph tab over the viewport.
+- **`--frames` and the other headless flags are an error without
+  `--headless`**, so a typo cannot open a window that never closes.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing
