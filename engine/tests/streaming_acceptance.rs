@@ -177,6 +177,56 @@ impl Harness {
     }
 }
 
+// ------------------------------------------------- synchronous (headless)
+
+/// A headless run sets `synchronous`: one update leaves the whole load ring
+/// resident with nothing pending, so no frame depends on how fast IO was.
+#[test]
+fn synchronous_streaming_finishes_inside_one_update() {
+    init_content();
+    let Some(allocator) = headless_allocator() else {
+        eprintln!("skipping: no Vulkan device");
+        return;
+    };
+    let mut h = Harness::new(allocator);
+    h.streamer.synchronous = true;
+
+    let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
+    h.tick(home);
+    assert_eq!(
+        h.streamer.resident_cell_count(),
+        h.expected_ring(IVec2::ZERO)
+    );
+    assert_eq!(h.streamer.in_flight_count(), 0);
+    assert_eq!(h.streamer.ready_queue_depth(), 0);
+    let at_home = h.cell_guids();
+
+    // Four cells east: the far cells unload and the new ring loads, again
+    // in a single update.
+    let east = home + Vec3::new(4.0 * CHUNK_SIZE, 0.0, 0.0);
+    h.tick(east);
+    let east_cell = world_grid::chunk_coord(east);
+    let r_load = h.streamer.config.r_load;
+    let r_unload = h.streamer.config.r_unload;
+    let resident = h.cell_guids();
+    assert_eq!(h.streamer.in_flight_count(), 0);
+    assert!(resident
+        .keys()
+        .all(|c| chebyshev(*c, east_cell) <= r_unload));
+    assert_eq!(
+        resident
+            .keys()
+            .filter(|c| chebyshev(**c, east_cell) <= r_load)
+            .count(),
+        h.expected_ring(east_cell)
+    );
+    assert!(
+        at_home.keys().any(|c| !resident.contains_key(c)),
+        "cells behind the move unloaded"
+    );
+    h.flush();
+}
+
 // ----------------------------------------------------- collision parity
 
 fn compare_ray(

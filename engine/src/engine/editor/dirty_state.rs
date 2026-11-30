@@ -31,7 +31,7 @@ impl DirtyState {
 
     pub fn mark_asset<P: AsRef<Path>>(&mut self, path: P) {
         let key = normalize_asset_key(path);
-        let now = Instant::now();
+        let now = crate::engine::utils::clock::now();
         self.assets
             .entry(key.clone())
             .and_modify(|entry| entry.last_marked_at = now)

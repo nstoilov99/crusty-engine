@@ -204,7 +204,7 @@ impl AnimGraphPreview {
     /// Per-frame entry: recompile when the document `revision` moved, then
     /// advance by wall-clock time (capped so a stall never jumps the pose).
     pub fn tick(&mut self, doc: &GraphDoc, path: &str, revision: u64, mesh_assets: &[String]) {
-        let now = Instant::now();
+        let now = crate::engine::utils::clock::now();
         let dt = self
             .last_frame
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))

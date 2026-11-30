@@ -11,13 +11,15 @@ use crate::engine::camera::Camera3D;
 use crate::engine::core::swapchain::{
     create_swapchain, create_swapchain_with_present_mode, SwapchainPresentModePreference,
 };
-use crate::engine::core::{create_logical_device, select_physical_device, VulkanContext};
+use crate::engine::core::{
+    create_logical_device, select_physical_device, InstanceOptions, LogicalDeviceContext,
+    VulkanContext,
+};
 use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::image::Image;
-use vulkano::instance::Instance;
 use vulkano::swapchain::{self as vk_swapchain, Surface, Swapchain};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
@@ -34,28 +36,59 @@ pub struct SwapchainState {
 
 pub struct Renderer {
     #[allow(dead_code)] // Kept alive for Vulkan instance lifetime
-    instance: Arc<Instance>,
+    instance: Arc<vulkano::instance::Instance>,
     pub gpu: Arc<super::gpu_context::GpuContext>,
-    pub swapchain_state: SwapchainState,
+    /// `None` in headless mode: there is no window to present to.
+    pub swapchain_state: Option<SwapchainState>,
     pub camera_3d: Camera3D,
     previous_frame_end: Option<Box<dyn GpuFuture>>,
 }
 
 impl Renderer {
     pub fn new(window: Arc<Window>) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_with_present_mode(window, SwapchainPresentModePreference::Default)
+        Self::new_with_present_mode(window, SwapchainPresentModePreference::Default, false)
+    }
+
+    /// No window, surface or swapchain: the device needs only a graphics
+    /// queue, and frames go to an offscreen image `size` pixels large.
+    pub fn new_headless(
+        size: [u32; 2],
+        validate: bool,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let vulkan_context = VulkanContext::new(
+            "Rust Engine",
+            InstanceOptions {
+                headless: true,
+                validate,
+            },
+        )?;
+        let physical_device = select_physical_device(vulkan_context.instance.clone(), false)?;
+        let device_context = create_logical_device(physical_device, None)?;
+        Ok(Self::assemble(
+            vulkan_context,
+            device_context,
+            None,
+            [size[0] as f32, size[1] as f32],
+        ))
     }
 
     pub fn new_with_present_mode(
         window: Arc<Window>,
         present_mode_preference: SwapchainPresentModePreference,
+        validate: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let vulkan_context = VulkanContext::new("Rust Engine")?;
+        let vulkan_context = VulkanContext::new(
+            "Rust Engine",
+            InstanceOptions {
+                headless: false,
+                validate,
+            },
+        )?;
 
         let surface = Surface::from_window(vulkan_context.instance.clone(), window.clone())?;
 
-        let physical_device = select_physical_device(vulkan_context.instance.clone())?;
-        let device_context = create_logical_device(physical_device, surface.clone())?;
+        let physical_device = select_physical_device(vulkan_context.instance.clone(), true)?;
+        let device_context = create_logical_device(physical_device, Some(&surface))?;
         let (swapchain, images) = if matches!(
             present_mode_preference,
             SwapchainPresentModePreference::Default
@@ -69,6 +102,26 @@ impl Renderer {
             )?
         };
 
+        let window_size = window.inner_size();
+        Ok(Self::assemble(
+            vulkan_context,
+            device_context,
+            Some(SwapchainState {
+                swapchain,
+                images,
+                surface,
+                recreate_swapchain: false,
+            }),
+            [window_size.width as f32, window_size.height as f32],
+        ))
+    }
+
+    fn assemble(
+        vulkan_context: VulkanContext,
+        device_context: LogicalDeviceContext,
+        swapchain_state: Option<SwapchainState>,
+        size: [f32; 2],
+    ) -> Self {
         let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
             device_context.device.clone(),
             Default::default(),
@@ -79,9 +132,6 @@ impl Renderer {
             Default::default(),
         ));
 
-        let window_size = window.inner_size();
-        let camera_3d = Camera3D::new(window_size.width as f32, window_size.height as f32);
-
         let gpu = Arc::new(super::gpu_context::GpuContext {
             device: device_context.device,
             queue: device_context.queue,
@@ -90,20 +140,20 @@ impl Renderer {
             descriptor_set_allocator,
         });
 
-        let swapchain_state = SwapchainState {
-            swapchain,
-            images,
-            surface,
-            recreate_swapchain: false,
-        };
-
-        Ok(Self {
+        Self {
             instance: vulkan_context.instance,
             gpu,
             swapchain_state,
-            camera_3d,
+            camera_3d: Camera3D::new(size[0], size[1]),
             previous_frame_end: None,
-        })
+        }
+    }
+
+    /// The window swapchain; an error in headless mode, which has none.
+    pub fn swapchain_mut(&mut self) -> Result<&mut SwapchainState, &'static str> {
+        self.swapchain_state
+            .as_mut()
+            .ok_or("no swapchain: the renderer is headless")
     }
 
     /// Submit a command buffer, present to the swapchain, and store the
@@ -114,6 +164,7 @@ impl Renderer {
         command_buffer: Arc<impl vulkano::command_buffer::PrimaryCommandBufferAbstract + 'static>,
         image_index: u32,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let swapchain = self.swapchain_mut()?.swapchain.clone();
         if let Some(mut previous) = self.previous_frame_end.take() {
             previous.cleanup_finished();
         }
@@ -123,10 +174,7 @@ impl Renderer {
             .then_execute(self.gpu.queue.clone(), command_buffer)?
             .then_swapchain_present(
                 self.gpu.queue.clone(),
-                vk_swapchain::SwapchainPresentInfo::swapchain_image_index(
-                    self.swapchain_state.swapchain.clone(),
-                    image_index,
-                ),
+                vk_swapchain::SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),
             )
             .then_signal_fence_and_flush();
 
@@ -138,7 +186,7 @@ impl Renderer {
                 return Err("GPU device lost".into());
             }
             Err(Validated::Error(VulkanError::OutOfDate)) => {
-                self.swapchain_state.recreate_swapchain = true;
+                self.swapchain_mut()?.recreate_swapchain = true;
                 self.previous_frame_end = Some(vulkano::sync::now(self.gpu.device.clone()).boxed());
             }
             Err(e) => {

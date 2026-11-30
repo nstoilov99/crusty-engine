@@ -679,7 +679,7 @@ impl CurveEditorState {
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         self.stack.mark_saved();
         self.dirty = false;
-        self.last_saved_at = Some(Instant::now());
+        self.last_saved_at = Some(crate::engine::utils::clock::now());
         Ok(())
     }
 
@@ -746,7 +746,7 @@ impl CurveEditorState {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), Instant::now()));
+        self.toast = Some((msg.into(), crate::engine::utils::clock::now()));
     }
 
     /// Selection can outlive the thing it names (undo of an add, a track

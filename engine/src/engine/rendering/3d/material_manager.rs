@@ -26,7 +26,7 @@ impl Default for MaterialInstanceId {
 
 impl MaterialInstanceId {
     pub fn new() -> Self {
-        Self(Uuid::new_v4())
+        Self(crate::engine::utils::run_seed::new_uuid())
     }
 }
 

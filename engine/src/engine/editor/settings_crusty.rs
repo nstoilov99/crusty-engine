@@ -250,12 +250,12 @@ impl SettingsState {
     /// Restart the autosave debounce; called by the app when it detects a
     /// prefs change (window edits and menu play-settings edits alike).
     pub fn mark_prefs_dirty(&mut self) {
-        self.prefs_dirty_at = Some(Instant::now());
+        self.prefs_dirty_at = Some(crate::engine::utils::clock::now());
     }
 
     /// Restart the `keymap.ron` autosave debounce.
     pub fn mark_keymap_dirty(&mut self) {
-        self.keymap_dirty_at = Some(Instant::now());
+        self.keymap_dirty_at = Some(crate::engine::utils::clock::now());
     }
 
     pub fn keymap_saving(&self) -> bool {
@@ -266,7 +266,7 @@ impl SettingsState {
     /// rebind is an edit like any other, with no OK button to press.
     pub fn flush_keymap(&mut self, keymap: &Keymap) {
         if let Some(t) = self.keymap_dirty_at {
-            if t.elapsed().as_millis() >= 500 {
+            if crate::engine::utils::clock::elapsed(t).as_millis() >= 500 {
                 let _ = keymap.save();
                 self.keymap_dirty_at = None;
             }
@@ -276,7 +276,7 @@ impl SettingsState {
     /// Debounced autosave of `editor_prefs.ron` (~500ms after the last edit).
     pub fn flush_prefs(&mut self) {
         if let Some(t) = self.prefs_dirty_at {
-            if t.elapsed().as_millis() >= 500 {
+            if crate::engine::utils::clock::elapsed(t).as_millis() >= 500 {
                 let _ = self.prefs.save();
                 self.prefs_dirty_at = None;
             }

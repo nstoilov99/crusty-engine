@@ -1,0 +1,195 @@
+//! `--headless` end to end, on the built binary: a run writes the frames it
+//! was asked for, passes Vulkan validation, and a second run with the same
+//! arguments writes the same bytes.
+//!
+//! Built with `--features editor` the same test drives the editor.
+//!
+//! Needs a Vulkan device (Mesa's lavapipe will do). Without one the tests
+//! skip, unless `CRUSTY_REQUIRE_GPU_TESTS` is set, as it is in the Linux CI
+//! job: there a missing device is a failure, not a quiet pass.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const FRAMES: &[&str] = &["frame_00000.png", "frame_00015.png", "frame_00029.png"];
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("game_client sits in the workspace root")
+        .to_path_buf()
+}
+
+/// `Some(layer installed)` when this machine can run the client at all.
+fn vulkan_support() -> Option<bool> {
+    let found = (|| {
+        let library = vulkano::VulkanLibrary::new().ok()?;
+        let validation = library
+            .layer_properties()
+            .ok()?
+            .any(|layer| layer.name() == "VK_LAYER_KHRONOS_validation");
+        let instance = vulkano::instance::Instance::new(library, Default::default()).ok()?;
+        instance.enumerate_physical_devices().ok()?.next()?;
+        Some(validation)
+    })();
+    if std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some() {
+        assert_eq!(
+            found,
+            Some(true),
+            "CRUSTY_REQUIRE_GPU_TESTS is set, so this machine must have a Vulkan device \
+             and the validation layer"
+        );
+    }
+    if found.is_none() {
+        eprintln!("skipping: no Vulkan device on this machine");
+    }
+    found
+}
+
+/// Run 30 frames of the client headless, capturing `frames` into `dir`, and
+/// return every file it wrote.
+fn capture(scene: &str, dir: &Path, frames: &str, validate: bool) -> BTreeMap<String, Vec<u8>> {
+    let _ = std::fs::remove_dir_all(dir);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
+    command
+        // The content directory is found from the working directory.
+        .current_dir(repo_root())
+        // lavapipe compiles shaders for the host CPU; pinning the vector
+        // width keeps its output the same across machines (M11.3 relies on it).
+        .env("LP_NATIVE_VECTOR_WIDTH", "256")
+        .args(["--headless", "--scene", scene, "--size", "640x360"])
+        .args(["--frames", "30", "--capture-frames", frames, "--capture"])
+        .arg(dir);
+    if validate {
+        command.arg("--validate");
+    }
+    let output = command.output().expect("the client starts");
+    assert!(
+        output.status.success(),
+        "headless run of {scene} failed ({}):\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::read_dir(dir)
+        .expect("capture directory")
+        .map(|entry| {
+            let path = entry.expect("directory entry").path();
+            let name = path.file_name().expect("file name").to_string_lossy();
+            (name.into_owned(), std::fs::read(&path).expect("readable"))
+        })
+        .collect()
+}
+
+/// The line of `counters.json` for one frame.
+fn counters_of(files: &BTreeMap<String, Vec<u8>>, frame: u32) -> String {
+    String::from_utf8_lossy(&files["counters.json"])
+        .lines()
+        .find(|line| line.contains(&format!("\"frame\": {frame},")))
+        .unwrap_or_else(|| panic!("no counters for frame {frame}"))
+        .trim_end_matches(',')
+        .to_string()
+}
+
+fn same_bytes_twice(scene: &str, name: &str) {
+    let Some(validate) = vulkan_support() else {
+        return;
+    };
+    let tracked = [
+        "editor_layout_crusty.ron",
+        "window_config.ron",
+        "project.ron",
+    ];
+    let read_tracked = || tracked.map(|file| std::fs::read(repo_root().join(file)).ok());
+    let tracked_before = read_tracked();
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let first = capture(scene, &dir.join("first"), "0,15,29", validate);
+    let second = capture(scene, &dir.join("second"), "0,15,29", validate);
+
+    let mut expected: Vec<&str> = FRAMES.to_vec();
+    expected.push("counters.json");
+    expected.sort_unstable();
+    assert_eq!(
+        first.keys().map(String::as_str).collect::<Vec<_>>(),
+        expected
+    );
+
+    // A blank frame would also be the same twice: make sure something drew.
+    let counters = String::from_utf8_lossy(&first["counters.json"]);
+    assert!(!counters.contains("\"draw_calls\": 0,"), "{counters}");
+    assert!(!counters.contains("\"gpu_memory_bytes\": 0 "), "{counters}");
+    for frame in FRAMES {
+        assert!(first[*frame].len() > 4096, "{frame} looks blank");
+    }
+
+    for (file, bytes) in &first {
+        assert!(
+            second.get(file) == Some(bytes),
+            "{scene}: {file} differs between two runs (see {})",
+            dir.display()
+        );
+    }
+
+    // Reading a frame back must not change what later frames are: frame 29
+    // is the same whether or not frames 0 and 15 were captured before it.
+    let alone = capture(scene, &dir.join("alone"), "29", validate);
+    assert!(
+        alone[FRAMES[2]] == first[FRAMES[2]],
+        "{scene}: frame 29 depends on which earlier frames were captured"
+    );
+    assert_eq!(counters_of(&alone, 29), counters_of(&first, 29));
+
+    assert!(
+        tracked_before == read_tracked(),
+        "a headless run changed a tracked configuration file"
+    );
+}
+
+#[test]
+fn locomotion_demo_is_the_same_twice() {
+    same_bytes_twice("scenes/locomotion_demo.scene", "headless-locomotion");
+
+    // The standalone client plays the scene, so time must be seen to pass:
+    // a run frozen on its first frame would also be "the same twice". (The
+    // editor stays in Edit mode, where the scene holds still.)
+    if !cfg!(feature = "editor") && vulkan_support().is_some() {
+        let first = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless-locomotion/first");
+        let frame = |name: &str| std::fs::read(first.join(name)).expect("captured");
+        assert!(
+            frame(FRAMES[0]) != frame(FRAMES[2]),
+            "nothing moved in 30 frames"
+        );
+    }
+}
+
+/// The streamed world: cells and collision chunks load through the streamer.
+#[test]
+fn streamed_greybox_world_is_the_same_twice() {
+    same_bytes_twice("scenes/greybox.scene", "headless-greybox");
+}
+
+#[test]
+fn an_unknown_scene_or_bad_argument_is_an_error() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_game"))
+            .current_dir(repo_root())
+            .args(args)
+            .output()
+            .expect("the client starts")
+    };
+    let bad_size = run(&["--headless", "--size", "wide"]);
+    assert!(!bad_size.status.success());
+    assert!(String::from_utf8_lossy(&bad_size.stderr).contains("--size"));
+
+    // The editor refuses a scene it cannot find. The standalone client keeps
+    // its fallback world, as it does with a window.
+    if cfg!(feature = "editor") {
+        let missing = run(&["--headless", "--scene", "scenes/no_such.scene"]);
+        assert!(!missing.status.success());
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("no_such"));
+    }
+}

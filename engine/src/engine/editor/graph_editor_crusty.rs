@@ -2777,7 +2777,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         state.locate_request = Some(id);
     } else if let Some(id) = locate {
         state.select_only(id);
-        state.flash = Some((id, std::time::Instant::now()));
+        state.flash = Some((id, crate::engine::utils::clock::now()));
         if let Some((mn, mx)) = geoms_bbox(out.inner.iter().filter(|g| g.id == id)) {
             let v = frame_view(mn, mx, out.rect.size(), zoom_min, zoom_max);
             state.view = CanvasView {
@@ -5952,7 +5952,7 @@ fn rule_scope_full(
         );
         if let (Some(id), Some(pass)) = (locate, &pass) {
             scope.child.select_only(id);
-            scope.child.flash = Some((id, std::time::Instant::now()));
+            scope.child.flash = Some((id, crate::engine::utils::clock::now()));
             if let Some((mn, mx)) = geoms_bbox(pass.geoms.iter().filter(|g| g.id == id)) {
                 let v = frame_view(mn, mx, pass.rect.size(), zoom_min, zoom_max);
                 scope.child.view = CanvasView {
@@ -5992,7 +5992,7 @@ fn selected_rects(state: &GraphEditorState, geoms: &[NodeGeom]) -> Vec<(u64, [f3
 fn draw_toasts(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState) {
     state
         .toasts
-        .retain(|t| t.at.elapsed().as_millis() < TOAST_MS);
+        .retain(|t| crate::engine::utils::clock::elapsed(t.at).as_millis() < TOAST_MS);
     if state.toasts.is_empty() {
         return;
     }
@@ -6007,7 +6007,8 @@ fn draw_toasts(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState) {
         .iter()
         .rev()
         .map(|t| {
-            let age = t.at.elapsed().as_millis() as f32 / TOAST_MS as f32;
+            let age =
+                crate::engine::utils::clock::elapsed(t.at).as_millis() as f32 / TOAST_MS as f32;
             // Hold, then fade over the last third.
             (t.text.clone(), (1.0 - (age - 0.66) / 0.34).clamp(0.0, 1.0))
         })
@@ -12091,7 +12092,10 @@ fn draw_nodes(
         if let Some(a) = state
             .flash
             .filter(|(id, _)| *id == g.id)
-            .map(|(_, at)| 1.0 - (at.elapsed().as_millis() as f32 / FLASH_MS).clamp(0.0, 1.0))
+            .map(|(_, at)| {
+                1.0 - (crate::engine::utils::clock::elapsed(at).as_millis() as f32 / FLASH_MS)
+                    .clamp(0.0, 1.0)
+            })
             .filter(|a| *a > 0.0)
         {
             let off = m.edge * 3.0;

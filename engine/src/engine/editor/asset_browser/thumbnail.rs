@@ -56,6 +56,9 @@ struct ThumbnailResult {
 /// pixels to the render thread for GPU upload. The crusty texture id is
 /// returned via [`crusty_texture_id`](Self::crusty_texture_id).
 pub struct ThumbnailCache {
+    /// Headless: [`Self::poll_crusty`] waits for every thumbnail asked for
+    /// this frame, so a thumbnail appears on the same frame in every run.
+    pub synchronous: bool,
     /// Assets currently being generated
     pending: std::collections::HashSet<AssetId>,
     /// Channel to send requests to worker thread
@@ -92,6 +95,7 @@ impl ThumbnailCache {
         });
 
         Self {
+            synchronous: false,
             pending: std::collections::HashSet::new(),
             request_tx: Some(request_tx),
             result_rx,
@@ -157,7 +161,12 @@ impl ThumbnailCache {
         &mut self,
     ) -> Vec<crate::engine::rendering::frame_packet::CrustyTextureUpload> {
         let mut out = Vec::new();
-        while let Ok(result) = self.result_rx.try_recv() {
+        // The worker answers every request, in request order.
+        let next = |cache: &Self| match cache.synchronous && !cache.pending.is_empty() {
+            true => cache.result_rx.recv().ok(),
+            false => cache.result_rx.try_recv().ok(),
+        };
+        while let Some(result) = next(self) {
             self.pending.remove(&result.id);
             if let Some(img) = result.image_data {
                 let (w, h) = (img.size[0] as u32, img.size[1] as u32);

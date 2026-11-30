@@ -402,6 +402,9 @@ impl CrustyDockLayout {
     }
 
     pub fn save_to_default(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if crate::engine::utils::user_files::ignored() {
+            return Ok(());
+        }
         self.save(&Self::default_layout_path())
     }
 
@@ -422,6 +425,9 @@ impl CrustyDockLayout {
     }
 
     pub fn load_or_default() -> Self {
+        if crate::engine::utils::user_files::ignored() {
+            return Self::default();
+        }
         Self::load(&Self::default_layout_path()).unwrap_or_default()
     }
 }

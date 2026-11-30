@@ -10,6 +10,7 @@ mod asset_resolve;
 mod bench;
 mod benchmark_runner;
 mod game_setup;
+mod headless;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
 mod hud;
 mod input_handler;
@@ -117,9 +118,10 @@ impl ApplicationHandler for GameApp {
         };
 
         match App::new(
-            window.clone(),
+            Some(window.clone()),
             self.runtime_flags,
             plugin::client_plugin_set(),
+            None,
         ) {
             Ok(app) => {
                 app.print_controls();
@@ -256,43 +258,11 @@ impl GameApp {
         }
 
         let Some(app) = self.app.as_mut() else { return };
-        let Some(window) = self.window.as_ref() else {
+        if self.window.is_none() {
             return;
-        };
-
-        app.begin_frame();
-        app.update();
-
-        // Build mesh-preview command buffers before rendering so docked
-        // crusty tabs ship theirs with this frame's packet. Each key's CB
-        // has exactly one consumer: crusty float window, or the frame packet
-        // (docked crusty tab).
-        for (key, cb) in app.build_mesh_preview_cbs() {
-            if app.crusty_float_hosts_tab(&format!("mesh:{key}")) {
-                app.crusty_float_preview_cbs.push((key, cb));
-            } else {
-                app.crusty_docked_preview_cbs.push((key, cb));
-            }
-        }
-        // Blend space tab previews (ticket 08) and the Anim Preview panel
-        // (doc-layouts ticket 03): keyed by the tab id itself.
-        for (tab, cb) in app
-            .build_blend_space_preview_cbs()
-            .into_iter()
-            .chain(app.build_anim_preview_cbs())
-        {
-            if app.crusty_float_hosts_tab(&tab) {
-                app.crusty_float_preview_cbs.push((tab, cb));
-            } else {
-                app.crusty_docked_preview_cbs.push((tab, cb));
-            }
         }
 
-        // Render here directly — going via request_redraw → DWM gates to
-        // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
-        let render_result = app.render(window);
-        app.end_frame();
-        if let Err(e) = render_result {
+        if let Err(e) = editor_frame(app) {
             eprintln!("Render error: {}", e);
         }
 
@@ -300,80 +270,126 @@ impl GameApp {
         app.crusty_spawn_floats(event_loop);
         app.crusty_float_frames();
 
-        // Clean up closed editor entries so double-click can reopen them.
-        app.editor.scene.mesh_editors.retain(|_, data| data.open);
-        app.editor
-            .scene
-            .input_action_editor
-            .open_actions
-            .retain(|_, data| data.open);
-        app.editor
+        prune_closed_editors(app);
+        feed_gamepad_to_listening_editor(app);
+    }
+}
+
+/// One editor frame for the main output: update, preview passes, render.
+/// Shared by the windowed loop and `--headless`.
+#[cfg(feature = "editor")]
+fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    app.begin_frame();
+    app.update();
+
+    // Build mesh-preview command buffers before rendering so docked
+    // crusty tabs ship theirs with this frame's packet. Each key's CB
+    // has exactly one consumer: crusty float window, or the frame packet
+    // (docked crusty tab).
+    for (key, cb) in app.build_mesh_preview_cbs() {
+        if app.crusty_float_hosts_tab(&format!("mesh:{key}")) {
+            app.crusty_float_preview_cbs.push((key, cb));
+        } else {
+            app.crusty_docked_preview_cbs.push((key, cb));
+        }
+    }
+    // Blend space tab previews (ticket 08) and the Anim Preview panel
+    // (doc-layouts ticket 03): keyed by the tab id itself.
+    for (tab, cb) in app
+        .build_blend_space_preview_cbs()
+        .into_iter()
+        .chain(app.build_anim_preview_cbs())
+    {
+        if app.crusty_float_hosts_tab(&tab) {
+            app.crusty_float_preview_cbs.push((tab, cb));
+        } else {
+            app.crusty_docked_preview_cbs.push((tab, cb));
+        }
+    }
+
+    // Render here directly — going via request_redraw → DWM gates to
+    // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
+    let render_result = app.render();
+    app.end_frame();
+    render_result
+}
+
+/// Clean up closed editor entries so double-click can reopen them.
+#[cfg(feature = "editor")]
+fn prune_closed_editors(app: &mut App) {
+    app.editor.scene.mesh_editors.retain(|_, data| data.open);
+    app.editor
+        .scene
+        .input_action_editor
+        .open_actions
+        .retain(|_, data| data.open);
+    app.editor
+        .scene
+        .input_context_editor
+        .open_contexts
+        .retain(|_, data| data.open);
+}
+
+/// Feed gamepad input to any mapping context editor in listening mode.
+#[cfg(feature = "editor")]
+fn feed_gamepad_to_listening_editor(app: &mut App) {
+    let gamepad_source: Option<InputSource> = app
+        .core
+        .game_world
+        .resource::<GamepadState>()
+        .and_then(|gs| {
+            // Check buttons
+            const BUTTONS: &[GamepadButton] = &[
+                GamepadButton::South,
+                GamepadButton::East,
+                GamepadButton::West,
+                GamepadButton::North,
+                GamepadButton::LeftBumper,
+                GamepadButton::RightBumper,
+                GamepadButton::LeftTrigger,
+                GamepadButton::RightTrigger,
+                GamepadButton::Select,
+                GamepadButton::Start,
+                GamepadButton::LeftStick,
+                GamepadButton::RightStick,
+                GamepadButton::DPadUp,
+                GamepadButton::DPadDown,
+                GamepadButton::DPadLeft,
+                GamepadButton::DPadRight,
+            ];
+            for &btn in BUTTONS {
+                if gs.is_pressed(btn) {
+                    return Some(InputSource::GamepadButton(btn));
+                }
+            }
+            // Check axes (threshold > 0.5)
+            const AXES: &[GamepadAxisType] = &[
+                GamepadAxisType::LeftStickX,
+                GamepadAxisType::LeftStickY,
+                GamepadAxisType::RightStickX,
+                GamepadAxisType::RightStickY,
+                GamepadAxisType::LeftTrigger,
+                GamepadAxisType::RightTrigger,
+            ];
+            for &axis in AXES {
+                if gs.axis_value(axis).abs() > 0.5 {
+                    return Some(InputSource::GamepadAxis(axis));
+                }
+            }
+            None
+        });
+
+    if let Some(source) = gamepad_source {
+        for data in app
+            .editor
             .scene
             .input_context_editor
             .open_contexts
-            .retain(|_, data| data.open);
-
-        // Feed gamepad input to any mapping context editor in listening mode.
+            .values_mut()
         {
-            let gamepad_source: Option<InputSource> = app
-                .core
-                .game_world
-                .resource::<GamepadState>()
-                .and_then(|gs| {
-                    // Check buttons
-                    const BUTTONS: &[GamepadButton] = &[
-                        GamepadButton::South,
-                        GamepadButton::East,
-                        GamepadButton::West,
-                        GamepadButton::North,
-                        GamepadButton::LeftBumper,
-                        GamepadButton::RightBumper,
-                        GamepadButton::LeftTrigger,
-                        GamepadButton::RightTrigger,
-                        GamepadButton::Select,
-                        GamepadButton::Start,
-                        GamepadButton::LeftStick,
-                        GamepadButton::RightStick,
-                        GamepadButton::DPadUp,
-                        GamepadButton::DPadDown,
-                        GamepadButton::DPadLeft,
-                        GamepadButton::DPadRight,
-                    ];
-                    for &btn in BUTTONS {
-                        if gs.is_pressed(btn) {
-                            return Some(InputSource::GamepadButton(btn));
-                        }
-                    }
-                    // Check axes (threshold > 0.5)
-                    const AXES: &[GamepadAxisType] = &[
-                        GamepadAxisType::LeftStickX,
-                        GamepadAxisType::LeftStickY,
-                        GamepadAxisType::RightStickX,
-                        GamepadAxisType::RightStickY,
-                        GamepadAxisType::LeftTrigger,
-                        GamepadAxisType::RightTrigger,
-                    ];
-                    for &axis in AXES {
-                        if gs.axis_value(axis).abs() > 0.5 {
-                            return Some(InputSource::GamepadAxis(axis));
-                        }
-                    }
-                    None
-                });
-
-            if let Some(source) = gamepad_source {
-                for data in app
-                    .editor
-                    .scene
-                    .input_context_editor
-                    .open_contexts
-                    .values_mut()
-                {
-                    if data.listening_binding.is_some() {
-                        data.pending_external_input = Some(source);
-                        break;
-                    }
-                }
+            if data.listening_binding.is_some() {
+                data.pending_external_input = Some(source);
+                break;
             }
         }
     }
@@ -427,7 +443,11 @@ impl ApplicationHandler for GameApp {
             }
         };
 
-        match standalone::StandaloneApp::new(window.clone(), plugin::client_plugin_set()) {
+        match standalone::StandaloneApp::new(
+            Some(window.clone()),
+            plugin::client_plugin_set(),
+            None,
+        ) {
             Ok(app) => {
                 println!("Game ready!");
                 self.app = Some(app);
@@ -496,13 +516,15 @@ impl ApplicationHandler for GameApp {
         }
 
         let Some(app) = &mut self.app else { return };
-        let Some(window) = &self.window else { return };
+        if self.window.is_none() {
+            return;
+        }
 
         app.begin_frame();
         app.update();
         // Render here directly — going via request_redraw → DWM gates to
         // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
-        let render_result = app.render(window);
+        let render_result = app.render();
         app.end_frame();
         if let Err(e) = render_result {
             eprintln!("Render error: {}", e);
@@ -524,6 +546,16 @@ impl ApplicationHandler for GameApp {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run()?;
+    // Everything that owned a Vulkan object is gone by now, so the errors
+    // `--validate` counts include the ones from tearing the device down.
+    match rust_engine::engine::core::validation_error_count() {
+        0 => Ok(()),
+        n => Err(format!("{n} Vulkan validation error(s)").into()),
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     puffin::set_scopes_on(true);
 
     #[cfg(feature = "tracy")]
@@ -546,6 +578,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Task 41.6 D6: animation-only import from the command line, no window.
     if let Some(at) = args.iter().position(|a| a == "--import-anim") {
         return import_anim_cli(&args, at);
+    }
+
+    // No window and no event loop: this must work with no display server.
+    if let Some(options) = headless::HeadlessOptions::from_args(&args)? {
+        return run_headless(options);
     }
 
     let event_loop = EventLoop::new()?;
@@ -573,6 +610,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run_app(&mut game_app)?;
 
     Ok(())
+}
+
+/// Run `options.frames` frames with no window, then return. A failed frame
+/// or a missing capture is an error.
+fn run_headless(options: headless::HeadlessOptions) -> Result<(), Box<dyn std::error::Error>> {
+    rust_engine::engine::utils::run_seed::set(options.seed);
+    rust_engine::engine::utils::clock::use_frame_time();
+    rust_engine::engine::utils::user_files::ignore();
+    #[cfg(feature = "editor")]
+    let mut app = {
+        let flags = EditorRuntimeFlags::from_args(&std::env::args().collect::<Vec<_>>());
+        App::new(None, flags, plugin::client_plugin_set(), Some(&options))?
+    };
+    #[cfg(not(feature = "editor"))]
+    let mut app =
+        standalone::StandaloneApp::new(None, plugin::client_plugin_set(), Some(&options))?;
+    for _ in 0..options.frames {
+        rust_engine::engine::utils::clock::advance(options.dt);
+        #[cfg(feature = "editor")]
+        {
+            editor_frame(&mut app)?;
+            prune_closed_editors(&mut app);
+        }
+        #[cfg(not(feature = "editor"))]
+        {
+            app.begin_frame();
+            app.update();
+            let rendered = app.render();
+            app.end_frame();
+            rendered?;
+        }
+    }
+    app.finish_headless()
 }
 
 /// `--import-anim <source model> <out .anim> [--import-scale S]`: write only

@@ -155,6 +155,9 @@ pub struct CrustyGui {
     events: Vec<Event>,
     start: Instant,
     last_frame: Instant,
+    /// Headless: UI time advances by this much per layout instead of
+    /// following the wall clock. The second value is the time so far.
+    fixed_step: Option<(f32, f64)>,
 
     dropped_files: Vec<PathBuf>,
     hovered_file_count: usize,
@@ -184,9 +187,19 @@ impl CrustyGui {
             events: Vec::new(),
             start: Instant::now(),
             last_frame: Instant::now(),
+            fixed_step: None,
             dropped_files: Vec::new(),
             hovered_file_count: 0,
         }
+    }
+
+    /// Headless: make the UI the same in every run and on every machine.
+    /// UI time advances by `dt` seconds per [`layout`](Self::layout) call
+    /// instead of following the wall clock, and text uses the bundled fonts
+    /// only.
+    pub fn set_reproducible(&mut self, dt: f32) {
+        self.fixed_step = Some((dt, 0.0));
+        self.text.lock().use_bundled_fonts_only();
     }
 
     /// Handle for the render thread's [`CrustyRenderer`].
@@ -233,9 +246,18 @@ impl CrustyGui {
     /// plus input-gating flags. No GPU commands are recorded.
     pub fn layout(&mut self, ui_fn: impl FnOnce(&mut Ui)) -> CrustyLayoutResult {
         let now = Instant::now();
-        let dt = (now - self.last_frame)
-            .as_secs_f32()
-            .clamp(1.0 / 1000.0, 0.1);
+        let (dt, time) = match &mut self.fixed_step {
+            Some((dt, time)) => {
+                *time += f64::from(*dt);
+                (*dt, *time)
+            }
+            None => (
+                (now - self.last_frame)
+                    .as_secs_f32()
+                    .clamp(1.0 / 1000.0, 0.1),
+                self.start.elapsed().as_secs_f64(),
+            ),
+        };
         self.last_frame = now;
 
         let screen_rect = Rect::from_min_size(
@@ -245,7 +267,7 @@ impl CrustyGui {
         let input = RawInput {
             screen_rect,
             pixels_per_point: 1.0,
-            time: self.start.elapsed().as_secs_f64(),
+            time,
             predicted_dt: dt,
             modifiers: self.modifiers,
             events: std::mem::take(&mut self.events),

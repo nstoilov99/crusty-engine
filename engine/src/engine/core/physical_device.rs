@@ -5,8 +5,12 @@ use vulkano::device::physical::PhysicalDevice;
 use vulkano::device::{DeviceExtensions, QueueFlags};
 use vulkano::instance::Instance;
 
-/// Selects best GPU: must have graphics queue + swapchain, prefers discrete GPU
-pub fn select_physical_device(instance: Arc<Instance>) -> Result<Arc<PhysicalDevice>, String> {
+/// Selects best GPU: must have a graphics queue (and the swapchain extension
+/// when `needs_swapchain`), prefers discrete GPU
+pub fn select_physical_device(
+    instance: Arc<Instance>,
+    needs_swapchain: bool,
+) -> Result<Arc<PhysicalDevice>, String> {
     let devices: Vec<_> = instance
         .enumerate_physical_devices()
         .map_err(|e| format!("Failed to enumerate devices: {}", e))?
@@ -27,11 +31,12 @@ pub fn select_physical_device(instance: Arc<Instance>) -> Result<Arc<PhysicalDev
                 .any(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))
         })
         .filter(|d| {
-            // Must support swapchain extension
-            d.supported_extensions().contains(&DeviceExtensions {
-                khr_swapchain: true,
-                ..DeviceExtensions::empty()
-            })
+            // Must support swapchain extension, unless nothing is presented
+            !needs_swapchain
+                || d.supported_extensions().contains(&DeviceExtensions {
+                    khr_swapchain: true,
+                    ..DeviceExtensions::empty()
+                })
         })
         .min_by_key(|d| {
             // Prefer discrete GPU over integrated

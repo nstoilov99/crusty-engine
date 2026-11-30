@@ -804,8 +804,9 @@ impl GraphScriptRunnerSystem {
                 let disabled = (!client_admits(realm))
                     .then(|| format!("{graph}: a {realm:?}-realm graph will not run on a client"));
                 // Seeded from the asset path, so two entities running the same
-                // graph do not share a random stream but a replay does.
-                let seed = fnv(graph);
+                // graph do not share a random stream but a replay does. A
+                // headless run folds its `--seed` in.
+                let seed = crate::engine::utils::run_seed::mix(fnv(graph));
                 let instance = GraphInstance::new(&plan, EntityRef::SelfEntity, seed);
                 let input_actions = input_actions_of(&plan);
                 GraphRuntime {

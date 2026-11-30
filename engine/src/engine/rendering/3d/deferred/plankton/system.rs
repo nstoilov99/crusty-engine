@@ -209,7 +209,10 @@ impl PlanktonSystem {
                     ],
                     shape_params: emitter.emission.shape_params,
                     shape_type: emitter.emission.shape_type,
-                    random_seed: self.frame_counter.wrapping_mul(2654435761),
+                    // A headless run folds its `--seed` in.
+                    random_seed: crate::engine::utils::run_seed::mix(u64::from(
+                        self.frame_counter.wrapping_mul(2654435761),
+                    )) as u32,
                     dt,
                     emit_count,
                 };

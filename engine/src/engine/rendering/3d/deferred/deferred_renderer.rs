@@ -66,11 +66,13 @@ pub struct DeferredRenderer {
     default_material_set: Arc<DescriptorSet>,
     hdr_target: Arc<ImageView>,
     composite_render_pass: Arc<RenderPass>,
-    composite_present_render_pass: Arc<RenderPass>,
+    /// `None` on a device without `khr_swapchain` (headless): the
+    /// `PresentSrc` layout does not exist there.
+    composite_present_render_pass: Option<Arc<RenderPass>>,
     framebuffer_cache: HashMap<usize, Arc<Framebuffer>>,
     grid_framebuffer_cache: HashMap<usize, Arc<Framebuffer>>,
     grid_render_pass: Arc<RenderPass>,
-    grid_present_render_pass: Arc<RenderPass>,
+    grid_present_render_pass: Option<Arc<RenderPass>>,
     plankton_system: PlanktonSystem,
     skin_binds: SkinBindCache,
 }
@@ -209,6 +211,8 @@ impl SkinBindCache {
         })
     }
 }
+
+const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DebugView {
@@ -356,22 +360,27 @@ impl DeferredRenderer {
         // ShaderReadOnlyOptimal final layout above is illegal there — presenting
         // needs PresentSrc instead. Pipelines are shared (render-pass
         // compatibility ignores initial/final layouts).
-        let composite_present_render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: Format::B8G8R8A8_SRGB,
-                    samples: 1,
-                    load_op: Clear,
-                    store_op: Store,
-                    final_layout: vulkano::image::ImageLayout::PresentSrc,
+        let can_present = device.enabled_extensions().khr_swapchain;
+        let composite_present_render_pass = if can_present {
+            Some(vulkano::single_pass_renderpass!(
+                device.clone(),
+                attachments: {
+                    color: {
+                        format: Format::B8G8R8A8_SRGB,
+                        samples: 1,
+                        load_op: Clear,
+                        store_op: Store,
+                        final_layout: vulkano::image::ImageLayout::PresentSrc,
+                    }
+                },
+                pass: {
+                    color: [color],
+                    depth_stencil: {}
                 }
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {}
-            }
-        )?;
+            )?)
+        } else {
+            None
+        };
 
         let composite_pass = CompositePass::new(device.clone(), composite_render_pass.clone())?;
 
@@ -439,8 +448,13 @@ impl DeferredRenderer {
         };
         let grid_render_pass =
             make_grid_render_pass(vulkano::image::ImageLayout::ShaderReadOnlyOptimal)?;
-        let grid_present_render_pass =
-            make_grid_render_pass(vulkano::image::ImageLayout::PresentSrc)?;
+        let grid_present_render_pass = if can_present {
+            Some(make_grid_render_pass(
+                vulkano::image::ImageLayout::PresentSrc,
+            )?)
+        } else {
+            None
+        };
 
         let grid_pass = GridPass::new(device.clone(), grid_render_pass.clone())?;
         let debug_draw_pass = DebugDrawPass::new(device.clone(), grid_render_pass.clone())?;
@@ -733,7 +747,9 @@ impl DeferredRenderer {
         }
 
         let render_pass = if present {
-            self.composite_present_render_pass.clone()
+            self.composite_present_render_pass
+                .clone()
+                .ok_or(NO_SWAPCHAIN)?
         } else {
             self.composite_render_pass.clone()
         };
@@ -763,7 +779,7 @@ impl DeferredRenderer {
         }
 
         let render_pass = if present {
-            self.grid_present_render_pass.clone()
+            self.grid_present_render_pass.clone().ok_or(NO_SWAPCHAIN)?
         } else {
             self.grid_render_pass.clone()
         };

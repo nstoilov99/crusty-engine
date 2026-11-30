@@ -1,0 +1,43 @@
+//! The clock behind editor timers: toast expiry, save indicators, hover
+//! delays, preview playback.
+//!
+//! Normally it is the wall clock. A headless run switches it to frame time
+//! ([`use_frame_time`]) and moves it by the fixed step once per frame
+//! ([`advance`]), so a toast lasts the same number of frames in every run.
+//!
+//! Not for measuring how long work took (profiling, budgets, benchmarks):
+//! those want real time and keep `Instant::now()`.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+static FRAME_TIME: AtomicBool = AtomicBool::new(false);
+static FRAME_NANOS: AtomicU64 = AtomicU64::new(0);
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Switch to frame time for the rest of the process.
+pub fn use_frame_time() {
+    START.get_or_init(Instant::now);
+    FRAME_TIME.store(true, Ordering::Relaxed);
+}
+
+/// Move frame time forward by one frame of `dt` seconds.
+pub fn advance(dt: f32) {
+    FRAME_NANOS.fetch_add(
+        Duration::from_secs_f32(dt).as_nanos() as u64,
+        Ordering::Relaxed,
+    );
+}
+
+pub fn now() -> Instant {
+    match (FRAME_TIME.load(Ordering::Relaxed), START.get()) {
+        (true, Some(start)) => *start + Duration::from_nanos(FRAME_NANOS.load(Ordering::Relaxed)),
+        _ => Instant::now(),
+    }
+}
+
+/// Time since `earlier` on this clock; use it instead of `earlier.elapsed()`.
+pub fn elapsed(earlier: Instant) -> Duration {
+    now().saturating_duration_since(earlier)
+}

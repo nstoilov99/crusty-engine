@@ -59,7 +59,6 @@ pub struct BenchFlags {
 }
 
 /// The value of `--name value` or `--name=value` in `args`, if present.
-#[cfg(not(feature = "editor"))]
 pub fn arg_value(args: &[String], name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     args.iter().enumerate().find_map(|(i, a)| {

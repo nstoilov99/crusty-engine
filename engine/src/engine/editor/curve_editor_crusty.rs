@@ -2316,7 +2316,7 @@ fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut CurveEditorState) {
     let Some((text, at)) = state.toast.clone() else {
         return;
     };
-    let age = at.elapsed().as_millis() as f32 / TOAST_MS;
+    let age = crate::engine::utils::clock::elapsed(at).as_millis() as f32 / TOAST_MS;
     if age >= 1.0 {
         state.toast = None;
         state.confirm_delete = None;
