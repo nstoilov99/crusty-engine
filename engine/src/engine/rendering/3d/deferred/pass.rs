@@ -18,16 +18,16 @@
 //! order (shadow → geometry → ssao → lighting → plankton → bloom → luminance
 //! → composite → grid → debug_draw) purely for readability.
 
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
 use std::sync::Arc;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::image::sampler::Sampler;
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 /// Everything a pass may need to recreate its own size-dependent targets.
 pub struct PassResizeContext {
-    pub allocator: Arc<StandardMemoryAllocator>,
+    pub allocator: Arc<GpuAllocator>,
     pub width: u32,
     pub height: u32,
 }

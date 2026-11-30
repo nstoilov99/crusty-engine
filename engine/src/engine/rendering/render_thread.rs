@@ -169,6 +169,7 @@ impl RenderThread {
             crate::engine::gui::crusty::CrustyRenderer::new(
                 gpu.device.clone(),
                 gpu.queue.clone(),
+                gpu.memory_allocator.clone(),
                 sc_format,
                 text,
             )
@@ -760,11 +761,11 @@ mod tests {
     /// Try to create a Vulkan-backed RenderThreadConfig.
     /// Returns `None` when the CI / host has no Vulkan driver (headless runner).
     fn try_test_config() -> Option<RenderThreadConfig> {
+        use crate::engine::rendering::common::GpuAllocator;
         use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
         use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
         use vulkano::device::DeviceExtensions;
         use vulkano::instance::{Instance, InstanceCreateInfo};
-        use vulkano::memory::allocator::StandardMemoryAllocator;
         use vulkano::VulkanLibrary;
 
         let library = VulkanLibrary::new().ok()?;
@@ -800,7 +801,7 @@ mod tests {
         let gpu = Arc::new(GpuContext {
             device: device.clone(),
             queue,
-            memory_allocator: Arc::new(StandardMemoryAllocator::new_default(device.clone())),
+            memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),
             command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
                 device.clone(),
                 Default::default(),

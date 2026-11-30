@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -18,7 +19,7 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
 use vulkano::pipeline::graphics::depth_stencil::{DepthState, DepthStencilState};
 use vulkano::pipeline::graphics::input_assembly::InputAssemblyState;
@@ -61,7 +62,7 @@ const RENDER_SIZE: u32 = 256;
 pub struct GpuThumbnailContext {
     pub device: Arc<Device>,
     pub queue: Arc<Queue>,
-    pub memory_allocator: Arc<StandardMemoryAllocator>,
+    pub memory_allocator: Arc<GpuAllocator>,
     pub command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
 }
@@ -83,7 +84,7 @@ impl GpuThumbnailContext {
 pub struct ThumbnailRenderer {
     _device: Arc<Device>,
     queue: Arc<Queue>,
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     _render_pass: Arc<RenderPass>,

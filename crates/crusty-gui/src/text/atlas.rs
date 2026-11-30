@@ -22,7 +22,9 @@ use vulkano::image::sampler::{
 };
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
+
+use super::SharedAllocator;
 
 use crate::math::Pos2;
 
@@ -41,7 +43,7 @@ pub struct AtlasRect {
 }
 
 pub struct GlyphAtlas {
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: SharedAllocator,
     image: Arc<Image>,
     view: Arc<ImageView>,
     sampler: Arc<Sampler>,
@@ -67,7 +69,7 @@ struct PendingUpload {
 
 impl GlyphAtlas {
     pub fn new(
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: SharedAllocator,
         device: Arc<vulkano::device::Device>,
         extent: [u32; 2],
     ) -> Self {
@@ -254,7 +256,7 @@ impl GlyphAtlas {
 /// Drain `pending` into `image` via per-upload staging buffers. Shared by
 /// the R8 and RGBA pages — the copy is format-agnostic (byte ranges).
 fn flush_page(
-    memory_allocator: &Arc<StandardMemoryAllocator>,
+    memory_allocator: &SharedAllocator,
     builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
     pending: &mut Vec<PendingUpload>,
     image: Arc<Image>,

@@ -6,8 +6,10 @@
 //! atlas is filled lazily as new glyphs appear.
 
 mod atlas;
+pub(crate) mod shared_alloc;
 
 pub use atlas::{AtlasRect, GlyphAtlas};
+pub use shared_alloc::{SharedAllocator, default_allocator};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +19,6 @@ use cosmic_text::{
     Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent,
 };
 use vulkano::device::Device;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::PaintCmd;
@@ -75,7 +76,16 @@ pub struct TextRenderer {
 
 impl TextRenderer {
     pub fn new(device: Arc<Device>, atlas_extent: [u32; 2]) -> Self {
-        let memory_allocator = Arc::new(StandardMemoryAllocator::new_default(device.clone()));
+        Self::with_allocator(default_allocator(device.clone()), device, atlas_extent)
+    }
+
+    /// Like [`new`](Self::new), with the glyph atlas allocated from the
+    /// host's allocator.
+    pub fn with_allocator(
+        memory_allocator: SharedAllocator,
+        device: Arc<Device>,
+        atlas_extent: [u32; 2],
+    ) -> Self {
         let font_system = FontSystem::new();
         let swash_cache = SwashCache::new();
         let atlas = GlyphAtlas::new(memory_allocator, device, atlas_extent);
@@ -89,10 +99,28 @@ impl TextRenderer {
             ui_family: None,
             mono_family: None,
         };
-        this.ui_family = this.load_font(FONT_UI_REGULAR.to_vec());
-        this.load_font(FONT_UI_MEDIUM.to_vec());
-        this.mono_family = this.load_font(FONT_MONO.to_vec());
+        this.load_bundled_fonts();
         this
+    }
+
+    fn load_bundled_fonts(&mut self) {
+        self.ui_family = self.load_font(FONT_UI_REGULAR.to_vec());
+        self.load_font(FONT_UI_MEDIUM.to_vec());
+        self.mono_family = self.load_font(FONT_MONO.to_vec());
+    }
+
+    /// Forget the system's fonts and locale and shape with the bundled faces
+    /// alone, so the same text gives the same pixels on every machine. A
+    /// glyph the bundled faces lack is then drawn as missing instead of
+    /// borrowed from whatever the system has.
+    pub fn use_bundled_fonts_only(&mut self) {
+        self.font_system = FontSystem::new_with_locale_and_db(
+            "en-US".to_string(),
+            cosmic_text::fontdb::Database::new(),
+        );
+        self.cache.clear();
+        self.shape_cache.clear();
+        self.load_bundled_fonts();
     }
 
     /// Register a font from raw TTF/OTF bytes and return its family name

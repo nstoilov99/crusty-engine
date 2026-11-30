@@ -15,6 +15,7 @@ use crate::engine::assets::asset_source;
 use crate::engine::assets::model_loader::{load_model_from_bytes, Model};
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform};
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::mesh_manager::MeshManager;
 use game_shared::collision::format::fnv1a_64;
 use game_shared::world_grid;
@@ -22,7 +23,6 @@ use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 use super::streamer::{diff_ops, full_ops, WorldStreamer, ZoneChanged};
 
@@ -137,7 +137,7 @@ impl Drop for IoWorker {
 pub struct StreamingCtx<'a> {
     pub world: &'a mut hecs::World,
     pub meshes: &'a mut MeshManager,
-    pub allocator: Arc<StandardMemoryAllocator>,
+    pub allocator: Arc<GpuAllocator>,
     pub collision: &'a mut CollisionWorld,
 }
 

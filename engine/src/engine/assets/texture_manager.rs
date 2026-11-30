@@ -1,3 +1,4 @@
+use crate::engine::rendering::common::GpuAllocator;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -5,7 +6,6 @@ use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 use super::handle::{AssetId, Handle};
 
@@ -13,7 +13,7 @@ use super::handle::{AssetId, Handle};
 pub struct TextureManager {
     _device: Arc<Device>,
     queue: Arc<Queue>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     cache: RwLock<HashMap<AssetId, Arc<ImageView>>>,
 }
@@ -22,7 +22,7 @@ impl TextureManager {
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> Self {
         Self {

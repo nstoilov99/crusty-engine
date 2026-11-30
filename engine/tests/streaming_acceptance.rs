@@ -14,9 +14,9 @@ use glam::{IVec2, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
+use rust_engine::engine::rendering::common::GpuAllocator;
 use rust_engine::engine::rendering::rendering_3d::mesh_manager::MeshManager;
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 const SCENE: &str = "scenes/greybox.scene";
 
@@ -25,7 +25,7 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
-fn headless_allocator() -> Option<Arc<StandardMemoryAllocator>> {
+fn headless_allocator() -> Option<Arc<GpuAllocator>> {
     use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo, QueueFlags};
     use vulkano::instance::{Instance, InstanceCreateInfo};
     use vulkano::VulkanLibrary;
@@ -49,7 +49,7 @@ fn headless_allocator() -> Option<Arc<StandardMemoryAllocator>> {
         },
     )
     .ok()?;
-    Some(Arc::new(StandardMemoryAllocator::new_default(device)))
+    Some(Arc::new(GpuAllocator::new_default(device)))
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -63,11 +63,11 @@ struct Harness {
     world: hecs::World,
     meshes: MeshManager,
     collision: CollisionWorld,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
 }
 
 impl Harness {
-    fn new(allocator: Arc<StandardMemoryAllocator>) -> Self {
+    fn new(allocator: Arc<GpuAllocator>) -> Self {
         let mut streamer = WorldStreamer::default();
         let report = streamer.load_for_scene(SCENE);
         assert!(report.disabled.is_none(), "{:?}", report.disabled);

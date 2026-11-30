@@ -1,9 +1,9 @@
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::Device;
 use vulkano::image::sampler::Sampler;
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::pipeline::graphics::{
     depth_stencil::{CompareOp, DepthState},
     rasterization::{DepthBiasState, RasterizationState},
@@ -43,7 +43,7 @@ pub struct ShadowPass {
 impl ShadowPass {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         _descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let render_pass = shadow::create_shadow_render_pass(device.clone())?;

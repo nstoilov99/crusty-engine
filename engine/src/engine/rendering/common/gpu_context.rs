@@ -4,11 +4,11 @@
 //! the main thread and the render thread. All fields are already
 //! `Arc`-wrapped, making the struct `Send + Sync` automatically.
 
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::{Device, Queue};
-use vulkano::memory::allocator::StandardMemoryAllocator;
 
 /// Serializes every queue-submitting call (`flush()` /
 /// `then_signal_fence_and_flush()`) across threads.
@@ -31,7 +31,7 @@ pub fn lock_queue_submit() -> MutexGuard<'static, ()> {
 pub struct GpuContext {
     pub device: Arc<Device>,
     pub queue: Arc<Queue>,
-    pub memory_allocator: Arc<StandardMemoryAllocator>,
+    pub memory_allocator: Arc<GpuAllocator>,
     pub command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
 }

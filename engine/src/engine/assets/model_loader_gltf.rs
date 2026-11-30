@@ -1,3 +1,4 @@
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::material::*;
 use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
 use glam::{Mat4, Quat, Vec3};
@@ -9,7 +10,6 @@ use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::image::sampler::Sampler;
 use vulkano::image::view::ImageView;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::pipeline::PipelineLayout;
 
 use super::model_loader::{
@@ -596,7 +596,7 @@ pub fn extract_material_from_gltf(
     images: &[gltf::image::Data],
     material_index: usize,
     device: Arc<Device>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
@@ -717,7 +717,7 @@ pub fn extract_material_from_gltf(
 fn load_gltf_image(
     _image_data: &gltf::image::Data,
     device: Arc<Device>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {

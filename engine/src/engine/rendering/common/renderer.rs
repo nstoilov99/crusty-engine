@@ -12,12 +12,12 @@ use crate::engine::core::swapchain::{
     create_swapchain, create_swapchain_with_present_mode, SwapchainPresentModePreference,
 };
 use crate::engine::core::{create_logical_device, select_physical_device, VulkanContext};
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::image::Image;
 use vulkano::instance::Instance;
-use vulkano::memory::allocator::StandardMemoryAllocator;
 use vulkano::swapchain::{self as vk_swapchain, Surface, Swapchain};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
@@ -73,9 +73,7 @@ impl Renderer {
             device_context.device.clone(),
             Default::default(),
         ));
-        let memory_allocator = Arc::new(StandardMemoryAllocator::new_default(
-            device_context.device.clone(),
-        ));
+        let memory_allocator = Arc::new(GpuAllocator::new_default(device_context.device.clone()));
         let descriptor_set_allocator = Arc::new(StandardDescriptorSetAllocator::new(
             device_context.device.clone(),
             Default::default(),

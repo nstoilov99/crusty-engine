@@ -1,4 +1,5 @@
 use super::pass_pipeline::PassPipelineBuilder;
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -14,7 +15,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 use vulkano::sync::GpuFuture;
@@ -75,7 +76,7 @@ pub struct SsaoPass {
 impl SsaoPass {
     pub fn new(
         device: Arc<Device>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         _descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         queue: Arc<Queue>,
@@ -295,7 +296,7 @@ impl SsaoPass {
     }
 
     fn create_noise_texture(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         queue: Arc<Queue>,
     ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
@@ -357,7 +358,7 @@ impl SsaoPass {
 
     #[allow(clippy::type_complexity)]
     fn create_targets(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         ssao_render_pass: &Arc<RenderPass>,
         blur_render_pass: &Arc<RenderPass>,
         width: u32,
@@ -418,7 +419,7 @@ impl SsaoPass {
 
     pub fn resize(
         &mut self,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         width: u32,
         height: u32,
     ) -> Result<(), Box<dyn std::error::Error>> {

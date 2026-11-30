@@ -18,7 +18,7 @@ use vulkano::descriptor_set::DescriptorSet;
 
 /// GPU handles needed to create material textures and descriptor sets.
 pub struct MaterialGpu {
-    pub allocator: Arc<vulkano::memory::allocator::StandardMemoryAllocator>,
+    pub allocator: Arc<rust_engine::engine::rendering::common::GpuAllocator>,
     pub ds_allocator: Arc<vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator>,
     pub cmd_allocator: Arc<vulkano::command_buffer::allocator::StandardCommandBufferAllocator>,
     pub queue: Arc<vulkano::device::Queue>,

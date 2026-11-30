@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
 use vulkano::buffer::Subbuffer;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -14,7 +15,7 @@ use vulkano::device::{Device, DeviceOwned, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, StandardMemoryAllocator};
+use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
 use vulkano::pipeline::graphics::depth_stencil::{DepthState, DepthStencilState};
 use vulkano::pipeline::graphics::input_assembly::InputAssemblyState;
@@ -63,7 +64,7 @@ mod preview_fs {
 
 pub struct MeshPreviewRenderer {
     queue: Arc<Queue>,
-    memory_allocator: Arc<StandardMemoryAllocator>,
+    memory_allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     render_pass: Arc<RenderPass>,
@@ -74,7 +75,7 @@ impl MeshPreviewRenderer {
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
-        memory_allocator: Arc<StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -165,7 +166,7 @@ impl MeshPreviewRenderer {
         &self.render_pass
     }
 
-    pub fn memory_allocator(&self) -> &Arc<StandardMemoryAllocator> {
+    pub fn memory_allocator(&self) -> &Arc<GpuAllocator> {
         &self.memory_allocator
     }
 
@@ -397,7 +398,7 @@ impl MeshPreviewState {
     }
 
     fn create_depth(
-        allocator: &Arc<StandardMemoryAllocator>,
+        allocator: &Arc<GpuAllocator>,
         w: u32,
         h: u32,
     ) -> Result<(Arc<Image>, Arc<ImageView>), Box<dyn std::error::Error>> {

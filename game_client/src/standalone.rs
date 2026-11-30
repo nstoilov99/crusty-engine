@@ -366,6 +366,7 @@ impl StandaloneApp {
         #[cfg(feature = "hud")]
         let hud = rust_engine::engine::gui::crusty::CrustyGui::new(
             renderer.gpu.device.clone(),
+            renderer.gpu.memory_allocator.clone(),
             [width as f32, height as f32],
         );
 

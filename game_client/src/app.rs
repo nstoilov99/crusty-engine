@@ -550,6 +550,7 @@ impl App {
             let size = window.inner_size();
             rust_engine::engine::gui::crusty::CrustyGui::new(
                 renderer.gpu.device.clone(),
+                renderer.gpu.memory_allocator.clone(),
                 [size.width as f32, size.height as f32],
             )
         };

@@ -7,6 +7,7 @@
 //! between both halves behind a mutex (layout shapes text on the main
 //! thread, the renderer flushes queued glyph uploads while recording).
 
+use crate::engine::rendering::common::GpuAllocator;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -160,7 +161,9 @@ pub struct CrustyGui {
 }
 
 impl CrustyGui {
-    pub fn new(device: Arc<Device>, screen_size: [f32; 2]) -> Self {
+    /// `allocator` is the engine's, so the glyph atlas is part of
+    /// `RenderCounters::gpu_memory_bytes`.
+    pub fn new(device: Arc<Device>, allocator: Arc<GpuAllocator>, screen_size: [f32; 2]) -> Self {
         #[cfg_attr(not(feature = "editor"), allow(unused_mut))]
         let mut ctx = Context::new();
         // HUD-only builds keep crusty's default style; the editor maps its
@@ -169,7 +172,7 @@ impl CrustyGui {
         {
             ctx.style = style_from_theme(&EditorTheme::dark_default());
         }
-        let text = TextRenderer::new(device, [1024, 1024]);
+        let text = TextRenderer::with_allocator(allocator, device, [1024, 1024]);
         // TextRenderer falls back to the OS default font. (The previously
         // bundled Ubuntu-Light shortcut is gone with the old runtime.)
         Self {
@@ -304,9 +307,12 @@ pub struct CrustyRenderer {
 
 impl CrustyRenderer {
     /// `format` must match the images later passed to [`render`](Self::render).
+    /// `allocator` is the engine's, so the UI's buffers and blur targets are
+    /// part of `RenderCounters::gpu_memory_bytes`.
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
+        allocator: Arc<GpuAllocator>,
         format: Format,
         text: SharedTextRenderer,
     ) -> Self {
@@ -315,7 +321,7 @@ impl CrustyRenderer {
             StandardCommandBufferAllocatorCreateInfo::default(),
         ));
         Self {
-            renderer: TargetRenderer::new(device, queue, cmd_alloc, format),
+            renderer: TargetRenderer::with_allocator(allocator, device, queue, cmd_alloc, format),
             text,
         }
     }
@@ -353,7 +359,7 @@ impl CrustyRenderer {
     pub fn upload_rgba_texture(
         &mut self,
         queue: Arc<Queue>,
-        memory_allocator: Arc<vulkano::memory::allocator::StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         rgba: &[u8],
         width: u32,
@@ -397,7 +403,7 @@ impl CrustyRenderer {
     pub fn load_hierarchy_icons(
         &mut self,
         queue: Arc<Queue>,
-        memory_allocator: Arc<vulkano::memory::allocator::StandardMemoryAllocator>,
+        memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> std::collections::HashMap<String, TextureId> {
         use crate::engine::editor::hierarchy_icons::{

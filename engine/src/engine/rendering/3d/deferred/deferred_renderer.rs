@@ -10,6 +10,7 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::ShadowPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
+use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::graph::RenderGraph;
@@ -37,7 +38,7 @@ use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::{Pipeline, PipelineBindPoint};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
@@ -55,7 +56,7 @@ pub struct DeferredRenderer {
     debug_draw_pass: DebugDrawPass,
     device: Arc<Device>,
     queue: Arc<Queue>,
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     debug_view: DebugView,
@@ -89,7 +90,7 @@ struct PassSkinBind {
 }
 
 impl PassSkinBind {
-    fn new(allocator: &Arc<StandardMemoryAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
+    fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
         let make = || -> Result<Subbuffer<[[f32; 4]; 4]>, Box<dyn std::error::Error>> {
             Ok(vulkano::buffer::Buffer::from_data(
                 allocator.clone(),
@@ -167,7 +168,7 @@ struct SkinBindCache {
 }
 
 impl SkinBindCache {
-    fn new(allocator: &Arc<StandardMemoryAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
+    fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
         let identity_region = vulkano::buffer::Buffer::from_iter(
             allocator.clone(),
             vulkano::buffer::BufferCreateInfo {
@@ -220,7 +221,7 @@ pub enum DebugView {
 }
 
 fn create_hdr_target(
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     width: u32,
     height: u32,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
@@ -239,7 +240,7 @@ fn create_hdr_target(
 }
 
 fn create_ssao_fallback(
-    allocator: Arc<StandardMemoryAllocator>,
+    allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
@@ -297,7 +298,7 @@ impl DeferredRenderer {
     pub fn new(
         device: Arc<Device>,
         queue: Arc<Queue>,
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
         width: u32,
@@ -1220,6 +1221,7 @@ impl DeferredRenderer {
         graph.execute(&mut builder)?;
         drop(graph);
         self.render_counters = counters.into_inner();
+        self.render_counters.gpu_memory_bytes = self.allocator.live_bytes();
 
         let command_buffer = {
             crate::profile_scope!("command_buffer_build");

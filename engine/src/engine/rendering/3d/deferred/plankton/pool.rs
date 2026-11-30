@@ -1,6 +1,7 @@
+use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -40,7 +41,7 @@ pub struct PlanktonPool {
 
 impl PlanktonPool {
     pub fn new(
-        allocator: Arc<StandardMemoryAllocator>,
+        allocator: Arc<GpuAllocator>,
         capacity: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let particle_buffer = Buffer::new_slice::<PlanktonGpu>(
