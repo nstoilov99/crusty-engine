@@ -118,10 +118,9 @@ impl ApplicationHandler for GameApp {
         };
 
         match App::new(
-            Some(window.clone()),
+            headless::Start::Window(window.clone()),
             self.runtime_flags,
             plugin::client_plugin_set(),
-            None,
         ) {
             Ok(app) => {
                 app.print_controls();
@@ -444,9 +443,8 @@ impl ApplicationHandler for GameApp {
         };
 
         match standalone::StandaloneApp::new(
-            Some(window.clone()),
+            headless::Start::Window(window.clone()),
             plugin::client_plugin_set(),
-            None,
         ) {
             Ok(app) => {
                 println!("Game ready!");
@@ -618,14 +616,14 @@ fn run_headless(options: headless::HeadlessOptions) -> Result<(), Box<dyn std::e
     rust_engine::engine::utils::run_seed::set(options.seed);
     rust_engine::engine::utils::clock::use_frame_time();
     rust_engine::engine::utils::user_files::ignore();
+    let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
     let mut app = {
         let flags = EditorRuntimeFlags::from_args(&std::env::args().collect::<Vec<_>>());
-        App::new(None, flags, plugin::client_plugin_set(), Some(&options))?
+        App::new(start, flags, plugin::client_plugin_set())?
     };
     #[cfg(not(feature = "editor"))]
-    let mut app =
-        standalone::StandaloneApp::new(None, plugin::client_plugin_set(), Some(&options))?;
+    let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
     for _ in 0..options.frames {
         rust_engine::engine::utils::clock::advance(options.dt);
         #[cfg(feature = "editor")]

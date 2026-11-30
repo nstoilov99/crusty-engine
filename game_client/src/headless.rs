@@ -12,10 +12,17 @@
 //! write the same bytes.
 
 use crate::bench::arg_value;
+use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
 use rust_engine::engine::rendering::frame_packet::FinishedFrame;
+use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
 use rust_engine::engine::rendering::RenderCounters;
+use rust_engine::Renderer;
+use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::Arc;
+use winit::dpi::PhysicalSize;
+use winit::window::Window;
 
 /// Flags that mean nothing with a window.
 const HEADLESS_ONLY: &[&str] = &[
@@ -105,32 +112,174 @@ impl HeadlessOptions {
     }
 }
 
+impl HeadlessOptions {
+    fn offscreen(&self) -> OffscreenConfig {
+        OffscreenConfig {
+            size: self.size,
+            capture_frames: self.capture_frames.clone(),
+        }
+    }
+}
+
+/// How the client was started: with a window, or headless. Becomes an
+/// [`Output`] once the renderer exists.
+pub enum Start<'a> {
+    Window(Arc<Window>),
+    Headless(&'a HeadlessOptions),
+}
+
+impl<'a> Start<'a> {
+    pub fn headless(&self) -> Option<&'a HeadlessOptions> {
+        match self {
+            Start::Window(_) => None,
+            Start::Headless(options) => Some(options),
+        }
+    }
+
+    /// Size of the first frame in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        match self {
+            Start::Window(window) => {
+                let size = window.inner_size();
+                [size.width.max(1), size.height.max(1)]
+            }
+            Start::Headless(options) => options.size,
+        }
+    }
+
+    /// The renderer for this output: with a swapchain on the window, or
+    /// without one.
+    pub fn renderer(
+        &self,
+        present: SwapchainPresentModePreference,
+        validate: bool,
+    ) -> Result<Renderer, Box<dyn std::error::Error>> {
+        match self {
+            Start::Window(window) => {
+                Renderer::new_with_present_mode(window.clone(), present, validate)
+            }
+            Start::Headless(options) => Renderer::new_headless(options.size, validate),
+        }
+    }
+
+    /// Where the render thread sends frames.
+    pub fn render_output(&self, renderer: &Renderer) -> Result<RenderOutput, String> {
+        match self {
+            Start::Window(_) => renderer
+                .swapchain_state
+                .as_ref()
+                .map(|state| RenderOutput::Swapchain(state.into()))
+                .ok_or_else(|| "the windowed renderer has no swapchain".to_string()),
+            Start::Headless(options) => Ok(RenderOutput::Offscreen(options.offscreen())),
+        }
+    }
+
+    /// The run's output, once the device it renders on is known.
+    pub fn into_output(self, renderer: &Renderer) -> Output {
+        match self {
+            Start::Window(window) => Output::Window(window),
+            Start::Headless(options) => Output::Headless {
+                size: options.size,
+                capture: CaptureSink::new(options, renderer.gpu.device.physical_device()),
+            },
+        }
+    }
+}
+
+/// Where the client's frames go.
+pub enum Output {
+    Window(Arc<Window>),
+    /// No window: frames go to an offscreen target of `size`, in step with
+    /// the render thread, and `capture` writes the requested ones to disk.
+    Headless {
+        size: [u32; 2],
+        capture: CaptureSink,
+    },
+}
+
+impl Output {
+    pub fn window(&self) -> Option<&Arc<Window>> {
+        match self {
+            Output::Window(window) => Some(window),
+            Output::Headless { .. } => None,
+        }
+    }
+
+    pub fn is_headless(&self) -> bool {
+        matches!(self, Output::Headless { .. })
+    }
+
+    /// Size of a frame in pixels: the window's, or the target's.
+    pub fn size(&self) -> PhysicalSize<u32> {
+        match self {
+            Output::Window(window) => window.inner_size(),
+            Output::Headless { size, .. } => PhysicalSize::new(size[0], size[1]),
+        }
+    }
+
+    /// Headless: block until the render thread has finished `frame_number`
+    /// and write it if it was requested, so the next frame starts only once
+    /// this one is on disk. With a window the render thread runs ahead.
+    pub fn record_finished(
+        &mut self,
+        render_thread: &RenderThread,
+        frame_number: u64,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        match self {
+            Output::Window(_) => Ok(()),
+            Output::Headless { capture, .. } => {
+                capture.record(render_thread.wait_frame_finished(frame_number)?)
+            }
+        }
+    }
+
+    /// Headless: write `counters.json`. Fails when a requested frame never
+    /// arrived.
+    pub fn finish(&self) -> Result<(), Box<dyn std::error::Error>> {
+        match self {
+            Output::Window(_) => Ok(()),
+            Output::Headless { capture, .. } => capture.finish(),
+        }
+    }
+}
+
 /// Writes captured frames as they finish, then `counters.json`.
 pub struct CaptureSink {
     dir: Option<PathBuf>,
     wanted: Vec<u64>,
-    /// The run's settings and device, as the head of `counters.json`.
-    header: String,
-    captured: Vec<(u64, RenderCounters)>,
+    run: Run,
+    captured: Vec<Captured>,
+}
+
+/// The settings and device a run used: the head of `counters.json`.
+#[derive(Serialize)]
+struct Run {
+    size: [u32; 2],
+    dt: f32,
+    seed: u64,
+    device: String,
+    driver: String,
+}
+
+/// One captured frame in `counters.json`.
+#[derive(Serialize)]
+struct Captured {
+    frame: u64,
+    image: String,
+    counters: RenderCounters,
+}
+
+/// `counters.json`. serde keeps the field order, so two runs write the
+/// same bytes, and a new counter appears without a change here.
+#[derive(Serialize)]
+struct CountersFile<'a> {
+    #[serde(flatten)]
+    run: &'a Run,
+    frames: &'a [Captured],
 }
 
 fn frame_file(frame: u64) -> String {
     format!("frame_{frame:05}.png")
-}
-
-/// A JSON string literal. Device names are plain text, but they come from
-/// a driver.
-fn json_string(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => out.extend(['\\', c]),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 impl CaptureSink {
@@ -142,15 +291,13 @@ impl CaptureSink {
         Self {
             dir: options.capture_dir.clone(),
             wanted: options.capture_frames.clone(),
-            header: format!(
-                "  \"size\": [{}, {}],\n  \"dt\": {},\n  \"seed\": {},\n  \"device\": {},\n  \"driver\": {},\n",
-                options.size[0],
-                options.size[1],
-                options.dt,
-                options.seed,
-                json_string(&properties.device_name),
-                json_string(properties.driver_info.as_deref().unwrap_or("")),
-            ),
+            run: Run {
+                size: options.size,
+                dt: options.dt,
+                seed: options.seed,
+                device: properties.device_name.clone(),
+                driver: properties.driver_info.clone().unwrap_or_default(),
+            },
             captured: Vec::new(),
         }
     }
@@ -160,8 +307,13 @@ impl CaptureSink {
             return Ok(());
         };
         std::fs::create_dir_all(dir)?;
-        write_png(&dir.join(frame_file(frame.frame_number)), capture)?;
-        self.captured.push((frame.frame_number, frame.counters));
+        let image = frame_file(frame.frame_number);
+        write_png(&dir.join(&image), capture)?;
+        self.captured.push(Captured {
+            frame: frame.frame_number,
+            image,
+            counters: frame.counters,
+        });
         Ok(())
     }
 
@@ -173,40 +325,22 @@ impl CaptureSink {
         if let Some(missing) = self
             .wanted
             .iter()
-            .find(|f| !self.captured.iter().any(|(n, _)| n == *f))
+            .find(|f| !self.captured.iter().any(|c| c.frame == **f))
         {
             return Err(format!("frame {missing} was not captured").into());
         }
         std::fs::create_dir_all(dir)?;
-        std::fs::write(dir.join("counters.json"), self.counters_json())?;
+        std::fs::write(dir.join("counters.json"), self.counters_json()?)?;
         Ok(())
     }
 
-    /// Written by hand: a handful of numbers and two names do not need a
-    /// JSON crate, and the field order stays fixed.
-    fn counters_json(&self) -> String {
-        let frames: Vec<String> = self
-            .captured
-            .iter()
-            .map(|(frame, c)| {
-                format!(
-                    "    {{ \"frame\": {frame}, \"image\": \"{}\", \"counters\": {{ \
-                     \"draw_calls\": {}, \"triangles\": {}, \"material_changes\": {}, \
-                     \"visible_entities\": {}, \"gpu_memory_bytes\": {} }} }}",
-                    frame_file(*frame),
-                    c.draw_calls,
-                    c.triangles,
-                    c.material_changes,
-                    c.visible_entities,
-                    c.gpu_memory_bytes
-                )
-            })
-            .collect();
-        format!(
-            "{{\n{}  \"frames\": [\n{}\n  ]\n}}\n",
-            self.header,
-            frames.join(",\n")
-        )
+    fn counters_json(&self) -> Result<String, serde_json::Error> {
+        let mut json = serde_json::to_string_pretty(&CountersFile {
+            run: &self.run,
+            frames: &self.captured,
+        })?;
+        json.push('\n');
+        Ok(json)
     }
 }
 
@@ -296,44 +430,56 @@ mod tests {
     }
 
     #[test]
-    fn counters_file_lists_frames_in_capture_order() {
+    fn counters_file_lists_the_run_then_frames_in_capture_order() {
         let sink = CaptureSink {
             dir: None,
             wanted: Vec::new(),
-            header: "  \"seed\": 0,\n".into(),
+            run: Run {
+                size: [320, 200],
+                dt: 0.02,
+                seed: 9,
+                device: "llvmpipe (LLVM 20, 256 bits)".into(),
+                driver: "Mesa 25.2.8".into(),
+            },
             captured: vec![
-                (
-                    0,
-                    RenderCounters {
+                Captured {
+                    frame: 0,
+                    image: frame_file(0),
+                    counters: RenderCounters {
                         draw_calls: 6,
                         triangles: 100,
                         material_changes: 3,
                         visible_entities: 16,
                         gpu_memory_bytes: 5_000_000_000,
                     },
-                ),
-                (7, RenderCounters::default()),
+                },
+                Captured {
+                    frame: 7,
+                    image: frame_file(7),
+                    counters: RenderCounters::default(),
+                },
             ],
         };
+        let json = sink.counters_json().expect("serializes");
         let expected = concat!(
             "{\n",
-            "  \"seed\": 0,\n",
+            "  \"size\": [\n    320,\n    200\n  ],\n",
+            "  \"dt\": 0.02,\n",
+            "  \"seed\": 9,\n",
+            "  \"device\": \"llvmpipe (LLVM 20, 256 bits)\",\n",
+            "  \"driver\": \"Mesa 25.2.8\",\n",
             "  \"frames\": [\n",
-            "    { \"frame\": 0, \"image\": \"frame_00000.png\", \"counters\": { \"draw_calls\": 6, ",
-            "\"triangles\": 100, \"material_changes\": 3, \"visible_entities\": 16, ",
-            "\"gpu_memory_bytes\": 5000000000 } },\n",
-            "    { \"frame\": 7, \"image\": \"frame_00007.png\", \"counters\": { \"draw_calls\": 0, ",
-            "\"triangles\": 0, \"material_changes\": 0, \"visible_entities\": 0, ",
-            "\"gpu_memory_bytes\": 0 } }\n",
+            "    {\n      \"frame\": 0,\n      \"image\": \"frame_00000.png\",\n",
+            "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
+            "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
+            "        \"gpu_memory_bytes\": 5000000000\n      }\n    },\n",
+            "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007.png\",\n",
+            "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
+            "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
+            "        \"gpu_memory_bytes\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",
         );
-        assert_eq!(sink.counters_json(), expected);
-    }
-
-    #[test]
-    fn json_strings_are_escaped() {
-        assert_eq!(json_string("llvmpipe (LLVM 20)"), "\"llvmpipe (LLVM 20)\"");
-        assert_eq!(json_string("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
+        assert_eq!(json, expected);
     }
 }

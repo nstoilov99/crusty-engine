@@ -6,10 +6,8 @@
 //! atlas is filled lazily as new glyphs appear.
 
 mod atlas;
-pub(crate) mod shared_alloc;
 
 pub use atlas::{AtlasRect, GlyphAtlas};
-pub use shared_alloc::{SharedAllocator, default_allocator};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +18,7 @@ use cosmic_text::{
 };
 use vulkano::device::Device;
 
+use crate::backend::{SharedAllocator, default_allocator};
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::PaintCmd;
 

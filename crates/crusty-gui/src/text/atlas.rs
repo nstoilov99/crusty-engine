@@ -24,7 +24,7 @@ use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 
-use super::SharedAllocator;
+use crate::backend::SharedAllocator;
 
 use crate::math::Pos2;
 

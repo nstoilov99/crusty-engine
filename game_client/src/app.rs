@@ -60,7 +60,7 @@ use std::sync::Arc;
 use winit::event::{MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Window};
+use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
@@ -92,10 +92,8 @@ pub(crate) struct PrePlayCameraState {
 /// Contains zero references to editor or gui types.
 #[allow(dead_code)]
 pub struct CoreApp {
-    /// `None` in a headless run.
-    pub window: Option<Arc<Window>>,
-    /// Headless: the fixed output size, and where captured frames go.
-    pub headless: Option<([u32; 2], crate::headless::CaptureSink)>,
+    /// The window, or the headless target and capture.
+    pub output: crate::headless::Output,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub hot_reload: HotReloadWatcher,
@@ -532,7 +530,9 @@ fn record_skinned_preview(
 impl CoreApp {
     /// Confine and hide the cursor. Nothing to do without a window.
     fn capture_cursor(&self) {
-        let Some(window) = &self.window else { return };
+        let Some(window) = self.output.window() else {
+            return;
+        };
         if window.set_cursor_grab(CursorGrabMode::Confined).is_err() {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
         }
@@ -540,36 +540,28 @@ impl CoreApp {
     }
 
     fn release_cursor(&self) {
-        let Some(window) = &self.window else { return };
+        let Some(window) = self.output.window() else {
+            return;
+        };
         let _ = window.set_cursor_grab(CursorGrabMode::None);
         window.set_cursor_visible(true);
-    }
-
-    /// Size of the frame in pixels: the window's, or the headless target's.
-    fn output_size(&self) -> winit::dpi::PhysicalSize<u32> {
-        match (&self.window, &self.headless) {
-            (Some(window), _) => window.inner_size(),
-            (None, Some((size, _))) => winit::dpi::PhysicalSize::new(size[0], size[1]),
-            (None, None) => winit::dpi::PhysicalSize::new(0, 0),
-        }
     }
 }
 
 impl App {
-    /// With `headless` there is no `window`: frames go to an offscreen
-    /// target on a fixed time step, `--scene` replaces the project's
-    /// start-up scene, and there is no file watcher, gamepad, audio device
-    /// or network session. The caller has already switched user files off
-    /// (`utils::user_files::ignore`), so layout, preferences and key map
-    /// are the built-in ones.
+    /// Started headless, frames go to an offscreen target on a fixed time
+    /// step, `--scene` replaces the project's start-up scene, and there is
+    /// no file watcher, gamepad, audio device or network session. The caller
+    /// has already switched user files off (`utils::user_files::ignore`), so
+    /// layout, preferences and key map are the built-in ones.
     pub fn new(
-        window: Option<Arc<Window>>,
+        start: crate::headless::Start<'_>,
         runtime_flags: EditorRuntimeFlags,
         mut plugin_set: rust_engine::engine::plugins::PluginSet,
-        headless: Option<&crate::headless::HeadlessOptions>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         println!("Rust Game Engine - Starting up...");
 
+        let headless = start.headless();
         let args: Vec<String> = std::env::args().collect();
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
         let project_config =
@@ -583,25 +575,15 @@ impl App {
             None => project_config.startup_scene().to_string(),
         };
         let validate = args.iter().any(|a| a == "--validate");
-        let (renderer, output_size) = match (&window, headless) {
-            (Some(window), None) => {
-                let present_preference = window_config.vsync.as_present_preference();
-                println!(
-                    "VSync = {:?} (present mode = {:?})",
-                    window_config.vsync, present_preference
-                );
-                let size = window.inner_size();
-                (
-                    Renderer::new_with_present_mode(window.clone(), present_preference, validate)?,
-                    [size.width, size.height],
-                )
-            }
-            (None, Some(headless)) => (
-                Renderer::new_headless(headless.size, validate)?,
-                headless.size,
-            ),
-            _ => return Err("a window or headless options, not both or neither".into()),
-        };
+        let present_preference = window_config.vsync.as_present_preference();
+        if headless.is_none() {
+            println!(
+                "VSync = {:?} (present mode = {:?})",
+                window_config.vsync, present_preference
+            );
+        }
+        let renderer = start.renderer(present_preference, validate)?;
+        let output_size = start.size();
 
         #[cfg(feature = "editor")]
         let crusty_gui = {
@@ -610,8 +592,8 @@ impl App {
                 renderer.gpu.memory_allocator.clone(),
                 [output_size[0] as f32, output_size[1] as f32],
             );
-            if let Some(headless) = headless {
-                gui.set_reproducible(headless.dt);
+            if headless.is_some() {
+                gui.use_bundled_fonts_only();
             }
             gui
         };
@@ -902,13 +884,7 @@ impl App {
             render_mode: rust_engine::engine::rendering::frame_packet::RenderMode::Editor,
             initial_dimensions: [800, 600],
             palette_sync: skinning.sync().clone(),
-            swapchain_transfer: renderer.swapchain_state.as_ref().map(Into::into),
-            offscreen: headless.map(|h| {
-                rust_engine::engine::rendering::render_thread::OffscreenConfig {
-                    size: h.size,
-                    capture_frames: h.capture_frames.clone(),
-                }
-            }),
+            output: start.render_output(&renderer)?,
             viewport_dimensions: Some([800, 600]),
             #[cfg(feature = "editor")]
             crusty_text: Some(crusty_gui.text_handle()),
@@ -946,14 +922,9 @@ impl App {
             }
         }
 
-        let headless_capture = headless.map(|h| {
-            let device = renderer.gpu.device.physical_device();
-            (h.size, crate::headless::CaptureSink::new(h, device))
-        });
         let core = CoreApp {
+            output: start.into_output(&renderer),
             renderer,
-            window,
-            headless: headless_capture,
             asset_manager,
             hot_reload,
             reload_rx,
@@ -1195,7 +1166,7 @@ impl App {
 
     pub fn save_layout_on_exit(&mut self) {
         // Nothing to remember without a window (headless).
-        let Some(window) = self.core.window.clone() else {
+        let Some(window) = self.core.output.window().cloned() else {
             return;
         };
         // Fold torn-off float windows back into the tree so their panels
@@ -3038,7 +3009,7 @@ impl App {
         #[cfg(not(debug_assertions))]
         let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
-        let window_size = self.core.output_size();
+        let window_size = self.core.output.size();
         let (vp_w, vp_h) = self.editor.viewport.size;
         let mut packet = FramePacket::build_editor(
             std::mem::take(&mut self.core.mesh_data_buffer),
@@ -3096,7 +3067,7 @@ impl App {
         // (crusty runs at pixels_per_point = 1.0, so the values below are the
         // exact screen coordinates the panels draw to).
         use rust_engine::engine::editor::dock_crusty::{Pos2 as CPos2, Rect as CRect};
-        let size = self.core.output_size();
+        let size = self.core.output.size();
         let screen_w = size.width as f32;
         let screen_h = size.height as f32;
         let crusty_screen_rect =
@@ -4090,7 +4061,7 @@ impl App {
             // cursor; feed its position into the main dock as an external
             // drag so the compass/drop-zones light up for re-docking.
             let mut float_ext: Option<dock_crusty::ExternalDrag> = None;
-            if let Some(Ok(main_origin)) = self.core.window.as_ref().map(|w| w.inner_position()) {
+            if let Some(Ok(main_origin)) = self.core.output.window().map(|w| w.inner_position()) {
                 for (id, fw) in &self.crusty_floats {
                     if let (Some(drag), Some(screen)) = (&fw.drag_out, fw.drag_screen_pos()) {
                         float_ext = Some(dock_crusty::ExternalDrag {
@@ -5228,11 +5199,7 @@ impl App {
             if let Err(e) = rt.send(packet) {
                 log::error!("editor: failed to send frame packet: {}", e);
             }
-            // Headless runs in step with the render thread: the next frame
-            // starts only once this one is on disk.
-            if let Some((_, capture)) = &mut self.core.headless {
-                capture.record(rt.wait_frame_finished(frame_number)?)?;
-            }
+            self.core.output.record_finished(rt, frame_number)?;
         }
 
         Ok(())
@@ -5241,10 +5208,7 @@ impl App {
     /// Headless: write `counters.json` and stop the render thread.
     pub fn finish_headless(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.core.render_thread = None;
-        match &self.core.headless {
-            Some((_, capture)) => capture.finish(),
-            None => Ok(()),
-        }
+        self.core.output.finish()
     }
 
     /// Build a fresh `GameWorld` populated with the standard scene-local resources.
@@ -5259,7 +5223,7 @@ impl App {
         world.resources_mut().insert(TransformCache::new());
         world.resources_mut().insert(AudioReloadQueue::new());
         // Headless opens no audio device, as at start-up.
-        let audio = self.core.headless.is_none().then(AudioEngine::new);
+        let audio = (!self.core.output.is_headless()).then(AudioEngine::new);
         if let Some(audio_engine) = audio.flatten() {
             world.resources_mut().insert(audio_engine);
         }
@@ -6539,7 +6503,7 @@ impl App {
             return;
         }
         // Floats are OS windows; a headless editor has none to anchor them to.
-        let Some(window) = &self.core.window else {
+        let Some(window) = self.core.output.window() else {
             self.pending_crusty_floats.clear();
             return;
         };
@@ -8913,7 +8877,7 @@ impl App {
             input_manager.set_use_raw_mouse(true);
         } else if !camera_dragging && self.editor.viewport.cursor_locked {
             let start = self.editor.viewport.drag_start_cursor_pos.take();
-            if let Some(window) = &self.core.window {
+            if let Some(window) = self.core.output.window() {
                 let _ = window.set_cursor_grab(CursorGrabMode::None);
                 if let Some((x, y)) = start {
                     let pos = winit::dpi::PhysicalPosition::new(x as f64, y as f64);

@@ -34,14 +34,12 @@ use std::sync::Arc;
 use vulkano::descriptor_set::DescriptorSet;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Window};
+use winit::window::CursorGrabMode;
 
 #[allow(dead_code)]
 pub struct StandaloneApp {
-    /// `None` in a headless run.
-    pub window: Option<Arc<Window>>,
-    /// Headless: the fixed output size, and where captured frames go.
-    headless: Option<([u32; 2], crate::headless::CaptureSink)>,
+    /// The window, or the headless target and capture.
+    output: crate::headless::Output,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub game_world: GameWorld,
@@ -105,16 +103,15 @@ pub struct StandaloneApp {
 const OFFLINE_SCENE: &str = "scenes/main.scene";
 
 impl StandaloneApp {
-    /// With `headless` there is no `window`: frames go to an offscreen
-    /// target on a fixed time step, with no network session, gamepad or
-    /// cursor.
+    /// Started headless, frames go to an offscreen target on a fixed time
+    /// step, with no network session, gamepad or cursor.
     pub fn new(
-        window: Option<Arc<Window>>,
+        start: crate::headless::Start<'_>,
         mut plugin_set: rust_engine::engine::plugins::PluginSet,
-        headless: Option<&crate::headless::HeadlessOptions>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         println!("Rust Game Engine - Starting up (standalone)...");
 
+        let headless = start.headless();
         let args: Vec<String> = std::env::args().collect();
         let bench_flags = crate::bench::parse_flags(&args);
         let offline_scene =
@@ -141,13 +138,7 @@ impl StandaloneApp {
             window_config.vsync, present_preference
         );
         let validate = args.iter().any(|a| a == "--validate");
-        let mut renderer = match (&window, headless) {
-            (Some(window), None) => {
-                Renderer::new_with_present_mode(window.clone(), present_preference, validate)?
-            }
-            (None, Some(headless)) => Renderer::new_headless(headless.size, validate)?,
-            _ => return Err("a window or headless options, not both or neither".into()),
-        };
+        let mut renderer = start.renderer(present_preference, validate)?;
         let (asset_manager, _hot_reload_stub, _reload_rx_stub) = {
             let asset_manager = Arc::new(AssetManager::new(
                 renderer.gpu.device.clone(),
@@ -206,14 +197,7 @@ impl StandaloneApp {
             }
         }
 
-        let [width, height] = match (&window, headless) {
-            (Some(window), _) => {
-                let size = window.inner_size();
-                [size.width.max(1), size.height.max(1)]
-            }
-            (None, Some(headless)) => headless.size,
-            (None, None) => unreachable!("checked when the renderer was created"),
-        };
+        let [width, height] = start.size();
 
         // Create a temporary DeferredRenderer to extract the geometry pipeline for SkinningBackend
         // and the default material descriptor set. The render thread creates its own
@@ -403,8 +387,8 @@ impl StandaloneApp {
                 renderer.gpu.memory_allocator.clone(),
                 [width as f32, height as f32],
             );
-            if let Some(headless) = headless {
-                hud.set_reproducible(headless.dt);
+            if headless.is_some() {
+                hud.use_bundled_fonts_only();
             }
             hud
         };
@@ -414,13 +398,7 @@ impl StandaloneApp {
             render_mode: rust_engine::engine::rendering::frame_packet::RenderMode::Standalone,
             initial_dimensions: [width, height],
             palette_sync: skinning.sync().clone(),
-            swapchain_transfer: renderer.swapchain_state.as_ref().map(Into::into),
-            offscreen: headless.map(|h| {
-                rust_engine::engine::rendering::render_thread::OffscreenConfig {
-                    size: h.size,
-                    capture_frames: h.capture_frames.clone(),
-                }
-            }),
+            output: start.render_output(&renderer)?,
             #[cfg(feature = "editor")]
             viewport_dimensions: None,
             #[cfg(feature = "hud")]
@@ -446,17 +424,12 @@ impl StandaloneApp {
             }
         }
 
-        let headless_capture = headless.map(|h| {
-            let device = renderer.gpu.device.physical_device();
-            (h.size, crate::headless::CaptureSink::new(h, device))
-        });
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
 
         let mut app = Self {
+            output: start.into_output(&renderer),
             renderer,
-            window,
-            headless: headless_capture,
             asset_manager,
             game_world,
             skinning,
@@ -493,12 +466,12 @@ impl StandaloneApp {
             offline_scene,
         };
         // D4: mouse look from the first frame; bench runs are unattended.
-        if bench_flags.bench_secs.is_none() && app.window.is_some() {
+        if bench_flags.bench_secs.is_none() && app.output.window().is_some() {
             app.set_cursor_captured(true);
         }
         if app.net.is_none() {
             let scene = app.offline_scene.clone();
-            app.load_world(&scene);
+            app.load_world(&scene)?;
         } else {
             println!("standalone: waiting for server world scene");
         }
@@ -509,13 +482,20 @@ impl StandaloneApp {
     /// physics registration + transform propagation + mesh/material
     /// resolution. Net sessions call this deferred, once the server has
     /// announced its scene (M9.6); offline runs call it at startup.
-    fn load_world(&mut self, scene_relative: &str) {
+    ///
+    /// With a window a scene that fails to load gives way to the test world;
+    /// headless that is an error, since a capture of the wrong world would
+    /// pass for a good one.
+    fn load_world(&mut self, scene_relative: &str) -> Result<(), Box<dyn std::error::Error>> {
         let scene_loaded = match game_setup::load_or_create_scene(
             self.game_world.hecs_mut(),
             self._mesh_indices[0],
             scene_relative,
         ) {
             Ok((loaded, _roots)) => loaded,
+            Err(e) if self.output.is_headless() => {
+                return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
+            }
             Err(e) => {
                 println!("standalone: failed to load '{scene_relative}': {e}");
                 false
@@ -577,6 +557,7 @@ impl StandaloneApp {
             &mut self.materials,
         );
         self.world_ready = true;
+        Ok(())
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -601,11 +582,11 @@ impl StandaloneApp {
             },
             None => Decision::Offline,
         };
-        match decision {
-            Decision::Wait => {}
+        let scene = match decision {
+            Decision::Wait => return,
             Decision::Load(scene) => {
                 println!("standalone: loading server world '{scene}'");
-                self.load_world(&scene);
+                scene
             }
             Decision::MissingScene(scene) => {
                 println!(
@@ -615,14 +596,16 @@ impl StandaloneApp {
                 if let Some(net) = &mut self.net {
                     net.disconnect();
                 }
-                let scene = self.offline_scene.clone();
-                self.load_world(&scene);
+                self.offline_scene.clone()
             }
             Decision::Offline => {
                 println!("standalone: no server world (connection failed); loading offline scene");
-                let scene = self.offline_scene.clone();
-                self.load_world(&scene);
+                self.offline_scene.clone()
             }
+        };
+        // Only a headless run refuses a world, and it has no net session.
+        if let Err(e) = self.load_world(&scene) {
+            eprintln!("standalone: {e}");
         }
     }
 
@@ -681,7 +664,7 @@ impl StandaloneApp {
             {
                 let status = net.status_line();
                 if status != self.net_title_status {
-                    if let Some(window) = &self.window {
+                    if let Some(window) = self.output.window() {
                         window.set_title(&format!("Rust Game Engine — {status}"));
                     }
                     self.net_title_status = status;
@@ -750,7 +733,7 @@ impl StandaloneApp {
     /// switches the `look` axis to raw motion; release undoes all three.
     /// Same behaviour as the editor's Play-mode F1 toggle.
     pub fn set_cursor_captured(&mut self, captured: bool) {
-        let Some(window) = &self.window else {
+        let Some(window) = self.output.window() else {
             return;
         };
         let mode = if captured {
@@ -843,11 +826,7 @@ impl StandaloneApp {
             }
         }
 
-        let size = match (&self.window, &self.headless) {
-            (Some(window), _) => window.inner_size(),
-            (None, Some((size, _))) => winit::dpi::PhysicalSize::new(size[0], size[1]),
-            (None, None) => return Ok(()),
-        };
+        let size = self.output.size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
@@ -931,11 +910,7 @@ impl StandaloneApp {
             if let Err(e) = rt.send(packet) {
                 log::error!("standalone: failed to send frame packet: {}", e);
             }
-            // Headless runs in step with the render thread: the next frame
-            // starts only once this one is on disk.
-            if let Some((_, capture)) = &mut self.headless {
-                capture.record(rt.wait_frame_finished(frame_number)?)?;
-            }
+            self.output.record_finished(rt, frame_number)?;
         }
 
         if let Some(bench) = &mut self.bench {
@@ -948,10 +923,7 @@ impl StandaloneApp {
     /// Headless: write `counters.json` and stop the render thread.
     pub fn finish_headless(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.render_thread = None;
-        match &self.headless {
-            Some((_, capture)) => capture.finish(),
-            None => Ok(()),
-        }
+        self.output.finish()
     }
 
     /// True once `--bench-secs` wrote its baseline file — the event loop

@@ -81,14 +81,17 @@ fn capture(scene: &str, dir: &Path, frames: &str, validate: bool) -> BTreeMap<St
         .collect()
 }
 
-/// The line of `counters.json` for one frame.
-fn counters_of(files: &BTreeMap<String, Vec<u8>>, frame: u32) -> String {
-    String::from_utf8_lossy(&files["counters.json"])
-        .lines()
-        .find(|line| line.contains(&format!("\"frame\": {frame},")))
-        .unwrap_or_else(|| panic!("no counters for frame {frame}"))
-        .trim_end_matches(',')
-        .to_string()
+/// The `counters` entry of `counters.json` for one frame.
+fn counters_of(files: &BTreeMap<String, Vec<u8>>, frame: u64) -> serde_json::Value {
+    let file: serde_json::Value =
+        serde_json::from_slice(&files["counters.json"]).expect("counters.json is JSON");
+    file["frames"]
+        .as_array()
+        .expect("a frames array")
+        .iter()
+        .find(|entry| entry["frame"] == frame)
+        .unwrap_or_else(|| panic!("no counters for frame {frame}"))["counters"]
+        .clone()
 }
 
 fn same_bytes_twice(scene: &str, name: &str) {
@@ -116,11 +119,14 @@ fn same_bytes_twice(scene: &str, name: &str) {
     );
 
     // A blank frame would also be the same twice: make sure something drew.
-    let counters = String::from_utf8_lossy(&first["counters.json"]);
-    assert!(!counters.contains("\"draw_calls\": 0,"), "{counters}");
-    assert!(!counters.contains("\"gpu_memory_bytes\": 0 "), "{counters}");
-    for frame in FRAMES {
-        assert!(first[*frame].len() > 4096, "{frame} looks blank");
+    for (frame, file) in [0, 15, 29].into_iter().zip(FRAMES) {
+        let counters = counters_of(&first, frame);
+        assert!(counters["draw_calls"].as_u64() > Some(0), "{counters}");
+        assert!(
+            counters["gpu_memory_bytes"].as_u64() > Some(0),
+            "{counters}"
+        );
+        assert!(first[*file].len() > 4096, "{file} looks blank");
     }
 
     for (file, bytes) in &first {
@@ -185,11 +191,9 @@ fn an_unknown_scene_or_bad_argument_is_an_error() {
     assert!(!bad_size.status.success());
     assert!(String::from_utf8_lossy(&bad_size.stderr).contains("--size"));
 
-    // The editor refuses a scene it cannot find. The standalone client keeps
-    // its fallback world, as it does with a window.
-    if cfg!(feature = "editor") {
-        let missing = run(&["--headless", "--scene", "scenes/no_such.scene"]);
-        assert!(!missing.status.success());
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("no_such"));
-    }
+    // Both builds refuse a scene they cannot find; with a window the
+    // standalone client would fall back to its test world instead.
+    let missing = run(&["--headless", "--scene", "scenes/no_such.scene"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no_such"));
 }

@@ -1448,9 +1448,9 @@ main ──► HeadlessOptions::from_args ──► run_headless
                                           │  run_seed::set, clock::use_frame_time,
                                           │  user_files::ignore
                                           ▼
-              StandaloneApp::new(None, …)  /  App::new(None, …)
+        StandaloneApp::new(Start::Headless, …)  /  App::new(Start::Headless, …)
                                           │  Renderer::new_headless (no surface)
-                                          │  RenderThread with OffscreenConfig
+                                          │  RenderThread with RenderOutput::Offscreen
                                           ▼
    per frame:  clock::advance(dt) → begin_frame → update → render → end_frame
                                           │ FramePacket
@@ -1464,9 +1464,9 @@ main ──► HeadlessOptions::from_args ──► run_headless
 | Piece | Where | What it does |
 |---|---|---|
 | Surfaceless bootstrap | `core/vulkan_context.rs`, `core/logical_device.rs`, `Renderer::new_headless` | Instance with no surface extension, device chosen by graphics queue alone, `khr_swapchain` not enabled. `Renderer::swapchain_state` is `None`. |
-| Offscreen target | `rendering/render_thread.rs` (`OffscreenConfig`) | A `B8G8R8A8_SRGB` image the size of `--size`. The standalone build composites the scene into it; the editor draws its UI into it over the viewport texture. |
+| Offscreen target | `rendering/render_thread.rs` (`RenderOutput::Offscreen`) | A `B8G8R8A8_SRGB` image the size of `--size`. The standalone build composites the scene into it; the editor draws its UI into it over the viewport texture. |
 | Step lock | `RenderThread::wait_frame_finished`, `FrameAck` | The render thread answers every packet once the GPU has finished it. The main thread waits for the answer, so the two threads never overlap and events arrive on the same frame every run. |
-| Fixed time | `GameLoop::fixed`, `CrustyGui::set_reproducible`, `utils::clock` | Simulation, UI and editor timers all advance by `--dt` per frame. |
+| Fixed time | `GameLoop::fixed`, `utils::clock` | Simulation, UI (`CrustyGui` reads `clock`) and editor timers all advance by `--dt` per frame. |
 | Run seed | `utils::run_seed` | `--seed` replaces OS entropy for new entity and material ids and is folded into script-graph and particle seeds. |
 | Synchronous loading | `WorldStreamer::synchronous`, `ThumbnailCache::synchronous` | Every cell, collision chunk and thumbnail a frame asks for is ready before that frame is drawn. The IO workers stay; only the waiting changes. |
 | User files | `utils::user_files` | Window geometry, dock layout, preferences, key map and graph view state load as defaults and are never written. |

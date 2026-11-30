@@ -8,6 +8,7 @@
 //! thread, the renderer flushes queued glyph uploads while recording).
 
 use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::utils::clock;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -153,11 +154,10 @@ pub struct CrustyGui {
     pointer_pos: Option<Pos2>,
     modifiers: Modifiers,
     events: Vec<Event>,
+    /// On [`clock`](crate::engine::utils::clock), so a headless run's UI
+    /// time moves by the fixed step like every other editor timer.
     start: Instant,
     last_frame: Instant,
-    /// Headless: UI time advances by this much per layout instead of
-    /// following the wall clock. The second value is the time so far.
-    fixed_step: Option<(f32, f64)>,
 
     dropped_files: Vec<PathBuf>,
     hovered_file_count: usize,
@@ -185,20 +185,17 @@ impl CrustyGui {
             pointer_pos: None,
             modifiers: Modifiers::empty(),
             events: Vec::new(),
-            start: Instant::now(),
-            last_frame: Instant::now(),
-            fixed_step: None,
+            start: clock::now(),
+            last_frame: clock::now(),
             dropped_files: Vec::new(),
             hovered_file_count: 0,
         }
     }
 
-    /// Headless: make the UI the same in every run and on every machine.
-    /// UI time advances by `dt` seconds per [`layout`](Self::layout) call
-    /// instead of following the wall clock, and text uses the bundled fonts
-    /// only.
-    pub fn set_reproducible(&mut self, dt: f32) {
-        self.fixed_step = Some((dt, 0.0));
+    /// Headless: text uses the bundled fonts only, so the UI is the same on
+    /// every machine. (UI time already follows `clock`, which the headless
+    /// loop advances by the fixed step.)
+    pub fn use_bundled_fonts_only(&mut self) {
         self.text.lock().use_bundled_fonts_only();
     }
 
@@ -245,19 +242,12 @@ impl CrustyGui {
     /// CPU-only UI pass: runs the context frame and returns the paint list
     /// plus input-gating flags. No GPU commands are recorded.
     pub fn layout(&mut self, ui_fn: impl FnOnce(&mut Ui)) -> CrustyLayoutResult {
-        let now = Instant::now();
-        let (dt, time) = match &mut self.fixed_step {
-            Some((dt, time)) => {
-                *time += f64::from(*dt);
-                (*dt, *time)
-            }
-            None => (
-                (now - self.last_frame)
-                    .as_secs_f32()
-                    .clamp(1.0 / 1000.0, 0.1),
-                self.start.elapsed().as_secs_f64(),
-            ),
-        };
+        let now = clock::now();
+        let dt = now
+            .saturating_duration_since(self.last_frame)
+            .as_secs_f32()
+            .clamp(1.0 / 1000.0, 0.1);
+        let time = clock::elapsed(self.start).as_secs_f64();
         self.last_frame = now;
 
         let screen_rect = Rect::from_min_size(

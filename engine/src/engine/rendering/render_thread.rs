@@ -48,14 +48,18 @@ pub struct OffscreenConfig {
     pub capture_frames: Vec<u64>,
 }
 
+/// Where finished frames go.
+pub enum RenderOutput {
+    Swapchain(SwapchainTransfer),
+    Offscreen(OffscreenConfig),
+}
+
 /// Configuration for spawning the render thread.
 pub struct RenderThreadConfig {
     pub gpu_context: Arc<GpuContext>,
     pub render_mode: RenderMode,
     pub initial_dimensions: [u32; 2],
-    pub swapchain_transfer: Option<SwapchainTransfer>,
-    /// Used when there is no swapchain. With neither, packets are dropped.
-    pub offscreen: Option<OffscreenConfig>,
+    pub output: RenderOutput,
     /// Palette-ring release handshake shared with the main thread's
     /// `SkinningBackend` (Task 41.5 P1). The render thread marks a frame's
     /// ring slot reusable once that frame's fence is reclaimed.
@@ -132,18 +136,13 @@ impl RenderThread {
             }
         };
 
-        let has_swapchain = config.swapchain_transfer.is_some();
-        let (mut sc_swapchain, mut sc_images, surface) = if let Some(st) = config.swapchain_transfer
-        {
-            (Some(st.swapchain), Some(st.images), Some(st.surface))
-        } else {
-            (None, None, None)
-        };
-        // Same format as a swapchain image, so every pass and the UI render
-        // into it unchanged. SAMPLED because the composite pass leaves its
-        // target in ShaderReadOnlyOptimal; TRANSFER_SRC for the readback.
-        let offscreen = match config.offscreen.filter(|_| !has_swapchain) {
-            Some(off) => match Image::new(
+        let mut output = match config.output {
+            RenderOutput::Swapchain(transfer) => Target::Swapchain(transfer),
+            // Same format as a swapchain image, so every pass and the UI
+            // render into it unchanged. SAMPLED because the composite pass
+            // leaves its target in ShaderReadOnlyOptimal; TRANSFER_SRC for
+            // the readback.
+            RenderOutput::Offscreen(off) => match Image::new(
                 gpu.memory_allocator.clone(),
                 ImageCreateInfo {
                     image_type: ImageType::Dim2d,
@@ -156,7 +155,10 @@ impl RenderThread {
                 },
                 AllocationCreateInfo::default(),
             ) {
-                Ok(image) => Some((image, off.capture_frames)),
+                Ok(image) => Target::Offscreen {
+                    image,
+                    capture_frames: off.capture_frames,
+                },
                 Err(e) => {
                     let _ = response.send(RenderEvent::RenderError {
                         message: format!("offscreen target creation failed: {}", e),
@@ -164,7 +166,6 @@ impl RenderThread {
                     return;
                 }
             },
-            None => None,
         };
         // 3-slot fence ring. Why 3 and not 2: Vulkano's `FenceSignalFuture::Drop`
         // blocks on `fence.wait(None)` if the fence isn't signaled yet. On Windows
@@ -214,10 +215,10 @@ impl RenderThread {
         };
 
         #[cfg(any(feature = "editor", feature = "hud"))]
-        let sc_format = sc_swapchain
-            .as_ref()
-            .map(|sc| sc.image_format())
-            .unwrap_or(OFFSCREEN_FORMAT);
+        let sc_format = match &output {
+            Target::Swapchain(transfer) => transfer.swapchain.image_format(),
+            Target::Offscreen { .. } => OFFSCREEN_FORMAT,
+        };
 
         #[cfg(any(feature = "editor", feature = "hud"))]
         let mut crusty_renderer = config.crusty_text.clone().map(|text| {
@@ -286,7 +287,7 @@ impl RenderThread {
                     break;
                 }
             };
-            ack.response = offscreen.is_some().then_some(&response);
+            ack.response = matches!(output, Target::Offscreen { .. }).then_some(&response);
             ack.frame_number = packet.frame_number;
             crate::profile_scope!("render_frame");
 
@@ -356,28 +357,19 @@ impl RenderThread {
                 Arc<Image>,
                 Box<dyn GpuFuture>,
             );
-            let (present_to, target_image, acquire_future): Output =
-                if let Some((image, _)) = &offscreen {
-                    (
-                        None,
-                        image.clone(),
-                        vulkano::sync::now(gpu.device.clone()).boxed(),
-                    )
-                } else {
-                    if !has_swapchain {
-                        continue;
-                    }
-
-                    let swapchain_ref = sc_swapchain.as_ref().unwrap();
-                    let images_ref = sc_images.as_ref().unwrap();
-                    let surface_ref = surface.as_ref().unwrap();
-
+            let (present_to, target_image, acquire_future): Output = match &mut output {
+                Target::Offscreen { image, .. } => (
+                    None,
+                    image.clone(),
+                    vulkano::sync::now(gpu.device.clone()).boxed(),
+                ),
+                Target::Swapchain(transfer) => {
                     // Handle swapchain recreation
                     if needs_recreate {
                         match crate::engine::core::swapchain::recreate_swapchain(
                             gpu.device.clone(),
-                            surface_ref.clone(),
-                            swapchain_ref.clone(),
+                            transfer.surface.clone(),
+                            transfer.swapchain.clone(),
                         ) {
                             Ok((new_sc, new_imgs)) => {
                                 if new_imgs.is_empty() {
@@ -385,8 +377,8 @@ impl RenderThread {
                                     continue;
                                 }
                                 let dims = new_sc.image_extent();
-                                sc_swapchain = Some(new_sc);
-                                sc_images = Some(new_imgs);
+                                transfer.swapchain = new_sc;
+                                transfer.images = new_imgs;
                                 deferred_renderer.clear_framebuffer_cache();
                                 #[cfg(any(feature = "editor", feature = "hud"))]
                                 if let Some(ref mut cr) = crusty_renderer {
@@ -421,14 +413,14 @@ impl RenderThread {
                     // Acquire swapchain image
                     {
                         crate::profile_scope!("acquire_image");
-                        match acquire_next_image(swapchain_ref.clone(), None) {
+                        match acquire_next_image(transfer.swapchain.clone(), None) {
                             Ok((idx, suboptimal, future)) => {
                                 if suboptimal {
                                     needs_recreate = true;
                                 }
                                 (
-                                    Some((swapchain_ref.clone(), idx)),
-                                    images_ref[idx as usize].clone(),
+                                    Some((transfer.swapchain.clone(), idx)),
+                                    transfer.images[idx as usize].clone(),
                                     future.boxed(),
                                 )
                             }
@@ -444,7 +436,8 @@ impl RenderThread {
                             },
                         }
                     }
-                };
+                }
+            };
 
             // Handle viewport texture resize (editor only)
             #[cfg(feature = "editor")]
@@ -587,8 +580,13 @@ impl RenderThread {
                         }
 
                         let Some((swapchain, image_index)) = present_to else {
-                            if let (Some(future), Some((image, capture_frames))) =
-                                (future, &offscreen)
+                            if let (
+                                Some(future),
+                                Target::Offscreen {
+                                    image,
+                                    capture_frames,
+                                },
+                            ) = (future, &output)
                             {
                                 ack.counters = deferred_renderer.render_counters().clone();
                                 ack.finish(gpu, future, image, capture_frames);
@@ -715,7 +713,14 @@ impl RenderThread {
                 }
 
                 let Some((swapchain, image_index)) = present_to else {
-                    if let (Some(future), Some((image, capture_frames))) = (future, &offscreen) {
+                    if let (
+                        Some(future),
+                        Target::Offscreen {
+                            image,
+                            capture_frames,
+                        },
+                    ) = (future, &output)
+                    {
                         ack.counters = deferred_renderer.render_counters().clone();
                         ack.finish(gpu, future, image, capture_frames);
                     }
@@ -765,9 +770,7 @@ impl RenderThread {
                 prev.cleanup_finished();
             }
         }
-        if has_swapchain || offscreen.is_some() {
-            let _ = unsafe { gpu.device.wait_idle() };
-        }
+        let _ = unsafe { gpu.device.wait_idle() };
         log::info!("render_thread: GPU idle, dropping resources");
     }
 
@@ -852,6 +855,16 @@ impl Drop for RenderThread {
 
 /// Colour format of the offscreen target; the composite pass hard-codes it.
 const OFFSCREEN_FORMAT: vulkano::format::Format = vulkano::format::Format::B8G8R8A8_SRGB;
+
+/// [`RenderOutput`] once the thread owns it: the swapchain it recreates on
+/// resize, or the offscreen image it draws into.
+enum Target {
+    Swapchain(SwapchainTransfer),
+    Offscreen {
+        image: Arc<Image>,
+        capture_frames: Vec<u64>,
+    },
+}
 
 /// Sends `FrameFinished` for one packet when dropped (headless only:
 /// `response` is `None` with a swapchain).
@@ -1066,13 +1079,15 @@ mod tests {
         }))
     }
 
-    fn test_config(gpu: Arc<GpuContext>, offscreen: Option<OffscreenConfig>) -> RenderThreadConfig {
+    fn test_config(gpu: Arc<GpuContext>, capture_frames: Vec<u64>) -> RenderThreadConfig {
         RenderThreadConfig {
             gpu_context: gpu,
             render_mode: RenderMode::Standalone,
             initial_dimensions: [64, 48],
-            swapchain_transfer: None,
-            offscreen,
+            output: RenderOutput::Offscreen(OffscreenConfig {
+                size: [64, 48],
+                capture_frames,
+            }),
             palette_sync: Arc::new(PaletteRingSync::new()),
             #[cfg(feature = "editor")]
             viewport_dimensions: None,
@@ -1122,7 +1137,7 @@ mod tests {
             eprintln!("skipping: no Vulkan driver available");
             return;
         };
-        let mut rt = RenderThread::spawn(test_config(gpu, None));
+        let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
         rt.shutdown();
     }
 
@@ -1132,7 +1147,7 @@ mod tests {
             eprintln!("skipping: no Vulkan driver available");
             return;
         };
-        let mut rt = RenderThread::spawn(test_config(gpu, None));
+        let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
         wait_ready(&rt);
         rt.shutdown();
     }
@@ -1146,13 +1161,7 @@ mod tests {
             eprintln!("skipping: no Vulkan driver available");
             return;
         };
-        let mut rt = RenderThread::spawn(test_config(
-            gpu,
-            Some(OffscreenConfig {
-                size: [64, 48],
-                capture_frames: vec![0, 2],
-            }),
-        ));
+        let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
         wait_ready(&rt);
 
         let mut captures = Vec::new();

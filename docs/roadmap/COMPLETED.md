@@ -2854,8 +2854,8 @@ the mechanical change is commit 1, and everything that depends on the new
   with `FrameFinished` after waiting for the frame's fence, and the main
   thread waits for it. Counters and pixels travel in that event, so
   `FramePacket` is unchanged.
-- **D4 One fixed step.** `GameLoop::fixed` feeds the ECS `Time`,
-  `CrustyGui::set_reproducible` the UI, and `utils::clock` the editor's
+- **D4 One fixed step.** `GameLoop::fixed` feeds the ECS `Time`;
+  `utils::clock` feeds UI time (`CrustyGui` reads it) and the editor's
   timers (about 30 `Instant::now()` and `.elapsed()` sites moved to it).
   `--dt` is the frame interval; Rapier keeps its own fixed sub-step.
 - **D5 Loading finishes inside the frame.** `WorldStreamer::synchronous`
@@ -2884,8 +2884,8 @@ the mechanical change is commit 1, and everything that depends on the new
   pressing Play is M11.4's job.
 - **D11 Output.** `frame_00060.png` (opaque RGBA8) and `counters.json`: the
   run's size, step, seed, device and driver, then one entry per captured
-  frame with its image name and counters. Written by hand, so no
-  dependency was added.
+  frame with its image name and counters. `serde_json` writes it from
+  `RenderCounters` itself, so a new counter appears without a change there.
 - **D12 No audio device, and no audio.** The headless editor creates no
   `AudioEngine`, which is the engine's existing no-audio path. The roadmap
   says "a null backend"; Kira's mock backend would keep emitters ticking

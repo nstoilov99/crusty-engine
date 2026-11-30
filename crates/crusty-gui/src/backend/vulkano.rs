@@ -36,7 +36,7 @@ use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
 
-use crate::text::shared_alloc::{self, SharedAllocator, default_allocator};
+use super::alloc::{DynAllocator, SharedAllocator, default_allocator};
 use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{
     AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState,
@@ -496,7 +496,7 @@ pub struct UiRenderer {
     /// Ring-buffer allocator for the per-frame vertex/index streams. Arenas
     /// are recycled once the frames referencing them finish, instead of
     /// allocating fresh device memory every draw.
-    stream_alloc: SubbufferAllocator<shared_alloc::Sized>,
+    stream_alloc: SubbufferAllocator<DynAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     set_layout: Arc<DescriptorSetLayout>,
     /// 1×1 RGBA fallback bound at the image / color-atlas slots when no real
@@ -523,7 +523,7 @@ impl UiRenderer {
         ));
 
         let stream_alloc = SubbufferAllocator::new(
-            Arc::new(shared_alloc::Sized(memory_allocator.clone())),
+            Arc::new(DynAllocator(memory_allocator.clone())),
             SubbufferAllocatorCreateInfo {
                 buffer_usage: BufferUsage::VERTEX_BUFFER | BufferUsage::INDEX_BUFFER,
                 memory_type_filter: MemoryTypeFilter::PREFER_HOST

@@ -22,11 +22,12 @@ pub fn default_allocator(device: Arc<Device>) -> SharedAllocator {
     Arc::new(StandardMemoryAllocator::new_default(device))
 }
 
-/// A [`SharedAllocator`] as a sized type, which `SubbufferAllocator` needs.
-pub(crate) struct Sized(pub SharedAllocator);
+/// A [`SharedAllocator`] behind a sized type, which `SubbufferAllocator`
+/// needs.
+pub(crate) struct DynAllocator(pub SharedAllocator);
 
 // Safety: every method forwards to the wrapped allocator unchanged.
-unsafe impl MemoryAllocator for Sized {
+unsafe impl MemoryAllocator for DynAllocator {
     fn find_memory_type_index(
         &self,
         memory_type_bits: u32,
@@ -82,7 +83,7 @@ unsafe impl MemoryAllocator for Sized {
     }
 }
 
-unsafe impl DeviceOwned for Sized {
+unsafe impl DeviceOwned for DynAllocator {
     fn device(&self) -> &Arc<Device> {
         self.0.device()
     }
