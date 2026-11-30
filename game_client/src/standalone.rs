@@ -433,7 +433,7 @@ impl StandaloneApp {
             asset_manager,
             game_world,
             skinning,
-            game_loop: headless.map_or_else(GameLoop::new, |h| GameLoop::fixed(h.dt)),
+            game_loop: GameLoop::new(),
             current_debug_view: DebugView::None,
             _camera_distance: 5.0,
             _mesh_indices: mesh_indices,

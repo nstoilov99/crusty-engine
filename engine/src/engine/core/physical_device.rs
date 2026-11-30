@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 use vulkano::device::physical::PhysicalDevice;
-use vulkano::device::{DeviceExtensions, QueueFlags};
+use vulkano::device::DeviceExtensions;
 use vulkano::instance::Instance;
+use vulkano::swapchain::Surface;
 
-/// Selects best GPU: must have a graphics queue (and the swapchain extension
-/// when `needs_swapchain`), prefers discrete GPU
+/// Selects best GPU, preferring a discrete one. With a `surface` the device
+/// must have the swapchain extension and a graphics queue that can present
+/// to it; without one (headless) a graphics queue is enough.
 pub fn select_physical_device(
     instance: Arc<Instance>,
-    needs_swapchain: bool,
+    surface: Option<&Arc<Surface>>,
 ) -> Result<Arc<PhysicalDevice>, String> {
     let devices: Vec<_> = instance
         .enumerate_physical_devices()
@@ -24,15 +26,10 @@ pub fn select_physical_device(
 
     let device = devices
         .into_iter()
-        .filter(|d| {
-            // Must have graphics queue
-            d.queue_family_properties()
-                .iter()
-                .any(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))
-        })
+        .filter(|d| super::logical_device::graphics_queue_family(d, surface).is_some())
         .filter(|d| {
             // Must support swapchain extension, unless nothing is presented
-            !needs_swapchain
+            surface.is_none()
                 || d.supported_extensions().contains(&DeviceExtensions {
                     khr_swapchain: true,
                     ..DeviceExtensions::empty()

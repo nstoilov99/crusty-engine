@@ -8,12 +8,13 @@
 //! Not for measuring how long work took (profiling, budgets, benchmarks):
 //! those want real time and keep `Instant::now()`.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 static FRAME_TIME: AtomicBool = AtomicBool::new(false);
 static FRAME_NANOS: AtomicU64 = AtomicU64::new(0);
+static FRAME_STEP_BITS: AtomicU32 = AtomicU32::new(0);
 static START: OnceLock<Instant> = OnceLock::new();
 
 /// Switch to frame time for the rest of the process.
@@ -24,10 +25,20 @@ pub fn use_frame_time() {
 
 /// Move frame time forward by one frame of `dt` seconds.
 pub fn advance(dt: f32) {
+    FRAME_STEP_BITS.store(dt.to_bits(), Ordering::Relaxed);
     FRAME_NANOS.fetch_add(
         Duration::from_secs_f32(dt).as_nanos() as u64,
         Ordering::Relaxed,
     );
+}
+
+/// The current frame's step in seconds, exactly as given to [`advance`];
+/// `None` on the wall clock. `GameLoop` returns it as the frame delta, so
+/// simulation and editor timers are stepped from one place.
+pub fn frame_step() -> Option<f32> {
+    FRAME_TIME
+        .load(Ordering::Relaxed)
+        .then(|| f32::from_bits(FRAME_STEP_BITS.load(Ordering::Relaxed)))
 }
 
 pub fn now() -> Instant {

@@ -142,7 +142,7 @@ mod tests {
             eprintln!("skipping: no Vulkan driver or no validation layer");
             return;
         };
-        let Ok(physical_device) = select_physical_device(vulkan.instance.clone(), false) else {
+        let Ok(physical_device) = select_physical_device(vulkan.instance.clone(), None) else {
             eprintln!("skipping: no Vulkan device");
             return;
         };

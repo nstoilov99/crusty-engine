@@ -8,7 +8,7 @@
 use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
-    CapturedFrame, FinishedFrame, FramePacket, RenderEvent, RenderMode,
+    CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
 };
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{DeferredRenderer, PaletteRingSync};
@@ -580,17 +580,12 @@ impl RenderThread {
                         }
 
                         let Some((swapchain, image_index)) = present_to else {
-                            if let (
-                                Some(future),
-                                Target::Offscreen {
-                                    image,
-                                    capture_frames,
-                                },
-                            ) = (future, &output)
-                            {
-                                ack.counters = deferred_renderer.render_counters().clone();
-                                ack.finish(gpu, future, image, capture_frames);
-                            }
+                            ack.finish_offscreen(
+                                gpu,
+                                future,
+                                &output,
+                                deferred_renderer.render_counters(),
+                            );
                             continue;
                         };
                         let _submit_guard =
@@ -713,17 +708,7 @@ impl RenderThread {
                 }
 
                 let Some((swapchain, image_index)) = present_to else {
-                    if let (
-                        Some(future),
-                        Target::Offscreen {
-                            image,
-                            capture_frames,
-                        },
-                    ) = (future, &output)
-                    {
-                        ack.counters = deferred_renderer.render_counters().clone();
-                        ack.finish(gpu, future, image, capture_frames);
-                    }
+                    ack.finish_offscreen(gpu, future, &output, deferred_renderer.render_counters());
                     continue;
                 };
 
@@ -795,19 +780,19 @@ impl RenderThread {
     /// on the GPU, and return its counters and (for a captured frame) pixels.
     /// Other events that arrive first are kept for the next `poll_events`.
     /// An error means the frame failed or the render thread is gone.
-    pub fn wait_frame_finished(&self, frame_number: u64) -> Result<FinishedFrame, String> {
+    pub fn wait_frame_finished(&self, frame_number: u64) -> Result<FrameOutput, String> {
         // Only a hung GPU or driver gets near this; it turns a CI job that
         // would never end into a failure.
         const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
         loop {
             match self.response_receiver.recv_timeout(FRAME_TIMEOUT) {
-                Ok(RenderEvent::FrameFinished(frame)) if frame.frame_number == frame_number => {
-                    return match frame.error {
-                        Some(error) => Err(format!("frame {frame_number}: {error}")),
-                        None => Ok(frame),
-                    };
+                Ok(RenderEvent::FrameFinished {
+                    frame_number: finished,
+                    result,
+                }) if finished == frame_number => {
+                    return result.map_err(|error| format!("frame {frame_number}: {error}"));
                 }
-                Ok(RenderEvent::FrameFinished(_)) => {}
+                Ok(RenderEvent::FrameFinished { .. }) => {}
                 Ok(event) => self.held_events.borrow_mut().push(event),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     return Err(format!(
@@ -882,15 +867,28 @@ impl FrameAck<'_> {
         self.error.get_or_insert(error);
     }
 
-    /// Runs the frame's command buffers to completion, then reads the
-    /// target back if this frame is captured.
-    fn finish(
+    /// The end of a frame that is not presented, for both render modes:
+    /// run its command buffers to completion, take its counters, and read
+    /// the target back if this frame is captured. Does nothing when the
+    /// chain broke earlier (`future` is `None`; the break called `fail`).
+    fn finish_offscreen(
         &mut self,
         gpu: &GpuContext,
-        future: Box<dyn GpuFuture>,
-        target: &Arc<Image>,
-        capture_frames: &[u64],
+        future: Option<Box<dyn GpuFuture>>,
+        output: &Target,
+        counters: &RenderCounters,
     ) {
+        let (
+            Some(future),
+            Target::Offscreen {
+                image: target,
+                capture_frames,
+            },
+        ) = (future, output)
+        else {
+            return;
+        };
+        self.counters = counters.clone();
         let fence = {
             let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
             future.then_signal_fence_and_flush()
@@ -917,12 +915,17 @@ impl Drop for FrameAck<'_> {
             self.fail("the render thread panicked".into());
         }
         if let Some(response) = self.response {
-            let _ = response.send(RenderEvent::FrameFinished(FinishedFrame {
+            let result = match self.error.take() {
+                Some(error) => Err(error),
+                None => Ok(FrameOutput {
+                    counters: std::mem::take(&mut self.counters),
+                    capture: self.capture.take(),
+                }),
+            };
+            let _ = response.send(RenderEvent::FrameFinished {
                 frame_number: self.frame_number,
-                counters: std::mem::take(&mut self.counters),
-                capture: self.capture.take(),
-                error: self.error.take(),
-            }));
+                result,
+            });
         }
     }
 }
@@ -1061,7 +1064,7 @@ mod tests {
             },
         )
         .ok()?;
-        let physical_device = select_physical_device(vulkan.instance.clone(), false).ok()?;
+        let physical_device = select_physical_device(vulkan.instance.clone(), None).ok()?;
         let context = create_logical_device(physical_device, None).ok()?;
         let device = context.device;
         Some(Arc::new(GpuContext {

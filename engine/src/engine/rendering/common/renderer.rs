@@ -62,7 +62,7 @@ impl Renderer {
                 validate,
             },
         )?;
-        let physical_device = select_physical_device(vulkan_context.instance.clone(), false)?;
+        let physical_device = select_physical_device(vulkan_context.instance.clone(), None)?;
         let device_context = create_logical_device(physical_device, None)?;
         Ok(Self::assemble(
             vulkan_context,
@@ -87,7 +87,8 @@ impl Renderer {
 
         let surface = Surface::from_window(vulkan_context.instance.clone(), window.clone())?;
 
-        let physical_device = select_physical_device(vulkan_context.instance.clone(), true)?;
+        let physical_device =
+            select_physical_device(vulkan_context.instance.clone(), Some(&surface))?;
         let device_context = create_logical_device(physical_device, Some(&surface))?;
         let (swapchain, images) = if matches!(
             present_mode_preference,

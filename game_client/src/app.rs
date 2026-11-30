@@ -933,7 +933,7 @@ impl App {
             plugin_set,
             deferred_renderer,
             skinning,
-            game_loop: headless.map_or_else(GameLoop::new, |h| GameLoop::fixed(h.dt)),
+            game_loop: GameLoop::new(),
             current_debug_view: DebugView::None,
             camera_distance: 5.0,
             mesh_indices,

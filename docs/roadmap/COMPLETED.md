@@ -2833,7 +2833,9 @@ window and no swapchain, deterministically, and write frames to disk.
 | 1 | `cfaf2c3` | One counting allocator; `gpu_memory_bytes`; UI memory counted; ring sizes independent of the driver |
 | 2 | `e941bdd` | The headless mode itself: surfaceless device, offscreen render thread, fixed time, seed, synchronous loading, user files, `--headless` and `--validate` in both builds, and the tests |
 | 3 | `d835a0b` | CI installs the validation layer and forbids skipping the headless tests on Linux |
-| 4 | this commit | Close-out docs |
+| 4 | `54313d0` | Close-out docs |
+| 5 | `1b71f6d` | Review round 1, by the repository's fixer |
+| 6 | this commit | Review round 2 |
 
 The plan listed eight packages. They became three code commits because the
 allocator change and the headless wiring meet in the same files
@@ -2847,17 +2849,18 @@ the mechanical change is commit 1, and everything that depends on the new
   makes an instance with no surface extension and a device with no
   `khr_swapchain`. A headless surface with a real swapchain was rejected: it
   still needs the extension the roadmap says headless must not need.
-- **D2 The render thread renders offscreen.** With `OffscreenConfig` it
+- **D2 The render thread renders offscreen.** With `RenderOutput::Offscreen` it
   draws into a `B8G8R8A8_SRGB` image. Rendering headless frames on the main
   thread was rejected: it would test a path players do not run.
 - **D3 The threads run in step.** The render thread answers every packet
   with `FrameFinished` after waiting for the frame's fence, and the main
   thread waits for it. Counters and pixels travel in that event, so
   `FramePacket` is unchanged.
-- **D4 One fixed step.** `GameLoop::fixed` feeds the ECS `Time`;
-  `utils::clock` feeds UI time (`CrustyGui` reads it) and the editor's
-  timers (about 30 `Instant::now()` and `.elapsed()` sites moved to it).
-  `--dt` is the frame interval; Rapier keeps its own fixed sub-step.
+- **D4 One fixed step, set in one place.** `run_headless` advances
+  `utils::clock` by `--dt` once per frame. `GameLoop` returns that step as
+  the frame delta, which feeds the ECS `Time`; `CrustyGui` and the editor's
+  timers (about 30 `Instant::now()` and `.elapsed()` sites) read the same
+  clock. `--dt` is the frame interval; Rapier keeps its own fixed sub-step.
 - **D5 Loading finishes inside the frame.** `WorldStreamer::synchronous`
   lifts the in-flight cap, waits for every result it asked for and ignores
   the budget. `ThumbnailCache::synchronous` does the same for thumbnails.
@@ -2903,7 +2906,7 @@ the mechanical change is commit 1, and everything that depends on the new
 | The same command with `--features editor` captures the editor | ✅ Verified live. Exit 0; the frame shows the menu bar, Hierarchy, the scene in the viewport, Inspector and Console. |
 | Two runs produce byte-identical PNGs and counters, for the locomotion demo and the streamed greybox world | ✅ Verified live at 1280x720 and proven by `game_client/tests/headless.rs` in both feature sets (two processes per scene, plus a third run that captures only the last frame and must match). |
 | The windowed client and editor behave as before | ✅ Verified live under Xvfb on lavapipe, with `--validate`: the standalone client next to a build of `main` (same picture, both exit 0 after `--bench-secs`), and the editor (starts, draws its saved layout, no validation message). ❌ Not run on a real display or on Windows. |
-| It builds on Windows | Windows CI job on #19 (see the PR). Running it there is M11.5. |
+| It builds on Windows | ✅ The Windows job passed on `54313d0` (run 46494322863), with Linux, wasm32 and Design lint. Running it there is M11.5. |
 | A validation error makes the process exit non-zero (scope) | ✅ Proven by test: `a_validation_error_is_counted` creates an invalid buffer behind vulkano's checks and sees the count rise; `main` returns an error when the count is not 0. ❌ No live run has produced one, because the renderer has none. |
 | `gpu_memory_bytes` (scope) | ✅ Proven by test (`counts_what_was_asked_for_and_forgets_it_when_freed`) and live: 77.8 MB on frame 0 of the demo at 1280x720, 88.8 MB from frame 1 (the UI's three full-size blur targets appear on first use), then constant for 600 frames. |
 
@@ -2922,6 +2925,29 @@ fonts and locale in UI text (headless uses the bundled fonts only); the
 `counters.json` shape (D11); headless-only flags accepted without
 `--headless`. Not done: a mock audio backend (D12) and a device selector
 (ledger).
+
+The AI reviewers on #19 then read the finished code twice.
+
+- Round 1 (`54313d0`): Fable found nothing; Opus raised five design points
+  and Codex one bug, a scene file that exists but fails to load still
+  capturing the fallback world in the standalone build. All six were right.
+  The repository's fixer fixed them in `1b71f6d`: one `RenderOutput` for the
+  render thread and one `Output` for both apps in place of pairs of
+  options, UI time on `utils::clock`, `counters.json` written with
+  `serde_json` from `RenderCounters` (a new direct dependency of
+  `game_client`; it was already in `Cargo.lock`), and the allocator adapter
+  renamed and moved to `crusty-gui`'s `backend`.
+- Round 2 (`1b71f6d`): Fable found a regression from this task: `--seed`
+  was listed as headless-only, which broke `--benchmark --seed N`. Opus
+  raised four design points. All five are fixed in commit 6: `--seed` is
+  accepted without `--headless` again, with a test; the two copies of the
+  end of a headless frame are one function; `FrameFinished` carries a
+  `Result`; `GameLoop::fixed` is gone and the loop takes its step from the
+  frame clock (D4); device selection takes the surface, and so only picks
+  a device that has a queue able to present to it.
+
+Both Fable jobs show as failed. Each posted its review and then stopped at
+the workflow's limit of 40 turns, which a diff this size exceeds.
 
 **Deferred ledger**
 

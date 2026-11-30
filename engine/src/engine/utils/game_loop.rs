@@ -7,8 +7,6 @@ pub struct GameLoop {
     accumulated_time: f32,
     frame_count: u32,
     fps: f32,
-    /// Headless: every tick is exactly this long, whatever the wall clock says.
-    fixed_delta: Option<f32>,
 }
 
 impl GameLoop {
@@ -20,24 +18,18 @@ impl GameLoop {
             accumulated_time: 0.0,
             frame_count: 0,
             fps: 0.0,
-            fixed_delta: None,
-        }
-    }
-
-    /// A timer whose every tick returns `delta` seconds.
-    pub fn fixed(delta: f32) -> Self {
-        Self {
-            fixed_delta: Some(delta),
-            ..Self::new()
         }
     }
 
     /// Call this once per frame to update delta time
     /// Returns delta time in seconds
+    ///
+    /// In a headless run this is the frame clock's step (`utils::clock`),
+    /// whatever the wall clock says.
     pub fn tick(&mut self) -> f32 {
         let now = Instant::now();
-        self.delta_time = match self.fixed_delta {
-            Some(delta) => delta,
+        self.delta_time = match super::clock::frame_step() {
+            Some(step) => step,
             // Cap delta time to prevent "spiral of death"
             // If game freezes for 5 seconds, don't try to catch up
             None => (now - self.last_frame).as_secs_f32().min(0.1), // Max 100ms (10 FPS minimum)
@@ -77,19 +69,5 @@ impl GameLoop {
 impl Default for GameLoop {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::GameLoop;
-
-    #[test]
-    fn a_fixed_loop_ticks_by_its_step_whatever_the_clock_says() {
-        let mut game_loop = GameLoop::fixed(0.25);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        assert_eq!(game_loop.tick(), 0.25);
-        assert_eq!(game_loop.tick(), 0.25);
-        assert_eq!(game_loop.delta(), 0.25);
     }
 }

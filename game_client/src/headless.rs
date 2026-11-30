@@ -14,7 +14,7 @@
 use crate::bench::arg_value;
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
-use rust_engine::engine::rendering::frame_packet::FinishedFrame;
+use rust_engine::engine::rendering::frame_packet::FrameOutput;
 use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
 use rust_engine::engine::rendering::RenderCounters;
 use rust_engine::Renderer;
@@ -24,11 +24,11 @@ use std::sync::Arc;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
-/// Flags that mean nothing with a window.
+/// Flags that mean nothing with a window. `--seed` is not here: the
+/// windowed benchmark (`--benchmark --seed N`) has a flag of that name.
 const HEADLESS_ONLY: &[&str] = &[
     "--frames",
     "--dt",
-    "--seed",
     "--size",
     "--capture",
     "--capture-frames",
@@ -227,9 +227,10 @@ impl Output {
     ) -> Result<(), Box<dyn std::error::Error>> {
         match self {
             Output::Window(_) => Ok(()),
-            Output::Headless { capture, .. } => {
-                capture.record(render_thread.wait_frame_finished(frame_number)?)
-            }
+            Output::Headless { capture, .. } => capture.record(
+                frame_number,
+                render_thread.wait_frame_finished(frame_number)?,
+            ),
         }
     }
 
@@ -302,15 +303,19 @@ impl CaptureSink {
         }
     }
 
-    pub fn record(&mut self, frame: FinishedFrame) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn record(
+        &mut self,
+        frame_number: u64,
+        frame: FrameOutput,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let (Some(dir), Some(capture)) = (&self.dir, &frame.capture) else {
             return Ok(());
         };
         std::fs::create_dir_all(dir)?;
-        let image = frame_file(frame.frame_number);
+        let image = frame_file(frame_number);
         write_png(&dir.join(&image), capture)?;
         self.captured.push(Captured {
-            frame: frame.frame_number,
+            frame: frame_number,
             image,
             counters: frame.counters,
         });
@@ -420,6 +425,13 @@ mod tests {
             let error = HeadlessOptions::from_args(&args(&list)).expect_err("rejected");
             assert!(error.contains(names), "{error}");
         }
+    }
+
+    /// `--benchmark --seed N` is a windowed run and must stay one.
+    #[test]
+    fn the_benchmark_keeps_its_seed_flag() {
+        let options = HeadlessOptions::from_args(&args(&["game", "--benchmark", "--seed", "5"]));
+        assert!(options.expect("not an error").is_none());
     }
 
     #[test]
