@@ -659,6 +659,51 @@ pub struct EntityRef {
   Standalone has no `EditorState` and always runs. The graph and single-clip
   systems ran unconditionally until 2026-09-23.
 
+## CI and Toolchain Gotchas (M11.1)
+
+- **CI shows one failing crate, not all of them.** `cargo clippy` stops
+  scheduling work after the first crate fails. To see every site, run
+  `cargo clippy --workspace --lib --bins --tests --keep-going -- -D warnings`
+  for both feature sets before estimating a lint fix.
+- **Linux cannot lint `cfg(windows)` code.** After fixing a lint, search for
+  the same pattern in the Windows-gated files (`editor/desktop_sampler.rs`,
+  `editor/relaunch.rs`, `editor/atomic_file.rs`, the `powershell` blocks in
+  the benchmark code). Only the Windows job proves them.
+- **The compiler version is in `rust-toolchain.toml` and nowhere else.** CI
+  runs `rustup toolchain install`, which reads it. To upgrade, change
+  `channel` in a PR of its own and fix the lints the new clippy adds. Do not
+  put a version in a workflow. The cargo cache key includes the file's hash,
+  so an upgrade starts from a cold build.
+- **`.graph` and `.subgraph` files are LF on every platform.**
+  `serialize_graph` pins the newline and `.gitattributes` marks both
+  extensions `-text`, so git never converts them. A file saved by a Windows
+  build from before `96fb571` carries CRLF and fails the byte-for-byte tests
+  on every platform. Find them with
+  `git ls-files --eol | grep -E '^i/(crlf|mixed)'` and convert those files
+  only with `sed -i 's/\r$//'` (never a wider list: a PNG contains `\r\n`).
+- **`actions/cache` saves only when the job succeeds.** While `main` is red
+  every run is a cold build (Linux 32 minutes, Windows 76, measured on
+  #17 with both feature sets).
+- **A PR that edits `ai-review.yml` is reviewed with the workflow token.**
+  The Claude app gives no token to a workflow file that differs from the
+  default branch. `preflight` sees that answer and the reviewers run with
+  `github.token` instead (seen on #17). Their comments come from
+  `github-actions[bot]`, and events made with that token start no workflow,
+  so `ai-fix.yml` does not run: act on those comments by hand.
+- **The fixer has no such fallback.** A push made with the workflow token
+  would not start CI. If the app refuses a PR that edits `ai-fix.yml`, the
+  fixer exits green without fixing (expected from the action's source, not
+  observed).
+- **Both AI workflows decide whether to run in
+  `.github/scripts/claude-app-probe.sh`.** To test a change, run it with a
+  fake `curl` first on `PATH` that returns each response the exchange can
+  give (200 with a token, 401 "not installed", 401 "workflow validation",
+  5xx, a network failure) and check `enabled=` and `use_workflow_token=`
+  in `$GITHUB_OUTPUT`. It must exit 0 on every one of them.
+- **`CARGO_INCREMENTAL` must match between `ci.yml` and `ai-fix.yml`.** The
+  fixer restores the Linux job's cache, and cargo keeps separate artifacts
+  for each setting, so a mismatch rebuilds every workspace crate.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

@@ -21,19 +21,25 @@ permissions:
   id-token: write
 
 jobs:
-  # Skips (instead of failing) until CLAUDE_CODE_OAUTH_TOKEN exists. Job-level
-  # `if` cannot read secrets directly, hence the hop through an output.
+  # Skips (instead of failing) until CLAUDE_CODE_OAUTH_TOKEN exists and the
+  # Claude GitHub App is installed. Job-level `if` cannot read secrets
+  # directly, hence the hop through an output. ai-fix.yml runs the same
+  # script.
   preflight:
+    # Drafts are never reviewed, so they need no check.
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      use_workflow_token: ${{ steps.check.outputs.use_workflow_token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
       - id: check
         env:
           HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-        run: |
-          echo "enabled=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
-          [ "$HAS_TOKEN" = "true" ] || echo "::notice::CLAUDE_CODE_OAUTH_TOKEN not set; AI review skipped (see docs/ai-review-setup.md)"
+        run: bash .github/scripts/claude-app-probe.sh "AI review" --allow-workflow-token
 
   review:
     name: ${{ matrix.reviewer.name }}
@@ -48,6 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         reviewer:
+          # The `notify` job lists these names in REVIEWERS; keep them in step.
           - name: Fable (correctness)
             model: claude-fable-5-1
             brief: |
@@ -72,6 +79,8 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Empty means "use the Claude app", which is the normal case.
+          github_token: ${{ needs.preflight.outputs.use_workflow_token == 'true' && github.token || '' }}
           # The fixer (ai-fix.yml) pushes as claude[bot]; without this the
           # re-review of its push is refused as started by a non-human actor.
           # The loop stays bounded by AI_FIX_MAX_ROUNDS in ai-fix.yml.
@@ -96,3 +105,32 @@ jobs:
             - Prefix every comment with "[${{ matrix.reviewer.name }}]" so the fixer and the
               human can tell reviewers apart.
             - Never modify files, never push, never approve or request changes formally.
+
+  # One comment that @mentions the PR author once every reviewer is done, so
+  # that a mail filter can drop the per-finding emails and keep this one
+  # (docs/ai-review-setup.md).
+  notify:
+    name: Review finished
+    needs: review
+    # Runs when a reviewer failed, but not when the review was skipped or a
+    # newer push cancelled it.
+    if: ${{ !cancelled() && needs.review.result != 'skipped' && needs.review.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT: ${{ github.event.action }}
+          # The names in the `review` matrix.
+          REVIEWERS: "Fable (correctness),Opus (design)"
+          # The push or "ready for review" that started this round.
+          STARTED: ${{ github.event.pull_request.updated_at }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/scripts/review-finished.sh

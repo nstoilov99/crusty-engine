@@ -26,18 +26,28 @@ permissions:
 env:
   AI_FIX_MAX_ROUNDS: "2"
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
+  # Skips (instead of failing) until CLAUDE_CODE_OAUTH_TOKEN exists and the
+  # Claude GitHub App is installed. ai-review.yml runs the same script and
+  # also lets it fall back to the workflow token; the fixer does not,
+  # because a push made with that token does not start CI.
   preflight:
+    # Only bot reviews are ever fixed, so only they need the check.
+    if: github.event.review.user.type == 'Bot'
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
       - id: check
         env:
           HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-        run: echo "enabled=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+        run: bash .github/scripts/claude-app-probe.sh "AI fix"
 
   fix:
     needs: preflight
@@ -83,10 +93,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libssl-dev libvulkan-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain (version from rust-toolchain.toml)
         if: steps.guard.outputs.run == 'true'
-        with:
-          components: clippy, rustfmt
+        run: rustup toolchain install --no-self-update
 
       - uses: actions/cache@v4
         if: steps.guard.outputs.run == 'true'
@@ -95,9 +104,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Triage and fix
         if: steps.guard.outputs.run == 'true'
