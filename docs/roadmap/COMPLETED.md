@@ -2835,7 +2835,9 @@ window and no swapchain, deterministically, and write frames to disk.
 | 3 | `d835a0b` | CI installs the validation layer and forbids skipping the headless tests on Linux |
 | 4 | `54313d0` | Close-out docs |
 | 5 | `1b71f6d` | Review round 1, by the repository's fixer |
-| 6 | this commit | Review round 2 |
+| 6 | `fc8849b` | Review round 2 |
+| 7 | `f183f71` | Review round 3, by the repository's fixer |
+| 8 | this commit | Round 4: join the thumbnail worker; the `utils::clock` module comment; the record of rounds 2 to 4 |
 
 The plan listed eight packages. They became three code commits because the
 allocator change and the headless wiring meet in the same files
@@ -2926,7 +2928,7 @@ fonts and locale in UI text (headless uses the bundled fonts only); the
 `--headless`. Not done: a mock audio backend (D12) and a device selector
 (ledger).
 
-The AI reviewers on #19 then read the finished code twice.
+The AI reviewers on #19 then read the finished code three times.
 
 - Round 1 (`54313d0`): Fable found nothing; Opus raised five design points
   and Codex one bug, a scene file that exists but fails to load still
@@ -2946,7 +2948,25 @@ The AI reviewers on #19 then read the finished code twice.
   frame clock (D4); device selection takes the surface, and so only picks
   a device that has a queue able to present to it.
 
-Both Fable jobs show as failed. Each posted its review and then stopped at
+- Round 3 (`fc8849b`): four design points from Opus, fixed by the fixer in
+  `f183f71`: `--scene` and `--validate` are read once for both apps; the
+  standalone frame is one `standalone_frame` shared by the windowed loop
+  and `--headless`, like the editor's; the material-order test calls the
+  real numbering; `CountingAllocator` is simply `GpuAllocator`.
+
+- Round 4 (`f183f71`): Fable found that the thumbnail worker thread was
+  never joined. It holds clones of the device, so in the editor build the
+  device could be destroyed after `--validate` had read its error count,
+  or not at all. `ThumbnailCache` now joins it on drop (commit 8). Opus
+  raised three more design points: the `utils::clock` module comment still
+  described an editor-only clock (fixed in commit 8), and two that are left
+  for the owner, in the deferred ledger.
+
+Every fix commit was re-checked on Ubuntu: the quick gate, the headless
+tests in both builds, the engine tests, and the acceptance captures, which
+stayed byte-identical through all three rounds.
+
+The Fable jobs show as failed. Each posted its review and then stopped at
 the workflow's limit of 40 turns, which a diff this size exceeds.
 
 **Deferred ledger**
@@ -2980,6 +3000,13 @@ the workflow's limit of 40 turns, which a diff this size exceeds.
 - **Other device tests still skip quietly.** `CRUSTY_REQUIRE_GPU_TESTS`
   guards `game_client/tests/headless.rs` only. The engine's own device tests
   skip without a driver and say so only on stderr.
+- **Two design points from the fourth review pass are open**, both in
+  `rendering/render_thread.rs` and neither a behaviour bug:
+  `RenderThread::held_events` is a `RefCell` so that `wait_frame_finished`
+  can take `&self`, where `&mut self` would be plainer; and the frame loop
+  works out "is this frame offscreen" in three places that agree today but
+  are not forced to. M11.4 changes this loop for replay captures and is the
+  natural place for both.
 - **`app.rs` grew** and is still one file.
 - **`ROADMAP.md` ▸ Where we are** still says there is no frame capture. It
   is outside this task's row and section.

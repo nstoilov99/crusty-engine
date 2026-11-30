@@ -1,9 +1,13 @@
-//! The clock behind editor timers: toast expiry, save indicators, hover
-//! delays, preview playback.
+//! The run's frame clock: the source of the simulation step
+//! (`GameLoop::tick` returns [`frame_step`]) and of every UI and editor
+//! timer (toast expiry, save indicators, hover delays, preview playback).
 //!
-//! Normally it is the wall clock. A headless run switches it to frame time
-//! ([`use_frame_time`]) and moves it by the fixed step once per frame
-//! ([`advance`]), so a toast lasts the same number of frames in every run.
+//! Normally it is the wall clock, and `frame_step` is `None`. A headless
+//! run switches it to frame time ([`use_frame_time`]) and moves it by the
+//! fixed step once per frame ([`advance`]); from then on ECS `Time`,
+//! physics, animation and the UI all advance by that step, so a run is the
+//! same every time. Changing `advance` or `use_frame_time` changes what
+//! every headless run simulates.
 //!
 //! Not for measuring how long work took (profiling, budgets, benchmarks):
 //! those want real time and keep `Instant::now()`.

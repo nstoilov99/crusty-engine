@@ -65,6 +65,9 @@ pub struct ThumbnailCache {
     request_tx: Option<mpsc::Sender<ThumbnailRequest>>,
     /// Channel to receive results from worker thread
     result_rx: mpsc::Receiver<ThumbnailResult>,
+    /// The worker owns clones of the device and allocators; joined on drop
+    /// so they are released before the cache's owner finishes dropping.
+    worker: Option<thread::JoinHandle<()>>,
     _assets_root: PathBuf,
     /// Registered crusty texture ids.
     #[cfg(feature = "editor")]
@@ -90,7 +93,7 @@ impl ThumbnailCache {
 
         // Spawn worker thread
         let root = assets_root.clone();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             thumbnail_worker(request_rx, result_tx, root, gpu_ctx);
         });
 
@@ -99,6 +102,7 @@ impl ThumbnailCache {
             pending: std::collections::HashSet::new(),
             request_tx: Some(request_tx),
             result_rx,
+            worker: Some(worker),
             _assets_root: assets_root,
             #[cfg(feature = "editor")]
             crusty_ids: HashMap::new(),
@@ -247,7 +251,14 @@ impl ThumbnailCache {
 
 impl Drop for ThumbnailCache {
     fn drop(&mut self) {
+        // Closing the request channel ends the worker's loop. Wait for it:
+        // a detached worker could hold the last reference to the device,
+        // so the device would be destroyed at some later moment on that
+        // thread, after `--validate` has read its error count, or never.
         self.request_tx = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
