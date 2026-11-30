@@ -54,6 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         reviewer:
+          # The `notify` job lists these names in REVIEWERS; keep them in step.
           - name: Fable (correctness)
             model: claude-fable-5-1
             brief: |
@@ -104,3 +105,32 @@ jobs:
             - Prefix every comment with "[${{ matrix.reviewer.name }}]" so the fixer and the
               human can tell reviewers apart.
             - Never modify files, never push, never approve or request changes formally.
+
+  # One comment that @mentions the PR author once every reviewer is done, so
+  # that a mail filter can drop the per-finding emails and keep this one
+  # (docs/ai-review-setup.md).
+  notify:
+    name: Review finished
+    needs: review
+    # Runs when a reviewer failed, but not when the review was skipped or a
+    # newer push cancelled it.
+    if: ${{ !cancelled() && needs.review.result != 'skipped' && needs.review.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT: ${{ github.event.action }}
+          # The names in the `review` matrix.
+          REVIEWERS: "Fable (correctness),Opus (design)"
+          # The push or "ready for review" that started this round.
+          STARTED: ${{ github.event.pull_request.updated_at }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/scripts/review-finished.sh
