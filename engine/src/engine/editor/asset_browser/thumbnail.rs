@@ -63,8 +63,9 @@ pub struct ThumbnailCache {
     pending: std::collections::HashSet<AssetId>,
     /// Channel to send requests to worker thread
     request_tx: Option<mpsc::Sender<ThumbnailRequest>>,
-    /// Channel to receive results from worker thread
-    result_rx: mpsc::Receiver<ThumbnailResult>,
+    /// Channel to receive results from worker thread; `None` once dropped,
+    /// which is what stops the worker (see `Drop`).
+    result_rx: Option<mpsc::Receiver<ThumbnailResult>>,
     /// The worker owns clones of the device and allocators; joined on drop
     /// so they are released before the cache's owner finishes dropping.
     worker: Option<thread::JoinHandle<()>>,
@@ -101,7 +102,7 @@ impl ThumbnailCache {
             synchronous: false,
             pending: std::collections::HashSet::new(),
             request_tx: Some(request_tx),
-            result_rx,
+            result_rx: Some(result_rx),
             worker: Some(worker),
             _assets_root: assets_root,
             #[cfg(feature = "editor")]
@@ -166,9 +167,12 @@ impl ThumbnailCache {
     ) -> Vec<crate::engine::rendering::frame_packet::CrustyTextureUpload> {
         let mut out = Vec::new();
         // The worker answers every request, in request order.
-        let next = |cache: &Self| match cache.synchronous && !cache.pending.is_empty() {
-            true => cache.result_rx.recv().ok(),
-            false => cache.result_rx.try_recv().ok(),
+        let next = |cache: &Self| {
+            let rx = cache.result_rx.as_ref()?;
+            match cache.synchronous && !cache.pending.is_empty() {
+                true => rx.recv().ok(),
+                false => rx.try_recv().ok(),
+            }
         };
         while let Some(result) = next(self) {
             self.pending.remove(&result.id);
@@ -251,14 +255,15 @@ impl ThumbnailCache {
 
 impl Drop for ThumbnailCache {
     fn drop(&mut self) {
-        // Closing the request channel ends the worker's loop. Wait for it:
-        // a detached worker could hold the last reference to the device,
-        // so the device would be destroyed at some later moment on that
-        // thread, after `--validate` has read its error count, or never.
+        // Dropping the result receiver makes the worker's next `send` fail,
+        // which is how it stops; dropping the request sender alone only ends
+        // an idle worker, since requests already queued would still be
+        // worked through. Then wait for it: a detached worker could hold the
+        // last reference to the device, so the device would be destroyed at
+        // some later moment on that thread, after `--validate` has read its
+        // error count, or never.
         self.request_tx = None;
-        // Requests already queued would still be worked through. Closing the
-        // result channel too stops the worker after the one it is on.
-        self.result_rx = mpsc::channel().1;
+        self.result_rx = None;
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -286,6 +291,7 @@ fn thumbnail_worker(
 
     while let Ok(request) = rx.recv() {
         let result = generate_thumbnail(&request, &assets_root, &gpu_ctx, &mut renderer);
+        // A failed send is the shutdown signal from `ThumbnailCache::drop`.
         if tx.send(result).is_err() {
             break;
         }
@@ -827,6 +833,10 @@ mod tests {
     #[test]
     fn dropping_the_cache_does_not_work_through_the_backlog() {
         let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        assert!(
+            content.join("textures/sprite.png").is_file(),
+            "fixture missing; the worker would skip the backlog instantly and the test would pass without the fix"
+        );
         let cache = ThumbnailCache::new(content, None);
         let tx = cache.request_tx.as_ref().expect("request channel");
         for id in 0..BACKLOG {
