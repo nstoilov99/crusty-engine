@@ -256,6 +256,9 @@ impl Drop for ThumbnailCache {
         // so the device would be destroyed at some later moment on that
         // thread, after `--validate` has read its error count, or never.
         self.request_tx = None;
+        // Requests already queued would still be worked through. Closing the
+        // result channel too stops the worker after the one it is on.
+        self.result_rx = mpsc::channel().1;
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -814,4 +817,32 @@ fn create_model_icon_image() -> RgbaImage {
     }
 
     RgbaImage::from_rgba_unmultiplied([size, size], &rgba_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn dropping_the_cache_does_not_work_through_the_backlog() {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let cache = ThumbnailCache::new(content, None);
+        let tx = cache.request_tx.as_ref().expect("request channel");
+        for id in 0..BACKLOG {
+            let request = ThumbnailRequest {
+                id: AssetId(id),
+                path: PathBuf::from("textures/sprite.png"),
+                asset_type: AssetType::Texture,
+            };
+            tx.send(request).expect("worker alive");
+        }
+
+        let started = Instant::now();
+        drop(cache);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Decoding this many 580 KB PNGs takes about 30 s on the agent machine.
+    const BACKLOG: u64 = 5_000;
 }
