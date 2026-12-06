@@ -3,7 +3,7 @@
 //! `cargo xtask verify`, so it depends on nothing but the PNG codec.
 
 use std::fs::File;
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 /// An RGBA8 image, rows top to bottom. Its buffer is always width x height
@@ -138,17 +138,18 @@ pub fn compare(
 }
 
 pub fn write_png(path: &Path, image: &Image) -> io::Result<()> {
-    let mut encoder = png::Encoder::new(
-        BufWriter::new(File::create(path)?),
-        image.size[0],
-        image.size[1],
-    );
+    let mut file = BufWriter::new(File::create(path)?);
+    let mut encoder = png::Encoder::new(&mut file, image.size[0], image.size[1]);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(&image.rgba))
-        .map_err(io::Error::other)
+    let mut writer = encoder.write_header().map_err(io::Error::other)?;
+    writer
+        .write_image_data(&image.rgba)
+        .map_err(io::Error::other)?;
+    // Dropping the encoder or the buffer would end the file too, and throw
+    // away the error of a write that failed.
+    writer.finish().map_err(io::Error::other)?;
+    file.flush()
 }
 
 /// Reads an 8-bit RGBA PNG; any other kind is an error.

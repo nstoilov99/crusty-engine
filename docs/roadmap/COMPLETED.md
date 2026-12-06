@@ -3153,7 +3153,11 @@ scenarios are grouped by feature set in a map rather than by a sort and a
 cache; `golden_image::Image` is built through `Image::new`, which checks
 the buffer length, so `compare` no longer panics; `reference.json` is
 written after the run and only when every scenario was blessed (D7); the
-scenario file's comment no longer shows a tolerance value to copy.
+scenario file's comment no longer shows a tolerance value to copy. Claude
+Fable 5.1 added: `write_png` returned `Ok` when the last write of the file
+failed, because the encoder and the buffer were closed by being dropped
+(fixed). It also noted that nothing runs `verify` on Windows; that is
+M11.5, and KNOWLEDGE.md now says so.
 
 **Deferred ledger**
 

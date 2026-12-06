@@ -795,9 +795,9 @@ pub struct EntityRef {
   (a bless of some scenarios is refused on a new driver, because the rest
   would keep the old driver's pixels; `reference.json` is rewritten at the
   end, and only when every scenario was blessed), and open a PR that
-  contains nothing else. Its Linux job should be seen to pass on an Intel and on an AMD
-  runner: `GALLIUM_OVERRIDE_CPU_CAPS` is a Mesa debugging variable, and a
-  release that drops it brings the vendor difference back.
+  contains nothing else. Its Linux job should be seen to pass on an Intel
+  and on an AMD runner: `GALLIUM_OVERRIDE_CPU_CAPS` is a Mesa debugging
+  variable, and a release that drops it brings the vendor difference back.
 - **`verify` builds the standalone client with `--workspace`**, as CI does,
   not with `-p game_client`. The two resolve different dependency features,
   so `-p` would compile the engine a second time. Both builds draw the same
@@ -806,10 +806,12 @@ pub struct EntityRef {
   runs each group of scenarios and runs the binary cargo reports, so do not
   run another cargo build of the client in the same target directory while
   it is running.
-- **A counter that depends on the driver cannot be a golden.** Counters are
-  compared exactly on every system, including Windows, where the images are
-  not. Keep new counters to things the engine decides (draws, triangles,
-  logical bytes).
+- **A counter that depends on the driver cannot be a golden.** `verify`
+  compares counters exactly on whatever system it runs on, Windows
+  included, where it does not compare images. Keep new counters to things
+  the engine decides (draws, triangles, logical bytes). Nothing runs
+  `verify` on Windows yet: it is in neither `ci_local.ps1` nor the Windows
+  CI job, whose runner has no Vulkan driver. M11.5 adds it.
 - **A test that needs files only on one system leaves dead helpers on the
   other**, and clippy runs with `-D warnings` on both. `xtask`'s image tests
   take the "compare images" switch as an argument for that reason.
