@@ -23,7 +23,6 @@ step "build (default)"  cargo build --workspace
 step "build (editor)"   cargo build -p game_client --features editor
 step "test (default)"   cargo test --workspace --lib --tests
 step "test (editor)"    cargo test --workspace --lib --tests --features editor
-step "visual verification" cargo xtask verify
 
 step "graph crates standalone" cargo check -p node_graph_types -p node_graph_exec -p curve_asset
 if rustup target list --installed | grep -q '^wasm32-unknown-unknown$'; then
@@ -34,5 +33,6 @@ else
 fi
 
 step "design lint" bash scripts/lint_design.sh
+step "visual verification" cargo xtask verify
 
 echo; echo "Full gate passed."
