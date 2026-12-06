@@ -1,0 +1,34 @@
+// Visual scenarios of the Infra track, run by `cargo xtask verify`.
+//
+// Each one is a headless run of the client. The frames in `capture` are
+// compared with tests/visual/golden/<name>/, and their counters with
+// counters.json there. Optional fields: `features` (["editor"] runs the
+// editor) and `tolerance: (channel: N, fraction: F)`. Without a tolerance
+// the images must match exactly; set one only from the numbers a failing
+// run prints (see docs/KNOWLEDGE.md ▸ Visual Verification Gotchas).
+[
+    (
+        name: "locomotion_demo",
+        scene: "scenes/locomotion_demo.scene",
+        frames: 120,
+        capture: [0, 60, 119],
+        size: (960, 540),
+    ),
+    // The streamed world. Nothing moves in it, so one frame is enough.
+    (
+        name: "greybox",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+    ),
+    // The editor's built-in layout, in Edit mode.
+    (
+        name: "editor_default",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 30,
+        capture: [29],
+        size: (1280, 720),
+    ),
+]

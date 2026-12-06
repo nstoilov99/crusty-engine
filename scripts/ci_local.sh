@@ -33,5 +33,6 @@ else
 fi
 
 step "design lint" bash scripts/lint_design.sh
+step "visual verification" cargo xtask verify
 
 echo; echo "Full gate passed."

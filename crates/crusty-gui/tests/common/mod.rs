@@ -12,8 +12,7 @@
 
 use std::env;
 use std::fs;
-use std::fs::File;
-use std::io::BufWriter;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,6 +22,7 @@ use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::TextRenderer;
+use golden_image::{Tolerance, read_png, write_png};
 
 use vulkano::VulkanLibrary;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
@@ -44,11 +44,13 @@ use vulkano::sync::GpuFuture;
 const FORMAT: Format = Format::R8G8B8A8_UNORM;
 pub const DT: f32 = 1.0 / 60.0;
 const CLEAR: [f32; 4] = [0.09, 0.10, 0.12, 1.0];
-/// Max per-channel difference that still counts as "the same pixel".
-const CHANNEL_TOL: u8 = 2;
-/// Fraction of pixels allowed to exceed [`CHANNEL_TOL`] (antialiased edges
-/// can shift by a pixel across driver updates).
-const BAD_PIXEL_FRACTION: f64 = 0.0005;
+/// Two per channel still counts as "the same pixel", and 0.05% of the pixels
+/// may differ by more (antialiased edges can shift by a pixel across driver
+/// updates).
+const TOLERANCE: Tolerance = Tolerance {
+    channel: 2,
+    fraction: 0.0005,
+};
 
 pub struct Harness {
     device: Arc<Device>,
@@ -294,89 +296,54 @@ fn compare(name: &str, actual: &[u8], size: [u32; 2]) {
     let dir = snapshots_dir();
     fs::create_dir_all(&dir).expect("failed to create snapshots dir");
     let golden_path = dir.join(format!("{name}.png"));
+    let actual_path = dir.join(format!("{name}.actual.png"));
+    let actual = golden_image::Image::new(size, actual.to_vec())
+        .unwrap_or_else(|e| panic!("frame buffer of {name}: {e}"));
+    let write = |path: &Path, image: &golden_image::Image| {
+        write_png(path, image).expect("failed to write png")
+    };
 
     if env::var_os("UPDATE_SNAPSHOTS").is_some() {
-        write_png(&golden_path, actual, size);
+        write(&golden_path, &actual);
         println!("updated golden: {}", golden_path.display());
         return;
     }
 
-    let Some((golden, golden_size)) = read_png(&golden_path) else {
-        let actual_path = dir.join(format!("{name}.actual.png"));
-        write_png(&actual_path, actual, size);
-        panic!(
-            "missing golden {}; wrote {} — inspect it, then run with UPDATE_SNAPSHOTS=1",
-            golden_path.display(),
-            actual_path.display()
-        );
-    };
-    assert_eq!(
-        golden_size, size,
-        "golden {name} has a different size; regenerate with UPDATE_SNAPSHOTS=1"
-    );
-
-    let total = (size[0] * size[1]) as usize;
-    let mut bad = 0usize;
-    let mut max_delta = 0u8;
-    let mut diff = vec![0u8; total * 4];
-    for (i, (a, g)) in actual
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(golden.as_chunks::<4>().0)
-        .enumerate()
-    {
-        let d = (0..4).map(|c| a[c].abs_diff(g[c])).max().unwrap();
-        max_delta = max_delta.max(d);
-        if d > CHANNEL_TOL {
-            bad += 1;
-            diff[i * 4..i * 4 + 4].copy_from_slice(&[255, 0, 0, 255]);
-        } else {
-            // Dimmed golden as context around the highlighted diff pixels.
-            let dim = |v: u8| v / 4;
-            diff[i * 4..i * 4 + 4].copy_from_slice(&[dim(g[0]), dim(g[1]), dim(g[2]), 255]);
+    let golden = match read_png(&golden_path) {
+        Ok(golden) => golden,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            write(&actual_path, &actual);
+            panic!(
+                "missing golden {}; wrote {} — inspect it, then run with UPDATE_SNAPSHOTS=1",
+                golden_path.display(),
+                actual_path.display()
+            );
         }
-    }
-
-    let allowed = (total as f64 * BAD_PIXEL_FRACTION) as usize;
-    if bad > allowed {
-        let actual_path = dir.join(format!("{name}.actual.png"));
-        let diff_path = dir.join(format!("{name}.diff.png"));
-        write_png(&actual_path, actual, size);
-        write_png(&diff_path, &diff, size);
+        Err(e) => panic!("invalid golden png: {e}"),
+    };
+    let result = golden_image::compare(&actual, &golden, TOLERANCE).unwrap_or_else(|sizes| {
         panic!(
-            "snapshot {name} mismatch: {bad}/{total} pixels differ by more than \
-             {CHANNEL_TOL} (allowed {allowed}, max channel delta {max_delta}); \
-             wrote {} and {}",
+            "golden {name} is {:?} and the frame is {:?}; regenerate with UPDATE_SNAPSHOTS=1",
+            sizes.golden, sizes.actual
+        )
+    });
+
+    if !result.passed() {
+        let diff_path = dir.join(format!("{name}.diff.png"));
+        write(&actual_path, &actual);
+        write(&diff_path, &result.diff);
+        panic!(
+            "snapshot {name} mismatch: {}/{} pixels differ by more than {} (allowed {}, \
+             max channel delta {}); wrote {} and {}",
+            result.differing,
+            result.total,
+            TOLERANCE.channel,
+            result.allowed,
+            result.max_delta,
             actual_path.display(),
             diff_path.display()
         );
     }
-}
-
-fn write_png(path: &Path, rgba: &[u8], size: [u32; 2]) {
-    let file = File::create(path).expect("failed to create png");
-    let mut enc = png::Encoder::new(BufWriter::new(file), size[0], size[1]);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .expect("failed to write png header")
-        .write_image_data(rgba)
-        .expect("failed to write png data");
-}
-
-fn read_png(path: &Path) -> Option<(Vec<u8>, [u32; 2])> {
-    let file = File::open(path).ok()?;
-    let mut reader = png::Decoder::new(file)
-        .read_info()
-        .expect("invalid golden png");
-    let mut buf = vec![0u8; reader.output_buffer_size()];
-    let info = reader
-        .next_frame(&mut buf)
-        .expect("failed to decode golden png");
-    assert_eq!(info.color_type, png::ColorType::Rgba, "golden must be RGBA");
-    buf.truncate(info.buffer_size());
-    Some((buf, [info.width, info.height]))
 }
 
 pub fn click(pos: Pos2) -> Vec<Event> {

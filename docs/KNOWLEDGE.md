@@ -755,6 +755,67 @@ pub struct EntityRef {
 - **`--frames` and the other headless flags are an error without
   `--headless`**, so a typo cannot open a window that never closes.
 
+
+## Visual Verification Gotchas (M11.3)
+
+- **Run it.** `cargo xtask verify` runs every scenario; `cargo xtask verify
+  greybox` runs one. It builds the client itself, once per feature set. It
+  exits 0 when everything matches, 1 when a scenario failed and 2 when it
+  could not compare at all (bad arguments, a failed build, another driver).
+- **Look at a failure.** The output folder is printed at the end
+  (`target/visual/` unless cargo's target directory is elsewhere). For a
+  frame that differs it holds `frame_NNNNN.png` (what was drawn),
+  `frame_NNNNN.expected.png` (the golden) and `frame_NNNNN.diff.png`
+  (differing pixels in red). In CI they are the `visual` artifact of the
+  failed run.
+- **Add a scenario** to your track's file in `tests/visual/`, run
+  `cargo xtask verify --bless <name>`, look at the capture, and commit the
+  new folder under `tests/visual/golden/`.
+- **Bless only what you meant to change.** `--bless` replaces every golden
+  that differs, so name the scenarios. A PR that blesses shows the before,
+  after and difference images in its description: after a bless they are the
+  `.expected.png`, `.png` and `.diff.png` files in the output folder.
+- **Images must match exactly.** A scenario has no tolerance unless it sets
+  one. The `crusty-gui` tolerance (2 per channel, 0.05% of the pixels) would
+  let a 2% change of the ambient light through: that change moves no channel
+  by more than 2.
+- **lavapipe is held to SSE4.1, and that is what makes exact possible.** It
+  compiles shaders for the host CPU. With AVX and FMA, GitHub's Intel
+  runners and its AMD ones round about 1% of the pixels one level apart, so
+  the Linux check passed or failed with the CPU it was given. `verify` sets
+  `GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`; with it an Intel Xeon 8573C, a Xeon
+  6975P-C, an AMD EPYC 7763 and the agent machine's Ryzen 7 9700X write the
+  same bytes. A capture made by hand without that variable will not match
+  the goldens. `verify` prints the CPU model so that a machine that
+  disagrees can be named.
+- **The goldens belong to one Mesa package.** `reference.json` records it.
+  When Ubuntu publishes a new `mesa-vulkan-drivers`, `verify` stops with
+  "this machine renders with …" on whichever machine upgraded first. Upgrade
+  the other one, run `cargo xtask verify --bless` with no scenario names
+  (a bless of some scenarios is refused on a new driver, because the rest
+  would keep the old driver's pixels; `reference.json` is rewritten at the
+  end, and only when every scenario was blessed), and open a PR that
+  contains nothing else. Its Linux job should be seen to pass on an Intel
+  and on an AMD runner: `GALLIUM_OVERRIDE_CPU_CAPS` is a Mesa debugging
+  variable, and a release that drops it brings the vendor difference back.
+- **`verify` builds the standalone client with `--workspace`**, as CI does,
+  not with `-p game_client`. The two resolve different dependency features,
+  so `-p` would compile the engine a second time. Both builds draw the same
+  pixels.
+- **`debug/game` is the last feature set built.** `verify` builds before it
+  runs each group of scenarios and runs the binary cargo reports, so do not
+  run another cargo build of the client in the same target directory while
+  it is running.
+- **A counter that depends on the driver cannot be a golden.** `verify`
+  compares counters exactly on whatever system it runs on, Windows
+  included, where it does not compare images. Keep new counters to things
+  the engine decides (draws, triangles, logical bytes). Nothing runs
+  `verify` on Windows yet: it is in neither `ci_local.ps1` nor the Windows
+  CI job, whose runner has no Vulkan driver. M11.5 adds it.
+- **A test that needs files only on one system leaves dead helpers on the
+  other**, and clippy runs with `-D warnings` on both. `xtask`'s image tests
+  take the "compare images" switch as an argument for that reason.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing
