@@ -133,7 +133,7 @@ void main() {
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;
-    vec3 ambient = lights.ambient_color * lights.ambient_intensity * albedo * ao * ssao;
+    vec3 ambient = lights.ambient_color * lights.ambient_intensity * albedo * ao * ssao * 1.02;
 
     // Emissive is added after shadow — it's a light source, not a shadow receiver.
     vec3 emissive = texture(g_emissive, frag_uv).rgb;
