@@ -8,3 +8,8 @@
 # `std::thread::Builder::new().stack_size(8 << 20)`.
 [target.'cfg(windows)']
 rustflags = ["-C", "link-arg=/STACK:8388608"]
+
+# `cargo xtask verify` and the rest of the repository's automation
+# (tools/xtask).
+[alias]
+xtask = "run --quiet --package xtask --"

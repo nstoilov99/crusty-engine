@@ -1,0 +1,32 @@
+[
+  {
+    "frame": 0,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 58152011,
+      "material_changes": 3,
+      "triangles": 49280,
+      "visible_entities": 16
+    }
+  },
+  {
+    "frame": 60,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 64372799,
+      "material_changes": 3,
+      "triangles": 49280,
+      "visible_entities": 16
+    }
+  },
+  {
+    "frame": 119,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 64372799,
+      "material_changes": 3,
+      "triangles": 49280,
+      "visible_entities": 16
+    }
+  }
+]
