@@ -71,3 +71,11 @@ conversation use these words with exactly these meanings.
 - **Logical bytes**: the size the engine asked for when it created a buffer
   or image. `gpu_memory_bytes` is a sum of logical bytes, so it is the same
   on every driver.
+- **Scenario**: one headless run described in `tests/visual/`: a scene, a
+  build, a number of frames, and the frames to capture and compare.
+- **Golden**: the committed capture a scenario is compared with: its frames
+  and their counters.
+- **Bless**: to replace a golden with the current capture, on purpose
+  (`cargo xtask verify --bless`).
+- **Reference platform**: the system whose pixels the goldens hold: Linux
+  with Mesa's lavapipe at the version recorded in `reference.json`.

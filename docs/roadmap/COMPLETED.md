@@ -3016,6 +3016,173 @@ the workflow's limit of 40 turns, which a diff this size exceeds.
 
 ---
 
+### M11.3 Golden images and counter checks
+**Status:** ✅ **Complete** (2026-12-06),
+[#22](https://github.com/nstoilov99/crusty-engine/pull/22). Verified live on
+the agent machine and in the Linux CI job, from the same goldens. Running it
+on Windows is not proven; M11.5 owns that.
+
+**Goal:** a capture is compared with a committed reference, and a mismatch
+produces something an agent can look at.
+
+**What the roadmap said and what was true.** Checked against `d903718`:
+
+- The tolerance logic in `crates/crusty-gui/tests/common/mod.rs` was private
+  to that crate's tests and tied to its snapshot folder, as expected.
+- The agent machine and the Linux CI job already had the same Mesa package
+  (`mesa-vulkan-drivers 25.2.8-0ubuntu0.24.04.5`, from `noble-updates`).
+  Nothing had to be installed or pinned to make them agree.
+- "Reuse the tolerance" would have hidden real changes. Raising the ambient
+  light by 2% moves no channel by more than 2, which is exactly what the
+  `crusty-gui` tolerance allows. The acceptance check below fails only
+  because the comparison is exact.
+- `LP_NATIVE_VECTOR_WIDTH=256` is not enough to make two machines agree.
+  The first CI run landed on an Intel Xeon and differed from goldens made
+  on the agent machine's AMD Ryzen: 0.2% to 0.8% of the pixels, by one
+  level (seven pixels of the editor by two). A run on an AMD EPYC matched
+  byte for byte. The difference is between vendors, not between machines.
+
+**Commit map**
+
+| # | Commit | Package |
+|---|---|---|
+| 0 | `916de4a` | Claim |
+| 1 | `9cb1aa1` | `crates/golden_image`: `compare`, `read_png`, `write_png`, 7 tests; the `crusty-gui` harness calls it |
+| 2 | `3044cc2` | `tools/xtask` and the `cargo xtask` alias; `verify` and `--bless`; `tests/visual/infra.ron`; the goldens and `reference.json`; 16 tests |
+| 3 | `e900431` | The Linux CI job and `scripts/ci_local.sh` run `cargo xtask verify`; CI uploads `target/visual/` when it fails |
+| 4 | this commit | Close-out docs |
+
+**Decisions**
+
+- **D1 `tools/xtask` depends on no engine crate.** It builds the client and
+  runs the binary, so `cargo xtask` itself compiles in seconds. Tests in
+  `game_client/tests` were rejected: they cannot bless, have no command
+  line, and would run once per feature set.
+- **D2 The comparison is its own crate, `crates/golden_image`** (it depends
+  on `png` only). The `crusty-gui` harness calls it and keeps its own file
+  policy and tolerance. A public module in `crusty-gui` was rejected: xtask
+  would compile vulkano to compare two PNGs.
+- **D3 Scenarios are RON, one file per track** (`tests/visual/infra.ron`),
+  with goldens under `tests/visual/golden/<name>/`.
+- **D4 Three scenarios:** `locomotion_demo` (standalone, 960x540, frames 0,
+  60 and 119), `greybox` (standalone, 960x540, one frame: nothing moves in
+  it) and `editor_default` (editor, 1280x720, one frame). 381 KB of PNG in
+  git; Git LFS was rejected for that size.
+- **D5 Images must match exactly unless a scenario sets a tolerance.**
+  Every non-identical frame prints how many pixels differ and by how much,
+  so a tolerance, if one is ever needed, is set from numbers.
+- **D5a lavapipe is held to SSE4.1** (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`,
+  which Mesa reads in release builds). The same three scenarios were
+  captured on GitHub runners at three levels. At the default level and
+  without AVX-512, Intel and AMD differ. Without AVX and FMA, an Intel Xeon
+  8573C, a Xeon 6975P-C, an AMD EPYC 7763 and the agent machine's Ryzen 7
+  9700X write the same bytes. A tolerance was rejected: CPU noise and a 2%
+  lighting change both move pixels by one level, so no per-pixel threshold
+  separates them.
+- **D6 One build per feature set, with the commands CI already runs**:
+  `cargo build --workspace --bin game` and
+  `cargo build -p game_client --features editor --bin game`.
+  `-p game_client` alone resolves other dependency features than
+  `--workspace` and would compile the engine again in CI. The two builds
+  draw the same bytes (checked).
+- **D7 The reference platform is checked, not installed.** On Linux `verify`
+  pins the loader to lavapipe, and `tests/visual/golden/reference.json`
+  records the device and driver strings. A run on another driver stops
+  before anything is compared. Only a bless of every scenario may record a
+  new driver.
+  Installing an exact Mesa package in CI was rejected: Ubuntu's archive
+  drops superseded versions, and the two machines already agree. **The
+  owner may want this done differently**: see the ledger.
+- **D8 Counters are compared exactly on every system.** The golden
+  `counters.json` holds the per-frame counters only, so it carries nothing
+  of the machine.
+- **D9 Images are compared on Linux only.** Elsewhere `verify` checks the
+  exit code and the counters. `--bless` is refused off Linux.
+- **D10 Output goes to `<cargo target dir>/visual/<scenario>/`**: the
+  captures, and for a frame that differs `.expected.png` and `.diff.png`
+  beside it. The target directory comes from `cargo metadata`, so it is
+  `target/visual/` in CI, which uploads it as the `visual` artifact when
+  `verify` fails. The client binary is the one `cargo build` reports, not
+  an assumed path.
+- **D11 `--bless` is `verify` that copies what differs over the goldens.**
+  The old golden and the difference image stay in the output folder, which
+  is where a blessing PR takes its before and after images from.
+- **D12 `scripts/ci_local.sh` runs it** in its full mode. `ci_local.ps1`
+  does not yet: on Windows it needs a Vulkan device and is unproven until
+  M11.5.
+- **D13 `crates/crusty-gui` and the root manifest changed here.** The
+  roadmap's scope names both, and M11 runs alone.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| `cargo xtask verify` passes on the agent machine and in the Linux CI job from the same goldens | **Verified live.** Agent machine (Ryzen 7 9700X): passes, and in the full local gate. GitHub runners: captures from an EPYC 7763 (run 47590392185), a Xeon 8573C and two Xeon 6975P-C (run 47591527798) are byte-identical to the goldens. The PR description records the Linux job of the head commit. |
+| Changing one shader constant makes it fail with a difference image | **Verified live.** The ambient term in `lighting.frag` times 1.02: all three scenarios fail, with 9,109 to 17,368 pixels of a frame one level off (13,526 in the editor, up to two levels). The same numbers on the agent machine and on a CI runner. Reverted. |
+| CI uploads the three images of a failing scenario | **Verified live.** Throwaway PR #23, run 47592774084: the Linux job failed at `cargo xtask verify` and its `visual` artifact holds the frame, `.expected.png` and `.diff.png` for each of the five frames. |
+| It builds on Windows | **CI:** the Windows job builds, tests and lints `xtask` and `golden_image`. Running `verify` there is M11.5. |
+| `--bless`, counter comparison, the driver check, scenario parsing | **Proven by tests**: 16 in `xtask`, 7 in `golden_image`. |
+| The `crusty-gui` snapshot tests are unchanged | **Proven by tests**: all pass on the shared crate with no golden touched. |
+| `verify` on Windows | **Not run** (M11.5). |
+
+**Reviews.** A plan challenge by Claude Opus 5.5 before any code existed
+(`.scratch/m11-3/plan-challenge-opus.md`) found three blocking problems.
+Fixed: the default tolerance (D5), and a way to get the before and after
+images of a bless (D11). Recorded for the owner, not changed: Mesa is not
+installed at a fixed version (ledger). It also showed that `-p game_client`
+would compile the engine twice in CI (D6), and predicted that CPUs could
+differ where the driver strings do not, which the first CI run confirmed
+(D5a).
+
+The `code-review` skill then ran its two reviews of the code commits.
+Fixed, and folded into the commits above: a bless of some scenarios on a
+new driver recorded that driver for goldens it had not redone (D7); a frame
+of the wrong size left no expected image; `verify` assumed the binary's
+path, and now takes it from cargo (D10); a full run did not clear old
+output, so CI could upload folders of removed scenarios; `cargo metadata`
+failing was reported as a JSON error; a tolerance fraction of 1 or more was
+accepted; `compare` did not check buffer lengths; the `crusty-gui` harness
+lost the two sizes from its message; the path-in-front-of-an-error closure
+was written ten times. Not changed: `scenario::Tolerance` mirrors
+`golden_image::Tolerance` so that the image crate stays free of serde, and
+the cargo helpers stay in `verify.rs` until a second command needs them.
+
+**Deferred ledger**
+
+- **Windows.** It builds there; running `verify` on Windows is M11.5, which
+  also adds it to `ci_local.ps1`. `gpu_memory_bytes` is compared exactly and
+  may be off by one UI arena on another driver (M11.2's ledger); M11.5 will
+  show it.
+- **Mesa updates.** CI and the agent machine take `mesa-vulkan-drivers` from
+  Ubuntu's `noble-updates`. The day Ubuntu publishes a new revision, the
+  required Linux check fails on every PR with the "this machine renders
+  with …" message until the agent machine is upgraded and a re-bless PR
+  merges. That is the roadmap's procedure. The alternative is to download
+  the recorded `.deb` files from Launchpad in CI. **Owner's call.**
+- **CPU differences.** Exact matching is proven on the four CPU models in
+  D5a, not on every x86 CPU. `verify` prints the CPU model so that a runner
+  that disagrees can be named; if one does, find what differs before giving
+  a scenario a tolerance. Why AVX and FMA make the vendors differ was not
+  found: Mesa's reciprocal and square-root approximations are compiled out,
+  so the likely cause is where LLVM fuses a multiply and an add for each
+  CPU model.
+- **`GALLIUM_OVERRIDE_CPU_CAPS` is a Mesa debugging variable**, not a
+  documented interface. A Mesa upgrade that drops it brings the vendor
+  difference back; the re-bless PR for that upgrade must pass on an Intel
+  and an AMD runner before it merges.
+- **One target directory, one client binary.** `debug/game` is whichever
+  feature set was built last. `verify` builds before each group, so another
+  cargo build of the client in the same target directory during a run can
+  swap the binary under it.
+- **Stale goldens.** `--bless` removes golden frames a scenario no longer
+  captures, but nothing removes the folder of a scenario that was deleted
+  from its `.ron` file.
+- **Scenarios with clicks, and the remaining panels** (M11.4).
+- **`ROADMAP.md` ▸ Where we are** still says there is no frame capture. It
+  is outside this task's row and section.
+
+---
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

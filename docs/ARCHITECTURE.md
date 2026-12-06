@@ -1479,6 +1479,46 @@ device has `khr_swapchain`; a headless device has no such layout.
 A headless editor opens no audio device, file watcher, gamepad or network
 session, stays in Edit mode, and takes its scene from `--scene`.
 
+
+## Visual Verification (M11.3)
+
+`cargo xtask verify` runs every visual scenario as a headless run and
+compares what it captured with committed goldens. It is how a change to
+rendering or to the editor is checked on a machine with no GPU, and the
+Linux CI job runs it on every PR.
+
+```text
+tests/visual/<track>.ron ──► scenario::load_all ──► one build per feature set
+                                                      │ cargo build … --bin game
+                                                      ▼
+   per scenario:  game --headless --scene … --capture <target>/visual/<name>/
+                                                      │ frame_NNNNN.png, counters.json
+                                                      ▼
+   reference.json == device and driver of the run?  ── no ──► stop
+                                                      │ yes
+                                                      ▼
+   counters == golden counters.json (exactly)
+   each frame  == golden frame (golden_image::compare, exact unless the
+                  scenario sets a tolerance)
+                                                      │ a frame differs
+                                                      ▼
+   frame_NNNNN.expected.png and frame_NNNNN.diff.png beside the capture
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
+| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size`, optional `tolerance`. |
+| Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
+| Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
+| Comparison | `crates/golden_image` | `compare(actual, golden, tolerance)` counts the pixels that differ and draws them in red over a dimmed golden. The `crusty-gui` snapshot tests use the same crate with their own tolerance. |
+| Output | `<cargo target dir>/visual/<name>/` | The captures of the last run. CI uploads the folder as the `visual` artifact when `verify` fails. |
+
+Off Linux, `verify` compares the counters and leaves the images in the
+output folder: pixels from another driver are not comparable with the
+goldens. `--bless` copies whatever differs over the goldens, and only runs
+on Linux.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:

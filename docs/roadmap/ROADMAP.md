@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 and M11.2 done; M11.3 in progress | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3) |
+| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.3 done; M11.4 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -248,53 +248,12 @@ editor session that clicks widgets by id, and exits 0. The same command runs
 on Windows (proven in M11.5).
 
 **Done:** M11.1 Green `main` and required checks
-([#17](https://github.com/nstoilov99/crusty-engine/pull/17)) and M11.2
+([#17](https://github.com/nstoilov99/crusty-engine/pull/17)), M11.2
 Surfaceless offscreen mode and frame capture
-([#19](https://github.com/nstoilov99/crusty-engine/pull/19)); see
+([#19](https://github.com/nstoilov99/crusty-engine/pull/19)) and M11.3
+Golden images and counter checks
+([#22](https://github.com/nstoilov99/crusty-engine/pull/22)); see
 [COMPLETED.md](COMPLETED.md#m111-green-main-and-required-checks).
-
-### M11.3 Golden images and counter checks
-
-**Goal:** a capture is compared with a committed reference, and a mismatch
-produces something an agent can look at.
-
-**Scope:**
-- `tools/xtask` and the `cargo xtask` alias in `.cargo/config.toml` are
-  created here.
-- Scenario lists under `tests/visual/`: scene, build features, frames, size,
-  tolerance. First set: the locomotion demo (three frames), the greybox
-  world from a fixed camera, and the editor's default layout with a scene
-  given on the command line. Scenarios that need clicks come in M11.4.
-- Image comparison reuses the tolerance logic of the `crusty-gui` harness
-  (`crates/crusty-gui/tests/common/mod.rs`), moved to where both can use it.
-- `cargo xtask verify` runs every scenario. A failure writes the actual,
-  expected and difference images to `target/visual/`, and CI uploads them.
-- Counters are compared exactly with a committed expectation for each
-  scenario.
-- `cargo xtask verify --bless` rewrites the goldens. A PR that blesses shows
-  the before and after images in its description.
-- The Linux CI job runs `cargo xtask verify`.
-- One Mesa version for the agent machine and CI, recorded beside the
-  goldens. `verify` sets `LP_NATIVE_VECTOR_WIDTH=256`, because lavapipe
-  otherwise compiles for the host CPU and two machines produce different
-  pixels. It stops with a clear message when the installed Mesa differs from
-  the recorded one. A Mesa upgrade re-blesses in its own PR.
-
-**Out of scope:** comparing images on Windows. There the run must exit clean
-and match the driver-independent counters (draws, triangles, culled
-fraction, engine-side memory); images are uploaded, not compared. Also out
-of scope: performance numbers.
-
-**Depends on:** M11.2.
-
-**Acceptance:**
-- `cargo xtask verify` passes on the agent machine and in the Linux CI job
-  from the same goldens.
-- Changing one shader constant makes it fail with a difference image.
-- CI uploads the three images of a failing scenario.
-- It builds on Windows; the Windows run is proven in M11.5.
-
-**Verify:** the deliberate-break check above, run once and reverted.
 
 ### M11.4 Input replay and UI automation
 
@@ -1118,7 +1077,8 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | M11.4, with the first replay that needs audio state |
-| A headless run uses a real GPU when the machine has one, so golden images need lavapipe pinned (`counters.json` records the device) | M11.3 |
+| The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
+| `cargo xtask verify` is not in `scripts/ci_local.ps1`, and its Windows run is unproven | M11.5 |
 | Synchronous thumbnails and the editor's remaining hash-ordered lists are not covered by a capture: no scenario opens those panels yet | M11.4 |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
 | `--scene` is ignored by the windowed editor | M18 |
