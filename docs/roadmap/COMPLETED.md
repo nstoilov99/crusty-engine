@@ -3050,7 +3050,11 @@ produces something an agent can look at.
 | 1 | `9cb1aa1` | `crates/golden_image`: `compare`, `read_png`, `write_png`, 7 tests; the `crusty-gui` harness calls it |
 | 2 | `3044cc2` | `tools/xtask` and the `cargo xtask` alias; `verify` and `--bless`; `tests/visual/infra.ron`; the goldens and `reference.json`; 16 tests |
 | 3 | `e900431` | The Linux CI job and `scripts/ci_local.sh` run `cargo xtask verify`; CI uploads `target/visual/` when it fails |
-| 4 | this commit | Close-out docs |
+| 4 | `5452e52` | Close-out docs |
+| 5 | `4e9f0a7` | Review round 1, by the automatic fixer: frame names from the client's `counters.json`, `Image::new`, scenarios grouped by feature set, `reference.json` written last |
+| 6 | `cc4b462` | `write_png` reports a failed final write |
+| 7 | `525689b` | One `Tolerance` type behind an optional `serde` feature; `--bless` asked for by name |
+| 8 | `e0e8de6` | The verification runs after the lints, in CI and in `ci_local.sh`; an empty upload is an error |
 
 **Decisions**
 
@@ -3117,7 +3121,7 @@ produces something an agent can look at.
 
 | Item | Result |
 |---|---|
-| `cargo xtask verify` passes on the agent machine and in the Linux CI job from the same goldens | **Verified live.** Agent machine (Ryzen 7 9700X): passes, and in the full local gate. GitHub runners: captures from an EPYC 7763 (run 47590392185), a Xeon 8573C and two Xeon 6975P-C (run 47591527798) are byte-identical to the goldens. The PR description records the Linux job of the head commit. |
+| `cargo xtask verify` passes on the agent machine and in the Linux CI job from the same goldens | **Verified live.** Agent machine (Ryzen 7 9700X): passes, and in the full local gate. GitHub runners: captures from an EPYC 7763 (run 47590392185), a Xeon 8573C and two Xeon 6975P-C (run 47591527798) are byte-identical to the goldens. The Linux job of `e0e8de6` (run 47595378995) ran on a Xeon 6975P-C, the model that failed before the pin, and found all five frames identical. |
 | Changing one shader constant makes it fail with a difference image | **Verified live.** The ambient term in `lighting.frag` times 1.02: all three scenarios fail, with 9,109 to 17,368 pixels of a frame one level off (13,526 in the editor, up to two levels). The same numbers on the agent machine and on a CI runner. Reverted. |
 | CI uploads the three images of a failing scenario | **Verified live.** Throwaway PR #23, run 47592774084: the Linux job failed at `cargo xtask verify` and its `visual` artifact holds the frame, `.expected.png` and `.diff.png` for each of the five frames. |
 | It builds on Windows | **CI:** the Windows job builds, tests and lints `xtask` and `golden_image`. Running `verify` there is M11.5. |
@@ -3160,6 +3164,10 @@ M11.5, and KNOWLEDGE.md now says so. A second pass by Opus: `--bless` was
 detected as "any flag", which a second flag would have turned into a bless
 (it is asked for by name now); and xtask kept its own copy of `Tolerance`,
 which is now the `golden_image` type behind an optional `serde` feature.
+A third pass: the verification ran before the lints, so a Mesa update
+would have hidden them (moved to the end of the job). Fable's last pass, on
+`e0e8de6`, had no finding. Six design points from Opus were answered on
+their threads and left for the owner; they are in the ledger.
 
 **Deferred ledger**
 
@@ -3192,6 +3200,16 @@ which is now the `golden_image` type behind an optional `serde` feature.
   captures, but nothing removes the folder of a scenario that was deleted
   from its `.ron` file.
 - **Scenarios with clicks, and the remaining panels** (M11.4).
+- **Design points left open by the review** (Opus, none a bug):
+  `FrameCounters` serves both the client's entry, which names an image, and
+  the golden's, which does not; the tolerance range check is in xtask and
+  not beside the type; `features` is a free list where a closed
+  `build: Editor` field would catch typos and reordered lists (the roadmap
+  says "build features"); `check_reference` returns a bare bool;
+  `CMAKE_POLICY_VERSION_MINIMUM` is now set in `ci.yml`, `ai-fix.yml`,
+  `ci_local.sh` and xtask, where one `[env]` entry in `.cargo/config.toml`
+  would do (a repository-wide build change: M12); and the CI upload names
+  `target/visual` itself instead of taking the path from `verify`.
 - **`ROADMAP.md` ▸ Where we are** still says there is no frame capture. It
   is outside this task's row and section.
 
