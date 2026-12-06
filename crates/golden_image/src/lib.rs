@@ -1,0 +1,239 @@
+//! Compares a rendered frame with a committed reference (a "golden") and
+//! draws where they differ. Shared by the `crusty-gui` snapshot tests and
+//! `cargo xtask verify`, so it depends on nothing but the PNG codec.
+
+use std::fs::File;
+use std::io::{self, BufWriter};
+use std::path::Path;
+
+/// An RGBA8 image, rows top to bottom.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub size: [u32; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// How far a frame may be from its golden and still pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tolerance {
+    /// Largest per-channel difference that still counts as the same pixel.
+    pub channel: u8,
+    /// Fraction of the pixels that may differ by more than that.
+    pub fraction: f64,
+}
+
+impl Tolerance {
+    /// Every byte must match.
+    pub const EXACT: Self = Self {
+        channel: 0,
+        fraction: 0.0,
+    };
+}
+
+/// What [`compare`] found.
+#[derive(Clone, Debug)]
+pub struct Comparison {
+    /// Pixels that differ by more than [`Tolerance::channel`].
+    pub differing: usize,
+    /// How many such pixels the tolerance allows.
+    pub allowed: usize,
+    pub total: usize,
+    /// Largest per-channel difference anywhere in the image.
+    pub max_delta: u8,
+    /// The golden at a quarter brightness with every differing pixel in red.
+    pub diff: Image,
+}
+
+impl Comparison {
+    pub fn passed(&self) -> bool {
+        self.differing <= self.allowed
+    }
+}
+
+/// The two images are not the same size, so there is nothing to compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SizeMismatch {
+    pub actual: [u32; 2],
+    pub golden: [u32; 2],
+}
+
+pub fn compare(
+    actual: &Image,
+    golden: &Image,
+    tolerance: Tolerance,
+) -> Result<Comparison, SizeMismatch> {
+    if actual.size != golden.size {
+        return Err(SizeMismatch {
+            actual: actual.size,
+            golden: golden.size,
+        });
+    }
+    let total = (actual.size[0] * actual.size[1]) as usize;
+    let mut differing = 0;
+    let mut max_delta = 0;
+    let mut diff = Vec::with_capacity(total * 4);
+    for (a, g) in actual
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(golden.rgba.as_chunks::<4>().0)
+    {
+        let delta = (0..4).map(|c| a[c].abs_diff(g[c])).max().unwrap_or(0);
+        max_delta = max_delta.max(delta);
+        if delta > tolerance.channel {
+            differing += 1;
+            diff.extend_from_slice(&[255, 0, 0, 255]);
+        } else {
+            diff.extend_from_slice(&[g[0] / 4, g[1] / 4, g[2] / 4, 255]);
+        }
+    }
+    Ok(Comparison {
+        differing,
+        allowed: (total as f64 * tolerance.fraction) as usize,
+        total,
+        max_delta,
+        diff: Image {
+            size: golden.size,
+            rgba: diff,
+        },
+    })
+}
+
+pub fn write_png(path: &Path, image: &Image) -> io::Result<()> {
+    let mut encoder = png::Encoder::new(
+        BufWriter::new(File::create(path)?),
+        image.size[0],
+        image.size[1],
+    );
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&image.rgba))
+        .map_err(io::Error::other)
+}
+
+/// Reads an 8-bit RGBA PNG; any other kind is an error.
+pub fn read_png(path: &Path) -> io::Result<Image> {
+    let mut reader = png::Decoder::new(File::open(path)?)
+        .read_info()
+        .map_err(io::Error::other)?;
+    let mut rgba = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut rgba).map_err(io::Error::other)?;
+    if (info.color_type, info.bit_depth) != (png::ColorType::Rgba, png::BitDepth::Eight) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not an 8-bit RGBA PNG", path.display()),
+        ));
+    }
+    rgba.truncate(info.buffer_size());
+    Ok(Image {
+        size: [info.width, info.height],
+        rgba,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOOSE: Tolerance = Tolerance {
+        channel: 2,
+        fraction: 0.01,
+    };
+
+    /// A 20x10 image of one colour: 200 pixels, so 1% is two of them.
+    fn flat(colour: [u8; 4]) -> Image {
+        Image {
+            size: [20, 10],
+            rgba: colour.repeat(200),
+        }
+    }
+
+    fn with_pixels(mut image: Image, pixels: &[usize], colour: [u8; 4]) -> Image {
+        for &pixel in pixels {
+            image.rgba[pixel * 4..pixel * 4 + 4].copy_from_slice(&colour);
+        }
+        image
+    }
+
+    #[test]
+    fn identical_images_pass_exactly() {
+        let image = flat([10, 20, 30, 255]);
+        let result = compare(&image, &image, Tolerance::EXACT).expect("same size");
+        assert!(result.passed());
+        assert_eq!(
+            (result.differing, result.max_delta, result.total),
+            (0, 0, 200)
+        );
+    }
+
+    #[test]
+    fn one_changed_byte_fails_an_exact_comparison() {
+        let golden = flat([10, 20, 30, 255]);
+        let actual = with_pixels(golden.clone(), &[7], [10, 21, 30, 255]);
+        let result = compare(&actual, &golden, Tolerance::EXACT).expect("same size");
+        assert!(!result.passed());
+        assert_eq!((result.differing, result.max_delta), (1, 1));
+    }
+
+    #[test]
+    fn differences_within_the_channel_tolerance_are_not_counted() {
+        let golden = flat([10, 20, 30, 255]);
+        let actual = flat([12, 18, 30, 255]);
+        let result = compare(&actual, &golden, LOOSE).expect("same size");
+        assert!(result.passed());
+        assert_eq!((result.differing, result.max_delta), (0, 2));
+    }
+
+    #[test]
+    fn the_fraction_allows_a_few_pixels_and_no_more() {
+        let golden = flat([10, 20, 30, 255]);
+        let two = with_pixels(golden.clone(), &[0, 199], [90, 20, 30, 255]);
+        let three = with_pixels(golden.clone(), &[0, 100, 199], [90, 20, 30, 255]);
+
+        let allowed = compare(&two, &golden, LOOSE).expect("same size");
+        assert_eq!((allowed.differing, allowed.allowed), (2, 2));
+        assert!(allowed.passed());
+        assert!(!compare(&three, &golden, LOOSE).expect("same size").passed());
+    }
+
+    #[test]
+    fn the_difference_image_marks_changed_pixels_in_red_over_a_dim_golden() {
+        let golden = flat([40, 80, 120, 255]);
+        let actual = with_pixels(golden.clone(), &[3], [255, 255, 255, 255]);
+        let diff = compare(&actual, &golden, Tolerance::EXACT)
+            .expect("same size")
+            .diff;
+        assert_eq!(diff.size, golden.size);
+        assert_eq!(diff.rgba[12..16], [255, 0, 0, 255]);
+        assert_eq!(diff.rgba[0..4], [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn images_of_different_sizes_are_not_compared() {
+        let golden = flat([0, 0, 0, 255]);
+        let actual = Image {
+            size: [10, 10],
+            rgba: vec![0; 400],
+        };
+        assert_eq!(
+            compare(&actual, &golden, LOOSE).err(),
+            Some(SizeMismatch {
+                actual: [10, 10],
+                golden: [20, 10],
+            })
+        );
+    }
+
+    #[test]
+    fn a_png_reads_back_as_it_was_written() {
+        let path = std::env::temp_dir().join(format!("golden_image_{}.png", std::process::id()));
+        let image = with_pixels(flat([1, 2, 3, 255]), &[5], [250, 251, 252, 128]);
+        write_png(&path, &image).expect("written");
+        let read = read_png(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(read.expect("read"), image);
+    }
+}

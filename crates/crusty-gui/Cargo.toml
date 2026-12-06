@@ -42,7 +42,7 @@ serde_json = { version = "1", optional = true }
 env_logger = { version = "0.11", optional = true }
 
 [dev-dependencies]
-png = "0.17"
+golden_image = { path = "../golden_image" }
 
 [build-dependencies]
 naga = { version = "22", features = ["wgsl-in", "spv-out"] }

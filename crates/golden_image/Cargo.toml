@@ -1,0 +1,8 @@
+[package]
+name = "golden_image"
+version = "0.1.0"
+edition = "2024"
+description = "Compares a rendered frame with a committed reference image"
+
+[dependencies]
+png = "0.17"

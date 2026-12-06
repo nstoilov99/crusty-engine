@@ -933,9 +933,9 @@ dependencies = [
  "cosmic-text",
  "env_logger",
  "etagere",
+ "golden_image",
  "log",
  "naga",
- "png 0.17.16",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -1908,6 +1908,13 @@ dependencies = [
  "serde",
  "serde_derive",
  "serde_json",
+]
+
+[[package]]
+name = "golden_image"
+version = "0.1.0"
+dependencies = [
+ "png 0.17.16",
 ]
 
 [[package]]
