@@ -152,6 +152,19 @@ jobs:
           CRUSTY_REQUIRE_GPU_TESTS: "1"
         run: cargo test --workspace --lib --tests --features editor
 
+      # Golden images and counters (tests/visual). This job's lavapipe is the
+      # reference platform, so it is where images are compared.
+      - name: Visual verification
+        id: verify
+        run: cargo xtask verify
+
+      - name: Upload the captures of a failed verification
+        if: failure() && steps.verify.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual
+          path: target/visual
+
       - name: Clippy (default features)
         run: cargo clippy --workspace --lib --bins --tests -- -D warnings
 
