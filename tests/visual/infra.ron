@@ -3,8 +3,9 @@
 // Each one is a headless run of the client. The frames in `capture` are
 // compared with tests/visual/golden/<name>/, and their counters with
 // counters.json there. Optional fields: `features` (["editor"] runs the
-// editor) and `tolerance: (channel: 2, fraction: 0.0005)`; without it the
-// images must match exactly.
+// editor) and `tolerance: (channel: N, fraction: F)`. Without a tolerance
+// the images must match exactly; set one only from the numbers a failing
+// run prints (see docs/KNOWLEDGE.md ▸ Visual Verification Gotchas).
 [
     (
         name: "locomotion_demo",

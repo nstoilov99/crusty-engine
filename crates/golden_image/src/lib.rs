@@ -6,12 +6,49 @@ use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::Path;
 
-/// An RGBA8 image, rows top to bottom.
+/// An RGBA8 image, rows top to bottom. Its buffer is always width x height
+/// x 4 bytes: [`Image::new`] refuses anything else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    pub size: [u32; 2],
-    pub rgba: Vec<u8>,
+    size: [u32; 2],
+    rgba: Vec<u8>,
 }
+
+impl Image {
+    pub fn new(size: [u32; 2], rgba: Vec<u8>) -> Result<Self, WrongLength> {
+        if rgba.len() != size[0] as usize * size[1] as usize * 4 {
+            return Err(WrongLength {
+                size,
+                len: rgba.len(),
+            });
+        }
+        Ok(Self { size, rgba })
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+}
+
+/// The buffer given to [`Image::new`] is not its size in pixels x 4 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WrongLength {
+    pub size: [u32; 2],
+    pub len: usize,
+}
+
+impl std::fmt::Display for WrongLength {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [w, h] = self.size;
+        write!(f, "{} bytes are not {w} x {h} pixels of 4 bytes", self.len)
+    }
+}
+
+impl std::error::Error for WrongLength {}
 
 /// How far a frame may be from its golden and still pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,11 +105,7 @@ pub fn compare(
             golden: golden.size,
         });
     }
-    let total = (actual.size[0] * actual.size[1]) as usize;
-    assert!(
-        actual.rgba.len() == total * 4 && golden.rgba.len() == total * 4,
-        "an image's buffer is not its width x height x 4 bytes"
-    );
+    let total = actual.rgba.len() / 4;
     let mut differing = 0;
     let mut max_delta = 0;
     let mut diff = Vec::with_capacity(total * 4);
@@ -132,10 +165,8 @@ pub fn read_png(path: &Path) -> io::Result<Image> {
         ));
     }
     rgba.truncate(info.buffer_size());
-    Ok(Image {
-        size: [info.width, info.height],
-        rgba,
-    })
+    Image::new([info.width, info.height], rgba)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 #[cfg(test)]
@@ -149,10 +180,17 @@ mod tests {
 
     /// A 20x10 image of one colour: 200 pixels, so 1% is two of them.
     fn flat(colour: [u8; 4]) -> Image {
-        Image {
-            size: [20, 10],
-            rgba: colour.repeat(200),
-        }
+        Image::new([20, 10], colour.repeat(200)).expect("20x10")
+    }
+
+    #[test]
+    fn a_buffer_of_the_wrong_length_is_refused() {
+        let refused = Image::new([20, 10], vec![0; 799]).expect_err("refused");
+        assert_eq!(
+            refused.to_string(),
+            "799 bytes are not 20 x 10 pixels of 4 bytes"
+        );
+        assert_eq!(Image::new([0, 0], vec![]).map(|i| i.size()), Ok([0, 0]));
     }
 
     fn with_pixels(mut image: Image, pixels: &[usize], colour: [u8; 4]) -> Image {
@@ -218,10 +256,7 @@ mod tests {
     #[test]
     fn images_of_different_sizes_are_not_compared() {
         let golden = flat([0, 0, 0, 255]);
-        let actual = Image {
-            size: [10, 10],
-            rgba: vec![0; 400],
-        };
+        let actual = Image::new([10, 10], vec![0; 400]).expect("10x10");
         assert_eq!(
             compare(&actual, &golden, LOOSE).err(),
             Some(SizeMismatch {

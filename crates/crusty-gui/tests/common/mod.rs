@@ -297,10 +297,8 @@ fn compare(name: &str, actual: &[u8], size: [u32; 2]) {
     fs::create_dir_all(&dir).expect("failed to create snapshots dir");
     let golden_path = dir.join(format!("{name}.png"));
     let actual_path = dir.join(format!("{name}.actual.png"));
-    let actual = golden_image::Image {
-        size,
-        rgba: actual.to_vec(),
-    };
+    let actual = golden_image::Image::new(size, actual.to_vec())
+        .unwrap_or_else(|e| panic!("frame buffer of {name}: {e}"));
     let write = |path: &Path, image: &golden_image::Image| {
         write_png(path, image).expect("failed to write png")
     };

@@ -793,8 +793,9 @@ pub struct EntityRef {
   "this machine renders with …" on whichever machine upgraded first. Upgrade
   the other one, run `cargo xtask verify --bless` with no scenario names
   (a bless of some scenarios is refused on a new driver, because the rest
-  would keep the old driver's pixels), and open a PR that contains nothing
-  else. Its Linux job should be seen to pass on an Intel and on an AMD
+  would keep the old driver's pixels; `reference.json` is rewritten at the
+  end, and only when every scenario was blessed), and open a PR that
+  contains nothing else. Its Linux job should be seen to pass on an Intel and on an AMD
   runner: `GALLIUM_OVERRIDE_CPU_CAPS` is a Mesa debugging variable, and a
   release that drops it brings the vendor difference back.
 - **`verify` builds the standalone client with `--workspace`**, as CI does,

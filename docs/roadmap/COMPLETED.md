@@ -3089,7 +3089,7 @@ produces something an agent can look at.
   pins the loader to lavapipe, and `tests/visual/golden/reference.json`
   records the device and driver strings. A run on another driver stops
   before anything is compared. Only a bless of every scenario may record a
-  new driver.
+  new driver, and it does so at the end, once every scenario succeeded.
   Installing an exact Mesa package in CI was rejected: Ubuntu's archive
   drops superseded versions, and the two machines already agree. **The
   owner may want this done differently**: see the ledger.
@@ -3146,6 +3146,14 @@ lost the two sizes from its message; the path-in-front-of-an-error closure
 was written ten times. Not changed: `scenario::Tolerance` mirrors
 `golden_image::Tolerance` so that the image crate stays free of serde, and
 the cargo helpers stay in `verify.rs` until a second command needs them.
+
+The PR review (Claude Opus 5.5 and Codex) fixed: `verify` takes the frame
+file names from the client's `counters.json` instead of rebuilding them;
+scenarios are grouped by feature set in a map rather than by a sort and a
+cache; `golden_image::Image` is built through `Image::new`, which checks
+the buffer length, so `compare` no longer panics; `reference.json` is
+written after the run and only when every scenario was blessed (D7); the
+scenario file's comment no longer shows a tolerance value to copy.
 
 **Deferred ledger**
 

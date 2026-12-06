@@ -29,10 +29,13 @@ struct Reference {
     driver: String,
 }
 
-/// One frame's entry in a golden `counters.json`.
+/// One frame's entry in a `counters.json`. The client names the image file;
+/// the golden keeps only the frame and its counters.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct FrameCounters {
     frame: u32,
+    #[serde(default, skip_serializing)]
+    image: String,
     counters: BTreeMap<String, serde_json::Value>,
 }
 
@@ -81,8 +84,8 @@ impl Options {
         Ok(Self { bless, names })
     }
 
-    /// The scenarios asked for, each feature set together so it is built once.
-    fn select(&self, mut all: Vec<Scenario>) -> Result<Vec<Scenario>, String> {
+    /// The scenarios asked for, grouped by feature set so each is built once.
+    fn select(&self, all: Vec<Scenario>) -> Result<Groups, String> {
         if let Some(unknown) = self
             .names
             .iter()
@@ -94,17 +97,27 @@ impl Options {
                 known.join(", ")
             ));
         }
-        all.retain(|s| self.names.is_empty() || self.names.contains(&s.name));
-        all.sort_by(|a, b| a.features.cmp(&b.features));
-        Ok(all)
+        let mut groups = Groups::new();
+        for scenario in all {
+            if self.names.is_empty() || self.names.contains(&scenario.name) {
+                groups
+                    .entry(scenario.features.clone())
+                    .or_default()
+                    .push(scenario);
+            }
+        }
+        Ok(groups)
     }
 }
+
+/// The scenarios to run, by the features the client is built with.
+type Groups = BTreeMap<Vec<String>, Vec<Scenario>>;
 
 /// `Ok(false)` when a scenario failed; `Err` when nothing could be compared.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args, REFERENCE_PLATFORM)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let scenarios = options.select(scenario::load_all(&root.join("tests/visual"))?)?;
+    let groups = options.select(scenario::load_all(&root.join("tests/visual"))?)?;
     let golden_root = root.join("tests/visual/golden");
     let reference_file = golden_root.join("reference.json");
     let mut recorded: Option<Reference> = read_json(&reference_file)?;
@@ -115,56 +128,60 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         let _ = fs::remove_dir_all(&out_root);
     }
 
-    let mut client: Option<(&[String], PathBuf)> = None;
     let mut announced = false;
-    let mut failed = 0;
-    for scenario in &scenarios {
-        let client = match &client {
-            Some((features, path)) if *features == scenario.features => path,
-            _ => {
-                &client
-                    .insert((&scenario.features, build(&root, &scenario.features)?))
-                    .1
+    // A new driver is recorded once every golden has been blessed on it.
+    let mut new_reference: Option<Reference> = None;
+    let (mut failed, mut total) = (0, 0);
+    for (features, scenarios) in &groups {
+        let client = build(&root, features)?;
+        for scenario in scenarios {
+            total += 1;
+            println!("\n{}", scenario.name);
+            let dirs = Dirs {
+                out: out_root.join(&scenario.name),
+                golden: golden_root.join(&scenario.name),
+            };
+            let capture = match capture(&root, &client, scenario, &dirs.out) {
+                Ok(capture) => capture,
+                Err(message) => {
+                    println!("  FAILED  {message}");
+                    failed += 1;
+                    continue;
+                }
+            };
+            if REFERENCE_PLATFORM {
+                let Reference { device, driver } = &capture.reference;
+                if !std::mem::replace(&mut announced, true) {
+                    println!("  on {device}, {driver}, {}", cpu_model());
+                }
+                if check_reference(recorded.as_ref(), &capture.reference, blessing_all)? {
+                    recorded = Some(capture.reference.clone());
+                    new_reference = recorded.clone();
+                }
             }
-        };
-        println!("\n{}", scenario.name);
-        let dirs = Dirs {
-            out: out_root.join(&scenario.name),
-            golden: golden_root.join(&scenario.name),
-        };
-        let capture = match capture(&root, client, scenario, &dirs.out) {
-            Ok(capture) => capture,
-            Err(message) => {
-                println!("  FAILED  {message}");
+            let mode = Mode {
+                bless: options.bless,
+                images: REFERENCE_PLATFORM,
+            };
+            if !check(scenario, &capture.frames, &dirs, mode)? {
                 failed += 1;
-                continue;
             }
-        };
-        if REFERENCE_PLATFORM {
-            let Reference { device, driver } = &capture.reference;
-            if !std::mem::replace(&mut announced, true) {
-                println!("  on {device}, {driver}, {}", cpu_model());
-            }
-            if check_reference(recorded.as_ref(), &capture.reference, blessing_all)? {
-                // Written before the first golden, so the two cannot disagree.
-                write_json(&reference_file, &capture.reference)?;
-                println!("  reference.json now records {driver} on {device}");
-                recorded = Some(capture.reference.clone());
-            }
-        }
-        let mode = Mode {
-            bless: options.bless,
-            images: REFERENCE_PLATFORM,
-        };
-        if !check(scenario, &capture.frames, &dirs, mode)? {
-            failed += 1;
         }
     }
 
+    if let Some(reference) = &new_reference {
+        // Left as it was when a scenario failed: its goldens are still the
+        // old driver's, and the next run must ask for the full bless again.
+        if failed == 0 {
+            write_json(&reference_file, reference)?;
+            let Reference { device, driver } = reference;
+            println!("\nreference.json now records {driver} on {device}");
+        } else {
+            println!("\nreference.json was not updated: bless every scenario again");
+        }
+    }
     println!(
-        "\n{} of {} scenarios failed. Captures are in {}",
-        failed,
-        scenarios.len(),
+        "\n{failed} of {total} scenarios failed. Captures are in {}",
         out_root.display()
     );
     Ok(failed == 0)
@@ -204,21 +221,20 @@ fn check(
         println!("  images  not compared on this system");
         return Ok(passed);
     }
-    for &frame in &scenario.capture {
-        passed &= check_frame(frame, scenario, dirs, bless)?;
+    for frame in actual {
+        passed &= check_frame(&frame.image, scenario, dirs, bless)?;
     }
     if bless {
-        remove_stale_frames(scenario, &dirs.golden)?;
+        remove_stale_frames(actual, &dirs.golden)?;
     }
     Ok(passed)
 }
 
-/// Compares one captured frame with its golden. A frame that differs gets
-/// `.expected.png` and `.diff.png` written beside it (no difference image
-/// when the two are not the same size).
-fn check_frame(frame: u32, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Result<bool, String> {
-    let name = Scenario::frame_file(frame);
-    let (actual_path, golden_path) = (dirs.out.join(&name), dirs.golden.join(&name));
+/// Compares one captured frame with its golden of the same name. A frame
+/// that differs gets `.expected.png` and `.diff.png` written beside it (no
+/// difference image when the two are not the same size).
+fn check_frame(name: &str, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Result<bool, String> {
+    let (actual_path, golden_path) = (dirs.out.join(name), dirs.golden.join(name));
     let actual = read_png(&actual_path).map_err(at(&actual_path))?;
     let golden = match read_png(&golden_path) {
         Ok(golden) => Some(golden),
@@ -269,16 +285,11 @@ fn check_frame(frame: u32, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Res
 }
 
 /// Golden frames the scenario no longer captures would never be compared again.
-fn remove_stale_frames(scenario: &Scenario, golden: &Path) -> Result<(), String> {
-    let wanted: Vec<String> = scenario
-        .capture
-        .iter()
-        .map(|&f| Scenario::frame_file(f))
-        .collect();
+fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), String> {
     for entry in fs::read_dir(golden).map_err(at(golden))? {
         let path = entry.map_err(|e| e.to_string())?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with("frame_") && !wanted.iter().any(|w| *w == name) {
+        if name.starts_with("frame_") && !captured.iter().any(|f| f.image == name) {
             fs::remove_file(&path).map_err(at(&path))?;
             println!("  {name}  removed, no longer captured");
         }
@@ -497,16 +508,14 @@ mod tests {
             .map(|(name, value)| (name.to_string(), (*value).into()));
         FrameCounters {
             frame,
+            image: format!("frame_{frame:05}.png"),
             counters: counters.collect(),
         }
     }
 
     /// A 4x2 image of one grey level.
     fn grey(level: u8) -> Image {
-        Image {
-            size: [4, 2],
-            rgba: [level, level, level, 255].repeat(8),
-        }
+        Image::new([4, 2], [level, level, level, 255].repeat(8)).expect("4x2")
     }
 
     /// Empty output and golden folders for one test.
@@ -551,8 +560,11 @@ mod tests {
             scenario("game_b", &[], &[0]),
         ];
         let names = |options: &Options| {
-            let selected = options.select(all.clone()).expect("selected");
-            selected.into_iter().map(|s| s.name).collect::<Vec<_>>()
+            let groups = options.select(all.clone()).expect("selected");
+            groups
+                .into_iter()
+                .map(|(features, group)| (features, group.into_iter().map(|s| s.name).collect()))
+                .collect::<Vec<(Vec<String>, Vec<String>)>>()
         };
         let everything = Options {
             bless: false,
@@ -560,13 +572,19 @@ mod tests {
         };
         assert_eq!(
             names(&everything),
-            ["game_a", "game_b", "editor_a", "editor_b"]
+            [
+                (vec![], strings(&["game_a", "game_b"])),
+                (strings(&["editor"]), strings(&["editor_a", "editor_b"])),
+            ]
         );
         let one = Options {
             bless: false,
             names: strings(&["editor_b"]),
         };
-        assert_eq!(names(&one), ["editor_b"]);
+        assert_eq!(
+            names(&one),
+            [(strings(&["editor"]), strings(&["editor_b"]))]
+        );
         let unknown = Options {
             bless: false,
             names: strings(&["nope"]),
@@ -661,10 +679,7 @@ not json
         let counters = [frame(0, &[("draw_calls", 6)])];
         write_json(&dirs.golden.join("counters.json"), &counters).expect("counters");
         write_png(&dirs.golden.join("frame_00000.png"), &grey(50)).expect("golden");
-        let smaller = Image {
-            size: [2, 2],
-            rgba: vec![50; 16],
-        };
+        let smaller = Image::new([2, 2], vec![50; 16]).expect("2x2");
         write_png(&dirs.out.join("frame_00000.png"), &smaller).expect("actual");
 
         assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(false));

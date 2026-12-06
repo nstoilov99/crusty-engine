@@ -61,10 +61,6 @@ impl Scenario {
         args.push(out.to_string_lossy().into_owned());
         args
     }
-
-    pub fn frame_file(frame: u32) -> String {
-        format!("frame_{frame:05}.png")
-    }
 }
 
 /// Every scenario of every `.ron` file in `dir`, in file then list order.
@@ -165,7 +161,6 @@ mod tests {
             "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
              --capture-frames 0,29 --capture out/demo"
         );
-        assert_eq!(Scenario::frame_file(29), "frame_00029.png");
     }
 
     #[test]
