@@ -1,0 +1,12 @@
+[
+  {
+    "frame": 29,
+    "counters": {
+      "draw_calls": 12,
+      "gpu_memory_bytes": 54788847,
+      "material_changes": 1,
+      "triangles": 23584,
+      "visible_entities": 99
+    }
+  }
+]
