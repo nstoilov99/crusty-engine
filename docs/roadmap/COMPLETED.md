@@ -3059,7 +3059,7 @@ produces something an agent can look at.
   `game_client/tests` were rejected: they cannot bless, have no command
   line, and would run once per feature set.
 - **D2 The comparison is its own crate, `crates/golden_image`** (it depends
-  on `png` only). The `crusty-gui` harness calls it and keeps its own file
+  on `png`, and on `serde` only when a scenario file reads a `Tolerance`). The `crusty-gui` harness calls it and keeps its own file
   policy and tolerance. A public module in `crusty-gui` was rejected: xtask
   would compile vulkano to compare two PNGs.
 - **D3 Scenarios are RON, one file per track** (`tests/visual/infra.ron`),
@@ -3143,9 +3143,8 @@ output, so CI could upload folders of removed scenarios; `cargo metadata`
 failing was reported as a JSON error; a tolerance fraction of 1 or more was
 accepted; `compare` did not check buffer lengths; the `crusty-gui` harness
 lost the two sizes from its message; the path-in-front-of-an-error closure
-was written ten times. Not changed: `scenario::Tolerance` mirrors
-`golden_image::Tolerance` so that the image crate stays free of serde, and
-the cargo helpers stay in `verify.rs` until a second command needs them.
+was written ten times. Not changed: the cargo helpers stay in `verify.rs`
+until a second command needs them.
 
 The PR review (Claude Opus 5.5 and Codex) fixed: `verify` takes the frame
 file names from the client's `counters.json` instead of rebuilding them;
@@ -3157,7 +3156,10 @@ scenario file's comment no longer shows a tolerance value to copy. Claude
 Fable 5.1 added: `write_png` returned `Ok` when the last write of the file
 failed, because the encoder and the buffer were closed by being dropped
 (fixed). It also noted that nothing runs `verify` on Windows; that is
-M11.5, and KNOWLEDGE.md now says so.
+M11.5, and KNOWLEDGE.md now says so. A second pass by Opus: `--bless` was
+detected as "any flag", which a second flag would have turned into a bless
+(it is asked for by name now); and xtask kept its own copy of `Tolerance`,
+which is now the `golden_image` type behind an optional `serde` feature.
 
 **Deferred ledger**
 

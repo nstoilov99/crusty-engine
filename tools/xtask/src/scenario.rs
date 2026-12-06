@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use golden_image::Tolerance;
 use serde::Deserialize;
 
 use crate::at;
@@ -26,23 +27,6 @@ pub struct Scenario {
     /// Images must match exactly unless this says otherwise.
     #[serde(default)]
     pub tolerance: Tolerance,
-}
-
-/// See [`golden_image::Tolerance`].
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Tolerance {
-    pub channel: u8,
-    pub fraction: f64,
-}
-
-impl From<Tolerance> for golden_image::Tolerance {
-    fn from(tolerance: Tolerance) -> Self {
-        Self {
-            channel: tolerance.channel,
-            fraction: tolerance.fraction,
-        }
-    }
 }
 
 impl Scenario {
@@ -128,10 +112,7 @@ mod tests {
         let scenarios = parse(ONE).expect("parses");
         assert_eq!(scenarios.len(), 1);
         assert!(scenarios[0].features.is_empty());
-        assert_eq!(
-            golden_image::Tolerance::from(scenarios[0].tolerance),
-            golden_image::Tolerance::EXACT
-        );
+        assert_eq!(scenarios[0].tolerance, Tolerance::EXACT);
     }
 
     #[test]

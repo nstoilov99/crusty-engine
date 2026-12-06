@@ -75,7 +75,7 @@ impl Options {
         if let Some(unknown) = flags.iter().find(|flag| *flag != "--bless") {
             return Err(format!("unknown option {unknown}\n{}", crate::USAGE));
         }
-        let bless = !flags.is_empty();
+        let bless = flags.iter().any(|flag| flag == "--bless");
         if bless && !reference_platform {
             return Err(
                 "goldens are blessed on Linux with Mesa's lavapipe, the reference platform".into(),
@@ -248,7 +248,7 @@ fn check_frame(name: &str, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Res
 
     let (verdict, passed) = match &golden {
         None => (NO_GOLDEN.to_string(), false),
-        Some(golden) => match compare(&actual, golden, scenario.tolerance.into()) {
+        Some(golden) => match compare(&actual, golden, scenario.tolerance) {
             Err(sizes) => {
                 beside("expected", golden)?;
                 let verdict = format!("is {:?}, the golden is {:?}", sizes.actual, sizes.golden);

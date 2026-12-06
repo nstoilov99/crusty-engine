@@ -50,8 +50,14 @@ impl std::fmt::Display for WrongLength {
 
 impl std::error::Error for WrongLength {}
 
-/// How far a frame may be from its golden and still pass.
+/// How far a frame may be from its golden and still pass. The default is
+/// [`Tolerance::EXACT`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct Tolerance {
     /// Largest per-channel difference that still counts as the same pixel.
     pub channel: u8,
@@ -65,6 +71,12 @@ impl Tolerance {
         channel: 0,
         fraction: 0.0,
     };
+}
+
+impl Default for Tolerance {
+    fn default() -> Self {
+        Self::EXACT
+    }
 }
 
 /// What [`compare`] found.

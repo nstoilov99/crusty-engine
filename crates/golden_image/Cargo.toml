@@ -6,3 +6,8 @@ description = "Compares a rendered frame with a committed reference image"
 
 [dependencies]
 png = "0.17"
+serde = { workspace = true, optional = true }
+
+[features]
+# `Tolerance` can be read from a scenario file.
+serde = ["dep:serde"]
