@@ -14,6 +14,7 @@ members = [
     "crates/node_graph_types",
     "crates/node_graph_exec",
     "crates/crusty-gui",
+    "crates/golden_image",
 ]
 # SpacetimeDB module: built by the spacetime CLI toolchain, own lockfile.
 exclude = ["server/game_module"]
