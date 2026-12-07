@@ -13,7 +13,8 @@ use crate::engine::rendering::frame_packet::{
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{DeferredRenderer, PaletteRingSync};
 use crossbeam_channel::{bounded, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::AllocationCreateInfo;
@@ -72,10 +73,54 @@ pub struct RenderThreadConfig {
     pub crusty_text: Option<crate::engine::gui::crusty::SharedTextRenderer>,
 }
 
+/// What the render thread has done, and what went wrong on it.
+///
+/// The thread reports a failure with `log::error!`, which nothing shows
+/// (no logger is installed), and most failures never reach the main thread
+/// as an event. This is how a run that nobody watches (`--smoke`) hears of
+/// them, and how it knows that frames are still reaching the window.
+#[derive(Default)]
+pub struct RenderHealth {
+    presented: AtomicU64,
+    first_fault: Mutex<Option<String>>,
+}
+
+impl RenderHealth {
+    /// Frames handed to the swapchain so far.
+    pub fn frames_presented(&self) -> u64 {
+        self.presented.load(Ordering::Relaxed)
+    }
+
+    /// The first failure the thread reported, if any.
+    pub fn first_fault(&self) -> Option<String> {
+        self.first_fault.lock().ok()?.clone()
+    }
+
+    fn count_presented(&self) {
+        self.presented.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn record_fault(&self, message: String) {
+        if let Ok(mut first) = self.first_fault.lock() {
+            first.get_or_insert(message);
+        }
+    }
+}
+
+/// `log::error!` that [`RenderHealth`] keeps the first of.
+macro_rules! fault {
+    ($health:expr, $($arg:tt)*) => {{
+        let message = format!($($arg)*);
+        log::error!("{message}");
+        $health.record_fault(message);
+    }};
+}
+
 /// Handle to the render thread, held by the main thread.
 pub struct RenderThread {
     sender: Sender<FramePacket>,
     response_receiver: Receiver<RenderEvent>,
+    health: Arc<RenderHealth>,
     /// Events that arrived while waiting for a `FrameFinished`.
     held_events: std::cell::RefCell<Vec<RenderEvent>>,
     join_handle: Option<JoinHandle<()>>,
@@ -91,16 +136,19 @@ impl RenderThread {
         let (packet_tx, packet_rx) = bounded::<FramePacket>(2);
         let (response_tx, response_rx) = bounded::<RenderEvent>(4);
 
+        let health = Arc::new(RenderHealth::default());
+        let thread_health = health.clone();
         let join_handle = thread::Builder::new()
             .name("renderer".into())
             .spawn(move || {
-                Self::thread_entry(config, packet_rx, response_tx);
+                Self::thread_entry(config, packet_rx, response_tx, &thread_health);
             })
             .expect("failed to spawn render thread");
 
         Self {
             sender: packet_tx,
             response_receiver: response_rx,
+            health,
             held_events: Default::default(),
             join_handle: Some(join_handle),
         }
@@ -110,6 +158,7 @@ impl RenderThread {
         config: RenderThreadConfig,
         receiver: Receiver<FramePacket>,
         response: Sender<RenderEvent>,
+        health: &RenderHealth,
     ) {
         let gpu = &config.gpu_context;
         let [w, h] = config.initial_dimensions;
@@ -128,7 +177,11 @@ impl RenderThread {
                 dr
             }
             Err(e) => {
-                log::error!("render_thread: failed to create DeferredRenderer: {}", e);
+                fault!(
+                    health,
+                    "render_thread: failed to create DeferredRenderer: {}",
+                    e
+                );
                 let _ = response.send(RenderEvent::RenderError {
                     message: format!("DeferredRenderer creation failed: {}", e),
                 });
@@ -160,6 +213,10 @@ impl RenderThread {
                     capture_frames: off.capture_frames,
                 },
                 Err(e) => {
+                    fault!(
+                        health,
+                        "render_thread: offscreen target creation failed: {e}"
+                    );
                     let _ = response.send(RenderEvent::RenderError {
                         message: format!("offscreen target creation failed: {}", e),
                     });
@@ -388,7 +445,7 @@ impl RenderThread {
 
                                 if dims[0] > 0 && dims[1] > 0 {
                                     if let Err(e) = deferred_renderer.resize(dims[0], dims[1]) {
-                                        log::error!("render_thread: resize failed: {}", e);
+                                        fault!(health, "render_thread: resize failed: {}", e);
                                         let _ = response.send(RenderEvent::RenderError {
                                             message: format!(
                                                 "deferred resize to {}x{} failed: {}",
@@ -402,7 +459,7 @@ impl RenderThread {
                                     .send(RenderEvent::SwapchainRecreated { dimensions: dims });
                             }
                             Err(e) => {
-                                log::error!("render_thread: swapchain recreation failed: {}", e);
+                                fault!(health, "render_thread: swapchain recreation failed: {}", e);
                                 needs_recreate = false;
                                 continue;
                             }
@@ -430,7 +487,7 @@ impl RenderThread {
                                     continue;
                                 }
                                 _ => {
-                                    log::error!("render_thread: acquire failed: {:?}", e);
+                                    fault!(health, "render_thread: acquire failed: {:?}", e);
                                     continue;
                                 }
                             },
@@ -459,7 +516,7 @@ impl RenderThread {
                                 log::warn!("render_thread: viewport texture clear failed: {}", e);
                             }
                             if let Err(e) = deferred_renderer.resize(vp_w, vp_h) {
-                                log::error!("render_thread: deferred resize failed: {}", e);
+                                fault!(health, "render_thread: deferred resize failed: {}", e);
                                 let _ = response.send(RenderEvent::RenderError {
                                     message: format!(
                                         "deferred resize to {}x{} failed: {}",
@@ -476,7 +533,7 @@ impl RenderThread {
                         }
                         Ok(false) => {}
                         Err(e) => {
-                            log::error!("render_thread: viewport resize failed: {}", e);
+                            fault!(health, "render_thread: viewport resize failed: {}", e);
                         }
                     }
                 }
@@ -512,7 +569,7 @@ impl RenderThread {
                         ) {
                             Ok(cb) => Some(cb),
                             Err(e) => {
-                                log::error!("render_thread: deferred render error: {}", e);
+                                fault!(health, "render_thread: deferred render error: {}", e);
                                 ack.fail(format!("deferred render failed: {}", e));
                                 let _ = response.send(RenderEvent::RenderError {
                                     message: format!("deferred render failed: {}", e),
@@ -536,7 +593,7 @@ impl RenderThread {
                         match crusty_r.render(target_image.clone(), paint, None, clear) {
                             Ok(cb) => cb,
                             Err(e) => {
-                                log::error!("render_thread: crusty render error: {}", e);
+                                fault!(health, "render_thread: crusty render error: {}", e);
                                 ack.fail(format!("UI render failed: {}", e));
                                 None
                             }
@@ -572,7 +629,7 @@ impl RenderThread {
                             match future.take().unwrap().then_execute(gpu.queue.clone(), cb) {
                                 Ok(f) => future = Some(f.boxed()),
                                 Err(e) => {
-                                    log::error!("render_thread: editor execute error: {:?}", e);
+                                    fault!(health, "render_thread: editor execute error: {:?}", e);
                                     ack.fail(format!("execute failed: {:?}", e));
                                     break;
                                 }
@@ -592,7 +649,7 @@ impl RenderThread {
                             crate::engine::rendering::common::gpu_context::lock_queue_submit();
                         if let Some(future) = future {
                             if let Err(e) = future.flush() {
-                                log::error!("render_thread: editor flush failed: {:?}", e);
+                                fault!(health, "render_thread: editor flush failed: {:?}", e);
                                 unsafe { future.signal_finished() };
                                 None
                             } else {
@@ -608,13 +665,20 @@ impl RenderThread {
                                     )
                                     .then_signal_fence_and_flush();
                                 match present {
-                                    Ok(fence) => Some(fence.boxed()),
+                                    Ok(fence) => {
+                                        health.count_presented();
+                                        Some(fence.boxed())
+                                    }
                                     Err(Validated::Error(VulkanError::OutOfDate)) => {
                                         needs_recreate = true;
                                         None
                                     }
                                     Err(e) => {
-                                        log::error!("render_thread: editor present error: {:?}", e);
+                                        fault!(
+                                            health,
+                                            "render_thread: editor present error: {:?}",
+                                            e
+                                        );
                                         None
                                     }
                                 }
@@ -660,7 +724,7 @@ impl RenderThread {
                     ) {
                         Ok(cb) => cb,
                         Err(e) => {
-                            log::error!("render_thread: render error: {}", e);
+                            fault!(health, "render_thread: render error: {}", e);
                             ack.fail(format!("deferred render failed: {}", e));
                             let _ = response.send(RenderEvent::RenderError {
                                 message: format!("deferred render failed: {}", e),
@@ -681,7 +745,7 @@ impl RenderThread {
                     match crusty_r.render(target_image.clone(), paint, None, None) {
                         Ok(cb) => cb,
                         Err(e) => {
-                            log::error!("render_thread: crusty render error: {}", e);
+                            fault!(health, "render_thread: crusty render error: {}", e);
                             ack.fail(format!("UI render failed: {}", e));
                             None
                         }
@@ -700,7 +764,7 @@ impl RenderThread {
                     match future.take().unwrap().then_execute(gpu.queue.clone(), cb) {
                         Ok(f) => future = Some(f.boxed()),
                         Err(e) => {
-                            log::error!("render_thread: execute error: {:?}", e);
+                            fault!(health, "render_thread: execute error: {:?}", e);
                             ack.fail(format!("execute failed: {:?}", e));
                             break;
                         }
@@ -721,7 +785,7 @@ impl RenderThread {
                     crate::engine::rendering::common::gpu_context::lock_queue_submit();
                 if let Some(future) = future {
                     if let Err(e) = future.flush() {
-                        log::error!("render_thread: flush failed: {:?}", e);
+                        fault!(health, "render_thread: flush failed: {:?}", e);
                         unsafe { future.signal_finished() };
                     } else {
                         palette_guard.set_gpu_flushed();
@@ -734,6 +798,7 @@ impl RenderThread {
                             .then_signal_fence_and_flush();
                         match present {
                             Ok(f) => {
+                                health.count_presented();
                                 fence_slots[slot] = Some((packet.frame_number, f.boxed()));
                                 palette_guard.disarm();
                             }
@@ -741,7 +806,7 @@ impl RenderThread {
                                 needs_recreate = true;
                             }
                             Err(e) => {
-                                log::error!("render_thread: present error: {:?}", e);
+                                fault!(health, "render_thread: present error: {:?}", e);
                             }
                         }
                     }
@@ -816,6 +881,18 @@ impl RenderThread {
         events
     }
 
+    /// What the thread has presented and what went wrong on it.
+    pub fn health(&self) -> &RenderHealth {
+        &self.health
+    }
+
+    /// False once the thread has ended: it could not start, or it panicked.
+    pub fn alive(&self) -> bool {
+        self.join_handle
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+    }
+
     /// Shut down the render thread gracefully.
     pub fn shutdown(&mut self) {
         if let Some(handle) = self.join_handle.take() {
@@ -823,10 +900,23 @@ impl RenderThread {
             let (dead_tx, _) = bounded::<FramePacket>(1);
             let old_sender = std::mem::replace(&mut self.sender, dead_tx);
             drop(old_sender);
+            // Nobody reads its events from here on. The thread sends them
+            // with a blocking `send` into a channel of four: with the
+            // receiver gone a send fails at once, where a full channel
+            // would hold the thread, and this join, for ever.
+            let (_, dead_rx) = bounded::<RenderEvent>(1);
+            drop(std::mem::replace(&mut self.response_receiver, dead_rx));
 
             match handle.join() {
                 Ok(()) => log::info!("render_thread: joined successfully"),
-                Err(e) => log::error!("render_thread: panicked during shutdown: {:?}", e),
+                Err(panic) => {
+                    let why = panic
+                        .downcast_ref::<&str>()
+                        .map(|why| why.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "no message".into());
+                    fault!(self.health, "render_thread: panicked: {why}");
+                }
             }
         }
     }
@@ -1045,6 +1135,23 @@ impl Drop for PaletteSlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first failure is the cause; what follows it is its consequence.
+    #[test]
+    fn health_counts_frames_and_keeps_the_first_fault() {
+        let health = RenderHealth::default();
+        assert_eq!(health.frames_presented(), 0);
+        assert_eq!(health.first_fault(), None);
+        health.count_presented();
+        health.count_presented();
+        fault!(health, "render_thread: present error: {}", "DeviceLost");
+        fault!(health, "render_thread: acquire error");
+        assert_eq!(health.frames_presented(), 2);
+        assert_eq!(
+            health.first_fault().as_deref(),
+            Some("render_thread: present error: DeviceLost")
+        );
+    }
 
     /// A device with no surface and no swapchain, as a headless run has.
     /// `None` when the host has no Vulkan driver (hosted Windows runners).

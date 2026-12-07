@@ -35,6 +35,14 @@ Game World (Z-up)          Vulkan Render (Y-up)
 2. **Check existing patterns** in similar files
 3. **Maintain Z-up convention** - never mix coordinate systems
 4. **Run the local gate** before considering work complete: `pwsh scripts/ci_local.ps1 -Quick` (or `bash scripts/ci_local.sh --quick`) — fmt + clippy `-D warnings` on both feature sets; the full script mirrors CI
+5. **Prove visual and editor work with the harness.** It needs no GPU and no screen on Linux: both commands build the client themselves, and `smoke` starts its own virtual display.
+
+   ```bash
+   cargo xtask verify   # headless scenarios against golden images and counters; exit 0 = all match
+   cargo xtask smoke    # the game and the editor in a real window: 120 frames, one resize; exit 0 = both passed
+   ```
+
+   The full local gate on Linux (`bash scripts/ci_local.sh`) ends with both. They run on Mesa's software renderer (lavapipe), so a pass proves the engine's side and not a real GPU or Windows; a change to a golden (`tests/visual/golden/`) is itself something to review. Linux packages they need beyond the build's own: `mesa-vulkan-drivers vulkan-validationlayers xvfb libxkbcommon-x11-0`. A failure names the folder with the captures or the log. How to read one, add a scenario or drive the editor from a script: `docs/KNOWLEDGE.md` ▸ Visual Verification Gotchas, Replay Gotchas, Smoke Test Gotchas. To look at the running app yourself, use the `run-app` skill (`.claude/skills/run-app/SKILL.md`).
 
 ## Key Documentation
 
@@ -96,7 +104,9 @@ Main thread does game logic, ECS and UI layout (CPU-only); the render thread
 records command buffers and presents. The only data crossing is `FramePacket`
 (bounded(2) crossbeam channel) — all fields owned, no shared mutable state,
 except the crusty `SharedTextRenderer` mutex (layout shapes text on main,
-renderer flushes glyph uploads on record).
+renderer flushes glyph uploads on record) and `RenderHealth` (a count of
+presented frames and the first failure: written by the render thread, read
+by a `--smoke` run).
 
 ## GUI (crusty-gui)
 

@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.4 done; M11.5 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4) |
+| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.4 done; M11.5 part 1 done, part 2 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) (M11.5) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -262,6 +262,19 @@ Input replay and UI automation
 
 **Goal:** the real window and swapchain path is exercised on both systems,
 and agents have one documented way to check their work.
+
+**Part 1 is done**
+([#26](https://github.com/nstoilov99/crusty-engine/pull/26)): the client's
+`--smoke` flag, `cargo xtask smoke`, its step in the Linux CI job and in
+`scripts/ci_local.sh`, and the agent entry point in `CLAUDE.md` and the
+`run-app` skill. `docs/ARCHITECTURE.md` ▸ Windowed Smoke Test describes it.
+
+**Part 2 remains:** everything on Windows. A Vulkan device on the hosted
+Windows job (the pieces install there and report lavapipe; the engine has
+not run on it yet), the GPU tests of M11.2 to M11.4 required there,
+`cargo xtask verify` and `cargo xtask smoke` in that job and in
+`scripts/ci_local.ps1`. If the hosted runner cannot do it within a day, the
+Windows run moves to M11.6.
 
 **Scope:**
 - `cargo xtask smoke`: the windowed client and editor run 120 frames with a

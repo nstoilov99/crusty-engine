@@ -358,6 +358,8 @@ pub struct App {
     /// it there ([`replay::Host::take_script_error`](crate::replay::Host)).
     /// Only the dock sets it, and this whole module is editor-only.
     script_error: Option<String>,
+    /// `--smoke`: the run that is watching this window, if one is.
+    smoke: Option<crate::smoke::Smoke>,
     /// A dock layout can name per-file editor tabs whose documents nothing has
     /// opened — on startup it always does, since the layout is restored from
     /// disk while the state maps start empty. Set here and whenever tabs are
@@ -1131,6 +1133,7 @@ impl App {
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
+            smoke: crate::smoke::requested(&args).then(Default::default),
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
@@ -1163,6 +1166,29 @@ impl App {
         }
         app.apply_editor_prefs(true);
         Ok(app)
+    }
+
+    /// `--smoke`: a frame was run, and rendered or failed with `frame`'s
+    /// error. True when the run is over and the event loop should end.
+    pub fn smoke_step(
+        &mut self,
+        window: &winit::window::Window,
+        frame: Result<(), String>,
+    ) -> bool {
+        let thread = self.core.render_thread.as_ref();
+        let run = self.smoke.as_mut();
+        run.is_some_and(|run| run.step(window, frame, thread))
+    }
+
+    /// `--smoke`: how the run went, once the event loop has ended. It
+    /// stops the render thread. `None` without `--smoke`.
+    pub fn smoke_finish(
+        &mut self,
+        window: &winit::window::Window,
+    ) -> Option<Result<String, String>> {
+        let thread = self.core.render_thread.as_mut();
+        let run = self.smoke.as_ref();
+        run.map(|run| run.finish(window, thread))
     }
 
     pub fn print_controls(&self) {
@@ -2771,6 +2797,9 @@ impl App {
                     rust_engine::engine::rendering::frame_packet::RenderEvent::SwapchainRecreated { dimensions } => {
                         log::info!("editor: swapchain recreated to {}x{}", dimensions[0], dimensions[1]);
                         self.editor.viewport.pending_sync = true;
+                        if let Some(smoke) = &mut self.smoke {
+                            smoke.swapchain_recreated(dimensions);
+                        }
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError { message } => {
                         // Surface on the terminal and in the editor console —

@@ -110,6 +110,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # xvfb and libxkbcommon-x11-0: the virtual display of the smoke test,
+      # and what winit loads at run time to open a window on it.
       - name: Install system libraries (Bevy audio/input/windowing, Vulkan, shaderc, OpenSSL)
         run: |
           sudo apt-get update
@@ -117,7 +119,8 @@ jobs:
             cmake ninja-build pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers vulkan-tools \
             vulkan-validationlayers \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+            libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
+            xvfb libxkbcommon-x11-0
 
       - name: Install Rust toolchain (version from rust-toolchain.toml)
         run: rustup toolchain install --no-self-update
@@ -176,4 +179,19 @@ jobs:
         with:
           name: visual
           path: target/visual
+          if-no-files-found: error
+
+      # The game and the editor in a real window, on a virtual display:
+      # the swapchain, a resize, and a clean exit, which `verify` cannot see.
+      - name: Windowed smoke test
+        id: smoke
+        if: success() || steps.verify.conclusion == 'failure'
+        run: cargo xtask smoke
+
+      - name: Upload the logs of a failed smoke test
+        if: failure() && steps.smoke.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke
+          path: target/smoke
           if-no-files-found: error

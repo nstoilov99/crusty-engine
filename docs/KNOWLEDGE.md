@@ -1016,6 +1016,50 @@ pub struct EntityRef {
   - The rename field of an asset or a folder, and the Plugins page's
     "Disable anyway" prompt.
 
+## Smoke Test Gotchas (M11.5)
+
+- **Run it.** `cargo xtask smoke` builds the game and the editor and runs
+  each in a window with `--smoke --validate`. It exits 0 when both passed, 1
+  when a run failed and 2 when it could not run at all (a failed build, no
+  `xvfb-run`). On Linux it needs `xvfb` and `libxkbcommon-x11-0`; winit
+  loads the second at run time, so the build does not ask for it.
+- **Read a failure.** The last 15 lines of the client's output are printed
+  and the whole log is `target/smoke/<game|editor>.log` (in CI, the `smoke`
+  artifact). The client's last line is `Error: smoke: …` and says which
+  check failed: the window "stayed" its size, "no swapchain was made for
+  it", "no frame was presented to it", "the render thread stopped", or the
+  render thread's own first failure.
+- **What it proves, and what it does not.** A window opens, a swapchain is
+  made for it, the renderer follows a resize, the validation layer stays
+  quiet, and the process exits by itself. It compares no image and uses the
+  real clock, so it says nothing about what was drawn: that is `verify`.
+- **It is not a replay.** `--smoke` refuses `--headless`, `--replay`,
+  `--connect`, `--benchmark` and `--bench-secs`. Input in a window is still tested by
+  hand.
+- **A failure inside the render thread must go through `fault!`.** No
+  logger is installed, so a bare `log::error!` there reaches nobody, and
+  the main thread keeps submitting frames to a renderer that draws none.
+  `fault!(health, …)` logs and records the message in `RenderHealth`, which
+  the smoke test reads.
+- **The swapchain is only remade when the driver asks for it** (out of date,
+  or suboptimal). The render thread does not compare the window's size with
+  the swapchain's. On X11 with lavapipe the driver asks on every resize
+  (Windows is part 2's to show); a platform that scales a stale swapchain
+  silently would
+  fail the smoke with "no swapchain was made for it", and the fix belongs
+  in `render_thread.rs`.
+- **Under Xvfb the window gets exactly what it asks for.** No window manager
+  runs there. `xtask` sets `WINIT_X11_SCALE_FACTOR=1` (the virtual screen
+  reports no physical size) and removes `WAYLAND_DISPLAY`, so that a run
+  inside a desktop session does not open on the real screen.
+- **A hung run is stopped after 180 s** with everything it started: the
+  client and `Xvfb` share a process group with `xvfb-run`. The group is
+  killed with `kill -KILL -- -<id>`; without the `--`, Ubuntu's `kill`
+  takes the negative id for an option, kills nothing and exits 0.
+- **"It wrote nothing" means the project's files:** `content/` and the
+  `.ron` files in the root, the same set `verify` watches. A file written
+  elsewhere is not seen.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

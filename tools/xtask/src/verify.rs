@@ -377,7 +377,7 @@ fn check_reference(
 
 /// Every file under `dir` with its size and modification time: enough to
 /// see that a run wrote one.
-type Files = BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)>;
+pub(crate) type Files = BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)>;
 
 fn files_of(root: &Path) -> Result<Files, String> {
     let mut files = Files::new();
@@ -401,7 +401,7 @@ fn files_of(root: &Path) -> Result<Files, String> {
 /// What a scripted run must leave as it found it: everything under
 /// `content/`, and the settings files beside it (`project.ron`, the layout
 /// and the window files), which Project Settings ▸ Save and its like write.
-fn project_files(root: &Path) -> Result<Files, String> {
+pub(crate) fn project_files(root: &Path) -> Result<Files, String> {
     let content = Path::new("content");
     let mut files: Files = files_of(&root.join(content))?
         .into_iter()
@@ -424,7 +424,7 @@ fn project_files(root: &Path) -> Result<Files, String> {
 }
 
 /// The files that were added, removed or written between two listings.
-fn changed_files(before: &Files, after: &Files) -> Vec<String> {
+pub(crate) fn changed_files(before: &Files, after: &Files) -> Vec<String> {
     let mut changed: Vec<String> = before
         .iter()
         .filter(|(path, was)| after.get(*path) != Some(was))
@@ -481,7 +481,7 @@ fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Resul
 /// and `ci_local` already run, so nothing is compiled a second time:
 /// `-p game_client` alone resolves other dependency features than
 /// `--workspace` does.
-fn build(root: &Path, features: &[String]) -> Result<PathBuf, String> {
+pub(crate) fn build(root: &Path, features: &[String]) -> Result<PathBuf, String> {
     let mut command = cargo();
     command.current_dir(root).arg("build");
     match features {
@@ -521,7 +521,7 @@ fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
-fn target_dir(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn target_dir(root: &Path) -> Result<PathBuf, String> {
     let output = cargo()
         .current_dir(root)
         .args(["metadata", "--format-version", "1", "--no-deps"])

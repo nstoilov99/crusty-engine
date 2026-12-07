@@ -82,6 +82,9 @@ conversation use these words with exactly these meanings.
 - **Host input**: input as the client receives it, from the window or from
   a replay (`HostInput`). Real and replayed input are handled by the same
   `handle_input`.
+- **Smoke run**: the client or the editor started with `--smoke`: a real
+  window and swapchain, 120 frames, one resize, and an exit code. It proves
+  the window path, not what was drawn (`cargo xtask smoke`).
 - **Replay**: a script that drives a headless run: steps tied to frame
   numbers (`tests/visual/replays/*.replay.ron`, `--replay`).
 - **Step**: one line of a replay: input (`Click`, `Tap`, `Type`, `Drag`), a
