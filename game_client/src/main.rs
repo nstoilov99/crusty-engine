@@ -23,6 +23,7 @@ mod prediction;
 mod render_loop;
 mod replay;
 mod replication;
+mod smoke;
 mod systems;
 mod world_population;
 
@@ -57,11 +58,15 @@ struct GameApp {
     /// When the last frame was pumped — lets window events re-drive frames
     /// while an OS modal move/resize loop starves `about_to_wait`.
     last_frame: std::time::Instant,
+    /// `--smoke`: this run ends itself (`smoke`).
+    smoke: bool,
+    /// Why the window or the app could not be made: the process's error.
+    start_failure: Option<String>,
 }
 
 #[cfg(feature = "editor")]
 impl GameApp {
-    fn new(window_config: WindowConfig, runtime_flags: EditorRuntimeFlags) -> Self {
+    fn new(window_config: WindowConfig, runtime_flags: EditorRuntimeFlags, smoke: bool) -> Self {
         Self {
             window: None,
             app: None,
@@ -70,7 +75,17 @@ impl GameApp {
             should_exit: false,
             is_minimized: false,
             last_frame: std::time::Instant::now(),
+            smoke,
+            start_failure: None,
         }
+    }
+
+    /// How the windowed run went, once the event loop has ended: a start
+    /// that failed, or what a `--smoke` run found.
+    fn outcome(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let run = self.app.as_ref().zip(self.window.as_deref());
+        let run = run.and_then(|(app, window)| Some((app.smoke.as_ref()?, window, app.rendered())));
+        smoke::outcome(self.start_failure.as_deref(), self.smoke, run)
     }
 
     /// Pump one frame from a window event if the normal `about_to_wait`
@@ -112,7 +127,7 @@ impl ApplicationHandler for GameApp {
         let window = match event_loop.create_window(window_attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                eprintln!("Failed to create window: {}", e);
+                self.start_failure = Some(format!("Failed to create window: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -123,13 +138,14 @@ impl ApplicationHandler for GameApp {
             self.runtime_flags,
             plugin::client_plugin_set(),
         ) {
-            Ok(app) => {
+            Ok(mut app) => {
                 app.print_controls();
                 println!("Engine ready!\n");
+                app.smoke = self.smoke.then(smoke::Smoke::default);
                 self.app = Some(app);
             }
             Err(e) => {
-                eprintln!("Failed to initialize application: {}", e);
+                self.start_failure = Some(format!("Failed to initialize application: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -215,6 +231,17 @@ impl ApplicationHandler for GameApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.run_frame(event_loop);
 
+        if let (Some(app), Some(window)) = (self.app.as_mut(), self.window.as_ref()) {
+            // Only a smoke run reads the render thread's health.
+            let rendered = app.smoke.is_some().then(|| app.rendered());
+            if let (Some(run), Some(rendered)) = (app.smoke.as_mut(), rendered) {
+                if !self.is_minimized && smoke::step(run, window, &rendered) {
+                    self.should_exit = true;
+                    event_loop.exit();
+                }
+            }
+        }
+
         // Plugin Manager ▸ Relaunch now (39.8 §5.6). Checked after the frame
         // that drew the button: it saves, spawns the replacement, and then we
         // take the ordinary exit path so `exiting` still runs.
@@ -258,6 +285,9 @@ impl GameApp {
 
         if let Err(e) = editor_frame(app) {
             eprintln!("Render error: {}", e);
+            if let Some(run) = app.smoke.as_mut() {
+                run.fail(format!("the frame did not render: {e}"));
+            }
         }
 
         // Torn-off crusty float windows (own swapchains, main thread).
@@ -402,17 +432,31 @@ struct GameApp {
     app: Option<standalone::StandaloneApp>,
     should_exit: bool,
     is_minimized: bool,
+    /// `--smoke`: this run ends itself (`smoke`).
+    smoke: bool,
+    /// Why the window or the game could not be made: the process's error.
+    start_failure: Option<String>,
 }
 
 #[cfg(not(feature = "editor"))]
 impl GameApp {
-    fn new() -> Self {
+    fn new(smoke: bool) -> Self {
         Self {
             window: None,
             app: None,
             should_exit: false,
             is_minimized: false,
+            smoke,
+            start_failure: None,
         }
+    }
+
+    /// How the windowed run went, once the event loop has ended: a start
+    /// that failed, or what a `--smoke` run found.
+    fn outcome(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let run = self.app.as_ref().zip(self.window.as_deref());
+        let run = run.and_then(|(app, window)| Some((app.smoke.as_ref()?, window, app.rendered())));
+        smoke::outcome(self.start_failure.as_deref(), self.smoke, run)
     }
 }
 
@@ -431,7 +475,7 @@ impl ApplicationHandler for GameApp {
         let window = match event_loop.create_window(window_attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                eprintln!("Failed to create window: {}", e);
+                self.start_failure = Some(format!("Failed to create window: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -441,12 +485,13 @@ impl ApplicationHandler for GameApp {
             headless::Start::Window(window.clone()),
             plugin::client_plugin_set(),
         ) {
-            Ok(app) => {
+            Ok(mut app) => {
                 println!("Game ready!");
+                app.smoke = self.smoke.then(smoke::Smoke::default);
                 self.app = Some(app);
             }
             Err(e) => {
-                eprintln!("Failed to initialize game: {}", e);
+                self.start_failure = Some(format!("Failed to initialize game: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -512,6 +557,18 @@ impl ApplicationHandler for GameApp {
 
         if let Err(e) = standalone_frame(app) {
             eprintln!("Render error: {}", e);
+            if let Some(run) = app.smoke.as_mut() {
+                run.fail(format!("the frame did not render: {e}"));
+            }
+        }
+        // Only a smoke run reads the render thread's health.
+        let rendered = app.smoke.is_some().then(|| app.rendered());
+        if let (Some(run), Some(rendered), Some(window)) =
+            (app.smoke.as_mut(), rendered, self.window.as_ref())
+        {
+            if smoke::step(run, window, &rendered) {
+                event_loop.exit();
+            }
         }
 
         // Task 41.5 P0: --bench-secs wrote its baseline; exit cleanly.
@@ -579,8 +636,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // No window and no event loop: this must work with no display server.
+    let smoke = smoke::requested(&args);
     if let Some(options) = headless::HeadlessOptions::from_args(&args)? {
+        if smoke {
+            return Err("--smoke runs in a window: leave --headless out".into());
+        }
         return run_headless(options, &args);
+    }
+    if smoke {
+        smoke::check_args(&args)?;
+        // No saved window, layout or preferences: the run starts the same
+        // way on every machine and leaves the checkout as it found it.
+        rust_engine::engine::utils::user_files::ignore();
     }
 
     let event_loop = EventLoop::new()?;
@@ -599,15 +666,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut game_app = {
         let window_config = WindowConfig::load_or_default();
         let runtime_flags = EditorRuntimeFlags::from_args(&args);
-        GameApp::new(window_config, runtime_flags)
+        GameApp::new(window_config, runtime_flags, smoke)
     };
 
     #[cfg(not(feature = "editor"))]
-    let mut game_app = GameApp::new();
+    let mut game_app = GameApp::new(smoke);
 
     event_loop.run_app(&mut game_app)?;
 
-    Ok(())
+    game_app.outcome()
 }
 
 /// Run `options.frames` frames with no window, then return. A failed frame

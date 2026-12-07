@@ -93,6 +93,8 @@ pub struct StandaloneApp {
     stress_anim: usize,
     /// Task 41.5 P0: `--bench-secs S` — per-frame metric collector.
     bench: Option<crate::bench::BenchRun>,
+    /// `--smoke`: the run that is watching this window, if one is.
+    pub smoke: Option<crate::smoke::Smoke>,
     /// Task 41.6 D4: true while Escape has released the cursor.
     cursor_released: bool,
     /// Task 41.6 D10: the offline / fallback scene, `--scene <content-relative
@@ -163,7 +165,10 @@ impl StandaloneApp {
         // so a net session starts sceneless and loads the world once the
         // handshake delivers it (`load_world` below). Offline runs load the
         // demo scene right after construction.
-        let net = if headless.is_some() {
+        // A smoke run is as unattended as a headless one: it waits for no
+        // server, and it leaves the mouse of whoever is at the desk alone.
+        let smoke = crate::smoke::requested(&args);
+        let net = if headless.is_some() || smoke {
             None
         } else {
             crate::net::NetSession::from_args_or_config(&args)
@@ -458,6 +463,7 @@ impl StandaloneApp {
             plane_mesh_index,
             cube_mesh_index,
             stress_anim: bench_flags.stress_anim,
+            smoke: None,
             bench: bench_flags
                 .bench_secs
                 .map(|s| crate::bench::BenchRun::new(s, bench_flags.stress_anim)),
@@ -465,7 +471,7 @@ impl StandaloneApp {
             offline_scene,
         };
         // D4: mouse look from the first frame; bench runs are unattended.
-        if bench_flags.bench_secs.is_none() && app.output.window().is_some() {
+        if bench_flags.bench_secs.is_none() && !smoke && app.output.window().is_some() {
             app.set_cursor_captured(true);
         }
         if app.net.is_none() {
@@ -798,6 +804,9 @@ impl StandaloneApp {
                             dimensions[0] as f32,
                             dimensions[1] as f32,
                         );
+                        if let Some(smoke) = &mut self.smoke {
+                            smoke.swapchain_recreated(*dimensions);
+                        }
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError { message } => {
                         // eprintln — no logger installed, log:: is invisible.
@@ -912,6 +921,11 @@ impl StandaloneApp {
     /// exits cleanly (code 0).
     pub fn bench_finished(&self) -> bool {
         self.bench.as_ref().is_some_and(|b| b.finished())
+    }
+
+    /// What the render thread has done, for a `--smoke` run.
+    pub fn rendered(&self) -> crate::smoke::Rendered {
+        crate::smoke::Rendered::of(self.render_thread.as_ref())
     }
 }
 

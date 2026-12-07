@@ -358,6 +358,8 @@ pub struct App {
     /// it there ([`replay::Host::take_script_error`](crate::replay::Host)).
     /// Only the dock sets it, and this whole module is editor-only.
     script_error: Option<String>,
+    /// `--smoke`: the run that is watching this window, if one is.
+    pub smoke: Option<crate::smoke::Smoke>,
     /// A dock layout can name per-file editor tabs whose documents nothing has
     /// opened — on startup it always does, since the layout is restored from
     /// disk while the state maps start empty. Set here and whenever tabs are
@@ -1131,6 +1133,7 @@ impl App {
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
+            smoke: None,
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
@@ -1163,6 +1166,11 @@ impl App {
         }
         app.apply_editor_prefs(true);
         Ok(app)
+    }
+
+    /// What the render thread has done, for a `--smoke` run.
+    pub fn rendered(&self) -> crate::smoke::Rendered {
+        crate::smoke::Rendered::of(self.core.render_thread.as_ref())
     }
 
     pub fn print_controls(&self) {
@@ -2771,6 +2779,9 @@ impl App {
                     rust_engine::engine::rendering::frame_packet::RenderEvent::SwapchainRecreated { dimensions } => {
                         log::info!("editor: swapchain recreated to {}x{}", dimensions[0], dimensions[1]);
                         self.editor.viewport.pending_sync = true;
+                        if let Some(smoke) = &mut self.smoke {
+                            smoke.swapchain_recreated(dimensions);
+                        }
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError { message } => {
                         // Surface on the terminal and in the editor console —
