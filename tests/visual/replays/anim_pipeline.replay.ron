@@ -1,0 +1,36 @@
+// The animation pipeline canvas of content/graphs/locomotion_demo.animgraph:
+// open it, frame a pipeline node, then open the state machine that feeds
+// the pipeline and frame one of its states.
+(steps: [
+    (frame: 3, do: Click(widget: "status/Assets")),
+    (frame: 8, do: Click(widget: "dock/assets/search")),
+    (frame: 12, do: Type("locomotion_demo.animgraph")),
+    (frame: 14, do: DoubleClick(widget: "dock/assets/items/graphs|locomotion_demo.animgraph")),
+    (frame: 26, do: AssertNamed),
+    (frame: 26, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Output Pose")),
+    // The Preview tab plays the graph on the fixed time step.
+    (frame: 26, do: AssertWidget(widget: "dock/anim_preview/view")),
+    (frame: 26, do: Capture("opened")),
+
+    // A pipeline node, framed: its pins and its property rows.
+    (frame: 27, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body")),
+    (frame: 31, do: Tap(key: KeyF)),
+    (frame: 38, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body", checked: true)),
+    (frame: 38, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body/in/layer", checked: true)),
+    (frame: 38, do: AssertWidget(widget: "dock/graph_details/Weight", value: "aim")),
+    (frame: 39, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/Spline"))),
+    (frame: 42, do: Capture("pipeline")),
+
+    // The state machine is a canvas of its own in the same tab. Home fits
+    // the whole graph again, so that its node is in view.
+    (frame: 43, do: Tap(key: Home)),
+    (frame: 46, do: DoubleClick(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/State Machine")),
+    (frame: 56, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/breadcrumb/locomotion_demo.animgraph")),
+    (frame: 56, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Idle -> Locomotion")),
+    (frame: 56, do: AssertNamed),
+    (frame: 57, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Idle")),
+    (frame: 61, do: Tap(key: KeyF)),
+    (frame: 68, do: AssertWidget(widget: "dock/graph_details/Clip", value: "anims/Idle.anim")),
+    (frame: 69, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/breadcrumb/locomotion_demo.animgraph"))),
+    (frame: 72, do: Capture("state")),
+])

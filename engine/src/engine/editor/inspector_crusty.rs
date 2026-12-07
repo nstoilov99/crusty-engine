@@ -12,6 +12,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue, EyedropperState, Label,
     ScrollArea, SelectableValue, Slider, TextEdit,
@@ -784,7 +785,13 @@ fn asset_ref_field(
     let name_rect = Rect::from_min_size(Pos2::new(name_x, row.min.y), Vec2::new(name_w, FIELD_H));
     let pid = Id::new("asset_ref_picker").with(id_source);
     let open = Popup::is_open(ui, pid);
+    // The field is its picker's trigger: `Mesh Renderer/Mesh`, with the
+    // strip's buttons and the picker's rows under it.
+    ui.name_next(label);
     let trigger = ui.interact(pid.with("trigger"), name_rect);
+    if let Some(node) = ui.record(pid.with("trigger"), WidgetKind::ComboBox, label, name_rect) {
+        node.value = Some(path.clone());
+    }
     ui.painter()
         .rect_filled(name_rect, 3.0, style.palette.input);
     let border = if open {
@@ -867,7 +874,17 @@ fn asset_ref_field(
         |ui: &mut Ui, key: &str, icon: Option<TextureId>, mono: Option<&str>, enabled: bool| {
             let r = Rect::from_min_size(Pos2::new(bx, strip_y), Vec2::new(22.0, 18.0));
             bx += 26.0;
-            let resp = ui.interact(pid.with(key), r);
+            let resp = ui.named(label, |ui| {
+                ui.name_next(match key {
+                    "use_sel" => "use selection",
+                    other => other,
+                });
+                let resp = ui.interact(pid.with(key), r);
+                if let Some(node) = ui.record(pid.with(key), WidgetKind::Button, "", r) {
+                    node.enabled = enabled;
+                }
+                resp
+            });
             let style = ui.style();
             let fill = if resp.hovered && enabled {
                 style.palette.hover
@@ -933,15 +950,17 @@ fn asset_ref_field(
 
     // Picker popover (E3): search + type chip, list, actions, mono footer.
     if Popup::is_open(ui, pid) {
-        asset_ref_picker(
-            ui,
-            pid,
-            path,
-            allowed_types,
-            asset_browser,
-            icons,
-            name_rect,
-        );
+        ui.named(label, |ui| {
+            asset_ref_picker(
+                ui,
+                pid,
+                path,
+                allowed_types,
+                asset_browser,
+                icons,
+                name_rect,
+            )
+        });
     }
     ui.add_space(4.0);
 }
@@ -1051,6 +1070,7 @@ fn asset_ref_picker(
             .copied()
             .unwrap_or(false);
         ui.horizontal(|ui| {
+            ui.name_next("search");
             TextEdit::new(&mut search_text)
                 .width(inner_w - chip_w - 6.0)
                 .height(FIELD_H)
@@ -1088,7 +1108,11 @@ fn asset_ref_picker(
                          show_well: bool|
          -> bool {
             let r = ui.allocate(Vec2::new(inner_w, row_h));
-            let resp = ui.interact(pid.with(("entry", key)), r);
+            let entry_id = pid.with(("entry", key));
+            let resp = ui.interact(entry_id, r);
+            if let Some(node) = ui.record(entry_id, WidgetKind::Selectable, name, r) {
+                node.checked = Some(is_current);
+            }
             let style = ui.style();
             if is_current {
                 ui.painter()
@@ -1165,6 +1189,8 @@ fn asset_ref_picker(
                 *chosen = Some(String::new());
             }
             for (i, e) in entries.iter().enumerate() {
+                // An asset by its path: two of them can share a name.
+                ui.name_next(&e.path);
                 if entry_row(ui, i + 1, &e.name, e.thumb, path.as_str() == e.path, true) {
                     *chosen = Some(e.path.clone());
                 }
@@ -1191,6 +1217,9 @@ fn asset_ref_picker(
         let action_row = |ui: &mut Ui, key: &str, label: &str, enabled: bool| -> bool {
             let r = ui.allocate(Vec2::new(inner_w, row_h));
             let resp = ui.interact(pid.with(key), r);
+            if let Some(node) = ui.record(pid.with(key), WidgetKind::MenuItem, label, r) {
+                node.enabled = enabled;
+            }
             let style = ui.style();
             if resp.hovered && enabled {
                 ui.painter().rect_filled(r, 3.0, style.palette.hover);
@@ -1747,6 +1776,8 @@ fn edit_directional_light(
         property_row(ui, "Direction", |ui| {
             let field_bg = ui.style().palette.input;
             for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
+                // `Direction/x`, as a position's fields are named.
+                ui.name_next(&prefix[..1].to_lowercase());
                 DragValue::new(v)
                     .prefix(prefix)
                     .speed(0.01)
@@ -2304,6 +2335,8 @@ fn edit_animation_player(ui: &mut Ui, world: &mut World, entity: Entity) {
 
             ui.horizontal(|ui| {
                 let is_playing = player.state == PlaybackState::Playing;
+                // One name for the button's two labels.
+                ui.name_next("play");
                 if Button::new(if is_playing { "Stop" } else { "Play" })
                     .show(ui)
                     .clicked
@@ -2845,6 +2878,7 @@ fn render_add_component(
 
     let mut added = false;
     let dim = ui.style().palette.text_secondary;
+    ui.name_next("add component");
     ComboBox::new("add_component")
         .selected_text("Add Component...")
         .width(150.0)

@@ -234,6 +234,74 @@ mod editor {
         }
     }
 
+    /// A tab let go over no drop target would become a window of its own,
+    /// which a headless run cannot open: the run stops there and says so.
+    #[test]
+    fn a_tab_dropped_outside_every_target_stops_the_run() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let dir = scratch("replay-float");
+        let replay = write(
+            &dir,
+            "float.replay.ron",
+            "(steps: [
+                (frame: 3, do: MoveTo(Widget(\"dock/tabs/profiler\"))),
+                (frame: 4, do: MouseDown(Left)),
+                // Off the tab bar, and on none of the viewport's drop buttons,
+                // which sit around its centre.
+                (frame: 5, do: MoveTo(At(420, 170))),
+                (frame: 8, do: MouseUp(Left)),
+                (frame: 12, do: AssertWidget(widget: \"dock/tabs/profiler\")),
+            ])",
+        );
+        let output = client()
+            .args(SCENE)
+            .args(["--frames", "14", "--replay"])
+            .arg(&replay)
+            .output()
+            .expect("the client starts");
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+        let error = stderr(&output);
+        let last = error.lines().last().unwrap_or_default();
+        assert!(
+            last.contains("frame 8: tab 'profiler' was dropped outside every dock target"),
+            "{last}"
+        );
+    }
+
+    /// A document tab can be carried too. While it is out of the dock the
+    /// layout stays the document's: the panels of a graph are still there
+    /// to drop it beside.
+    #[test]
+    fn carrying_a_document_tab_keeps_its_layout() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const GRAPH: &str = "graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
+            (frame: 27, do: MoveTo(Widget(\"dock/tabs/{GRAPH}\"))),
+            (frame: 28, do: MouseDown(Left)),
+            (frame: 29, do: MoveTo(Widget(\"dock/graph_variables/filter\"))),
+            // Picked up: out of the dock, and the graph's side panels stay.
+            (frame: 33, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\", exists: false)),
+            (frame: 33, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
+            (frame: 33, do: AssertWidget(widget: \"dock/drop/viewport:0/tabs\")),
+            (frame: 34, do: MoveTo(Widget(\"dock/drop/viewport:0/tabs\"))),
+            (frame: 36, do: MouseUp(Left)),
+            (frame: 41, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\")),
+            (frame: 41, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
+            (frame: 41, do: AssertWidget(widget: \"dock/{GRAPH}/nodes/For Loop\")),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("carry-document", "43", Some(&steps));
+    }
+
     /// Run the editor with `--dump-ui`, after `replay` when there is one,
     /// and return the tree.
     fn dump(name: &str, frames: &str, replay: Option<&str>) -> serde_json::Value {
@@ -376,6 +444,636 @@ mod editor {
                 "no widget '{known}' among {paths:#?}"
             );
         }
+    }
+
+    /// The Assets tab: both views, the type filter, a folder's menu, an
+    /// asset's menu and the dialog that confirms a delete. `AssertNamed`
+    /// fails the run where a widget has no name of its own.
+    #[test]
+    fn the_asset_browser_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "walk-assets",
+            "70",
+            Some(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"status/Assets\")),
+                // The tab opens beside the Hierarchy: make room for its toolbar.
+                (frame: 6, do: Drag(from: Widget(\"dock/split/hierarchy+viewport:0\"), to: At(700, 300))),
+                (frame: 14, do: AssertNamed),
+                (frame: 15, do: Click(widget: \"dock/assets/folders/Content/expand\")),
+                (frame: 19, do: Click(widget: \"dock/assets/folders/graphs\")),
+                (frame: 24, do: AssertNamed),
+                (frame: 24, do: AssertWidget(widget: \"dock/assets/folders/graphs\", checked: true)),
+                (frame: 24, do: AssertWidget(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
+                (frame: 25, do: Click(widget: \"dock/assets/path/Content\")),
+                (frame: 29, do: Click(widget: \"dock/assets/list view\")),
+                (frame: 34, do: AssertNamed),
+                (frame: 34, do: AssertWidget(widget: \"dock/assets/list view\", checked: true)),
+                (frame: 35, do: Click(widget: \"dock/assets/type\")),
+                (frame: 40, do: AssertNamed),
+                (frame: 40, do: AssertWidget(widget: \"dock/assets/type/All Types\")),
+                (frame: 41, do: Tap(key: Escape)),
+                (frame: 44, do: RightClick(widget: \"dock/assets/folders/Content\")),
+                (frame: 49, do: AssertNamed),
+                (frame: 49, do: AssertWidget(widget: \"dock/assets/folders/Content/context/Create\")),
+                (frame: 50, do: Tap(key: Escape)),
+                // An asset further down the list is not drawn until the
+                // list is scrolled or filtered.
+                (frame: 52, do: AssertWidget(widget: \"dock/assets/items/textures|sprite.png\")),
+                (frame: 53, do: Click(widget: \"dock/assets/search\")),
+                (frame: 57, do: Type(\"Defeated\")),
+                (frame: 59, do: RightClick(widget: \"dock/assets/items/Defeated.anim\")),
+                (frame: 64, do: AssertNamed),
+                (frame: 64, do: Click(widget: \"dock/assets/items/Defeated.anim/context/Delete\")),
+            ])",
+            ),
+        );
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in [
+            "dock/assets/search",
+            "dock/assets/rescan",
+            "dock/assets/items/sort by Name",
+            "dock/assets/Delete Asset/Cancel",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
+    /// Steps that open `asset` (a path under `content/`) from the Assets
+    /// tab, starting at `frame`: 16 frames.
+    fn open_asset(frame: u64, asset: &str) -> String {
+        let item = format!("dock/assets/items/{}", asset.replace('/', "|"));
+        let file = asset.rsplit('/').next().unwrap_or(asset);
+        format!(
+            "(frame: {}, do: Click(widget: \"dock/assets/search\")),
+             (frame: {}, do: Type(\"{file}\")),
+             (frame: {}, do: DoubleClick(widget: \"{item}\")),",
+            frame,
+            frame + 4,
+            frame + 6
+        )
+    }
+
+    /// The graph editor on a script graph: the canvas with its nodes, pins
+    /// and values, both variable lists, the menus, the node palette, and
+    /// the dialog a changed graph asks before it closes.
+    #[test]
+    fn the_graph_editor_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const TAB: &str = "dock/graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: AssertNamed),
+            // Variables: a row, its details, the add menu and a draft.
+            (frame: 27, do: Click(widget: \"dock/graph_variables/steps\")),
+            (frame: 32, do: AssertNamed),
+            (frame: 32, do: AssertWidget(widget: \"dock/graph_variables/details/type\", value: \"Int\")),
+            (frame: 33, do: Click(widget: \"dock/graph_variables/add\")),
+            (frame: 38, do: AssertNamed),
+            (frame: 39, do: Click(widget: \"dock/graph_variables/add/Add Variable\")),
+            (frame: 44, do: AssertNamed),
+            (frame: 44, do: AssertWidget(widget: \"dock/graph_variables/new variable/name\")),
+            (frame: 45, do: Tap(key: Escape)),
+            // A node's menu, the canvas's menu, the palette.
+            (frame: 48, do: RightClick(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 53, do: AssertNamed),
+            (frame: 53, do: AssertWidget(widget: \"{TAB}/context/Break all links\", enabled: true)),
+            (frame: 54, do: Tap(key: Escape)),
+            // A spot with no node and no wire under it.
+            (frame: 57, do: MoveTo(At(900, 450))),
+            (frame: 58, do: MouseDown(Right)),
+            (frame: 59, do: MouseUp(Right)),
+            (frame: 62, do: AssertNamed),
+            (frame: 63, do: Click(widget: \"{TAB}/context/Add Node…\")),
+            (frame: 69, do: AssertNamed),
+            // With a menu open the nodes are still in the tree.
+            (frame: 69, do: AssertWidget(widget: \"{TAB}/nodes/Print#2\")),
+            (frame: 70, do: Type(\"print\")),
+            (frame: 74, do: AssertNamed),
+            (frame: 74, do: AssertWidget(widget: \"{TAB}/palette/print\", text: \"Print\")),
+            (frame: 75, do: Tap(key: Escape)),
+            // Framed, a node shows its pins and values.
+            (frame: 78, do: Click(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 82, do: Tap(key: KeyF)),
+            (frame: 88, do: AssertNamed),
+            (frame: 88, do: AssertWidget(widget: \"{TAB}/nodes/For Loop\", checked: true)),
+            (frame: 88, do: AssertWidget(widget: \"{TAB}/nodes/For Loop/values/last\", value: \"3\")),
+            (frame: 88, do: AssertWidget(widget: \"{TAB}/nodes/For Loop/out/body\", checked: true)),
+            // Moved, the graph is changed, and closing it asks first.
+            (frame: 89, do: Drag(from: Widget(\"{TAB}/nodes/For Loop\"), to: At(760, 420))),
+            (frame: 97, do: Click(widget: \"dock/tabs/graph:graphs|runner_demo.graph/close\")),
+            (frame: 102, do: AssertNamed),
+            (frame: 102, do: Click(widget: \"Unsaved Graph/Cancel\")),
+            (frame: 107, do: AssertWidget(widget: \"Unsaved Graph\", exists: false)),
+            (frame: 107, do: AssertWidget(widget: \"{TAB}/nodes/For Loop\")),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("walk-graph", "109", Some(&steps));
+    }
+
+    /// What the graph canvas opens from the keyboard: the find bar, a
+    /// group and its rename field.
+    #[test]
+    fn the_graph_canvas_overlays_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const TAB: &str = "dock/graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: Click(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 30, do: Tap(key: KeyF, with: [ControlLeft])),
+            (frame: 36, do: AssertNamed),
+            (frame: 36, do: AssertWidget(widget: \"{TAB}/find\")),
+            (frame: 37, do: Tap(key: Escape)),
+            (frame: 40, do: Click(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 44, do: Tap(key: KeyC)),
+            (frame: 50, do: AssertNamed),
+            (frame: 50, do: AssertWidget(widget: \"{TAB}/group 1\")),
+            // The new group is selected: F2 renames it.
+            (frame: 51, do: Tap(key: F2)),
+            (frame: 57, do: AssertNamed),
+            (frame: 57, do: AssertWidget(widget: \"{TAB}/edit text\")),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("walk-graph-overlays", "59", Some(&steps));
+    }
+
+    /// An animation graph: the pipeline canvas with the Preview tab and
+    /// the parameter strip, the Details of a node, the state machine, and
+    /// a transition's rule, which is a second canvas in the same tab.
+    #[test]
+    fn the_animation_canvases_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const TAB: &str = "dock/graph:graphs|locomotion_demo.animgraph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: AssertNamed),
+            (frame: 26, do: AssertWidget(widget: \"{TAB}/params/speed\", value: \"0\")),
+            (frame: 26, do: AssertWidget(widget: \"dock/anim_preview/play\")),
+            (frame: 27, do: Click(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 32, do: AssertNamed),
+            (frame: 32, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"aim\")),
+            // Into the state machine: states and transitions.
+            (frame: 33, do: DoubleClick(widget: \"{TAB}/nodes/State Machine\")),
+            (frame: 44, do: AssertNamed),
+            (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/ENTRY\")),
+            (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
+            (frame: 45, do: Click(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
+            (frame: 50, do: AssertNamed),
+            (frame: 50, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15\")),
+            // The rule opens over the machine: both canvases are in the tree.
+            (frame: 51, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
+            (frame: 62, do: AssertNamed),
+            (frame: 62, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
+            (frame: 62, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
+            (frame: 63, do: Click(widget: \"{TAB}/close rule\")),
+            (frame: 68, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result\", exists: false)),
+            // Back out by the breadcrumb.
+            (frame: 69, do: Click(widget: \"{TAB}/breadcrumb/locomotion_demo.animgraph\")),
+            (frame: 74, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 74, do: AssertNamed),
+        ])",
+            open = open_asset(8, "graphs/locomotion_demo.animgraph"),
+        );
+        dump("walk-anim", "76", Some(&steps));
+    }
+
+    /// The other document editors, each on a file of its kind: the first
+    /// screen, and one or two things opened from it.
+    #[test]
+    fn the_document_editors_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        // (file, last frame, steps after the document opened at frame 26)
+        let documents = [
+            (
+                "curves/duck_hop.curve",
+                62,
+                "(frame: 27, do: Click(widget: \"{TAB}/keys/2\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Interp/Linear\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Tangent/Linear\")),
+                 (frame: 33, do: RightClick(widget: \"{TAB}/keys/2\")),
+                 (frame: 38, do: AssertNamed),
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/context/Cubic\")),
+                 (frame: 39, do: Tap(key: Escape)),
+                 (frame: 42, do: Click(widget: \"{TAB}/add track\")),
+                 (frame: 47, do: AssertNamed),
+                 (frame: 47, do: AssertWidget(widget: \"{TAB}/new track\")),
+                 (frame: 48, do: Tap(key: Escape)),
+                 (frame: 52, do: DoubleClick(widget: \"{TAB}/tracks/lean\")),
+                 (frame: 60, do: AssertNamed),
+                 (frame: 60, do: AssertWidget(widget: \"{TAB}/rename track\", value: \"Lean\")),",
+            ),
+            (
+                "blendspaces/locomotion.blendspace",
+                40,
+                "(frame: 27, do: Click(widget: \"{TAB}/points/2\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/x axis/Max\", value: \"6.00\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate\", value: \"1.00\")),
+                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip\")),
+                 (frame: 38, do: AssertNamed),
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/anims|Idle.anim\")),",
+            ),
+            (
+                "Defeated.mesh",
+                36,
+                "(frame: 27, do: Click(widget: \"{TAB}/[0] Beta_HighLimbsGeoSG3/material\")),
+                 (frame: 33, do: AssertNamed),
+                 (frame: 33, do: AssertWidget(widget: \"{TAB}/[0] Beta_HighLimbsGeoSG3/material/None\", checked: false)),
+                 (frame: 33, do: AssertWidget(widget: \"{TAB}/save\", enabled: false)),",
+            ),
+            (
+                "Shoot.inputaction",
+                36,
+                "(frame: 27, do: Click(widget: \"{TAB}/modifiers/add\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/modifiers/add/Negate\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Value Type\", value: \"Digital\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/triggers/1/remove\")),",
+            ),
+            (
+                "NewMappingContext.mappingcontext",
+                52,
+                "(frame: 27, do: Click(widget: \"{TAB}/entry 1/binding 1/details\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 33, do: Click(widget: \"{TAB}/entry 1/binding 1/details/modifiers/add\")),
+                 (frame: 38, do: AssertNamed),
+                 (frame: 39, do: Click(widget: \"{TAB}/entry 1/binding 1/details/modifiers/add/DeadZone\")),
+                 (frame: 44, do: AssertNamed),
+                 (frame: 44, do: AssertWidget(widget: \"{TAB}/entry 1/binding 1/details/modifiers/1/kind\", value: \"Radial\")),
+                 (frame: 45, do: Click(widget: \"{TAB}/entry 1/binding 1/listen\")),
+                 (frame: 50, do: AssertNamed),
+                 (frame: 50, do: AssertWidget(widget: \"{TAB}/Cancel\")),",
+            ),
+        ];
+        for (file, last, steps) in documents {
+            // The input editors key their tab by the file's path from the
+            // working directory; the others by its path under `content/`.
+            let tab = match file.rsplit('.').next() {
+                Some("curve") => format!("dock/curve:{}", file.replace('/', "|")),
+                Some("blendspace") => format!("dock/blendspace:{}", file.replace('/', "|")),
+                Some("mesh") => format!("dock/mesh:{file}"),
+                Some("inputaction") => format!("dock/ia:content|{file}"),
+                _ => format!("dock/mc:content|{file}"),
+            };
+            let steps = format!(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"status/Assets\")),
+                {open}
+                (frame: 26, do: AssertNamed),
+                {steps}
+            ])",
+                open = open_asset(8, file),
+                steps = steps.replace("{TAB}", &tab),
+            );
+            let name = format!("walk-{}", file.replace(['/', '.'], "-"));
+            dump(&name, &(last + 2).to_string(), Some(&steps));
+        }
+    }
+
+    /// The Input Settings tab, which the command palette opens, with an
+    /// action and a mapping entry unfolded.
+    #[test]
+    fn the_input_settings_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "walk-input-settings",
+            "34",
+            Some(
+                "(steps: [
+                (frame: 3, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+                (frame: 9, do: Type(\"Open Settings\")),
+                (frame: 12, do: Tap(key: Enter)),
+                (frame: 20, do: AssertNamed),
+                (frame: 21, do: Click(widget: \"dock/input_settings/Actions/move\")),
+                (frame: 26, do: AssertNamed),
+                (frame: 27, do: Click(widget: \"dock/input_settings/Mapping Contexts/global/entry 1\")),
+                (frame: 32, do: AssertNamed),
+            ])",
+            ),
+        );
+        let paths = paths(&tree);
+        for known in [
+            "dock/input_settings/Actions/move/Value Type",
+            "dock/input_settings/Actions/move/triggers/add",
+            "dock/input_settings/Mapping Contexts/global/Priority",
+            "dock/input_settings/Mapping Contexts/global/entry 1/binding 1/input",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
+    /// Steps that click each of `categories` in the settings window
+    /// `window` and check its page, from `frame`: five frames each.
+    fn each_category(window: &str, categories: &[&str], frame: u64) -> String {
+        let mut steps = String::new();
+        for (i, category) in categories.iter().enumerate() {
+            let at = frame + i as u64 * 5;
+            // `checked` shows that the page did change.
+            steps += &format!(
+                "(frame: {at}, do: Click(widget: \"{window}/categories/{category}\")),
+                 (frame: {after}, do: AssertWidget(widget: \"{window}/categories/{category}\", checked: true)),
+                 (frame: {after}, do: AssertNamed),",
+                after = at + 4
+            );
+        }
+        steps
+    }
+
+    /// Editor Preferences and Project Settings, page by page. The Plugins
+    /// page of Project Settings is the plugin manager.
+    #[test]
+    fn the_settings_windows_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let preferences = [
+            "Appearance",
+            "Viewport",
+            "Snapping",
+            "Editing",
+            "Asset Browser",
+            "Console",
+            "Play",
+            "Performance",
+            "Keyboard Shortcuts",
+            "Graph",
+        ];
+        let project = [
+            "Project",
+            "Maps & Modes",
+            "Physics",
+            "Networking",
+            "Streaming",
+            "Build",
+            "Plugins",
+        ];
+        for (name, item, window, categories, known) in [
+            (
+                "walk-preferences",
+                "Editor Preferences…",
+                "Editor Preferences",
+                &preferences[..],
+                // The last page is Graph, whose two wire sections have the
+                // same rows.
+                [
+                    "Editor Preferences/Wire style/Manhattan",
+                    "Editor Preferences/Execution wires/Wire style/Manhattan",
+                ],
+            ),
+            (
+                "walk-project-settings",
+                "Project Settings…",
+                "Project Settings",
+                &project[..],
+                [
+                    "Project Settings/show/Enabled",
+                    "Project Settings/plugins/physics_rapier/enabled",
+                ],
+            ),
+        ] {
+            let steps = format!(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"menu/Edit\")),
+                (frame: 7, do: Click(widget: \"menu/Edit/{item}\")),
+                (frame: 11, do: AssertNamed),
+                {pages}
+            ])",
+                pages = each_category(window, categories, 12),
+            );
+            let frames = 12 + categories.len() as u64 * 5 + 2;
+            let tree = dump(name, &frames.to_string(), Some(&steps));
+            let paths = paths(&tree);
+            for path in known {
+                assert!(paths.contains(&path), "no widget '{path}' among {paths:#?}");
+            }
+        }
+    }
+
+    /// The dialogs: Build Game, the command palette, Save Scene As, a
+    /// toast, Anim Events, and Import, which a dropped model file opens.
+    /// Each is opened, checked and closed without its action.
+    #[test]
+    fn the_dialogs_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"menu/File\")),
+            (frame: 7, do: Click(widget: \"menu/File/Build Game\")),
+            (frame: 12, do: AssertNamed),
+            (frame: 12, do: AssertWidget(widget: \"menu/File/Build Game/Target\", value: \"Standalone\")),
+            (frame: 13, do: Tap(key: Escape)),
+            (frame: 15, do: Tap(key: Escape)),
+
+            (frame: 18, do: Click(widget: \"status/command\")),
+            (frame: 23, do: AssertNamed),
+            (frame: 24, do: Type(\"Save Scene As\")),
+            (frame: 27, do: AssertWidget(widget: \"command palette/File: Save Scene As\", checked: true)),
+            (frame: 28, do: Tap(key: Enter)),
+            (frame: 34, do: AssertNamed),
+            (frame: 34, do: AssertWidget(widget: \"Save Scene As/name\", value: \"locomotion_demo\")),
+            (frame: 35, do: Click(widget: \"Save Scene As/Cancel\")),
+
+            // A command the editor does not have yet answers with a toast
+            // (and this one opens the Assets tab, which Anim Events needs).
+            (frame: 40, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+            (frame: 45, do: Type(\"Open Scene\")),
+            (frame: 48, do: Tap(key: Enter)),
+            (frame: 54, do: AssertNamed),
+            (frame: 54, do: AssertWidget(widget: \"toasts/1\")),
+            (frame: 55, do: Click(widget: \"toasts/1/close\")),
+            (frame: 60, do: AssertWidget(widget: \"toasts/1\", exists: false)),
+
+            (frame: 61, do: DropFiles([\"content/Defeated.fbx\"])),
+            (frame: 68, do: AssertNamed),
+            (frame: 68, do: AssertWidget(widget: \"Import Model/Up Axis\")),
+            (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
+            (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
+
+            (frame: 75, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
+            {open}
+            (frame: 98, do: AssertNamed),
+            (frame: 99, do: Click(widget: \"Anim Events/Add Marker\")),
+            (frame: 104, do: AssertNamed),
+            (frame: 104, do: AssertWidget(widget: \"Anim Events/markers/1/time\")),
+            (frame: 105, do: Click(widget: \"Anim Events/Cancel\")),
+            (frame: 110, do: AssertWidget(widget: \"Anim Events\", exists: false)),
+        ])",
+            open = open_asset(80, "Defeated.anim"),
+        );
+        dump("walk-dialogs", "112", Some(&steps));
+    }
+
+    /// The popups of the default layout: a tab's menu, the play settings,
+    /// the Hierarchy's rename field, the Inspector's Add Component menu and
+    /// a colour picker.
+    #[test]
+    fn the_popups_of_the_default_layout_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        dump(
+            "walk-popups",
+            "62",
+            Some(
+                "(steps: [
+                (frame: 3, do: RightClick(widget: \"dock/tabs/console\")),
+                (frame: 8, do: AssertNamed),
+                (frame: 8, do: AssertWidget(widget: \"dock/tabs/console/context/Close\")),
+                (frame: 9, do: Tap(key: Escape)),
+                (frame: 21, do: Click(widget: \"menu/play settings\")),
+                (frame: 26, do: AssertNamed),
+                (frame: 26, do: AssertWidget(widget: \"menu/play settings/Mode\")),
+                (frame: 27, do: Tap(key: Escape)),
+                (frame: 30, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+                (frame: 34, do: Tap(key: F2)),
+                (frame: 39, do: AssertNamed),
+                (frame: 39, do: AssertWidget(widget: \"dock/hierarchy/entities/Sun/rename\", value: \"Sun\")),
+                (frame: 40, do: Tap(key: Escape)),
+                (frame: 43, do: Click(widget: \"dock/inspector/add component\")),
+                (frame: 49, do: AssertNamed),
+                (frame: 49, do: AssertWidget(widget: \"dock/inspector/add component/Mesh Renderer\")),
+                (frame: 50, do: Tap(key: Escape)),
+                (frame: 53, do: Click(widget: \"dock/inspector/Directional Light/Color\")),
+                (frame: 60, do: AssertNamed),
+                (frame: 60, do: AssertWidget(widget: \"dock/inspector/Directional Light/Color/hex\", value: \"#FFFFFF\")),
+                (frame: 60, do: AssertWidget(widget: \"dock/inspector/Directional Light/Color/r\", value: \"255\")),
+            ])",
+            ),
+        );
+    }
+
+    /// The Inspector's sections: the ones the scene has, and each
+    /// component the Add Component menu offers. Nothing is saved.
+    #[test]
+    fn the_inspector_sections_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        // A filter that matches no row hides every section, so the menu's
+        // button stays where it is while sections are added behind it.
+        let add_all = |steps: &mut String, frame: &mut u64, components: &[&str]| {
+            *steps += &format!(
+                "(frame: {}, do: Click(widget: \"dock/inspector/filter\")),
+                 (frame: {}, do: Type(\"zzz\")),",
+                *frame,
+                *frame + 4
+            );
+            *frame += 7;
+            for component in components {
+                *steps += &format!(
+                    "(frame: {}, do: Click(widget: \"dock/inspector/add component\")),
+                     (frame: {}, do: Click(widget: \"dock/inspector/add component/{component}\")),",
+                    *frame,
+                    *frame + 4
+                );
+                *frame += 8;
+            }
+            *steps += &format!(
+                "(frame: {}, do: Click(widget: \"dock/inspector/filter\")),
+                 (frame: {}, do: Tap(key: KeyA, with: [ControlLeft])),
+                 (frame: {}, do: Tap(key: Backspace)),
+                 (frame: {}, do: AssertNamed),",
+                *frame,
+                *frame + 3,
+                *frame + 5,
+                *frame + 9
+            );
+            *frame += 9;
+            for component in components {
+                *steps += &format!(
+                    "(frame: {}, do: AssertWidget(widget: \"dock/inspector/{component}\")),",
+                    *frame
+                );
+            }
+            *frame += 1;
+        };
+        let mut steps = String::from(
+            "(frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
+             (frame: 8, do: AssertNamed),
+             (frame: 9, do: Click(widget: \"dock/inspector/Mesh Renderer/Mesh\")),
+             (frame: 15, do: AssertNamed),
+             (frame: 15, do: AssertWidget(widget: \"dock/inspector/Mesh Renderer/Mesh/__primitive__|Cube\", checked: true)),
+             (frame: 16, do: Tap(key: Escape)),
+             (frame: 19, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+             (frame: 24, do: AssertNamed),
+             (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
+             (frame: 25, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
+             (frame: 30, do: AssertNamed),",
+        );
+        let mut frame = 31;
+        add_all(
+            &mut steps,
+            &mut frame,
+            &[
+                "Mesh Renderer",
+                "Rigid Body",
+                "Collider",
+                "Graph Runner",
+                "Anim Graph Runner",
+                "Audio Emitter",
+                "Audio Listener",
+                "Static Collision",
+                "Character Movement",
+                "Player Input",
+                "Particle Effect",
+            ],
+        );
+        // A point light cannot share an entity with a camera.
+        steps += &format!(
+            "(frame: {frame}, do: Click(widget: \"dock/hierarchy/entities/Stair Landing\")),"
+        );
+        frame += 5;
+        add_all(&mut steps, &mut frame, &["Point Light"]);
+        // The skeleton is on the Player's child, and no menu adds one. The
+        // row is below the panel's edge until it is scrolled. (No entity
+        // of this scene has an Animation Player, the one section left out.)
+        steps += &format!(
+            "(frame: {}, do: Click(widget: \"dock/hierarchy/entities/Player/expand\")),
+             (frame: {}, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 21\"))),
+             (frame: {}, do: Scroll(-8)),
+             (frame: {}, do: Click(widget: \"dock/hierarchy/entities/Character Rig\")),
+             (frame: {at}, do: AssertNamed),
+             (frame: {at}, do: AssertWidget(widget: \"dock/inspector/Skeleton\")),",
+            frame,
+            frame + 4,
+            frame + 5,
+            frame + 8,
+            at = frame + 13,
+        );
+        frame += 14;
+        let steps = format!("(steps: [{steps}])");
+        dump("walk-inspector", &(frame + 1).to_string(), Some(&steps));
     }
 
     /// Each menu of the menu bar, open.

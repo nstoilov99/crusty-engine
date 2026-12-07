@@ -20,7 +20,7 @@ use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
 use crusty_gui::context::Ui;
-use crusty_gui::dock::{DockNode, DockState, Leaf};
+use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::Label;
@@ -672,7 +672,7 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         Pos2::new(slot.end_x + 4.0, slot.bar_rect.center().y - s * 0.5),
         Vec2::splat(s),
     );
-    let resp = ui.named("dock", |ui| {
+    let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.name_next("new tab");
         ui.interact(Id::ROOT.with("dock_new_tab"), rect)
     });
@@ -719,7 +719,7 @@ pub fn hide_tabs_button(
         return false;
     }
     // One per leaf, told apart by the leaf's first tab.
-    let resp = ui.named("dock", |ui| {
+    let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.named("hide tabs", |ui| {
             ui.name_next(&slot.anchor);
             ui.interact(Id::ROOT.with(("dock_hide_tabs", &slot.anchor)), rect)
@@ -789,32 +789,36 @@ pub fn tab_context_menu(
     };
     let (tabs, idx) = leaf_tabs(tree, &tab).unwrap_or((vec![tab.clone()], 0));
     let open_at = open.map(|(_, p)| p);
-    crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
-        ui.menu_group_header("Tab Options");
-        if ui.menu_item("Hide Tabs") {
-            act.hide_tabs = Some(tab.clone());
-        }
-        if ui.menu_item("Close") {
-            act.close.push(tab.clone());
-        }
-        if ui.menu_item_enabled("Close Tabs to the Left", idx > 0) {
-            act.close.extend(tabs[..idx].iter().cloned());
-        }
-        if ui.menu_item_enabled("Close Tabs to the Right", idx + 1 < tabs.len()) {
-            act.close.extend(tabs[idx + 1..].iter().cloned());
-        }
-        if ui.menu_item_enabled("Close Other Tabs", tabs.len() > 1) {
-            act.close
-                .extend(tabs.iter().filter(|t| **t != tab).cloned());
-        }
-        ui.separator();
-        // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
-        // rows stay in place, dimmed, so the menu never changes shape.
-        let _ = ui.menu_item_enabled("Unpin", false);
-        let _ = ui.menu_item_enabled("Split Right", false);
-        let _ = ui.menu_item_enabled("Move to New Window", false);
-        ui.separator();
-        let _ = ui.menu_item_enabled("Focus Viewport", false);
+    // The menu belongs to its tab: `dock/tabs/console/context/Close`.
+    let scope = tab.clone();
+    ui.named_in(&tab_scope(&scope), |ui| {
+        crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
+            ui.menu_group_header("Tab Options");
+            if ui.menu_item("Hide Tabs") {
+                act.hide_tabs = Some(tab.clone());
+            }
+            if ui.menu_item("Close") {
+                act.close.push(tab.clone());
+            }
+            if ui.menu_item_enabled("Close Tabs to the Left", idx > 0) {
+                act.close.extend(tabs[..idx].iter().cloned());
+            }
+            if ui.menu_item_enabled("Close Tabs to the Right", idx + 1 < tabs.len()) {
+                act.close.extend(tabs[idx + 1..].iter().cloned());
+            }
+            if ui.menu_item_enabled("Close Other Tabs", tabs.len() > 1) {
+                act.close
+                    .extend(tabs.iter().filter(|t| **t != tab).cloned());
+            }
+            ui.separator();
+            // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
+            // rows stay in place, dimmed, so the menu never changes shape.
+            let _ = ui.menu_item_enabled("Unpin", false);
+            let _ = ui.menu_item_enabled("Split Right", false);
+            let _ = ui.menu_item_enabled("Move to New Window", false);
+            ui.separator();
+            let _ = ui.menu_item_enabled("Focus Viewport", false);
+        })
     });
     act
 }

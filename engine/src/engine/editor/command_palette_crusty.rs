@@ -47,72 +47,76 @@ pub fn command_palette_panel(
         padding: Vec2::new(8.0, 8.0),
         spacing: 6.0,
     };
-    let (_, used) = ui.run_at(
-        scratch,
-        Direction::TopDown,
-        palette_id.with("root"),
-        opts,
-        |inner| {
-            inner.set_area(Some(area_id));
+    // `command palette/search`, and a command by its label under it.
+    let (_, used) = ui.named("command palette", |ui| {
+        ui.run_at(
+            scratch,
+            Direction::TopDown,
+            palette_id.with("root"),
+            opts,
+            |inner| {
+                inner.set_area(Some(area_id));
 
-            let out = TextEdit::new(&mut palette.query)
-                .hint("Search commands\u{2026}")
-                .width(inner.available().width())
-                .request_focus(std::mem::take(&mut palette.just_opened))
-                .keep_focus_on_submit(true)
-                .show_full(inner);
+                inner.name_next("search");
+                let out = TextEdit::new(&mut palette.query)
+                    .hint("Search commands\u{2026}")
+                    .width(inner.available().width())
+                    .request_focus(std::mem::take(&mut palette.just_opened))
+                    .keep_focus_on_submit(true)
+                    .show_full(inner);
 
-            let matches = registry.search(&palette.query);
-            if palette.selected >= matches.len() {
-                palette.selected = matches.len().saturating_sub(1);
-            }
+                let matches = registry.search(&palette.query);
+                if palette.selected >= matches.len() {
+                    palette.selected = matches.len().saturating_sub(1);
+                }
 
-            if out.cancelled {
-                should_close = true;
-            }
-            if out.nav_down {
-                palette.selected = (palette.selected + 1).min(matches.len().saturating_sub(1));
-            }
-            if out.nav_up {
-                palette.selected = palette.selected.saturating_sub(1);
-            }
-            if out.submitted {
-                if let Some(command) = matches.get(palette.selected) {
-                    selected_action = Some(command.action.clone());
+                if out.cancelled {
                     should_close = true;
                 }
-            }
-
-            inner.separator();
-            let list_h = ((matches.len() as f32) * ROW_H).clamp(ROW_H, MAX_LIST_H);
-            ScrollArea::new(list_h)
-                .auto_shrink(false)
-                .inset(0.0)
-                .spacing(0.0)
-                .show(inner, |ui| {
-                    if matches.is_empty() {
-                        let dim = ui.style().palette.text_secondary;
-                        crusty_gui::widgets::Label::new("No matching commands")
-                            .color(dim)
-                            .show(ui);
+                if out.nav_down {
+                    palette.selected = (palette.selected + 1).min(matches.len().saturating_sub(1));
+                }
+                if out.nav_up {
+                    palette.selected = palette.selected.saturating_sub(1);
+                }
+                if out.submitted {
+                    if let Some(command) = matches.get(palette.selected) {
+                        selected_action = Some(command.action.clone());
+                        should_close = true;
                     }
-                    for (index, command) in matches.iter().enumerate() {
-                        if command_row(ui, index == palette.selected, command.label.as_str()) {
-                            palette.selected = index;
-                            selected_action = Some(command.action.clone());
-                            should_close = true;
+                }
+
+                inner.separator();
+                let list_h = ((matches.len() as f32) * ROW_H).clamp(ROW_H, MAX_LIST_H);
+                ScrollArea::new(list_h)
+                    .auto_shrink(false)
+                    .inset(0.0)
+                    .spacing(0.0)
+                    .show(inner, |ui| {
+                        if matches.is_empty() {
+                            let dim = ui.style().palette.text_secondary;
+                            crusty_gui::widgets::Label::new("No matching commands")
+                                .color(dim)
+                                .show(ui);
                         }
-                    }
-                });
+                        for (index, command) in matches.iter().enumerate() {
+                            if command_row(ui, index == palette.selected, command.label.as_str()) {
+                                palette.selected = index;
+                                selected_action = Some(command.action.clone());
+                                should_close = true;
+                            }
+                        }
+                    });
 
-            inner.separator();
-            let hint = "\u{2191}\u{2193} navigate \u{00B7} Enter run \u{00B7} Esc close";
-            crusty_gui::widgets::Label::new(hint)
-                .size(style.fonts.small)
-                .color(style.palette.text_secondary)
-                .show(inner);
-        },
-    );
+                inner.separator();
+                let hint = "\u{2191}\u{2193} navigate \u{00B7} Enter run \u{00B7} Esc close";
+                crusty_gui::widgets::Label::new(hint)
+                    .size(style.fonts.small)
+                    .color(style.palette.text_secondary)
+                    .show(inner);
+            },
+        )
+    });
     let used_h = used.height();
 
     let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start..).collect();
@@ -162,6 +166,10 @@ fn command_row(ui: &mut Ui, selected: bool, label: &str) -> bool {
     let style = ui.style();
     let id = ui.alloc_id(label);
     let rect = ui.allocate(Vec2::new(ui.available().width(), ROW_H));
+
+    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::MenuItem, label, rect) {
+        node.checked = Some(selected);
+    }
 
     let hovered = ui.contains_pointer(rect);
     let pointer_pressed = ui.ctx().input.pointer_pressed;

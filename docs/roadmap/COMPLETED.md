@@ -3213,6 +3213,180 @@ their threads and left for the owner; they are in the ledger.
 - **`ROADMAP.md` ▸ Where we are** still says there is no frame capture. It
   is outside this task's row and section.
 
+### M11.4 Input replay and UI automation
+**Status:** ✅ **Complete** (2026-12-07), in two PRs:
+[#24](https://github.com/nstoilov99/crusty-engine/pull/24) (the mechanism,
+the default layout and two scenarios) and
+[#25](https://github.com/nstoilov99/crusty-engine/pull/25) (every other
+surface and three scenarios). Verified live on the agent machine and in the
+Linux CI job. Running it on Windows is not proven; M11.5 owns that.
+
+**Goal:** an agent drives the game and the editor from a script, and finds
+widgets by name instead of by pixel position.
+
+**What the roadmap said and what was true.** Checked against `79aa1c2`
+(part 1) and `8229ad0` (part 2):
+
+- **"Events are injected where `winit` events arrive."** A keyboard
+  `WindowEvent` cannot be built outside winit 0.30: `KeyEvent` and
+  `Modifiers` have private fields. Both apps now take an engine-owned
+  `HostInput`, which a window event is converted to and a replay builds.
+- **"The undo step uses a hierarchy delete."** A hierarchy delete could not
+  be undone: the Delete key and the context menu despawned with no command.
+  It goes through the undoable delete now (D6).
+- **"`crusty-gui` gives every widget a stable id path."** A widget's `Id` is
+  a hash seeded per process, so a path is a second thing: a string of names.
+- **The roadmap's example path `dock/inspector/transform/position.x`** is
+  `dock/inspector/Transform/Position/x`: names are the labels on screen.
+- **"The graph editor opened on `runner_demo.graph`"** opens at 18% zoom,
+  where nodes are 5 px bars with no pins. The scenario frames a node first.
+- **"Moving a panel in the dock layout"** by replay needed the dock's drop
+  buttons in the UI tree; they were painted, not widgets, and a tab let go
+  anywhere else was silently lost in a headless run.
+- **"Ids for every existing editor panel."** Part 1 checked the Inspector
+  with the Player selected and took that for the Inspector. Part 2 found
+  more component sections with unnamed widgets (the Mesh Renderer's asset
+  fields, the light's direction) and now adds every component type in a
+  test.
+
+**Commit map**
+
+| PR | Commit | Package |
+|---|---|---|
+| #24 | `2878b22` | `crusty-gui`: `ui_tree`, `named`, `name_next`, `record`; every built-in widget and the dock record themselves |
+| #24 | `096632a` | `HostInput`; `handle_input` in both apps |
+| #24 | `372878a` | The replay file and player, `--replay`, `--dump-ui`, named captures, asserts, `Context::widget_point` |
+| #24 | `742cc53` | Names for the default layout and the Inspector; `named_field`; the undoable hierarchy delete; the headless guards |
+| #24 | `1208785` | `xtask`: the `replay` field and the `content/` check; `editor_session` and `locomotion_walk` |
+| #24 | `1367bdc` to `21e34dc` | Failure messages, docs, the code review and five rounds of PR review |
+| #25 | `06f0a79` | The `AssertNamed` step |
+| #25 | `4d100c6` | The Assets tab |
+| #25 | `32329ce` | The graph editor and the animation canvases; `node` and `pin` kinds; `Ui::named_in`; a combo box takes its field's name |
+| #25 | `ea8b603` | `graph_editor` and `anim_pipeline`; the Assets grid ordered by path |
+| #25 | `22fcb53` | Dock drop targets; the carried panel's scope; a headless float is an error; `dock_move`; `verify` watches the root settings files |
+| #25 | `2b5ad0a` | The curve, blend space, mesh, input action and mapping context editors, and Input Settings |
+| #25 | `645c103` | The settings windows, the dialogs, the popups, the Inspector's sections; the `DropFiles` step |
+| #25 | `24d1a04`, `1dfd1f6` | The graph canvas's find bar and rename field; close-out docs |
+| #25 | later commits | The code review's fixes and the PR review rounds, listed in the PR description |
+
+**Decisions**
+
+- **D1 One engine-owned input event, `HostInput`,** holding winit's plain
+  value types. Each app has `handle_input(&HostInput)`: UI, then hotkeys,
+  then `InputManager`. Rejected: a synthetic `WindowEvent`, which cannot
+  carry a key.
+- **D2 A widget path is a string of names,** separate from `Id`: the scopes
+  a widget is drawn in, then its label or a given name. Every name is one
+  segment (`/` becomes `|`), so a name that comes from data needs no
+  escaping.
+- **D3 The tree is a flat list recorded during the frame.** Recording is
+  off unless a replay or `--dump-ui` asks. `Ui::interact` adds a region,
+  which a later `Ui::record` with the same `Id` completes.
+- **D4 A replay is RON, steps tied to frame numbers.** Input of frame N is
+  delivered before frame N and resolves widgets in the tree of frame N-1. A
+  press and its release are on different frames.
+- **D5 `--replay` and `--dump-ui` need `--headless`.** With a window,
+  frames are not on a fixed step.
+- **D6 The hierarchy's Delete is undoable,** which changes two things: it
+  deletes every selected entity, and while a graph, curve or blend-space
+  tab is active it no longer deletes the selected entity as well.
+- **D7 A scripted run must leave the project alone.** `verify` fails a
+  replay scenario after which `content/` or a `.ron` file beside it
+  changed. A headless editor refuses to start a build.
+- **D8 `AssertNamed` checks the tree where a replay stands,** and the panel
+  tests are replays that walk from surface to surface. Rejected: one
+  `--dump-ui` run per surface, which cannot check a menu or a dialog opened
+  on the way.
+- **D9 Lists name their rows by what they show:** an entity by its name, an
+  asset or a folder by its path under `content/`, a graph node by its
+  title (`#2` for a repeat, in node-id order), a transition by the states
+  it joins, a plugin and a shortcut by their ids. A hierarchy row, an
+  asset or a graph node that is scrolled away stays in the tree with an
+  empty rectangle (in part 1 such a row was left out of the tree).
+- **D10 A graph node is clicked on its header,** and a node whose header is
+  under another node is out of view. The centre of the body is often a pin
+  or a value field.
+- **D11 Drop targets are widgets while a tab is carried,** for every leaf.
+  A target is only the part of its button below the tab bar, where a
+  release does what the name says. A replay moves a tab in single steps.
+  Rejected: `Drag { from, to }`, whose target is looked up before the tab
+  is picked up.
+- **D12 A headless run that would open a float window fails** on that
+  frame, through `Host::script_error`.
+- **D13 The layout profile does not switch while a tab is carried.** Before,
+  carrying a document tab could swap the dock tree it was about to be
+  dropped into.
+- **D14 A combo box's id source is its name only for want of another.** In
+  a field or after `name_next` it stays out of the tree. Two paths from
+  part 1 changed: `dock/inspector/Rigid Body/Type/rb_type` is
+  `…/Rigid Body/Type`, and `dock/inspector/add_component` is
+  `…/add component`.
+- **D15 `DropFiles` opens the Import dialog.** A dropped model file copies
+  nothing until Import is clicked.
+- **D16 The task was delivered in two PRs,** on the advice of the first
+  plan challenge. The second challenge advised a third; that was declined:
+  the remaining packages were the same kind of change under the same test.
+
+**Acceptance**
+
+| Roadmap item | Result |
+|---|---|
+| The four replay scenarios pass in `cargo xtask verify` on Ubuntu | Verified live and in CI: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline`; `dock_move` is a fifth |
+| `--dump-ui` lists every interactive widget of the default editor layout with a unique id | Proven by tests in `game_client/tests/replay.rs`: the layout, each menu, the Profiler tab, the Inspector's sections (all but the Animation Player) |
+| Moving a panel in the dock layout does not break a replay that clicks by id | Verified live: `dock_move` carries the Hierarchy under the Inspector, then selects entities and reads the Inspector by the same paths |
+| Ids for every existing editor panel (scope) | Proven by tests for the list in the PR; **not run** for the surfaces in the ledger |
+| Anything on Windows | **Not run** (M11.5) |
+
+**Review notes.** Each PR had a read-only plan challenge by Claude Opus
+before its packages, the `code-review` skill before it was marked ready,
+and the repository's PR reviewers after; every finding and what was done
+with it is in the two PR descriptions. What the reviews changed most:
+
+- Part 1: the task was split in two; a key pressed and released in one
+  frame is refused; duplicates fail the dump tests, not every run.
+- Part 2: a node is clicked on its header; drop targets are cut to where a
+  release docks, and are gone on the release frame; the carried panel has
+  a scope of its own; the layout no longer switches under a carried
+  document tab (a test fails without that); `DropFiles` replaced a plan
+  to leave the Import dialog unchecked.
+- Part 2's code review found that several checks passed on things that
+  had not opened (a menu that does not exist, a settings page that did not
+  change, sections a filter hid). Each `AssertNamed` is now followed by an
+  assert on a widget of the thing it checks.
+
+**Deferred ledger**
+
+- **Windows.** Nothing here ran on Windows beyond the build and the unit
+  tests. M11.5.
+- **Named but opened by no test:** a plugin's panel, the Inspector's
+  Animation Player and the Particle Effect's Rendering group, and several
+  parts of the graph editor. The list is in `docs/KNOWLEDGE.md` ▸ Replay
+  Gotchas ▸ "What no test opens".
+- **Shift with a letter never fires a shortcut** in the editor: the key
+  arrives as the capital and the keymap binds the lower case. The graph's
+  Shift+C and its align keys are dead. Found when a replay's Shift+C did
+  nothing; not fixed here.
+- **The part 1 follow-up "no scenario opens those panels yet"** is half
+  closed: the Assets grid and its thumbnails are in two scenarios now, but
+  with one tile. A hash-ordered list in a panel no scenario captures would
+  still go unnoticed.
+- **The carried tab's panel is live under the pointer:** the release that
+  docks it can also click one of its widgets.
+- **Small leaves.** In a leaf under 186 px tall the `north` drop target
+  is cut short, and at 110 px it is gone; a replay that needs it has to
+  make the leaf taller first.
+- **Synthesized node titles** (`Get Speed`, `Timeline: duck_hop`) change
+  with the node's settings, and so does the node's path.
+- **The Inspector's Add Component does not mark the scene unsaved.** Seen
+  in a replay; it belongs with "Inspector edits bypass undo" (M18.2).
+- **Ctrl+D in the editor makes two copies,** and no Duplicate has an undo
+  entry (found in part 1; M18.2).
+- **No raw mouse-look step, and `ViewportClick` has nothing to select**
+  until the editor viewport has click-to-select (M18).
+- **Design points left open by the reviews of part 1** (Opus, none a bug):
+  `record_scope`/`end_scope` as a pair where a closure form would pair
+  itself, and the US keyboard table living in `game_client/src/replay.rs`.
+
 ---
 
 ---

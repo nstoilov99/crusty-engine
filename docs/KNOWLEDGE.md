@@ -862,6 +862,20 @@ pub struct EntityRef {
   widgets with one label in one scope share a path. Both fail
   `game_client/tests/replay.rs`. Fix with `ui.name_next`, `ui.named` or
   `ui.named_field`; the `add-editor-panel` skill has the cases.
+- **`AssertNamed` checks a panel where a replay stands.** It fails when a
+  widget of the frame has no name or shares a path, and lists them with
+  their kind and position. Put one after each thing the replay opens (a
+  tab, a menu, a dialog): that is how the tests in
+  `game_client/tests/replay.rs` cover every panel. It only sees what is
+  drawn, so follow it with an `AssertWidget` on something the step was
+  meant to open: a section a filter hides, or a tab that did not open,
+  passes `AssertNamed` with nothing in it.
+- **A name that changes with state is a bad name.** A header that counts
+  its rows (`Shoot — 1 binding`), a tooltip that explains why a button is
+  off, a play button's glyph: give those a fixed name with `name_next`. A
+  combo box's id source is its name only when nothing else names it; in a
+  field or after `name_next` it stays out of the tree, since an id source
+  can hold an `Id`.
 - **Every name is one segment** (trimmed, `/` becomes `|`), whether it is a
   label, a scope or a name given with `name_next`, so a name that comes from
   data needs no escaping. Group the parts of a row with a scope:
@@ -880,11 +894,18 @@ pub struct EntityRef {
   a seed drawn per process, so it differs between runs.
 - **Hierarchy rows are `entities/<name>`**; a second entity of the same
   name takes the first free `<name>#n`, in row order (an entity named
-  `Player#2` keeps its name; the next `Player` is `Player#3`), and a name
-  with nothing to read is `unnamed`. A row's parts are under it: `entities/Player/expand`,
+  `Player#2` keeps its name wherever it stands; the next `Player` is
+  `Player#3`), and a name with nothing to read is `unnamed`. Graph nodes
+  follow the same rule in node-id order: it is
+  `crusty_gui::ui_tree::unique_segments`. A row's parts are under it: `entities/Player/expand`,
   `/visible`, `/rename`, and its context menu's items
-  `entities/Player/context/Delete`. A row scrolled out of the panel is not
-  drawn, so it is not in the tree: `MoveTo` a row that is, then `Scroll`.
+  `entities/Player/context/Delete`.
+- **Scrolled away is not missing.** A hierarchy row, an asset or a graph
+  node outside the visible part of its panel is in the tree with an empty
+  rectangle: `AssertWidget` finds it, and a click fails with "it is out of
+  view". Bring it into view first: type in the panel's search field, press
+  `F` or `Home` on a graph canvas, or `MoveTo` a row that shows and
+  `Scroll`.
 - **A context menu's items are under `context`**, in the scope it was
   opened from.
 - **Table rows are `row<n>` by index unless the panel names them.** A sort
@@ -893,16 +914,18 @@ pub struct EntityRef {
   hierarchy rows are named by their entity.
 - **A color swatch is the field's widget** (`Light/Color`, value `#rrggbb`);
   the picker's controls are under it once it is open
-  (`Light/Color/hue`, `/saturation`, `/swatch0`). Its RGBA and hex fields
-  are not named yet (part 2).
+  (`Light/Color/hue`, `/saturation`, `/swatch0`, the channel fields `/r`,
+  `/g`, `/b`, `/a` and `/hex`).
 - **Moving a panel keeps its paths, not its neighbours'.** A panel's
   widgets and its tab keep their paths wherever it is docked. A dock
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
-- **A replay must not save.** `verify` fails a scenario after which
-  `content/` changed, and names the files. It watches `content/` only: the
-  user files are already never written headless. A headless editor refuses
-  to start a build.
+- **A replay must not save.** `verify` fails a scenario after which a
+  file under `content/` or a `.ron` file in the repository root
+  (`project.ron`, the layout and window files) changed, and names the
+  files. The user files are already never written headless, and a headless
+  editor refuses to start a build. Close a dialog with Cancel, never with
+  Save or Import.
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.
@@ -911,10 +934,87 @@ pub struct EntityRef {
   click-to-select: only the gizmo and the camera react.
 - **There is no raw mouse-look step.** A headless standalone run never
   captures the cursor, so raw motion would be ignored there.
-- **Not everything is named yet.** The default layout (the Profiler tab
-  and the menus included) and the Inspector are. The graph editor, the
-  asset browser, the settings windows and the dialogs still have `?<n>`
-  widgets; part 2 of M11.4 names them.
+- **Open a document from the Assets tab.** `Click(widget: "status/Assets")`,
+  type part of the file name into `dock/assets/search`, then
+  `DoubleClick` the asset. Assets and folders are named by their path
+  under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
+  `dock/assets/folders/graphs`. The tab is then
+  `dock/graph:graphs|runner_demo.graph`; the input editors key theirs by
+  the path from the working directory (`dock/ia:content|Shoot.inputaction`).
+  The command palette's "File: Open Scene" also opens the Assets tab, and
+  `status/Assets` closes a tab that is open.
+- **Graph nodes are `nodes/<title>`**, with `#2`, `#3` for a title another
+  node has, counted in node-id order; titles are compared as the segments
+  they become (`A/B` is `A|B`), and a node called `Foo#2` keeps its name.
+  A transition is `<from> -> <to>`, a reroute `reroute`. Pins are
+  `nodes/<title>/in/<slug>` and `/out/<slug>`; the constant of an unwired
+  input and a property row are `nodes/<title>/values/<slug>`. A title made
+  from the node's settings (`Get Speed`, `Timeline: duck_hop`) changes when
+  they do. `node_scope`, `pin_scope`, `payload_scope` and `values_scope`
+  in `graph_editor_crusty.rs` define the scheme.
+- **A node is clicked on its header.** That is where a press selects and
+  drags it. A node whose header lies under another node is out of view.
+- **A graph opens too small to read.** With no remembered view it is
+  framed to all of its nodes; below 35% zoom there are no pins in the tree
+  and no text on the canvas. Select a node and `Tap(key: KeyF)` to frame it
+  (the pointer must be over the canvas, which a click on the node ensures);
+  `Home` fits the whole graph again. The first frame after a tab opens
+  still has the unframed view: leave two frames.
+- **Keep the pointer off a node for a capture.** A hovered header shows a
+  tooltip after a moment. `MoveTo` a toolbar button first.
+- **Undo follows the focused panel.** Ctrl+Z reaches a graph only when the
+  graph tab or one of its side panels was clicked last. Click the canvas
+  (`…/background`) before `Tap(key: KeyZ, with: [ControlLeft])`. That
+  click lands in the middle of the canvas, on whatever is there: a node
+  there is selected by it, a wire's menu opens on a right click. For a
+  spot that is surely empty, use `MoveTo(At(x, y))`.
+- **Shift with a letter is not a shortcut the editor hears.** A shifted
+  key arrives as the capital (`C`), from a keyboard as from a replay, and
+  the keymap's bindings are lower case (`Shift+C`, the graph's comment and
+  align keys), so they never match. Found here, not fixed.
+- **One tab can hold two canvases.** A transition's rule opens over the
+  state machine: its widgets are under `…/rule/`, the machine's stay
+  where they were. The breadcrumb (`…/breadcrumb/<file>`) leads back out.
+- **A dock tab is moved in single steps**, as a hand moves it:
+  `MoveTo(Widget("dock/tabs/hierarchy"))`, `MouseDown(Left)`, `MoveTo`
+  anything off its tab bar (this picks the tab up), then two frames later
+  `MoveTo(Widget("dock/drop/inspector/south"))` and `MouseUp(Left)`.
+  `Drag` cannot do it: its target is looked up before the tab is picked
+  up, and it says so.
+- **Drop targets exist only while a tab is carried:**
+  `dock/drop/<first tab of the leaf>/tabs|center|north|south|east|west`,
+  for every leaf, though the compass is drawn only in the leaf under the
+  pointer. A target is the part of its button below the leaf's tab bar,
+  because a release in the tab bar docks as a tab: with the editor's 30 px
+  bar, `north` shrinks in a leaf under 186 px tall and is gone at 110 px. The centre of a panel is the
+  `center` target: release somewhere else to leave a tab undocked.
+- **A carried panel is `dock/ghost/<tab>`.** It is drawn under the pointer
+  for those frames, and its widgets are not at `dock/<tab>` until it docks.
+- **A tab dropped on no target stops a headless run.** It would become a
+  window of its own, and there is none to open. The viewport tab goes back
+  into the dock instead, as it does with a window.
+- **`DropFiles(["content/Defeated.fbx"])` drops files on the window.** A
+  model file opens the Import dialog and copies nothing until Import is
+  clicked. Any other file is copied into the folder the Assets tab shows at
+  once, which `verify` reports as a change.
+- **The Inspector's filter matches rows, not sections.** A filter that
+  matches no row hides every section and leaves Add Component where it is.
+  The Inspector test types one, adds each component type, then clears it.
+- **What a capture must not show.** The Profiler (real timings) and the
+  Assets list view (file dates). The Assets grid, the graph canvases and
+  the animation Preview are the same in every run: the grid is ordered by
+  name and then path, and the Preview plays on the fixed time step.
+- **What no test opens.** Their hand-drawn parts were given names by
+  reading the code; nothing checks them.
+  - A plugin's panel: no plugin registers one in an `editor` build.
+  - In the graph editor: comments, the shortcut sheet, the wire and
+    annotation menus, the error chip, the Get/Set popup of a dropped
+    variable, the confirm dialogs, a rule opened full size, and the
+    instance pickers and PAUSED banner, which need a running graph.
+  - In the Inspector: the Animation Player (no entity of the test scene
+    has one) and the Particle Effect's Rendering group, closed by default.
+  - The rename field of an asset or a folder, and the Plugins page's
+    "Disable anyway" prompt.
 
 ## Performance Gotchas
 

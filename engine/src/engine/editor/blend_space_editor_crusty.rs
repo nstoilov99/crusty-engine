@@ -25,6 +25,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, ComboBox, DragValue, ScrollArea, SelectableValue, TextEdit};
 
 use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
@@ -247,6 +248,7 @@ fn preview_mesh_row(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("preview mesh");
             ComboBox::new(format!("bs_preview_mesh_{}", state.path))
                 .selected_text(shown)
                 .width(combo_w)
@@ -299,96 +301,99 @@ fn axes_section(ui: &mut Ui, w: f32, s: f32, st: &Style, state: &mut BlendSpaceE
         state.set_axis_count(i as u32 + 1);
     }
     for axis in 0..state.doc.active_axes().len() {
-        ui.add_space(st.spacing.padding * 0.5);
-        section_header(ui, w, st, if axis == 0 { "X AXIS" } else { "Y AXIS" });
-        let a = state.doc.axes[axis].clone();
-        if let Some(v) = text_row(
-            ui,
-            w,
-            s,
-            st,
-            state,
-            "Name",
-            Field::AxisName(axis),
-            &a.name,
-            None,
-        ) {
-            state.set_axis(
-                axis,
-                BlendAxis {
-                    name: v,
-                    ..a.clone()
-                },
-                "Set Axis Name",
-            );
-        }
-        if let Some(v) = text_row(
-            ui,
-            w,
-            s,
-            st,
-            state,
-            "Parameter",
-            Field::AxisParam(axis),
-            &a.param,
-            Some(&a.name),
-        ) {
-            state.set_axis(
-                axis,
-                BlendAxis {
-                    param: v,
-                    ..a.clone()
-                },
-                "Set Axis Parameter",
-            );
-        }
-        let numeric: [(&str, Field, f32, std::ops::RangeInclusive<f32>, usize, &str); 3] = [
-            (
-                "Min",
-                Field::AxisMin(axis),
-                a.min,
-                -1.0e6..=1.0e6,
-                2,
-                "Set Axis Min",
-            ),
-            (
-                "Max",
-                Field::AxisMax(axis),
-                a.max,
-                -1.0e6..=1.0e6,
-                2,
-                "Set Axis Max",
-            ),
-            (
-                "Grid",
-                Field::AxisGrid(axis),
-                a.grid_divisions as f32,
-                1.0..=64.0,
-                0,
-                "Set Grid Divisions",
-            ),
-        ];
-        for (label, field, value, range, decimals, verb) in numeric {
-            let Some(ev) = num_row(ui, w, s, st, state, label, field, value, range, decimals)
-            else {
-                continue;
-            };
-            let write = |a: &mut BlendAxis, v: f32| match field {
-                Field::AxisMin(_) => a.min = v,
-                Field::AxisMax(_) => a.max = v,
-                _ => a.grid_divisions = v.round().max(1.0) as u32,
-            };
-            match ev {
-                FieldEvent::Live(v) => write(&mut state.doc.axes[axis], v),
-                FieldEvent::Commit { from, to } => {
-                    let mut before = state.doc.axes[axis].clone();
-                    write(&mut before, from);
-                    write(&mut state.doc.axes[axis], to);
-                    state.record_axis(axis, before, verb);
-                }
-                FieldEvent::None => {}
+        // `x axis/Min`: the two axes have the same rows.
+        ui.named(if axis == 0 { "x axis" } else { "y axis" }, |ui| {
+            ui.add_space(st.spacing.padding * 0.5);
+            section_header(ui, w, st, if axis == 0 { "X AXIS" } else { "Y AXIS" });
+            let a = state.doc.axes[axis].clone();
+            if let Some(v) = text_row(
+                ui,
+                w,
+                s,
+                st,
+                state,
+                "Name",
+                Field::AxisName(axis),
+                &a.name,
+                None,
+            ) {
+                state.set_axis(
+                    axis,
+                    BlendAxis {
+                        name: v,
+                        ..a.clone()
+                    },
+                    "Set Axis Name",
+                );
             }
-        }
+            if let Some(v) = text_row(
+                ui,
+                w,
+                s,
+                st,
+                state,
+                "Parameter",
+                Field::AxisParam(axis),
+                &a.param,
+                Some(&a.name),
+            ) {
+                state.set_axis(
+                    axis,
+                    BlendAxis {
+                        param: v,
+                        ..a.clone()
+                    },
+                    "Set Axis Parameter",
+                );
+            }
+            let numeric: [(&str, Field, f32, std::ops::RangeInclusive<f32>, usize, &str); 3] = [
+                (
+                    "Min",
+                    Field::AxisMin(axis),
+                    a.min,
+                    -1.0e6..=1.0e6,
+                    2,
+                    "Set Axis Min",
+                ),
+                (
+                    "Max",
+                    Field::AxisMax(axis),
+                    a.max,
+                    -1.0e6..=1.0e6,
+                    2,
+                    "Set Axis Max",
+                ),
+                (
+                    "Grid",
+                    Field::AxisGrid(axis),
+                    a.grid_divisions as f32,
+                    1.0..=64.0,
+                    0,
+                    "Set Grid Divisions",
+                ),
+            ];
+            for (label, field, value, range, decimals, verb) in numeric {
+                let Some(ev) = num_row(ui, w, s, st, state, label, field, value, range, decimals)
+                else {
+                    continue;
+                };
+                let write = |a: &mut BlendAxis, v: f32| match field {
+                    Field::AxisMin(_) => a.min = v,
+                    Field::AxisMax(_) => a.max = v,
+                    _ => a.grid_divisions = v.round().max(1.0) as u32,
+                };
+                match ev {
+                    FieldEvent::Live(v) => write(&mut state.doc.axes[axis], v),
+                    FieldEvent::Commit { from, to } => {
+                        let mut before = state.doc.axes[axis].clone();
+                        write(&mut before, from);
+                        write(&mut state.doc.axes[axis], to);
+                        state.record_axis(axis, before, verb);
+                    }
+                    FieldEvent::None => {}
+                }
+            }
+        });
     }
 }
 
@@ -405,200 +410,207 @@ fn samples_section(
     let warning = Palette::invariant_status().warning;
     let mut delete: Option<usize> = None;
     for i in 0..state.doc.samples.len() {
-        let sample = state.doc.samples[i].clone();
-        let selected = state.selection == Some(i);
-        // Card: clip row, optional clip-name row, position/rate row.
-        let stem = clip_stem(&sample.clip);
-        let card_top = ui.cursor().y;
-        ui.horizontal(|ui| {
-            let btn_w = st.metrics.control_height;
-            let combo_w = w - btn_w - st.spacing.item;
-            let mut pick: Option<String> = None;
-            ComboBox::new(format!("bs_clip_{i}"))
-                .selected_text(if sample.clip.is_empty() {
-                    "(no clip)".to_string()
-                } else {
-                    stem.clone()
-                })
-                .width(combo_w)
-                .popup_width(combo_w.max(260.0 * s))
-                .show_ui(ui, |ui| {
-                    for path in anim_assets {
-                        let mut sel = *path == sample.clip;
-                        if SelectableValue::new(&mut sel, true, path.as_str())
-                            .show(ui)
-                            .clicked
-                        {
-                            pick = Some(path.clone());
+        // `samples/2/clip`, `samples/2/Rate`.
+        ui.named_in(&["samples", &(i + 1).to_string()], |ui| {
+            let sample = state.doc.samples[i].clone();
+            let selected = state.selection == Some(i);
+            // Card: clip row, optional clip-name row, position/rate row.
+            let stem = clip_stem(&sample.clip);
+            let card_top = ui.cursor().y;
+            ui.horizontal(|ui| {
+                let btn_w = st.metrics.control_height;
+                let combo_w = w - btn_w - st.spacing.item;
+                let mut pick: Option<String> = None;
+                ui.name_next("clip");
+                ComboBox::new(format!("bs_clip_{i}"))
+                    .selected_text(if sample.clip.is_empty() {
+                        "(no clip)".to_string()
+                    } else {
+                        stem.clone()
+                    })
+                    .width(combo_w)
+                    .popup_width(combo_w.max(260.0 * s))
+                    .show_ui(ui, |ui| {
+                        for path in anim_assets {
+                            let mut sel = *path == sample.clip;
+                            if SelectableValue::new(&mut sel, true, path.as_str())
+                                .show(ui)
+                                .clicked
+                            {
+                                pick = Some(path.clone());
+                            }
                         }
+                    });
+                if let Some(clip) = pick {
+                    if clip != sample.clip {
+                        state.set_sample(
+                            i,
+                            BlendSample {
+                                clip,
+                                clip_name: None,
+                                ..sample.clone()
+                            },
+                            "Set Sample Clip",
+                        );
                     }
-                });
-            if let Some(clip) = pick {
-                if clip != sample.clip {
+                }
+                ui.name_next("delete");
+                if Button::new("\u{00D7}")
+                    .exact_size(Vec2::splat(btn_w))
+                    .danger_outline()
+                    .show(ui)
+                    .clicked
+                {
+                    delete = Some(i);
+                }
+            });
+            if !sample.clip.is_empty() && !anim_assets.contains(&sample.clip) {
+                let r = ui.allocate(Vec2::new(w, st.fonts.small * 1.6));
+                ui.painter().text(
+                    Pos2::new(r.min.x, r.min.y),
+                    &format!("\u{26A0} {} not found in project", sample.clip),
+                    st.fonts.small,
+                    warning,
+                    Some(w),
+                );
+            }
+            let names: Vec<String> = if sample.clip.is_empty() {
+                Vec::new()
+            } else {
+                state.clip_names(&sample.clip).to_vec()
+            };
+            if names.len() > 1 {
+                let row = ui.allocate(Vec2::new(w, st.metrics.control_height));
+                row_label_at(ui, row, s, st, "Clip name");
+                let mut pick: Option<String> = None;
+                let id = ui.alloc_id(("bs_clip_name_row", i));
+                ui.run_at(
+                    Rect::from_min_max(Pos2::new(row.min.x + LABEL_W * s, row.min.y), row.max),
+                    Direction::LeftToRight,
+                    id,
+                    UiOptions {
+                        padding: Vec2::ZERO,
+                        spacing: 0.0,
+                    },
+                    |ui| {
+                        let current = sample.clip_name.clone().unwrap_or_else(|| names[0].clone());
+                        ui.name_next("clip name");
+                        ComboBox::new(format!("bs_clip_name_{i}"))
+                            .selected_text(current.clone())
+                            .width(row.width() - LABEL_W * s)
+                            .show_ui(ui, |ui| {
+                                for n in &names {
+                                    let mut sel = *n == current;
+                                    if SelectableValue::new(&mut sel, true, n.as_str())
+                                        .show(ui)
+                                        .clicked
+                                    {
+                                        pick = Some(n.clone());
+                                    }
+                                }
+                            });
+                    },
+                );
+                if let Some(n) = pick {
+                    let clip_name = (n != names[0]).then_some(n);
                     state.set_sample(
                         i,
                         BlendSample {
-                            clip,
-                            clip_name: None,
+                            clip_name,
                             ..sample.clone()
                         },
-                        "Set Sample Clip",
+                        "Set Sample Clip Name",
                     );
                 }
             }
-            if Button::new("\u{00D7}")
-                .exact_size(Vec2::splat(btn_w))
-                .danger_outline()
-                .show(ui)
-                .clicked
-            {
-                delete = Some(i);
+            let mut fields: Vec<(&str, Field, f32, usize, &str)> =
+                vec![("X", Field::SampleX(i), sample.x, 2, "Move Sample")];
+            if two_d {
+                fields.push(("Y", Field::SampleY(i), sample.y, 2, "Move Sample"));
             }
-        });
-        if !sample.clip.is_empty() && !anim_assets.contains(&sample.clip) {
-            let r = ui.allocate(Vec2::new(w, st.fonts.small * 1.6));
-            ui.painter().text(
-                Pos2::new(r.min.x, r.min.y),
-                &format!("\u{26A0} {} not found in project", sample.clip),
-                st.fonts.small,
-                warning,
-                Some(w),
-            );
-        }
-        let names: Vec<String> = if sample.clip.is_empty() {
-            Vec::new()
-        } else {
-            state.clip_names(&sample.clip).to_vec()
-        };
-        if names.len() > 1 {
+            fields.push((
+                "Rate",
+                Field::SampleRate(i),
+                sample.rate_scale,
+                2,
+                "Set Rate Scale",
+            ));
             let row = ui.allocate(Vec2::new(w, st.metrics.control_height));
-            row_label_at(ui, row, s, st, "Clip name");
-            let mut pick: Option<String> = None;
-            let id = ui.alloc_id(("bs_clip_name_row", i));
-            ui.run_at(
-                Rect::from_min_max(Pos2::new(row.min.x + LABEL_W * s, row.min.y), row.max),
-                Direction::LeftToRight,
-                id,
-                UiOptions {
-                    padding: Vec2::ZERO,
-                    spacing: 0.0,
-                },
-                |ui| {
-                    let current = sample.clip_name.clone().unwrap_or_else(|| names[0].clone());
-                    ComboBox::new(format!("bs_clip_name_{i}"))
-                        .selected_text(current.clone())
-                        .width(row.width() - LABEL_W * s)
-                        .show_ui(ui, |ui| {
-                            for n in &names {
-                                let mut sel = *n == current;
-                                if SelectableValue::new(&mut sel, true, n.as_str())
-                                    .show(ui)
-                                    .clicked
-                                {
-                                    pick = Some(n.clone());
-                                }
-                            }
-                        });
-                },
-            );
-            if let Some(n) = pick {
-                let clip_name = (n != names[0]).then_some(n);
-                state.set_sample(
-                    i,
-                    BlendSample {
-                        clip_name,
-                        ..sample.clone()
+            let n = fields.len() as f32;
+            let cell_w = (row.width() - st.spacing.item * (n - 1.0)) / n;
+            for (k, (label, field, value, decimals, verb)) in fields.into_iter().enumerate() {
+                let cell = Rect::from_min_size(
+                    Pos2::new(row.min.x + (cell_w + st.spacing.item) * k as f32, row.min.y),
+                    Vec2::new(cell_w, row.height()),
+                );
+                let lab_w = st.fonts.small * 2.4;
+                ui.painter().text(
+                    Pos2::new(cell.min.x, cell.center().y - st.fonts.small * 0.62),
+                    label,
+                    st.fonts.small,
+                    st.palette.text_secondary,
+                    None,
+                );
+                let mut ev = FieldEvent::None;
+                let id = ui.alloc_id(("bs_sample_num", i, k));
+                ui.run_at(
+                    Rect::from_min_max(Pos2::new(cell.min.x + lab_w, cell.min.y), cell.max),
+                    Direction::LeftToRight,
+                    id,
+                    UiOptions {
+                        padding: Vec2::ZERO,
+                        spacing: 0.0,
                     },
-                    "Set Sample Clip Name",
+                    |ui| {
+                        ui.name_next(label);
+                        ev = num_field(
+                            ui,
+                            cell.width() - lab_w,
+                            s,
+                            state,
+                            field,
+                            value,
+                            -1.0e6..=1.0e6,
+                            decimals,
+                        );
+                    },
+                );
+                let write = |sm: &mut BlendSample, v: f32| match field {
+                    Field::SampleX(_) => sm.x = v,
+                    Field::SampleY(_) => sm.y = v,
+                    _ => sm.rate_scale = v,
+                };
+                match ev {
+                    FieldEvent::Live(v) => write(&mut state.doc.samples[i], v),
+                    FieldEvent::Commit { from, to } => {
+                        let mut before = state.doc.samples[i].clone();
+                        write(&mut before, from);
+                        write(&mut state.doc.samples[i], to);
+                        state.record_sample(i, before, verb);
+                    }
+                    FieldEvent::None => {}
+                }
+            }
+            if selected {
+                let card = Rect::from_min_max(
+                    Pos2::new(
+                        ui.cursor().x - st.spacing.padding * 0.5,
+                        card_top - st.spacing.padding * 0.3,
+                    ),
+                    Pos2::new(
+                        ui.cursor().x + w + st.spacing.padding * 0.5,
+                        ui.cursor().y + st.spacing.padding * 0.3,
+                    ),
+                );
+                ui.painter().rect_stroke(
+                    card,
+                    st.rounding.small,
+                    st.metrics.border,
+                    st.palette.focus_ring,
                 );
             }
-        }
-        let mut fields: Vec<(&str, Field, f32, usize, &str)> =
-            vec![("X", Field::SampleX(i), sample.x, 2, "Move Sample")];
-        if two_d {
-            fields.push(("Y", Field::SampleY(i), sample.y, 2, "Move Sample"));
-        }
-        fields.push((
-            "Rate",
-            Field::SampleRate(i),
-            sample.rate_scale,
-            2,
-            "Set Rate Scale",
-        ));
-        let row = ui.allocate(Vec2::new(w, st.metrics.control_height));
-        let n = fields.len() as f32;
-        let cell_w = (row.width() - st.spacing.item * (n - 1.0)) / n;
-        for (k, (label, field, value, decimals, verb)) in fields.into_iter().enumerate() {
-            let cell = Rect::from_min_size(
-                Pos2::new(row.min.x + (cell_w + st.spacing.item) * k as f32, row.min.y),
-                Vec2::new(cell_w, row.height()),
-            );
-            let lab_w = st.fonts.small * 2.4;
-            ui.painter().text(
-                Pos2::new(cell.min.x, cell.center().y - st.fonts.small * 0.62),
-                label,
-                st.fonts.small,
-                st.palette.text_secondary,
-                None,
-            );
-            let mut ev = FieldEvent::None;
-            let id = ui.alloc_id(("bs_sample_num", i, k));
-            ui.run_at(
-                Rect::from_min_max(Pos2::new(cell.min.x + lab_w, cell.min.y), cell.max),
-                Direction::LeftToRight,
-                id,
-                UiOptions {
-                    padding: Vec2::ZERO,
-                    spacing: 0.0,
-                },
-                |ui| {
-                    ev = num_field(
-                        ui,
-                        cell.width() - lab_w,
-                        s,
-                        state,
-                        field,
-                        value,
-                        -1.0e6..=1.0e6,
-                        decimals,
-                    );
-                },
-            );
-            let write = |sm: &mut BlendSample, v: f32| match field {
-                Field::SampleX(_) => sm.x = v,
-                Field::SampleY(_) => sm.y = v,
-                _ => sm.rate_scale = v,
-            };
-            match ev {
-                FieldEvent::Live(v) => write(&mut state.doc.samples[i], v),
-                FieldEvent::Commit { from, to } => {
-                    let mut before = state.doc.samples[i].clone();
-                    write(&mut before, from);
-                    write(&mut state.doc.samples[i], to);
-                    state.record_sample(i, before, verb);
-                }
-                FieldEvent::None => {}
-            }
-        }
-        if selected {
-            let card = Rect::from_min_max(
-                Pos2::new(
-                    ui.cursor().x - st.spacing.padding * 0.5,
-                    card_top - st.spacing.padding * 0.3,
-                ),
-                Pos2::new(
-                    ui.cursor().x + w + st.spacing.padding * 0.5,
-                    ui.cursor().y + st.spacing.padding * 0.3,
-                ),
-            );
-            ui.painter().rect_stroke(
-                card,
-                st.rounding.small,
-                st.metrics.border,
-                st.palette.focus_ring,
-            );
-        }
-        ui.add_space(st.spacing.padding * 0.6);
+            ui.add_space(st.spacing.padding * 0.6);
+        });
     }
     if let Some(i) = delete {
         state.remove_sample(i);
@@ -662,6 +674,7 @@ fn text_row(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next(label);
             let mut te = TextEdit::new(&mut buf).width(row.width() - LABEL_W * s);
             if let Some(h) = hint {
                 te = te.hint(h);
@@ -700,6 +713,7 @@ fn num_row(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next(label);
             ev = num_field(
                 ui,
                 row.width() - LABEL_W * s,
@@ -770,6 +784,7 @@ fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpace
     // The grab target is taller than the drawn bar — a 6 px line is hard
     // to catch; the panes underneath only see presses, so overlap is safe.
     let hit = Rect::from_center_size(bar.center(), Vec2::new(bar.width(), SPLITTER_HIT * s));
+    ui.name_next("split");
     let resp = ui.interact(id, hit);
     if resp.pressed {
         if let Some(p) = ui.ctx().input.pointer_pos {
@@ -1002,7 +1017,15 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     let mut press: Option<usize> = None;
     for (i, b) in &hits {
         let id = ui.alloc_id(("bs_sample", *i));
-        let resp = ui.interact(id, *b);
+        // A sample's point on the plot: `points/2`.
+        let resp = ui.named("points", |ui| {
+            ui.name_next(&(i + 1).to_string());
+            let resp = ui.interact(id, *b);
+            if let Some(node) = ui.record(id, WidgetKind::Region, "", *b) {
+                node.checked = Some(state.selection == Some(*i));
+            }
+            resp
+        });
         if resp.hovered {
             state.hovered = Some(*i);
         }

@@ -337,6 +337,10 @@ impl<'a> DockArea<'a> {
         // ── External drag (a torn-off panel dragged back over us): light
         //    up drop zones at the translated cursor and re-dock on release.
         if let Some(ext) = &self.external {
+            // Not on the frame of the release: the carry ends with it.
+            if ctx.recording() && !ext.released {
+                record_drop_targets(ctx, self.root, rect, opts.tab_bar_h);
+            }
             if let Some((anchor, leaf_rect)) = locate_leaf(self.root, rect, ext.pointer) {
                 // Drop semantics, with the full compass visible:
                 //   • tab bar        → dock as a tab next to the others
@@ -480,6 +484,88 @@ fn locate_leaf(node: &DockNode, rect: Rect, p: Pos2) -> Option<(TabId, Rect)> {
     }
 }
 
+impl DropZone {
+    fn name(self) -> &'static str {
+        match self {
+            DropZone::Center => "center",
+            DropZone::North => "north",
+            DropZone::South => "south",
+            DropZone::East => "east",
+            DropZone::West => "west",
+        }
+    }
+}
+
+/// The scope everything the dock records is under: a panel's widgets
+/// (`dock/<tab>/…`), its tab, the splitters, the drop targets. A host that
+/// adds a widget to the dock's chrome uses it too.
+pub const DOCK_SCOPE: &str = "dock";
+
+/// The scope of the tabs: `dock/tabs/<tab>`.
+const TABS_SCOPE: [&str; 2] = [DOCK_SCOPE, "tabs"];
+
+/// The scope of what belongs to one tab, its close button and its context
+/// menu: `dock/tabs/<tab>`.
+pub fn tab_scope(tab: &str) -> [&str; 3] {
+    [TABS_SCOPE[0], TABS_SCOPE[1], tab]
+}
+
+/// The scope the drop targets are recorded under:
+/// `dock/drop/<first tab of the leaf>/<zone>`.
+const DROP_SCOPE: [&str; 2] = [DOCK_SCOPE, "drop"];
+
+/// True for the path of a drop target: a widget that exists only while a
+/// tab is carried ([`record_drop_targets`]).
+pub fn is_drop_target(path: &str) -> bool {
+    let mut segments = path.split('/');
+    DROP_SCOPE
+        .iter()
+        .all(|scope| segments.next() == Some(scope))
+        && segments.next().is_some()
+}
+
+/// Put where a carried tab can be dropped in the UI tree, for every leaf:
+/// `dock/drop/<first tab of the leaf>/tabs` and
+/// `…/center|north|south|east|west`. The compass is painted only in the
+/// leaf under the pointer, but a release acts in whichever leaf it is in.
+///
+/// A target is only the part of its button where a release does what the
+/// name says: inside the leaf and below its tab bar, which is tested first
+/// and docks as a tab. In a small leaf a button may have no such part, and
+/// then it is not recorded.
+fn record_drop_targets(ctx: &mut Context, node: &DockNode, rect: Rect, tab_bar_h: f32) {
+    let leaf = match node {
+        DockNode::Split(split) => {
+            let (rect_a, rect_b, _) = compute_split(rect, split.direction, split.ratio);
+            record_drop_targets(ctx, &split.first, rect_a, tab_bar_h);
+            record_drop_targets(ctx, &split.second, rect_b, tab_bar_h);
+            return;
+        }
+        DockNode::Leaf(leaf) => leaf,
+    };
+    let Some(anchor) = leaf.tabs.first() else {
+        return;
+    };
+    let bar_bottom = (rect.min.y + tab_bar_h).min(rect.max.y);
+    let bar = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bar_bottom));
+    let body = Rect::from_min_max(Pos2::new(rect.min.x, bar_bottom), rect.max);
+    let buttons =
+        compass_button_rects(rect).map(|(zone, button)| (zone.name(), button.intersect(body)));
+    let [dock, drop] = DROP_SCOPE;
+    for (name, target) in std::iter::once(("tabs", bar)).chain(buttons) {
+        if target.width() > 0.0 && target.height() > 0.0 {
+            ctx.record_under(
+                &[dock, drop, anchor],
+                name,
+                Id::ROOT.with(("dock_drop", anchor, name)),
+                crate::ui_tree::WidgetKind::Button,
+                name,
+                target,
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_node<F>(
     node: &mut DockNode,
@@ -511,7 +597,7 @@ fn show_node<F>(
                 // Named by the panels it divides.
                 let name = format!("{}+{}", first_tab(&split.first), first_tab(&split.second));
                 ctx.record_under(
-                    &["dock", "split"],
+                    &[DOCK_SCOPE, "split"],
                     &name,
                     splitter_id,
                     crate::ui_tree::WidgetKind::Splitter,
@@ -621,7 +707,7 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::PushClip(content_rect));
     // A panel's widgets are named by its tab, not by where the leaf sits,
     // so their paths survive a move.
-    ctx.push_name("dock");
+    ctx.push_name(DOCK_SCOPE);
     ctx.push_name(&active_tab);
     let mut ui = Ui::with_root(
         ctx,
@@ -815,7 +901,7 @@ fn draw_tabs(
             // Named by the tab's id, shown by its title.
             let id = Id::ROOT.with(("dock_tab", tab));
             if let Some(node) = ctx.record_under(
-                &["dock", "tabs"],
+                &TABS_SCOPE,
                 tab,
                 id,
                 crate::ui_tree::WidgetKind::Tab,
@@ -882,7 +968,7 @@ fn draw_tabs(
             if ctx.recording() {
                 let id = Id::ROOT.with(("dock_tab_close", tab));
                 ctx.record_under(
-                    &["dock", "tabs", tab],
+                    &tab_scope(tab),
                     "close",
                     id,
                     crate::ui_tree::WidgetKind::Button,
@@ -1214,6 +1300,12 @@ fn render_external_decorator<F>(
         padding: Vec2::splat(style.spacing.padding),
         spacing: style.spacing.item,
     };
+    // The carried panel is not `dock/<tab>` while it is under the pointer:
+    // a script that names one of its widgets means the docked panel.
+    let ghost = [DOCK_SCOPE, "ghost", tab_id];
+    for name in ghost {
+        ctx.push_name(name);
+    }
     let mut ui = Ui::with_root(
         ctx,
         text,
@@ -1223,6 +1315,9 @@ fn render_external_decorator<F>(
         Id::ROOT.with("dock_ghost"),
     );
     f(&mut ui, tab_id);
+    for _ in ghost {
+        ctx.pop_name();
+    }
     ctx.paint.push(PaintCmd::PopClip);
 
     // Fade the whole decorator so the host's drop compass shows through.

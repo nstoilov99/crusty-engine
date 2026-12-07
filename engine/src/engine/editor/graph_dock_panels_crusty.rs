@@ -342,7 +342,10 @@ fn node_body(
             | InlineKind::Enum { .. }
             | InlineKind::Choice { .. } => {
                 let id = root.with(("graph_details_inline", n.id, key.as_str()));
-                inline_widget(ui, state, registry, n.id, &key, cell, &kind, 1.0, id);
+                // The row's label names its value: `dock/graph_details/Weight`.
+                ui.named_field(&label, |ui| {
+                    inline_widget(ui, state, registry, n.id, &key, cell, &kind, 1.0, id)
+                });
             }
             InlineKind::Chip(text) => mono_value(ui, cell, text, st, st.palette.text_secondary),
             InlineKind::Raw(text) => {
@@ -390,6 +393,7 @@ fn preview_mesh_row(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("preview mesh");
             ComboBox::new(format!("graph_preview_mesh_{}", state.path))
                 .selected_text(shown)
                 .width(cell.width())
@@ -467,6 +471,7 @@ fn name_row(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("name");
             let out = TextEdit::new(&mut buf)
                 .width(cell.width())
                 .fill(field_bg)

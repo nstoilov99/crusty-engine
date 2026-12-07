@@ -25,9 +25,14 @@
 //! | `Tap` | N, N+1 | `with` keys and the key down; then all of them up |
 //! | `Type` | N | The text, into whichever field has focus |
 //! | `MoveTo`, `MouseDown`, `MouseUp`, `Scroll` | N | One pointer event |
+//! | `DropFiles` | N | The files, dropped on the window as from a file manager |
 //! | `Click`, `RightClick`, `ViewportClick` | N to N+2 | Move, press, release |
 //! | `DoubleClick` | N to N+4 | Move, press, release, press, release |
 //! | `Drag` | N to N+5 | Move to `from`, press, nudge, move to `to`, hold, release |
+//!
+//! `AssertNamed` holds when every widget of frame N has a path of its own
+//! and none was left unnamed: the check for a panel that a replay is to
+//! drive.
 //!
 //! Keys are the engine's `KeyCode` names. The logical key and the text a
 //! key types follow a US layout, and no text is sent while Ctrl, Alt or
@@ -76,6 +81,17 @@ pub trait Host {
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String>;
     /// A render counter of the frame just finished.
     fn counter(&self, name: &str) -> Option<u64>;
+    /// Drop a file on the window, as a file manager does. An app that
+    /// does nothing with a dropped file refuses, which is the default.
+    fn drop_file(&mut self, _path: &Path) -> Result<(), String> {
+        Err("this app takes no dropped files".into())
+    }
+    /// What the frame just finished did that a headless run cannot do (a
+    /// tab dropped where a window would open). It stops the run. Taking it
+    /// clears it: a second call says `None`.
+    fn take_script_error(&mut self) -> Option<String> {
+        None
+    }
     /// The UI, in a build and an app that have one.
     fn gui(&self) -> Option<&Gui>;
     fn gui_mut(&mut self) -> Option<&mut Gui>;
@@ -94,6 +110,11 @@ pub trait Host {
     /// What was wrong with how the frame just finished was named.
     fn ui_problems(&self) -> Vec<String> {
         ui::problems(self.gui())
+    }
+    /// `Err` with the widgets of the frame just finished that share a path
+    /// or were given no name.
+    fn ui_names(&self) -> Result<(), String> {
+        ui::names(self.gui())
     }
     /// The UI tree of the frame just finished as JSON text; `None` in a
     /// build with no UI.
@@ -130,6 +151,7 @@ mod ui {
     use super::{Found, Widget, NO_UI};
     use rust_engine::engine::gui::crusty::Lookup;
 
+    pub use rust_engine::engine::gui::crusty::is_drop_target;
     pub use rust_engine::engine::gui::crusty::CrustyGui as Gui;
 
     pub fn point(gui: Option<&Gui>, path: &str) -> Result<[f32; 2], String> {
@@ -171,6 +193,34 @@ mod ui {
         tree.map(|tree| tree.problems.clone()).unwrap_or_default()
     }
 
+    pub fn names(gui: Option<&Gui>) -> Result<(), String> {
+        let tree = gui.ok_or(NO_UI)?.context().ui_tree();
+        let tree = tree.ok_or("the UI tree is not being recorded")?;
+        let shared = tree.duplicates().into_iter();
+        let mut wrong: Vec<String> = shared
+            .map(|path| format!("'{path}' is the path of more than one widget"))
+            .collect();
+        wrong.extend(tree.unnamed().map(|widget| {
+            let at = widget.center();
+            let kind = widget.kind.as_str();
+            format!(
+                "'{}' ({kind} at {:.0},{:.0}) has no name",
+                widget.path, at.x, at.y
+            )
+        }));
+        // The whole list is in the UI dump a failed run leaves.
+        const SHOWN: usize = 8;
+        match wrong.len() {
+            0 => Ok(()),
+            n if n > SHOWN => Err(format!(
+                "{}; and {} more",
+                wrong[..SHOWN].join("; "),
+                n - SHOWN
+            )),
+            _ => Err(wrong.join("; ")),
+        }
+    }
+
     pub fn json(gui: Option<&Gui>) -> Option<String> {
         let tree = gui?.context().ui_tree()?;
         let mut json = serde_json::to_string_pretty(&tree.to_json()).ok()?;
@@ -187,6 +237,11 @@ mod ui {
     /// No value of this type exists.
     pub enum Gui {}
 
+    /// No dock, so nothing is a drop target.
+    pub fn is_drop_target(_: &str) -> bool {
+        false
+    }
+
     pub fn point(_: Option<&Gui>, _: &str) -> Result<[f32; 2], String> {
         Err(NO_UI.into())
     }
@@ -199,6 +254,10 @@ mod ui {
 
     pub fn problems(_: Option<&Gui>) -> Vec<String> {
         Vec::new()
+    }
+
+    pub fn names(_: Option<&Gui>) -> Result<(), String> {
+        Err(NO_UI.into())
     }
 
     pub fn json(_: Option<&Gui>) -> Option<String> {
@@ -255,6 +314,11 @@ enum Action {
     MouseUp(MouseButton),
     /// Wheel lines; positive scrolls up.
     Scroll(f32),
+    /// Paths from the working directory, dropped on the window together.
+    /// What the app does with them is the app's: the editor opens the
+    /// Import dialog for a model file and copies any other file into the
+    /// folder the Assets tab shows.
+    DropFiles(Vec<String>),
     Click {
         widget: String,
     },
@@ -288,6 +352,9 @@ enum Action {
         at_least: Option<u64>,
         at_most: Option<u64>,
     },
+    /// Every widget of the frame has a path of its own, and none is one of
+    /// the `?<n>` a widget gets when nobody named it.
+    AssertNamed,
 }
 
 fn yes() -> bool {
@@ -365,6 +432,7 @@ enum Op {
     Nudge(f32, f32),
     Button(winit::event::MouseButton, bool),
     Scroll(f32),
+    DropFile(String),
 }
 
 /// A parsed replay and where it is in its run.
@@ -458,6 +526,13 @@ impl Replay {
                     1,
                 ),
                 Action::Scroll(lines) => (vec![(0, Op::Scroll(*lines))], 1),
+                Action::DropFiles(files) => {
+                    if files.is_empty() {
+                        return fail("name at least one file");
+                    }
+                    let drops = files.iter().map(|file| (0, Op::DropFile(file.clone())));
+                    (drops.collect(), 0)
+                }
                 Action::Click { widget } => (click(widget_target(widget), MouseButton::Left, 1), 3),
                 Action::RightClick { widget } => {
                     (click(widget_target(widget), MouseButton::Right, 1), 3)
@@ -473,13 +548,21 @@ impl Replay {
                     (click(point, MouseButton::Left, 1), 3)
                 }
                 Action::Drag { from, to } => {
+                    // The dock's targets exist only once the tab has left
+                    // its bar, which the nudge below does not do.
+                    if matches!(to, Target::Widget(path) if ui::is_drop_target(path)) {
+                        return fail(
+                            "a dock tab is moved in single steps: MouseDown on the tab, \
+                             MoveTo off its tab bar, two frames later MoveTo the target, MouseUp",
+                        );
+                    }
                     let left = winit::event::MouseButton::Left;
                     let ops = vec![
                         (0, Op::PointAt(from.clone())),
                         (1, Op::Button(left, true)),
-                        // Far enough to become a drag, so that whatever
-                        // only exists during one (drop targets) is in the
-                        // tree `to` is looked up in.
+                        // Far enough to become a drag, so that a target
+                        // that only exists during one (a row that accepts
+                        // the drop) is in the tree `to` is looked up in.
                         (2, Op::Nudge(pointer::DRAG_NUDGE, pointer::DRAG_NUDGE)),
                         (3, Op::PointAt(to.clone())),
                         // One frame over the target before letting go.
@@ -500,7 +583,7 @@ impl Replay {
                     }
                     (Vec::new(), 0)
                 }
-                Action::AssertWidget { .. } => {
+                Action::AssertWidget { .. } | Action::AssertNamed => {
                     self.after.entry(at).or_default().push(index);
                     (Vec::new(), 0)
                 }
@@ -613,6 +696,13 @@ impl Replay {
             Op::Scroll(lines) => {
                 host.input(&HostInput::Wheel(MouseScrollDelta::LineDelta(0.0, lines)));
             }
+            Op::DropFile(file) => {
+                let path = Path::new(&file);
+                if !path.is_file() {
+                    return Err(format!("'{file}' is not a file"));
+                }
+                host.drop_file(path)?;
+            }
         }
         Ok(())
     }
@@ -691,6 +781,7 @@ impl Replay {
                     Err(format!("{name} is {have}"))
                 }
             }
+            Action::AssertNamed => host.ui_names(),
             _ => Ok(()),
         }
     }
@@ -861,6 +952,7 @@ mod tests {
         log: Vec<String>,
         widgets: BTreeMap<&'static str, ([f32; 2], Widget)>,
         counters: BTreeMap<&'static str, u64>,
+        unnamed: Option<&'static str>,
     }
 
     impl Fake {
@@ -921,6 +1013,15 @@ mod tests {
 
         fn counter(&self, name: &str) -> Option<u64> {
             self.counters.get(name).copied()
+        }
+
+        fn ui_names(&self) -> Result<(), String> {
+            self.unnamed.map_or(Ok(()), |why| Err(why.to_string()))
+        }
+
+        fn drop_file(&mut self, path: &Path) -> Result<(), String> {
+            self.log.push(format!("drop {}", path.display()));
+            Ok(())
         }
 
         fn gui(&self) -> Option<&Gui> {
@@ -1160,6 +1261,11 @@ mod tests {
                 "capture name",
             ),
             (
+                "(steps: [(frame: 1, do: Drag(from: Widget(\"dock/tabs/a\"), \
+                 to: Widget(\"dock/drop/b/east\")))])",
+                "single steps",
+            ),
+            (
                 "(steps: [(frame: 1, do: Capture(\"a\")), (frame: 1, do: Capture(\"b\"))])",
                 "already captured",
             ),
@@ -1225,6 +1331,7 @@ mod tests {
             (frame: 9, do: AssertWidget(widget: \"a\", value: \"9\", checked: true)),
             (frame: 9, do: AssertWidget(widget: \"a\", exists: false)),
             (frame: 9, do: AssertCounter(name: \"draw_calls\", at_most: 5)),
+            (frame: 9, do: AssertNamed),
         ])";
         let replay = Replay::parse(text, DT).expect("parses");
         let printed: Vec<String> = replay.steps.iter().map(|s| s.action.to_string()).collect();
@@ -1237,8 +1344,29 @@ mod tests {
                 "AssertWidget(widget: \"a\", value: \"9\", checked: true)",
                 "AssertWidget(widget: \"a\", exists: false)",
                 "AssertCounter(name: \"draw_calls\", at_most: 5)",
+                "AssertNamed",
             ]
         );
+    }
+
+    /// The files of one `DropFiles` arrive before the same frame; a path
+    /// that is no file stops the run instead of dropping nothing.
+    #[test]
+    fn dropped_files_are_handed_to_the_host() {
+        // Tests run in the crate's directory, where these two files are.
+        let text = "(steps: [(frame: 2, do: DropFiles([\"Cargo.toml\", \"build.rs\"]))])";
+        let mut replay = Replay::parse(text, DT).expect("parses");
+        let mut host = Fake::default();
+        assert_eq!(replay.before_frame(1, &mut host), Ok(()));
+        assert_eq!(host.log, Vec::<String>::new());
+        assert_eq!(replay.before_frame(2, &mut host), Ok(()));
+        assert_eq!(host.log, ["drop Cargo.toml", "drop build.rs"]);
+
+        let missing = "(steps: [(frame: 0, do: DropFiles([\"no/such.fbx\"]))])";
+        let mut replay = Replay::parse(missing, DT).expect("parses");
+        let error = replay.before_frame(0, &mut host).expect_err("refused");
+        assert!(error.ends_with("'no/such.fbx' is not a file"), "{error}");
+        assert!(Replay::parse("(steps: [(frame: 0, do: DropFiles([]))])", DT).is_err());
     }
 
     #[test]
@@ -1264,6 +1392,7 @@ mod tests {
             "AssertWidget(widget: \"gone\", exists: false)",
             "AssertCounter(name: \"draw_calls\", equals: 12)",
             "AssertCounter(name: \"draw_calls\", at_least: 1, at_most: 12)",
+            "AssertNamed",
         ] {
             assert_eq!(check(&host, passes), Ok(()), "{passes}");
         }
@@ -1303,5 +1432,10 @@ mod tests {
                 "{error}"
             );
         }
+        host.unnamed = Some("'a/?1' (region at 4,8) has no name");
+        assert_eq!(
+            check(&host, "AssertNamed"),
+            Err("frame 3: step 0 AssertNamed: 'a/?1' (region at 4,8) has no name".into())
+        );
     }
 }

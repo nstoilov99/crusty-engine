@@ -8,8 +8,9 @@
 mod common;
 
 use crusty_gui::context::Ui;
-use crusty_gui::dock::{DockArea, DockNode, DockState};
+use crusty_gui::dock::{DockArea, DockNode, DockState, ExternalDrag, is_drop_target};
 use crusty_gui::id::Id;
+use crusty_gui::input::Event;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::{Lookup, UiTree, WidgetKind};
@@ -368,6 +369,119 @@ fn a_panel_keeps_its_paths_wherever_it_is_docked() {
     }
 }
 
+/// A dock with the host's half of a tab carry: the tab the dock reported
+/// torn off is fed back as an [`ExternalDrag`] until it docks.
+struct CarryDock {
+    root: DockNode,
+    state: DockState,
+    carried: Option<String>,
+}
+
+impl CarryDock {
+    fn frame(&mut self, h: &mut common::Harness, events: Vec<Event>) -> UiTree {
+        let screen = h.screen_rect();
+        h.frame(events, |ui| {
+            let input = &ui.ctx().input;
+            let ext = self.carried.as_ref().map(|tab| ExternalDrag {
+                tab_id: tab.clone(),
+                pointer: input.pointer_pos.unwrap_or(Pos2::new(-1e4, -1e4)),
+                grab: Vec2::ZERO,
+                released: input.pointer_released,
+                force: false,
+                ghost: true,
+            });
+            let response = DockArea::new(&mut self.root, &mut self.state)
+                .external_drag(ext)
+                .show_in(ui, screen, |ui, tab| {
+                    ui.button(format!("Refresh {tab}"));
+                });
+            if let Some(torn) = response.detached {
+                self.carried = Some(torn.tab);
+            } else if response.docked {
+                self.carried = None;
+            }
+        });
+        h.ctx.ui_tree().expect("recording is on").clone()
+    }
+}
+
+/// While a tab is carried, every leaf's drop targets are widgets, and a
+/// release on one docks the tab there.
+#[test]
+fn a_carried_tab_is_dropped_on_a_target_by_name() {
+    let mut h = harness_or_skip!([900, 600]);
+    h.ctx.record_ui_tree(true);
+    let leaf = |tab: &str| DockNode::leaf(tab.to_string());
+    let mut dock = CarryDock {
+        // The bottom strip is 60 px tall: too small for all of its compass.
+        root: DockNode::split_h(
+            0.3,
+            leaf("hierarchy"),
+            DockNode::split_v(
+                0.9,
+                leaf("inspector"),
+                DockNode::tabs(["console".to_string(), "profiler".to_string()]),
+            ),
+        ),
+        state: DockState::default(),
+        carried: None,
+    };
+    let targets = |tree: &UiTree| -> Vec<String> {
+        let all = tree.widgets.iter().map(|w| w.path.clone());
+        all.filter(|path| is_drop_target(path)).collect()
+    };
+    let at = |tree: &UiTree, path: &str| tree.find(path).expect(path).center();
+
+    let rest = dock.frame(&mut h, Vec::new());
+    assert_eq!(targets(&rest), Vec::<String>::new(), "nothing is carried");
+
+    // Press the tab and leave its bar: the dock tears it off.
+    dock.frame(&mut h, common::click(at(&rest, "dock/tabs/profiler")));
+    let away = at(&rest, "dock/hierarchy/Refresh hierarchy");
+    let torn = dock.frame(&mut h, vec![Event::PointerMoved(away)]);
+    assert_eq!(dock.carried.as_deref(), Some("profiler"));
+    assert_eq!(
+        targets(&torn),
+        Vec::<String>::new(),
+        "not until the next frame"
+    );
+
+    let carrying = dock.frame(&mut h, Vec::new());
+    for leaf in ["hierarchy", "inspector"] {
+        for zone in ["tabs", "center", "north", "south", "east", "west"] {
+            assert!(carrying.find(&format!("dock/drop/{leaf}/{zone}")).is_ok());
+        }
+    }
+    // In the strip, the north button lies in the tab bar, where a release
+    // docks as a tab: it is not a target. What is left of the others is.
+    assert!(carrying.find("dock/drop/console/tabs").is_ok());
+    assert!(carrying.find("dock/drop/console/center").is_ok());
+    assert!(matches!(
+        carrying.find("dock/drop/console/north"),
+        Err(Lookup::Missing { .. })
+    ));
+    // The carried panel is drawn under the pointer, as a ghost.
+    assert!(
+        carrying
+            .find("dock/ghost/profiler/Refresh profiler")
+            .is_ok()
+    );
+    assert!(carrying.find("dock/profiler/Refresh profiler").is_err());
+    assert_eq!(carrying.duplicates(), Vec::<&str>::new());
+    assert_eq!(carrying.problems, Vec::<String>::new());
+
+    // Drop it under the Inspector.
+    let south = at(&carrying, "dock/drop/inspector/south");
+    dock.frame(&mut h, vec![Event::PointerMoved(south)]);
+    let dropped = dock.frame(&mut h, common::release(south));
+    assert_eq!(dock.carried, None, "it docked");
+    assert_eq!(targets(&dropped), Vec::<String>::new(), "the carry is over");
+    let after = dock.frame(&mut h, Vec::new());
+    assert!(after.find("dock/split/inspector+profiler").is_ok());
+    assert!(after.find("dock/profiler/Refresh profiler").is_ok());
+    assert!(after.find("dock/ghost/profiler/Refresh profiler").is_err());
+}
+
 #[test]
 fn a_click_point_is_refused_for_a_widget_a_click_cannot_reach() {
     let mut h = harness_or_skip!([400, 300]);
@@ -440,6 +554,43 @@ fn a_container_holds_its_contents_under_its_own_path() {
     assert_eq!(tree.problems, Vec::<String>::new());
 }
 
+/// A combo box has an id source where other widgets have a label. As the
+/// value of a field it is the field, and its options are under it; given a
+/// name, it has that; on its own, the id source is all there is to call it.
+#[test]
+fn a_combo_box_in_a_field_takes_the_field_name() {
+    let mut h = harness_or_skip!([400, 300]);
+    let mut shape = 0u8;
+    let tree = tree_of(&mut h, |ui| {
+        ui.named_field("Shape", |ui| {
+            ComboBox::new("collider_shape")
+                .selected_text("Box")
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut shape, 0, "Box");
+                });
+        });
+        ComboBox::new("layer")
+            .selected_text("Default")
+            .show_ui(ui, |_| {});
+        ui.name_next("material");
+        ComboBox::new("slot_Id(1234)")
+            .selected_text("None")
+            .show_ui(ui, |_| {});
+    });
+    assert_eq!(
+        kinds(&tree),
+        [
+            ("Shape", WidgetKind::ComboBox),
+            ("layer", WidgetKind::ComboBox),
+            ("material", WidgetKind::ComboBox)
+        ]
+    );
+    // An id source that names nothing is not in the tree at all.
+    let texts: Vec<&str> = tree.widgets.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(texts, ["", "layer", ""]);
+    assert_eq!(tree.problems, Vec::<String>::new());
+}
+
 /// A colour field is its swatch: the widget a script clicks to open the
 /// picker, whose controls are then named under it.
 #[test]
@@ -473,5 +624,9 @@ fn a_color_field_is_its_swatch() {
     h.run_frames(2, &mut build);
     let tree = h.ctx.ui_tree().expect("on");
     assert!(tree.find("Tint/hue").is_ok(), "{:?}", kinds(tree));
+    for field in ["Tint/r", "Tint/g", "Tint/b", "Tint/hex"] {
+        assert!(tree.find(field).is_ok(), "{field}: {:?}", kinds(tree));
+    }
+    assert_eq!(tree.unnamed().count(), 0, "{:?}", kinds(tree));
     assert!(tree.find("Tint/saturation").is_ok());
 }

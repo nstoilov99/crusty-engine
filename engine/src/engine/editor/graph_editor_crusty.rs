@@ -15,7 +15,7 @@
 //! one [`ZoomLod`] value derived once per frame, never by scattered zoom
 //! comparisons.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -24,6 +24,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::Painter;
 use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, ScrollArea,
     SelectableValue, Slider, TextEdit,
@@ -1297,6 +1298,8 @@ struct NodeGeom {
     rect: Rect,
     /// Title, already middle-truncated to fit the header.
     title: String,
+    /// The whole title: what the node is called in the UI tree.
+    name: String,
     /// Derived 9px mono tag (SUB / PURE / EVENT / first-5-of-category).
     tag: String,
     category: Option<String>,
@@ -1572,6 +1575,7 @@ fn build_geoms(
                     id: n.id,
                     rect,
                     title: String::new(),
+                    name: "reroute".to_string(),
                     tag: String::new(),
                     category: None,
                     tint: n.tint,
@@ -1637,6 +1641,7 @@ fn build_geoms(
                 return NodeGeom {
                     id: n.id,
                     rect,
+                    name: transition_name(&resolved),
                     title: docd
                         .display_name(n.id)
                         .unwrap_or_else(|| "Transition".to_string()),
@@ -1898,7 +1903,16 @@ fn build_geoms(
 
             // Title fits whatever the (possibly capped) header leaves it.
             let title_avail = width - m.pad_x * 2.0 - gutter_w - tag_w - m.col_gap;
-            let title = middle_truncate(p, &title, title_px, title_avail);
+            // A selected transition is drawn as a card; it keeps the name
+            // its badge has.
+            let whole = title;
+            let title = middle_truncate(p, &whole, title_px, title_avail);
+            let name =
+                if n.type_id == crate::engine::animation::graph::plan::ANIM_TRANSITION_TYPE_ID {
+                    transition_name(&super::graph_anim_chip::transition_chip(&state.doc, n.id))
+                } else {
+                    whole
+                };
 
             let preview_h = desc
                 .and_then(|d| d.preview)
@@ -2063,6 +2077,7 @@ fn build_geoms(
                 rect,
                 breakpoint: state.breakpoints.get(&n.id).copied(),
                 title,
+                name,
                 tag,
                 category,
                 tint: n.tint,
@@ -2210,6 +2225,8 @@ fn anim_card_geom(
         _ => m.header_h,
     };
     let rect = Rect::from_min_size(min, Vec2::new(w, h));
+    // The ENTRY pill's title starts with a glyph.
+    let name = title.trim_start_matches("\u{25b6} ").to_string();
     let title = middle_truncate(p, &title, title_px, w - m.pad_x * 2.0 - gutter_w - tag_w);
 
     let cy = min.y + h * 0.5;
@@ -2245,6 +2262,7 @@ fn anim_card_geom(
         id: n.id,
         rect,
         title,
+        name,
         tag,
         category: Some(crate::engine::animation::graph::ANIM_CATEGORY.to_string()),
         tint: n.tint,
@@ -2766,7 +2784,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // find-in-graph and error cycling already make.
     let mut locate: Option<u64> = None;
     let vars_root = Id::new(("graph_vars_strip", state.path.as_str()));
-    variables_panel(ui, strip, state, registry, vars_root, false, &mut locate);
+    ui.named("variables", |ui| {
+        variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
+    });
     // The Variables dock panel has no canvas; it leaves its locate here for
     // the tab to frame on its next draw (per-document layouts ticket 02).
     let locate = locate.or_else(|| state.locate_request.take());
@@ -3039,6 +3059,58 @@ fn handle_panel_keys(
     }
 }
 
+/// What a transition is called in the UI tree: `Idle -> Walk`, the states
+/// it joins, which its title ("Transition") does not tell apart.
+fn transition_name(chip: &super::graph_anim_chip::TransitionChip) -> String {
+    format!("{} -> {}", chip.from, chip.to)
+}
+
+/// What each node is called in the UI tree: its title, and `#2`, `#3` for
+/// a title that another node has too, counted in node-id order so that a
+/// name does not depend on what is selected or drawn first. Empty when the
+/// tree is not being recorded.
+fn node_names(ui: &Ui, geoms: &[NodeGeom]) -> HashMap<u64, String> {
+    if !ui.ctx().recording() {
+        return HashMap::new();
+    }
+    numbered_names(geoms.iter().map(|g| (g.id, g.name.as_str())).collect())
+}
+
+/// Each id's name, its own among them, counted in id order
+/// (`crusty_gui::ui_tree::unique_segments` has the rule). A name is also a
+/// scope, for the node's pins.
+fn numbered_names(mut named: Vec<(u64, &str)>) -> HashMap<u64, String> {
+    named.sort_by_key(|(id, _)| *id);
+    let names = crusty_gui::ui_tree::unique_segments(named.iter().map(|(_, name)| *name));
+    named.iter().map(|(id, _)| *id).zip(names).collect()
+}
+
+/// The scope every graph node's widgets are under. With the four below it
+/// is the whole of the node path scheme a replay clicks by (`KNOWLEDGE.md`
+/// ▸ Replay Gotchas).
+const NODES: &str = "nodes";
+
+/// The scope of a node's own widgets: `nodes/<title>`.
+fn node_scope(name: &str) -> [&str; 2] {
+    [NODES, name]
+}
+
+/// The scope of a node's input or output pins: `nodes/<title>/in|out`.
+fn pin_scope(name: &str, output: bool) -> [&str; 3] {
+    [NODES, name, if output { "out" } else { "in" }]
+}
+
+/// The scope of a payload field's controls: `nodes/<title>/payload/<slug>`.
+fn payload_scope<'a>(name: &'a str, slug: &'a str) -> [&'a str; 4] {
+    [NODES, name, "payload", slug]
+}
+
+/// The scope of a node's unwired constants and property rows:
+/// `nodes/<title>/values`.
+fn values_scope(name: &str) -> [&str; 3] {
+    [NODES, name, "values"]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_and_interact(
     ui: &mut Ui,
@@ -3116,6 +3188,8 @@ fn draw_and_interact(
         geoms.sort_by_key(|g| state.selection.contains(&g.id));
     }
     let geoms = geoms;
+    let names = node_names(ui, &geoms);
+    let name_of = |id: u64| names.get(&id).map_or("", String::as_str);
 
     state.frame = state.frame.wrapping_add(1);
     let frame = state.frame;
@@ -3253,6 +3327,7 @@ fn draw_and_interact(
         var_dim.as_ref(),
         &mut watch_rects,
         &mut badge_rects,
+        &names,
     );
 
     // Interactions.
@@ -3483,6 +3558,7 @@ fn draw_and_interact(
                 let r = MIDPOINT_R;
                 let handle = Rect::from_center_size(mid, Vec2::splat(r * 2.0));
                 let id = ui.alloc_id(("graph_wire_mid", i));
+                ui.name_next("wire handle");
                 let resp = ui.interact(id, handle);
                 midpoint_hovered = resp.hovered;
                 {
@@ -3575,7 +3651,17 @@ fn draw_and_interact(
                 let wr =
                     Rect::from_center_size(pin.dot_center, Vec2::splat(pin.hit_w.unwrap_or(hit_w)));
                 let id = ui.alloc_id(("graph_pin", g.id, &pin.slug, pin.output));
-                let resp = scope.interact(ui, id, wr);
+                let resp = ui.named_in(&pin_scope(name_of(g.id), pin.output), |ui| {
+                    ui.name_next(&pin.slug);
+                    let resp = scope.interact(ui, id, wr);
+                    let rect = scope.world_rect_to_screen(wr);
+                    if let Some(node) = ui.record(id, WidgetKind::Pin, &pin.label, rect) {
+                        node.checked = Some(pin.connected);
+                        // A pin the node type no longer declares.
+                        node.enabled = !pin.ghost;
+                    }
+                    resp
+                });
                 let watched = state
                     .watches
                     .iter()
@@ -3676,7 +3762,12 @@ fn draw_and_interact(
     let mut drop_watch: Option<(u64, String, bool)> = None;
     for (node, pin, output, chip) in &watch_rects {
         let id = ui.alloc_id(("graph_watch_chip", *node, pin.as_str(), *output));
-        let resp = ui.interact(id, *chip);
+        let resp = ui.named_in(&pin_scope(name_of(*node), *output), |ui| {
+            ui.named(pin, |ui| {
+                ui.name_next("watch");
+                ui.interact(id, *chip)
+            })
+        });
         if resp.hovered {
             let mut p = ui.painter();
             let px = st.fonts.small * zoom;
@@ -3718,7 +3809,10 @@ fn draw_and_interact(
     let mut badge_edit: Option<(u64, bool)> = None;
     for (id, rect) in &badge_rects {
         let iid = ui.alloc_id(("graph_break_badge", *id));
-        let resp = ui.interact(iid, *rect);
+        let resp = ui.named_in(&node_scope(name_of(*id)), |ui| {
+            ui.name_next("breakpoint");
+            ui.interact(iid, *rect)
+        });
         if resp.hovered {
             let armed = state.breakpoint_armed(*id);
             ui.tooltip_for(
@@ -3765,7 +3859,10 @@ fn draw_and_interact(
                 };
                 if let Some(r) = cfg.remove {
                     let id = ui.alloc_id(("graph_payload_x", g.id, slug));
-                    let resp = scope.interact(ui, id, r);
+                    let resp = ui.named_in(&payload_scope(name_of(g.id), slug), |ui| {
+                        ui.name_next("remove");
+                        scope.interact(ui, id, r)
+                    });
                     if resp.hovered {
                         ui.tooltip_for(scope.world_rect_to_screen(r), "Remove field");
                     }
@@ -3778,7 +3875,10 @@ fn draw_and_interact(
                 // deliberately: a single press over the band still belongs to
                 // the node, so a custom event can be dragged by its own rows.
                 let id = ui.alloc_id(("graph_payload_name", g.id, slug));
-                let resp = scope.interact(ui, id, cfg.label_box);
+                let resp = ui.named_in(&payload_scope(name_of(g.id), slug), |ui| {
+                    ui.name_next("name");
+                    scope.interact(ui, id, cfg.label_box)
+                });
                 if resp.hovered {
                     ui.tooltip_for(
                         scope.world_rect_to_screen(cfg.label_box),
@@ -3799,7 +3899,10 @@ fn draw_and_interact(
             }
             if let Some(r) = g.add_field {
                 let id = ui.alloc_id(("graph_payload_add", g.id));
-                let resp = scope.interact(ui, id, r);
+                let resp = ui.named_in(&node_scope(name_of(g.id)), |ui| {
+                    ui.name_next("add field");
+                    scope.interact(ui, id, r)
+                });
                 if resp.hovered {
                     ui.tooltip_for(
                         scope.world_rect_to_screen(r),
@@ -3892,13 +3995,59 @@ fn draw_and_interact(
     let mut begin_drag = false;
     let mut node_pressed = false;
     let mut break_node: Option<u64> = None;
-    for g in geoms.iter().filter(|g| visible(g, lod, &m, vis)) {
-        if widget_claimed {
-            break;
-        }
-        let id = ui.alloc_id(("graph_node", g.id));
+    // What a script clicks to select or drag a node: its header, since the
+    // middle of the body is often a pin or a value field. `None` when
+    // another node is drawn over that point, so that a click is refused
+    // instead of selecting the other node.
+    let click_rect = |g: &NodeGeom| {
         let body = g.body_rect(lod, &m);
-        let resp = scope.interact(ui, id, body);
+        let header = if g.reroute || g.chip.is_some() || g.anim.is_some() {
+            body
+        } else {
+            Rect::from_min_size(
+                body.min,
+                Vec2::new(body.width(), m.header_h.min(body.height())),
+            )
+        };
+        let on_top = node_under(&geoms, header.center(), lod, &m) == Some(g.id);
+        on_top.then(|| scope.world_rect_to_screen(header))
+    };
+    // The node's entry in the UI tree. A node off the canvas or under
+    // another node is hidden: a click cannot reach it. One the canvas only
+    // does not ask about this frame (a field or a menu has the pointer) is
+    // still where it is drawn.
+    let record_node = |ui: &mut Ui, id: Id, g: &NodeGeom, selected: bool| {
+        if !ui.ctx().recording() {
+            return;
+        }
+        let node = match click_rect(g).filter(|_| visible(g, lod, &m, vis)) {
+            Some(rect) => ui.record(id, WidgetKind::Node, &g.name, rect),
+            None => ui.record_hidden(id, WidgetKind::Node, &g.name),
+        };
+        if let Some(node) = node {
+            node.checked = Some(selected);
+        }
+    };
+    for g in geoms.iter() {
+        let id = ui.alloc_id(("graph_node", g.id));
+        let selected = state.selection.contains(&g.id);
+        // Not asked about this frame, but in the UI tree (`record_node`).
+        if widget_claimed || !visible(g, lod, &m, vis) {
+            if ui.ctx().recording() {
+                ui.named(NODES, |ui| {
+                    ui.name_next(name_of(g.id));
+                    record_node(ui, id, g, selected);
+                });
+            }
+            continue;
+        }
+        let body = g.body_rect(lod, &m);
+        let resp = ui.named(NODES, |ui| {
+            ui.name_next(name_of(g.id));
+            let resp = scope.interact(ui, id, body);
+            record_node(ui, id, g, selected);
+            resp
+        });
         if resp.pressed {
             node_pressed = true;
         }
@@ -4105,6 +4254,7 @@ fn draw_and_interact(
             continue;
         }
         let id = ui.alloc_id(("graph_group", i));
+        ui.name_next(&format!("group {}", i + 1));
         let resp = scope.interact(ui, id, bar);
         // The fold caret shares the bar; it claims the press before the drag.
         let caret = caret_zone(bar, &m, zoom);
@@ -4143,6 +4293,7 @@ fn draw_and_interact(
             continue;
         }
         let id = ui.alloc_id(("graph_comment", i));
+        ui.name_next(&format!("comment {}", i + 1));
         let resp = scope.interact(ui, id, bar);
         let caret = caret_zone(bar, &m, zoom);
         if resp.pressed && ann_free && pointer_world.is_some_and(|p| caret.contains(p)) {
@@ -4379,6 +4530,7 @@ fn draw_and_interact(
     if !node_pressed && !pin_claimed && !wire_claimed && !widget_claimed && state.palette.is_none()
     {
         let id = ui.alloc_id("graph_canvas_bg");
+        ui.name_next("background");
         let resp = scope.interact(ui, id, vis);
         if resp.double_clicked(ui) {
             if let (Some(pw), Some(sp)) = (pointer_world, ui.ctx().input.pointer_pos) {
@@ -5243,7 +5395,10 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
         let w = ui.painter().measure_text(&text, font, None).x;
         let crumb = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(w, h));
         let id = ui.alloc_id(("graph_breadcrumb", i));
-        let resp = ui.interact(id, crumb);
+        let resp = ui.named("breadcrumb", |ui| {
+            ui.name_next(&text);
+            ui.interact(id, crumb)
+        });
         if resp.clicked {
             clicked = BreadcrumbClick::Ancestor(i);
         }
@@ -5271,7 +5426,10 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     // open rule, or the machine scope.
     let file_hovered = if rule.is_some() || machine {
         let id = ui.alloc_id("rule_breadcrumb_file");
-        let resp = ui.interact(id, crumb);
+        let resp = ui.named("breadcrumb", |ui| {
+            ui.name_next(&file);
+            ui.interact(id, crumb)
+        });
         if resp.clicked {
             clicked = if machine {
                 BreadcrumbClick::ToPipeline
@@ -5292,7 +5450,10 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
             let crumb =
                 Rect::from_min_size(Pos2::new(x + file_w + sep_w, rect.min.y), Vec2::new(w, h));
             let id = ui.alloc_id("machine_breadcrumb");
-            let resp = ui.interact(id, crumb);
+            let resp = ui.named("breadcrumb", |ui| {
+                ui.name_next("state machine");
+                ui.interact(id, crumb)
+            });
             if resp.clicked {
                 clicked = BreadcrumbClick::CloseRule;
             }
@@ -5687,7 +5848,9 @@ fn rule_peek_overlay(
     );
     let close_id = ui.alloc_id("rule_peek_close");
     let promote_id = ui.alloc_id("rule_peek_promote");
+    ui.name_next("close rule");
     let close_resp = ui.interact(close_id, close_r);
+    ui.name_next("open rule");
     let promote_resp = ui.interact(promote_id, promote_r);
 
     // Starting a grab: border zones first, then the header as the move
@@ -5827,20 +5990,23 @@ fn rule_peek_overlay(
         Pos2::new(panel.min.x + grip, panel.min.y + header_h),
         Pos2::new(panel.max.x - grip, panel.max.y - grip),
     );
-    let pass = rule_canvas_pass(
-        ui,
-        body,
-        state,
-        registry,
-        clipboard,
-        resolver,
-        keymap,
-        selection_outline,
-        wire_prefs,
-        zoom_min,
-        zoom_max,
-        Some(rule_peek_modal_id()),
-    );
+    // The rule is a second canvas in this tab: `rule/nodes/Result`.
+    let pass = ui.named("rule", |ui| {
+        rule_canvas_pass(
+            ui,
+            body,
+            state,
+            registry,
+            clipboard,
+            resolver,
+            keymap,
+            selection_outline,
+            wire_prefs,
+            zoom_min,
+            zoom_max,
+            Some(rule_peek_modal_id()),
+        )
+    });
 
     // The dock band lights while a header drag hovers it — releasing there
     // promotes. Drawn last, above the panel it may overlap.
@@ -5923,33 +6089,38 @@ fn rule_scope_full(
     let esc_busy = state.rule_scope.as_ref().is_some_and(|sc| {
         sc.child.interaction_in_flight() || overlay_has_focus_excl(ui, &sc.child, None)
     });
-    let pass = rule_canvas_pass(
-        ui,
-        body,
-        state,
-        registry,
-        clipboard,
-        resolver,
-        keymap,
-        selection_outline,
-        wire_prefs,
-        zoom_min,
-        zoom_max,
-        None,
-    );
+    // The rule is a second canvas in this tab: `rule/nodes/Result`.
+    let pass = ui.named("rule", |ui| {
+        rule_canvas_pass(
+            ui,
+            body,
+            state,
+            registry,
+            clipboard,
+            resolver,
+            keymap,
+            selection_outline,
+            wire_prefs,
+            zoom_min,
+            zoom_max,
+            None,
+        )
+    });
 
     if let Some(mut scope) = state.rule_scope.take() {
         let mut locate = None;
         let vars_root = Id::new(("graph_vars_rule_strip", scope.child.path.as_str()));
-        variables_panel(
-            ui,
-            strip,
-            &mut scope.child,
-            rule_scope_registry(),
-            vars_root,
-            false,
-            &mut locate,
-        );
+        ui.named("variables", |ui| {
+            variables_panel(
+                ui,
+                strip,
+                &mut scope.child,
+                rule_scope_registry(),
+                vars_root,
+                false,
+                &mut locate,
+            )
+        });
         if let (Some(id), Some(pass)) = (locate, &pass) {
             scope.child.select_only(id);
             scope.child.flash = Some((id, crate::engine::utils::clock::now()));
@@ -6090,6 +6261,7 @@ fn find_overlay(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("find");
             let out = TextEdit::new(&mut query)
                 .hint("Find in graph\u{2026}")
                 .width(w - pad)
@@ -6407,6 +6579,8 @@ fn node_menu(
     let mut do_layout = false;
     crusty_gui::widgets::context_menu_at(ui, "graph_node_menu", open_at, |ui| {
         ui.menu_group_header("Node");
+        // The label counts the links; the name does not.
+        ui.name_next("Break all links");
         if ui.menu_item_enabled(format!("Break all links ({links})"), links > 0) {
             brk = true;
         }
@@ -6669,6 +6843,10 @@ fn tint_menu_row(ui: &mut Ui, current: Option<u8>) -> Option<Option<u8>> {
             None => st.palette.header,
         };
         let id = ui.alloc_id(("graph_tint", i));
+        ui.name_next(&match slot {
+            Some(t) => format!("tint {}", t + 1),
+            None => "no tint".to_string(),
+        });
         let resp = ui.interact(id, cell);
         ui.painter().rect_filled(cell, st.rounding.small, color);
         if slot.is_none() {
@@ -6830,6 +7008,7 @@ fn palette_popover(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("palette search");
             let out = TextEdit::new(&mut search)
                 .hint("Search nodes\u{2026}")
                 .width(w - pad * 2.0)
@@ -6938,7 +7117,19 @@ fn palette_popover(
             Vec2::new(w - pad * 2.0, row_h),
         );
         let id = ui.alloc_id(("graph_palette_row", i));
-        let resp = ui.interact(id, row);
+        // A node type by its id, which no two share; the rest by label.
+        let (name, text) = match entries.get(i) {
+            Some(entry) => (entry.id.as_str(), entry.name.as_str()),
+            None => (extras[i - entries.len()].0, extras[i - entries.len()].0),
+        };
+        let resp = ui.named("palette", |ui| {
+            ui.name_next(name);
+            let resp = ui.interact(id, row);
+            if let Some(node) = ui.record(id, WidgetKind::MenuItem, text, row) {
+                node.checked = Some(i == cursor);
+            }
+            resp
+        });
         if resp.hovered {
             cursor = i;
         }
@@ -7260,7 +7451,11 @@ fn graph_toolbar(
     }
     // The chip is the picker's button.
     let chip_id = ui.alloc_id("graph_live_chip");
+    ui.name_next("instance");
     let resp = ui.interact(chip_id, live_chip);
+    if let Some(node) = ui.record(chip_id, WidgetKind::Button, &word, live_chip) {
+        node.value = Some(who.to_string());
+    }
     let just_opened = resp.clicked && !state.exec_picker;
     if resp.clicked {
         state.exec_picker = !state.exec_picker;
@@ -7412,6 +7607,7 @@ fn paused_banner(
         right = b.min.x - pad * 0.6;
         let bid = ui.alloc_id(("graph_paused_btn", label));
         let resp = ui.interact(bid, b);
+        ui.record(bid, WidgetKind::Button, label, b);
         let fill = match (kind, resp.hovered) {
             (1, false) => st.palette.active,
             (1, true) => st.palette.hover,
@@ -7539,6 +7735,7 @@ fn instance_picker(
         let row = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
         y += row_h;
         let id = ui.alloc_id(("graph_instance_row", inst.id));
+        ui.name_next(&format!("instance {}", inst.id));
         let resp = ui.interact(id, row);
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
@@ -7613,6 +7810,7 @@ fn instance_picker(
     // rather than as another option.
     let follow = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
     let fid = ui.alloc_id("graph_instance_follow");
+    ui.name_next("follow selection");
     let fresp = ui.interact(fid, follow);
     {
         let mut p = ui.painter();
@@ -7840,6 +8038,7 @@ fn anim_preview_strip(
         state.anim_picker = false;
     } else {
         let chip_id = ui.alloc_id("anim_preview_chip");
+        ui.name_next("preview");
         let resp = ui.interact(chip_id, chip);
         just_opened = resp.clicked && !state.anim_picker;
         if resp.clicked {
@@ -7955,9 +8154,13 @@ fn anim_param_controls(
                         spacing: 0.0,
                     },
                     |ui| {
-                        Slider::new(&mut val, p.range.0..=p.range.1)
-                            .width(slider_w)
-                            .show(ui);
+                        // `params/speed`: a preview parameter by its slug.
+                        ui.named("params", |ui| {
+                            ui.name_next(&p.slug);
+                            Slider::new(&mut val, p.range.0..=p.range.1)
+                                .width(slider_w)
+                                .show(ui);
+                        });
                     },
                 );
                 if val != v {
@@ -8002,7 +8205,10 @@ fn anim_param_controls(
                         spacing: 0.0,
                     },
                     |ui| {
-                        Checkbox::new(&mut val, "").show(ui);
+                        ui.named("params", |ui| {
+                            ui.name_next(&p.slug);
+                            Checkbox::new(&mut val, "").show(ui);
+                        });
                     },
                 );
                 if val != v {
@@ -8029,7 +8235,14 @@ fn anim_param_controls(
                     Vec2::new(fire_w + pad * 1.6, seg_h),
                 );
                 let id = ui.alloc_id(("anim_preview_fire", p.slug.as_str()));
-                let resp = ui.interact(id, b);
+                let resp = ui.named("params", |ui| {
+                    ui.name_next(&p.slug);
+                    let resp = ui.interact(id, b);
+                    if let Some(node) = ui.record(id, WidgetKind::Button, "FIRE", b) {
+                        node.checked = Some(lit);
+                    }
+                    resp
+                });
                 let (fill, stroke, text_col) = if lit {
                     (trigger_col.with_alpha(0.18), trigger_col, trigger_col)
                 } else if resp.hovered {
@@ -8123,6 +8336,7 @@ fn anim_preview_picker(
         let row = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
         y += row_h;
         let id = ui.alloc_id(("anim_preview_row", inst.id));
+        ui.name_next(&format!("instance {}", inst.id));
         let resp = ui.interact(id, row);
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
@@ -8192,6 +8406,7 @@ fn anim_preview_picker(
     }
     let follow = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
     let fid = ui.alloc_id("anim_preview_follow");
+    ui.name_next("follow selection");
     let fresp = ui.interact(fid, follow);
     {
         let mut p = ui.painter();
@@ -8572,6 +8787,7 @@ pub(super) fn variables_panel(
             Pos2::new(rect.min.x + st.metrics.border, rect.min.y + pad * 0.5),
             Vec2::new(rect.width() - st.metrics.border * 2.0, head_h),
         );
+        ui.name_next("expand");
         if strip_button(ui, root.with("graph_vars_expand"), btn, "\u{203a}", 0) {
             state.vars.open = true;
         }
@@ -8652,6 +8868,9 @@ pub(super) fn variables_panel(
         Pos2::new(header.min.x, header.min.y),
         Vec2::new(pad * 1.5, head_h),
     );
+    if !docked {
+        ui.name_next("collapse");
+    }
     if !docked && strip_button(ui, root.with("graph_vars_collapse"), caret, "\u{2039}", 0) {
         collapse_strip = true;
     }
@@ -8673,6 +8892,7 @@ pub(super) fn variables_panel(
         |ui| {
             // The width is the *dropdown's*, not the button's — a menu as
             // narrow as the + glyph would be unreadable.
+            ui.name_next("add");
             ui.menu_button_width("+", VARS_W * s * 0.75, |ui| {
                 if ui.menu_item("Add Variable") {
                     new_var = match new_var {
@@ -8723,6 +8943,7 @@ pub(super) fn variables_panel(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("filter");
             let out = TextEdit::new(&mut filter)
                 .hint("\u{2315} Filter variables")
                 .width(field.width())
@@ -8788,9 +9009,9 @@ pub(super) fn variables_panel(
                     // The add draft sits at the top of the list, unchanged from
                     // the baseline: name, type, array, Cancel/Add.
                     if let Some(draft) = new_var.as_mut() {
-                        if let Some(req) =
+                        if let Some(req) = ui.named("new variable", |ui| {
                             add_draft_block(ui, w, &st, pad, state.domain, root, draft)
-                        {
+                        }) {
                             request = Some(req);
                         }
                     }
@@ -8812,6 +9033,8 @@ pub(super) fn variables_panel(
                                 }
                                 group_header(ui, r, name.as_deref(), *count, *collapsed, hot, &st);
                                 let id = ui.alloc_id(("graph_var_group", name.clone()));
+                                let group = name.as_deref().unwrap_or("ungrouped");
+                                ui.name_next(&format!("group {group}"));
                                 if ui.interact(id, r).clicked {
                                     toggle_group = Some(name.clone().unwrap_or_default());
                                 }
@@ -8829,7 +9052,13 @@ pub(super) fn variables_panel(
                                 row_rects.push((i, r));
                                 let is_sel = selected.as_deref() == Some(v.slug.as_str());
                                 let id = ui.alloc_id(("graph_var_row", v.slug.as_str()));
+                                ui.name_next(&v.slug);
                                 let resp = ui.interact(id, r);
+                                if let Some(node) =
+                                    ui.record(id, WidgetKind::Selectable, &v.label, r)
+                                {
+                                    node.checked = Some(is_sel);
+                                }
                                 let dragged = ui.dnd_drag_source::<VarDragPayload>(
                                     id,
                                     r,
@@ -8952,9 +9181,12 @@ pub(super) fn variables_panel(
             rename_buf = Some(v.label.clone());
         }
         let buf = rename_buf.get_or_insert_with(|| v.label.clone());
-        if let Some(req) = footer_inspector(
-            ui, footer, v, uses[i], buf, &st, pad, s, registry, root, locate, state,
-        ) {
+        let edit = ui.named("details", |ui| {
+            footer_inspector(
+                ui, footer, v, uses[i], buf, &st, pad, s, registry, root, locate, state,
+            )
+        });
+        if let Some(req) = edit {
             request = Some(req);
         }
     }
@@ -8977,6 +9209,7 @@ pub(super) fn variables_panel(
             |ui| {
                 // Focus once, on the surface whose + menu opened the entry;
                 // asking every frame would let a twin surface steal it back.
+                ui.name_next("new group");
                 let out = TextEdit::new(name)
                     .hint("New group\u{2026}")
                     .width(entry.width())
@@ -9387,6 +9620,7 @@ fn add_draft_block(
         },
         |ui| {
             let fw = w - pad;
+            ui.name_next("name");
             let out = TextEdit::new(&mut draft.name)
                 .hint("New variable\u{2026}")
                 .width(fw)
@@ -9407,6 +9641,7 @@ fn add_draft_block(
                 |ui| {
                     let types = var_types(domain);
                     let picked = draft.ty.min(types.len() - 1);
+                    ui.name_next("type");
                     ComboBox::new("graph_vars_new_ty")
                         .selected_text(types[picked].0)
                         .width(fw * 0.46)
@@ -9554,6 +9789,7 @@ fn footer_inspector(
     if uses > 0 {
         let hit = Rect::from_min_max(Pos2::new(ux, head.min.y), Pos2::new(head.max.x, head.max.y));
         let id = ui.alloc_id(("graph_var_locate", decl.slug.as_str()));
+        ui.name_next("find uses");
         let resp = ui.interact(id, hit);
         if resp.hovered {
             ui.tooltip_for(hit, "Frame the next node that uses this variable");
@@ -9578,6 +9814,7 @@ fn footer_inspector(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("name");
             let out = TextEdit::new(rename_buf)
                 .width(name_row.width() - label_w)
                 .show_full(ui);
@@ -9621,6 +9858,7 @@ fn footer_inspector(
         },
         |ui| {
             let types = var_types(domain);
+            ui.name_next("type");
             ComboBox::new(format!("graph_var_ty_{}", decl.slug))
                 .selected_text(types[pick.min(types.len() - 1)].0)
                 .width((ty_row.width() - label_w) * 0.56)
@@ -9674,7 +9912,8 @@ fn footer_inspector(
             "bound at runtime"
         };
         runtime_chip(ui, cell, st, text);
-    } else if let Some(v) = var_default_widget(ui, cell, decl, root) {
+    } else if let Some(v) = ui.named_field("default", |ui| var_default_widget(ui, cell, decl, root))
+    {
         if request.is_none() {
             request = Some(VarRequest::SetDefault(decl.slug.clone(), v));
         }
@@ -9685,6 +9924,7 @@ fn footer_inspector(
     if ui.ctx().input.pointer_pos.is_some_and(|p| del.contains(p)) {
         ui.tooltip_for(del, "Delete variable");
     }
+    ui.name_next("delete");
     if strip_button(
         ui,
         root.with(("graph_var_del", decl.slug.as_str())),
@@ -9846,15 +10086,16 @@ fn array_editor(
                             Pos2::new(r.min.x + idx_w + pad * 0.25, r.min.y + 1.0),
                             Pos2::new(handle.min.x - pad * 0.25, r.max.y - 1.0),
                         );
-                        if let Some(v) =
+                        if let Some(v) = ui.named_field(&format!("entry {}", i + 1), |ui| {
                             array_entry_widget(ui, cell, elem, entry, &decl.slug, i, st, root)
-                        {
+                        }) {
                             request = Some(VarRequest::SetEntry(decl.slug.clone(), i, v));
                         }
                         // ⋮⋮ reorders by one step per click — a drag inside a
                         // scrolling six-row box is a worse gesture than a nudge,
                         // and both land as one "Reorder Array Entry" entry.
                         let hid = ui.alloc_id(("graph_var_entry_move", decl.slug.as_str(), i));
+                        ui.name_next(&format!("move entry {}", i + 1));
                         let hresp = ui.interact(hid, handle);
                         if hresp.hovered {
                             ui.tooltip_for(handle, "Move down (\u{21e7} for up)");
@@ -9867,6 +10108,7 @@ fn array_editor(
                             }
                         }
                         let kid = ui.alloc_id(("graph_var_entry_del", decl.slug.as_str(), i));
+                        ui.name_next(&format!("remove entry {}", i + 1));
                         let kresp = ui.interact(kid, kill);
                         ui.painter().text(
                             Pos2::new(handle.center().x - small * 0.3, r.center().y - small * 0.62),
@@ -9982,8 +10224,9 @@ fn array_entry_widget(
             (PinType::Vec3, PropValue::Vec3(v3)) => {
                 let mut out = v3;
                 let w = (cell.width() - st.spacing.item * 0.5) / 3.0;
-                for x in out.iter_mut() {
+                for (x, axis) in out.iter_mut().zip(["x", "y", "z"]) {
                     let mut n = *x;
+                    ui.name_next(axis);
                     DragValue::new(&mut n).width(w).show(ui);
                     *x = n;
                 }
@@ -10067,6 +10310,7 @@ fn var_default_widget(
                 let w = (cell.width() - st.spacing.item) / 3.0;
                 for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
                     let mut x = out[i];
+                    ui.name_next(&axis.to_lowercase());
                     DragValue::new(&mut x)
                         .prefix(format!("{axis} "))
                         .width(w)
@@ -10150,6 +10394,7 @@ fn var_drop_popup(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegi
         );
         let id = ui.alloc_id(("graph_var_drop", i));
         let resp = ui.interact(id, row);
+        ui.record(id, WidgetKind::MenuItem, text, row);
         let mut p = ui.painter();
         if resp.hovered {
             p.rect_filled(row, st.rounding.small, st.palette.selection_fill);
@@ -11751,6 +11996,9 @@ fn draw_nodes(
     // Badge gutter slots of nodes carrying a breakpoint mark, for the click
     // that arms/disarms it (GS-4).
     badge_rects: &mut Vec<(u64, Rect)>,
+    // What each node is called in the UI tree (`node_names`): the one map
+    // the caller names the nodes and their pins by.
+    names: &HashMap<u64, String>,
 ) {
     let status = Palette::invariant_status();
     // Collected during the paint pass, applied after (the widget pass needs
@@ -12774,7 +13022,14 @@ fn draw_nodes(
     for (node, slug, cell, kind) in pending_widgets {
         widget_rects.push(cell);
         let id = Id::new(("graph_inline", node, slug.as_str()));
-        inline_widget(ui, state, registry, node, &slug, cell, &kind, zoom, id);
+        // `nodes/For Loop/values/first`: the constant of an input with no
+        // wire, or a property row.
+        let name = names.get(&node).map_or("", String::as_str);
+        ui.named_in(&values_scope(name), |ui| {
+            ui.named_field(&slug, |ui| {
+                inline_widget(ui, state, registry, node, &slug, cell, &kind, zoom, id)
+            })
+        });
     }
     // The payload name entry is a widget like any other — it just lives in a
     // row that is not a property yet (add) or is about to change key (rename).
@@ -12818,6 +13073,7 @@ fn payload_draft_widget(ui: &mut Ui, state: &mut GraphEditorState, cell: Rect, z
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("field name");
             let out = TextEdit::new(&mut draft.name)
                 .hint("field")
                 .width(cell.width())
@@ -13689,6 +13945,7 @@ fn edit_popup(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("edit text");
             TextEdit::new(&mut buffer)
                 .width(w - st.metrics.border * 4.0)
                 .request_focus(first_frame)
@@ -13888,7 +14145,11 @@ fn error_chip(
     cw += pad * 2.0 + font;
     let chip = Rect::from_min_size(rect.min + Vec2::splat(st.spacing.padding), Vec2::new(cw, h));
     let id = ui.alloc_id("graph_error_chip");
+    ui.name_next("errors");
     let resp = ui.interact(id, chip);
+    if let Some(node) = ui.record(id, WidgetKind::Button, "errors", chip) {
+        node.value = Some(count.clone());
+    }
     // Warnings alone (Task 41.7 D6) turn the chip to the warning tone: the
     // count still cycles them, but nothing is refusing.
     let tone = if errors.only_warnings() {
@@ -13953,6 +14214,7 @@ fn error_chip(
         Vec2::new(lw, h),
     );
     let mid = ui.alloc_id("graph_error_docs");
+    ui.name_next("error help");
     let mresp = ui.interact(mid, more);
     {
         let mut p = ui.painter();
@@ -14017,6 +14279,7 @@ fn error_chip(
         // A cycle is a clickable mono breadcrumb: each hop opens that graph.
         if let Some(chain) = e.cycle_chain() {
             let rid = ui.alloc_id(("graph_cycle_row", i));
+            ui.name_next(&format!("cycle {}", i + 1));
             let r = ui.interact(rid, row);
             if r.hovered {
                 ui.painter()
@@ -14409,6 +14672,38 @@ mod tests {
         }
     }
 
+    /// A repeated title is numbered by node id, not by the order the nodes
+    /// are drawn in, which changes with the selection. A title with
+    /// nothing to read in it (it is used as a scope for the node's pins)
+    /// is `unnamed`.
+    #[test]
+    fn nodes_with_one_title_are_numbered_in_id_order() {
+        let drawn = vec![(9, "Print"), (2, "Print"), (5, "Delay"), (4, "Print")];
+        let names = numbered_names(drawn);
+        assert_eq!(names[&2], "Print");
+        assert_eq!(names[&4], "Print#2");
+        assert_eq!(names[&9], "Print#3");
+        assert_eq!(names[&5], "Delay");
+
+        let names = numbered_names(vec![(1, "\u{2014}"), (2, ""), (3, "unnamed")]);
+        assert_eq!(names[&1], "unnamed");
+        assert_eq!(names[&2], "unnamed#2");
+        assert_eq!(names[&3], "unnamed#3");
+    }
+
+    #[test]
+    fn a_transition_is_named_by_the_states_it_joins() {
+        let chip = super::super::graph_anim_chip::TransitionChip {
+            summary: None,
+            wired: false,
+            duration: 0.2,
+            priority: 0,
+            from: "Idle".into(),
+            to: "Walk".into(),
+        };
+        assert_eq!(transition_name(&chip), "Idle -> Walk");
+    }
+
     /// Build the two pins of a reroute exactly as `build_geoms` does, so the
     /// hit-zone tests exercise the shipped layout rather than a copy of it.
     fn reroute_geom(m: &GraphMetrics, min: Pos2, untyped: bool) -> NodeGeom {
@@ -14439,6 +14734,7 @@ mod tests {
             id: 7,
             rect: Rect::from_min_size(min, Vec2::splat(d)),
             title: String::new(),
+            name: "reroute".into(),
             tag: String::new(),
             category: None,
             tint: None,
@@ -14688,6 +14984,7 @@ mod tests {
             id: 0,
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(168.0, 120.0)),
             title: "T".into(),
+            name: "T".into(),
             tag: "MATH".into(),
             category: Some("Math".into()),
             tint: None,
@@ -14752,6 +15049,7 @@ mod tests {
             id: 0,
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(168.0, 120.0)),
             title: "T".into(),
+            name: "T".into(),
             tag: "MATH".into(),
             category: Some("Math".into()),
             tint: None,
@@ -15359,6 +15657,7 @@ mod tests {
             id: 0,
             rect,
             title: "Event: Hit".into(),
+            name: "Event: Hit".into(),
             tag: "EVENT".into(),
             category: Some("Event".into()),
             tint: None,

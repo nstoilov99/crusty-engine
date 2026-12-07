@@ -164,6 +164,8 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
                 spacing: 0.0,
             },
             |ui| {
+                // The glyph changes with the state; the name does not.
+                ui.name_next("play");
                 toggle = Button::new(glyph)
                     .exact_size(brect.size())
                     .ghost()

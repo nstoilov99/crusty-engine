@@ -287,6 +287,13 @@ impl Context {
         self.tree.is_some()
     }
 
+    /// True when the next widget gets its name from outside (a given name,
+    /// or the field it is the value of), so that what it has for a label
+    /// is not needed.
+    pub(crate) fn next_is_named(&self) -> bool {
+        self.tree.as_deref().is_some_and(Recorder::next_is_named)
+    }
+
     /// The widgets of the last finished frame, when recording is on.
     pub fn ui_tree(&self) -> Option<&UiTree> {
         self.tree.as_deref().map(Recorder::last)

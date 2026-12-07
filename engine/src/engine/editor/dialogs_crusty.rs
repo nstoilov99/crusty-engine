@@ -101,6 +101,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
     let mut cancel = false;
     dialog_window("Save Scene As", 360.0).show(ui, |ui| {
         Label::new("Filename (saved to content/scenes/<name>.scene):").show(ui);
+        ui.name_next("name");
         let out = TextEdit::new(&mut dlg.filename).width(300.0).show_full(ui);
         if out.submitted {
             dlg.commit = true;
@@ -157,6 +158,8 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         Label::new(text).wrap(false).show(ui);
     };
 
+    // The title names the file; the window is `Import Model` whichever.
+    ui.name_next("Import Model");
     dialog_window(&title, 420.0).show(ui, |ui| {
         // ── Source info
         ui.add_space(4.0);
@@ -231,6 +234,7 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
                 g.cell(|ui| key_label(ui, "Scale:"));
                 g.cell(|ui| {
                     ui.horizontal(|ui| {
+                        ui.name_next("Scale");
                         DragValue::new(&mut state.settings.scale)
                             .speed(0.01)
                             .range(0.001..=1000.0)
@@ -250,6 +254,7 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
 
                 g.cell(|ui| key_label(ui, "Up Axis:"));
                 g.cell(|ui| {
+                    ui.name_next("Up Axis");
                     ComboBox::new("import_up_axis")
                         .selected_text(match state.settings.up_axis {
                             UpAxis::YUp => "Y-Up",

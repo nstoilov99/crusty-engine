@@ -354,6 +354,10 @@ pub struct App {
     /// windows next `about_to_wait` (window creation needs ActiveEventLoop).
     #[cfg(feature = "editor")]
     pending_crusty_floats: Vec<rust_engine::engine::editor::crusty_window::CrustyWindowRequest>,
+    /// What a headless run did that it cannot do, for the script that drove
+    /// it there ([`replay::Host::take_script_error`](crate::replay::Host)).
+    /// Only the dock sets it, and this whole module is editor-only.
+    script_error: Option<String>,
     /// A dock layout can name per-file editor tabs whose documents nothing has
     /// opened — on startup it always does, since the layout is restored from
     /// disk while the state maps start empty. Set here and whenever tabs are
@@ -1126,6 +1130,7 @@ impl App {
             focused_document: None,
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
+            script_error: None,
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
@@ -4405,6 +4410,8 @@ impl App {
             let dock_drag = &mut self.crusty_dock_drag;
             let tab_ctx_target = &mut self.crusty_tab_ctx;
             let pending_floats = &mut self.pending_crusty_floats;
+            let script_error = &mut self.script_error;
+            let headless = self.core.output.is_headless();
             let build_dialog = &mut self.editor.play.build_dialog;
             let benchmark_tools = self.runtime_flags.benchmark_tools_enabled;
             let status_error_count = console.messages.counts().2;
@@ -4863,6 +4870,15 @@ impl App {
                         if tab.starts_with("viewport:") {
                             // Viewports render only in the main window.
                             crusty_dock.tree.add_tab(tab);
+                        } else if headless {
+                            // A float is an OS window, and there is none to
+                            // make: say so, where the next step would only
+                            // find the tab's widgets gone.
+                            *script_error = Some(format!(
+                                "tab '{tab}' was dropped outside every dock target; \
+                                 a headless run has no float windows"
+                            ));
+                            crusty_dock.tree.add_tab(tab);
                         } else {
                             pending_floats.push(
                                 rust_engine::engine::editor::crusty_window::CrustyWindowRequest {
@@ -4978,7 +4994,12 @@ impl App {
         for tab in std::mem::take(&mut crusty_ctx_close) {
             self.handle_crusty_tab_close(&tab);
         }
-        self.sync_layout_profile();
+        // Not while a tab is carried: the carried document is out of the
+        // tree, and a profile picked without it would swap the tree it is
+        // about to be dropped into.
+        if self.crusty_dock_drag.is_none() {
+            self.sync_layout_profile();
+        }
 
         // Resolve a cross-window drag from a float window: docked into the
         // main tree → drop the tab from the float (an emptied window closes
@@ -9597,5 +9618,16 @@ impl crate::replay::Host for App {
 
     fn gui_mut(&mut self) -> Option<&mut crate::replay::Gui> {
         Some(&mut self.crusty_gui)
+    }
+
+    fn take_script_error(&mut self) -> Option<String> {
+        self.script_error.take()
+    }
+
+    /// Onto the queue a window's file drop goes to, which `render` drains.
+    fn drop_file(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let dropped = WindowEvent::DroppedFile(path.to_path_buf());
+        self.crusty_gui.handle_file_event(&dropped);
+        Ok(())
     }
 }

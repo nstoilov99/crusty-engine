@@ -20,6 +20,7 @@ use crusty_gui::backend::TargetRenderer;
 use crusty_gui::context::{Context, CursorIcon};
 // Re-exported so downstream HUD code can draw without a direct crusty-gui dep.
 pub use crusty_gui::context::Ui;
+pub use crusty_gui::dock::is_drop_target;
 use crusty_gui::input::{Event, RawInput};
 pub use crusty_gui::input::{Key, Modifiers, Shortcut, DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
 #[cfg(feature = "editor")]
@@ -31,7 +32,7 @@ use crusty_gui::shell::input as shell_input;
 #[cfg(feature = "editor")]
 use crusty_gui::style::Style;
 use crusty_gui::text::TextRenderer;
-pub use crusty_gui::ui_tree::{path_segment, Lookup, UiTree, WidgetKind, WidgetNode};
+pub use crusty_gui::ui_tree::Lookup;
 
 #[cfg(feature = "editor")]
 use crate::engine::editor::theme::EditorTheme;

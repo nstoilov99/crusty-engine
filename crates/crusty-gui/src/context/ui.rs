@@ -263,6 +263,19 @@ impl<'a> Ui<'a> {
         result
     }
 
+    /// [`named`](Self::named) for several scopes, outermost first: for a
+    /// widget of a row or a node that is drawn far from the rest of it.
+    pub fn named_in<R>(&mut self, names: &[&str], f: impl FnOnce(&mut Ui) -> R) -> R {
+        for name in names {
+            self.ctx.push_name(name);
+        }
+        let result = f(self);
+        for _ in names {
+            self.ctx.pop_name();
+        }
+        result
+    }
+
     /// Draw `f` as the field `name`: a labelled row that holds a value.
     /// The first widget in it with no label and no given name takes `name`
     /// itself as its path (`Rigidbody/Mass`); anything else in the row is
@@ -303,6 +316,23 @@ impl<'a> Ui<'a> {
         let focused = self.ctx.memory.focused_widget == Some(id);
         let tree = self.ctx.tree.as_mut()?;
         Some(tree.record(id, kind, label, visible, self.area, focused))
+    }
+
+    /// [`record`](Self::record) for a widget that is not drawn this frame:
+    /// a row scrolled out of its list. It is in the tree with an empty
+    /// rectangle, so a lookup for it says that it is out of view, not that
+    /// it does not exist. Give it the `Id` the widget has when it is drawn,
+    /// so that its entry is the same either way. `None` when nothing is
+    /// recording.
+    pub fn record_hidden(
+        &mut self,
+        id: Id,
+        kind: WidgetKind,
+        label: &str,
+    ) -> Option<&mut WidgetNode> {
+        let focused = self.ctx.memory.focused_widget == Some(id);
+        let tree = self.ctx.tree.as_mut()?;
+        Some(tree.record(id, kind, label, Rect::ZERO, self.area, focused))
     }
 
     /// [`record`](Self::record) for a widget that holds others, and open

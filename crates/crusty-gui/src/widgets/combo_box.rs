@@ -62,11 +62,19 @@ impl ComboBox {
         let trigger_h = style.fonts.body + 12.0;
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
-        // The options are named under the combo box.
+        // The options are named under the combo box. Its id source is a
+        // name for want of a label: when the combo box is named from
+        // outside, as the value of a field is (`Rigid Body/Type`, not
+        // `…/Type/rb_type`), the id source stays out of the tree.
+        let label = if ui.ctx().next_is_named() {
+            ""
+        } else {
+            self.id_source.as_str()
+        };
         ui.record_scope(
             id,
             crate::ui_tree::WidgetKind::ComboBox,
-            &self.id_source,
+            label,
             trigger_rect,
             |node| node.value = Some(self.selected_text.clone()),
         );

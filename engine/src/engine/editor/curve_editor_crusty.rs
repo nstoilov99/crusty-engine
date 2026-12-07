@@ -28,6 +28,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::Painter;
 use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, Canvas, CanvasScope, ScrollArea, TextEdit};
 use curve_asset::{Interp, Track};
 
@@ -202,6 +203,10 @@ fn pill(
     let st = ui.style();
     let id = ui.alloc_id(id_source);
     let resp = ui.interact(id, rect);
+    if let Some(node) = ui.record(id, WidgetKind::Toggle, label, rect) {
+        node.checked = Some(on);
+        node.value = mono.map(str::to_string);
+    }
     let pad = st.spacing.padding;
     let mut p = ui.painter();
     if on {
@@ -342,6 +347,8 @@ fn toolbar(
     let t_label = format!("{SNAP_TIME:.1}s");
     let w = pill_width(ui, "Snap", Some(&t_label), &st);
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, bh));
+    // Both pills read "Snap".
+    ui.name_next("snap time");
     if pill(
         ui,
         ("curve_snap", 0),
@@ -356,6 +363,7 @@ fn toolbar(
     let v_label = format!("{SNAP_VALUE:.2}");
     let w = pill_width(ui, "Snap", Some(&v_label), &st);
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, bh));
+    ui.name_next("snap value");
     if pill(
         ui,
         ("curve_snap", 1),
@@ -557,6 +565,7 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                                     spacing: 0.0,
                                 },
                                 |ui| {
+                                    ui.name_next("rename track");
                                     out = Some(
                                         TextEdit::new(&mut r.text)
                                             .width(w)
@@ -579,7 +588,18 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                             continue;
                         }
                         let id = ui.alloc_id(("curve_track_row", i));
-                        let resp = ui.interact(id, row);
+                        // `tracks/height`, and `tracks/height/lock` for its
+                        // parts.
+                        let track = state.doc.tracks[i].slug.clone();
+                        let label = state.doc.tracks[i].label.clone();
+                        let resp = ui.named("tracks", |ui| {
+                            ui.name_next(&track);
+                            let resp = ui.interact(id, row);
+                            if let Some(node) = ui.record(id, WidgetKind::Selectable, &label, row) {
+                                node.checked = Some(state.selected_track == i);
+                            }
+                            resp
+                        });
                         if resp.clicked {
                             select = Some(i);
                         }
@@ -634,7 +654,10 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                                 Vec2::new(dw, dh),
                             );
                             let xid = ui.alloc_id(("curve_track_del", i));
-                            let xr = ui.interact(xid, x);
+                            let xr = ui.named_in(&["tracks", &track], |ui| {
+                                ui.name_next("delete");
+                                ui.interact(xid, x)
+                            });
                             let mut p = ui.painter();
                             if armed {
                                 // The armed state names itself where the
@@ -679,14 +702,20 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                             Vec2::splat(ih),
                         );
                         let lock_id = ui.alloc_id(("curve_track_lock", i));
-                        let lr = ui.interact(lock_id, lock_rect);
+                        let lr = ui.named_in(&["tracks", &track], |ui| {
+                            ui.name_next("lock");
+                            ui.interact(lock_id, lock_rect)
+                        });
                         rx -= ih + pad * 0.3;
                         let eye_rect = Rect::from_center_size(
                             Pos2::new(rx - ih * 0.5, row.center().y),
                             Vec2::splat(ih),
                         );
                         let eye_id = ui.alloc_id(("curve_track_eye", i));
-                        let er = ui.interact(eye_id, eye_rect);
+                        let er = ui.named_in(&["tracks", &track], |ui| {
+                            ui.name_next("visible");
+                            ui.interact(eye_id, eye_rect)
+                        });
                         rx -= ih + pad * 0.5;
                         if lr.clicked {
                             lock = Some(i);
@@ -809,6 +838,7 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                 // Resting state: one quiet action, the weight the mockup gives
                 // it. A permanent field would outweigh the list it grows.
                 let id = ui.alloc_id("curve_add_track");
+                ui.name_next("add track");
                 let resp = ui.interact(id, row);
                 let mut p = ui.painter();
                 if resp.hovered {
@@ -844,6 +874,7 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                         // Focus is asked for while the field is still empty —
                         // the first frame after the action was clicked.
                         let want_focus = state.new_track.is_empty();
+                        ui.name_next("new track");
                         out = Some(
                             TextEdit::new(&mut state.new_track)
                                 .hint("New track\u{2026}")
@@ -851,6 +882,7 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                                 .request_focus(want_focus)
                                 .show_full(ui),
                         );
+                        ui.name_next("confirm track");
                         if Button::new("+")
                             .exact_size(Vec2::new(bw, st.metrics.control_height))
                             .show(ui)
@@ -1032,6 +1064,7 @@ fn footer(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEditor
                         FooterField::Time => &mut state.field_t,
                         FooterField::Value => &mut state.field_v,
                     };
+                    ui.name_next(label);
                     out = Some(TextEdit::new(buf).width(field_w).show_full(ui));
                 },
             );
@@ -1195,14 +1228,17 @@ fn segmented_group(ui: &mut Ui, st: &Style, g: SegGroup) -> Option<(f32, Option<
     );
     // `usize::MAX` is "no segment": the control lights nothing, which is the
     // mixed state's whole visual claim.
-    let clicked = segmented_control(
-        ui,
-        &format!("curve_seg_{label}"),
-        seg,
-        labels,
-        active.unwrap_or(usize::MAX),
-        enabled,
-    );
+    // Two groups have a `Linear`: each is under its own label.
+    let clicked = ui.named(label, |ui| {
+        segmented_control(
+            ui,
+            &format!("curve_seg_{label}"),
+            seg,
+            labels,
+            active.unwrap_or(usize::MAX),
+            enabled,
+        )
+    });
     Some((seg.max.x + pad, clicked))
 }
 
@@ -2007,6 +2043,7 @@ fn interact(
     // fights a key that happens to be up there.
     let strip = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.min.y + AXIS_STRIP_H * s));
     let strip_id = ui.alloc_id("curve_playhead_strip");
+    ui.name_next("playhead");
     let strip_resp = ui.interact(strip_id, strip);
     if strip_resp.pressed {
         state.playhead_drag = true;
@@ -2054,7 +2091,11 @@ fn interact(
             .collect();
         for (k, side, b) in arms {
             let arm_id = ui.alloc_id(("curve_arm", ti, k, side == ArmSide::Out));
-            let resp = ui.interact(arm_id, b);
+            // `keys/3/out`: the tangent handles of the third key.
+            let resp = ui.named_in(&["keys", &(k + 1).to_string()], |ui| {
+                ui.name_next(if side == ArmSide::Out { "out" } else { "in" });
+                ui.interact(arm_id, b)
+            });
             if resp.pressed {
                 state.begin_arm_drag(ti, k, side);
                 return None;
@@ -2066,7 +2107,15 @@ fn interact(
     let mut press: Option<usize> = None;
     for (k, b) in &hit {
         let id = ui.alloc_id(("curve_key", ti, *k));
-        let resp = ui.interact(id, *b);
+        // The keys of the active track, in time order: `keys/1`, `keys/2`.
+        let resp = ui.named("keys", |ui| {
+            ui.name_next(&(k + 1).to_string());
+            let resp = ui.interact(id, *b);
+            if let Some(node) = ui.record(id, WidgetKind::Region, "", *b) {
+                node.checked = Some(state.selection.contains(k));
+            }
+            resp
+        });
         if resp.hovered {
             hovered_key = Some(*k);
         }
@@ -2120,6 +2169,7 @@ fn interact(
     // Double-click on empty plot adds a key; a plain press starts a box
     // select, which is also how an empty sweep deselects.
     let bg = ui.alloc_id("curve_plot_bg");
+    ui.name_next("plot");
     let resp = ui.interact(bg, r);
     if resp.double_clicked(ui) && hovered_key.is_none() {
         if let Some(p) = pointer {
@@ -2216,6 +2266,8 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
         ui.menu_group_header("Interpolation");
         for (n, mode) in Interp::ALL.iter().enumerate() {
             let cur = f.interp == Some(*mode);
+            // The glyph in front says which is on; the name is the mode's.
+            ui.name_next(mode.label());
             if ui.menu_item_shortcut(
                 format!("{} {}", radio(cur), mode.label()),
                 format!("{}", n + 1),
@@ -2229,6 +2281,8 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
         // Straighten (9) and the footer's fifth segment.
         for (n, mode) in TangentMode::ALL.iter().take(4).enumerate() {
             let cur = f.tangent == Some(*mode);
+            // The glyph in front says which is on; the name is the mode's.
+            ui.name_next(mode.label());
             if ui.menu_item_shortcut(
                 format!("{} {}", radio(cur), mode.label()),
                 format!("{}", n + 4),
