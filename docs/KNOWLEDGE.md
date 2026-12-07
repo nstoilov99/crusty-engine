@@ -894,8 +894,10 @@ pub struct EntityRef {
   a seed drawn per process, so it differs between runs.
 - **Hierarchy rows are `entities/<name>`**; a second entity of the same
   name takes the first free `<name>#n`, in row order (an entity named
-  `Player#2` keeps its name; the next `Player` is `Player#3`), and a name
-  with nothing to read is `unnamed`. A row's parts are under it: `entities/Player/expand`,
+  `Player#2` keeps its name wherever it stands; the next `Player` is
+  `Player#3`), and a name with nothing to read is `unnamed`. Graph nodes
+  follow the same rule in node-id order: it is
+  `crusty_gui::ui_tree::unique_segments`. A row's parts are under it: `entities/Player/expand`,
   `/visible`, `/rename`, and its context menu's items
   `entities/Player/context/Delete`.
 - **Scrolled away is not missing.** A hierarchy row, an asset or a graph

@@ -290,6 +290,38 @@ pub fn path_segment(text: &str) -> Option<String> {
         .then(|| text.replace('/', "|"))
 }
 
+/// A path segment for each of `names`, each its own: for the rows of a
+/// list that are named by what they show (entities, graph nodes). A name
+/// becomes a segment as [`path_segment`] makes it, or `unnamed` when there
+/// is nothing in it to read. The second and later rows of one segment take
+/// the first free `#2`, `#3`, …, in the order given. Every name is set
+/// aside before a number is given out, so a row that is itself called
+/// `Player#2` keeps that, wherever it stands in the list.
+pub fn unique_segments<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let segments: Vec<String> = names
+        .into_iter()
+        .map(|name| path_segment(name).unwrap_or_else(|| "unnamed".to_string()))
+        .collect();
+    let mut taken: std::collections::HashSet<String> = segments.iter().cloned().collect();
+    let mut first_use = std::collections::HashSet::new();
+    segments
+        .iter()
+        .map(|segment| {
+            if first_use.insert(segment.as_str()) {
+                return segment.clone();
+            }
+            let mut n = 2;
+            loop {
+                let numbered = format!("{segment}#{n}");
+                if taken.insert(numbered.clone()) {
+                    return numbered;
+                }
+                n += 1;
+            }
+        })
+        .collect()
+}
+
 /// An open scope, and the way back out of it.
 struct Mark {
     /// What `scope` was before: its length, when the scope only added to
@@ -563,6 +595,35 @@ mod tests {
     fn finished(mut recorder: Recorder) -> UiTree {
         recorder.end_frame();
         recorder.last
+    }
+
+    #[test]
+    fn rows_named_from_data_each_get_a_segment_of_their_own() {
+        let segments = |names: &[&str]| unique_segments(names.iter().copied());
+        assert_eq!(
+            segments(&["Player", "Props/Tree", "Player", "Player"]),
+            ["Player", "Props|Tree", "Player#2", "Player#3"]
+        );
+        // Nothing to read as a name.
+        assert_eq!(
+            segments(&["", " + ", "unnamed"]),
+            ["unnamed", "unnamed#2", "unnamed#3"]
+        );
+        // Two names that become one segment.
+        assert_eq!(
+            segments(&["A/B", "A|B", " A|B "]),
+            ["A|B", "A|B#2", "A|B#3"]
+        );
+        // A name that reads like a number keeps it, before or after the
+        // rows a number would be given to.
+        assert_eq!(
+            segments(&["Foo#2", "Foo", "Foo"]),
+            ["Foo#2", "Foo", "Foo#3"]
+        );
+        assert_eq!(
+            segments(&["Foo", "Foo", "Foo#2"]),
+            ["Foo", "Foo#3", "Foo#2"]
+        );
     }
 
     #[test]

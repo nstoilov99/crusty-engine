@@ -3,7 +3,7 @@
 //! Reads/writes the [`HierarchyPanel`] state (shared row building, drop
 //! validation, rename/duplicate/delete helpers live in `hierarchy_panel.rs`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use crusty_gui::context::{Align, Direction, Ui, UiOptions};
@@ -11,7 +11,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::ui_tree::{path_segment, WidgetKind};
+use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
 use hecs::{Entity, World};
 
@@ -217,7 +217,9 @@ fn render_tree(
             // A row's path is `entities/<name>`; a second entity of the
             // same name is `<name>#2`, in row order.
             let naming = ui.ctx().recording();
-            let mut seen: HashSet<String> = HashSet::new();
+            // Each row's path, its own among the rows: `Player`, `Player#2`.
+            let paths = naming
+                .then(|| unique_segments(panel.flat_rows.iter().map(|row| row.name.as_str())));
             ui.named("entities", |ui| {
                 for idx in 0..panel.flat_rows.len() {
                     let row = &panel.flat_rows[idx];
@@ -229,7 +231,7 @@ fn render_tree(
                     let icon_tint = row.icon_tint;
                     let is_visible = row.is_visible;
                     let name = row.name.clone();
-                    let path = naming.then(|| row_path(&name, &mut seen));
+                    let path = paths.as_ref().map(|paths| paths[idx].clone());
                     render_row(
                         ui,
                         panel,
@@ -257,21 +259,6 @@ fn render_tree(
         });
 
     handle_keyboard_shortcuts(ui, panel, world, selection, read_only);
-}
-
-/// The path segment of a row: the entity's name as one segment, with the
-/// first free `#n` from the second row that would otherwise take a path
-/// already `taken`. Allocating against every path so far keeps `Player`,
-/// `Player` and an entity named `Player#2` apart.
-fn row_path(name: &str, taken: &mut HashSet<String>) -> String {
-    let base = path_segment(name).unwrap_or_else(|| "unnamed".to_string());
-    let mut path = base.clone();
-    let mut n = 1;
-    while !taken.insert(path.clone()) {
-        n += 1;
-        path = format!("{base}#{n}");
-    }
-    path
 }
 
 /// Synthetic streamed-world row pinned above the entity tree (UE
@@ -944,34 +931,5 @@ fn handle_keyboard_shortcuts(
         if let Some(entity) = selection.primary() {
             panel.duplicate_entity(world, entity);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_row_path_is_one_segment_and_its_own() {
-        let mut taken = HashSet::new();
-        let mut path = |name: &str| row_path(name, &mut taken);
-        assert_eq!(path("Player"), "Player");
-        assert_eq!(path("Props/Tree"), "Props|Tree");
-        assert_eq!(path("Player"), "Player#2");
-        assert_eq!(path("Player"), "Player#3");
-        // Nothing to read as a name.
-        assert_eq!(path(""), "unnamed");
-        assert_eq!(path(" + "), "unnamed#2");
-    }
-
-    #[test]
-    fn a_generated_number_never_takes_a_literal_name() {
-        let mut taken = HashSet::new();
-        let mut path = |name: &str| row_path(name, &mut taken);
-        assert_eq!(path("Player"), "Player");
-        assert_eq!(path("Player#2"), "Player#2");
-        assert_eq!(path("Player"), "Player#3");
-        // The literal name arrives after the number was handed out.
-        assert_eq!(path("Player#3"), "Player#3#2");
     }
 }

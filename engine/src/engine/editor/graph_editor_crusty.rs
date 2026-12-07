@@ -15,7 +15,7 @@
 //! one [`ZoomLod`] value derived once per frame, never by scattered zoom
 //! comparisons.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -3076,41 +3076,13 @@ fn node_names(ui: &Ui, geoms: &[NodeGeom]) -> HashMap<u64, String> {
     numbered_names(geoms.iter().map(|g| (g.id, g.name.as_str())).collect())
 }
 
-/// Each id's name, with `#2`, `#3` added to a name another id has too,
-/// counted in id order. Names are compared as the path segments they
-/// become (`A/B` is `A|B` there), and every title is taken before a number
-/// is given, so a node called `Foo#2` keeps its name and the second `Foo`
-/// takes the next free number.
+/// Each id's name, its own among them, counted in id order
+/// (`crusty_gui::ui_tree::unique_segments` has the rule). A name is also a
+/// scope, for the node's pins.
 fn numbered_names(mut named: Vec<(u64, &str)>) -> HashMap<u64, String> {
     named.sort_by_key(|(id, _)| *id);
-    // A name is also a scope, for the node's pins: one with no letter or
-    // digit in it cannot be that.
-    let titles: Vec<(u64, String)> = named
-        .into_iter()
-        .map(|(id, name)| {
-            let title = crusty_gui::ui_tree::path_segment(name);
-            (id, title.unwrap_or_else(|| "unnamed".to_string()))
-        })
-        .collect();
-    let mut taken: HashSet<String> = titles.iter().map(|(_, title)| title.clone()).collect();
-    let mut keeps_title: HashSet<&str> = HashSet::new();
-    titles
-        .iter()
-        .map(|(id, title)| {
-            if keeps_title.insert(title) {
-                return (*id, title.clone());
-            }
-            let mut n = 2;
-            let numbered = loop {
-                let candidate = format!("{title}#{n}");
-                if taken.insert(candidate.clone()) {
-                    break candidate;
-                }
-                n += 1;
-            };
-            (*id, numbered)
-        })
-        .collect()
+    let names = crusty_gui::ui_tree::unique_segments(named.iter().map(|(_, name)| *name));
+    named.iter().map(|(id, _)| *id).zip(names).collect()
 }
 
 /// The scope every graph node's widgets are under. With the four below it
@@ -14713,25 +14685,6 @@ mod tests {
         assert_eq!(names[&1], "unnamed");
         assert_eq!(names[&2], "unnamed#2");
         assert_eq!(names[&3], "unnamed#3");
-    }
-
-    /// Two titles that become one path segment are numbered apart, and a
-    /// title that reads like a number (`Foo#2`) is never given out twice.
-    #[test]
-    fn node_names_are_unique_as_path_segments() {
-        let names = numbered_names(vec![(1, "A/B"), (2, "A|B"), (3, " A|B ")]);
-        assert_eq!(names[&1], "A|B");
-        assert_eq!(names[&2], "A|B#2");
-        assert_eq!(names[&3], "A|B#3");
-
-        let names = numbered_names(vec![(1, "Foo"), (2, "Foo"), (3, "Foo#2")]);
-        assert_eq!(names[&1], "Foo");
-        assert_eq!(names[&2], "Foo#3");
-        assert_eq!(names[&3], "Foo#2");
-        let mut all: Vec<&String> = names.values().collect();
-        all.sort();
-        all.dedup();
-        assert_eq!(all.len(), 3);
     }
 
     #[test]

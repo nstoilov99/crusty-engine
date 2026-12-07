@@ -62,11 +62,15 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
      cannot share a path with the panel's controls. A row with parts opens
      its scope with `ui.record_scope` and closes it with `ui.end_scope`
      (`hierarchy_crusty.rs` is the example).
-     A row that is scrolled away and not drawn is still recorded, with
-     its off-screen rectangle (`record_scrolled_away` in
-     `asset_browser_crusty.rs`).
+     A row that is scrolled away and not drawn is still recorded:
+     `name_next`, then `ui.record_hidden(id, kind, label)` with the id the
+     row has when it is drawn (`hierarchy_crusty.rs`,
+     `asset_browser_crusty.rs`). It gets an empty rectangle, so a script is
+     told it is out of view.
    - A part of a row drawn far from the rest of it (a canvas node's pins):
-     `ui.named_in(&["nodes", name, "in"], |ui| …)` around that one widget.
+     `ui.named_in(&scope, |ui| …)` around that one widget, with the scope
+     from one helper (`pin_scope` in `graph_editor_crusty.rs`), not spelled
+     out at each site.
 
 ## Verify
 
