@@ -2,8 +2,8 @@
 // Inspector, delete the entity, undo the delete.
 (steps: [
     // Select.
-    (frame: 5, do: Click(widget: "dock/hierarchy/Player")),
-    (frame: 10, do: AssertWidget(widget: "dock/hierarchy/Player", checked: true)),
+    (frame: 5, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 10, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
     (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
 
     // Edit: a click on a value field makes it a text field with its text
@@ -15,15 +15,15 @@
     (frame: 22, do: Capture("edited")),
 
     // Delete, from the row's context menu.
-    (frame: 23, do: RightClick(widget: "dock/hierarchy/Player")),
-    (frame: 28, do: Click(widget: "dock/hierarchy/Delete")),
-    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/Player", exists: false)),
+    (frame: 23, do: RightClick(widget: "dock/hierarchy/entities/Player")),
+    (frame: 28, do: Click(widget: "dock/hierarchy/entities/Player/context/Delete")),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities/Player", exists: false)),
     (frame: 34, do: Capture("deleted")),
 
     // Undo brings it back, with the edited position.
     (frame: 35, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 40, do: AssertWidget(widget: "dock/hierarchy/Player")),
-    (frame: 41, do: Click(widget: "dock/hierarchy/Player")),
+    (frame: 40, do: AssertWidget(widget: "dock/hierarchy/entities/Player")),
+    (frame: 41, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 46, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "3.5")),
     (frame: 46, do: Capture("undone")),
 ])

@@ -61,10 +61,30 @@ pub trait Host {
     fn counter(&self, name: &str) -> Option<u64>;
     /// Start naming the widgets of every frame.
     fn record_ui(&mut self);
-    /// The UI tree of the frame just finished as JSON text (`None` in a
-    /// build with no UI), and what was wrong with how it was named.
-    fn ui_tree(&self) -> Option<(String, Vec<String>)>;
+    /// What was wrong with how the frame just finished was named.
+    fn ui_problems(&self) -> Vec<String>;
+    /// The UI tree of the frame just finished as JSON text; `None` in a
+    /// build with no UI.
+    fn ui_json(&self) -> Option<String>;
 }
+
+/// A run stopped by its script: a replay step, an assert, or the names of
+/// the UI. `main` gives it an exit code of its own, so that `verify` can
+/// tell it from a run that could not render.
+#[derive(Debug)]
+pub struct ScriptFailed(pub String);
+
+impl ScriptFailed {
+    pub const EXIT_CODE: u8 = 3;
+}
+
+impl std::fmt::Display for ScriptFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ScriptFailed {}
 
 /// The UI half of a [`Host`], over the app's `CrustyGui`.
 #[cfg(any(feature = "hud", feature = "editor"))]
@@ -73,7 +93,10 @@ pub mod ui {
     use rust_engine::engine::gui::crusty::{CrustyGui, Lookup};
 
     pub fn point(gui: &CrustyGui, path: &str) -> Result<[f32; 2], String> {
-        let point = gui.context().widget_point(path)?;
+        let point = gui
+            .context()
+            .widget_point(path)
+            .map_err(|why| why.to_string())?;
         Ok([point.x, point.y])
     }
 
@@ -88,16 +111,21 @@ pub mod ui {
                 checked: node.checked,
                 enabled: node.enabled,
             }),
-            Err(why @ Lookup::Missing { .. }) => Found::Missing(why.to_string()),
             Err(why @ Lookup::Ambiguous { .. }) => Found::Ambiguous(why.to_string()),
+            Err(why) => Found::Missing(why.to_string()),
         }
     }
 
-    pub fn tree(gui: &CrustyGui) -> Option<(String, Vec<String>)> {
+    pub fn problems(gui: &CrustyGui) -> Vec<String> {
+        let tree = gui.context().ui_tree();
+        tree.map(|tree| tree.problems.clone()).unwrap_or_default()
+    }
+
+    pub fn json(gui: &CrustyGui) -> Option<String> {
         let tree = gui.context().ui_tree()?;
         let mut json = serde_json::to_string_pretty(&tree.to_json()).ok()?;
         json.push('\n');
-        Some((json, tree.problems.clone()))
+        Some(json)
     }
 }
 
@@ -314,6 +342,8 @@ impl Replay {
     fn schedule(&mut self, dt: f32) -> Result<(), String> {
         // The first frame on which the pointer is free again.
         let mut pointer_free = 0;
+        // The frame each key last went down on.
+        let mut went_down: Vec<(KeyCode, u64)> = Vec::new();
         let mut earlier = 0;
         for (index, step) in self.steps.iter().enumerate() {
             let at = step.frame;
@@ -323,8 +353,16 @@ impl Replay {
             }
             earlier = at;
             let (ops, pointer_frames): (Vec<(u64, Op)>, u64) = match &step.action {
-                Action::KeyDown(key) => (vec![(0, Op::Key(*key, true))], 0),
-                Action::KeyUp(key) => (vec![(0, Op::Key(*key, false))], 0),
+                Action::KeyDown(key) => {
+                    went_down.push((*key, at));
+                    (vec![(0, Op::Key(*key, true))], 0)
+                }
+                Action::KeyUp(key) => {
+                    if went_down.contains(&(*key, at)) {
+                        return fail("the key went down on this frame: nothing would see it held");
+                    }
+                    (vec![(0, Op::Key(*key, false))], 0)
+                }
                 Action::Tap { key, with } => {
                     let down = with.iter().chain([key]).map(|k| (0, Op::Key(*k, true)));
                     let up = [key].into_iter().chain(with.iter().rev());
@@ -449,6 +487,13 @@ impl Replay {
                 }
             }
             Op::Text(text) => {
+                if self.chord_held() {
+                    return Err(
+                        "a keyboard types nothing while Ctrl, Alt or Super is held: \
+                                release it first"
+                            .into(),
+                    );
+                }
                 for c in text.chars() {
                     for pressed in [true, false] {
                         host.input(&HostInput::Key {
@@ -494,12 +539,16 @@ impl Replay {
         host.input(&HostInput::CursorMoved { x, y });
     }
 
+    /// True while a key that makes the next one a shortcut is held.
+    fn chord_held(&self) -> bool {
+        self.modifiers.control_key() || self.modifiers.alt_key() || self.modifiers.super_key()
+    }
+
     /// A key event as a keyboard sends it: the key, then, for a modifier
     /// key, the new modifier state.
     fn key(&mut self, key: KeyCode, pressed: bool) -> Vec<HostInput> {
         let (logical, text) = us_layout(key, self.modifiers.shift_key());
-        let chord =
-            self.modifiers.control_key() || self.modifiers.alt_key() || self.modifiers.super_key();
+        let chord = self.chord_held();
         let mut inputs = vec![HostInput::Key {
             physical: Some(to_winit_keycode(key)),
             logical,
@@ -611,6 +660,55 @@ fn modifier_of(key: KeyCode) -> Option<ModifiersState> {
     }
 }
 
+const LETTERS: [(KeyCode, char); 26] = {
+    use KeyCode as K;
+    [
+        (K::KeyA, 'a'),
+        (K::KeyB, 'b'),
+        (K::KeyC, 'c'),
+        (K::KeyD, 'd'),
+        (K::KeyE, 'e'),
+        (K::KeyF, 'f'),
+        (K::KeyG, 'g'),
+        (K::KeyH, 'h'),
+        (K::KeyI, 'i'),
+        (K::KeyJ, 'j'),
+        (K::KeyK, 'k'),
+        (K::KeyL, 'l'),
+        (K::KeyM, 'm'),
+        (K::KeyN, 'n'),
+        (K::KeyO, 'o'),
+        (K::KeyP, 'p'),
+        (K::KeyQ, 'q'),
+        (K::KeyR, 'r'),
+        (K::KeyS, 's'),
+        (K::KeyT, 't'),
+        (K::KeyU, 'u'),
+        (K::KeyV, 'v'),
+        (K::KeyW, 'w'),
+        (K::KeyX, 'x'),
+        (K::KeyY, 'y'),
+        (K::KeyZ, 'z'),
+    ]
+};
+
+/// The digit row: the key, what it types, and what it types with Shift.
+const DIGITS: [(KeyCode, &str, &str); 10] = {
+    use KeyCode as K;
+    [
+        (K::Digit0, "0", ")"),
+        (K::Digit1, "1", "!"),
+        (K::Digit2, "2", "@"),
+        (K::Digit3, "3", "#"),
+        (K::Digit4, "4", "$"),
+        (K::Digit5, "5", "%"),
+        (K::Digit6, "6", "^"),
+        (K::Digit7, "7", "&"),
+        (K::Digit8, "8", "*"),
+        (K::Digit9, "9", "("),
+    ]
+};
+
 /// What a key means on a US keyboard: its logical key, and the text it
 /// types if it types any. Control characters (Enter, Tab, Backspace) send
 /// no text: the UI's text fields drop them and read the key instead.
@@ -621,14 +719,14 @@ fn us_layout(key: KeyCode, shift: bool) -> (Key, Option<String>) {
         let text = if shift { shifted } else { plain };
         (Key::Character(text.into()), Some(text.to_string()))
     };
-    let name = format!("{key:?}");
-    if let Some(letter) = name.strip_prefix("Key") {
-        return typed(&letter.to_lowercase(), letter);
+    if let Some((_, letter)) = LETTERS.iter().find(|(code, _)| *code == key) {
+        return typed(
+            &letter.to_string(),
+            &letter.to_ascii_uppercase().to_string(),
+        );
     }
-    if let Some(digit) = name.strip_prefix("Digit") {
-        let shifted = [")", "!", "@", "#", "$", "%", "^", "&", "*", "("];
-        let index: usize = digit.parse().unwrap_or(0);
-        return typed(digit, shifted[index % shifted.len()]);
+    if let Some((_, digit, shifted)) = DIGITS.iter().find(|(code, ..)| *code == key) {
+        return typed(digit, shifted);
     }
     match key {
         K::Space => (Key::Named(NamedKey::Space), Some(" ".into())),
@@ -677,13 +775,11 @@ fn us_layout(key: KeyCode, shift: bool) -> (Key, Option<String>) {
     }
 }
 
-/// A point in render space (Y-up) as pixels inside `rect` (`[x, y, width,
-/// height]`), through a view-projection matrix whose clip space has Y down.
-pub fn project(
-    view_proj: glam::Mat4,
-    point: glam::Vec3,
-    rect: [f32; 4],
-) -> Result<[f32; 2], String> {
+/// A Z-up world position as pixels inside `rect` (`[x, y, width,
+/// height]`), through the renderer's view-projection matrix (Y-up, with Y
+/// down in clip space).
+pub fn project(view_proj: glam::Mat4, world: [f32; 3], rect: [f32; 4]) -> Result<[f32; 2], String> {
+    let point = rust_engine::engine::utils::coords::convert_position_zup_to_yup(world.into());
     let clip = view_proj * point.extend(1.0);
     if clip.w <= 0.0 {
         return Err("the position is behind the camera".into());
@@ -775,7 +871,11 @@ mod tests {
 
         fn record_ui(&mut self) {}
 
-        fn ui_tree(&self) -> Option<(String, Vec<String>)> {
+        fn ui_problems(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn ui_json(&self) -> Option<String> {
             None
         }
     }
@@ -857,6 +957,37 @@ mod tests {
         );
         assert_eq!(us_layout(KeyCode::F5, false).0, Key::Named(NamedKey::F5));
         assert_eq!(to_winit_keycode(KeyCode::Delete), W::Delete);
+    }
+
+    #[test]
+    fn typing_under_a_held_control_key_is_refused() {
+        let mut replay = Replay::parse(
+            "(steps: [(frame: 0, do: KeyDown(ControlLeft)), (frame: 1, do: Type(\"a\"))])",
+            DT,
+        )
+        .expect("parses");
+        let mut host = Fake::default();
+        replay.before_frame(0, &mut host).expect("the key");
+        let error = replay.before_frame(1, &mut host).expect_err("refused");
+        assert!(error.contains("types nothing while Ctrl"), "{error}");
+    }
+
+    #[test]
+    fn every_letter_and_digit_key_types_itself() {
+        for (key, letter) in LETTERS {
+            let (logical, text) = us_layout(key, false);
+            assert_eq!(logical, Key::Character(letter.to_string().into()));
+            assert_eq!(text, Some(letter.to_string()));
+            assert_eq!(
+                format!("{key:?}"),
+                format!("Key{}", letter.to_ascii_uppercase())
+            );
+        }
+        for (key, digit, shifted) in DIGITS {
+            assert_eq!(us_layout(key, false).1.as_deref(), Some(digit));
+            assert_eq!(us_layout(key, true).1.as_deref(), Some(shifted));
+            assert_eq!(format!("{key:?}"), format!("Digit{digit}"));
+        }
     }
 
     #[test]
@@ -983,6 +1114,10 @@ mod tests {
             (
                 "(steps: [(frame: 1, do: AssertCounter(name: \"draw_calls\"))])",
                 "equals",
+            ),
+            (
+                "(steps: [(frame: 1, do: KeyDown(KeyW)), (frame: 1, do: KeyUp(KeyW))])",
+                "nothing would see it held",
             ),
         ] {
             let error = Replay::parse(text, DT).err().expect(text);
@@ -1121,24 +1256,33 @@ mod tests {
     #[test]
     fn a_world_point_lands_inside_the_viewport_rectangle() {
         use glam::{Mat4, Vec3};
-        // A camera at +Z looking at the origin, Y down in clip space as the
-        // renderer's projection has it.
+        // A render-space camera at +Z looking at the origin, Y down in clip
+        // space as the renderer's projection has it.
         let mut proj = Mat4::perspective_rh(1.0, 2.0, 0.1, 100.0);
         proj.y_axis.y *= -1.0;
         let view_proj = proj * Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
         let rect = [300.0, 100.0, 800.0, 400.0];
 
-        assert_eq!(project(view_proj, Vec3::ZERO, rect), Ok([700.0, 300.0]));
-        // Up in the world is towards the top of the screen, right is right.
-        let [x, y] = project(view_proj, Vec3::new(1.0, 1.0, 0.0), rect).expect("in view");
+        // In Z-up terms the camera stands at X = -5 and looks along +X.
+        assert_eq!(
+            project(view_proj, [0.0, 0.0, 0.0], rect),
+            Ok([700.0, 300.0])
+        );
+        // +Y is to the right and +Z towards the top of the screen.
+        let [x, y] = project(view_proj, [0.0, 1.0, 1.0], rect).expect("in view");
         assert!(x > 700.0 && y < 300.0, "{x}, {y}");
         assert!(x < 1100.0 && y > 100.0, "{x}, {y}");
+        // Further along +X is deeper into the view, at the same pixel.
         assert_eq!(
-            project(view_proj, Vec3::new(0.0, 0.0, 9.0), rect),
+            project(view_proj, [20.0, 0.0, 0.0], rect),
+            Ok([700.0, 300.0])
+        );
+        assert_eq!(
+            project(view_proj, [-9.0, 0.0, 0.0], rect),
             Err("the position is behind the camera".into())
         );
         assert_eq!(
-            project(view_proj, Vec3::new(50.0, 0.0, 0.0), rect),
+            project(view_proj, [0.0, 50.0, 0.0], rect),
             Err("the position is outside the view".into())
         );
     }

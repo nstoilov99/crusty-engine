@@ -39,6 +39,8 @@ pub enum WidgetKind {
     TreeNode,
     Column,
     Splitter,
+    /// The thumb of a scroll bar.
+    Scrollbar,
     Window,
     Canvas,
     Image,
@@ -69,6 +71,7 @@ impl WidgetKind {
             WidgetKind::TreeNode => "tree_node",
             WidgetKind::Column => "column",
             WidgetKind::Splitter => "splitter",
+            WidgetKind::Scrollbar => "scrollbar",
             WidgetKind::Window => "window",
             WidgetKind::Canvas => "canvas",
             WidgetKind::Image => "image",
@@ -136,6 +139,12 @@ pub enum Lookup {
     Missing { nearest: Vec<String> },
     /// More than one widget has the path.
     Ambiguous { count: usize },
+    /// The widget is scrolled away or clipped: no part of it shows.
+    OutOfView,
+    /// A popup, menu or window is over the widget.
+    Covered,
+    /// The UI tree is not being recorded.
+    NotRecording,
 }
 
 impl std::fmt::Display for Lookup {
@@ -146,6 +155,9 @@ impl std::fmt::Display for Lookup {
                 write!(f, "no such widget; nearest: {}", nearest.join(", "))
             }
             Lookup::Ambiguous { count } => write!(f, "{count} widgets share this path"),
+            Lookup::OutOfView => write!(f, "it is out of view (scrolled away or clipped)"),
+            Lookup::Covered => write!(f, "it is covered by a popup, menu or window"),
+            Lookup::NotRecording => write!(f, "the UI tree is not being recorded"),
         }
     }
 }
@@ -277,7 +289,7 @@ pub(crate) struct Recorder {
     /// For each open scope: the length of `scope` before it was pushed, and
     /// whether it is a field still waiting for its widget.
     marks: Vec<(usize, bool)>,
-    /// The name the next widget takes, and the scope it was given in.
+    /// The name the next widget takes.
     pending: Option<String>,
     frame: UiTree,
     last: UiTree,
@@ -327,6 +339,16 @@ impl Recorder {
         self.scope.push_str(&name);
     }
 
+    /// Open the scope of the widget just recorded, whose `path` it is:
+    /// what the widget holds is named under it. Its path starts with the
+    /// current scope, so [`pop`](Self::pop) closes it like any other.
+    pub(crate) fn push_path(&mut self, path: &str) {
+        self.drop_pending();
+        self.marks.push((self.scope.len(), false));
+        self.scope.clear();
+        self.scope.push_str(path);
+    }
+
     pub(crate) fn pop(&mut self) {
         self.drop_pending();
         match self.marks.pop() {
@@ -372,16 +394,57 @@ impl Recorder {
         area: Option<Id>,
         focused: bool,
     ) -> &mut WidgetNode {
-        // A widget drawn through `interact` is a few entries back at most.
-        let earlier = self
-            .frame
-            .widgets
-            .iter()
-            .rposition(|w| w.id == id && id != Id::NULL)
-            .filter(|at| self.frame.widgets.len() - at <= 16);
+        let at = self.record_at(id, kind, label, rect, area, focused);
+        &mut self.frame.widgets[at]
+    }
+
+    /// [`record`](Self::record) as `scopes…/name`, in the root UI, for a
+    /// widget drawn by code with no `Ui`.
+    pub(crate) fn record_under(
+        &mut self,
+        scopes: &[&str],
+        name: &str,
+        id: Id,
+        kind: WidgetKind,
+        label: &str,
+        rect: Rect,
+    ) -> &mut WidgetNode {
+        for scope in scopes {
+            self.push(scope, false);
+        }
+        self.name_next(&name.replace('/', "|"));
+        let at = self.record_at(id, kind, label, rect, None, false);
+        for _ in scopes {
+            self.pop();
+        }
+        &mut self.frame.widgets[at]
+    }
+
+    /// The index of the entry [`record`](Self::record) made or completed.
+    fn record_at(
+        &mut self,
+        id: Id,
+        kind: WidgetKind,
+        label: &str,
+        rect: Rect,
+        area: Option<Id>,
+        focused: bool,
+    ) -> usize {
+        // A widget drawn through `interact` is a few entries back at most;
+        // looking no further keeps a frame's cost linear in its widgets.
+        const LOOK_BACK: usize = 16;
+        let count = self.frame.widgets.len();
+        let earlier = (id != Id::NULL)
+            .then(|| {
+                let recent = self.frame.widgets.iter().rev().take(LOOK_BACK);
+                recent.zip(1..).find(|(w, _)| w.id == id)
+            })
+            .flatten()
+            .map(|(_, back)| count - back);
         // A name from code is taken as written, and may be several
         // segments (`Player/visible`); a label is made into one.
-        let named = match self.pending.take() {
+        let given = self.pending.take();
+        let named = match &given {
             Some(given) => Some(given.trim().to_string()).filter(|name| !name.is_empty()),
             None => segment(label),
         };
@@ -392,10 +455,17 @@ impl Recorder {
             if node.text.is_empty() {
                 node.text = label.to_string();
             }
-            if let (true, Some(named)) = (node.unnamed(), named) {
-                node.path = join(&self.scope, &named);
+            match (node.unnamed(), named, given) {
+                (true, Some(named), _) => node.path = join(&self.scope, &named),
+                // It was named when `interact` recorded it: a second name
+                // would be lost without a word.
+                (false, _, Some(given)) => self.frame.problems.push(format!(
+                    "name '{given}' was given to '{}', which has a name",
+                    node.path
+                )),
+                _ => {}
             }
-            return node;
+            return at;
         }
         // A field's own widget is the scope itself.
         let is_field = named.is_none()
@@ -423,8 +493,7 @@ impl Recorder {
             id,
             area,
         });
-        let last = self.frame.widgets.len() - 1;
-        &mut self.frame.widgets[last]
+        self.frame.widgets.len() - 1
     }
 }
 
@@ -674,6 +743,62 @@ mod tests {
             ]
         );
         assert!(tree.problems.is_empty());
+    }
+
+    /// A header named `a/b`, or one that took a field's path, holds its
+    /// children under its whole path.
+    #[test]
+    fn a_widgets_scope_is_its_whole_path() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        r.push("panel", false);
+        r.name_next("groups/first");
+        let path = record(&mut r, 1, "");
+        assert_eq!(path, "panel/groups/first");
+        r.push_path(&path);
+        assert_eq!(record(&mut r, 2, "Reset"), "panel/groups/first/Reset");
+        r.pop();
+        r.push("Mass", true);
+        let path = record(&mut r, 3, "");
+        assert_eq!(path, "panel/Mass");
+        r.push_path(&path);
+        assert_eq!(record(&mut r, 4, "Reset"), "panel/Mass/Reset");
+        r.pop();
+        r.pop();
+        assert_eq!(record(&mut r, 5, "After"), "panel/After");
+        r.pop();
+        assert!(finished(r).problems.is_empty());
+    }
+
+    #[test]
+    fn a_second_name_for_one_widget_is_a_problem() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        r.name_next("row");
+        r.record(Id(7), WidgetKind::Region, "", RECT, None, false);
+        r.name_next("again");
+        r.record(Id(7), WidgetKind::TreeNode, "Player", RECT, None, false);
+        let tree = finished(r);
+        assert_eq!(tree.widgets[0].path, "row");
+        assert_eq!(
+            tree.problems,
+            ["name 'again' was given to 'row', which has a name"]
+        );
+    }
+
+    /// Only the last few entries are searched for the same `Id`.
+    #[test]
+    fn an_entry_far_back_is_not_looked_for() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        record(&mut r, 7, "First");
+        for id in 100..120 {
+            record(&mut r, id, "Filler");
+        }
+        record(&mut r, 7, "Again");
+        let tree = finished(r);
+        assert_eq!(tree.widgets.len(), 22);
+        assert_eq!(tree.widgets[21].path, "Again");
     }
 
     #[test]

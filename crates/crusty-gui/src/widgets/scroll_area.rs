@@ -166,6 +166,12 @@ impl ScrollArea {
 
             // Thumb hover + drag.
             let thumb_id = id.with("thumb");
+            ui.record(
+                thumb_id,
+                crate::ui_tree::WidgetKind::Scrollbar,
+                "scrollbar",
+                thumb_rect,
+            );
             let thumb_hovered = ui.contains_pointer(thumb_rect);
             let pointer_pressed = ui.ctx().input.pointer_pressed;
             let pointer_down = ui.ctx().input.pointer_down;

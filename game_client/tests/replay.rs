@@ -218,7 +218,9 @@ mod editor {
                 .arg(&out)
                 .output()
                 .expect("the client starts");
-            assert!(!output.status.success(), "{name} should fail");
+            // Its own exit code: `verify` tells it from a run that could
+            // not render.
+            assert_eq!(output.status.code(), Some(3), "{name} should fail");
             let error = stderr(&output);
             let last = error.lines().last().unwrap_or_default();
             assert!(
@@ -295,9 +297,9 @@ mod editor {
             "dock/split/hierarchy+viewport:0",
             "dock/hierarchy/add",
             "dock/hierarchy/search",
-            "dock/hierarchy/Player",
-            "dock/hierarchy/Player/expand",
-            "dock/hierarchy/Player/visible",
+            "dock/hierarchy/entities/Player",
+            "dock/hierarchy/entities/Player/expand",
+            "dock/hierarchy/entities/Player/visible",
             "dock/viewport:0/view",
             "dock/viewport:0/Translate",
             "dock/viewport:0/Grid snapping/value",
@@ -315,7 +317,7 @@ mod editor {
             .as_array()
             .expect("widgets")
             .iter()
-            .find(|w| w["path"] == "dock/hierarchy/Player")
+            .find(|w| w["path"] == "dock/hierarchy/entities/Player")
             .expect("the row");
         assert_eq!(player["kind"], "tree_node");
         assert_eq!(player["text"], "Player");
@@ -334,7 +336,7 @@ mod editor {
         let tree = dump(
             "dump-selected",
             "12",
-            Some("(steps: [(frame: 3, do: Click(widget: \"dock/hierarchy/Player\"))])"),
+            Some("(steps: [(frame: 3, do: Click(widget: \"dock/hierarchy/entities/Player\"))])"),
         );
         assert_every_widget_is_named(&tree);
         let paths = paths(&tree);
@@ -352,6 +354,46 @@ mod editor {
                 paths.contains(&known),
                 "no widget '{known}' among {paths:#?}"
             );
+        }
+    }
+
+    /// The Profiler is in the default layout, behind the Console tab.
+    #[test]
+    fn the_profiler_tab_of_the_default_layout_is_named_too() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "dump-profiler",
+            "10",
+            Some("(steps: [(frame: 3, do: Click(widget: \"dock/tabs/profiler\"))])"),
+        );
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in ["dock/profiler/pause", "dock/profiler/frame history"] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
+    /// Each menu of the menu bar, open.
+    #[test]
+    fn every_menu_of_the_menu_bar_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        for menu in ["File", "Edit", "View", "Debug", "Help"] {
+            let click = format!("(steps: [(frame: 3, do: Click(widget: \"menu/{menu}\"))])");
+            let tree = dump(&format!("dump-menu-{menu}"), "9", Some(&click));
+            assert_every_widget_is_named(&tree);
+            let scope = format!("menu/{menu}/");
+            let items = paths(&tree)
+                .into_iter()
+                .filter(|path| path.starts_with(&scope))
+                .count();
+            assert!(items > 0, "the {menu} menu is open and has items");
         }
     }
 }

@@ -12,7 +12,7 @@ use crusty_gui::dock::{DockArea, DockNode, DockState};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::ui_tree::{UiTree, WidgetKind};
+use crusty_gui::ui_tree::{Lookup, UiTree, WidgetKind};
 use crusty_gui::widgets::{
     Button, Canvas, CanvasView, Checkbox, CollapsingHeader, Column, ComboBox, DragValue,
     FilterChip, ImageButton, Radio, Slider, Splitter, Table, TextEdit, Toggle, TreeNode, Window,
@@ -307,8 +307,8 @@ fn a_widget_scrolled_out_of_view_is_listed_but_not_visible() {
     assert!(!tree.find("Item 19").expect("last").visible());
 }
 
-/// A dock of the same three panels, with `inspector` in a leaf of its own
-/// or stacked behind `hierarchy`.
+/// The tree of a dock laid out as `root`, whose panels draw the same
+/// widgets wherever they are.
 fn dock_tree(h: &mut common::Harness, mut root: DockNode) -> UiTree {
     let mut state = DockState::default();
     let screen = h.screen_rect();
@@ -370,7 +370,7 @@ fn a_panel_keeps_its_paths_wherever_it_is_docked() {
 #[test]
 fn a_click_point_is_refused_for_a_widget_a_click_cannot_reach() {
     let mut h = harness_or_skip!([400, 300]);
-    assert!(h.ctx.widget_point("Save").is_err(), "not recording");
+    assert_eq!(h.ctx.widget_point("Save"), Err(Lookup::NotRecording));
     h.ctx.record_ui_tree(true);
     let mut build = |ui: &mut Ui| {
         ui.button("Save");
@@ -401,17 +401,40 @@ fn a_click_point_is_refused_for_a_widget_a_click_cannot_reach() {
             .find("Over/Inside")
             .map(|w| w.center())
     );
+    assert_eq!(point("Save"), Err(Lookup::Covered));
+    assert_eq!(point("Item 19"), Err(Lookup::OutOfView));
+    assert_eq!(point("Remove"), Err(Lookup::Ambiguous { count: 2 }));
     assert_eq!(
-        point("Save"),
-        Err("it is covered by a popup, menu or window".into())
-    );
-    assert_eq!(
-        point("Item 19"),
-        Err("it is out of view (scrolled away or clipped)".into())
-    );
-    assert_eq!(point("Remove"), Err("2 widgets share this path".into()));
-    assert_eq!(
-        point("Over/Outside"),
+        point("Over/Outside").map_err(|why| why.to_string()),
         Err("no such widget; nearest: Over, Over/Inside, Over/collapse".into())
     );
+}
+
+/// A container holds its contents under its whole path, however it was
+/// named.
+#[test]
+fn a_container_named_in_parts_keeps_its_contents_under_it() {
+    let mut h = harness_or_skip!([400, 300]);
+    let tree = tree_of(&mut h, |ui| {
+        ui.name_next("components/Transform");
+        CollapsingHeader::new("Transform")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.button("Reset");
+            });
+        ui.named_field("Mode", |ui| {
+            ComboBox::new("").show_ui(ui, |_| {});
+        });
+        ui.button("After");
+    });
+    assert_eq!(
+        kinds(&tree),
+        [
+            ("components/Transform", WidgetKind::Header),
+            ("components/Transform/Reset", WidgetKind::Button),
+            ("Mode", WidgetKind::ComboBox),
+            ("After", WidgetKind::Button),
+        ]
+    );
+    assert_eq!(tree.problems, Vec::<String>::new());
 }

@@ -127,7 +127,7 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
             row_rect.max,
         );
         // A node names its children. The label is what a click selects.
-        let scope = ui.record_scope(
+        ui.record_scope(
             id,
             crate::ui_tree::WidgetKind::TreeNode,
             &self.label,
@@ -305,13 +305,12 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
             let selection = self.selection;
             ui.horizontal(|ui| {
                 ui.add_space(indent);
-                ui.named(&scope, |ui| {
-                    ui.vertical(|ui| {
-                        body(ui, selection);
-                    })
+                ui.vertical(|ui| {
+                    body(ui, selection);
                 });
             });
         }
+        ui.end_scope();
 
         TreeNodeOutput {
             response: Response {

@@ -42,7 +42,7 @@ use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
-use rust_engine::engine::input::host_input::{element_state, HostInput};
+use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
@@ -1075,6 +1075,9 @@ impl App {
                     bd.settings.output_dir = project_config.build_output_dir.clone();
                     bd.settings.server_uri = project_config.net_host.clone();
                     bd.settings.module = project_config.net_module.clone();
+                    if headless.is_some() {
+                        bd.forbid("A headless run does not build.");
+                    }
                     bd
                 },
                 cursor_released: false,
@@ -2479,29 +2482,6 @@ impl App {
                         }
                     }
                 }
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_keyboard(keycode, element_state(*pressed));
-                }
-            }
-            HostInput::MouseButton { button, pressed } => {
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_button(*button, element_state(*pressed));
-                }
-            }
-            HostInput::CursorMoved { x, y } => {
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_move(*x, *y);
-                }
-            }
-            HostInput::Wheel(delta) => {
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_wheel(HostInput::wheel_lines(delta));
-                }
-            }
-            HostInput::MouseMotion { dx, dy } => {
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_raw_mouse_motion(*dx, *dy);
-                }
             }
             HostInput::Focused(false) => {
                 self.editor.viewport.camera.reset_active_drag();
@@ -2523,6 +2503,11 @@ impl App {
                 }
             }
             _ => {}
+        }
+        // Last: the hotkeys above read the keys that were held before
+        // this one.
+        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
+            im.handle_host_input(input);
         }
     }
 
@@ -5228,9 +5213,7 @@ impl App {
         }
         crate::replay::project(
             viewport.camera.view_projection_matrix(),
-            rust_engine::engine::utils::coords::convert_position_zup_to_yup(glam::Vec3::from(
-                world,
-            )),
+            world,
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         )
     }
@@ -9619,7 +9602,11 @@ impl crate::replay::Host for App {
         self.crusty_gui.context_mut().record_ui_tree(true);
     }
 
-    fn ui_tree(&self) -> Option<(String, Vec<String>)> {
-        crate::replay::ui::tree(&self.crusty_gui)
+    fn ui_problems(&self) -> Vec<String> {
+        crate::replay::ui::problems(&self.crusty_gui)
+    }
+
+    fn ui_json(&self) -> Option<String> {
+        crate::replay::ui::json(&self.crusty_gui)
     }
 }

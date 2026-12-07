@@ -1543,15 +1543,16 @@ replay step ──► Replay::before_frame ─────────┘      �
 | One input path | `App::handle_input`, `StandaloneApp::handle_input` | The UI queue (`CrustyGui::handle_input`), then the hotkeys that act at once, then `InputManager`. `handle_window_event` keeps only resize and file drops. |
 | Widget paths | `crates/crusty-gui/src/ui_tree.rs` | `Ui::named` opens a scope, `Ui::named_field` a labelled value row, `Ui::name_next` names one widget. A widget's default name is its label. |
 | UI tree | `Context::record_ui_tree`, `Context::ui_tree` | Off by default. When on, every widget adds an entry during the frame (`Ui::record`): path, kind, visible rectangle, text, enabled, focused, checked, value. `Ui::interact` adds one for a region drawn by hand. |
-| Click point | `Context::widget_point` | The centre of a widget's visible rectangle, or why a click cannot reach it: missing (with the nearest paths), ambiguous, out of view, or covered by a popup, menu or window. |
+| Click point | `Context::widget_point` | The centre of a widget's visible rectangle, or a `Lookup` saying why a click cannot reach it: missing (with the nearest paths), ambiguous, out of view, or covered by a popup, menu or window. |
 | Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app. |
-| Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. |
+| Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. A run its script stops exits with code 3 (`ScriptFailed`). |
 | Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: Some("…")` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/`. |
 
-The dock scopes every panel as `dock/<tab id>`, so a path does not change
-when the panel is moved. Containers scope what they hold: a collapsing
-header, a window, a menu and a combo box name their contents by their own
-name.
+The dock scopes every panel as `dock/<tab id>`, so the paths of a panel's
+widgets do not change when the panel is moved. Containers scope what they
+hold: a collapsing header, a window, a menu, a combo box and a tree node
+hold their contents under their own path, and a context menu's items are
+under `context`.
 
 A replay delivers the input of frame N before frame N starts, as a window
 does, and looks a widget up in the tree of frame N-1. A press and its

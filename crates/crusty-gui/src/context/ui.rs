@@ -265,9 +265,7 @@ impl<'a> Ui<'a> {
     /// itself as its path (`Rigidbody/Mass`); anything else in the row is
     /// under it (`Rigidbody/Mass/slider`).
     pub fn named_field<R>(&mut self, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
-        if let Some(tree) = &mut self.ctx.tree {
-            tree.push(name, true);
-        }
+        self.ctx.push_field_name(name);
         let result = f(self);
         self.ctx.pop_name();
         result
@@ -302,10 +300,10 @@ impl<'a> Ui<'a> {
         Some(tree.record(id, kind, label, visible, self.area, focused))
     }
 
-    /// [`record`](Self::record) for a widget that holds others: its entry,
-    /// and the scope its contents are drawn in (`""` when nothing is
-    /// recording). Record before the contents, so that a name waiting for
-    /// the widget does not go to its first child.
+    /// [`record`](Self::record) for a widget that holds others, and open
+    /// its scope: until [`end_scope`](Self::end_scope), widgets are named
+    /// under this one's path. Call it before the contents are drawn, so
+    /// that a name waiting for the widget does not go to its first child.
     pub fn record_scope(
         &mut self,
         id: Id,
@@ -313,13 +311,20 @@ impl<'a> Ui<'a> {
         label: &str,
         rect: Rect,
         fill: impl FnOnce(&mut WidgetNode),
-    ) -> String {
-        self.record(id, kind, label, rect)
-            .map(|node| {
-                fill(node);
-                node.name().to_string()
-            })
-            .unwrap_or_default()
+    ) {
+        let Some(node) = self.record(id, kind, label, rect) else {
+            return;
+        };
+        fill(node);
+        let path = node.path.clone();
+        if let Some(tree) = &mut self.ctx.tree {
+            tree.push_path(&path);
+        }
+    }
+
+    /// Close the scope [`record_scope`](Self::record_scope) opened.
+    pub fn end_scope(&mut self) {
+        self.ctx.pop_name();
     }
 
     /// [`record`](Self::record), but only when a name is waiting: for text

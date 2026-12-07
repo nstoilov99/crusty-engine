@@ -307,41 +307,42 @@ impl Context {
         }
     }
 
+    /// Open a field scope ([`Ui::named_field`]), with no `Ui`.
+    pub fn push_field_name(&mut self, name: &str) {
+        if let Some(tree) = &mut self.tree {
+            tree.push(name, true);
+        }
+    }
+
     /// Where a click on the widget `path` lands, by the last finished
-    /// frame; or why a click would not reach it: no such widget, more than
-    /// one, out of view, or under a popup, menu or window.
-    pub fn widget_point(&self, path: &str) -> Result<Pos2, String> {
-        let tree = self.ui_tree().ok_or("the UI tree is not being recorded")?;
-        let widget = tree.find(path).map_err(|why| why.to_string())?;
+    /// frame; or why a click would not reach it.
+    pub fn widget_point(&self, path: &str) -> Result<Pos2, crate::ui_tree::Lookup> {
+        use crate::ui_tree::Lookup;
+        let widget = self.ui_tree().ok_or(Lookup::NotRecording)?.find(path)?;
         if !widget.visible() {
-            return Err("it is out of view (scrolled away or clipped)".into());
+            return Err(Lookup::OutOfView);
         }
         let point = widget.center();
         if self.area_at(point) != widget.area() {
-            return Err("it is covered by a popup, menu or window".into());
+            return Err(Lookup::Covered);
         }
         Ok(point)
     }
 
-    /// Name the next recorded widget ([`Ui::name_next`]), with no `Ui`.
-    pub fn name_next(&mut self, name: &str) {
-        if let Some(tree) = &mut self.tree {
-            tree.name_next(name);
-        }
-    }
-
-    /// [`Ui::record`] for code that draws with no `Ui`: `rect` is taken as
-    /// it is, in the root UI.
-    pub fn record(
+    /// [`Ui::record`] for code that draws with no `Ui` (the dock): the
+    /// widget is `scopes…/name` whatever scope is open, and `rect` is taken
+    /// as it is, in the root UI. `name` is one segment.
+    pub fn record_under(
         &mut self,
+        scopes: &[&str],
+        name: &str,
         id: Id,
         kind: crate::ui_tree::WidgetKind,
         label: &str,
         rect: Rect,
     ) -> Option<&mut crate::ui_tree::WidgetNode> {
-        let focused = self.memory.focused_widget == Some(id);
         let tree = self.tree.as_mut()?;
-        Some(tree.record(id, kind, label, rect, None, focused))
+        Some(tree.record_under(scopes, name, id, kind, label, rect))
     }
 
     /// The area a press at `p` would go to, by the last frame's layout

@@ -818,9 +818,9 @@ pub struct EntityRef {
 
 ## Replay Gotchas (M11.4)
 
-- **See what a script can click.** `game --headless --features editor
-  --scene scenes/locomotion_demo.scene --frames 5 --dump-ui ui.json` writes
-  the widgets of the last frame: `path`, `kind`, `rect` (`[x, y, width,
+- **See what a script can click.** `cargo run -p game_client --features
+  editor -- --headless --scene scenes/locomotion_demo.scene --frames 5
+  --dump-ui ui.json` writes the widgets of the last frame: `path`, `kind`, `rect` (`[x, y, width,
   height]`, the visible part), `text`, `enabled`, `focused`, and `checked`
   and `value` where the widget has them. Add `--replay` to dump a state that
   takes clicks to reach.
@@ -836,8 +836,10 @@ pub struct EntityRef {
   exists in the tree one frame after the press that opens it. A step that
   names it too early fails with "no such widget".
 - **A failing step says what exists.** The error names the step, the frame
-  and the nearest paths, and the run writes that frame's tree as `ui.json`
-  beside the captures. In CI it is in the `visual` artifact.
+  and the nearest paths, and the run writes the last finished frame's tree
+  as `ui.json` beside the captures: for an input step that is the tree it
+  was looked up in. In CI it is in the `visual` artifact. The client exits
+  with code 3 when its script stopped it.
 - **Editing a value field is click, type, Enter.** A click turns a drag
   field into a text field with its text selected, so `Type` replaces the
   value and `Tap(key: Enter)` commits it. The path stays the same in both
@@ -848,33 +850,58 @@ pub struct EntityRef {
 - **Ctrl is the left Control key.** The editor's Ctrl+Z and Ctrl+S test
   `ControlLeft`. Write `Tap(key: KeyZ, with: [ControlLeft])`.
 - **Keys follow a US layout**, and a key sends no text while Ctrl, Alt or
-  Super is held. `Type("text")` sends text with no physical key, so it
-  reaches text fields and nothing else.
+  Super is held. `Type("text")` sends the text and its logical keys with no
+  physical key: a text field and the UI's own single-key shortcuts (the
+  viewport's Q, W, E, R) see it; gameplay and the editor's Ctrl shortcuts do
+  not. Focus a field before typing into it.
+- **A key held for no frame is refused.** `KeyDown` and `KeyUp` of one key
+  on one frame, and `Type` while Ctrl is held, stop the replay at load or at
+  the step: nothing would have seen them.
 - **A widget needs a name of its own.** Its path is its scopes plus its
   label. With no label (or only a glyph such as `+`) it is `?<n>`, and two
   widgets with one label in one scope share a path. Both fail
   `game_client/tests/replay.rs`. Fix with `ui.name_next`, `ui.named` or
   `ui.named_field`; the `add-editor-panel` skill has the cases.
+- **A label is made into one segment** (trimmed, `/` becomes `|`). A name
+  given with `name_next` is taken as written and may be several segments,
+  so escape anything that comes from data (an entity or asset name) before
+  passing it.
+- **Not every pixel that reacts is in the tree.** Window title bars and
+  resize grips, table column borders and the stepper ends of a value field
+  are not: drag those by position (`MoveTo(At(x, y))`).
 - **A name given to no widget fails the run.** `name_next` followed by a
   widget that is drawn only sometimes leaves the name waiting. Put the
   `name_next` inside the same condition as the widget.
 - **Never put an `Id` in a path, a dump or a message.** `Id` is hashed with
   a seed drawn per process, so it differs between runs.
-- **Hierarchy rows are named by entity name**; a second entity of the same
-  name is `Name#2`, in row order. A row's parts are under it:
-  `Player/expand`, `Player/visible`. A row scrolled out of the panel is not
+- **Hierarchy rows are `entities/<name>`**; a second entity of the same
+  name is `<name>#2`, in row order, and a name with nothing to read is
+  `unnamed`. A row's parts are under it: `entities/Player/expand`,
+  `/visible`, `/rename`, and its context menu's items
+  `entities/Player/context/Delete`. A row scrolled out of the panel is not
   drawn, so it is not in the tree: `MoveTo` a row that is, then `Scroll`.
+- **A context menu's items are under `context`**, in the scope it was
+  opened from.
+- **Moving a panel keeps its paths, not its neighbours'.** A panel's
+  widgets and its tab keep their paths wherever it is docked. A dock
+  splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
+  by the panels beside them, so those change with the layout.
 - **A replay must not save.** `verify` fails a scenario after which
-  `content/` changed, and names the files. A headless editor refuses to
-  start a build.
+  `content/` changed, and names the files. It watches `content/` only: the
+  user files are already never written headless. A headless editor refuses
+  to start a build.
+- **The standalone HUD takes no input.** It has no interactive widget, so
+  `StandaloneApp::handle_input` feeds only the game. A HUD button will need
+  the HUD's `handle_input` called there first.
 - **`ViewportClick` has nothing to select yet.** It projects a Z-up world
   position into the viewport panel and clicks there, but the editor has no
   click-to-select: only the gizmo and the camera react.
 - **There is no raw mouse-look step.** A headless standalone run never
   captures the cursor, so raw motion would be ignored there.
-- **Not everything is named yet.** The default layout and the Inspector
-  are. The graph editor, the asset browser, the profiler and the dialogs
-  still have `?<n>` widgets; part 2 of M11.4 names them.
+- **Not everything is named yet.** The default layout (the Profiler tab
+  and the menus included) and the Inspector are. The graph editor, the
+  asset browser, the settings windows and the dialogs still have `?<n>`
+  widgets; part 2 of M11.4 names them.
 
 ## Performance Gotchas
 

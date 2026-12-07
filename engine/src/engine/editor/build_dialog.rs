@@ -217,6 +217,8 @@ pub struct BuildDialog {
     pub start_time: Option<Instant>,
     build_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
     copy_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
+    /// Why this run may not build, when it may not.
+    forbidden: Option<&'static str>,
 }
 
 impl Default for BuildDialog {
@@ -234,7 +236,15 @@ impl BuildDialog {
             start_time: None,
             build_thread: None,
             copy_thread: None,
+            forbidden: None,
         }
+    }
+
+    /// Refuse every build from now on, with `reason` as the error shown.
+    /// A headless run sets it: a script that clicks Build must not start
+    /// cargo under the run it is in.
+    pub fn forbid(&mut self, reason: &'static str) {
+        self.forbidden = Some(reason);
     }
 
     /// Drain new log lines from background threads into `LogMessage`s and
@@ -312,14 +322,13 @@ impl BuildDialog {
             return;
         }
 
-        // A headless run leaves the checkout as it found it, and a script
-        // that clicks Build must not start cargo under the run it is in.
-        if crate::engine::utils::user_files::ignored() {
-            let msg = "A headless run does not build.".to_string();
+        if let Some(reason) = self.forbidden {
             if let Ok(mut log) = self.build_log.lock() {
-                log.push(format!("ERROR: {msg}"));
+                log.push(format!("ERROR: {reason}"));
             }
-            self.state = BuildState::Failed { error: msg };
+            self.state = BuildState::Failed {
+                error: reason.to_string(),
+            };
             return;
         }
 

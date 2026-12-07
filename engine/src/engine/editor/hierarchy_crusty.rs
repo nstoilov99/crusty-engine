@@ -214,10 +214,11 @@ fn render_tree(
                 }
                 return;
             }
-            // A row's path is its entity's name; a second entity of the
-            // same name is `Name#2`, in row order.
+            // A row's path is `entities/<name>`; a second entity of the
+            // same name is `<name>#2`, in row order.
             let naming = ui.ctx().recording();
             let mut seen: HashMap<String, u32> = HashMap::new();
+            ui.ctx_mut().push_name("entities");
             for idx in 0..panel.flat_rows.len() {
                 let row = &panel.flat_rows[idx];
                 let entity = row.entity;
@@ -228,14 +229,7 @@ fn render_tree(
                 let icon_tint = row.icon_tint;
                 let is_visible = row.is_visible;
                 let name = row.name.clone();
-                let path = naming.then(|| {
-                    let count = seen.entry(name.clone()).or_insert(0);
-                    *count += 1;
-                    match *count {
-                        1 => name.clone(),
-                        n => format!("{name}#{n}"),
-                    }
-                });
+                let path = naming.then(|| row_path(&name, &mut seen));
                 render_row(
                     ui,
                     panel,
@@ -259,9 +253,25 @@ fn render_tree(
                     },
                 );
             }
+            ui.ctx_mut().pop_name();
         });
 
     handle_keyboard_shortcuts(ui, panel, world, selection, read_only);
+}
+
+/// The path segment of a row: the entity's name as one segment, numbered
+/// from the second entity that has it.
+fn row_path(name: &str, seen: &mut HashMap<String, u32>) -> String {
+    let mut segment = name.trim().replace('/', "|");
+    if !segment.chars().any(char::is_alphanumeric) {
+        segment = "unnamed".to_string();
+    }
+    let count = seen.entry(segment.clone()).or_insert(0);
+    *count += 1;
+    match *count {
+        1 => segment,
+        n => format!("{segment}#{n}"),
+    }
 }
 
 /// Synthetic streamed-world row pinned above the entity tree (UE
@@ -607,6 +617,9 @@ fn render_row(
         if row_resp.double_clicked(ui) {
             panel.start_rename(world, entity);
         }
+        // The row's own menu: `<name>/context/Delete`.
+        let menu_scope = path.clone().unwrap_or_default();
+        ui.ctx_mut().push_name(&menu_scope);
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
             if ui.menu_item("Add Child") {
                 let child = world.spawn((
@@ -628,6 +641,7 @@ fn render_row(
                 panel.request_delete(entity);
             }
         });
+        ui.ctx_mut().pop_name();
         handle_drag_drop(
             ui,
             panel,
@@ -929,5 +943,23 @@ fn handle_keyboard_shortcuts(
         if let Some(entity) = selection.primary() {
             panel.duplicate_entity(world, entity);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_path_is_one_segment_and_its_own() {
+        let mut seen = HashMap::new();
+        let mut path = |name: &str| row_path(name, &mut seen);
+        assert_eq!(path("Player"), "Player");
+        assert_eq!(path("Props/Tree"), "Props|Tree");
+        assert_eq!(path("Player"), "Player#2");
+        assert_eq!(path("Player"), "Player#3");
+        // Nothing to read as a name.
+        assert_eq!(path(""), "unnamed");
+        assert_eq!(path(" + "), "unnamed#2");
     }
 }

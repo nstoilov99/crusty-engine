@@ -171,7 +171,7 @@ impl CollapsingHeader {
         let _ = press_anim;
 
         // The header names what is under it.
-        let scope = ui.record_scope(
+        ui.record_scope(
             id,
             crate::ui_tree::WidgetKind::Header,
             &self.label,
@@ -187,13 +187,12 @@ impl CollapsingHeader {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.add_space(indent);
-                ui.named(&scope, |ui| {
-                    ui.vertical(|ui| {
-                        body(ui);
-                    })
+                ui.vertical(|ui| {
+                    body(ui);
                 });
             });
         }
+        ui.end_scope();
 
         Response {
             id,

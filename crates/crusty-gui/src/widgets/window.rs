@@ -415,7 +415,7 @@ impl<'open> Window<'open> {
 
         // Names: the window, its title-bar buttons and its body, all in
         // the window's own area.
-        let scope = {
+        {
             let Ui { ctx, text, .. } = ui;
             let none = UiOptions {
                 padding: Vec2::ZERO,
@@ -423,34 +423,31 @@ impl<'open> Window<'open> {
             };
             let mut bar = Ui::with_root(ctx, text, rect, Direction::TopDown, none, id);
             bar.set_area(Some(id));
-            let scope = bar.record_scope(
+            // Open until the body has been drawn, below.
+            bar.record_scope(
                 id,
                 crate::ui_tree::WidgetKind::Window,
                 &self.title,
                 title_rect,
                 |_| {},
             );
-            bar.named(&scope, |bar| {
-                if self.open.is_some() {
-                    bar.record(
-                        id.with("close"),
-                        crate::ui_tree::WidgetKind::Button,
-                        "close",
-                        close_rect,
-                    );
-                }
-                if self.collapsible {
-                    bar.record(
-                        id.with("collapse"),
-                        crate::ui_tree::WidgetKind::Button,
-                        "collapse",
-                        chev_rect,
-                    );
-                }
-            });
-            scope
-        };
-        ui.ctx_mut().push_name(&scope);
+            if self.open.is_some() {
+                bar.record(
+                    id.with("close"),
+                    crate::ui_tree::WidgetKind::Button,
+                    "close",
+                    close_rect,
+                );
+            }
+            if self.collapsible {
+                bar.record(
+                    id.with("collapse"),
+                    crate::ui_tree::WidgetKind::Button,
+                    "collapse",
+                    chev_rect,
+                );
+            }
+        }
 
         // Body (clipped so mid-collapse and undersized windows truncate
         // cleanly instead of spilling).
@@ -476,7 +473,7 @@ impl<'open> Window<'open> {
             content_bottom = Some(body_ui.cursor().y);
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
         }
-        ui.ctx_mut().pop_name();
+        ui.end_scope();
 
         // Fit height to the measured content (applies next frame).
         if let (true, Some(bottom)) = (self.auto_size, content_bottom) {

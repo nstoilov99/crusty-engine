@@ -510,16 +510,14 @@ fn show_node<F>(
             if ctx.recording() {
                 // Named by the panels it divides.
                 let name = format!("{}+{}", first_tab(&split.first), first_tab(&split.second));
-                ctx.push_name("dock");
-                ctx.push_name("split");
-                ctx.record(
+                ctx.record_under(
+                    &["dock", "split"],
+                    &name,
                     splitter_id,
                     crate::ui_tree::WidgetKind::Splitter,
                     &name,
                     splitter_rect,
                 );
-                ctx.pop_name();
-                ctx.pop_name();
             }
 
             show_node(
@@ -814,19 +812,18 @@ fn draw_tabs(
 
         let is_active = i == active_was;
         if ctx.recording() {
-            ctx.push_name("dock");
-            ctx.push_name("tabs");
-            ctx.name_next(&tab.replace('/', "|"));
-            if let Some(node) = ctx.record(
-                Id::ROOT.with(("dock_tab", tab)),
+            // Named by the tab's id, shown by its title.
+            let id = Id::ROOT.with(("dock_tab", tab));
+            if let Some(node) = ctx.record_under(
+                &["dock", "tabs"],
+                tab,
+                id,
                 crate::ui_tree::WidgetKind::Tab,
                 title,
                 tab_rect,
             ) {
                 node.checked = Some(is_active);
             }
-            ctx.pop_name();
-            ctx.pop_name();
         }
         let hovered = ctx.pointer_over(None, tab_rect);
         // Inactive tabs sit flat on the strip (no chip fill); the active tab
@@ -883,18 +880,15 @@ fn draw_tabs(
                 Vec2::splat(s),
             );
             if ctx.recording() {
-                ctx.push_name("dock");
-                ctx.push_name("tabs");
-                ctx.push_name(tab);
-                ctx.record(
-                    Id::ROOT.with(("dock_tab_close", tab)),
+                let id = Id::ROOT.with(("dock_tab_close", tab));
+                ctx.record_under(
+                    &["dock", "tabs", tab],
+                    "close",
+                    id,
                     crate::ui_tree::WidgetKind::Button,
                     "close",
                     close_rect,
                 );
-                ctx.pop_name();
-                ctx.pop_name();
-                ctx.pop_name();
             }
             over_close = ctx.pointer_over(None, close_rect);
             if over_close {

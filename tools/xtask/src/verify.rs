@@ -152,13 +152,16 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 Some(before) => changed_files(before, &files_of(&content)?),
                 None => Vec::new(),
             };
+            // Reported whether or not the run itself finished.
+            if !changed.is_empty() {
+                println!("  FAILED  the run changed content/: {}", changed.join(", "));
+            }
             let capture = match captured {
-                Ok(_) if !changed.is_empty() => {
-                    println!("  FAILED  the run changed content/: {}", changed.join(", "));
+                Ok(capture) if changed.is_empty() => capture,
+                Ok(_) => {
                     failed += 1;
                     continue;
                 }
-                Ok(capture) => capture,
                 Err(message) => {
                     println!("  FAILED  {message}");
                     failed += 1;
@@ -409,6 +412,10 @@ fn changed_files(before: &Files, after: &Files) -> Vec<String> {
     changed
 }
 
+/// The client's exit code when its script stopped the run
+/// (`game_client`'s `replay::ScriptFailed`).
+const SCRIPT_FAILED: i32 = 3;
+
 /// Runs the client for `scenario`, capturing into `out`.
 fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Result<Capture, String> {
     let _ = fs::remove_dir_all(out);
@@ -429,9 +436,10 @@ fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Resul
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let last: Vec<&str> = stderr.lines().rev().take(5).collect();
-        // A replay that stopped at a step did render; anything else on
-        // this platform is most often a missing driver.
-        let hint = match REFERENCE_PLATFORM && !stderr.contains("Error: replay: ") {
+        // A script that stopped the run (a replay step, an assert, the
+        // names of the UI) did render; anything else on this platform is
+        // most often a missing driver.
+        let hint = match REFERENCE_PLATFORM && output.status.code() != Some(SCRIPT_FAILED) {
             true => "\n  (verify renders with Mesa's lavapipe: is mesa-vulkan-drivers installed?)",
             false => "",
         };

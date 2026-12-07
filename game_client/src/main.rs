@@ -545,7 +545,10 @@ fn main() -> std::process::ExitCode {
             // As text: a replay's message quotes widget paths, and `verify`
             // shows this line to whoever has to fix the step.
             eprintln!("Error: {error}");
-            std::process::ExitCode::FAILURE
+            match error.downcast_ref::<replay::ScriptFailed>() {
+                Some(_) => replay::ScriptFailed::EXIT_CODE.into(),
+                None => std::process::ExitCode::FAILURE,
+            }
         }
     }
 }
@@ -660,29 +663,27 @@ fn run_headless(
                 None => Ok(()),
             };
         }
-        let tree = if scripted { app.ui_tree() } else { None };
-        if step.is_ok() {
+        let mut failed = step.err().map(|why| format!("replay: {why}"));
+        if scripted && failed.is_none() {
             // A name that went to no widget would name the wrong one.
-            if let Some(problem) = tree.as_ref().and_then(|(_, problems)| problems.first()) {
-                step = Err(format!("frame {frame}: UI names: {problem}"));
-            }
+            failed = app
+                .ui_problems()
+                .first()
+                .map(|problem| format!("ui names: frame {frame}: {problem}"));
         }
-        if let Err(why) = step {
-            // The tree the step was looked up in, beside the captures.
-            if let (Some(dir), Some((json, _))) = (&options.capture_dir, &tree) {
+        if let Some(why) = failed {
+            // The last finished frame's tree, beside the captures: for an
+            // input step, the one it was looked up in.
+            if let (Some(dir), Some(json)) = (&options.capture_dir, app.ui_json()) {
                 std::fs::create_dir_all(dir)?;
                 std::fs::write(dir.join("ui.json"), json)?;
             }
-            return Err(format!("replay: {why}").into());
-        }
-        if let (true, Some(path), Some((json, _))) =
-            (frame + 1 == options.frames, &options.dump_ui, &tree)
-        {
-            std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+            return Err(replay::ScriptFailed(why).into());
         }
     }
-    if options.dump_ui.is_some() && app.ui_tree().is_none() {
-        return Err("--dump-ui: this build has no UI".into());
+    if let Some(path) = &options.dump_ui {
+        let json = app.ui_json().ok_or("--dump-ui: this build has no UI")?;
+        std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     app.finish_headless()
 }

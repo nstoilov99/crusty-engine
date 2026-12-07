@@ -58,7 +58,9 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
      `ui.record(id, kind, text, rect)` after it when a script should read
      its text or state.
    - Rows of a list: name each by what it shows (the entity's name), not by
-     its index.
+     its index, under a scope of their own (`entities/<name>`) so that a row
+     cannot share a path with the panel's controls. A name from data is
+     escaped first: `name_next` takes it as written, `/` included.
 
 ## Verify
 

@@ -19,7 +19,7 @@ use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
-use rust_engine::engine::input::host_input::{element_state, HostInput};
+use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
@@ -768,47 +768,23 @@ impl StandaloneApp {
         }
     }
 
-    /// Input from the window or from a replay.
+    /// Input from the window or from a replay. The HUD takes none: it has
+    /// no interactive widget.
     pub fn handle_input(&mut self, input: &HostInput) {
-        match input {
-            HostInput::Key {
-                physical,
-                pressed,
-                repeat,
-                ..
-            } => {
-                // D4: Escape toggles cursor release / recapture.
-                if *physical == Some(KeyCode::Escape) && *pressed && !*repeat {
-                    let recapture = self.cursor_released;
-                    self.set_cursor_captured(recapture);
-                }
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_keyboard(*physical, element_state(*pressed));
-                }
-            }
-            HostInput::MouseButton { button, pressed } => {
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_button(*button, element_state(*pressed));
-                }
-            }
-            HostInput::CursorMoved { x, y } => {
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_move(*x, *y);
-                }
-            }
-            HostInput::Wheel(delta) => {
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_wheel(HostInput::wheel_lines(delta));
-                }
-            }
-            // Raw motion feeds the `look` axis while the cursor is
-            // captured (D4).
-            HostInput::MouseMotion { dx, dy } => {
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_raw_mouse_motion(*dx, *dy);
-                }
-            }
-            HostInput::CursorLeft | HostInput::Modifiers(_) | HostInput::Focused(_) => {}
+        // D4: Escape toggles cursor release / recapture.
+        if let HostInput::Key {
+            physical: Some(KeyCode::Escape),
+            pressed: true,
+            repeat: false,
+            ..
+        } = input
+        {
+            let recapture = self.cursor_released;
+            self.set_cursor_captured(recapture);
+        }
+        // Raw motion feeds the `look` axis while the cursor is captured.
+        if let Some(im) = self.game_world.resource_mut::<InputManager>() {
+            im.handle_host_input(input);
         }
     }
 
@@ -969,9 +945,7 @@ impl crate::replay::Host for StandaloneApp {
         let size = self.output.size();
         crate::replay::project(
             self.renderer.camera_3d.view_projection_matrix(),
-            rust_engine::engine::utils::coords::convert_position_zup_to_yup(glam::Vec3::from(
-                world,
-            )),
+            world,
             [0.0, 0.0, size.width as f32, size.height as f32],
         )
     }
@@ -985,9 +959,16 @@ impl crate::replay::Host for StandaloneApp {
         self.hud.context_mut().record_ui_tree(true);
     }
 
-    fn ui_tree(&self) -> Option<(String, Vec<String>)> {
+    fn ui_problems(&self) -> Vec<String> {
         #[cfg(feature = "hud")]
-        return crate::replay::ui::tree(&self.hud);
+        return crate::replay::ui::problems(&self.hud);
+        #[cfg(not(feature = "hud"))]
+        Vec::new()
+    }
+
+    fn ui_json(&self) -> Option<String> {
+        #[cfg(feature = "hud")]
+        return crate::replay::ui::json(&self.hud);
         #[cfg(not(feature = "hud"))]
         None
     }

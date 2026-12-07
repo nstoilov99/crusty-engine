@@ -164,6 +164,8 @@ fn toolbar(ui: &mut Ui, s: f32, state: &mut ProfilerState) -> ToolbarAnchors {
     let status = Palette::invariant_status();
     ui.horizontal(|ui| {
         let label = if state.is_paused { "Resume" } else { "Pause" };
+        // One name for both states of the button.
+        ui.name_next("pause");
         let r = Button::new(label).toggled(state.is_paused).show(ui);
         if r.clicked {
             state.toggle_pause();
@@ -184,6 +186,7 @@ fn toolbar(ui: &mut Ui, s: f32, state: &mut ProfilerState) -> ToolbarAnchors {
         ui.separator();
         ui.add_space(4.0 * s);
 
+        ui.name_next("tracy");
         let r = if state.tracy_state.is_connected() {
             Button::new("Tracy \u{25CF}").toggled(true).show(ui)
         } else if state.tracy_state.is_enabled() {
@@ -397,6 +400,7 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         FrameBarScale::Auto => display.iter().map(|(_, d)| *d).fold(1.0f64, f64::max),
     };
 
+    ui.name_next("frame history");
     let resp = ui.interact(Id::new("profiler_frame_history"), chart);
     let pointer = ui.ctx().input.pointer_pos;
 
@@ -539,6 +543,7 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     Pos2::new(slot.min.x, slot.center().y - 3.0 * s),
                     Pos2::new(slot.max.x, slot.center().y + 3.0 * s),
                 );
+                ui.name_next("frame history/scrollbar");
                 let sr = ui.interact(Id::new("profiler_fh_scrollbar"), slot);
                 let ratio = n as f32 / total as f32;
                 let thumb_w = (track.width() * ratio).max(20.0 * s);
@@ -637,6 +642,9 @@ fn select_chip<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, option: T, label
     ));
     let resp = ui.interact(id, rect);
     let selected = *value == option;
+    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Selectable, label, rect) {
+        node.checked = Some(selected);
+    }
     if selected || resp.hovered {
         let fill = if selected {
             selection_fill(style.palette.accent_active)
@@ -678,10 +686,12 @@ fn view_row(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         ui.separator();
         row_label(ui, "Filter:", font, text);
         let vr_style = ui.style();
+        ui.name_next("filter");
         TextEdit::new(&mut state.filter_text)
             .width(150.0 * s)
             .fill(vr_style.palette.input)
             .show_full(ui);
+        ui.name_next("clear filter");
         if Button::new("x").show(ui).clicked {
             state.filter_text.clear();
         }
@@ -907,6 +917,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let time_range = ((t1_ns - t0_ns).max(1)) as f64 / 1e6;
     let (zoom, start_ms) = effective_view(state, width, time_range);
 
+    ui.name_next("flame graph");
     let resp = ui.interact(Id::new("fg_content"), content);
     let pointer = ui.ctx().input.pointer_pos;
     let shift_down = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
@@ -1345,6 +1356,7 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let header_h = 22.0 * s;
     let header = ui.allocate(Vec2::new(avail_w, header_h));
     let pointer = ui.ctx().input.pointer_pos;
+    ui.name_next("table header");
     let clicked = ui
         .interact(Id::new("profiler_table_header"), header)
         .clicked;
