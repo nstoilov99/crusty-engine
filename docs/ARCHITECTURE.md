@@ -1590,7 +1590,7 @@ cargo xtask smoke ──► one build per feature set (as verify)
 | Piece | Where | What it does |
 |---|---|---|
 | The flag | `game_client/src/smoke.rs`, `main.rs` | `--smoke` counts frames, asks the window for a size 160x90 smaller after frame 60, and after frame 120 gives a verdict. It ignores the user files, connects to no server and does not take the mouse. Windowed only. |
-| The verdict | `Smoke::verdict` | Passes when the app started, all 120 frames ran, the render thread is alive and reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. |
+| The verdict | `Smoke::verdict` | Passes when the app started, all 120 frames ran, the render thread is alive and reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. The render thread is stopped before the verdict is taken, so the frames still queued when the loop ended count too. |
 | Render thread health | `RenderHealth` in `rendering/render_thread.rs` | A count of presented frames and the first failure the thread met, readable from the main thread (`RenderThread::health`). The thread's failures go through `fault!`, which logs and records. |
 | The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and its own driver (written, not yet run: M11.5 part 2). |
 

@@ -58,7 +58,8 @@ struct GameApp {
     /// When the last frame was pumped — lets window events re-drive frames
     /// while an OS modal move/resize loop starves `about_to_wait`.
     last_frame: std::time::Instant,
-    /// `--smoke`: this run ends itself (`smoke`).
+    /// `--smoke` was given. The run itself belongs to the app; this is
+    /// for the case where no app was made.
     smoke: bool,
     /// Why the window or the app could not be made: the process's error.
     start_failure: Option<String>,
@@ -82,10 +83,10 @@ impl GameApp {
 
     /// How the windowed run went, once the event loop has ended: a start
     /// that failed, or what a `--smoke` run found.
-    fn outcome(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let run = self.app.as_ref().zip(self.window.as_deref());
-        let run = run.and_then(|(app, window)| Some((app.smoke.as_ref()?, window, app.rendered())));
-        smoke::outcome(self.start_failure.as_deref(), self.smoke, run)
+    fn outcome(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let run = self.app.as_mut().zip(self.window.as_deref());
+        let verdict = run.and_then(|(app, window)| app.smoke_verdict(window));
+        smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)
     }
 
     /// Pump one frame from a window event if the normal `about_to_wait`
@@ -138,10 +139,9 @@ impl ApplicationHandler for GameApp {
             self.runtime_flags,
             plugin::client_plugin_set(),
         ) {
-            Ok(mut app) => {
+            Ok(app) => {
                 app.print_controls();
                 println!("Engine ready!\n");
-                app.smoke = self.smoke.then(smoke::Smoke::default);
                 self.app = Some(app);
             }
             Err(e) => {
@@ -231,17 +231,6 @@ impl ApplicationHandler for GameApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.run_frame(event_loop);
 
-        if let (Some(app), Some(window)) = (self.app.as_mut(), self.window.as_ref()) {
-            // Only a smoke run reads the render thread's health.
-            let rendered = app.smoke.is_some().then(|| app.rendered());
-            if let (Some(run), Some(rendered)) = (app.smoke.as_mut(), rendered) {
-                if !self.is_minimized && smoke::step(run, window, &rendered) {
-                    self.should_exit = true;
-                    event_loop.exit();
-                }
-            }
-        }
-
         // Plugin Manager ▸ Relaunch now (39.8 §5.6). Checked after the frame
         // that drew the button: it saves, spawns the replacement, and then we
         // take the ordinary exit path so `exiting` still runs.
@@ -279,15 +268,16 @@ impl GameApp {
         }
 
         let Some(app) = self.app.as_mut() else { return };
-        if self.window.is_none() {
+        let Some(window) = self.window.as_ref() else {
             return;
-        }
+        };
 
-        if let Err(e) = editor_frame(app) {
-            eprintln!("Render error: {}", e);
-            if let Some(run) = app.smoke.as_mut() {
-                run.fail(format!("the frame did not render: {e}"));
-            }
+        let frame = editor_frame(app).map_err(|e| e.to_string());
+        if let Err(e) = &frame {
+            eprintln!("Render error: {e}");
+        }
+        if app.smoke_step(window, frame) {
+            event_loop.exit();
         }
 
         // Torn-off crusty float windows (own swapchains, main thread).
@@ -432,7 +422,8 @@ struct GameApp {
     app: Option<standalone::StandaloneApp>,
     should_exit: bool,
     is_minimized: bool,
-    /// `--smoke`: this run ends itself (`smoke`).
+    /// `--smoke` was given. The run itself belongs to the app; this is
+    /// for the case where no app was made.
     smoke: bool,
     /// Why the window or the game could not be made: the process's error.
     start_failure: Option<String>,
@@ -453,10 +444,10 @@ impl GameApp {
 
     /// How the windowed run went, once the event loop has ended: a start
     /// that failed, or what a `--smoke` run found.
-    fn outcome(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let run = self.app.as_ref().zip(self.window.as_deref());
-        let run = run.and_then(|(app, window)| Some((app.smoke.as_ref()?, window, app.rendered())));
-        smoke::outcome(self.start_failure.as_deref(), self.smoke, run)
+    fn outcome(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let run = self.app.as_mut().zip(self.window.as_deref());
+        let verdict = run.and_then(|(app, window)| app.smoke_verdict(window));
+        smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)
     }
 }
 
@@ -485,9 +476,8 @@ impl ApplicationHandler for GameApp {
             headless::Start::Window(window.clone()),
             plugin::client_plugin_set(),
         ) {
-            Ok(mut app) => {
+            Ok(app) => {
                 println!("Game ready!");
-                app.smoke = self.smoke.then(smoke::Smoke::default);
                 self.app = Some(app);
             }
             Err(e) => {
@@ -551,24 +541,16 @@ impl ApplicationHandler for GameApp {
         }
 
         let Some(app) = &mut self.app else { return };
-        if self.window.is_none() {
+        let Some(window) = self.window.as_ref() else {
             return;
-        }
+        };
 
-        if let Err(e) = standalone_frame(app) {
-            eprintln!("Render error: {}", e);
-            if let Some(run) = app.smoke.as_mut() {
-                run.fail(format!("the frame did not render: {e}"));
-            }
+        let frame = standalone_frame(app).map_err(|e| e.to_string());
+        if let Err(e) = &frame {
+            eprintln!("Render error: {e}");
         }
-        // Only a smoke run reads the render thread's health.
-        let rendered = app.smoke.is_some().then(|| app.rendered());
-        if let (Some(run), Some(rendered), Some(window)) =
-            (app.smoke.as_mut(), rendered, self.window.as_ref())
-        {
-            if smoke::step(run, window, &rendered) {
-                event_loop.exit();
-            }
+        if app.smoke_step(window, frame) {
+            event_loop.exit();
         }
 
         // Task 41.5 P0: --bench-secs wrote its baseline; exit cleanly.

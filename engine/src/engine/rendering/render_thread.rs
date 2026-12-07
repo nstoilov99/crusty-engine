@@ -909,7 +909,14 @@ impl RenderThread {
 
             match handle.join() {
                 Ok(()) => log::info!("render_thread: joined successfully"),
-                Err(e) => log::error!("render_thread: panicked during shutdown: {:?}", e),
+                Err(panic) => {
+                    let why = panic
+                        .downcast_ref::<&str>()
+                        .map(|why| why.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "no message".into());
+                    fault!(self.health, "render_thread: panicked: {why}");
+                }
             }
         }
     }

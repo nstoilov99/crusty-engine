@@ -32,7 +32,7 @@ cargo run -p game_client -- --smoke --validate # one run by hand
 - Opens the window, draws 120 frames, resizes the window once, and exits
 - Exits 1 with one line saying why when the window path did not work
 - Reads and writes no user file; cannot be combined with `--headless`,
-  `--replay`, `--connect` or `--benchmark`
+  `--replay`, `--connect`, `--benchmark` or `--bench-secs`
 
 ## Benchmark Runner
 

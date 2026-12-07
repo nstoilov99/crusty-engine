@@ -94,7 +94,7 @@ pub struct StandaloneApp {
     /// Task 41.5 P0: `--bench-secs S` — per-frame metric collector.
     bench: Option<crate::bench::BenchRun>,
     /// `--smoke`: the run that is watching this window, if one is.
-    pub smoke: Option<crate::smoke::Smoke>,
+    smoke: Option<crate::smoke::Smoke>,
     /// Task 41.6 D4: true while Escape has released the cursor.
     cursor_released: bool,
     /// Task 41.6 D10: the offline / fallback scene, `--scene <content-relative
@@ -463,7 +463,7 @@ impl StandaloneApp {
             plane_mesh_index,
             cube_mesh_index,
             stress_anim: bench_flags.stress_anim,
-            smoke: None,
+            smoke: smoke.then(Default::default),
             bench: bench_flags
                 .bench_secs
                 .map(|s| crate::bench::BenchRun::new(s, bench_flags.stress_anim)),
@@ -923,9 +923,28 @@ impl StandaloneApp {
         self.bench.as_ref().is_some_and(|b| b.finished())
     }
 
-    /// What the render thread has done, for a `--smoke` run.
-    pub fn rendered(&self) -> crate::smoke::Rendered {
-        crate::smoke::Rendered::of(self.render_thread.as_ref())
+    /// `--smoke`: a frame was run, and rendered or failed with `frame`'s
+    /// error. True when the run is over and the event loop should end.
+    pub fn smoke_step(
+        &mut self,
+        window: &winit::window::Window,
+        frame: Result<(), String>,
+    ) -> bool {
+        crate::smoke::step(
+            self.smoke.as_mut(),
+            window,
+            frame,
+            self.render_thread.as_ref(),
+        )
+    }
+
+    /// `--smoke`: how the run went, once the event loop has ended. It
+    /// stops the render thread. `None` without `--smoke`.
+    pub fn smoke_verdict(
+        &mut self,
+        window: &winit::window::Window,
+    ) -> Option<Result<String, String>> {
+        crate::smoke::verdict(self.smoke.as_ref(), window, self.render_thread.as_mut())
     }
 }
 

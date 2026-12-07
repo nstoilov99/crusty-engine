@@ -359,7 +359,7 @@ pub struct App {
     /// Only the dock sets it, and this whole module is editor-only.
     script_error: Option<String>,
     /// `--smoke`: the run that is watching this window, if one is.
-    pub smoke: Option<crate::smoke::Smoke>,
+    smoke: Option<crate::smoke::Smoke>,
     /// A dock layout can name per-file editor tabs whose documents nothing has
     /// opened — on startup it always does, since the layout is restored from
     /// disk while the state maps start empty. Set here and whenever tabs are
@@ -1133,7 +1133,7 @@ impl App {
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
-            smoke: None,
+            smoke: crate::smoke::requested(&args).then(Default::default),
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
@@ -1168,9 +1168,32 @@ impl App {
         Ok(app)
     }
 
-    /// What the render thread has done, for a `--smoke` run.
-    pub fn rendered(&self) -> crate::smoke::Rendered {
-        crate::smoke::Rendered::of(self.core.render_thread.as_ref())
+    /// `--smoke`: a frame was run, and rendered or failed with `frame`'s
+    /// error. True when the run is over and the event loop should end.
+    pub fn smoke_step(
+        &mut self,
+        window: &winit::window::Window,
+        frame: Result<(), String>,
+    ) -> bool {
+        crate::smoke::step(
+            self.smoke.as_mut(),
+            window,
+            frame,
+            self.core.render_thread.as_ref(),
+        )
+    }
+
+    /// `--smoke`: how the run went, once the event loop has ended. It
+    /// stops the render thread. `None` without `--smoke`.
+    pub fn smoke_verdict(
+        &mut self,
+        window: &winit::window::Window,
+    ) -> Option<Result<String, String>> {
+        crate::smoke::verdict(
+            self.smoke.as_ref(),
+            window,
+            self.core.render_thread.as_mut(),
+        )
     }
 
     pub fn print_controls(&self) {

@@ -280,7 +280,8 @@ mod tests {
     /// A child that does not end is reported, not waited for, and what it
     /// started ends with it: `xvfb-run` is a script whose children are the
     /// display server and the client.
-    #[cfg(unix)]
+    /// Linux only: it reads the grandchild's state from `/proc`.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_run_that_hangs_is_stopped_with_what_it_started() {
         use std::io::{BufRead, BufReader};
@@ -294,7 +295,17 @@ mod tests {
             .read_line(&mut grandchild)
             .expect("the id of the sleep");
         let grandchild = Path::new("/proc").join(grandchild.trim());
-        assert!(grandchild.exists(), "the sleep runs");
+        // Killed, and gone or waiting to be reaped: where nothing reaps
+        // orphans (a container with no init) it stays a zombie.
+        let running = || {
+            let stat = fs::read_to_string(grandchild.join("stat")).unwrap_or_default();
+            let state = stat
+                .rsplit(')')
+                .next()
+                .and_then(|rest| rest.split_whitespace().next());
+            state.is_some_and(|state| state != "Z" && state != "X")
+        };
+        assert!(running(), "the sleep runs");
 
         let started = Instant::now();
         let status = wait(&mut child, Duration::from_millis(200)).expect("waits");
@@ -302,11 +313,11 @@ mod tests {
         stop(&mut child);
         // `stop` reaped the child: there is nothing left to wait for.
         assert!(child.try_wait().expect("reaped").is_some());
-        // The grandchild is reaped by whoever adopted it, a moment later.
-        while grandchild.exists() && started.elapsed() < Duration::from_secs(5) {
+        // The signal is delivered a moment later.
+        while running() && started.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!grandchild.exists(), "the sleep was stopped too");
+        assert!(!running(), "the sleep was stopped too");
     }
 
     #[cfg(unix)]

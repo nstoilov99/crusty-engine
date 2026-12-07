@@ -24,6 +24,7 @@
 //! no server and does not take the mouse.
 
 use rust_engine::engine::rendering::render_thread::RenderThread;
+use winit::window::Window;
 
 /// How many frames the run submits before it leaves.
 pub const FRAMES: u64 = 120;
@@ -209,15 +210,26 @@ impl Smoke {
 }
 
 /// The window's inner size in pixels.
-fn size_of(window: &winit::window::Window) -> [u32; 2] {
+fn size_of(window: &Window) -> [u32; 2] {
     let size = window.inner_size();
     [size.width, size.height]
 }
 
-/// After a frame of a windowed run: ask `window` for its new size when it
-/// is time. True when the run is over and the event loop should end.
-pub fn step(smoke: &mut Smoke, window: &winit::window::Window, rendered: &Rendered) -> bool {
-    match smoke.after_frame(size_of(window), rendered) {
+/// After a frame of a windowed run, which rendered or failed with
+/// `frame`'s error: count it, and ask `window` for its new size when it is
+/// time. True when the run is over and the event loop should end. Without
+/// `--smoke` (`smoke` is `None`) it does nothing.
+pub fn step(
+    smoke: Option<&mut Smoke>,
+    window: &Window,
+    frame: Result<(), String>,
+    thread: Option<&RenderThread>,
+) -> bool {
+    let Some(smoke) = smoke else { return false };
+    if let Err(why) = frame {
+        smoke.fail(format!("the frame did not render: {why}"));
+    }
+    match smoke.after_frame(size_of(window), &Rendered::of(thread)) {
         Next::Continue => false,
         Next::Resize([width, height]) => {
             // The answer comes as a `Resized` event, which the app handles
@@ -229,21 +241,43 @@ pub fn step(smoke: &mut Smoke, window: &winit::window::Window, rendered: &Render
     }
 }
 
+/// [`Smoke::verdict`] for `window` as it is now, once the event loop has
+/// ended. `None` without `--smoke`.
+///
+/// It stops the render thread first. The last frames the run submitted are
+/// still queued or being drawn when the loop ends, and the thread finishes
+/// them before it stops: what they did is part of the verdict.
+pub fn verdict(
+    smoke: Option<&Smoke>,
+    window: &Window,
+    thread: Option<&mut RenderThread>,
+) -> Option<Result<String, String>> {
+    let smoke = smoke?;
+    let rendered = match thread {
+        Some(thread) => {
+            thread.shutdown();
+            Rendered::of(Some(thread))
+        }
+        None => Rendered::default(),
+    };
+    Some(smoke.verdict(size_of(window), &rendered))
+}
+
 /// How a windowed run went, once its event loop has ended: the process's
 /// result. `start_failure` is why the window or the app could not be made;
-/// `run` is the smoke run with its window and what the render thread did,
-/// when the app started with `--smoke`.
+/// `verdict` is that of the app's smoke run ([`verdict`]), when it started
+/// with `--smoke`.
 pub fn outcome(
     start_failure: Option<&str>,
     requested: bool,
-    run: Option<(&Smoke, &winit::window::Window, Rendered)>,
+    verdict: Option<Result<String, String>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(why) = start_failure {
         return Err(why.into());
     }
-    match run {
-        Some((smoke, window, rendered)) => {
-            println!("{}", smoke.verdict(size_of(window), &rendered)?);
+    match verdict {
+        Some(verdict) => {
+            println!("{}", verdict?);
             Ok(())
         }
         None if requested => Err("smoke: the app never started".into()),
