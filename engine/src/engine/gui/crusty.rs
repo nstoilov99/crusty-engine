@@ -31,6 +31,7 @@ use crusty_gui::shell::input as shell_input;
 #[cfg(feature = "editor")]
 use crusty_gui::style::Style;
 use crusty_gui::text::TextRenderer;
+pub use crusty_gui::ui_tree::{Lookup, UiTree, WidgetKind, WidgetNode};
 
 #[cfg(feature = "editor")]
 use crate::engine::editor::theme::EditorTheme;
@@ -314,6 +315,11 @@ impl CrustyGui {
     #[cfg(feature = "editor")]
     pub fn apply_theme(&mut self, theme: &EditorTheme) {
         self.ctx.style = style_from_theme(theme);
+    }
+
+    /// The UI context, read-only: the UI tree of the last frame.
+    pub fn context(&self) -> &Context {
+        &self.ctx
     }
 
     /// Direct access to the UI context (style, memory, repaint requests).

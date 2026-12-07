@@ -21,6 +21,7 @@ mod net;
 mod plugin;
 mod prediction;
 mod render_loop;
+mod replay;
 mod replication;
 mod systems;
 mod world_population;
@@ -599,9 +600,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// or a missing capture is an error. `args` carries the editor's flags.
 #[cfg_attr(not(feature = "editor"), allow(unused_variables))]
 fn run_headless(
-    options: headless::HeadlessOptions,
+    mut options: headless::HeadlessOptions,
     args: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    use replay::Host;
+    // Before anything is built: the replay adds frames to capture.
+    let mut replay = options.load_replay()?;
     // A capture of the wrong scene is worse than no capture, so neither
     // build gets to fall back. Checked here, once for both.
     if let Some(scene) = &options.scene {
@@ -621,15 +625,53 @@ fn run_headless(
     )?;
     #[cfg(not(feature = "editor"))]
     let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
-    for _ in 0..options.frames {
+    let scripted = replay.is_some() || options.dump_ui.is_some();
+    if scripted {
+        app.record_ui();
+    }
+    for frame in 0..options.frames {
         rust_engine::engine::utils::clock::advance(options.dt);
-        #[cfg(feature = "editor")]
-        {
-            editor_frame(&mut app)?;
-            prune_closed_editors(&mut app);
+        // Input arrives between frames, as a window's does.
+        let mut step = match &mut replay {
+            Some(replay) => replay.before_frame(frame, &mut app),
+            None => Ok(()),
+        };
+        if step.is_ok() {
+            #[cfg(feature = "editor")]
+            {
+                editor_frame(&mut app)?;
+                prune_closed_editors(&mut app);
+            }
+            #[cfg(not(feature = "editor"))]
+            standalone_frame(&mut app)?;
+            step = match &replay {
+                Some(replay) => replay.after_frame(frame, &app),
+                None => Ok(()),
+            };
         }
-        #[cfg(not(feature = "editor"))]
-        standalone_frame(&mut app)?;
+        let tree = if scripted { app.ui_tree() } else { None };
+        if step.is_ok() {
+            // A name that went to no widget would name the wrong one.
+            if let Some(problem) = tree.as_ref().and_then(|(_, problems)| problems.first()) {
+                step = Err(format!("frame {frame}: UI names: {problem}"));
+            }
+        }
+        if let Err(why) = step {
+            // The tree the step was looked up in, beside the captures.
+            if let (Some(dir), Some((json, _))) = (&options.capture_dir, &tree) {
+                std::fs::create_dir_all(dir)?;
+                std::fs::write(dir.join("ui.json"), json)?;
+            }
+            return Err(format!("replay: {why}").into());
+        }
+        if let (true, Some(path), Some((json, _))) =
+            (frame + 1 == options.frames, &options.dump_ui, &tree)
+        {
+            std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    if options.dump_ui.is_some() && app.ui_tree().is_none() {
+        return Err("--dump-ui: this build has no UI".into());
     }
     app.finish_headless()
 }

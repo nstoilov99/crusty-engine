@@ -307,6 +307,22 @@ impl Context {
         }
     }
 
+    /// Where a click on the widget `path` lands, by the last finished
+    /// frame; or why a click would not reach it: no such widget, more than
+    /// one, out of view, or under a popup, menu or window.
+    pub fn widget_point(&self, path: &str) -> Result<Pos2, String> {
+        let tree = self.ui_tree().ok_or("the UI tree is not being recorded")?;
+        let widget = tree.find(path).map_err(|why| why.to_string())?;
+        if !widget.visible() {
+            return Err("it is out of view (scrolled away or clipped)".into());
+        }
+        let point = widget.center();
+        if self.area_at(point) != widget.area() {
+            return Err("it is covered by a popup, menu or window".into());
+        }
+        Ok(point)
+    }
+
     /// Name the next recorded widget ([`Ui::name_next`]), with no `Ui`.
     pub fn name_next(&mut self, name: &str) {
         if let Some(tree) = &mut self.tree {

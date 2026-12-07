@@ -366,3 +366,52 @@ fn a_panel_keeps_its_paths_wherever_it_is_docked() {
         assert_eq!(tree.problems, Vec::<String>::new());
     }
 }
+
+#[test]
+fn a_click_point_is_refused_for_a_widget_a_click_cannot_reach() {
+    let mut h = harness_or_skip!([400, 300]);
+    assert!(h.ctx.widget_point("Save").is_err(), "not recording");
+    h.ctx.record_ui_tree(true);
+    let mut build = |ui: &mut Ui| {
+        ui.button("Save");
+        ui.button("Remove");
+        ui.button("Remove");
+        ui.scroll_area(40.0, |ui| {
+            for i in 0..20 {
+                ui.button(format!("Item {i}"));
+            }
+        });
+        // A window over the first button.
+        Window::new("Over")
+            .default_pos(Pos2::new(0.0, 0.0))
+            .default_size(Vec2::new(200.0, 120.0))
+            .show(ui, |ui| {
+                ui.button("Inside");
+            });
+    };
+    h.run_frames(3, &mut build);
+    let point = |path: &str| h.ctx.widget_point(path);
+
+    let inside = point("Over/Inside").expect("a widget in the top window");
+    assert_eq!(
+        Ok(inside),
+        h.ctx
+            .ui_tree()
+            .expect("on")
+            .find("Over/Inside")
+            .map(|w| w.center())
+    );
+    assert_eq!(
+        point("Save"),
+        Err("it is covered by a popup, menu or window".into())
+    );
+    assert_eq!(
+        point("Item 19"),
+        Err("it is out of view (scrolled away or clipped)".into())
+    );
+    assert_eq!(point("Remove"), Err("2 widgets share this path".into()));
+    assert_eq!(
+        point("Over/Outside"),
+        Err("no such widget; nearest: Over, Over/Inside, Over/collapse".into())
+    );
+}

@@ -5213,6 +5213,23 @@ impl App {
         Ok(())
     }
 
+    /// A Z-up world position as pixels in the viewport panel, through the
+    /// editor camera.
+    fn world_to_viewport(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
+        let viewport = &self.editor.viewport;
+        let rect = viewport.rect;
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return Err("no viewport panel is showing".into());
+        }
+        crate::replay::project(
+            viewport.camera.view_projection_matrix(),
+            rust_engine::engine::utils::coords::convert_position_zup_to_yup(glam::Vec3::from(
+                world,
+            )),
+            [rect.min.x, rect.min.y, rect.width(), rect.height()],
+        )
+    }
+
     /// Headless: write `counters.json` and stop the render thread.
     pub fn finish_headless(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.core.render_thread = None;
@@ -9561,5 +9578,35 @@ fn restore_graph_ui_state(
     match store.view_for(relative) {
         Some(v) => state.view = v,
         None => state.frame_all_on_open = true,
+    }
+}
+
+impl crate::replay::Host for App {
+    fn input(&mut self, input: &HostInput) {
+        self.handle_input(input);
+    }
+
+    fn widget_point(&self, path: &str) -> Result<[f32; 2], String> {
+        crate::replay::ui::point(&self.crusty_gui, path)
+    }
+
+    fn widget(&self, path: &str) -> crate::replay::Found {
+        crate::replay::ui::widget(&self.crusty_gui, path)
+    }
+
+    fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
+        self.world_to_viewport(world)
+    }
+
+    fn counter(&self, name: &str) -> Option<u64> {
+        self.core.output.counter(name)
+    }
+
+    fn record_ui(&mut self) {
+        self.crusty_gui.context_mut().record_ui_tree(true);
+    }
+
+    fn ui_tree(&self) -> Option<(String, Vec<String>)> {
+        crate::replay::ui::tree(&self.crusty_gui)
     }
 }

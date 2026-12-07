@@ -938,3 +938,57 @@ impl StandaloneApp {
         self.bench.as_ref().is_some_and(|b| b.finished())
     }
 }
+
+impl crate::replay::Host for StandaloneApp {
+    fn input(&mut self, input: &HostInput) {
+        self.handle_input(input);
+    }
+
+    #[cfg(feature = "hud")]
+    fn widget_point(&self, path: &str) -> Result<[f32; 2], String> {
+        crate::replay::ui::point(&self.hud, path)
+    }
+
+    #[cfg(not(feature = "hud"))]
+    fn widget_point(&self, _path: &str) -> Result<[f32; 2], String> {
+        Err("this build has no UI".into())
+    }
+
+    #[cfg(feature = "hud")]
+    fn widget(&self, path: &str) -> crate::replay::Found {
+        crate::replay::ui::widget(&self.hud, path)
+    }
+
+    #[cfg(not(feature = "hud"))]
+    fn widget(&self, _path: &str) -> crate::replay::Found {
+        crate::replay::Found::Missing("this build has no UI".into())
+    }
+
+    /// Through the game camera, onto the whole frame.
+    fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
+        let size = self.output.size();
+        crate::replay::project(
+            self.renderer.camera_3d.view_projection_matrix(),
+            rust_engine::engine::utils::coords::convert_position_zup_to_yup(glam::Vec3::from(
+                world,
+            )),
+            [0.0, 0.0, size.width as f32, size.height as f32],
+        )
+    }
+
+    fn counter(&self, name: &str) -> Option<u64> {
+        self.output.counter(name)
+    }
+
+    fn record_ui(&mut self) {
+        #[cfg(feature = "hud")]
+        self.hud.context_mut().record_ui_tree(true);
+    }
+
+    fn ui_tree(&self) -> Option<(String, Vec<String>)> {
+        #[cfg(feature = "hud")]
+        return crate::replay::ui::tree(&self.hud);
+        #[cfg(not(feature = "hud"))]
+        None
+    }
+}
