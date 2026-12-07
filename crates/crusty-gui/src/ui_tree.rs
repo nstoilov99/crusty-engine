@@ -282,14 +282,27 @@ pub fn path_segment(text: &str) -> Option<String> {
         .then(|| text.replace('/', "|"))
 }
 
+/// An open scope, and the way back out of it.
+struct Mark {
+    /// What `scope` was before: its length, when the scope only added to
+    /// it, or the whole of it, when the scope replaced it.
+    before: Before,
+    /// A field still waiting for its widget.
+    field: bool,
+}
+
+enum Before {
+    Length(usize),
+    Scope(String),
+}
+
 /// Builds a frame's [`UiTree`] and keeps the last finished one.
 #[derive(Default)]
 pub(crate) struct Recorder {
     /// Path of the scope being drawn, with no trailing `/`.
     scope: String,
-    /// For each open scope: the length of `scope` before it was pushed, and
-    /// whether it is a field still waiting for its widget.
-    marks: Vec<(usize, bool)>,
+    /// One per open scope: how to get back to the scope it was opened in.
+    marks: Vec<Mark>,
     /// The name the next widget takes.
     pending: Option<String>,
     frame: UiTree,
@@ -331,7 +344,10 @@ impl Recorder {
     /// takes the scope's path, and any others are under it.
     pub(crate) fn push(&mut self, name: &str, field: bool) {
         self.drop_pending();
-        self.marks.push((self.scope.len(), field));
+        self.marks.push(Mark {
+            before: Before::Length(self.scope.len()),
+            field,
+        });
         let name = path_segment(name).unwrap_or_else(|| {
             self.frame.problems.push(format!(
                 "scope name '{name}' under '{}' is empty",
@@ -346,19 +362,24 @@ impl Recorder {
     }
 
     /// Open the scope of the widget just recorded, whose `path` it is:
-    /// what the widget holds is named under it. Its path starts with the
-    /// current scope, so [`pop`](Self::pop) closes it like any other.
+    /// what the widget holds is named under it. The path need not start
+    /// with the current scope (a region may be completed in another scope
+    /// than `interact` recorded it in), so the scope it replaces is kept
+    /// whole for [`pop`](Self::pop) to put back.
     pub(crate) fn push_path(&mut self, path: &str) {
         self.drop_pending();
-        self.marks.push((self.scope.len(), false));
-        self.scope.clear();
-        self.scope.push_str(path);
+        let before = std::mem::replace(&mut self.scope, path.to_string());
+        self.marks.push(Mark {
+            before: Before::Scope(before),
+            field: false,
+        });
     }
 
     pub(crate) fn pop(&mut self) {
         self.drop_pending();
-        match self.marks.pop() {
-            Some((len, _)) => self.scope.truncate(len),
+        match self.marks.pop().map(|mark| mark.before) {
+            Some(Before::Length(len)) => self.scope.truncate(len),
+            Some(Before::Scope(before)) => self.scope = before,
             None => self
                 .frame
                 .problems
@@ -468,7 +489,7 @@ impl Recorder {
             && self
                 .marks
                 .last_mut()
-                .is_some_and(|(_, waiting)| std::mem::take(waiting));
+                .is_some_and(|mark| std::mem::take(&mut mark.field));
         let path = match named {
             Some(leaf) => join(&self.scope, &leaf),
             None if is_field => self.scope.clone(),
@@ -801,6 +822,38 @@ mod tests {
         r.pop();
         assert_eq!(record(&mut r, 5, "After"), "panel/After");
         r.pop();
+        assert!(finished(r).problems.is_empty());
+    }
+
+    /// A region completed in another scope than `interact` recorded it in
+    /// keeps its path, holds its contents under it, and leaves the scope it
+    /// was completed in as it found it: whether that scope is shorter than
+    /// the path or longer.
+    #[test]
+    fn a_scope_opened_elsewhere_is_closed_back_to_where_it_was() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        r.push("list", false);
+        for (id, name) in [(7, "first"), (8, "second")] {
+            r.name_next(name);
+            r.record_region(Id(id), RECT, None, false);
+        }
+        r.pop();
+        for (id, row, scope) in [
+            (7, "list/first", "dock"),
+            (8, "list/second", "a scope much longer than the path"),
+        ] {
+            r.push(scope, false);
+            let node = r.record(Id(id), WidgetKind::TreeNode, "", RECT, None, false);
+            let path = node.path.clone();
+            assert_eq!(path, row);
+            r.push_path(&path);
+            assert_eq!(record(&mut r, 20, "inside"), format!("{row}/inside"));
+            r.pop();
+            assert_eq!(record(&mut r, 21, "after"), format!("{scope}/after"));
+            r.pop();
+        }
+        assert_eq!(record(&mut r, 22, "top"), "top");
         assert!(finished(r).problems.is_empty());
     }
 
