@@ -1,0 +1,11 @@
+// Walk forward and jump in the locomotion demo, then stop.
+(steps: [
+    (frame: 0, do: Capture("standing")),
+    (frame: 10, do: KeyDown(KeyW)),
+    (frame: 45, do: Capture("walking")),
+    (frame: 50, do: Tap(key: Space)),
+    (frame: 62, do: Capture("jumping")),
+    (frame: 95, do: KeyUp(KeyW)),
+    (frame: 119, do: Capture("stopped")),
+    (frame: 119, do: AssertCounter(name: "draw_calls", at_least: 1)),
+])

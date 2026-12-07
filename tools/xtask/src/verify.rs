@@ -141,7 +141,23 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 out: out_root.join(&scenario.name),
                 golden: golden_root.join(&scenario.name),
             };
-            let capture = match capture(&root, &client, scenario, &dirs.out) {
+            // A replay can reach a Save: it must leave `content/` alone.
+            let content = root.join("content");
+            let before = match &scenario.replay {
+                Some(_) => Some(files_of(&content)?),
+                None => None,
+            };
+            let captured = capture(&root, &client, scenario, &dirs.out);
+            let changed = match &before {
+                Some(before) => changed_files(before, &files_of(&content)?),
+                None => Vec::new(),
+            };
+            let capture = match captured {
+                Ok(_) if !changed.is_empty() => {
+                    println!("  FAILED  the run changed content/: {}", changed.join(", "));
+                    failed += 1;
+                    continue;
+                }
                 Ok(capture) => capture,
                 Err(message) => {
                     println!("  FAILED  {message}");
@@ -357,6 +373,42 @@ fn check_reference(
     }
 }
 
+/// Every file under `dir` with its size and modification time: enough to
+/// see that a run wrote one.
+type Files = BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)>;
+
+fn files_of(root: &Path) -> Result<Files, String> {
+    let mut files = Files::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).map_err(at(&dir))? {
+            let path = entry.map_err(at(&dir))?.path();
+            let meta = fs::metadata(&path).map_err(at(&path))?;
+            if meta.is_dir() {
+                pending.push(path);
+            } else {
+                // Named from `root`, which is how a failure reports it.
+                let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                files.insert(name, (meta.len(), meta.modified().ok()));
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// The files that were added, removed or written between two listings.
+fn changed_files(before: &Files, after: &Files) -> Vec<String> {
+    let mut changed: Vec<String> = before
+        .iter()
+        .filter(|(path, was)| after.get(*path) != Some(was))
+        .chain(after.iter().filter(|(path, _)| !before.contains_key(*path)))
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    changed.sort();
+    changed.dedup();
+    changed
+}
+
 /// Runs the client for `scenario`, capturing into `out`.
 fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Result<Capture, String> {
     let _ = fs::remove_dir_all(out);
@@ -497,6 +549,7 @@ mod tests {
             features: strings(features),
             frames: 120,
             capture: capture.to_vec(),
+            replay: None,
             size: (4, 2),
             tolerance: Default::default(),
         }
@@ -769,5 +822,30 @@ not json
         );
         assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(true));
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    /// What `verify` uses to see that a replay saved over tracked content.
+    #[test]
+    fn a_file_a_run_wrote_added_or_removed_is_named() {
+        let dir = dirs("content").out;
+        fs::create_dir_all(dir.join("scenes")).expect("a directory");
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).expect("writable");
+        write("scenes/kept.scene", "same");
+        write("scenes/saved.scene", "before");
+        write("removed.graph", "x");
+        let before = files_of(&dir).expect("listed");
+        assert_eq!(changed_files(&before, &before), Vec::<String>::new());
+
+        // A different length, so the test does not rest on the clock.
+        write("scenes/saved.scene", "after a save");
+        write("new.curve", "y");
+        fs::remove_file(dir.join("removed.graph")).expect("removable");
+        let after = files_of(&dir).expect("listed");
+        let changed = changed_files(&before, &after);
+        let saved = Path::new("scenes")
+            .join("saved.scene")
+            .display()
+            .to_string();
+        assert_eq!(changed, ["new.curve", "removed.graph", saved.as_str()]);
     }
 }

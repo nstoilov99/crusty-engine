@@ -6,6 +6,11 @@
 // editor) and `tolerance: (channel: N, fraction: F)`. Without a tolerance
 // the images must match exactly; set one only from the numbers a failing
 // run prints (see docs/KNOWLEDGE.md ▸ Visual Verification Gotchas).
+//
+// `replay: Some("tests/visual/replays/<name>.replay.ron")` drives the run
+// from a script (docs/KNOWLEDGE.md ▸ Replay Gotchas). Its `Capture` steps
+// name the frames to compare, and a step or an assert that fails fails the
+// scenario.
 [
     (
         name: "locomotion_demo",
@@ -30,5 +35,22 @@
         frames: 30,
         capture: [29],
         size: (1280, 720),
+    ),
+    // Select an entity, edit a field, delete the entity, undo.
+    (
+        name: "editor_session",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 48,
+        replay: Some("tests/visual/replays/editor_session.replay.ron"),
+        size: (1280, 720),
+    ),
+    // Walk forward and jump.
+    (
+        name: "locomotion_walk",
+        scene: "scenes/locomotion_demo.scene",
+        frames: 120,
+        replay: Some("tests/visual/replays/locomotion_walk.replay.ron"),
+        size: (960, 540),
     ),
 ]
