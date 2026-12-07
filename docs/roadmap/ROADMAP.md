@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.3 done; M11.4 part 1 done, part 2 in progress | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) (M11.4) |
+| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.4 done; M11.5 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -250,63 +250,13 @@ on Windows (proven in M11.5).
 **Done:** M11.1 Green `main` and required checks
 ([#17](https://github.com/nstoilov99/crusty-engine/pull/17)), M11.2
 Surfaceless offscreen mode and frame capture
-([#19](https://github.com/nstoilov99/crusty-engine/pull/19)) and M11.3
+([#19](https://github.com/nstoilov99/crusty-engine/pull/19)), M11.3
 Golden images and counter checks
-([#22](https://github.com/nstoilov99/crusty-engine/pull/22)); see
+([#22](https://github.com/nstoilov99/crusty-engine/pull/22)) and M11.4
+Input replay and UI automation
+([#24](https://github.com/nstoilov99/crusty-engine/pull/24),
+[#25](https://github.com/nstoilov99/crusty-engine/pull/25)); see
 [COMPLETED.md](COMPLETED.md#m111-green-main-and-required-checks).
-
-### M11.4 Input replay and UI automation
-
-**Goal:** an agent drives the game and the editor from a script, and finds
-widgets by name instead of by pixel position.
-
-**Part 1 is done**
-([#24](https://github.com/nstoilov99/crusty-engine/pull/24)): `--replay` and
-`--dump-ui`, widget paths and the UI tree in `crusty-gui`, names for the
-default editor layout and the Inspector, and the editor-session and
-walk-and-jump scenarios. `docs/ARCHITECTURE.md` ▸ Replay and UI Automation
-describes it.
-
-**Part 2 remains:** the graph editor and animation canvas scenarios; names
-for every other panel and dialog, checked by one test that opens each;
-dock drop targets as widgets, and a replay that moves a panel.
-
-**Scope:**
-- A replay file (`.replay.ron`): steps tied to frame numbers. Keys, mouse
-  movement, `Click { widget }`, `Type`, `Drag { from, to }`,
-  `ViewportClick { world }` (a world position projected through the camera),
-  `Capture { name }`, `AssertWidget { id, … }`, `AssertCounter`.
-- Events are injected at the engine's input layer, where `winit` events
-  arrive, so gameplay and the editor see them the same way. `--replay <file>`
-  works with `--headless`.
-- `crusty-gui` gives every interactive widget a stable id path, such as
-  `dock/inspector/transform/position.x`, and keeps a queryable tree of the
-  last frame: id, kind, rectangle, text, state. `--dump-ui <file>` writes it
-  as JSON.
-- Ids for every existing editor panel. A test fails when two widgets in one
-  frame share an id.
-- Replay scenarios join the visual scenarios: an editor session (select an
-  entity in the hierarchy, edit a transform field in the Inspector, then
-  delete the entity and undo the delete), a gameplay session (walk and jump
-  in the locomotion demo), the graph editor opened on
-  `content/graphs/runner_demo.graph`, and the animation pipeline canvas.
-  The undo step uses a hierarchy delete because Inspector edits are not
-  undoable until M18.2.
-
-**Out of scope:** recording a replay from live input, automation of native
-file dialogs.
-
-**Depends on:** M11.3.
-
-**Acceptance:**
-- The four replay scenarios pass in `cargo xtask verify` on Ubuntu.
-- `--dump-ui` lists every interactive widget of the default editor layout
-  with a unique id.
-- Moving a panel in the dock layout does not break a replay that clicks by
-  id.
-
-**Verify:** the scenarios themselves; `add-editor-panel` gains the rule that
-new widgets need ids.
 
 ### M11.5 Windowed smoke test and the agent entry point
 
@@ -1092,7 +1042,11 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `cargo xtask verify` is not in `scripts/ci_local.ps1`, and its Windows run is unproven | M11.5 |
-| Synchronous thumbnails and the editor's remaining hash-ordered lists are not covered by a capture: no scenario opens those panels yet | M11.4 part 2 |
+| A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
+| Named, but opened by no test: a plugin's panel, and the graph editor's comments, shortcut sheet, annotation menu, confirm dialogs, instance pickers and PAUSED banner | M18, when those surfaces are next changed |
+| Shift+C (new comment) does nothing on the graph canvas in a replay; the cause was not looked for | M18 |
+| The panel of a carried dock tab is drawn under the pointer with live widgets, so the release can click one of them | M18 |
+| In the Scene layout the Assets tab opens in the Hierarchy's narrow column, where its toolbar is clipped | M18 |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
 | `--scene` is ignored by the windowed editor | M18 |
 | The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |

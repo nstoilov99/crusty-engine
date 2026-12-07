@@ -62,6 +62,11 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
      cannot share a path with the panel's controls. A row with parts opens
      its scope with `ui.record_scope` and closes it with `ui.end_scope`
      (`hierarchy_crusty.rs` is the example).
+     A row that is scrolled away and not drawn is still recorded, with
+     its off-screen rectangle (`record_scrolled_away` in
+     `asset_browser_crusty.rs`).
+   - A part of a row drawn far from the rest of it (a canvas node's pins):
+     `ui.named_in(&["nodes", name, "in"], |ui| …)` around that one widget.
 
 ## Verify
 
@@ -71,11 +76,13 @@ cargo test -p rust_engine --features editor dock_crusty
 cargo check -p game_client --features editor
 ```
 
-Check the names: run the editor headless with the panel open and
-`--dump-ui out.json` (drive it there with `--replay` if it is not in the
-default layout). The dump must list no path twice, no `?<n>` (a widget
-nobody named) and no problem. `docs/KNOWLEDGE.md` ▸ Replay Gotchas has the
-commands.
+Check the names: add the panel to a test in
+`game_client/tests/replay.rs`: a replay that opens it, then
+`AssertNamed` and an `AssertWidget` on one of its widgets, and again after
+each menu or dialog it opens. `AssertNamed` fails on a path used twice and
+on `?<n>` (a widget nobody named). To look at the names, run the editor
+headless with `--replay` and `--dump-ui out.json`. `docs/KNOWLEDGE.md`
+▸ Replay Gotchas has the commands.
 
 Then run the editor (`run-app` skill): open, close, re-dock and float the
 panel; switch document profiles; restart and confirm placement restores.

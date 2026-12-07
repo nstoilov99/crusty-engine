@@ -93,4 +93,9 @@ conversation use these words with exactly these meanings.
 - **UI tree**: the widgets of one frame with their paths, kinds, rectangles,
   text and state. `--dump-ui` writes it as JSON.
 - **Unnamed widget**: one with neither a label nor a given name. Its path
-  ends in `?<n>`, and the dump tests fail on it.
+  ends in `?<n>`, and the `AssertNamed` step and the dump tests fail on it.
+- **Drop target**: where a carried dock tab can be let go: a leaf's tab bar
+  or one of its five compass buttons, `dock/drop/<leaf>/<zone>` in the UI
+  tree while a tab is carried.
+- **Carried tab**: a dock tab picked up off its tab bar and not yet docked.
+  Its panel is drawn under the pointer as a ghost (`dock/ghost/<tab>`).
