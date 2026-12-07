@@ -141,20 +141,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 out: out_root.join(&scenario.name),
                 golden: golden_root.join(&scenario.name),
             };
-            // A replay can reach a Save: it must leave `content/` alone.
-            let content = root.join("content");
+            // A replay can reach a Save: it must leave the project alone.
             let before = match &scenario.replay {
-                Some(_) => Some(files_of(&content)?),
+                Some(_) => Some(project_files(&root)?),
                 None => None,
             };
             let captured = capture(&root, &client, scenario, &dirs.out);
             let changed = match &before {
-                Some(before) => changed_files(before, &files_of(&content)?),
+                Some(before) => changed_files(before, &project_files(&root)?),
                 None => Vec::new(),
             };
             // Reported whether or not the run itself finished.
             if !changed.is_empty() {
-                println!("  FAILED  the run changed content/: {}", changed.join(", "));
+                println!("  FAILED  the run changed {}", changed.join(", "));
             }
             let capture = match captured {
                 Ok(capture) if changed.is_empty() => capture,
@@ -394,6 +393,26 @@ fn files_of(root: &Path) -> Result<Files, String> {
                 let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
                 files.insert(name, (meta.len(), meta.modified().ok()));
             }
+        }
+    }
+    Ok(files)
+}
+
+/// What a scripted run must leave as it found it: everything under
+/// `content/`, and the settings files beside it (`project.ron`, the layout
+/// and the window files), which Project Settings ▸ Save and its like write.
+fn project_files(root: &Path) -> Result<Files, String> {
+    let content = Path::new("content");
+    let mut files: Files = files_of(&root.join(content))?
+        .into_iter()
+        .map(|(name, stamp)| (content.join(name), stamp))
+        .collect();
+    for entry in fs::read_dir(root).map_err(at(root))? {
+        let path = entry.map_err(at(root))?.path();
+        let meta = fs::metadata(&path).map_err(at(&path))?;
+        if meta.is_file() && path.extension().is_some_and(|ext| ext == "ron") {
+            let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            files.insert(name, (meta.len(), meta.modified().ok()));
         }
     }
     Ok(files)
@@ -857,5 +876,27 @@ not json
             .display()
             .to_string();
         assert_eq!(changed, ["new.curve", "removed.graph", saved.as_str()]);
+    }
+
+    /// The settings files beside `content/` are watched too, and nothing
+    /// else there is.
+    #[test]
+    fn a_settings_file_a_run_wrote_is_named() {
+        let root = dirs("project").out;
+        fs::create_dir_all(root.join("content")).expect("a directory");
+        fs::create_dir_all(root.join("target")).expect("a directory");
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).expect("writable");
+        write("content/a.scene", "scene");
+        write("project.ron", "()");
+        write("target/build.ron", "()");
+        write("notes.txt", "x");
+        let before = project_files(&root).expect("listed");
+
+        write("project.ron", "(name: \"saved\")");
+        write("target/build.ron", "(changed: true)");
+        write("notes.txt", "changed");
+        let after = project_files(&root).expect("listed");
+        assert_eq!(changed_files(&before, &after), ["project.ron"]);
+        let _ = fs::remove_dir_all(&root);
     }
 }

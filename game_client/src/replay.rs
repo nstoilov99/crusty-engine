@@ -80,6 +80,11 @@ pub trait Host {
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String>;
     /// A render counter of the frame just finished.
     fn counter(&self, name: &str) -> Option<u64>;
+    /// What the frame just finished did that a headless run cannot do (a
+    /// tab dropped where a window would open), once. It stops the run.
+    fn script_error(&mut self) -> Option<String> {
+        None
+    }
     /// The UI, in a build and an app that have one.
     fn gui(&self) -> Option<&Gui>;
     fn gui_mut(&mut self) -> Option<&mut Gui>;
@@ -517,13 +522,21 @@ impl Replay {
                     (click(point, MouseButton::Left, 1), 3)
                 }
                 Action::Drag { from, to } => {
+                    // The dock's targets exist only once the tab has left
+                    // its bar, which the nudge below does not do.
+                    if matches!(to, Target::Widget(path) if path.starts_with("dock/drop/")) {
+                        return fail(
+                            "a dock tab is moved in single steps: MouseDown on the tab, \
+                             MoveTo off its tab bar, two frames later MoveTo the target, MouseUp",
+                        );
+                    }
                     let left = winit::event::MouseButton::Left;
                     let ops = vec![
                         (0, Op::PointAt(from.clone())),
                         (1, Op::Button(left, true)),
-                        // Far enough to become a drag, so that whatever
-                        // only exists during one (drop targets) is in the
-                        // tree `to` is looked up in.
+                        // Far enough to become a drag, so that a target
+                        // that only exists during one (a row that accepts
+                        // the drop) is in the tree `to` is looked up in.
                         (2, Op::Nudge(pointer::DRAG_NUDGE, pointer::DRAG_NUDGE)),
                         (3, Op::PointAt(to.clone())),
                         // One frame over the target before letting go.
@@ -1208,6 +1221,11 @@ mod tests {
             (
                 "(steps: [(frame: 1, do: Capture(\"a b\"))])",
                 "capture name",
+            ),
+            (
+                "(steps: [(frame: 1, do: Drag(from: Widget(\"dock/tabs/a\"), \
+                 to: Widget(\"dock/drop/b/east\")))])",
+                "single steps",
             ),
             (
                 "(steps: [(frame: 1, do: Capture(\"a\")), (frame: 1, do: Capture(\"b\"))])",

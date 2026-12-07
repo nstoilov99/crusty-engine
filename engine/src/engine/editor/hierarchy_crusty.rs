@@ -404,6 +404,15 @@ fn render_row(
     // interaction are skipped.
     let clip = ui.clip_rect();
     if row_rect.max.y < clip.min.y || row_rect.min.y > clip.max.y {
+        // Not drawn, but in the UI tree: a script that asks for the row is
+        // told that it is scrolled away, not that it does not exist.
+        if let Some(path) = &path {
+            ui.name_next(path);
+            let id = Id::new("hierarchy_row_away").with(entity_id);
+            if let Some(node) = ui.record(id, WidgetKind::TreeNode, &name, row_rect) {
+                node.checked = Some(is_selected);
+            }
+        }
         return;
     }
 

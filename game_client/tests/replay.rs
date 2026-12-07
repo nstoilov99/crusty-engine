@@ -234,6 +234,42 @@ mod editor {
         }
     }
 
+    /// A tab let go over no drop target would become a window of its own,
+    /// which a headless run cannot open: the run stops there and says so.
+    #[test]
+    fn a_tab_dropped_outside_every_target_stops_the_run() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let dir = scratch("replay-float");
+        let replay = write(
+            &dir,
+            "float.replay.ron",
+            "(steps: [
+                (frame: 3, do: MoveTo(Widget(\"dock/tabs/profiler\"))),
+                (frame: 4, do: MouseDown(Left)),
+                // Off the tab bar, and on none of the viewport's drop buttons,
+                // which sit around its centre.
+                (frame: 5, do: MoveTo(At(420, 170))),
+                (frame: 8, do: MouseUp(Left)),
+                (frame: 12, do: AssertWidget(widget: \"dock/tabs/profiler\")),
+            ])",
+        );
+        let output = client()
+            .args(SCENE)
+            .args(["--frames", "14", "--replay"])
+            .arg(&replay)
+            .output()
+            .expect("the client starts");
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+        let error = stderr(&output);
+        let last = error.lines().last().unwrap_or_default();
+        assert!(
+            last.contains("frame 8: tab 'profiler' was dropped outside every dock target"),
+            "{last}"
+        );
+    }
+
     /// Run the editor with `--dump-ui`, after `replay` when there is one,
     /// and return the tree.
     fn dump(name: &str, frames: &str, replay: Option<&str>) -> serde_json::Value {

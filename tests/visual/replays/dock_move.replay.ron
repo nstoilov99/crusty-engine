@@ -1,0 +1,40 @@
+// Move a dock panel, then use it by the same names: the Hierarchy goes
+// from its own column to under the Inspector, and a replay that selects an
+// entity and reads the Inspector does not notice.
+(steps: [
+    (frame: 5, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 10, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
+    (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
+    (frame: 10, do: AssertWidget(widget: "dock/split/hierarchy+viewport:0")),
+    (frame: 10, do: Capture("before")),
+
+    // A tab is moved in single steps. Leaving its tab bar picks it up; two
+    // frames later every leaf's drop targets are in the tree.
+    (frame: 11, do: MoveTo(Widget("dock/tabs/hierarchy"))),
+    (frame: 12, do: MouseDown(Left)),
+    (frame: 13, do: MoveTo(Widget("dock/viewport:0/view"))),
+    (frame: 15, do: AssertWidget(widget: "dock/tabs/hierarchy", exists: false)),
+    (frame: 15, do: AssertWidget(widget: "dock/drop/inspector/south")),
+    (frame: 15, do: AssertNamed),
+    (frame: 16, do: MoveTo(Widget("dock/drop/inspector/south"))),
+    (frame: 17, do: Capture("carrying")),
+    (frame: 18, do: MouseUp(Left)),
+
+    // Docked: the column is gone, and the panel's widgets are where they
+    // were by name. The panel is shorter now, so the Player row is
+    // scrolled away; it is still in the tree, and still selected.
+    (frame: 22, do: AssertWidget(widget: "dock/drop/inspector/south", exists: false)),
+    (frame: 22, do: AssertWidget(widget: "dock/split/hierarchy+viewport:0", exists: false)),
+    (frame: 22, do: AssertWidget(widget: "dock/split/inspector+hierarchy")),
+    (frame: 22, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
+    (frame: 22, do: AssertNamed),
+    (frame: 23, do: Click(widget: "dock/hierarchy/entities/Floor")),
+    (frame: 28, do: AssertWidget(widget: "dock/hierarchy/entities/Floor", checked: true)),
+    (frame: 28, do: AssertWidget(widget: "dock/inspector/Name/Name", value: "Floor")),
+    // The search field brings the Player row back into view.
+    (frame: 29, do: Click(widget: "dock/hierarchy/search")),
+    (frame: 33, do: Type("Player")),
+    (frame: 36, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 41, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
+    (frame: 41, do: Capture("after")),
+])

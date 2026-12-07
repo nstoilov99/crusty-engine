@@ -64,6 +64,15 @@
         replay: Some("tests/visual/replays/anim_pipeline.replay.ron"),
         size: (1280, 720),
     ),
+    // Carry the Hierarchy tab under the Inspector, then use both by name.
+    (
+        name: "dock_move",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 43,
+        replay: Some("tests/visual/replays/dock_move.replay.ron"),
+        size: (1280, 720),
+    ),
     // Walk forward and jump.
     (
         name: "locomotion_walk",
