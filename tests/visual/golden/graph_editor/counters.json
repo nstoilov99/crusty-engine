@@ -1,0 +1,42 @@
+[
+  {
+    "frame": 32,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 120105990,
+      "material_changes": 3,
+      "triangles": 49388,
+      "visible_entities": 25
+    }
+  },
+  {
+    "frame": 48,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 120105990,
+      "material_changes": 3,
+      "triangles": 49388,
+      "visible_entities": 25
+    }
+  },
+  {
+    "frame": 59,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 120105990,
+      "material_changes": 3,
+      "triangles": 49388,
+      "visible_entities": 25
+    }
+  },
+  {
+    "frame": 70,
+    "counters": {
+      "draw_calls": 6,
+      "gpu_memory_bytes": 120105990,
+      "material_changes": 3,
+      "triangles": 49388,
+      "visible_entities": 25
+    }
+  }
+]

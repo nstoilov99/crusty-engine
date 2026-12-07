@@ -333,11 +333,15 @@ impl AssetRegistry {
                 SortCriteria::DateModified => a.last_modified.cmp(&b.last_modified),
                 SortCriteria::Size => a.file_size.cmp(&b.file_size),
             };
-            if filter.sort_ascending {
+            let cmp = if filter.sort_ascending {
                 cmp
             } else {
                 cmp.reverse()
-            }
+            };
+            // `Defeated.anim`, `.fbx` and `.mesh` share a name, and so do
+            // files of one type or size: without the path, they would come
+            // out in the map's order, which differs from run to run.
+            cmp.then_with(|| a.path.cmp(&b.path))
         });
 
         results
@@ -557,5 +561,60 @@ impl AssetRegistry {
 impl Default for AssetRegistry {
     fn default() -> Self {
         Self::new(PathBuf::from("assets"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Assets that tie on the sort key come out in path order, whatever
+    /// order the map holds them in: a capture of the grid is the same in
+    /// every run.
+    #[test]
+    fn a_query_orders_same_named_assets_by_path() {
+        let mut registry = AssetRegistry::new(PathBuf::from("content"));
+        for path in [
+            "models/Duck.glb",
+            "Duck.mesh",
+            "Defeated.mesh",
+            "Defeated.anim",
+            "Defeated.fbx",
+        ] {
+            let path = PathBuf::from(path);
+            let name = path.file_stem().unwrap().to_string_lossy().to_string();
+            registry.register(AssetMetadata::new(path, AssetType::Unknown, name, 1));
+        }
+        let filter = AssetFilter {
+            include_subfolders: true,
+            sort_ascending: true,
+            ..Default::default()
+        };
+        let paths = |filter: &AssetFilter| -> Vec<String> {
+            let found = registry.query(filter);
+            found
+                .iter()
+                .map(|m| m.path.to_string_lossy().replace('\\', "/"))
+                .collect()
+        };
+        assert_eq!(
+            paths(&filter),
+            [
+                "Defeated.anim",
+                "Defeated.fbx",
+                "Defeated.mesh",
+                "Duck.mesh",
+                "models/Duck.glb"
+            ]
+        );
+        // Every asset here has one type and one size.
+        for sort_by in [SortCriteria::Type, SortCriteria::Size] {
+            let by = AssetFilter {
+                sort_by,
+                sort_ascending: false,
+                ..filter.clone()
+            };
+            assert_eq!(paths(&by), paths(&filter));
+        }
     }
 }

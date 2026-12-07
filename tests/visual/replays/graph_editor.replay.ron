@@ -1,0 +1,40 @@
+// The graph editor on content/graphs/runner_demo.graph: open it from the
+// Assets tab, select a node and frame it, move the node, undo the move.
+(steps: [
+    // Open. The Assets tab starts beside the Hierarchy, one card wide, so
+    // the file is found by typing part of its name.
+    (frame: 3, do: Click(widget: "status/Assets")),
+    (frame: 8, do: Click(widget: "dock/assets/folders/Content/expand")),
+    (frame: 12, do: Click(widget: "dock/assets/folders/graphs")),
+    (frame: 16, do: Click(widget: "dock/assets/search")),
+    (frame: 20, do: Type("runner")),
+    (frame: 22, do: DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")),
+    (frame: 32, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
+    (frame: 32, do: AssertNamed),
+    // A graph opens framed to all of its nodes: too small for pins or text.
+    (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop/out/body", exists: false)),
+    (frame: 32, do: Capture("opened")),
+
+    // Select a node and frame it (F, with the pointer over the canvas).
+    (frame: 33, do: Click(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop")),
+    (frame: 37, do: Tap(key: KeyF)),
+    (frame: 44, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop", checked: true)),
+    (frame: 44, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop/out/body", checked: true)),
+    (frame: 44, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop/values/last", value: "3")),
+    // A node under the pointer shows a tooltip after a moment: keep the
+    // pointer off the canvas for a capture.
+    (frame: 45, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Spline"))),
+    (frame: 48, do: Capture("framed")),
+
+    // Move the node.
+    (frame: 49, do: Drag(from: Widget("dock/graph:graphs|runner_demo.graph/nodes/For Loop"), to: At(760, 420))),
+    (frame: 56, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Spline"))),
+    (frame: 59, do: Capture("moved")),
+
+    // Undo goes to the graph when the graph has the focus, and a click on
+    // the canvas gives it that.
+    (frame: 60, do: Click(widget: "dock/graph:graphs|runner_demo.graph/background")),
+    (frame: 64, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 67, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Spline"))),
+    (frame: 70, do: Capture("undone")),
+])
