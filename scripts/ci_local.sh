@@ -34,5 +34,6 @@ fi
 
 step "design lint" bash scripts/lint_design.sh
 step "visual verification" cargo xtask verify
+step "windowed smoke test" cargo xtask smoke
 
 echo; echo "Full gate passed."
