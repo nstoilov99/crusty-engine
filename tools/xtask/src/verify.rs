@@ -168,8 +168,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     continue;
                 }
             };
-            // On every system: a log must say what drew, and counters that
-            // match prove little when it was not the device one expected.
+            // On every system the log says what drew. Only the reference
+            // platform holds it to the recorded driver; on the Windows job
+            // the install script is what makes it lavapipe.
             let Reference { device, driver } = &capture.reference;
             if !std::mem::replace(&mut announced, true) {
                 println!("  on {device}, {driver}, {}", cpu_model());
