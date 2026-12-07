@@ -10,6 +10,7 @@ use crate::id::Id;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::text::TextRenderer;
+use crate::ui_tree::{WidgetKind, WidgetNode};
 use std::any::TypeId;
 
 /// Pointer travel (px) before a press inside a drag source turns into an
@@ -207,6 +208,7 @@ impl<'a> Ui<'a> {
     /// `id`) for drags. A release that ends an in-flight drag does not
     /// count as a click.
     pub fn interact(&mut self, id: Id, rect: Rect) -> crate::response::Response {
+        self.record(id, WidgetKind::Region, "", rect);
         let hovered = self.contains_pointer(rect);
         let pointer_pressed = self.ctx.input.pointer_pressed;
         let pointer_released = self.ctx.input.pointer_released;
@@ -247,6 +249,79 @@ impl<'a> Ui<'a> {
             hover_anim,
             press_anim,
         }
+    }
+
+    /// Draw `f` inside the name scope `name`: every widget in it gets
+    /// `name` as a segment of its path (see [`ui_tree`](crate::ui_tree)).
+    pub fn named<R>(&mut self, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.ctx.push_name(name);
+        let result = f(self);
+        self.ctx.pop_name();
+        result
+    }
+
+    /// Name the next widget, in place of its label. For a widget that has
+    /// no label, shares one with a neighbour, or shows a label that changes
+    /// with state.
+    pub fn name_next(&mut self, name: &str) {
+        if let Some(tree) = &mut self.ctx.tree {
+            tree.name_next(name);
+        }
+    }
+
+    /// Put a widget in the frame's [`UiTree`](crate::ui_tree::UiTree), and
+    /// get its entry to fill in what it knows (`checked`, `value`,
+    /// `enabled`). `None` when nothing is recording, so build those values
+    /// only inside the `if let`. `label` is the widget's text and its
+    /// default name. A widget drawn through [`interact`](Self::interact)
+    /// already has an entry, which this completes.
+    pub fn record(
+        &mut self,
+        id: Id,
+        kind: WidgetKind,
+        label: &str,
+        rect: Rect,
+    ) -> Option<&mut WidgetNode> {
+        let visible = rect.intersect(self.clip);
+        let focused = self.ctx.memory.focused_widget == Some(id);
+        let tree = self.ctx.tree.as_mut()?;
+        Some(tree.record(id, kind, label, visible, self.area, focused))
+    }
+
+    /// [`record`](Self::record) for a widget that holds others: its entry,
+    /// and the scope its contents are drawn in (`""` when nothing is
+    /// recording). Record before the contents, so that a name waiting for
+    /// the widget does not go to its first child.
+    pub fn record_scope(
+        &mut self,
+        id: Id,
+        kind: WidgetKind,
+        label: &str,
+        rect: Rect,
+        fill: impl FnOnce(&mut WidgetNode),
+    ) -> String {
+        self.record(id, kind, label, rect)
+            .map(|node| {
+                fill(node);
+                node.name().to_string()
+            })
+            .unwrap_or_default()
+    }
+
+    /// [`record`](Self::record), but only when a name is waiting: for text
+    /// and other things a script reads and never clicks, which are in the
+    /// tree only when someone named them.
+    pub fn record_named(
+        &mut self,
+        id: Id,
+        kind: WidgetKind,
+        label: &str,
+        rect: Rect,
+    ) -> Option<&mut WidgetNode> {
+        if !self.ctx.tree.as_ref()?.has_pending() {
+            return None;
+        }
+        self.record(id, kind, label, rect)
     }
 
     /// Drag source. When the user presses inside `rect` and moves past a

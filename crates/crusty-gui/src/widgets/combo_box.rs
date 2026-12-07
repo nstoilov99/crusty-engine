@@ -62,6 +62,15 @@ impl ComboBox {
         let trigger_h = style.fonts.body + 12.0;
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
+        // The options are named under the combo box.
+        let scope = ui.record_scope(
+            id,
+            crate::ui_tree::WidgetKind::ComboBox,
+            &self.id_source,
+            trigger_rect,
+            |node| node.value = Some(self.selected_text.clone()),
+        );
+
         let hovered = ui.contains_pointer(trigger_rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
 
@@ -171,6 +180,7 @@ impl ComboBox {
             // popup renders raw once, then scrolls from the next frame on.
             let prev_content_h = ui.ctx().memory.get(id).map(|m| m.aux_anim).unwrap_or(0.0);
             let needs_scroll = prev_content_h > self.max_popup_height + 0.5;
+            ui.ctx_mut().push_name(&scope);
             let used_h = {
                 let max_h = self.max_popup_height;
                 let Ui { ctx, text, .. } = ui;
@@ -201,6 +211,8 @@ impl ComboBox {
                 }
                 inner.used_rect().height()
             };
+
+            ui.ctx_mut().pop_name();
 
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
 

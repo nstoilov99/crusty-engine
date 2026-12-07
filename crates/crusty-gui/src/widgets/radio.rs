@@ -123,6 +123,9 @@ impl<'a, T: PartialEq + Copy> Radio<'a, T> {
             None,
         );
 
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Radio, &self.label, rect) {
+            node.checked = Some(*self.selection == self.option);
+        }
         Response {
             id,
             rect,

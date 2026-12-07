@@ -224,6 +224,14 @@ impl Table {
                 Pos2::new(col_left[i], origin.y),
                 Vec2::new(state.widths[i], header_h),
             );
+            if col.sortable {
+                ui.record(
+                    table_id.with(("header", i as u64)),
+                    crate::ui_tree::WidgetKind::Column,
+                    &col.header,
+                    cell,
+                );
+            }
             // Sort click (ignore the click if we were dragging a border).
             if col.sortable && !resizing_any {
                 let hovered = ui.contains_pointer(cell);
@@ -400,7 +408,15 @@ impl TableBody<'_, '_> {
                 col: 0,
                 spacing: style.spacing.item,
             };
+            // Rows repeat the same widgets, so each is a scope.
+            let naming = row.ui.ctx().recording();
+            if naming {
+                row.ui.ctx_mut().push_name(&format!("row{r}"));
+            }
             add_row(r, &mut row);
+            if naming {
+                row.ui.ctx_mut().pop_name();
+            }
         }
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);

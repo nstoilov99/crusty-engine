@@ -137,6 +137,9 @@ impl<'a> Slider<'a> {
             .with_stroke(style.metrics.border, handle_stroke);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(handle_shape));
 
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Slider, "", rect) {
+            node.value = Some(self.value.to_string());
+        }
         Response {
             id,
             rect,

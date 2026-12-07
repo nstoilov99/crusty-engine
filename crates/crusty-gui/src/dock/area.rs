@@ -507,6 +507,20 @@ fn show_node<F>(
                 rect,
             );
             draw_splitter(ctx, splitter_rect, splitter_id);
+            if ctx.recording() {
+                // Named by the panels it divides.
+                let name = format!("{}+{}", first_tab(&split.first), first_tab(&split.second));
+                ctx.push_name("dock");
+                ctx.push_name("split");
+                ctx.record(
+                    splitter_id,
+                    crate::ui_tree::WidgetKind::Splitter,
+                    &name,
+                    splitter_rect,
+                );
+                ctx.pop_name();
+                ctx.pop_name();
+            }
 
             show_node(
                 &mut split.first,
@@ -607,6 +621,10 @@ fn show_leaf<F>(
     // (set to `content_rect` by `with_root`) handles hit testing; this clip
     // handles paint.
     ctx.paint.push(PaintCmd::PushClip(content_rect));
+    // A panel's widgets are named by its tab, not by where the leaf sits,
+    // so their paths survive a move.
+    ctx.push_name("dock");
+    ctx.push_name(&active_tab);
     let mut ui = Ui::with_root(
         ctx,
         text,
@@ -619,6 +637,8 @@ fn show_leaf<F>(
     if leaf.tabs_hidden {
         show_tabs_triangle(&mut ui, node_id, rect, &mut leaf.tabs_hidden);
     }
+    ctx.pop_name();
+    ctx.pop_name();
     ctx.paint.push(PaintCmd::PopClip);
 }
 
@@ -627,6 +647,7 @@ fn show_leaf<F>(
 /// the strip in place (mockup "Editor tabs" § C).
 fn show_tabs_triangle(ui: &mut Ui, node_id: Id, rect: Rect, hidden: &mut bool) {
     let hit = Rect::from_min_size(rect.min, Vec2::splat(16.0));
+    ui.name_next("show tabs");
     let resp = ui.interact(node_id.with("show_tabs"), hit);
     let style = ui.style();
     let (size, color) = if resp.hovered {
@@ -792,6 +813,21 @@ fn draw_tabs(
         );
 
         let is_active = i == active_was;
+        if ctx.recording() {
+            ctx.push_name("dock");
+            ctx.push_name("tabs");
+            ctx.name_next(tab);
+            if let Some(node) = ctx.record(
+                Id::ROOT.with(("dock_tab", tab)),
+                crate::ui_tree::WidgetKind::Tab,
+                title,
+                tab_rect,
+            ) {
+                node.checked = Some(is_active);
+            }
+            ctx.pop_name();
+            ctx.pop_name();
+        }
         let hovered = ctx.pointer_over(None, tab_rect);
         // Inactive tabs sit flat on the strip (no chip fill); the active tab
         // is filled with the panel color so it merges with the body below,
@@ -846,6 +882,20 @@ fn draw_tabs(
                 Pos2::new(tab_rect.max.x - 4.0 - s * 0.5, tab_rect.center().y),
                 Vec2::splat(s),
             );
+            if ctx.recording() {
+                ctx.push_name("dock");
+                ctx.push_name("tabs");
+                ctx.push_name(tab);
+                ctx.record(
+                    Id::ROOT.with(("dock_tab_close", tab)),
+                    crate::ui_tree::WidgetKind::Button,
+                    "close",
+                    close_rect,
+                );
+                ctx.pop_name();
+                ctx.pop_name();
+                ctx.pop_name();
+            }
             over_close = ctx.pointer_over(None, close_rect);
             if over_close {
                 ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
@@ -1239,6 +1289,14 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
             }
             removed_second
         }
+    }
+}
+
+/// The first tab of the first leaf under `node` (`""` for an empty leaf).
+fn first_tab(node: &DockNode) -> &str {
+    match node {
+        DockNode::Leaf(leaf) => leaf.tabs.first().map_or("", String::as_str),
+        DockNode::Split(split) => first_tab(&split.first),
     }
 }
 

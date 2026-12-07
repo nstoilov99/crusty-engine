@@ -25,6 +25,7 @@ use crate::layer::Order;
 use crate::math::{Pos2, Rect};
 use crate::paint::PaintCmd;
 use crate::style::Style;
+use crate::ui_tree::{Recorder, UiTree};
 
 #[derive(Default)]
 pub struct Context {
@@ -85,6 +86,9 @@ pub struct Context {
     /// Inverted so `Default` means "focused" — only an [`Event::Focused`]
     /// event ever sets it.
     unfocused: bool,
+    /// Names every widget of the frame while a script drives the UI; `None`
+    /// costs a widget one branch. See [`ui_tree`](crate::ui_tree).
+    pub(crate) tree: Option<Box<Recorder>>,
 }
 
 /// Cross-frame tooltip state. Widgets file requests during the frame
@@ -171,6 +175,9 @@ impl Context {
             self.tooltip.hover_start = self.time;
         }
         self.tooltip.shown_this_frame = false;
+        if let Some(tree) = &mut self.tree {
+            tree.begin_frame();
+        }
         self.inside_frame = true;
     }
 
@@ -204,6 +211,9 @@ impl Context {
             || self.dnd.is_dragging();
         let wants_pointer = owns_pointer || self.memory.any_widget_contains(self.input.pointer_pos);
         let wants_keyboard = self.memory.focused_widget.is_some();
+        if let Some(tree) = &mut self.tree {
+            tree.end_frame();
+        }
         self.memory.end_frame(8);
         self.inside_frame = false;
         self.frame_index = self.frame_index.wrapping_add(1);
@@ -258,6 +268,71 @@ impl Context {
     #[inline]
     pub fn hovered_area(&self) -> Option<Id> {
         self.hovered_area
+    }
+
+    /// Start or stop naming every widget of a frame (see
+    /// [`ui_tree`](crate::ui_tree)). Takes effect from the next frame.
+    pub fn record_ui_tree(&mut self, on: bool) {
+        match (on, &self.tree) {
+            (true, None) => self.tree = Some(Box::default()),
+            (false, Some(_)) => self.tree = None,
+            _ => {}
+        }
+    }
+
+    /// True while widgets are being named. For names that cost something
+    /// to build: `if ctx.recording() { … }`.
+    #[inline]
+    pub fn recording(&self) -> bool {
+        self.tree.is_some()
+    }
+
+    /// The widgets of the last finished frame, when recording is on.
+    pub fn ui_tree(&self) -> Option<&UiTree> {
+        self.tree.as_deref().map(Recorder::last)
+    }
+
+    /// Open a name scope for code that draws with no [`Ui`] at hand (the
+    /// dock). Pair with [`pop_name`](Self::pop_name); inside a `Ui`, use
+    /// [`Ui::named`].
+    pub fn push_name(&mut self, name: &str) {
+        if let Some(tree) = &mut self.tree {
+            tree.push(name);
+        }
+    }
+
+    pub fn pop_name(&mut self) {
+        if let Some(tree) = &mut self.tree {
+            tree.pop();
+        }
+    }
+
+    /// Name the next recorded widget ([`Ui::name_next`]), with no `Ui`.
+    pub fn name_next(&mut self, name: &str) {
+        if let Some(tree) = &mut self.tree {
+            tree.name_next(name);
+        }
+    }
+
+    /// [`Ui::record`] for code that draws with no `Ui`: `rect` is taken as
+    /// it is, in the root UI.
+    pub fn record(
+        &mut self,
+        id: Id,
+        kind: crate::ui_tree::WidgetKind,
+        label: &str,
+        rect: Rect,
+    ) -> Option<&mut crate::ui_tree::WidgetNode> {
+        let focused = self.memory.focused_widget == Some(id);
+        let tree = self.tree.as_mut()?;
+        Some(tree.record(id, kind, label, rect, None, focused))
+    }
+
+    /// The area a press at `p` would go to, by the last frame's layout
+    /// (`None` = the root UI). Call between frames: a script uses it to tell
+    /// whether the widget it is about to click is covered.
+    pub fn area_at(&self, p: Pos2) -> Option<Id> {
+        self.memory.hovered_area(Some(p))
     }
 
     /// Request a cursor for this frame (hovering a text field, a resize

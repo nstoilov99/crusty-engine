@@ -80,6 +80,7 @@ impl Label {
             self.family,
         );
 
+        ui.record_named(id, crate::ui_tree::WidgetKind::Label, &self.text, rect);
         Response {
             id,
             rect,

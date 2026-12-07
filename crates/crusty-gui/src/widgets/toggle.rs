@@ -158,6 +158,10 @@ impl<'a> Toggle<'a> {
             );
         }
 
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Toggle, &self.label, rect) {
+            node.enabled = self.enabled;
+            node.checked = Some(*self.value);
+        }
         Response {
             id,
             rect,

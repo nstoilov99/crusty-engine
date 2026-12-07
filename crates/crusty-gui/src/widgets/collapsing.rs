@@ -170,6 +170,14 @@ impl CollapsingHeader {
         }
         let _ = press_anim;
 
+        // The header names what is under it.
+        let scope = ui.record_scope(
+            id,
+            crate::ui_tree::WidgetKind::Header,
+            &self.label,
+            header_rect,
+            |node| node.checked = Some(is_open),
+        );
         if is_open {
             // Indent the body so the hierarchy is clearly nested.
             // ~1.6× the chevron width — children sit visibly to the
@@ -179,8 +187,10 @@ impl CollapsingHeader {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.add_space(indent);
-                ui.vertical(|ui| {
-                    body(ui);
+                ui.named(&scope, |ui| {
+                    ui.vertical(|ui| {
+                        body(ui);
+                    })
                 });
             });
         }

@@ -1,0 +1,368 @@
+//! The UI tree through real `Ui` frames: every built-in widget puts itself
+//! in it under a readable path, containers name what they hold, and a dock
+//! panel's paths do not depend on where the panel is docked.
+
+#![cfg(feature = "vulkano-renderer")]
+
+#[macro_use]
+mod common;
+
+use crusty_gui::context::Ui;
+use crusty_gui::dock::{DockArea, DockNode, DockState};
+use crusty_gui::id::Id;
+use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
+use crusty_gui::ui_tree::{UiTree, WidgetKind};
+use crusty_gui::widgets::{
+    Button, Canvas, CanvasView, Checkbox, CollapsingHeader, Column, ComboBox, DragValue,
+    FilterChip, ImageButton, Radio, Slider, Splitter, Table, TextEdit, Toggle, TreeNode, Window,
+};
+
+/// The last frame's tree after drawing `build` twice (popups and windows
+/// take a frame to settle).
+fn tree_of(h: &mut common::Harness, mut build: impl FnMut(&mut Ui)) -> UiTree {
+    h.ctx.record_ui_tree(true);
+    h.run_frames(2, &mut build);
+    h.ctx.ui_tree().expect("recording is on").clone()
+}
+
+fn kinds(tree: &UiTree) -> Vec<(&str, WidgetKind)> {
+    tree.widgets
+        .iter()
+        .map(|w| (w.path.as_str(), w.kind))
+        .collect()
+}
+
+#[test]
+fn nothing_is_recorded_until_asked() {
+    let mut h = harness_or_skip!([300, 200]);
+    h.frame(Vec::new(), |ui| {
+        ui.button("Save");
+    });
+    assert!(h.ctx.ui_tree().is_none());
+    h.ctx.record_ui_tree(true);
+    h.frame(Vec::new(), |ui| {
+        ui.button("Save");
+    });
+    assert_eq!(
+        kinds(h.ctx.ui_tree().expect("on")),
+        [("Save", WidgetKind::Button)]
+    );
+}
+
+#[test]
+fn every_built_in_widget_is_in_the_tree() {
+    let mut h = harness_or_skip!([900, 700]);
+    let (mut flag, mut on, mut choice, mut amount, mut x) = (true, false, 1u8, 0.5f32, 2.0f32);
+    let (mut text, mut option, mut selected) = (String::from("hello"), 0u8, 0u32);
+    let mut view = CanvasView::default();
+    let tree = tree_of(&mut h, |ui| {
+        ui.named("panel", |ui| {
+            Button::new("Save").show(ui);
+            Checkbox::new(&mut flag, "Visible").show(ui);
+            Toggle::new(&mut on, "Snap").show(ui);
+            Radio::new(&mut choice, 1u8, "World").show(ui);
+            ui.name_next("speed");
+            Slider::new(&mut amount, 0.0..=1.0).show(ui);
+            ui.name_next("x");
+            DragValue::new(&mut x).show(ui);
+            ui.name_next("search");
+            TextEdit::new(&mut text).show(ui);
+            ComboBox::new("Mode")
+                .selected_text("Fast")
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut option, 0u8, "Fast");
+                });
+            ui.selectable_value(&mut option, 1u8, "Slow");
+            FilterChip::new("Errors").active(true).show(ui);
+            CollapsingHeader::new("Transform")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.button("Reset");
+                });
+            ui.name_next("pick");
+            ImageButton::new(TextureId(0), Vec2::splat(16.0)).show(ui);
+            ui.menu_bar(|ui| {
+                ui.menu_button("File", |ui| {
+                    ui.menu_item("Open");
+                })
+            });
+            TreeNode::new(&mut selected, 1u32, "Root")
+                .default_open(true)
+                .show(ui, |ui, selection| {
+                    TreeNode::new(selection, 2u32, "Child")
+                        .leaf(true)
+                        .show(ui, |_, _| {});
+                });
+            Table::new("assets")
+                .column(Column::new("Name", 120.0).sortable(true))
+                .show(ui, |body| {
+                    body.rows(2, |_, row| {
+                        row.cell(|ui| {
+                            ui.button("Open");
+                        });
+                    });
+                });
+            ui.name_next("status");
+            ui.label("3 items");
+            ui.label("not named, so not in the tree");
+        });
+        Window::new("Settings").show(ui, |ui| {
+            ui.button("Apply");
+        });
+    });
+
+    assert_eq!(tree.problems, Vec::<String>::new());
+    assert_eq!(tree.duplicates(), Vec::<&str>::new());
+    assert_eq!(tree.unnamed().count(), 0, "{:?}", kinds(&tree));
+    assert_eq!(
+        kinds(&tree),
+        [
+            ("panel/Save", WidgetKind::Button),
+            ("panel/Visible", WidgetKind::Checkbox),
+            ("panel/Snap", WidgetKind::Toggle),
+            ("panel/World", WidgetKind::Radio),
+            ("panel/speed", WidgetKind::Slider),
+            ("panel/x", WidgetKind::DragValue),
+            ("panel/search", WidgetKind::TextEdit),
+            ("panel/Mode", WidgetKind::ComboBox),
+            ("panel/Slow", WidgetKind::Selectable),
+            ("panel/Errors", WidgetKind::Chip),
+            ("panel/Transform", WidgetKind::Header),
+            ("panel/Transform/Reset", WidgetKind::Button),
+            ("panel/pick", WidgetKind::Button),
+            ("panel/File", WidgetKind::Menu),
+            ("panel/Root", WidgetKind::TreeNode),
+            ("panel/Root/Child", WidgetKind::TreeNode),
+            ("panel/Name", WidgetKind::Column),
+            ("panel/row0/Open", WidgetKind::Button),
+            ("panel/row1/Open", WidgetKind::Button),
+            ("panel/status", WidgetKind::Label),
+            ("Settings", WidgetKind::Window),
+            ("Settings/collapse", WidgetKind::Button),
+            ("Settings/Apply", WidgetKind::Button),
+        ]
+    );
+
+    let state = |path: &str| {
+        let w = tree.find(path).expect(path);
+        (w.checked, w.value.clone())
+    };
+    assert_eq!(state("panel/Visible"), (Some(true), None));
+    assert_eq!(state("panel/Snap"), (Some(false), None));
+    assert_eq!(state("panel/World"), (Some(true), None));
+    assert_eq!(state("panel/speed"), (None, Some("0.5".into())));
+    assert_eq!(state("panel/search"), (None, Some("hello".into())));
+    assert_eq!(state("panel/Mode"), (None, Some("Fast".into())));
+    assert_eq!(state("panel/Slow"), (Some(false), None));
+    assert_eq!(state("panel/Transform"), (Some(true), None));
+    assert_eq!(tree.find("panel/status").expect("label").text, "3 items");
+    assert!(
+        tree.find("panel/x")
+            .expect("x")
+            .value
+            .as_deref()
+            .is_some_and(|v| v.contains('2'))
+    );
+
+    // The window's widgets are in its area, the panel's in the root UI.
+    assert_eq!(tree.find("panel/Save").expect("save").area(), None);
+    let window = tree.find("Settings").expect("window").area();
+    assert!(window.is_some());
+    assert_eq!(tree.find("Settings/Apply").expect("apply").area(), window);
+
+    // Canvas and splitter take the whole space, so they get a frame of
+    // their own.
+    let tree = tree_of(&mut h, |ui| {
+        Splitter::horizontal("sides").show(
+            ui,
+            |ui| {
+                Canvas::new().show(ui, &mut view, |_, _| {});
+            },
+            |ui| {
+                ui.button("Right");
+            },
+        );
+    });
+    assert_eq!(
+        kinds(&tree),
+        [
+            ("sides", WidgetKind::Splitter),
+            ("canvas", WidgetKind::Canvas),
+            ("Right", WidgetKind::Button),
+        ]
+    );
+}
+
+#[test]
+fn an_open_menu_and_combo_box_name_their_items() {
+    let mut h = harness_or_skip!([400, 300]);
+    h.ctx.record_ui_tree(true);
+    let mut option = 0u8;
+    let mut build = |ui: &mut Ui| {
+        ui.menu_bar(|ui| {
+            ui.menu_button("Edit", |ui| {
+                ui.name_next("undo");
+                ui.menu_item_enabled("Undo Move", false);
+                ui.submenu("Panels", |ui| {
+                    ui.menu_item("Console");
+                });
+            });
+        });
+        ComboBox::new("Mode").show_ui(ui, |ui| {
+            ui.selectable_value(&mut option, 1u8, "Slow");
+        });
+    };
+    h.frame(Vec::new(), &mut build);
+    let at = |h: &common::Harness, path: &str| {
+        h.ctx
+            .ui_tree()
+            .expect("on")
+            .find(path)
+            .expect(path)
+            .center()
+    };
+
+    // Menus open on the press.
+    let edit = at(&h, "Edit");
+    h.frame(common::click(edit), &mut build);
+    h.frame(common::release(edit), &mut build);
+    let tree = h.ctx.ui_tree().expect("on").clone();
+    let undo = tree.find("Edit/undo").expect("named item");
+    assert_eq!(
+        (undo.kind, undo.enabled, undo.text.as_str()),
+        (WidgetKind::MenuItem, false, "Undo Move")
+    );
+    assert_eq!(
+        tree.find("Edit/Panels").expect("submenu").kind,
+        WidgetKind::Menu
+    );
+    // The menu is a floating area over the root UI.
+    assert!(undo.area().is_some());
+    assert_eq!(h.ctx.area_at(undo.center()), undo.area());
+    assert_eq!(h.ctx.area_at(edit), None);
+
+    let panels = at(&h, "Edit/Panels");
+    h.frame(common::click(panels), &mut build);
+    h.frame(common::release(panels), &mut build);
+    assert!(
+        h.ctx
+            .ui_tree()
+            .expect("on")
+            .find("Edit/Panels/Console")
+            .is_ok()
+    );
+
+    // Close the menu, open the combo box.
+    let outside = Pos2::new(390.0, 290.0);
+    h.frame(common::click(outside), &mut build);
+    h.frame(common::release(outside), &mut build);
+    let mode = at(&h, "Mode");
+    h.frame(common::click(mode), &mut build);
+    h.frame(common::release(mode), &mut build);
+    let tree = h.ctx.ui_tree().expect("on");
+    assert!(tree.find("Edit/undo").is_err(), "the menu closed");
+    assert_eq!(
+        tree.find("Mode/Slow").expect("option").kind,
+        WidgetKind::Selectable
+    );
+}
+
+#[test]
+fn a_region_drawn_by_hand_needs_a_name() {
+    let mut h = harness_or_skip!([300, 200]);
+    let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(50.0, 20.0));
+    let tree = tree_of(&mut h, |ui| {
+        ui.interact(Id::new("first"), rect);
+        ui.name_next("row:Player");
+        ui.interact(Id::new("second"), rect);
+        let id = Id::new("third");
+        ui.interact(id, rect);
+        if let Some(node) = ui.record(id, WidgetKind::Selectable, "Enemy", rect) {
+            node.checked = Some(true);
+        }
+    });
+    assert_eq!(
+        kinds(&tree),
+        [
+            ("?1", WidgetKind::Region),
+            ("row:Player", WidgetKind::Region),
+            ("Enemy", WidgetKind::Selectable),
+        ]
+    );
+    assert_eq!(tree.unnamed().count(), 1);
+}
+
+#[test]
+fn a_widget_scrolled_out_of_view_is_listed_but_not_visible() {
+    let mut h = harness_or_skip!([300, 200]);
+    let tree = tree_of(&mut h, |ui| {
+        ui.scroll_area(60.0, |ui| {
+            for i in 0..20 {
+                ui.button(format!("Item {i}"));
+            }
+        });
+    });
+    assert!(tree.find("Item 0").expect("first").visible());
+    assert!(!tree.find("Item 19").expect("last").visible());
+}
+
+/// A dock of the same three panels, with `inspector` in a leaf of its own
+/// or stacked behind `hierarchy`.
+fn dock_tree(h: &mut common::Harness, mut root: DockNode) -> UiTree {
+    let mut state = DockState::default();
+    let screen = h.screen_rect();
+    tree_of(h, |ui| {
+        DockArea::new(&mut root, &mut state).show_in(ui, screen, |ui, tab| {
+            ui.button(format!("Refresh {tab}"));
+            ui.named("Transform", |ui| {
+                ui.button("Reset");
+            });
+        });
+    })
+}
+
+#[test]
+fn a_panel_keeps_its_paths_wherever_it_is_docked() {
+    let mut h = harness_or_skip!([900, 600]);
+    let leaf = |tab: &str| DockNode::leaf(tab.to_string());
+    let side_by_side = DockNode::split_h(
+        0.3,
+        leaf("hierarchy"),
+        DockNode::split_h(0.6, leaf("viewport:0"), leaf("inspector")),
+    );
+    let moved = DockNode::split_v(
+        0.5,
+        DockNode::split_h(0.5, leaf("inspector"), leaf("viewport:0")),
+        leaf("hierarchy"),
+    );
+    let panel = |tree: &UiTree| -> Vec<String> {
+        tree.widgets
+            .iter()
+            .map(|w| w.path.clone())
+            .filter(|p| p.starts_with("dock/inspector/") || p.starts_with("dock/tabs/"))
+            .collect()
+    };
+    let before = dock_tree(&mut h, side_by_side);
+    let after = dock_tree(&mut h, moved);
+
+    assert!(before.find("dock/inspector/Transform/Reset").is_ok());
+    assert!(before.find("dock/tabs/inspector").is_ok());
+    assert!(before.find("dock/split/viewport:0+inspector").is_ok());
+    let mut names = (panel(&before), panel(&after));
+    names.0.sort();
+    names.1.sort();
+    assert_eq!(names.0, names.1);
+    // The widget itself did move.
+    let reset = |tree: &UiTree| {
+        tree.find("dock/inspector/Transform/Reset")
+            .expect("reset")
+            .center()
+    };
+    assert_ne!(reset(&before), reset(&after));
+    for tree in [&before, &after] {
+        assert_eq!(tree.duplicates(), Vec::<&str>::new());
+        assert_eq!(tree.unnamed().count(), 0);
+        assert_eq!(tree.problems, Vec::<String>::new());
+    }
+}

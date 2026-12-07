@@ -89,6 +89,12 @@ impl Splitter {
         };
         let bar_rect = |r: f32| bar_rect(rect, self.side_by_side, r);
         let resp = ui.interact(bar_id, bar_rect(ratio).expand(HIT_PADDING));
+        ui.record(
+            bar_id,
+            crate::ui_tree::WidgetKind::Splitter,
+            &self.id_source,
+            resp.rect,
+        );
         if resp.pressed
             && let Some(p) = ui.ctx().input.pointer_pos
         {
