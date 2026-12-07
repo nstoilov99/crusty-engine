@@ -22,7 +22,12 @@ pub fn map_mouse_button(button: winit::event::MouseButton) -> MouseButton {
 
 /// Map winit modifier state to ours.
 pub fn map_modifiers(mods: &winit::event::Modifiers) -> Modifiers {
-    let s = mods.state();
+    map_modifiers_state(mods.state())
+}
+
+/// [`map_modifiers`] from the bare state, which a host that makes its own
+/// input (a replay) can construct.
+pub fn map_modifiers_state(s: winit::keyboard::ModifiersState) -> Modifiers {
     let mut m = Modifiers::empty();
     m.set(Modifiers::SHIFT, s.shift_key());
     m.set(Modifiers::CTRL, s.control_key());
@@ -87,15 +92,34 @@ pub fn push_key_event(
     modifiers: Modifiers,
     pending_events: &mut Vec<Event>,
 ) {
-    let pressed = matches!(key_event.state, winit::event::ElementState::Pressed);
+    push_key(
+        &key_event.logical_key,
+        key_event.text.as_deref(),
+        matches!(key_event.state, winit::event::ElementState::Pressed),
+        key_event.repeat,
+        modifiers,
+        pending_events,
+    );
+}
+
+/// [`push_key_event`] from the parts of a key event, for a host that makes
+/// its own input: a winit `KeyEvent` cannot be built outside winit.
+pub fn push_key(
+    logical_key: &winit::keyboard::Key,
+    text: Option<&str>,
+    pressed: bool,
+    repeat: bool,
+    modifiers: Modifiers,
+    pending_events: &mut Vec<Event>,
+) {
     pending_events.push(Event::Key {
-        key: map_key(&key_event.logical_key),
+        key: map_key(logical_key),
         pressed,
-        repeat: key_event.repeat,
+        repeat,
         modifiers,
     });
-    if pressed && let Some(text) = &key_event.text {
-        pending_events.push(Event::Text(text.as_str().to_string()));
+    if pressed && let Some(text) = text {
+        pending_events.push(Event::Text(text.to_string()));
     }
 }
 

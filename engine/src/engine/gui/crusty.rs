@@ -7,6 +7,7 @@
 //! between both halves behind a mutex (layout shapes text on the main
 //! thread, the renderer flushes queued glyph uploads while recording).
 
+use crate::engine::input::HostInput;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::utils::clock;
 use std::path::PathBuf;
@@ -204,9 +205,17 @@ impl CrustyGui {
         self.text.clone()
     }
 
-    /// Translate a winit event into queued UI input. Returns true when the
-    /// event was UI-relevant (same contract as `Gui::handle_event`).
+    /// Everything a window event means to the UI: file drops and input.
+    /// For a window whose host does nothing else with input (a torn-off
+    /// panel). Returns true when the event was UI-relevant.
     pub fn handle_event(&mut self, event: &WindowEvent) -> bool {
+        self.handle_file_event(event)
+            || HostInput::from_window_event(event).is_some_and(|input| self.handle_input(&input))
+    }
+
+    /// The file-drop part of [`handle_event`](Self::handle_event), for a
+    /// host that passes input on through its own `handle_input`.
+    pub fn handle_file_event(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::DroppedFile(path) => {
                 self.dropped_files.push(path.clone());
@@ -221,22 +230,24 @@ impl CrustyGui {
                 self.hovered_file_count = 0;
                 true
             }
-            WindowEvent::CursorMoved { .. }
-            | WindowEvent::CursorLeft { .. }
-            | WindowEvent::MouseInput { .. }
-            | WindowEvent::ModifiersChanged(_)
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::KeyboardInput { .. } => {
-                shell_input::apply_input_event(
-                    event.clone(),
-                    &mut self.pointer_pos,
-                    &mut self.events,
-                    &mut self.modifiers,
-                );
-                true
-            }
             _ => false,
         }
+    }
+
+    /// Queue input for the next frame. Returns true when the UI takes this
+    /// kind of input. Focus is not forwarded: the context would close every
+    /// popup on it, which this host has never asked for.
+    ///
+    /// The winit shell's own windows translate with
+    /// `shell::input::apply_input_event`; both use the same `map_*`
+    /// functions, so the two cannot drift apart key by key.
+    pub fn handle_input(&mut self, input: &HostInput) -> bool {
+        queue_input(
+            input,
+            &mut self.pointer_pos,
+            &mut self.modifiers,
+            &mut self.events,
+        )
     }
 
     /// CPU-only UI pass: runs the context frame and returns the paint list
@@ -309,6 +320,59 @@ impl CrustyGui {
     pub fn context_mut(&mut self) -> &mut Context {
         &mut self.ctx
     }
+}
+
+/// [`CrustyGui::handle_input`] on its parts: the UI events `input` becomes,
+/// given where the pointer is and which modifiers are held.
+fn queue_input(
+    input: &HostInput,
+    pointer_pos: &mut Option<Pos2>,
+    modifiers: &mut Modifiers,
+    events: &mut Vec<Event>,
+) -> bool {
+    match input {
+        HostInput::CursorMoved { x, y } => {
+            let pos = Pos2::new(*x, *y);
+            *pointer_pos = Some(pos);
+            events.push(Event::PointerMoved(pos));
+        }
+        HostInput::CursorLeft => {
+            *pointer_pos = None;
+            events.push(Event::PointerGone);
+        }
+        HostInput::MouseButton { button, pressed } => {
+            if let Some(pos) = *pointer_pos {
+                events.push(Event::PointerButton {
+                    pos,
+                    button: shell_input::map_mouse_button(*button),
+                    pressed: *pressed,
+                    modifiers: *modifiers,
+                });
+            }
+        }
+        HostInput::Modifiers(state) => {
+            *modifiers = shell_input::map_modifiers_state(*state);
+        }
+        HostInput::Wheel(delta) => {
+            events.push(Event::Scroll(shell_input::map_scroll(*delta)));
+        }
+        HostInput::Key {
+            logical,
+            text,
+            pressed,
+            repeat,
+            ..
+        } => shell_input::push_key(
+            logical,
+            text.as_deref(),
+            *pressed,
+            *repeat,
+            *modifiers,
+            events,
+        ),
+        HostInput::Focused(_) | HostInput::MouseMotion { .. } => return false,
+    }
+    true
 }
 
 /// Render-thread half: records the UI paint list into the swapchain image.
@@ -545,5 +609,136 @@ impl CrustyRenderer {
     /// old images.
     pub fn clear_framebuffer_cache(&mut self) {
         self.renderer.clear_target_cache();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crusty_gui::input::MouseButton;
+    use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+
+    /// The UI events a sequence of inputs becomes.
+    fn queued(inputs: &[HostInput]) -> Vec<Event> {
+        let (mut pointer, mut modifiers, mut events) = (None, Modifiers::empty(), Vec::new());
+        for input in inputs {
+            queue_input(input, &mut pointer, &mut modifiers, &mut events);
+        }
+        events
+    }
+
+    fn key(logical: WinitKey, text: Option<&str>, pressed: bool) -> HostInput {
+        HostInput::Key {
+            physical: None,
+            logical,
+            text: text.map(str::to_string),
+            pressed,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn a_key_carries_the_modifiers_last_reported() {
+        let events = queued(&[
+            HostInput::Modifiers(ModifiersState::CONTROL),
+            key(WinitKey::Character("z".into()), None, true),
+            HostInput::Modifiers(ModifiersState::empty()),
+            key(WinitKey::Character("z".into()), None, false),
+        ]);
+        let seen: Vec<(Key, bool, Modifiers)> = events
+            .iter()
+            .map(|event| match event {
+                Event::Key {
+                    key,
+                    pressed,
+                    modifiers,
+                    ..
+                } => (*key, *pressed, *modifiers),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (Key::Char('z'), true, Modifiers::CTRL),
+                (Key::Char('z'), false, Modifiers::empty()),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_is_typed_on_the_press_only() {
+        let events = queued(&[
+            key(WinitKey::Character("a".into()), Some("a"), true),
+            key(WinitKey::Character("a".into()), Some("a"), false),
+            key(WinitKey::Named(NamedKey::Enter), None, true),
+        ]);
+        let text: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, ["a"]);
+        assert!(matches!(
+            events.last(),
+            Some(Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_button_needs_a_pointer_position() {
+        let press = HostInput::MouseButton {
+            button: winit::event::MouseButton::Left,
+            pressed: true,
+        };
+        assert!(queued(std::slice::from_ref(&press)).is_empty());
+        let events = queued(&[HostInput::CursorMoved { x: 30.0, y: 40.0 }, press.clone()]);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                Event::PointerMoved(_),
+                Event::PointerButton {
+                    pos,
+                    button: MouseButton::Primary,
+                    pressed: true,
+                    ..
+                }
+            ] if *pos == Pos2::new(30.0, 40.0)
+        ));
+        // The pointer left: a press has nowhere to land again.
+        let events = queued(&[
+            HostInput::CursorMoved { x: 30.0, y: 40.0 },
+            HostInput::CursorLeft,
+            press,
+        ]);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::PointerMoved(_), Event::PointerGone]
+        ));
+    }
+
+    /// The context closes every popup when it is told focus was lost, and
+    /// this host has never told it.
+    #[test]
+    fn focus_and_raw_motion_do_not_reach_the_ui() {
+        let (mut pointer, mut modifiers, mut events) = (None, Modifiers::empty(), Vec::new());
+        for input in [
+            HostInput::Focused(false),
+            HostInput::MouseMotion { dx: 1.0, dy: 2.0 },
+        ] {
+            assert!(!queue_input(
+                &input,
+                &mut pointer,
+                &mut modifiers,
+                &mut events
+            ));
+        }
+        assert!(events.is_empty());
     }
 }

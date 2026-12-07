@@ -206,14 +206,8 @@ impl ApplicationHandler for GameApp {
     ) {
         let Some(app) = &mut self.app else { return };
 
-        if let DeviceEvent::MouseMotion { delta } = event {
-            if let Some(im) = app
-                .core
-                .game_world
-                .resource_mut::<rust_engine::InputManager>()
-            {
-                im.handle_raw_mouse_motion(delta.0, delta.1);
-            }
+        if let Some(input) = rust_engine::engine::input::HostInput::from_device_event(&event) {
+            app.handle_input(&input);
         }
     }
 
@@ -500,11 +494,8 @@ impl ApplicationHandler for GameApp {
         event: DeviceEvent,
     ) {
         let Some(app) = &mut self.app else { return };
-        // Raw motion feeds the `look` axis while the cursor is captured (D4).
-        if let DeviceEvent::MouseMotion { delta } = event {
-            if let Some(im) = app.game_world.resource_mut::<rust_engine::InputManager>() {
-                im.handle_raw_mouse_motion(delta.0, delta.1);
-            }
+        if let Some(input) = rust_engine::engine::input::HostInput::from_device_event(&event) {
+            app.handle_input(&input);
         }
     }
 

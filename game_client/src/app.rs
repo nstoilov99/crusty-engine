@@ -42,6 +42,7 @@ use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
+use rust_engine::engine::input::host_input::{element_state, HostInput};
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
@@ -57,9 +58,9 @@ use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use winit::event::{MouseScrollDelta, WindowEvent};
+use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
@@ -2372,25 +2373,35 @@ impl App {
         }
     }
 
+    /// What the window reports. Input is converted and handled in
+    /// [`handle_input`](Self::handle_input); the rest is handled here.
     pub fn handle_window_event(&mut self, event: &WindowEvent, _event_loop: &ActiveEventLoop) {
         #[cfg(feature = "editor")]
-        self.crusty_gui.handle_event(event);
-
-        match event {
-            WindowEvent::Resized(new_size) => {
-                #[cfg(feature = "editor")]
+        {
+            self.crusty_gui.handle_file_event(event);
+            if let WindowEvent::Resized(new_size) = event {
                 self.crusty_gui
                     .set_screen_size(new_size.width as f32, new_size.height as f32);
             }
-            WindowEvent::KeyboardInput {
-                event: key_event, ..
-            } => {
-                let keycode = match key_event.physical_key {
-                    PhysicalKey::Code(code) => Some(code),
-                    _ => None,
-                };
+        }
+        if let Some(input) = HostInput::from_window_event(event) {
+            self.handle_input(&input);
+        }
+    }
 
-                if key_event.state.is_pressed() {
+    /// Input from the window or from a replay: the UI first, then the
+    /// hotkeys that act at once, then the `InputManager` the frame reads.
+    pub fn handle_input(&mut self, input: &HostInput) {
+        #[cfg(feature = "editor")]
+        self.crusty_gui.handle_input(input);
+
+        match input {
+            HostInput::Key {
+                physical, pressed, ..
+            } => {
+                let keycode = *physical;
+
+                if *pressed {
                     if keycode == Some(KeyCode::F12) {
                         self.editor.ui.show_profiler = !self.editor.ui.show_profiler;
                         println!(
@@ -2469,29 +2480,30 @@ impl App {
                     }
                 }
                 if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_keyboard(keycode, key_event.state);
+                    im.handle_keyboard(keycode, element_state(*pressed));
                 }
             }
-            WindowEvent::MouseInput { button, state, .. } => {
+            HostInput::MouseButton { button, pressed } => {
                 if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_button(*button, *state);
+                    im.handle_mouse_button(*button, element_state(*pressed));
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => {
+            HostInput::CursorMoved { x, y } => {
                 if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_move(position.x as f32, position.y as f32);
+                    im.handle_mouse_move(*x, *y);
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let scroll = match delta {
-                    MouseScrollDelta::LineDelta(_x, y) => *y,
-                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.01,
-                };
+            HostInput::Wheel(delta) => {
                 if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_wheel(scroll);
+                    im.handle_mouse_wheel(HostInput::wheel_lines(delta));
                 }
             }
-            WindowEvent::Focused(false) => {
+            HostInput::MouseMotion { dx, dy } => {
+                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
+                    im.handle_raw_mouse_motion(*dx, *dy);
+                }
+            }
+            HostInput::Focused(false) => {
                 self.editor.viewport.camera.reset_active_drag();
                 if self.editor.viewport.cursor_locked {
                     self.core.release_cursor();

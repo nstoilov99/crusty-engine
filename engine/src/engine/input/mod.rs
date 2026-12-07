@@ -5,6 +5,7 @@ pub mod action_state;
 pub mod analog;
 pub mod default_bindings;
 pub mod gamepad;
+pub mod host_input;
 mod input_manager;
 pub mod input_reader;
 pub mod key_convert;
@@ -26,6 +27,7 @@ pub mod value;
 pub use action_map::ActionMap;
 pub use action_state::ActionState;
 pub use gamepad::GamepadState;
+pub use host_input::HostInput;
 pub use input_manager::InputManager;
 pub use system::InputActionSystem;
 
