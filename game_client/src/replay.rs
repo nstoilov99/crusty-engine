@@ -42,31 +42,56 @@ use std::path::Path;
 use winit::event::MouseScrollDelta;
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKey};
 
-/// The longest two presses may be apart and still be a double-click
-/// (`crusty-gui`'s `DOUBLE_CLICK_TIME`).
-const DOUBLE_CLICK_SECONDS: f32 = 0.35;
-/// How far a `Drag` first moves from where it pressed, to become a drag
-/// (the drag threshold is 4 px).
-const DRAG_NUDGE: f32 = 8.0;
+#[cfg(any(feature = "hud", feature = "editor"))]
+use rust_engine::engine::gui::crusty::{DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
+/// With no UI, nothing times a double-click or tells a drag from a click;
+/// the values are `crusty-gui`'s, so a file reads the same in both builds.
+#[cfg(not(any(feature = "hud", feature = "editor")))]
+const DOUBLE_CLICK_TIME: f64 = 0.35;
+#[cfg(not(any(feature = "hud", feature = "editor")))]
+const DRAG_THRESHOLD: f32 = 4.0;
 
-/// What the replay drives: the editor or the standalone client.
+/// How far a `Drag` first moves from where it pressed, to become a drag.
+const DRAG_NUDGE: f32 = 2.0 * DRAG_THRESHOLD;
+
+/// What the replay drives: the editor or the standalone client. What
+/// differs between the two is input, the camera and the counters; the UI
+/// queries are the same over whichever [`Gui`] the host has.
 pub trait Host {
     fn input(&mut self, input: &HostInput);
-    /// Where a click on the widget lands, or why a click cannot reach it.
-    fn widget_point(&self, path: &str) -> Result<[f32; 2], String>;
-    fn widget(&self, path: &str) -> Found;
     /// A Z-up world position on screen, or why it is not on screen.
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String>;
     /// A render counter of the frame just finished.
     fn counter(&self, name: &str) -> Option<u64>;
+    /// The UI, in a build and an app that have one.
+    fn gui(&self) -> Option<&Gui>;
+    fn gui_mut(&mut self) -> Option<&mut Gui>;
+
+    /// Where a click on the widget lands, or why a click cannot reach it.
+    fn widget_point(&self, path: &str) -> Result<[f32; 2], String> {
+        ui::point(self.gui(), path)
+    }
+    fn widget(&self, path: &str) -> Found {
+        ui::widget(self.gui(), path)
+    }
     /// Start naming the widgets of every frame.
-    fn record_ui(&mut self);
+    fn record_ui(&mut self) {
+        ui::record(self.gui_mut());
+    }
     /// What was wrong with how the frame just finished was named.
-    fn ui_problems(&self) -> Vec<String>;
+    fn ui_problems(&self) -> Vec<String> {
+        ui::problems(self.gui())
+    }
     /// The UI tree of the frame just finished as JSON text; `None` in a
     /// build with no UI.
-    fn ui_json(&self) -> Option<String>;
+    fn ui_json(&self) -> Option<String> {
+        ui::json(self.gui())
+    }
 }
+
+pub use ui::Gui;
+
+const NO_UI: &str = "this build has no UI";
 
 /// A run stopped by its script: a replay step, an assert, or the names of
 /// the UI. `main` gives it an exit code of its own, so that `verify` can
@@ -86,21 +111,27 @@ impl std::fmt::Display for ScriptFailed {
 
 impl std::error::Error for ScriptFailed {}
 
-/// The UI half of a [`Host`], over the app's `CrustyGui`.
+/// The UI half of a [`Host`], over the app's `CrustyGui` when it has one.
 #[cfg(any(feature = "hud", feature = "editor"))]
-pub mod ui {
-    use super::{Found, Widget};
-    use rust_engine::engine::gui::crusty::{CrustyGui, Lookup};
+mod ui {
+    use super::{Found, Widget, NO_UI};
+    use rust_engine::engine::gui::crusty::Lookup;
 
-    pub fn point(gui: &CrustyGui, path: &str) -> Result<[f32; 2], String> {
+    pub use rust_engine::engine::gui::crusty::CrustyGui as Gui;
+
+    pub fn point(gui: Option<&Gui>, path: &str) -> Result<[f32; 2], String> {
         let point = gui
+            .ok_or(NO_UI)?
             .context()
             .widget_point(path)
             .map_err(|why| why.to_string())?;
         Ok([point.x, point.y])
     }
 
-    pub fn widget(gui: &CrustyGui, path: &str) -> Found {
+    pub fn widget(gui: Option<&Gui>, path: &str) -> Found {
+        let Some(gui) = gui else {
+            return Found::Missing(NO_UI.into());
+        };
         let Some(tree) = gui.context().ui_tree() else {
             return Found::Missing("the UI tree is not being recorded".into());
         };
@@ -116,16 +147,49 @@ pub mod ui {
         }
     }
 
-    pub fn problems(gui: &CrustyGui) -> Vec<String> {
-        let tree = gui.context().ui_tree();
+    pub fn record(gui: Option<&mut Gui>) {
+        if let Some(gui) = gui {
+            gui.context_mut().record_ui_tree(true);
+        }
+    }
+
+    pub fn problems(gui: Option<&Gui>) -> Vec<String> {
+        let tree = gui.and_then(|gui| gui.context().ui_tree());
         tree.map(|tree| tree.problems.clone()).unwrap_or_default()
     }
 
-    pub fn json(gui: &CrustyGui) -> Option<String> {
-        let tree = gui.context().ui_tree()?;
+    pub fn json(gui: Option<&Gui>) -> Option<String> {
+        let tree = gui?.context().ui_tree()?;
         let mut json = serde_json::to_string_pretty(&tree.to_json()).ok()?;
         json.push('\n');
         Some(json)
+    }
+}
+
+/// A build with no UI: no host has a [`Gui`], and every query says so.
+#[cfg(not(any(feature = "hud", feature = "editor")))]
+mod ui {
+    use super::{Found, NO_UI};
+
+    /// No value of this type exists.
+    pub enum Gui {}
+
+    pub fn point(_: Option<&Gui>, _: &str) -> Result<[f32; 2], String> {
+        Err(NO_UI.into())
+    }
+
+    pub fn widget(_: Option<&Gui>, _: &str) -> Found {
+        Found::Missing(NO_UI.into())
+    }
+
+    pub fn record(_: Option<&mut Gui>) {}
+
+    pub fn problems(_: Option<&Gui>) -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn json(_: Option<&Gui>) -> Option<String> {
+        None
     }
 }
 
@@ -380,7 +444,7 @@ impl Replay {
                     (click(widget_target(widget), MouseButton::Right, 1), 3)
                 }
                 Action::DoubleClick { widget } => {
-                    if 2.0 * dt > DOUBLE_CLICK_SECONDS {
+                    if f64::from(2.0 * dt) > DOUBLE_CLICK_TIME {
                         return fail("two presses two frames apart are too slow for a double-click at this --dt");
                     }
                     (click(widget_target(widget), MouseButton::Left, 2), 5)
@@ -775,25 +839,6 @@ fn us_layout(key: KeyCode, shift: bool) -> (Key, Option<String>) {
     }
 }
 
-/// A Z-up world position as pixels inside `rect` (`[x, y, width,
-/// height]`), through the renderer's view-projection matrix (Y-up, with Y
-/// down in clip space).
-pub fn project(view_proj: glam::Mat4, world: [f32; 3], rect: [f32; 4]) -> Result<[f32; 2], String> {
-    let point = rust_engine::engine::utils::coords::convert_position_zup_to_yup(world.into());
-    let clip = view_proj * point.extend(1.0);
-    if clip.w <= 0.0 {
-        return Err("the position is behind the camera".into());
-    }
-    let ndc = clip.truncate() / clip.w;
-    if ndc.x.abs() > 1.0 || ndc.y.abs() > 1.0 {
-        return Err("the position is outside the view".into());
-    }
-    Ok([
-        rect[0] + (ndc.x * 0.5 + 0.5) * rect[2],
-        rect[1] + (ndc.y * 0.5 + 0.5) * rect[3],
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,13 +914,11 @@ mod tests {
             self.counters.get(name).copied()
         }
 
-        fn record_ui(&mut self) {}
-
-        fn ui_problems(&self) -> Vec<String> {
-            Vec::new()
+        fn gui(&self) -> Option<&Gui> {
+            None
         }
 
-        fn ui_json(&self) -> Option<String> {
+        fn gui_mut(&mut self) -> Option<&mut Gui> {
             None
         }
     }
@@ -1251,39 +1294,5 @@ mod tests {
                 "{error}"
             );
         }
-    }
-
-    #[test]
-    fn a_world_point_lands_inside_the_viewport_rectangle() {
-        use glam::{Mat4, Vec3};
-        // A render-space camera at +Z looking at the origin, Y down in clip
-        // space as the renderer's projection has it.
-        let mut proj = Mat4::perspective_rh(1.0, 2.0, 0.1, 100.0);
-        proj.y_axis.y *= -1.0;
-        let view_proj = proj * Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
-        let rect = [300.0, 100.0, 800.0, 400.0];
-
-        // In Z-up terms the camera stands at X = -5 and looks along +X.
-        assert_eq!(
-            project(view_proj, [0.0, 0.0, 0.0], rect),
-            Ok([700.0, 300.0])
-        );
-        // +Y is to the right and +Z towards the top of the screen.
-        let [x, y] = project(view_proj, [0.0, 1.0, 1.0], rect).expect("in view");
-        assert!(x > 700.0 && y < 300.0, "{x}, {y}");
-        assert!(x < 1100.0 && y > 100.0, "{x}, {y}");
-        // Further along +X is deeper into the view, at the same pixel.
-        assert_eq!(
-            project(view_proj, [20.0, 0.0, 0.0], rect),
-            Ok([700.0, 300.0])
-        );
-        assert_eq!(
-            project(view_proj, [-9.0, 0.0, 0.0], rect),
-            Err("the position is behind the camera".into())
-        );
-        assert_eq!(
-            project(view_proj, [0.0, 50.0, 0.0], rect),
-            Err("the position is outside the view".into())
-        );
     }
 }

@@ -875,13 +875,22 @@ pub struct EntityRef {
 - **Never put an `Id` in a path, a dump or a message.** `Id` is hashed with
   a seed drawn per process, so it differs between runs.
 - **Hierarchy rows are `entities/<name>`**; a second entity of the same
-  name is `<name>#2`, in row order, and a name with nothing to read is
-  `unnamed`. A row's parts are under it: `entities/Player/expand`,
+  name takes the first free `<name>#n`, in row order (an entity named
+  `Player#2` keeps its name; the next `Player` is `Player#3`), and a name
+  with nothing to read is `unnamed`. A row's parts are under it: `entities/Player/expand`,
   `/visible`, `/rename`, and its context menu's items
   `entities/Player/context/Delete`. A row scrolled out of the panel is not
   drawn, so it is not in the tree: `MoveTo` a row that is, then `Scroll`.
 - **A context menu's items are under `context`**, in the scope it was
   opened from.
+- **Table rows are `row<n>` by index unless the panel names them.** A sort
+  or a filter moves what `row3` holds, so a replay that clicks into a table
+  needs `TableBody::rows_named` (the row's own data as its name, escaped
+  with `path_segment`), as hierarchy rows are named by their entity.
+- **A color swatch is the field's widget** (`Light/Color`, value `#rrggbb`);
+  the picker's controls are under it once it is open
+  (`Light/Color/hue`, `/saturation`, `/swatch0`). Its RGBA and hex fields
+  are not named yet (part 2).
 - **Moving a panel keeps its paths, not its neighbours'.** A panel's
   widgets and its tab keep their paths wherever it is docked. A dock
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named

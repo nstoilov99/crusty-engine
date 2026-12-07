@@ -123,6 +123,79 @@ pub fn push_key(
     }
 }
 
+/// A window's input queue, and the state its next event is read against:
+/// where the pointer is and which modifiers are held. One method per kind
+/// of input, so that every host that makes [`Event`]s, from a winit
+/// [`WindowEvent`] or from input of its own, follows the same rules.
+pub struct InputQueue<'a> {
+    pub pointer_pos: &'a mut Option<Pos2>,
+    pub modifiers: &'a mut Modifiers,
+    pub events: &'a mut Vec<Event>,
+}
+
+impl InputQueue<'_> {
+    pub fn cursor_moved(&mut self, pos: Pos2) {
+        *self.pointer_pos = Some(pos);
+        self.events.push(Event::PointerMoved(pos));
+    }
+
+    pub fn cursor_left(&mut self) {
+        *self.pointer_pos = None;
+        self.events.push(Event::PointerGone);
+    }
+
+    /// A press or release lands where the pointer is; with no pointer it
+    /// has nowhere to land and is dropped.
+    pub fn button(&mut self, button: winit::event::MouseButton, pressed: bool) {
+        if let Some(pos) = *self.pointer_pos {
+            self.events.push(Event::PointerButton {
+                pos,
+                button: map_mouse_button(button),
+                pressed,
+                modifiers: *self.modifiers,
+            });
+        }
+    }
+
+    pub fn set_modifiers(&mut self, state: winit::keyboard::ModifiersState) {
+        *self.modifiers = map_modifiers_state(state);
+    }
+
+    pub fn scroll(&mut self, delta: winit::event::MouseScrollDelta) {
+        self.events.push(Event::Scroll(map_scroll(delta)));
+    }
+
+    /// A key with the modifiers held at the time, and its text on a press.
+    pub fn key(
+        &mut self,
+        logical_key: &winit::keyboard::Key,
+        text: Option<&str>,
+        pressed: bool,
+        repeat: bool,
+    ) {
+        push_key(
+            logical_key,
+            text,
+            pressed,
+            repeat,
+            *self.modifiers,
+            self.events,
+        );
+    }
+
+    /// Windows raises this for minimize and for Alt-Tab alike. Losing focus
+    /// means the OS has dropped our pointer capture, so the context treats
+    /// it as "dismiss every transient surface and abort any in-flight
+    /// gesture". Modifiers are stale on the way out (the user may release
+    /// Alt in another window), so they are cleared.
+    pub fn focused(&mut self, focused: bool) {
+        if !focused {
+            *self.modifiers = Modifiers::empty();
+        }
+        self.events.push(Event::Focused(focused));
+    }
+}
+
 /// Translate one winit [`WindowEvent`] into queued [`Event`]s for a window's
 /// next frame, updating its pointer position and the shared modifier state.
 pub fn apply_input_event(
@@ -131,49 +204,30 @@ pub fn apply_input_event(
     pending_events: &mut Vec<Event>,
     modifiers: &mut Modifiers,
 ) {
+    let mut queue = InputQueue {
+        pointer_pos,
+        modifiers,
+        events: pending_events,
+    };
     match event {
         WindowEvent::CursorMoved { position, .. } => {
-            let pos = Pos2::new(position.x as f32, position.y as f32);
-            *pointer_pos = Some(pos);
-            pending_events.push(Event::PointerMoved(pos));
+            queue.cursor_moved(Pos2::new(position.x as f32, position.y as f32));
         }
-        WindowEvent::CursorLeft { .. } => {
-            *pointer_pos = None;
-            pending_events.push(Event::PointerGone);
-        }
+        WindowEvent::CursorLeft { .. } => queue.cursor_left(),
         WindowEvent::MouseInput { state, button, .. } => {
-            let pressed = matches!(state, winit::event::ElementState::Pressed);
-            if let Some(pos) = *pointer_pos {
-                pending_events.push(Event::PointerButton {
-                    pos,
-                    button: map_mouse_button(button),
-                    pressed,
-                    modifiers: *modifiers,
-                });
-            }
+            queue.button(button, matches!(state, winit::event::ElementState::Pressed));
         }
-        WindowEvent::ModifiersChanged(mods) => {
-            *modifiers = map_modifiers(&mods);
-        }
-        WindowEvent::MouseWheel { delta, .. } => {
-            pending_events.push(Event::Scroll(map_scroll(delta)));
-        }
+        WindowEvent::ModifiersChanged(mods) => queue.set_modifiers(mods.state()),
+        WindowEvent::MouseWheel { delta, .. } => queue.scroll(delta),
         WindowEvent::KeyboardInput {
             event: key_event, ..
-        } => {
-            push_key_event(&key_event, *modifiers, pending_events);
-        }
-        WindowEvent::Focused(focused) => {
-            // Windows raises this for minimize and for Alt-Tab alike. Losing it
-            // means the OS has dropped our pointer capture, so the context
-            // treats it as "dismiss every transient surface and abort any
-            // in-flight gesture". Modifiers are stale on the way out (the user
-            // may release Alt in another window), so clear them.
-            if !focused {
-                *modifiers = Modifiers::empty();
-            }
-            pending_events.push(Event::Focused(focused));
-        }
+        } => queue.key(
+            &key_event.logical_key,
+            key_event.text.as_deref(),
+            matches!(key_event.state, winit::event::ElementState::Pressed),
+            key_event.repeat,
+        ),
+        WindowEvent::Focused(focused) => queue.focused(focused),
         _ => {}
     }
 }

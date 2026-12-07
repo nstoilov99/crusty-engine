@@ -640,8 +640,7 @@ impl InputState {
     /// Classify this frame's press (if any) as the second of a
     /// double-click. Called once per frame after events are applied.
     fn detect_double_press(&mut self, now: f64) {
-        const DOUBLE_CLICK_TIME: f64 = 0.35;
-        const DOUBLE_CLICK_DIST: f32 = 6.0;
+        use crate::input::{DOUBLE_CLICK_DIST, DOUBLE_CLICK_TIME};
 
         if !self.pointer_pressed {
             return;

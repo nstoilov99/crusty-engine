@@ -360,7 +360,23 @@ impl TableBody<'_, '_> {
 
     /// Build `num_rows` rows, virtualized: `add_row` is only invoked for the
     /// rows currently intersecting the (scrolled) viewport.
-    pub fn rows(&mut self, num_rows: usize, mut add_row: impl FnMut(usize, &mut TableRow)) {
+    ///
+    /// In the UI tree each row is the scope `row<n>`, by index: a sort or a
+    /// filter moves what is under `row3`. Use [`rows_named`](Self::rows_named)
+    /// when a script is to find a row by what it shows.
+    pub fn rows(&mut self, num_rows: usize, add_row: impl FnMut(usize, &mut TableRow)) {
+        self.rows_named(num_rows, |r| format!("row{r}"), add_row);
+    }
+
+    /// [`rows`](Self::rows), with each row's scope in the UI tree named by
+    /// `name` (the row's own data, such as the asset's name), so that a
+    /// path survives a sort. The name is taken as written: escape a `/`.
+    pub fn rows_named(
+        &mut self,
+        num_rows: usize,
+        mut name: impl FnMut(usize) -> String,
+        mut add_row: impl FnMut(usize, &mut TableRow),
+    ) {
         let style = self.ui.style();
         let total_h = num_rows as f32 * self.row_height;
         let body_h = total_h.min(self.max_height);
@@ -411,7 +427,7 @@ impl TableBody<'_, '_> {
             // Rows repeat the same widgets, so each is a scope.
             let naming = row.ui.ctx().recording();
             if naming {
-                row.ui.ctx_mut().push_name(&format!("row{r}"));
+                row.ui.ctx_mut().push_name(&name(r));
             }
             add_row(r, &mut row);
             if naming {

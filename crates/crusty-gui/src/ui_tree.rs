@@ -273,8 +273,9 @@ fn is_unnamed(segment: &str) -> bool {
 
 /// A label or name as a path segment: trimmed, and with no `/` in it (tab
 /// ids and asset paths have them). `None` when nothing in it can be read as
-/// a name, as for `+`, an icon glyph or an empty label.
-fn segment(text: &str) -> Option<String> {
+/// a name, as for `+`, an icon glyph or an empty label. A panel that names
+/// rows from data (entity names) builds their segments with it.
+pub fn path_segment(text: &str) -> Option<String> {
     let text = text.trim();
     text.chars()
         .any(char::is_alphanumeric)
@@ -326,7 +327,7 @@ impl Recorder {
     pub(crate) fn push(&mut self, name: &str, field: bool) {
         self.drop_pending();
         self.marks.push((self.scope.len(), field));
-        let name = segment(name).unwrap_or_else(|| {
+        let name = path_segment(name).unwrap_or_else(|| {
             self.frame.problems.push(format!(
                 "scope name '{name}' under '{}' is empty",
                 self.scope
@@ -446,7 +447,7 @@ impl Recorder {
         let given = self.pending.take();
         let named = match &given {
             Some(given) => Some(given.trim().to_string()).filter(|name| !name.is_empty()),
-            None => segment(label),
+            None => path_segment(label),
         };
         if let Some(at) = earlier {
             let node = &mut self.frame.widgets[at];

@@ -4,6 +4,7 @@ use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
+use crate::ui_tree::WidgetKind;
 use crate::widgets::{DragValue, TextEdit};
 
 /// HSV working state. Persisted so hue/saturation survive passes through
@@ -148,6 +149,12 @@ impl<'a> ColorPicker<'a> {
         let width = self.width.unwrap_or(48.0);
         let height = self.height.unwrap_or(font + 6.0);
         let trigger_rect = ui.allocate(Vec2::new(width, height));
+        // The swatch is the widget a script clicks to open the picker; the
+        // popup's controls are named under it.
+        let hex = format_hex(self.color.to_srgb_u8(), self.alpha);
+        ui.record_scope(id, WidgetKind::Button, "", trigger_rect, |node| {
+            node.value = Some(hex);
+        });
 
         let hovered = ui.contains_pointer(trigger_rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
@@ -385,6 +392,7 @@ impl<'a> ColorPicker<'a> {
                 eye.cancelled = false;
             }
         }
+        ui.end_scope();
 
         ui.ctx_mut().memory.data_insert(id, hsv);
         let mem = ui.ctx_mut().memory.get_or_default(id);

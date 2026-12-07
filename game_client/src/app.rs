@@ -5211,11 +5211,12 @@ impl App {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return Err("no viewport panel is showing".into());
         }
-        crate::replay::project(
+        rust_engine::engine::adapters::world_to_screen(
             viewport.camera.view_projection_matrix(),
-            world,
+            world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         )
+        .map_err(|why| why.to_string())
     }
 
     /// Headless: write `counters.json` and stop the render thread.
@@ -9582,14 +9583,6 @@ impl crate::replay::Host for App {
         self.handle_input(input);
     }
 
-    fn widget_point(&self, path: &str) -> Result<[f32; 2], String> {
-        crate::replay::ui::point(&self.crusty_gui, path)
-    }
-
-    fn widget(&self, path: &str) -> crate::replay::Found {
-        crate::replay::ui::widget(&self.crusty_gui, path)
-    }
-
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         self.world_to_viewport(world)
     }
@@ -9598,15 +9591,11 @@ impl crate::replay::Host for App {
         self.core.output.counter(name)
     }
 
-    fn record_ui(&mut self) {
-        self.crusty_gui.context_mut().record_ui_tree(true);
+    fn gui(&self) -> Option<&crate::replay::Gui> {
+        Some(&self.crusty_gui)
     }
 
-    fn ui_problems(&self) -> Vec<String> {
-        crate::replay::ui::problems(&self.crusty_gui)
-    }
-
-    fn ui_json(&self) -> Option<String> {
-        crate::replay::ui::json(&self.crusty_gui)
+    fn gui_mut(&mut self) -> Option<&mut crate::replay::Gui> {
+        Some(&mut self.crusty_gui)
     }
 }

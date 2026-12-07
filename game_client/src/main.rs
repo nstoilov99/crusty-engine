@@ -672,11 +672,19 @@ fn run_headless(
                 .map(|problem| format!("ui names: frame {frame}: {problem}"));
         }
         if let Some(why) = failed {
-            // The last finished frame's tree, beside the captures: for an
-            // input step, the one it was looked up in.
-            if let (Some(dir), Some(json)) = (&options.capture_dir, app.ui_json()) {
-                std::fs::create_dir_all(dir)?;
-                std::fs::write(dir.join("ui.json"), json)?;
+            // The last finished frame's tree (for an input step, the one it
+            // was looked up in): where `--dump-ui` asked for it, or else
+            // beside the captures.
+            let target = match (&options.dump_ui, &options.capture_dir) {
+                (Some(path), _) => Some(path.clone()),
+                (None, Some(dir)) => Some(dir.join("ui.json")),
+                (None, None) => None,
+            };
+            if let (Some(path), Some(json)) = (target, app.ui_json()) {
+                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             return Err(replay::ScriptFailed(why).into());
         }

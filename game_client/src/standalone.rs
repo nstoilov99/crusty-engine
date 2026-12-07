@@ -920,55 +920,31 @@ impl crate::replay::Host for StandaloneApp {
         self.handle_input(input);
     }
 
-    #[cfg(feature = "hud")]
-    fn widget_point(&self, path: &str) -> Result<[f32; 2], String> {
-        crate::replay::ui::point(&self.hud, path)
-    }
-
-    #[cfg(not(feature = "hud"))]
-    fn widget_point(&self, _path: &str) -> Result<[f32; 2], String> {
-        Err("this build has no UI".into())
-    }
-
-    #[cfg(feature = "hud")]
-    fn widget(&self, path: &str) -> crate::replay::Found {
-        crate::replay::ui::widget(&self.hud, path)
-    }
-
-    #[cfg(not(feature = "hud"))]
-    fn widget(&self, _path: &str) -> crate::replay::Found {
-        crate::replay::Found::Missing("this build has no UI".into())
-    }
-
     /// Through the game camera, onto the whole frame.
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         let size = self.output.size();
-        crate::replay::project(
+        rust_engine::engine::adapters::world_to_screen(
             self.renderer.camera_3d.view_projection_matrix(),
-            world,
+            world.into(),
             [0.0, 0.0, size.width as f32, size.height as f32],
         )
+        .map_err(|why| why.to_string())
     }
 
     fn counter(&self, name: &str) -> Option<u64> {
         self.output.counter(name)
     }
 
-    fn record_ui(&mut self) {
+    fn gui(&self) -> Option<&crate::replay::Gui> {
         #[cfg(feature = "hud")]
-        self.hud.context_mut().record_ui_tree(true);
-    }
-
-    fn ui_problems(&self) -> Vec<String> {
-        #[cfg(feature = "hud")]
-        return crate::replay::ui::problems(&self.hud);
+        return Some(&self.hud);
         #[cfg(not(feature = "hud"))]
-        Vec::new()
+        None
     }
 
-    fn ui_json(&self) -> Option<String> {
+    fn gui_mut(&mut self) -> Option<&mut crate::replay::Gui> {
         #[cfg(feature = "hud")]
-        return crate::replay::ui::json(&self.hud);
+        return Some(&mut self.hud);
         #[cfg(not(feature = "hud"))]
         None
     }

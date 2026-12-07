@@ -21,7 +21,7 @@ use crusty_gui::context::{Context, CursorIcon};
 // Re-exported so downstream HUD code can draw without a direct crusty-gui dep.
 pub use crusty_gui::context::Ui;
 use crusty_gui::input::{Event, RawInput};
-pub use crusty_gui::input::{Key, Modifiers, Shortcut};
+pub use crusty_gui::input::{Key, Modifiers, Shortcut, DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
 #[cfg(feature = "editor")]
 use crusty_gui::math::Rounding;
 pub use crusty_gui::math::{Color, Pos2, Rect, Vec2};
@@ -31,7 +31,7 @@ use crusty_gui::shell::input as shell_input;
 #[cfg(feature = "editor")]
 use crusty_gui::style::Style;
 use crusty_gui::text::TextRenderer;
-pub use crusty_gui::ui_tree::{Lookup, UiTree, WidgetKind, WidgetNode};
+pub use crusty_gui::ui_tree::{path_segment, Lookup, UiTree, WidgetKind, WidgetNode};
 
 #[cfg(feature = "editor")]
 use crate::engine::editor::theme::EditorTheme;
@@ -240,14 +240,16 @@ impl CrustyGui {
     /// popup on it, which this host has never asked for.
     ///
     /// The winit shell's own windows translate with
-    /// `shell::input::apply_input_event`; both use the same `map_*`
-    /// functions, so the two cannot drift apart key by key.
+    /// `shell::input::apply_input_event`; both are a match over the same
+    /// `InputQueue`, so the two cannot drift apart.
     pub fn handle_input(&mut self, input: &HostInput) -> bool {
         queue_input(
             input,
-            &mut self.pointer_pos,
-            &mut self.modifiers,
-            &mut self.events,
+            shell_input::InputQueue {
+                pointer_pos: &mut self.pointer_pos,
+                modifiers: &mut self.modifiers,
+                events: &mut self.events,
+            },
         )
     }
 
@@ -328,54 +330,22 @@ impl CrustyGui {
     }
 }
 
-/// [`CrustyGui::handle_input`] on its parts: the UI events `input` becomes,
-/// given where the pointer is and which modifiers are held.
-fn queue_input(
-    input: &HostInput,
-    pointer_pos: &mut Option<Pos2>,
-    modifiers: &mut Modifiers,
-    events: &mut Vec<Event>,
-) -> bool {
+/// [`CrustyGui::handle_input`] on its parts: `input` as the UI's queue
+/// takes it.
+fn queue_input(input: &HostInput, mut queue: shell_input::InputQueue<'_>) -> bool {
     match input {
-        HostInput::CursorMoved { x, y } => {
-            let pos = Pos2::new(*x, *y);
-            *pointer_pos = Some(pos);
-            events.push(Event::PointerMoved(pos));
-        }
-        HostInput::CursorLeft => {
-            *pointer_pos = None;
-            events.push(Event::PointerGone);
-        }
-        HostInput::MouseButton { button, pressed } => {
-            if let Some(pos) = *pointer_pos {
-                events.push(Event::PointerButton {
-                    pos,
-                    button: shell_input::map_mouse_button(*button),
-                    pressed: *pressed,
-                    modifiers: *modifiers,
-                });
-            }
-        }
-        HostInput::Modifiers(state) => {
-            *modifiers = shell_input::map_modifiers_state(*state);
-        }
-        HostInput::Wheel(delta) => {
-            events.push(Event::Scroll(shell_input::map_scroll(*delta)));
-        }
+        HostInput::CursorMoved { x, y } => queue.cursor_moved(Pos2::new(*x, *y)),
+        HostInput::CursorLeft => queue.cursor_left(),
+        HostInput::MouseButton { button, pressed } => queue.button(*button, *pressed),
+        HostInput::Modifiers(state) => queue.set_modifiers(*state),
+        HostInput::Wheel(delta) => queue.scroll(*delta),
         HostInput::Key {
             logical,
             text,
             pressed,
             repeat,
             ..
-        } => shell_input::push_key(
-            logical,
-            text.as_deref(),
-            *pressed,
-            *repeat,
-            *modifiers,
-            events,
-        ),
+        } => queue.key(logical, text.as_deref(), *pressed, *repeat),
         HostInput::Focused(_) | HostInput::MouseMotion { .. } => return false,
     }
     true
@@ -628,7 +598,14 @@ mod tests {
     fn queued(inputs: &[HostInput]) -> Vec<Event> {
         let (mut pointer, mut modifiers, mut events) = (None, Modifiers::empty(), Vec::new());
         for input in inputs {
-            queue_input(input, &mut pointer, &mut modifiers, &mut events);
+            queue_input(
+                input,
+                shell_input::InputQueue {
+                    pointer_pos: &mut pointer,
+                    modifiers: &mut modifiers,
+                    events: &mut events,
+                },
+            );
         }
         events
     }
@@ -738,12 +715,12 @@ mod tests {
             HostInput::Focused(false),
             HostInput::MouseMotion { dx: 1.0, dy: 2.0 },
         ] {
-            assert!(!queue_input(
-                &input,
-                &mut pointer,
-                &mut modifiers,
-                &mut events
-            ));
+            let queue = shell_input::InputQueue {
+                pointer_pos: &mut pointer,
+                modifiers: &mut modifiers,
+                events: &mut events,
+            };
+            assert!(!queue_input(&input, queue));
         }
         assert!(events.is_empty());
     }

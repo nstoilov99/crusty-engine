@@ -117,9 +117,83 @@ pub fn position_to_render(pos: &glm::Vec3) -> glm::Vec3 {
     glm::vec3(pos_yup.x, pos_yup.y, pos_yup.z)
 }
 
+/// Why a world position has no pixel on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffScreen {
+    BehindCamera,
+    OutsideView,
+}
+
+impl std::fmt::Display for OffScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            OffScreen::BehindCamera => "the position is behind the camera",
+            OffScreen::OutsideView => "the position is outside the view",
+        })
+    }
+}
+
+impl std::error::Error for OffScreen {}
+
+/// A Z-up world position as pixels inside `rect` (`[x, y, width, height]`),
+/// through a camera's view-projection matrix (Y-up, with Y down in clip
+/// space, as the renderer's projections have it).
+pub fn world_to_screen(
+    view_proj: glam::Mat4,
+    world_zup: Vec3,
+    rect: [f32; 4],
+) -> Result<[f32; 2], OffScreen> {
+    let clip = view_proj * convert_position_zup_to_yup(world_zup).extend(1.0);
+    if clip.w <= 0.0 {
+        return Err(OffScreen::BehindCamera);
+    }
+    let ndc = clip.truncate() / clip.w;
+    if ndc.x.abs() > 1.0 || ndc.y.abs() > 1.0 {
+        return Err(OffScreen::OutsideView);
+    }
+    Ok([
+        rect[0] + (ndc.x * 0.5 + 0.5) * rect[2],
+        rect[1] + (ndc.y * 0.5 + 0.5) * rect[3],
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_point_lands_inside_the_screen_rectangle() {
+        use glam::Mat4;
+        // A render-space camera at +Z looking at the origin, Y down in clip
+        // space as the renderer's projection has it.
+        let mut proj = Mat4::perspective_rh(1.0, 2.0, 0.1, 100.0);
+        proj.y_axis.y *= -1.0;
+        let view_proj = proj * Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
+        let rect = [300.0, 100.0, 800.0, 400.0];
+
+        // In Z-up terms the camera stands at X = -5 and looks along +X.
+        assert_eq!(
+            world_to_screen(view_proj, Vec3::ZERO, rect),
+            Ok([700.0, 300.0])
+        );
+        // +Y is to the right and +Z towards the top of the screen.
+        let [x, y] = world_to_screen(view_proj, Vec3::new(0.0, 1.0, 1.0), rect).expect("in view");
+        assert!(x > 700.0 && y < 300.0, "{x}, {y}");
+        assert!(x < 1100.0 && y > 100.0, "{x}, {y}");
+        // Further along +X is deeper into the view, at the same pixel.
+        assert_eq!(
+            world_to_screen(view_proj, Vec3::new(20.0, 0.0, 0.0), rect),
+            Ok([700.0, 300.0])
+        );
+        assert_eq!(
+            world_to_screen(view_proj, Vec3::new(-9.0, 0.0, 0.0), rect),
+            Err(OffScreen::BehindCamera)
+        );
+        assert_eq!(
+            world_to_screen(view_proj, Vec3::new(0.0, 50.0, 0.0), rect),
+            Err(OffScreen::OutsideView)
+        );
+    }
 
     #[test]
     fn test_position_conversion() {
