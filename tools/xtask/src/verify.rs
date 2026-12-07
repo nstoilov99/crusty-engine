@@ -511,8 +511,7 @@ mod tests {
 
     /// Empty output and golden folders for one test.
     fn dirs(test: &str) -> Dirs {
-        let base = std::env::temp_dir().join(format!("xtask_{test}_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = crate::project::scratch(test);
         let dirs = Dirs {
             out: base.join("out"),
             golden: base.join("golden"),

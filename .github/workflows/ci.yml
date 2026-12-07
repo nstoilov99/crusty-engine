@@ -81,7 +81,8 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
 
-      # Counters only: images are compared on Linux, the reference platform.
+      # Counters, and each capture drawn at its size: images are compared on
+      # Linux only, the reference platform.
       # Last, as in the Linux job, so that a failure never hides the lints.
       # The step's own time limit: `verify` has none per scenario, and the
       # job's limit would cancel the upload below with everything else.
