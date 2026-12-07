@@ -21,5 +21,6 @@ mod tree;
 
 pub use area::{
     DECORATOR_SIZE, DetachedTab, DockArea, DockResponse, DockState, ExternalDrag, TabBarSlot,
+    is_drop_target,
 };
 pub use tree::{DockNode, Leaf, Split, SplitDirection, TabId};

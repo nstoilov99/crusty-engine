@@ -27,7 +27,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{ScrollArea, TextEdit};
 
 use super::project_config::ProjectConfig;
-use super::widgets::segmented_control_named;
+use super::widgets::segmented_control;
 use crate::engine::plugins::{
     PluginCounts, PluginEntry, PluginKind, PluginOrigin, PluginSet, RegistrationPhase,
 };
@@ -542,12 +542,12 @@ pub fn plugin_manager_page(
     // The labels carry counts; the names are the filters'.
     let seg_names: Vec<&str> = ManagerFilter::ALL.iter().map(|f| f.label()).collect();
     let picked = ui.named("show", |ui| {
-        segmented_control_named(
+        segmented_control(
             ui,
             "plugin_filter",
             seg_rect,
             &seg_refs,
-            &seg_names,
+            Some(&seg_names),
             active,
             true,
         )

@@ -1390,13 +1390,23 @@ fn render_content(
 }
 
 /// An asset scrolled out of the view is not drawn, but it is in the UI
-/// tree, so that a script that asks for it is told to scroll.
-fn record_scrolled_away(ui: &mut Ui, row: &AssetRow, rect: Rect) {
+/// tree, so that a script that asks for it is told to scroll. `id` is the
+/// one its card or row has when it is drawn.
+fn record_scrolled_away(ui: &mut Ui, row: &AssetRow, id: Id) {
     if ui.ctx().recording() {
         ui.name_next(&path_name(&row.path));
-        let id = Id::new("ab_scrolled_away").with(hash_key(&row.id));
-        ui.record(id, WidgetKind::Selectable, &row.label, rect);
+        ui.record_hidden(id, WidgetKind::Selectable, &row.label);
     }
+}
+
+/// The `Id` of an asset's card in the grid view.
+fn card_id(row: &AssetRow) -> Id {
+    Id::new("ab_card").with(hash_key(&row.id))
+}
+
+/// The `Id` of an asset's row in the list view.
+fn list_row_id(row: &AssetRow) -> Id {
+    Id::new("ab_list_row").with(hash_key(&row.id))
 }
 
 // ─── grid view ──────────────────────────────────────────────────────────
@@ -1444,7 +1454,7 @@ fn render_grid(
                 );
                 let card = Rect::from_min_size(min, Vec2::new(card_w, card_h));
                 if card.max.y < clip.min.y || card.min.y > clip.max.y {
-                    record_scrolled_away(ui, row, card);
+                    record_scrolled_away(ui, row, card_id(row));
                     continue;
                 }
                 over_card |= ui.contains_pointer(card);
@@ -1469,7 +1479,7 @@ fn render_grid_card(
         &panel.renaming,
         Some(RenameTarget::Asset { id, .. }) if *id == row.id
     );
-    let card_id = Id::new("ab_card").with(hash_key(&row.id));
+    let card_id = card_id(row);
     if ui.ctx().recording() {
         ui.name_next(&path_name(&row.path));
     }
@@ -1735,7 +1745,7 @@ fn render_list_row(
     let row_rect = ui.allocate(Vec2::new(width, LIST_ROW_H));
     let clip = ui.clip_rect();
     if row_rect.max.y < clip.min.y || row_rect.min.y > clip.max.y {
-        record_scrolled_away(ui, row, row_rect);
+        record_scrolled_away(ui, row, list_row_id(row));
         return false;
     }
     let over_row = ui.contains_pointer(row_rect);
@@ -1745,7 +1755,7 @@ fn render_list_row(
         &panel.renaming,
         Some(RenameTarget::Asset { id, .. }) if *id == row.id
     );
-    let row_id = Id::new("ab_list_row").with(hash_key(&row.id));
+    let row_id = list_row_id(row);
     if ui.ctx().recording() {
         ui.name_next(&path_name(&row.path));
     }

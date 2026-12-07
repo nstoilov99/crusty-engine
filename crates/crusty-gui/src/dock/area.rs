@@ -496,6 +496,20 @@ impl DropZone {
     }
 }
 
+/// The scope the drop targets are recorded under:
+/// `dock/drop/<first tab of the leaf>/<zone>`.
+const DROP_SCOPE: [&str; 2] = ["dock", "drop"];
+
+/// True for the path of a drop target: a widget that exists only while a
+/// tab is carried ([`record_drop_targets`]).
+pub fn is_drop_target(path: &str) -> bool {
+    let mut segments = path.split('/');
+    DROP_SCOPE
+        .iter()
+        .all(|scope| segments.next() == Some(scope))
+        && segments.next().is_some()
+}
+
 /// Put where a carried tab can be dropped in the UI tree, for every leaf:
 /// `dock/drop/<first tab of the leaf>/tabs` and
 /// `…/center|north|south|east|west`. The compass is painted only in the
@@ -523,10 +537,11 @@ fn record_drop_targets(ctx: &mut Context, node: &DockNode, rect: Rect, tab_bar_h
     let body = Rect::from_min_max(Pos2::new(rect.min.x, bar_bottom), rect.max);
     let buttons =
         compass_button_rects(rect).map(|(zone, button)| (zone.name(), button.intersect(body)));
+    let [dock, drop] = DROP_SCOPE;
     for (name, target) in std::iter::once(("tabs", bar)).chain(buttons) {
         if target.width() > 0.0 && target.height() > 0.0 {
             ctx.record_under(
-                &["dock", "drop", anchor],
+                &[dock, drop, anchor],
                 name,
                 Id::ROOT.with(("dock_drop", anchor, name)),
                 crate::ui_tree::WidgetKind::Button,

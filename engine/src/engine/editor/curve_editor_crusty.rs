@@ -1235,6 +1235,7 @@ fn segmented_group(ui: &mut Ui, st: &Style, g: SegGroup) -> Option<(f32, Option<
             &format!("curve_seg_{label}"),
             seg,
             labels,
+            None,
             active.unwrap_or(usize::MAX),
             enabled,
         )

@@ -87,8 +87,9 @@ pub trait Host {
         Err("this app takes no dropped files".into())
     }
     /// What the frame just finished did that a headless run cannot do (a
-    /// tab dropped where a window would open), once. It stops the run.
-    fn script_error(&mut self) -> Option<String> {
+    /// tab dropped where a window would open). It stops the run. Taking it
+    /// clears it: a second call says `None`.
+    fn take_script_error(&mut self) -> Option<String> {
         None
     }
     /// The UI, in a build and an app that have one.
@@ -150,6 +151,7 @@ mod ui {
     use super::{Found, Widget, NO_UI};
     use rust_engine::engine::gui::crusty::Lookup;
 
+    pub use rust_engine::engine::gui::crusty::is_drop_target;
     pub use rust_engine::engine::gui::crusty::CrustyGui as Gui;
 
     pub fn point(gui: Option<&Gui>, path: &str) -> Result<[f32; 2], String> {
@@ -234,6 +236,11 @@ mod ui {
 
     /// No value of this type exists.
     pub enum Gui {}
+
+    /// No dock, so nothing is a drop target.
+    pub fn is_drop_target(_: &str) -> bool {
+        false
+    }
 
     pub fn point(_: Option<&Gui>, _: &str) -> Result<[f32; 2], String> {
         Err(NO_UI.into())
@@ -543,7 +550,7 @@ impl Replay {
                 Action::Drag { from, to } => {
                     // The dock's targets exist only once the tab has left
                     // its bar, which the nudge below does not do.
-                    if matches!(to, Target::Widget(path) if path.starts_with("dock/drop/")) {
+                    if matches!(to, Target::Widget(path) if ui::is_drop_target(path)) {
                         return fail(
                             "a dock tab is moved in single steps: MouseDown on the tab, \
                              MoveTo off its tab bar, two frames later MoveTo the target, MouseUp",

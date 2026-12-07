@@ -355,7 +355,8 @@ pub struct App {
     #[cfg(feature = "editor")]
     pending_crusty_floats: Vec<rust_engine::engine::editor::crusty_window::CrustyWindowRequest>,
     /// What a headless run did that it cannot do, for the script that drove
-    /// it there ([`replay::Host::script_error`](crate::replay::Host)).
+    /// it there ([`replay::Host::take_script_error`](crate::replay::Host)).
+    /// Only the dock sets it, and this whole module is editor-only.
     script_error: Option<String>,
     /// A dock layout can name per-file editor tabs whose documents nothing has
     /// opened — on startup it always does, since the layout is restored from
@@ -9619,7 +9620,7 @@ impl crate::replay::Host for App {
         Some(&mut self.crusty_gui)
     }
 
-    fn script_error(&mut self) -> Option<String> {
+    fn take_script_error(&mut self) -> Option<String> {
         self.script_error.take()
     }
 

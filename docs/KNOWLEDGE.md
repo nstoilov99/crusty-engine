@@ -942,11 +942,14 @@ pub struct EntityRef {
   The command palette's "File: Open Scene" also opens the Assets tab, and
   `status/Assets` closes a tab that is open.
 - **Graph nodes are `nodes/<title>`**, with `#2`, `#3` for a title another
-  node has, counted in node-id order. A transition is `<from> -> <to>`, a
-  reroute `reroute`. Pins are `nodes/<title>/in/<slug>` and `/out/<slug>`;
-  the constant of an unwired input and a property row are
-  `nodes/<title>/values/<slug>`. A title made from the node's settings
-  (`Get Speed`, `Timeline: duck_hop`) changes when they do.
+  node has, counted in node-id order; titles are compared as the segments
+  they become (`A/B` is `A|B`), and a node called `Foo#2` keeps its name.
+  A transition is `<from> -> <to>`, a reroute `reroute`. Pins are
+  `nodes/<title>/in/<slug>` and `/out/<slug>`; the constant of an unwired
+  input and a property row are `nodes/<title>/values/<slug>`. A title made
+  from the node's settings (`Get Speed`, `Timeline: duck_hop`) changes when
+  they do. `node_scope`, `pin_scope`, `payload_scope` and `values_scope`
+  in `graph_editor_crusty.rs` define the scheme.
 - **A node is clicked on its header.** That is where a press selects and
   drags it. A node whose header lies under another node is out of view.
 - **A graph opens too small to read.** With no remembered view it is

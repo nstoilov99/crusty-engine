@@ -699,7 +699,7 @@ fn scripted_frame(
         }
     }
     headless_frame(app)?;
-    if let Some(why) = app.script_error() {
+    if let Some(why) = app.take_script_error() {
         return stopped(format!("frame {frame}: {why}"));
     }
     if let Some(replay) = replay {

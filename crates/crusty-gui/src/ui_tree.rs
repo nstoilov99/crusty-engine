@@ -96,7 +96,9 @@ pub struct WidgetNode {
     pub kind: WidgetKind,
     /// The part of the widget that can be seen and clicked: its rectangle
     /// cut to the clip of the `Ui` it was drawn in. Not
-    /// [valid](Rect::is_valid) when the widget is scrolled out of view.
+    /// [valid](Rect::is_valid) when the widget is scrolled out of view, and
+    /// empty when it was not drawn at all
+    /// ([`Ui::record_hidden`](crate::context::Ui::record_hidden)).
     pub rect: Rect,
     /// The label, or what a text field or value shows when it has no label.
     pub text: String,

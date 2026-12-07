@@ -712,30 +712,23 @@ fn record_segment(
 /// `enabled = false` renders the standard disabled state (header fill, half
 /// -strength border, disabled text) and swallows clicks — rows disable, they
 /// never hide, and they must not change size doing it.
+///
+/// In the UI tree a segment is called by its label, or by its entry in
+/// `names`, one per label, for labels that change with state (`All 2`,
+/// `Enabled 1`).
 pub fn segmented_control(
     ui: &mut crusty_gui::context::Ui,
     id_source: &str,
     rect: crusty_gui::math::Rect,
     labels: &[&str],
-    active: usize,
-    enabled: bool,
-) -> Option<usize> {
-    segmented_control_named(ui, id_source, rect, labels, labels, active, enabled)
-}
-
-/// [`segmented_control`] whose segments are called `names` in the UI tree,
-/// for labels that change with state (`All 2`, `Enabled 1`).
-pub fn segmented_control_named(
-    ui: &mut crusty_gui::context::Ui,
-    id_source: &str,
-    rect: crusty_gui::math::Rect,
-    labels: &[&str],
-    names: &[&str],
+    names: Option<&[&str]>,
     active: usize,
     enabled: bool,
 ) -> Option<usize> {
     use crusty_gui::math::{Pos2, Rect, Vec2};
 
+    let names = names.unwrap_or(labels);
+    debug_assert_eq!(names.len(), labels.len(), "one name per segment");
     let style = ui.style();
     let pal = style.palette;
     let rounding = style.rounding.small;
@@ -751,7 +744,7 @@ pub fn segmented_control_named(
             Vec2::new(seg_w, rect.height()),
         );
         let is_active = i == active;
-        ui.name_next(names.get(i).copied().unwrap_or(label));
+        ui.name_next(names[i]);
         let resp = if enabled {
             let id = ui.alloc_id((id_source, i));
             let resp = ui.interact(id, seg);

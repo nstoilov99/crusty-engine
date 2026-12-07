@@ -15,7 +15,7 @@
 //! one [`ZoomLod`] value derived once per frame, never by scattered zoom
 //! comparisons.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -3077,28 +3077,66 @@ fn node_names(ui: &Ui, geoms: &[NodeGeom]) -> HashMap<u64, String> {
 }
 
 /// Each id's name, with `#2`, `#3` added to a name another id has too,
-/// counted in id order.
+/// counted in id order. Names are compared as the path segments they
+/// become (`A/B` is `A|B` there), and every title is taken before a number
+/// is given, so a node called `Foo#2` keeps its name and the second `Foo`
+/// takes the next free number.
 fn numbered_names(mut named: Vec<(u64, &str)>) -> HashMap<u64, String> {
     named.sort_by_key(|(id, _)| *id);
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    named
+    // A name is also a scope, for the node's pins: one with no letter or
+    // digit in it cannot be that.
+    let titles: Vec<(u64, String)> = named
         .into_iter()
         .map(|(id, name)| {
-            // A name is also a scope, for the node's pins: one with no
-            // letter or digit in it cannot be that.
-            let name = match crusty_gui::ui_tree::path_segment(name) {
-                Some(_) => name,
-                None => "unnamed",
+            let title = crusty_gui::ui_tree::path_segment(name);
+            (id, title.unwrap_or_else(|| "unnamed".to_string()))
+        })
+        .collect();
+    let mut taken: HashSet<String> = titles.iter().map(|(_, title)| title.clone()).collect();
+    let mut keeps_title: HashSet<&str> = HashSet::new();
+    titles
+        .iter()
+        .map(|(id, title)| {
+            if keeps_title.insert(title) {
+                return (*id, title.clone());
+            }
+            let mut n = 2;
+            let numbered = loop {
+                let candidate = format!("{title}#{n}");
+                if taken.insert(candidate.clone()) {
+                    break candidate;
+                }
+                n += 1;
             };
-            let count = seen.entry(name).or_insert(0);
-            *count += 1;
-            let name = match *count {
-                1 => name.to_string(),
-                n => format!("{name}#{n}"),
-            };
-            (id, name)
+            (*id, numbered)
         })
         .collect()
+}
+
+/// The scope every graph node's widgets are under. With the four below it
+/// is the whole of the node path scheme a replay clicks by (`KNOWLEDGE.md`
+/// ▸ Replay Gotchas).
+const NODES: &str = "nodes";
+
+/// The scope of a node's own widgets: `nodes/<title>`.
+fn node_scope(name: &str) -> [&str; 2] {
+    [NODES, name]
+}
+
+/// The scope of a node's input or output pins: `nodes/<title>/in|out`.
+fn pin_scope(name: &str, output: bool) -> [&str; 3] {
+    [NODES, name, if output { "out" } else { "in" }]
+}
+
+/// The scope of a payload field's controls: `nodes/<title>/payload/<slug>`.
+fn payload_scope<'a>(name: &'a str, slug: &'a str) -> [&'a str; 4] {
+    [NODES, name, "payload", slug]
+}
+
+/// The scope of a node's unwired constants and property rows:
+/// `nodes/<title>/values`.
+fn values_scope(name: &str) -> [&str; 3] {
+    [NODES, name, "values"]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3640,8 +3678,7 @@ fn draw_and_interact(
                 let wr =
                     Rect::from_center_size(pin.dot_center, Vec2::splat(pin.hit_w.unwrap_or(hit_w)));
                 let id = ui.alloc_id(("graph_pin", g.id, &pin.slug, pin.output));
-                let side = if pin.output { "out" } else { "in" };
-                let resp = ui.named_in(&["nodes", name_of(g.id), side], |ui| {
+                let resp = ui.named_in(&pin_scope(name_of(g.id), pin.output), |ui| {
                     ui.name_next(&pin.slug);
                     let resp = scope.interact(ui, id, wr);
                     let rect = scope.world_rect_to_screen(wr);
@@ -3752,10 +3789,11 @@ fn draw_and_interact(
     let mut drop_watch: Option<(u64, String, bool)> = None;
     for (node, pin, output, chip) in &watch_rects {
         let id = ui.alloc_id(("graph_watch_chip", *node, pin.as_str(), *output));
-        let side = if *output { "out" } else { "in" };
-        let resp = ui.named_in(&["nodes", name_of(*node), side, pin], |ui| {
-            ui.name_next("watch");
-            ui.interact(id, *chip)
+        let resp = ui.named_in(&pin_scope(name_of(*node), *output), |ui| {
+            ui.named(pin, |ui| {
+                ui.name_next("watch");
+                ui.interact(id, *chip)
+            })
         });
         if resp.hovered {
             let mut p = ui.painter();
@@ -3798,7 +3836,7 @@ fn draw_and_interact(
     let mut badge_edit: Option<(u64, bool)> = None;
     for (id, rect) in &badge_rects {
         let iid = ui.alloc_id(("graph_break_badge", *id));
-        let resp = ui.named_in(&["nodes", name_of(*id)], |ui| {
+        let resp = ui.named_in(&node_scope(name_of(*id)), |ui| {
             ui.name_next("breakpoint");
             ui.interact(iid, *rect)
         });
@@ -3848,7 +3886,7 @@ fn draw_and_interact(
                 };
                 if let Some(r) = cfg.remove {
                     let id = ui.alloc_id(("graph_payload_x", g.id, slug));
-                    let resp = ui.named_in(&["nodes", name_of(g.id), "payload", slug], |ui| {
+                    let resp = ui.named_in(&payload_scope(name_of(g.id), slug), |ui| {
                         ui.name_next("remove");
                         scope.interact(ui, id, r)
                     });
@@ -3864,7 +3902,7 @@ fn draw_and_interact(
                 // deliberately: a single press over the band still belongs to
                 // the node, so a custom event can be dragged by its own rows.
                 let id = ui.alloc_id(("graph_payload_name", g.id, slug));
-                let resp = ui.named_in(&["nodes", name_of(g.id), "payload", slug], |ui| {
+                let resp = ui.named_in(&payload_scope(name_of(g.id), slug), |ui| {
                     ui.name_next("name");
                     scope.interact(ui, id, cfg.label_box)
                 });
@@ -3888,7 +3926,7 @@ fn draw_and_interact(
             }
             if let Some(r) = g.add_field {
                 let id = ui.alloc_id(("graph_payload_add", g.id));
-                let resp = ui.named_in(&["nodes", name_of(g.id)], |ui| {
+                let resp = ui.named_in(&node_scope(name_of(g.id)), |ui| {
                     ui.name_next("add field");
                     scope.interact(ui, id, r)
                 });
@@ -4001,34 +4039,36 @@ fn draw_and_interact(
         let on_top = node_under(&geoms, header.center(), lod, &m) == Some(g.id);
         on_top.then(|| scope.world_rect_to_screen(header))
     };
+    // The node's entry in the UI tree, whether or not the canvas asked
+    // about it this frame.
+    let record_node = |ui: &mut Ui, id: Id, g: &NodeGeom, selected: bool| {
+        if ui.ctx().recording() {
+            let rect = click_rect(g).unwrap_or(Rect::ZERO);
+            if let Some(node) = ui.record(id, WidgetKind::Node, &g.name, rect) {
+                node.checked = Some(selected);
+            }
+        }
+    };
     for g in geoms.iter() {
+        let id = ui.alloc_id(("graph_node", g.id));
+        let selected = state.selection.contains(&g.id);
         // A node the canvas does not ask about this frame (it is off the
         // canvas, or a field or a menu has the pointer) is in the UI tree
         // all the same.
         if widget_claimed || !visible(g, lod, &m, vis) {
             if ui.ctx().recording() {
-                let id = Id::new(("graph_node_listed", g.id));
-                let rect = click_rect(g).unwrap_or(Rect::ZERO);
-                ui.named("nodes", |ui| {
+                ui.named(NODES, |ui| {
                     ui.name_next(name_of(g.id));
-                    if let Some(node) = ui.record(id, WidgetKind::Node, &g.name, rect) {
-                        node.checked = Some(state.selection.contains(&g.id));
-                    }
+                    record_node(ui, id, g, selected);
                 });
             }
             continue;
         }
-        let id = ui.alloc_id(("graph_node", g.id));
         let body = g.body_rect(lod, &m);
-        let resp = ui.named("nodes", |ui| {
+        let resp = ui.named(NODES, |ui| {
             ui.name_next(name_of(g.id));
             let resp = scope.interact(ui, id, body);
-            if ui.ctx().recording() {
-                let rect = click_rect(g).unwrap_or(Rect::ZERO);
-                if let Some(node) = ui.record(id, WidgetKind::Node, &g.name, rect) {
-                    node.checked = Some(state.selection.contains(&g.id));
-                }
-            }
+            record_node(ui, id, g, selected);
             resp
         });
         if resp.pressed {
@@ -7293,6 +7333,7 @@ fn graph_toolbar(
             "graph_toolbar_style",
             seg,
             &["Spline", "Manhattan", "Subway"],
+            None,
             active,
             true,
         ) {
@@ -13006,7 +13047,7 @@ fn draw_nodes(
         // `nodes/For Loop/values/first`: the constant of an input with no
         // wire, or a property row.
         let name = names.get(&node).map_or("", String::as_str);
-        ui.named_in(&["nodes", name, "values"], |ui| {
+        ui.named_in(&values_scope(name), |ui| {
             ui.named_field(&slug, |ui| {
                 inline_widget(ui, state, registry, node, &slug, cell, &kind, zoom, id)
             })
@@ -14670,6 +14711,25 @@ mod tests {
         assert_eq!(names[&1], "unnamed");
         assert_eq!(names[&2], "unnamed#2");
         assert_eq!(names[&3], "unnamed#3");
+    }
+
+    /// Two titles that become one path segment are numbered apart, and a
+    /// title that reads like a number (`Foo#2`) is never given out twice.
+    #[test]
+    fn node_names_are_unique_as_path_segments() {
+        let names = numbered_names(vec![(1, "A/B"), (2, "A|B"), (3, " A|B ")]);
+        assert_eq!(names[&1], "A|B");
+        assert_eq!(names[&2], "A|B#2");
+        assert_eq!(names[&3], "A|B#3");
+
+        let names = numbered_names(vec![(1, "Foo"), (2, "Foo"), (3, "Foo#2")]);
+        assert_eq!(names[&1], "Foo");
+        assert_eq!(names[&2], "Foo#3");
+        assert_eq!(names[&3], "Foo#2");
+        let mut all: Vec<&String> = names.values().collect();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 3);
     }
 
     #[test]

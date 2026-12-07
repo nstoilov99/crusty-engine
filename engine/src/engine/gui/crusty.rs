@@ -20,6 +20,7 @@ use crusty_gui::backend::TargetRenderer;
 use crusty_gui::context::{Context, CursorIcon};
 // Re-exported so downstream HUD code can draw without a direct crusty-gui dep.
 pub use crusty_gui::context::Ui;
+pub use crusty_gui::dock::is_drop_target;
 use crusty_gui::input::{Event, RawInput};
 pub use crusty_gui::input::{Key, Modifiers, Shortcut, DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
 #[cfg(feature = "editor")]

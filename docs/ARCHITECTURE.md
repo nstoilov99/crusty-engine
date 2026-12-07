@@ -1544,7 +1544,7 @@ replay step ──► Replay::before_frame ─────────┘      �
 | Widget paths | `crates/crusty-gui/src/ui_tree.rs` | `Ui::named` opens a scope (`Ui::named_in` several), `Ui::named_field` a labelled value row, `Ui::name_next` names one widget. A widget's default name is its label. |
 | UI tree | `Context::record_ui_tree`, `Context::ui_tree` | Off by default. When on, every widget adds an entry during the frame (`Ui::record`): path, kind, visible rectangle, text, enabled, focused, checked, value. `Ui::interact` adds one for a region drawn by hand. |
 | Click point | `Context::widget_point` | The centre of a widget's visible rectangle, or a `Lookup` saying why a click cannot reach it: missing (with the nearest paths), ambiguous, out of view, or covered by a popup, menu or window. |
-| Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app: input, a dropped file, the camera, the counters, the UI, and `script_error`, by which the app stops a run that did what a headless run cannot. |
+| Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app: input, a dropped file, the camera, the counters, the UI, and `take_script_error`, by which the app stops a run that did what a headless run cannot. |
 | Drop targets | `crates/crusty-gui/src/dock/area.rs` | While a tab is carried, `record_drop_targets` lists where it can be dropped as `dock/drop/<leaf>/<zone>`, and the carried panel is drawn under `dock/ghost/<tab>`. |
 | Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. A run its script stops exits with code 3 (`ScriptFailed`). |
 | Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: Some("…")` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
@@ -1558,10 +1558,12 @@ under `context`.
 
 What a panel draws by hand is named where it is drawn. A list names its
 rows by what they show, not by position: an entity by its name, an asset
-by its path, a graph node by its title, a plugin by its id. A hierarchy
-row, an asset or a graph node outside the visible part of its panel stays
-in the tree with an empty rectangle, so a script is told to scroll, not
-that the row is missing.
+by its path, a graph node by its title, a plugin by its id. A row that is
+scrolled out of its list and not drawn stays in the tree all the same
+(`Ui::record_hidden`, with the id the row has when drawn), with an empty
+rectangle, so a script is told to scroll, not that the row is missing. A
+graph node off the canvas is recorded with its rectangle, which the clip
+cuts to nothing.
 
 A replay delivers the input of frame N before frame N starts, as a window
 does, and looks a widget up in the tree of frame N-1. A press and its

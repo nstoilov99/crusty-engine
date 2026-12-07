@@ -8,7 +8,7 @@
 mod common;
 
 use crusty_gui::context::Ui;
-use crusty_gui::dock::{DockArea, DockNode, DockState, ExternalDrag};
+use crusty_gui::dock::{DockArea, DockNode, DockState, ExternalDrag, is_drop_target};
 use crusty_gui::id::Id;
 use crusty_gui::input::Event;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
@@ -428,7 +428,7 @@ fn a_carried_tab_is_dropped_on_a_target_by_name() {
     };
     let targets = |tree: &UiTree| -> Vec<String> {
         let all = tree.widgets.iter().map(|w| w.path.clone());
-        all.filter(|path| path.starts_with("dock/drop/")).collect()
+        all.filter(|path| is_drop_target(path)).collect()
     };
     let at = |tree: &UiTree, path: &str| tree.find(path).expect(path).center();
 
