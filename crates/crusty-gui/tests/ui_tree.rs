@@ -624,5 +624,9 @@ fn a_color_field_is_its_swatch() {
     h.run_frames(2, &mut build);
     let tree = h.ctx.ui_tree().expect("on");
     assert!(tree.find("Tint/hue").is_ok(), "{:?}", kinds(tree));
+    for field in ["Tint/r", "Tint/g", "Tint/b", "Tint/hex"] {
+        assert!(tree.find(field).is_ok(), "{field}: {:?}", kinds(tree));
+    }
+    assert_eq!(tree.unnamed().count(), 0, "{:?}", kinds(tree));
     assert!(tree.find("Tint/saturation").is_ok());
 }

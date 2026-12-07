@@ -404,7 +404,8 @@ fn build_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui, f32)) {
             None,
         );
         ui.set_cursor(Pos2::new(start.x + BUILD_LABEL_W, start.y));
-        field(ui, field_w);
+        // The label names the row's field: `Build Game/Target`.
+        ui.named_field(label.trim_end_matches(':'), |ui| field(ui, field_w));
     });
     let advanced = ui.cursor().y - top;
     if advanced < row_h {

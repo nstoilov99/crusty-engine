@@ -497,6 +497,8 @@ impl<'a> ColorPicker<'a> {
             for i in 0..n {
                 ui.label(labels[i]);
                 let before = vals[i];
+                // The channel fields are `r`, `g`, `b` and `a` under the swatch.
+                ui.name_next(&labels[i].to_lowercase());
                 DragValue::new(&mut vals[i])
                     .range(0.0..=255.0)
                     .speed(1.0)
@@ -534,6 +536,7 @@ impl<'a> ColorPicker<'a> {
                 .memory
                 .data_remove::<String>(hex_id)
                 .unwrap_or_else(|| hex_now.clone());
+            ui.name_next("hex");
             let out = TextEdit::new(&mut text).width(96.0).show_full(ui);
             if out.submitted
                 && let Some(c) = parse_hex(&text, self.alpha, self.color.a)

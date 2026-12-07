@@ -12,6 +12,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, Checkbox, ComboBox, DragValue, ScrollArea, SelectableValue, Slider, TextEdit, Toggle,
     Window,
@@ -382,6 +383,7 @@ fn shell_chrome(
         );
     }
     ui.set_cursor(Pos2::new(header.max.x - 210.0, header.min.y + 6.0));
+    ui.name_next("search");
     TextEdit::new(search).width(200.0).hint("Search…").show(ui);
 
     let content_top = header.max.y + 1.0;
@@ -410,11 +412,17 @@ fn shell_chrome(
             Pos2::new(sidebar.min.x, sidebar.min.y + 6.0 + i as f32 * CAT_ROW_H),
             Vec2::new(SIDEBAR_W, CAT_ROW_H),
         );
-        let resp = ui.interact(Id::new(id).with("cat").with(i), r);
+        let cat_id = Id::new(id).with("cat").with(i);
+        let resp = ui.named("categories", |ui| ui.interact(cat_id, r));
         if resp.clicked {
             *selected = i;
         }
         let is_sel = *selected == i && !filter.active();
+        ui.named("categories", |ui| {
+            if let Some(node) = ui.record(cat_id, WidgetKind::Selectable, name, r) {
+                node.checked = Some(is_sel);
+            }
+        });
         if is_sel {
             ui.painter().rect_filled(r, 0.0, pal.selection_fill);
         } else if resp.hovered {
@@ -620,7 +628,11 @@ fn keymap_section_header(ui: &mut Ui, label: &str, collapsed: bool) -> bool {
     let style = ui.style();
     let w = ui.available().width();
     let rect = ui.allocate(Vec2::new(w, SECTION_H));
-    let resp = ui.interact(Id::new(("keymap_sec", label)), rect);
+    let id = Id::new(("keymap_sec", label));
+    let resp = ui.interact(id, rect);
+    if let Some(node) = ui.record(id, WidgetKind::Header, label, rect) {
+        node.checked = Some(!collapsed);
+    }
     let pal = style.palette;
     ui.painter().rect_filled(rect, 0.0, pal.elevated);
     let glyph = if collapsed { "\u{25B8}" } else { "\u{25BE}" };
@@ -768,6 +780,8 @@ fn keymap_row(
                 Pos2::new(start.x + GUTTER_W + LABEL_W - 4.0, start.y),
                 Vec2::new(200.0, ROW_H),
             );
+            // A shortcut is named by its action's id: `graph.frame_selection`.
+            ui.name_next(action.id());
             if ui
                 .interact(Id::new(("keymap_chord", action.id())), hit)
                 .clicked
@@ -780,7 +794,11 @@ fn keymap_row(
         if modified {
             let right = ui.available().max.x;
             ui.set_cursor(Pos2::new(right - 26.0, start.y + 3.0));
-            if ui.button("R").clicked {
+            let reset = ui.named(action.id(), |ui| {
+                ui.name_next("reset");
+                ui.button("R").clicked
+            });
+            if reset {
                 keymap.reset(action);
                 changed = true;
             }
@@ -901,7 +919,9 @@ fn setting_row(
             None,
         );
         ui.set_cursor(Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 3.0));
-        control(ui);
+        // The row's label names its control; a second control in the row
+        // and the reset button are under it.
+        ui.named_field(label, control);
 
         let mut right_edge = right;
         if restart {
@@ -928,9 +948,12 @@ fn setting_row(
         }
         if modified {
             ui.set_cursor(Pos2::new(right_edge - RESET_W, start.y + 5.0));
-            let b = Button::new("R")
-                .exact_size(Vec2::new(RESET_W, FIELD_H))
-                .show(ui);
+            let b = ui.named(label, |ui| {
+                ui.name_next("reset");
+                Button::new("R")
+                    .exact_size(Vec2::new(RESET_W, FIELD_H))
+                    .show(ui)
+            });
             if b.hovered {
                 ui.tooltip_for(b.rect, "Reset");
             }
@@ -971,6 +994,7 @@ fn slider_drag(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32
     let slider_w = 96.0;
     Slider::new(value, range.clone()).width(slider_w).show(ui);
     ui.add_space(6.0);
+    ui.name_next("value");
     DragValue::new(value)
         .speed(span / slider_w)
         .range(range)
@@ -1472,6 +1496,7 @@ fn draw_prefs_rows(
         if setting_row(ui, f, "Translate snap", m, Some(&hint), false, |ui| {
             Checkbox::new(&mut p.grid_snap_enabled, "").show(ui);
             ui.add_space(8.0);
+            ui.name_next("value");
             drag(ui, &mut p.snap_translate, 0.05, 0.01..=100.0, " m");
         }) {
             p.grid_snap_enabled = d.grid_snap_enabled;
@@ -1483,6 +1508,7 @@ fn draw_prefs_rows(
         if setting_row(ui, f, "Rotate snap", m, Some(&hint), false, |ui| {
             Checkbox::new(&mut p.rotation_snap_enabled, "").show(ui);
             ui.add_space(8.0);
+            ui.name_next("value");
             drag(ui, &mut p.snap_rotate, 0.5, 1.0..=90.0, "°");
         }) {
             p.rotation_snap_enabled = d.rotation_snap_enabled;
@@ -1493,6 +1519,7 @@ fn draw_prefs_rows(
         if setting_row(ui, f, "Scale snap", m, Some(&hint), false, |ui| {
             Checkbox::new(&mut p.scale_snap_enabled, "").show(ui);
             ui.add_space(8.0);
+            ui.name_next("value");
             drag(ui, &mut p.snap_scale, 0.01, 0.01..=10.0, "");
         }) {
             p.scale_snap_enabled = d.scale_snap_enabled;
@@ -1781,83 +1808,87 @@ fn draw_graph_rows(ui: &mut Ui, f: &Filter, p: &mut EditorPrefs, d: &EditorPrefs
 
     // -- Execution wires --------------------------------------------------
     section_bar(ui, "Execution wires");
-    let m = p.graph.wires.exec_overwrite.is_some() != dw.exec_overwrite.is_some();
-    let mut override_on = p.graph.wires.exec_overwrite.is_some();
-    if gated_row(
-        ui,
-        f,
-        "Override style for exec wires",
-        m,
-        Some("default off"),
-        ortho,
-        |ui, on| {
-            if Checkbox::new(&mut override_on, "")
-                .enabled(on)
-                .show(ui)
-                .clicked
-                && on
-            {
-                p.graph.wires.exec_overwrite = override_on.then(ExecWirePrefs::default);
-            }
-        },
-    ) {
-        p.graph.wires.exec_overwrite = dw.exec_overwrite;
-    }
-    // The rule nests: these disable while Override is off (and, above that,
-    // while the base style is Spline).
-    let exec_on = ortho && p.graph.wires.exec_overwrite.is_some();
-    let mut exec = p.graph.wires.exec_overwrite.unwrap_or_default();
-    let de = ExecWirePrefs::default();
-
-    let m = exec.style != de.style;
-    let hint = format!("default {}", de.style.label());
-    if gated_row(ui, f, "Wire style", m, Some(&hint), exec_on, |ui, on| {
-        choice_body(
+    // This section has the rows of "Wires" over again: its rows are under
+    // its name in the UI tree.
+    ui.named("Execution wires", |ui| {
+        let m = p.graph.wires.exec_overwrite.is_some() != dw.exec_overwrite.is_some();
+        let mut override_on = p.graph.wires.exec_overwrite.is_some();
+        if gated_row(
             ui,
-            "gp_exec_style",
-            on,
-            &mut exec.style,
-            &WireStyle::ALL,
-            &["Spline", "Manhattan", "Subway"],
-        );
-    }) {
-        exec.style = de.style;
-    }
+            f,
+            "Override style for exec wires",
+            m,
+            Some("default off"),
+            ortho,
+            |ui, on| {
+                if Checkbox::new(&mut override_on, "")
+                    .enabled(on)
+                    .show(ui)
+                    .clicked
+                    && on
+                {
+                    p.graph.wires.exec_overwrite = override_on.then(ExecWirePrefs::default);
+                }
+            },
+        ) {
+            p.graph.wires.exec_overwrite = dw.exec_overwrite;
+        }
+        // The rule nests: these disable while Override is off (and, above that,
+        // while the base style is Spline).
+        let exec_on = ortho && p.graph.wires.exec_overwrite.is_some();
+        let mut exec = p.graph.wires.exec_overwrite.unwrap_or_default();
+        let de = ExecWirePrefs::default();
 
-    let m = exec.turn_anchor != de.turn_anchor;
-    let hint = format!("default {}", de.turn_anchor.label());
-    if gated_row(ui, f, "Turn anchor", m, Some(&hint), exec_on, |ui, on| {
-        choice_body(
-            ui,
-            "gp_exec_anchor",
-            on,
-            &mut exec.turn_anchor,
-            &TurnAnchor::ALL,
-            &["Target", "Source"],
-        );
-    }) {
-        exec.turn_anchor = de.turn_anchor;
-    }
+        let m = exec.style != de.style;
+        let hint = format!("default {}", de.style.label());
+        if gated_row(ui, f, "Wire style", m, Some(&hint), exec_on, |ui, on| {
+            choice_body(
+                ui,
+                "gp_exec_style",
+                on,
+                &mut exec.style,
+                &WireStyle::ALL,
+                &["Spline", "Manhattan", "Subway"],
+            );
+        }) {
+            exec.style = de.style;
+        }
 
-    let m = exec.priority != de.priority;
-    let hint = format!("default {}", de.priority.label());
-    if gated_row(ui, f, "Turn priority", m, Some(&hint), exec_on, |ui, on| {
-        choice_body(
-            ui,
-            "gp_exec_priority",
-            on,
-            &mut exec.priority,
-            &TurnPriority::ALL,
-            &["None", "Node", "Pin"],
-        );
-    }) {
-        exec.priority = de.priority;
-    }
-    // Only write back while the override is live, so editing the sub-rows can
-    // never resurrect a disabled override.
-    if exec_on && p.graph.wires.exec_overwrite != Some(exec) {
-        p.graph.wires.exec_overwrite = Some(exec);
-    }
+        let m = exec.turn_anchor != de.turn_anchor;
+        let hint = format!("default {}", de.turn_anchor.label());
+        if gated_row(ui, f, "Turn anchor", m, Some(&hint), exec_on, |ui, on| {
+            choice_body(
+                ui,
+                "gp_exec_anchor",
+                on,
+                &mut exec.turn_anchor,
+                &TurnAnchor::ALL,
+                &["Target", "Source"],
+            );
+        }) {
+            exec.turn_anchor = de.turn_anchor;
+        }
+
+        let m = exec.priority != de.priority;
+        let hint = format!("default {}", de.priority.label());
+        if gated_row(ui, f, "Turn priority", m, Some(&hint), exec_on, |ui, on| {
+            choice_body(
+                ui,
+                "gp_exec_priority",
+                on,
+                &mut exec.priority,
+                &TurnPriority::ALL,
+                &["None", "Node", "Pin"],
+            );
+        }) {
+            exec.priority = de.priority;
+        }
+        // Only write back while the override is live, so editing the sub-rows can
+        // never resurrect a disabled override.
+        if exec_on && p.graph.wires.exec_overwrite != Some(exec) {
+            p.graph.wires.exec_overwrite = Some(exec);
+        }
+    });
 
     // -- Bundling ---------------------------------------------------------
     section_bar(ui, "Bundling");

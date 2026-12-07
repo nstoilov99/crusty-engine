@@ -720,6 +720,274 @@ mod editor {
         }
     }
 
+    /// Steps that click each of `categories` in the settings window
+    /// `window` and check its page, from `frame`: five frames each.
+    fn each_category(window: &str, categories: &[&str], frame: u64) -> String {
+        let mut steps = String::new();
+        for (i, category) in categories.iter().enumerate() {
+            let at = frame + i as u64 * 5;
+            steps += &format!(
+                "(frame: {at}, do: Click(widget: \"{window}/categories/{category}\")),
+                 (frame: {}, do: AssertNamed),",
+                at + 4
+            );
+        }
+        steps
+    }
+
+    /// Editor Preferences and Project Settings, page by page. The Plugins
+    /// page of Project Settings is the plugin manager.
+    #[test]
+    fn the_settings_windows_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let preferences = [
+            "Appearance",
+            "Viewport",
+            "Snapping",
+            "Editing",
+            "Asset Browser",
+            "Console",
+            "Play",
+            "Performance",
+            "Keyboard Shortcuts",
+            "Graph",
+        ];
+        let project = [
+            "Project",
+            "Maps & Modes",
+            "Physics",
+            "Networking",
+            "Streaming",
+            "Build",
+            "Plugins",
+        ];
+        for (name, item, window, categories, known) in [
+            (
+                "walk-preferences",
+                "Editor Preferences…",
+                "Editor Preferences",
+                &preferences[..],
+                // The last page is Graph, whose two wire sections have the
+                // same rows.
+                [
+                    "Editor Preferences/Wire style/Manhattan",
+                    "Editor Preferences/Execution wires/Wire style/Manhattan",
+                ],
+            ),
+            (
+                "walk-project-settings",
+                "Project Settings…",
+                "Project Settings",
+                &project[..],
+                [
+                    "Project Settings/show/Enabled",
+                    "Project Settings/plugins/physics_rapier/enabled",
+                ],
+            ),
+        ] {
+            let steps = format!(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"menu/Edit\")),
+                (frame: 7, do: Click(widget: \"menu/Edit/{item}\")),
+                (frame: 11, do: AssertNamed),
+                {pages}
+            ])",
+                pages = each_category(window, categories, 12),
+            );
+            let frames = 12 + categories.len() as u64 * 5 + 2;
+            let tree = dump(name, &frames.to_string(), Some(&steps));
+            let paths = paths(&tree);
+            for path in known {
+                assert!(paths.contains(&path), "no widget '{path}' among {paths:#?}");
+            }
+        }
+    }
+
+    /// The dialogs: Build Game, the command palette, Save Scene As, a
+    /// toast, Anim Events, and Import, which a dropped model file opens.
+    /// Each is opened, checked and closed without its action.
+    #[test]
+    fn the_dialogs_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"menu/File\")),
+            (frame: 7, do: Click(widget: \"menu/File/Build Game\")),
+            (frame: 12, do: AssertNamed),
+            (frame: 12, do: AssertWidget(widget: \"menu/File/Build Game/Target\", value: \"Standalone\")),
+            (frame: 13, do: Tap(key: Escape)),
+            (frame: 15, do: Tap(key: Escape)),
+
+            (frame: 18, do: Click(widget: \"status/command\")),
+            (frame: 23, do: AssertNamed),
+            (frame: 24, do: Type(\"Save Scene As\")),
+            (frame: 27, do: AssertWidget(widget: \"command palette/File: Save Scene As\", checked: true)),
+            (frame: 28, do: Tap(key: Enter)),
+            (frame: 34, do: AssertNamed),
+            (frame: 34, do: AssertWidget(widget: \"Save Scene As/name\", value: \"locomotion_demo\")),
+            (frame: 35, do: Click(widget: \"Save Scene As/Cancel\")),
+
+            // A command the editor does not have yet answers with a toast
+            // (and this one opens the Assets tab, which Anim Events needs).
+            (frame: 40, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+            (frame: 45, do: Type(\"Open Scene\")),
+            (frame: 48, do: Tap(key: Enter)),
+            (frame: 54, do: AssertNamed),
+            (frame: 54, do: AssertWidget(widget: \"toasts/1\")),
+            (frame: 55, do: Click(widget: \"toasts/1/close\")),
+            (frame: 60, do: AssertWidget(widget: \"toasts/1\", exists: false)),
+
+            (frame: 61, do: DropFiles([\"content/Defeated.fbx\"])),
+            (frame: 68, do: AssertNamed),
+            (frame: 68, do: AssertWidget(widget: \"Import Model/Up Axis\")),
+            (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
+            (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
+
+            (frame: 75, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
+            {open}
+            (frame: 98, do: AssertNamed),
+            (frame: 99, do: Click(widget: \"Anim Events/Add Marker\")),
+            (frame: 104, do: AssertNamed),
+            (frame: 104, do: AssertWidget(widget: \"Anim Events/markers/1/time\")),
+            (frame: 105, do: Click(widget: \"Anim Events/Cancel\")),
+            (frame: 110, do: AssertWidget(widget: \"Anim Events\", exists: false)),
+        ])",
+            open = open_asset(80, "Defeated.anim"),
+        );
+        dump("walk-dialogs", "112", Some(&steps));
+    }
+
+    /// The popups of the default layout: a tab's menu, the Hierarchy's add
+    /// menu and rename field, the play settings, a colour picker and the
+    /// Inspector's Add Component menu.
+    #[test]
+    fn the_popups_of_the_default_layout_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        dump(
+            "walk-popups",
+            "62",
+            Some(
+                "(steps: [
+                (frame: 3, do: RightClick(widget: \"dock/tabs/console\")),
+                (frame: 8, do: AssertNamed),
+                (frame: 9, do: Tap(key: Escape)),
+                (frame: 12, do: Click(widget: \"dock/hierarchy/add\")),
+                (frame: 17, do: AssertNamed),
+                (frame: 18, do: Tap(key: Escape)),
+                (frame: 21, do: Click(widget: \"menu/play settings\")),
+                (frame: 26, do: AssertNamed),
+                (frame: 27, do: Tap(key: Escape)),
+                (frame: 30, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+                (frame: 34, do: Tap(key: F2)),
+                (frame: 39, do: AssertNamed),
+                (frame: 39, do: AssertWidget(widget: \"dock/hierarchy/entities/Sun/rename\", value: \"Sun\")),
+                (frame: 40, do: Tap(key: Escape)),
+                (frame: 43, do: Click(widget: \"dock/inspector/add component\")),
+                (frame: 49, do: AssertNamed),
+                (frame: 49, do: AssertWidget(widget: \"dock/inspector/add component/Mesh Renderer\")),
+                (frame: 50, do: Tap(key: Escape)),
+                (frame: 53, do: Click(widget: \"dock/inspector/Directional Light/Color\")),
+                (frame: 60, do: AssertNamed),
+                (frame: 60, do: AssertWidget(widget: \"dock/inspector/Directional Light/Color/hex\", value: \"#FFFFFF\")),
+                (frame: 60, do: AssertWidget(widget: \"dock/inspector/Directional Light/Color/r\", value: \"255\")),
+            ])",
+            ),
+        );
+    }
+
+    /// Every component's section of the Inspector: the ones the scene has,
+    /// and each of the others added from the Add Component menu. Nothing
+    /// is saved.
+    #[test]
+    fn every_inspector_section_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        // A filter that matches no row hides every section, so the menu's
+        // button stays where it is while sections are added behind it.
+        let add_all = |steps: &mut String, frame: &mut u64, components: &[&str]| {
+            *steps += &format!(
+                "(frame: {}, do: Click(widget: \"dock/inspector/filter\")),
+                 (frame: {}, do: Type(\"zzz\")),",
+                *frame,
+                *frame + 4
+            );
+            *frame += 7;
+            for component in components {
+                *steps += &format!(
+                    "(frame: {}, do: Click(widget: \"dock/inspector/add component\")),
+                     (frame: {}, do: Click(widget: \"dock/inspector/add component/{component}\")),",
+                    *frame,
+                    *frame + 4
+                );
+                *frame += 8;
+            }
+            *steps += &format!(
+                "(frame: {}, do: Click(widget: \"dock/inspector/filter\")),
+                 (frame: {}, do: Tap(key: KeyA, with: [ControlLeft])),
+                 (frame: {}, do: Tap(key: Backspace)),
+                 (frame: {}, do: AssertNamed),",
+                *frame,
+                *frame + 3,
+                *frame + 5,
+                *frame + 9
+            );
+            *frame += 9;
+            for component in components {
+                *steps += &format!(
+                    "(frame: {}, do: AssertWidget(widget: \"dock/inspector/{component}\")),",
+                    *frame
+                );
+            }
+            *frame += 1;
+        };
+        let mut steps = String::from(
+            "(frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
+             (frame: 8, do: AssertNamed),
+             (frame: 9, do: Click(widget: \"dock/inspector/Mesh Renderer/Mesh\")),
+             (frame: 15, do: AssertNamed),
+             (frame: 15, do: AssertWidget(widget: \"dock/inspector/Mesh Renderer/Mesh/__primitive__|Cube\", checked: true)),
+             (frame: 16, do: Tap(key: Escape)),
+             (frame: 19, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+             (frame: 24, do: AssertNamed),
+             (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
+             (frame: 25, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
+             (frame: 30, do: AssertNamed),",
+        );
+        let mut frame = 31;
+        add_all(
+            &mut steps,
+            &mut frame,
+            &[
+                "Mesh Renderer",
+                "Rigid Body",
+                "Collider",
+                "Graph Runner",
+                "Anim Graph Runner",
+                "Audio Emitter",
+                "Audio Listener",
+                "Static Collision",
+                "Character Movement",
+                "Player Input",
+                "Particle Effect",
+            ],
+        );
+        // A point light cannot share an entity with a camera.
+        steps += &format!(
+            "(frame: {frame}, do: Click(widget: \"dock/hierarchy/entities/Stair Landing\")),"
+        );
+        frame += 5;
+        add_all(&mut steps, &mut frame, &["Point Light"]);
+        let steps = format!("(steps: [{steps}])");
+        dump("walk-inspector", &(frame + 1).to_string(), Some(&steps));
+    }
+
     /// Each menu of the menu bar, open.
     #[test]
     fn every_menu_of_the_menu_bar_is_named() {

@@ -27,7 +27,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{ScrollArea, TextEdit};
 
 use super::project_config::ProjectConfig;
-use super::widgets::segmented_control;
+use super::widgets::segmented_control_named;
 use crate::engine::plugins::{
     PluginCounts, PluginEntry, PluginKind, PluginOrigin, PluginSet, RegistrationPhase,
 };
@@ -520,6 +520,7 @@ pub fn plugin_manager_page(
         pal.stroke,
     );
     ui.set_cursor(Pos2::new(filter_rect.min.x + 10.0, filter_rect.min.y + 8.0));
+    ui.name_next("filter");
     TextEdit::new(&mut state.search)
         .width(224.0)
         .hint("Filter plugins  (Ctrl+F)")
@@ -538,7 +539,20 @@ pub fn plugin_manager_page(
         .iter()
         .position(|f| *f == state.filter)
         .unwrap_or(0);
-    if let Some(i) = segmented_control(ui, "plugin_filter", seg_rect, &seg_refs, active, true) {
+    // The labels carry counts; the names are the filters'.
+    let seg_names: Vec<&str> = ManagerFilter::ALL.iter().map(|f| f.label()).collect();
+    let picked = ui.named("show", |ui| {
+        segmented_control_named(
+            ui,
+            "plugin_filter",
+            seg_rect,
+            &seg_refs,
+            &seg_names,
+            active,
+            true,
+        )
+    });
+    if let Some(i) = picked {
         state.filter = ManagerFilter::ALL[i];
     }
 
@@ -570,6 +584,7 @@ pub fn plugin_manager_page(
             Pos2::new(banner.max.x - 108.0, banner.min.y + 6.0),
             Vec2::new(96.0, 20.0),
         );
+        ui.name_next("relaunch");
         let resp = ui.interact(Id::new("plugin_relaunch"), btn);
         if resp.hovered {
             ui.painter()
@@ -728,7 +743,9 @@ fn draw_cascade(
     let confirm = Rect::from_min_size(Pos2::new(x, y), Vec2::new(150.0, 24.0));
     let cancel = Rect::from_min_size(Pos2::new(x + 158.0, y), Vec2::new(90.0, 24.0));
     for (rect, label, danger) in [(confirm, "Disable anyway", true), (cancel, "Cancel", false)] {
-        let resp = ui.interact(Id::new("cascade").with(label), rect);
+        let id = Id::new("cascade").with(label);
+        let resp = ui.interact(id, rect);
+        ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, label, rect);
         if resp.hovered {
             ui.painter()
                 .rect_filled(rect, style.rounding.small, pal.hover);
@@ -825,7 +842,18 @@ fn draw_list(
 
         let rect = Rect::from_min_size(Pos2::new(list.min.x, y), Vec2::new(list.width(), ROW_H));
         let selected = state.selected.as_deref() == Some(row.id.as_str());
-        let resp = ui.interact(Id::new("plugin_row").with(&row.id), rect);
+        // A plugin is named by its id: `plugins/physics_rapier`, with its
+        // switch at `plugins/physics_rapier/enabled`.
+        let row_id = Id::new("plugin_row").with(&row.id);
+        let resp = ui.named("plugins", |ui| {
+            ui.name_next(&row.id);
+            let resp = ui.interact(row_id, rect);
+            let kind = crusty_gui::ui_tree::WidgetKind::Selectable;
+            if let Some(node) = ui.record(row_id, kind, &row.id, rect) {
+                node.checked = Some(selected);
+            }
+            resp
+        });
         if selected {
             ui.painter().rect_filled(rect, 0.0, pal.selection_fill);
         } else if resp.hovered {
@@ -952,7 +980,17 @@ fn draw_list(
             Pos2::new(rect.max.x - 46.0, rect.center().y - 8.0),
             Vec2::new(30.0, 16.0),
         );
-        let tg_resp = ui.interact(Id::new("plugin_toggle").with(&row.id), tg);
+        let toggle_id = Id::new("plugin_toggle").with(&row.id);
+        let tg_resp = ui.named_in(&["plugins", &row.id], |ui| {
+            ui.name_next("enabled");
+            let resp = ui.interact(toggle_id, tg);
+            let kind = crusty_gui::ui_tree::WidgetKind::Toggle;
+            if let Some(node) = ui.record(toggle_id, kind, "", tg) {
+                node.checked = Some(on);
+                node.enabled = !locked;
+            }
+            resp
+        });
         let (fill, border) = if locked {
             (pal.input, pal.stroke)
         } else if on {

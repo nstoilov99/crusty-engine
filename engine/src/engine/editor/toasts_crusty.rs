@@ -58,7 +58,7 @@ pub fn toasts_panel(ui: &mut Ui, screen_rect: Rect, stack: &mut ToastStack, them
     ui.set_area(Some(area_id));
 
     let mut remove = None;
-    for (idx, rect) in &rects {
+    for (shown, (idx, rect)) in rects.iter().enumerate() {
         let toast = &stack.as_slice()[*idx];
         let rail_color = match toast.kind {
             ToastKind::Info => theme.palette.status.info,
@@ -73,7 +73,18 @@ pub fn toasts_panel(ui: &mut Ui, screen_rect: Rect, stack: &mut ToastStack, them
             Vec2::splat(16.0),
         );
         let close_id = ui.alloc_id(("toast_close", *idx));
-        let resp = ui.interact(close_id, close);
+        // `toasts/1` is the newest toast, with its message as its text,
+        // and `toasts/1/close` its button.
+        let place = (shown + 1).to_string();
+        let resp = ui.named("toasts", |ui| {
+            ui.name_next(&place);
+            let kind = crusty_gui::ui_tree::WidgetKind::Label;
+            ui.record(close_id.with("toast"), kind, &message, *rect);
+            ui.named(&place, |ui| {
+                ui.name_next("close");
+                ui.interact(close_id, close)
+            })
+        });
         if resp.clicked {
             remove = Some(*idx);
         }

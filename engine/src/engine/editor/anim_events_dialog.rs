@@ -74,6 +74,8 @@ pub fn anim_events_dialog_panel(ui: &mut Ui, dlg: &mut AnimEventsDialog) -> Anim
     let mut action = AnimEventsAction::None;
     let dim = ui.style().palette.text_secondary;
 
+    // The title names the file; the window is `Anim Events` whichever it is.
+    ui.name_next("Anim Events");
     Window::new(format!("Anim Events: {}", dlg.relative))
         .modal(true)
         .resizable(false)
@@ -85,6 +87,7 @@ pub fn anim_events_dialog_panel(ui: &mut Ui, dlg: &mut AnimEventsDialog) -> Anim
             if dlg.clips.len() > 1 {
                 ui.horizontal(|ui| {
                     Label::new("Clip:").show(ui);
+                    ui.name_next("clip");
                     ComboBox::new("anim_events_clip")
                         .selected_text(&dlg.clips[dlg.selected].name)
                         .width(200.0)
@@ -111,20 +114,25 @@ pub fn anim_events_dialog_panel(ui: &mut Ui, dlg: &mut AnimEventsDialog) -> Anim
 
             let mut remove: Option<usize> = None;
             for (i, ev) in clip.events.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    DragValue::new(&mut ev.time_seconds)
-                        .speed(0.01)
-                        .range(0.0..=duration)
-                        .decimals(2)
-                        .min_decimals(2)
-                        .width(70.0)
-                        .show(ui);
-                    ui.add_space(6.0);
-                    TextEdit::new(&mut ev.name).width(200.0).show_full(ui);
-                    ui.add_space(6.0);
-                    if Button::new("Remove").ghost().show(ui).clicked {
-                        remove = Some(i);
-                    }
+                // `Anim Events/markers/1/time`, `…/name`, `…/Remove`.
+                ui.named_in(&["markers", &(i + 1).to_string()], |ui| {
+                    ui.horizontal(|ui| {
+                        ui.name_next("time");
+                        DragValue::new(&mut ev.time_seconds)
+                            .speed(0.01)
+                            .range(0.0..=duration)
+                            .decimals(2)
+                            .min_decimals(2)
+                            .width(70.0)
+                            .show(ui);
+                        ui.add_space(6.0);
+                        ui.name_next("name");
+                        TextEdit::new(&mut ev.name).width(200.0).show_full(ui);
+                        ui.add_space(6.0);
+                        if Button::new("Remove").ghost().show(ui).clicked {
+                            remove = Some(i);
+                        }
+                    })
                 });
             }
             if let Some(i) = remove {

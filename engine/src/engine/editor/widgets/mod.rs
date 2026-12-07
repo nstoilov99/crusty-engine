@@ -720,6 +720,20 @@ pub fn segmented_control(
     active: usize,
     enabled: bool,
 ) -> Option<usize> {
+    segmented_control_named(ui, id_source, rect, labels, labels, active, enabled)
+}
+
+/// [`segmented_control`] whose segments are called `names` in the UI tree,
+/// for labels that change with state (`All 2`, `Enabled 1`).
+pub fn segmented_control_named(
+    ui: &mut crusty_gui::context::Ui,
+    id_source: &str,
+    rect: crusty_gui::math::Rect,
+    labels: &[&str],
+    names: &[&str],
+    active: usize,
+    enabled: bool,
+) -> Option<usize> {
     use crusty_gui::math::{Pos2, Rect, Vec2};
 
     let style = ui.style();
@@ -737,6 +751,7 @@ pub fn segmented_control(
             Vec2::new(seg_w, rect.height()),
         );
         let is_active = i == active;
+        ui.name_next(names.get(i).copied().unwrap_or(label));
         let resp = if enabled {
             let id = ui.alloc_id((id_source, i));
             let resp = ui.interact(id, seg);

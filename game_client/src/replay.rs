@@ -25,6 +25,7 @@
 //! | `Tap` | N, N+1 | `with` keys and the key down; then all of them up |
 //! | `Type` | N | The text, into whichever field has focus |
 //! | `MoveTo`, `MouseDown`, `MouseUp`, `Scroll` | N | One pointer event |
+//! | `DropFiles` | N | The files, dropped on the window as from a file manager |
 //! | `Click`, `RightClick`, `ViewportClick` | N to N+2 | Move, press, release |
 //! | `DoubleClick` | N to N+4 | Move, press, release, press, release |
 //! | `Drag` | N to N+5 | Move to `from`, press, nudge, move to `to`, hold, release |
@@ -80,6 +81,10 @@ pub trait Host {
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String>;
     /// A render counter of the frame just finished.
     fn counter(&self, name: &str) -> Option<u64>;
+    /// Drop a file on the window, as a file manager does.
+    fn drop_file(&mut self, path: &Path) -> Result<(), String> {
+        ui::drop_file(self.gui_mut(), path)
+    }
     /// What the frame just finished did that a headless run cannot do (a
     /// tab dropped where a window would open), once. It stops the run.
     fn script_error(&mut self) -> Option<String> {
@@ -185,6 +190,12 @@ mod ui {
         tree.map(|tree| tree.problems.clone()).unwrap_or_default()
     }
 
+    pub fn drop_file(gui: Option<&mut Gui>, path: &std::path::Path) -> Result<(), String> {
+        let dropped = winit::event::WindowEvent::DroppedFile(path.to_path_buf());
+        gui.ok_or(NO_UI)?.handle_file_event(&dropped);
+        Ok(())
+    }
+
     pub fn names(gui: Option<&Gui>) -> Result<(), String> {
         let tree = gui.ok_or(NO_UI)?.context().ui_tree();
         let tree = tree.ok_or("the UI tree is not being recorded")?;
@@ -241,6 +252,10 @@ mod ui {
 
     pub fn problems(_: Option<&Gui>) -> Vec<String> {
         Vec::new()
+    }
+
+    pub fn drop_file(_: Option<&mut Gui>, _: &std::path::Path) -> Result<(), String> {
+        Err(NO_UI.into())
     }
 
     pub fn names(_: Option<&Gui>) -> Result<(), String> {
@@ -301,6 +316,11 @@ enum Action {
     MouseUp(MouseButton),
     /// Wheel lines; positive scrolls up.
     Scroll(f32),
+    /// Paths from the working directory, dropped on the window together.
+    /// What the app does with them is the app's: the editor opens the
+    /// Import dialog for a model file and copies any other file into the
+    /// folder the Assets tab shows.
+    DropFiles(Vec<String>),
     Click {
         widget: String,
     },
@@ -414,6 +434,7 @@ enum Op {
     Nudge(f32, f32),
     Button(winit::event::MouseButton, bool),
     Scroll(f32),
+    DropFile(String),
 }
 
 /// A parsed replay and where it is in its run.
@@ -507,6 +528,13 @@ impl Replay {
                     1,
                 ),
                 Action::Scroll(lines) => (vec![(0, Op::Scroll(*lines))], 1),
+                Action::DropFiles(files) => {
+                    if files.is_empty() {
+                        return fail("name at least one file");
+                    }
+                    let drops = files.iter().map(|file| (0, Op::DropFile(file.clone())));
+                    (drops.collect(), 0)
+                }
                 Action::Click { widget } => (click(widget_target(widget), MouseButton::Left, 1), 3),
                 Action::RightClick { widget } => {
                     (click(widget_target(widget), MouseButton::Right, 1), 3)
@@ -669,6 +697,13 @@ impl Replay {
             }
             Op::Scroll(lines) => {
                 host.input(&HostInput::Wheel(MouseScrollDelta::LineDelta(0.0, lines)));
+            }
+            Op::DropFile(file) => {
+                let path = Path::new(&file);
+                if !path.is_file() {
+                    return Err(format!("'{file}' is not a file"));
+                }
+                host.drop_file(path)?;
             }
         }
         Ok(())
@@ -984,6 +1019,11 @@ mod tests {
 
         fn ui_names(&self) -> Result<(), String> {
             self.unnamed.map_or(Ok(()), |why| Err(why.to_string()))
+        }
+
+        fn drop_file(&mut self, path: &Path) -> Result<(), String> {
+            self.log.push(format!("drop {}", path.display()));
+            Ok(())
         }
 
         fn gui(&self) -> Option<&Gui> {
@@ -1309,6 +1349,26 @@ mod tests {
                 "AssertNamed",
             ]
         );
+    }
+
+    /// The files of one `DropFiles` arrive before the same frame; a path
+    /// that is no file stops the run instead of dropping nothing.
+    #[test]
+    fn dropped_files_are_handed_to_the_host() {
+        // Tests run in the crate's directory, where these two files are.
+        let text = "(steps: [(frame: 2, do: DropFiles([\"Cargo.toml\", \"build.rs\"]))])";
+        let mut replay = Replay::parse(text, DT).expect("parses");
+        let mut host = Fake::default();
+        assert_eq!(replay.before_frame(1, &mut host), Ok(()));
+        assert_eq!(host.log, Vec::<String>::new());
+        assert_eq!(replay.before_frame(2, &mut host), Ok(()));
+        assert_eq!(host.log, ["drop Cargo.toml", "drop build.rs"]);
+
+        let missing = "(steps: [(frame: 0, do: DropFiles([\"no/such.fbx\"]))])";
+        let mut replay = Replay::parse(missing, DT).expect("parses");
+        let error = replay.before_frame(0, &mut host).expect_err("refused");
+        assert!(error.ends_with("'no/such.fbx' is not a file"), "{error}");
+        assert!(Replay::parse("(steps: [(frame: 0, do: DropFiles([]))])", DT).is_err());
     }
 
     #[test]
