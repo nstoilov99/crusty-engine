@@ -3387,6 +3387,162 @@ with it is in the two PR descriptions. What the reviews changed most:
   `record_scope`/`end_scope` as a pair where a closure form would pair
   itself, and the US keyboard table living in `game_client/src/replay.rs`.
 
+### M11.5 Windowed smoke test and the agent entry point
+**Status:** ✅ **Complete** (2026-12-07), in two PRs:
+[#26](https://github.com/nstoilov99/crusty-engine/pull/26) (the `--smoke`
+flag, `cargo xtask smoke`, the Linux job and the agent entry point) and
+[#27](https://github.com/nstoilov99/crusty-engine/pull/27) (everything on
+Windows). Verified live on the agent machine and in both CI jobs, on Mesa's
+lavapipe. Not run on a real GPU; M11.6 owns that.
+
+**Goal:** the real window and swapchain path is exercised on both systems,
+and agents have one documented way to check their work.
+
+**What the roadmap said and what was true.** Checked against `15c7051`
+(part 1) and `0c97e47` (part 2):
+
+- **"The windowed client and editor run 120 frames … and exit 0."** A
+  windowed run never ended by itself and never failed: a frame that could
+  not render printed and went on, and a failed start exited 0. The verdict
+  had to be built (`Smoke`), and the render thread had to report its
+  failures (`RenderHealth`): 16 of its failure paths ended in a
+  `log::error!` that no logger printed.
+- **"Resize once."** The first plan checked that the window reports the
+  new size. That passes with a stale swapchain. The verdict needs a
+  swapchain of the new size and frames presented to it, and on Windows that
+  is what failed.
+- **"Try Mesa's lavapipe build for Windows; if that does not work within a
+  day …"** It worked on the second probe run, within an hour. The hosted job
+  runs `verify` and `smoke`; nothing is deferred to M11.6 except a real GPU.
+- **"Windows runtime proof for everything in M11.2–M11.4."** Two things
+  were broken on Windows and no test had seen them, because every device
+  test skipped there: the swapchain did not follow a resize on a driver
+  that does not report it, and one editor widget was named with a
+  backslash.
+
+**Commit map**
+
+| PR | Commit | Package |
+|---|---|---|
+| #26 | `4ae2fc2` | The `--smoke` flag and its verdict; `RenderHealth` and `fault!`; a failed windowed start exits 1; `shutdown` drops the response channel before the join |
+| #26 | `d90f709` | `cargo xtask smoke` |
+| #26 | `a97dc20` | The smoke step in the Linux job and in `scripts/ci_local.sh` |
+| #26 | `7d7f161` | Docs: `CLAUDE.md` ▸ Before Making Changes, the `run-app` skill |
+| #26 | `b51e1af` to `27f26c4` | Three rounds of PR review |
+| #27 | `8c23dc3` | The render thread remakes a swapchain whose window has another size (`outgrown`, `window_extent`) |
+| #27 | `61ac597` | `crusty-gui`: a widget's name has `\|` for `\` as for `/` |
+| #27 | `3c61c6a` | `tools/xtask/src/project.rs`: what `verify` and `smoke` share |
+| #27 | `627f432` | `verify` names the device on every system and fails a capture nothing was drawn in; a Windows test of stopping a hung run |
+| #27 | `bab0558` | `scripts/ci_install_vulkan.ps1`; the Windows job requires the device tests and runs `verify` and `smoke`; `permissions: contents: read` |
+| #27 | `28987ae` | `scripts/ci_local.ps1` ends with `verify` and `smoke` |
+| #27 | later commits | The code review's points and the PR review, listed in the PR description |
+
+**Decisions**
+
+- **D1 A client flag, `--smoke`, makes a windowed run end itself:** 120
+  frames, a request for a size 160x90 smaller after frame 60, then the
+  event loop ends and the exit code is the verdict. Rejected: resizing from
+  outside with `xdotool`, which has no Windows counterpart and cannot tell
+  whether the swapchain followed.
+- **D2 The verdict is taken from the render thread, after it has stopped.**
+  It passes when the app started, 120 frames ran, the render thread
+  reported no failure up to its end, the window took the other size, a
+  swapchain of that size was made after the request, and frames were
+  presented to it.
+- **D3 `--smoke` leaves the machine alone:** no user file is read or
+  written, no server is contacted, the mouse is not captured. It refuses
+  `--headless`, `--replay`, `--connect`, `--benchmark` and `--bench-secs`.
+- **D4 `cargo xtask smoke` runs both builds** with `--smoke --validate`,
+  each in a process group of its own, for at most 180 s, and fails a run
+  that changed a project file. Linux: `xvfb-run` and lavapipe. Windows: the
+  desktop and the machine's driver.
+- **D5 A failed windowed start exits 1 for every run,** not only under
+  `--smoke`. It used to exit 0.
+- **D6 The task was split.** The Windows half had its own risks (a device
+  on a runner with no GPU, tests that had never run there) and the Linux
+  half was useful without it.
+- **D7 The Windows device comes from a script of ours, not an action.**
+  `scripts/ci_install_vulkan.ps1` downloads the LunarG SDK 1.4.363.1 and
+  lavapipe from `pal1000/mesa-dist-win` 25.2.8 (the Linux reference's Mesa
+  version), checks both by SHA-256 and registers the driver in the
+  registry. Rejected: `jakoch/install-vulkan-sdk-action`, which the first
+  probe used: pinning its commit does not pin the driver it downloads.
+  Rejected: `VK_DRIVER_FILES`, which the loader ignores in an elevated
+  process.
+- **D8 The install step proves the device** (lavapipe alone, the validation
+  layer, the loader in `System32`), because most device tests skip quietly
+  without one.
+- **D9 The swapchain follows the window, not the driver.** Part 1 left the
+  engine alone, since X11 reports every resize. Windows does not, so the
+  render thread now compares the sizes. It asks the window only when a
+  packet's size differs from the swapchain's: the packet alone is a frame
+  or two old, and remaking for it would drop every frame of a drag.
+- **D10 Counters stay exact on every system, and no golden is forked per
+  system.** All eight scenarios' counters on lavapipe for Windows equal
+  Linux's. Where images are not compared, `verify` now also fails a capture
+  of the wrong size or of one colour.
+- **D11 The Windows job mirrors the Linux job** rather than getting a job of
+  its own for the harness, which would build the client twice.
+  `ci.yml` gets `permissions: contents: read`.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| `cargo xtask smoke` passes on Ubuntu under Xvfb | **Verified live:** agent machine and the Linux job, 0 of 2 runs failed |
+| `cargo xtask verify` and `cargo xtask smoke` pass on Windows | **Verified live** on the hosted job with lavapipe: `verify` 0 of 8 scenarios failed (twice) and `smoke` 0 of 2 runs failed (three times) in [run 47932154647](https://github.com/nstoilov99/crusty-engine/actions/runs/47932154647), and in the `Windows` job from #27 on. **Not run** on a real GPU |
+| A fresh agent following `CLAUDE.md` alone can run the harness | **Verified live** in part 1: a sub-agent given only `CLAUDE.md` ran `verify`, `smoke` and the full gate with no help |
+| (part 2) The GPU tests of M11.2 to M11.4 are required on Windows | **Verified live:** 2,623 tests pass on the runner with `CRUSTY_REQUIRE_GPU_TESTS` set, which fails `game_client`'s tests without a device. For the other device tests the install step checks the device; its failing direction is **not run** |
+| (part 2) `scripts/ci_local.ps1` runs `verify` and `smoke` | **Verified live** on the hosted runner, where the whole script ran and passed in the same run (2,623 tests, `verify`, `smoke`). **Not run** on a developer's machine |
+
+**Review notes**
+
+- **Plan challenges (Claude Opus, read-only, before any code).** Part 1:
+  the smoke could pass with no new swapchain, the render thread's failures
+  were invisible, exit could deadlock on a full channel, and the task
+  should be split. Part 2: `verify` on Windows could pass with nothing
+  drawn and did not say which device ran; only `game_client`'s tests are
+  guarded by `CRUSTY_REQUIRE_GPU_TESTS`; a job timeout would cancel the
+  uploads; never export `VULKAN_SDK`. All taken.
+- **Part 1's code review** found that stopping a hung run killed nothing
+  (Ubuntu's `kill` reads a negative id as an option), that a render fault
+  in the last queued frames passed, and that `--bench-secs=5` was not
+  refused. Fixed, with tests.
+- **PR review of part 1:** Codex and Fable each found that the verdict was
+  taken before the queued frames finished; fixed by stopping the render
+  thread first. Fable had no finding on the last two commits.
+- **Part 2's code review** (two read-only sub-agents, one against the
+  repo's standards and one against the roadmap) found no bug in the code.
+  It found claims in the docs and the description that said more than the
+  logs did (how often `verify` ran, what the download cache guarantees,
+  that no test skipped), which were corrected, and that
+  `recreate_swapchain` read the window's size a second way with two
+  `unwrap()`s; it now uses `window_extent`.
+- **PR review of part 2** is recorded in #27's description.
+
+**Deferred ledger**
+
+- **A real GPU.** `verify` and `smoke` have run on lavapipe only, on both
+  systems. `scripts/ci_local.ps1` now runs them on the developer's GPU and
+  nobody has done that yet. `verify` compares counters exactly there;
+  `gpu_memory_bytes` may be off by one UI arena on another driver (M11.2's
+  ledger). M11.6's runner is the first place that will show it.
+- **`verify` has no time limit per scenario.** `smoke` has one. In CI the
+  step's limit covers it.
+- **Device tests outside `game_client` still skip quietly** without a
+  device (M11.2's ledger, unchanged). On the Windows job the install step
+  guarantees the device.
+- **The SDK and Mesa versions on Windows are fixed.** Raising either is a
+  PR of its own: a newer validation layer may report new errors.
+- **`windows-latest` is a moving label** (today Windows Server 2025 with
+  Visual Studio 2026); the Linux job is pinned to `ubuntu-24.04`.
+- **The resize has 60 frames to arrive.** It was enough on every run on
+  both systems, all on lavapipe. If a window manager ever answers later, the fix is a wait
+  in time, not in frames.
+- **Design points left open by the reviews of part 1** (Opus, none a bug):
+  the two `GameApp`s each carry the same two fields and three-line methods
+  for the smoke; and `smoke::outcome` also returns a failed start.
+
 ---
 
 ---

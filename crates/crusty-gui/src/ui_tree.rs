@@ -287,7 +287,14 @@ pub fn path_segment(text: &str) -> Option<String> {
     let text = text.trim();
     text.chars()
         .any(char::is_alphanumeric)
-        .then(|| text.replace('/', "|"))
+        .then(|| unslashed(text))
+}
+
+/// `text` with no path separator in it. `/` separates the segments of a
+/// widget's path. An asset path has `\` in its place on Windows, where a
+/// script written on Linux must find the same widget.
+fn unslashed(text: &str) -> String {
+    text.replace(['/', '\\'], "|")
 }
 
 /// A path segment for each of `names`, each its own: for the rows of a
@@ -487,7 +494,7 @@ impl Recorder {
         for scope in scopes {
             self.push(scope, false);
         }
-        self.name_next(&name.replace('/', "|"));
+        self.name_next(&unslashed(name));
         let at = self.record_at(id, kind, label, rect, None, false);
         for _ in scopes {
             self.pop();
@@ -705,6 +712,14 @@ mod tests {
         assert_eq!(
             record(&mut r, 1, " Console "),
             "graph:graphs|runner_demo.graph/Console"
+        );
+        r.pop();
+        // The same asset as Windows spells its path: the same widget.
+        r.push("graph:graphs\\runner_demo.graph", false);
+        r.name_next("content\\a.scene");
+        assert_eq!(
+            record(&mut r, 2, ""),
+            "graph:graphs|runner_demo.graph/content|a.scene"
         );
     }
 

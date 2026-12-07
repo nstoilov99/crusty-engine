@@ -1,0 +1,209 @@
+//! What the commands share: building the client, cargo's target directory,
+//! and seeing which project files a run wrote.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::at;
+
+/// Builds the client and returns the binary. It uses the two commands CI
+/// and `ci_local` already run, so nothing is compiled a second time:
+/// `-p game_client` alone resolves other dependency features than
+/// `--workspace` does.
+pub fn build(root: &Path, features: &[String]) -> Result<PathBuf, String> {
+    let mut command = cargo();
+    command.current_dir(root).arg("build");
+    match features {
+        [] => command.arg("--workspace"),
+        _ => command.args(["-p", "game_client", "--features", &features.join(",")]),
+    };
+    // cargo says on stdout where the binary is; progress and compiler
+    // messages still go to the terminal.
+    command.args(["--bin", "game", "--message-format=json-render-diagnostics"]);
+    command.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
+        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
+        command.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
+    }
+    let output = command
+        .output()
+        .map_err(|e| format!("cargo did not start: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("building the client failed ({})", output.status));
+    }
+    built_binary(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "cargo built no `game` binary".to_string())
+}
+
+/// The `game` executable named in cargo's JSON build messages.
+fn built_binary(messages: &str) -> Option<PathBuf> {
+    let messages = messages
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok());
+    messages
+        .filter(|m: &serde_json::Value| m["target"]["name"] == "game")
+        .filter_map(|m| Some(PathBuf::from(m["executable"].as_str()?)))
+        .next_back()
+}
+
+fn cargo() -> Command {
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+}
+
+pub fn target_dir(root: &Path) -> Result<PathBuf, String> {
+    let output = cargo()
+        .current_dir(root)
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .output()
+        .map_err(|e| format!("cargo did not start: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("cargo metadata failed: {}", stderr.trim()));
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+    match metadata["target_directory"].as_str() {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => Err("cargo metadata names no target directory".into()),
+    }
+}
+
+/// Every file under `dir` with its size and modification time: enough to
+/// see that a run wrote one.
+pub type Files = BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)>;
+
+fn files_of(root: &Path) -> Result<Files, String> {
+    let mut files = Files::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).map_err(at(&dir))? {
+            let path = entry.map_err(at(&dir))?.path();
+            let meta = fs::metadata(&path).map_err(at(&path))?;
+            if meta.is_dir() {
+                pending.push(path);
+            } else {
+                // Named from `root`, which is how a failure reports it.
+                let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                files.insert(name, (meta.len(), meta.modified().ok()));
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// What a scripted run must leave as it found it: everything under
+/// `content/`, and the settings files beside it (`project.ron`, the layout
+/// and the window files), which Project Settings ▸ Save and its like write.
+pub fn project_files(root: &Path) -> Result<Files, String> {
+    let content = Path::new("content");
+    let mut files: Files = files_of(&root.join(content))?
+        .into_iter()
+        .map(|(name, stamp)| (content.join(name), stamp))
+        .collect();
+    for entry in fs::read_dir(root).map_err(at(root))? {
+        let path = entry.map_err(at(root))?.path();
+        if path.extension().is_none_or(|ext| ext != "ron") {
+            continue;
+        }
+        // Only now is the file looked at: nothing else in the root (a
+        // dangling link, a build's temporary file) can stop the check.
+        let meta = fs::metadata(&path).map_err(at(&path))?;
+        if meta.is_file() {
+            let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            files.insert(name, (meta.len(), meta.modified().ok()));
+        }
+    }
+    Ok(files)
+}
+
+/// The files that were added, removed or written between two listings.
+pub fn changed_files(before: &Files, after: &Files) -> Vec<String> {
+    let mut changed: Vec<String> = before
+        .iter()
+        .filter(|(path, was)| after.get(*path) != Some(was))
+        .chain(after.iter().filter(|(path, _)| !before.contains_key(*path)))
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    changed.sort();
+    changed.dedup();
+    changed
+}
+
+/// An empty folder for one test.
+#[cfg(test)]
+pub fn scratch(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("xtask_{test}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_binary_is_the_one_cargo_reports() {
+        let messages = r#"{"reason":"compiler-artifact","target":{"name":"rust_engine"},"executable":null}
+not json
+{"reason":"compiler-artifact","target":{"name":"game"},"executable":"/t/x86_64/debug/game"}
+{"reason":"build-finished","success":true}"#;
+        assert_eq!(
+            built_binary(messages),
+            Some(PathBuf::from("/t/x86_64/debug/game"))
+        );
+        assert_eq!(
+            built_binary(r#"{"reason":"build-finished","success":true}"#),
+            None
+        );
+    }
+
+    /// What `verify` uses to see that a replay saved over tracked content.
+    #[test]
+    fn a_file_a_run_wrote_added_or_removed_is_named() {
+        let dir = scratch("content");
+        fs::create_dir_all(dir.join("scenes")).expect("a directory");
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).expect("writable");
+        write("scenes/kept.scene", "same");
+        write("scenes/saved.scene", "before");
+        write("removed.graph", "x");
+        let before = files_of(&dir).expect("listed");
+        assert_eq!(changed_files(&before, &before), Vec::<String>::new());
+
+        // A different length, so the test does not rest on the clock.
+        write("scenes/saved.scene", "after a save");
+        write("new.curve", "y");
+        fs::remove_file(dir.join("removed.graph")).expect("removable");
+        let after = files_of(&dir).expect("listed");
+        let changed = changed_files(&before, &after);
+        let saved = Path::new("scenes")
+            .join("saved.scene")
+            .display()
+            .to_string();
+        assert_eq!(changed, ["new.curve", "removed.graph", saved.as_str()]);
+    }
+
+    /// The settings files beside `content/` are watched too, and nothing
+    /// else there is.
+    #[test]
+    fn a_settings_file_a_run_wrote_is_named() {
+        let root = scratch("project");
+        fs::create_dir_all(root.join("content")).expect("a directory");
+        fs::create_dir_all(root.join("target")).expect("a directory");
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).expect("writable");
+        write("content/a.scene", "scene");
+        write("project.ron", "()");
+        write("target/build.ron", "()");
+        write("notes.txt", "x");
+        let before = project_files(&root).expect("listed");
+
+        write("project.ron", "(name: \"saved\")");
+        write("target/build.ron", "(changed: true)");
+        write("notes.txt", "changed");
+        let after = project_files(&root).expect("listed");
+        assert_eq!(changed_files(&before, &after), ["project.ron"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+}

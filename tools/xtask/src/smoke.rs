@@ -12,7 +12,7 @@
 //! A run must also leave the project as it found it: a windowed editor
 //! saves its layout and window on exit, which `--smoke` is to prevent.
 
-use crate::verify::{build, changed_files, project_files, target_dir};
+use crate::project::{build, changed_files, project_files, target_dir};
 use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -239,14 +239,7 @@ fn last_lines(log: &Path, count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xtask-smoke-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a scratch directory");
-        dir
-    }
+    use crate::project::scratch;
 
     #[test]
     fn the_client_is_run_with_smoke_and_validate() {
@@ -318,6 +311,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!running(), "the sleep was stopped too");
+    }
+
+    /// On Windows the client is the child itself, so this is the case of
+    /// something wrapping it: `taskkill /T` must end what the child started.
+    #[cfg(windows)]
+    #[test]
+    fn a_run_that_hangs_is_stopped_with_what_it_started() {
+        let output = |program: &str, args: &[&str]| {
+            let output = Command::new(program).args(args).output().expect("starts");
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        let mut child = Command::new("cmd")
+            .args(["/C", "ping -n 60 127.0.0.1 >nul"])
+            .spawn()
+            .expect("cmd starts");
+        let waited = wait(&mut child, Duration::from_millis(500)).expect("waits");
+        assert!(waited.is_none(), "still running after the timeout");
+        let started = format!(
+            "(Get-CimInstance Win32_Process -Filter \
+             'ParentProcessId={} AND Name=''PING.EXE''').ProcessId",
+            child.id()
+        );
+        let ping = output("powershell", &["-NoProfile", "-Command", &started]);
+        assert!(ping.parse::<u32>().is_ok(), "cmd started ping: {ping:?}");
+
+        stop(&mut child);
+        // Ending a process takes Windows a moment.
+        let filter = format!("PID eq {ping}");
+        let running = || output("tasklist", &["/FI", &filter, "/NH"]).contains(&ping);
+        let stopped = Instant::now();
+        while running() && stopped.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!running(), "ping was stopped too");
     }
 
     #[cfg(unix)]
