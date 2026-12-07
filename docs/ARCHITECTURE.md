@@ -1562,8 +1562,8 @@ by its path, a graph node by its title, a plugin by its id. A row that is
 scrolled out of its list and not drawn stays in the tree all the same
 (`Ui::record_hidden`, with the id the row has when drawn), with an empty
 rectangle, so a script is told to scroll, not that the row is missing. A
-graph node off the canvas is recorded with its rectangle, which the clip
-cuts to nothing.
+graph node off the canvas, or under another node, is recorded the same
+way.
 
 A replay delivers the input of frame N before frame N starts, as a window
 does, and looks a widget up in the tree of frame N-1. A press and its

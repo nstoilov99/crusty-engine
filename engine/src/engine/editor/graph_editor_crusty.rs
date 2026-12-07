@@ -4014,12 +4014,19 @@ fn draw_and_interact(
     };
     // The node's entry in the UI tree, whether or not the canvas asked
     // about it this frame.
+    // A node off the canvas or under another node is hidden: a click cannot
+    // reach it. One the canvas only does not ask about this frame (a field
+    // or a menu has the pointer) is still where it is drawn.
     let record_node = |ui: &mut Ui, id: Id, g: &NodeGeom, selected: bool| {
-        if ui.ctx().recording() {
-            let rect = click_rect(g).unwrap_or(Rect::ZERO);
-            if let Some(node) = ui.record(id, WidgetKind::Node, &g.name, rect) {
-                node.checked = Some(selected);
-            }
+        if !ui.ctx().recording() {
+            return;
+        }
+        let node = match click_rect(g).filter(|_| visible(g, lod, &m, vis)) {
+            Some(rect) => ui.record(id, WidgetKind::Node, &g.name, rect),
+            None => ui.record_hidden(id, WidgetKind::Node, &g.name),
+        };
+        if let Some(node) = node {
+            node.checked = Some(selected);
         }
     };
     for g in geoms.iter() {
