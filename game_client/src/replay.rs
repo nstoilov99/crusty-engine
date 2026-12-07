@@ -29,6 +29,10 @@
 //! | `DoubleClick` | N to N+4 | Move, press, release, press, release |
 //! | `Drag` | N to N+5 | Move to `from`, press, nudge, move to `to`, hold, release |
 //!
+//! `AssertNamed` holds when every widget of frame N has a path of its own
+//! and none was left unnamed: the check for a panel that a replay is to
+//! drive.
+//!
 //! Keys are the engine's `KeyCode` names. The logical key and the text a
 //! key types follow a US layout, and no text is sent while Ctrl, Alt or
 //! Super is held, as with a real keyboard.
@@ -94,6 +98,11 @@ pub trait Host {
     /// What was wrong with how the frame just finished was named.
     fn ui_problems(&self) -> Vec<String> {
         ui::problems(self.gui())
+    }
+    /// `Err` with the widgets of the frame just finished that share a path
+    /// or were given no name.
+    fn ui_names(&self) -> Result<(), String> {
+        ui::names(self.gui())
     }
     /// The UI tree of the frame just finished as JSON text; `None` in a
     /// build with no UI.
@@ -171,6 +180,34 @@ mod ui {
         tree.map(|tree| tree.problems.clone()).unwrap_or_default()
     }
 
+    pub fn names(gui: Option<&Gui>) -> Result<(), String> {
+        let tree = gui.ok_or(NO_UI)?.context().ui_tree();
+        let tree = tree.ok_or("the UI tree is not being recorded")?;
+        let shared = tree.duplicates().into_iter();
+        let mut wrong: Vec<String> = shared
+            .map(|path| format!("'{path}' is the path of more than one widget"))
+            .collect();
+        wrong.extend(tree.unnamed().map(|widget| {
+            let at = widget.center();
+            let kind = widget.kind.as_str();
+            format!(
+                "'{}' ({kind} at {:.0},{:.0}) has no name",
+                widget.path, at.x, at.y
+            )
+        }));
+        // The whole list is in the UI dump a failed run leaves.
+        const SHOWN: usize = 8;
+        match wrong.len() {
+            0 => Ok(()),
+            n if n > SHOWN => Err(format!(
+                "{}; and {} more",
+                wrong[..SHOWN].join("; "),
+                n - SHOWN
+            )),
+            _ => Err(wrong.join("; ")),
+        }
+    }
+
     pub fn json(gui: Option<&Gui>) -> Option<String> {
         let tree = gui?.context().ui_tree()?;
         let mut json = serde_json::to_string_pretty(&tree.to_json()).ok()?;
@@ -199,6 +236,10 @@ mod ui {
 
     pub fn problems(_: Option<&Gui>) -> Vec<String> {
         Vec::new()
+    }
+
+    pub fn names(_: Option<&Gui>) -> Result<(), String> {
+        Err(NO_UI.into())
     }
 
     pub fn json(_: Option<&Gui>) -> Option<String> {
@@ -288,6 +329,9 @@ enum Action {
         at_least: Option<u64>,
         at_most: Option<u64>,
     },
+    /// Every widget of the frame has a path of its own, and none is one of
+    /// the `?<n>` a widget gets when nobody named it.
+    AssertNamed,
 }
 
 fn yes() -> bool {
@@ -500,7 +544,7 @@ impl Replay {
                     }
                     (Vec::new(), 0)
                 }
-                Action::AssertWidget { .. } => {
+                Action::AssertWidget { .. } | Action::AssertNamed => {
                     self.after.entry(at).or_default().push(index);
                     (Vec::new(), 0)
                 }
@@ -691,6 +735,7 @@ impl Replay {
                     Err(format!("{name} is {have}"))
                 }
             }
+            Action::AssertNamed => host.ui_names(),
             _ => Ok(()),
         }
     }
@@ -861,6 +906,7 @@ mod tests {
         log: Vec<String>,
         widgets: BTreeMap<&'static str, ([f32; 2], Widget)>,
         counters: BTreeMap<&'static str, u64>,
+        unnamed: Option<&'static str>,
     }
 
     impl Fake {
@@ -921,6 +967,10 @@ mod tests {
 
         fn counter(&self, name: &str) -> Option<u64> {
             self.counters.get(name).copied()
+        }
+
+        fn ui_names(&self) -> Result<(), String> {
+            self.unnamed.map_or(Ok(()), |why| Err(why.to_string()))
         }
 
         fn gui(&self) -> Option<&Gui> {
@@ -1225,6 +1275,7 @@ mod tests {
             (frame: 9, do: AssertWidget(widget: \"a\", value: \"9\", checked: true)),
             (frame: 9, do: AssertWidget(widget: \"a\", exists: false)),
             (frame: 9, do: AssertCounter(name: \"draw_calls\", at_most: 5)),
+            (frame: 9, do: AssertNamed),
         ])";
         let replay = Replay::parse(text, DT).expect("parses");
         let printed: Vec<String> = replay.steps.iter().map(|s| s.action.to_string()).collect();
@@ -1237,6 +1288,7 @@ mod tests {
                 "AssertWidget(widget: \"a\", value: \"9\", checked: true)",
                 "AssertWidget(widget: \"a\", exists: false)",
                 "AssertCounter(name: \"draw_calls\", at_most: 5)",
+                "AssertNamed",
             ]
         );
     }
@@ -1264,6 +1316,7 @@ mod tests {
             "AssertWidget(widget: \"gone\", exists: false)",
             "AssertCounter(name: \"draw_calls\", equals: 12)",
             "AssertCounter(name: \"draw_calls\", at_least: 1, at_most: 12)",
+            "AssertNamed",
         ] {
             assert_eq!(check(&host, passes), Ok(()), "{passes}");
         }
@@ -1303,5 +1356,10 @@ mod tests {
                 "{error}"
             );
         }
+        host.unnamed = Some("'a/?1' (region at 4,8) has no name");
+        assert_eq!(
+            check(&host, "AssertNamed"),
+            Err("frame 3: step 0 AssertNamed: 'a/?1' (region at 4,8) has no name".into())
+        );
     }
 }
