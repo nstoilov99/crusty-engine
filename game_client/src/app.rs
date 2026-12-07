@@ -1175,12 +1175,9 @@ impl App {
         window: &winit::window::Window,
         frame: Result<(), String>,
     ) -> bool {
-        crate::smoke::step(
-            self.smoke.as_mut(),
-            window,
-            frame,
-            self.core.render_thread.as_ref(),
-        )
+        let thread = self.core.render_thread.as_ref();
+        let run = self.smoke.as_mut();
+        run.is_some_and(|run| run.step(window, frame, thread))
     }
 
     /// `--smoke`: how the run went, once the event loop has ended. It
@@ -1189,11 +1186,9 @@ impl App {
         &mut self,
         window: &winit::window::Window,
     ) -> Option<Result<String, String>> {
-        crate::smoke::verdict(
-            self.smoke.as_ref(),
-            window,
-            self.core.render_thread.as_mut(),
-        )
+        let thread = self.core.render_thread.as_mut();
+        let run = self.smoke.as_ref();
+        run.map(|run| run.finish(window, thread))
     }
 
     pub fn print_controls(&self) {

@@ -207,6 +207,51 @@ impl Smoke {
             size(window)
         ))
     }
+
+    /// After a frame of a windowed run, which rendered or failed with
+    /// `frame`'s error: count it, and ask `window` for its new size when it
+    /// is time. True when the run is over and the event loop should end.
+    pub fn step(
+        &mut self,
+        window: &Window,
+        frame: Result<(), String>,
+        thread: Option<&RenderThread>,
+    ) -> bool {
+        if let Err(why) = frame {
+            self.fail(format!("the frame did not render: {why}"));
+        }
+        match self.after_frame(size_of(window), &Rendered::of(thread)) {
+            Next::Continue => false,
+            Next::Resize([width, height]) => {
+                // The answer comes as a `Resized` event, which the app
+                // handles as it handles a person dragging the window's edge.
+                let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
+                false
+            }
+            Next::Leave => true,
+        }
+    }
+
+    /// The [`verdict`](Self::verdict) for `window` as it is now, once the
+    /// event loop has ended.
+    ///
+    /// It stops the render thread first. The last frames the run submitted
+    /// are still queued or being drawn when the loop ends, and the thread
+    /// finishes them before it stops: what they did is part of the verdict.
+    pub fn finish(
+        &self,
+        window: &Window,
+        thread: Option<&mut RenderThread>,
+    ) -> Result<String, String> {
+        let rendered = match thread {
+            Some(thread) => {
+                thread.shutdown();
+                Rendered::of(Some(thread))
+            }
+            None => Rendered::default(),
+        };
+        self.verdict(size_of(window), &rendered)
+    }
 }
 
 /// The window's inner size in pixels.
@@ -215,58 +260,10 @@ fn size_of(window: &Window) -> [u32; 2] {
     [size.width, size.height]
 }
 
-/// After a frame of a windowed run, which rendered or failed with
-/// `frame`'s error: count it, and ask `window` for its new size when it is
-/// time. True when the run is over and the event loop should end. Without
-/// `--smoke` (`smoke` is `None`) it does nothing.
-pub fn step(
-    smoke: Option<&mut Smoke>,
-    window: &Window,
-    frame: Result<(), String>,
-    thread: Option<&RenderThread>,
-) -> bool {
-    let Some(smoke) = smoke else { return false };
-    if let Err(why) = frame {
-        smoke.fail(format!("the frame did not render: {why}"));
-    }
-    match smoke.after_frame(size_of(window), &Rendered::of(thread)) {
-        Next::Continue => false,
-        Next::Resize([width, height]) => {
-            // The answer comes as a `Resized` event, which the app handles
-            // as it handles a person dragging the window's edge.
-            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
-            false
-        }
-        Next::Leave => true,
-    }
-}
-
-/// [`Smoke::verdict`] for `window` as it is now, once the event loop has
-/// ended. `None` without `--smoke`.
-///
-/// It stops the render thread first. The last frames the run submitted are
-/// still queued or being drawn when the loop ends, and the thread finishes
-/// them before it stops: what they did is part of the verdict.
-pub fn verdict(
-    smoke: Option<&Smoke>,
-    window: &Window,
-    thread: Option<&mut RenderThread>,
-) -> Option<Result<String, String>> {
-    let smoke = smoke?;
-    let rendered = match thread {
-        Some(thread) => {
-            thread.shutdown();
-            Rendered::of(Some(thread))
-        }
-        None => Rendered::default(),
-    };
-    Some(smoke.verdict(size_of(window), &rendered))
-}
-
 /// How a windowed run went, once its event loop has ended: the process's
 /// result. `start_failure` is why the window or the app could not be made;
-/// `verdict` is that of the app's smoke run ([`verdict`]), when it started
-/// with `--smoke`.
+/// `verdict` is that of the app's smoke run ([`Smoke::finish`]), when it
+/// started with `--smoke`.
 pub fn outcome(
     start_failure: Option<&str>,
     requested: bool,

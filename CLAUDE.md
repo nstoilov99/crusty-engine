@@ -38,7 +38,6 @@ Game World (Z-up)          Vulkan Render (Y-up)
 5. **Prove visual and editor work with the harness.** It needs no GPU and no screen on Linux: both commands build the client themselves, and `smoke` starts its own virtual display.
 
    ```bash
-   export CMAKE_POLICY_VERSION_MINIMUM=3.5   # the shader compiler's build needs it with CMake 4
    cargo xtask verify   # headless scenarios against golden images and counters; exit 0 = all match
    cargo xtask smoke    # the game and the editor in a real window: 120 frames, one resize; exit 0 = both passed
    ```

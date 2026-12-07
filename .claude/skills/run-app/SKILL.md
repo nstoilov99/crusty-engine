@@ -38,6 +38,7 @@ under cargo's target directory). It writes no user file.
 For one run by hand, with other flags, on Linux as `smoke` starts it:
 
 ```bash
+export CMAKE_POLICY_VERSION_MINIMUM=3.5                 # a bare cargo build needs it with CMake 4; xtask sets it itself
 cargo build -p game_client --features editor            # build first; never wrap the build in a timeout
 env -u WAYLAND_DISPLAY VK_LOADER_DRIVERS_SELECT='*lvp*' WINIT_X11_SCALE_FACTOR=1 \
   xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/game --smoke --validate
