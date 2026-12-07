@@ -168,15 +168,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     continue;
                 }
             };
-            if REFERENCE_PLATFORM {
-                let Reference { device, driver } = &capture.reference;
-                if !std::mem::replace(&mut announced, true) {
-                    println!("  on {device}, {driver}, {}", cpu_model());
-                }
-                if check_reference(recorded.as_ref(), &capture.reference, blessing_all)? {
-                    recorded = Some(capture.reference.clone());
-                    new_reference = recorded.clone();
-                }
+            // On every system: a log must say what drew, and counters that
+            // match prove little when it was not the device one expected.
+            let Reference { device, driver } = &capture.reference;
+            if !std::mem::replace(&mut announced, true) {
+                println!("  on {device}, {driver}, {}", cpu_model());
+            }
+            if REFERENCE_PLATFORM
+                && check_reference(recorded.as_ref(), &capture.reference, blessing_all)?
+            {
+                recorded = Some(capture.reference.clone());
+                new_reference = recorded.clone();
             }
             let mode = Mode {
                 bless: options.bless,
@@ -237,7 +239,9 @@ fn check(
     }
 
     if !images {
-        println!("  images  not compared on this system");
+        for frame in actual {
+            passed &= check_drawn(&frame.image, scenario, dirs)?;
+        }
         return Ok(passed);
     }
     for frame in actual {
@@ -247,6 +251,25 @@ fn check(
         remove_stale_frames(actual, &dirs.golden)?;
     }
     Ok(passed)
+}
+
+/// What can be said of a capture where there is no golden to compare it
+/// with: it has the size the scenario asked for, and something is in it.
+fn check_drawn(name: &str, scenario: &Scenario, dirs: &Dirs) -> Result<bool, String> {
+    let path = dirs.out.join(name);
+    let image = read_png(&path).map_err(at(&path))?;
+    let asked = [scenario.size.0, scenario.size.1];
+    let (pixels, _) = image.rgba().as_chunks::<4>();
+    let verdict = if image.size() != asked {
+        format!("is {:?}, the scenario asks for {asked:?}", image.size())
+    } else if pixels.iter().all(|pixel| Some(pixel) == pixels.first()) {
+        "is one colour: nothing was drawn".to_string()
+    } else {
+        println!("  {name}  drawn; not compared on this system");
+        return Ok(true);
+    };
+    println!("  {name}  FAILED  {verdict}\n    see {}", path.display());
+    Ok(false)
 }
 
 /// Compares one captured frame with its golden of the same name. A frame
@@ -423,8 +446,11 @@ fn cpu_model() -> String {
     let info = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let model = info
         .lines()
-        .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1));
-    model.unwrap_or("unknown CPU").trim().to_string()
+        .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1))
+        .map(str::to_string);
+    // Windows has no such file, and names the CPU in its environment.
+    let model = model.or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok());
+    model.as_deref().unwrap_or("unknown CPU").trim().to_string()
 }
 
 /// `None` when the file does not exist.
@@ -680,12 +706,6 @@ mod tests {
         tolerant.tolerance.channel = 1;
         assert_eq!(check(&tolerant, &counters, &dirs, VERIFY), Ok(true));
 
-        // Off the reference platform only the counters decide.
-        let counters_only = Mode {
-            images: false,
-            ..VERIFY
-        };
-        assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(true));
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
@@ -717,6 +737,38 @@ mod tests {
             Some(grey(50))
         );
         assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(true));
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    /// Off the reference platform the counters decide, and a capture only
+    /// has to be a picture of the size the scenario asks for.
+    #[test]
+    fn where_images_are_not_compared_a_capture_must_still_be_drawn() {
+        let dirs = dirs("drawn");
+        let scenario = scenario("demo", &[], &[0]);
+        let counters = [frame(0, &[("draw_calls", 6)])];
+        write_json(&dirs.golden.join("counters.json"), &counters).expect("counters");
+        let counters_only = Mode {
+            bless: false,
+            images: false,
+        };
+        let capture = dirs.out.join("frame_00000.png");
+
+        // One colour all over, as a frame nothing was drawn in would be.
+        write_png(&capture, &grey(50)).expect("capture");
+        assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(false));
+
+        let mut pixels = [50, 50, 50, 255].repeat(8);
+        pixels[0] = 200;
+        write_png(&capture, &Image::new([4, 2], pixels).expect("4x2")).expect("capture");
+        assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(true));
+
+        let mut wider = scenario.clone();
+        wider.size = (8, 2);
+        assert_eq!(check(&wider, &counters, &dirs, counters_only), Ok(false));
+
+        fs::remove_file(&capture).expect("removable");
+        assert!(check(&scenario, &counters, &dirs, counters_only).is_err());
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 }
