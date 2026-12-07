@@ -429,6 +429,9 @@ impl<'a> DragValue<'a> {
             crate::text::FontFamily::Mono,
         );
 
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
+            node.value = Some(text);
+        }
         Response {
             id,
             rect,

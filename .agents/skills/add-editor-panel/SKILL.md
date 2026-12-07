@@ -44,6 +44,25 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
    with verb/object labels (`editor/commands.rs`); a panel that writes the
    world directly has no undo.
 
+8. **Names.** Every interactive widget needs a path a replay can click
+   (`dock/<tab id>/…`; the dock adds that prefix). A widget's name is its
+   label, so most need nothing. Give one a name where the label will not do:
+   - No label, or only a glyph (`+`, an icon): `ui.name_next("add")` just
+     before the widget.
+   - A label that changes with state (`Undo Move`, `Errors 2`): `name_next`
+     with a name that does not.
+   - Repeated controls: put each group in `ui.named("Transform", |ui| …)`,
+     or a labelled value row in `ui.named_field("Mass", |ui| …)`, where the
+     value takes the row's name.
+   - A region drawn by hand (`ui.interact`): `name_next` before it, and
+     `ui.record(id, kind, text, rect)` after it when a script should read
+     its text or state.
+   - Rows of a list: name each by what it shows (the entity's name), not by
+     its index, under a scope of their own (`entities/<name>`) so that a row
+     cannot share a path with the panel's controls. A row with parts opens
+     its scope with `ui.record_scope` and closes it with `ui.end_scope`
+     (`hierarchy_crusty.rs` is the example).
+
 ## Verify
 
 ```bash
@@ -52,11 +71,17 @@ cargo test -p rust_engine --features editor dock_crusty
 cargo check -p game_client --features editor
 ```
 
+Check the names: run the editor headless with the panel open and
+`--dump-ui out.json` (drive it there with `--replay` if it is not in the
+default layout). The dump must list no path twice, no `?<n>` (a widget
+nobody named) and no problem. `docs/KNOWLEDGE.md` ▸ Replay Gotchas has the
+commands.
+
 Then run the editor (`run-app` skill): open, close, re-dock and float the
 panel; switch document profiles; restart and confirm placement restores.
 No logger is installed — use `println!` for temporary diagnostics and remove
 them before committing. Do not commit the rewritten `editor_layout_crusty.ron`
 unless the default layout changed on purpose.
 
-Done when the lint and tests pass and the panel survives a restart in the
-profile it was added to.
+Done when the lint and tests pass, the dump is clean and the panel survives
+a restart in the profile it was added to.

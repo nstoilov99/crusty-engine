@@ -21,8 +21,14 @@ pub struct Scenario {
     pub features: Vec<String>,
     /// How many frames the run lasts.
     pub frames: u32,
-    /// The frames that are captured and compared.
+    /// The frames that are captured and compared. A replay's `Capture`
+    /// steps add theirs.
+    #[serde(default)]
     pub capture: Vec<u32>,
+    /// A replay file that drives the run (`--replay`), from the
+    /// repository root.
+    #[serde(default)]
+    pub replay: Option<String>,
     pub size: (u32, u32),
     /// Images must match exactly unless this says otherwise.
     #[serde(default)]
@@ -39,10 +45,16 @@ impl Scenario {
         args.push(self.frames.to_string());
         args.push("--size".into());
         args.push(format!("{}x{}", self.size.0, self.size.1));
-        args.push("--capture-frames".into());
-        args.push(frames.join(","));
+        if !frames.is_empty() {
+            args.push("--capture-frames".into());
+            args.push(frames.join(","));
+        }
         args.push("--capture".into());
         args.push(out.to_string_lossy().into_owned());
+        if let Some(replay) = &self.replay {
+            args.push("--replay".into());
+            args.push(replay.clone());
+        }
         args
     }
 }
@@ -81,7 +93,8 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if !names.insert(name) {
             return Err(format!("two scenarios are called {name}"));
         }
-        if scenario.capture.is_empty() {
+        // A replay captures with its own steps and checks with its asserts.
+        if scenario.capture.is_empty() && scenario.replay.is_none() {
             return Err(format!("scenario {name} captures no frame"));
         }
         if !(0.0..1.0).contains(&scenario.tolerance.fraction) {
@@ -141,6 +154,21 @@ mod tests {
             scenario.client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
              --capture-frames 0,29 --capture out/demo"
+        );
+    }
+
+    #[test]
+    fn a_replay_drives_the_run_and_may_do_all_the_capturing() {
+        let text = ONE.replace(
+            "capture: [0, 29],",
+            r#"replay: Some("tests/visual/replays/demo.replay.ron"),"#,
+        );
+        let scenarios = parse(&text).expect("parses");
+        assert_eq!(validate(&scenarios), Ok(()));
+        assert_eq!(
+            scenarios[0].client_args(Path::new("out/demo")).join(" "),
+            "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
+             --capture out/demo --replay tests/visual/replays/demo.replay.ron"
         );
     }
 

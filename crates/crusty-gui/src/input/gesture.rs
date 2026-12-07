@@ -19,6 +19,14 @@ pub fn drag_threshold(ui_scale: f32) -> f32 {
     DRAG_THRESHOLD * ui_scale.max(0.1)
 }
 
+/// The longest two presses may be apart, in seconds, and still be a
+/// double-click. A host that makes its own input (a replay) times by it.
+pub const DOUBLE_CLICK_TIME: f64 = 0.35;
+
+/// The furthest apart, in logical points, two presses may be and still be a
+/// double-click.
+pub const DOUBLE_CLICK_DIST: f32 = 6.0;
+
 /// Where a tracked button gesture currently is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GesturePhase {

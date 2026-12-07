@@ -6,9 +6,8 @@
 //! `draw_insertion_line`, `render_drag_ghost`, `handle_keyboard_shortcuts`)
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
-use super::Selection;
 use crate::engine::ecs::{
-    hierarchy::{can_set_parent, despawn_recursive, get_root_entities, remove_parent, set_parent},
+    hierarchy::{can_set_parent, get_root_entities, remove_parent, set_parent},
     Camera, Children, DirectionalLight, EditorVisibility, EntityGuid, MeshRenderer, Name, Parent,
     PointLight, Transform,
 };
@@ -98,6 +97,8 @@ pub struct HierarchyPanel {
     pub(crate) drag_hover_entity: Option<Entity>,
     /// When drag hover started (for auto-expand delay)
     pub(crate) drag_hover_start: Option<Instant>,
+    /// Set by the context menu's Delete, taken by the host.
+    delete_request: Option<Entity>,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
     /// One-shot flag: the rename editor should grab keyboard focus on its
@@ -123,6 +124,7 @@ impl HierarchyPanel {
             root_order: Vec::new(),
             drag_hover_entity: None,
             drag_hover_start: None,
+            delete_request: None,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
         }
@@ -355,14 +357,15 @@ impl HierarchyPanel {
         world.spawn((transform, Name::new(name), EntityGuid::new()));
     }
 
-    pub(crate) fn delete_entity(
-        &self,
-        world: &mut World,
-        selection: &mut Selection,
-        entity: Entity,
-    ) {
-        selection.remove(entity);
-        despawn_recursive(world, entity);
+    /// Ask the host to delete `entity` and its children. The panel does
+    /// not despawn: only the host's delete goes on the undo history.
+    pub(crate) fn request_delete(&mut self, entity: Entity) {
+        self.delete_request = Some(entity);
+    }
+
+    /// The entity whose deletion was asked for since the last call.
+    pub fn take_delete_request(&mut self) -> Option<Entity> {
+        self.delete_request.take()
     }
 
     /// Classify a pointer y against a row spanning `top..bottom`. Takes raw

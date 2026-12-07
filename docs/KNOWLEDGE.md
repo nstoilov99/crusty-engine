@@ -816,6 +816,106 @@ pub struct EntityRef {
   other**, and clippy runs with `-D warnings` on both. `xtask`'s image tests
   take the "compare images" switch as an argument for that reason.
 
+## Replay Gotchas (M11.4)
+
+- **See what a script can click.** `cargo run -p game_client --features
+  editor -- --headless --scene scenes/locomotion_demo.scene --frames 5
+  --dump-ui ui.json` writes the widgets of the last frame: `path`, `kind`, `rect` (`[x, y, width,
+  height]`, the visible part), `text`, `enabled`, `focused`, and `checked`
+  and `value` where the widget has them. Add `--replay` to dump a state that
+  takes clicks to reach.
+- **Write a replay** as steps tied to frame numbers; the step list and the
+  frames each takes are at the top of `game_client/src/replay.rs`. Run it
+  with `--replay file --capture out`, look at the captures, then add it to
+  `tests/visual/infra.ron` and bless it.
+- **A step acts on the frame before it.** Input of frame N is looked up in
+  the tree of frame N-1 and takes effect in frame N. So assert a click's
+  result a few frames after its last frame (a click is three frames: move,
+  press, release), not on it.
+- **Leave a gap after anything that opens.** A menu, popup or text field
+  exists in the tree one frame after the press that opens it. A step that
+  names it too early fails with "no such widget".
+- **A failing step says what exists.** The error names the step, the frame
+  and the nearest paths, and the run writes the last finished frame's tree
+  as `ui.json` beside the captures: for an input step that is the tree it
+  was looked up in. In CI it is in the `visual` artifact. The client exits
+  with code 3 when its script stopped it.
+- **Editing a value field is click, type, Enter.** A click turns a drag
+  field into a text field with its text selected, so `Type` replaces the
+  value and `Tap(key: Enter)` commits it. The path stays the same in both
+  modes; the kind changes from `drag_value` to `text_edit`.
+- **A focused widget takes the keyboard.** After a click on a button or in
+  a text field, the editor's own shortcuts (Delete, Ctrl+Z) are held back
+  until something else is pressed or the field commits.
+- **Ctrl is the left Control key.** The editor's Ctrl+Z and Ctrl+S test
+  `ControlLeft`. Write `Tap(key: KeyZ, with: [ControlLeft])`.
+- **Keys follow a US layout**, and a key sends no text while Ctrl, Alt or
+  Super is held. `Type("text")` sends the text and its logical keys with no
+  physical key: a text field and the UI's own single-key shortcuts (the
+  viewport's Q, W, E, R) see it; gameplay and the editor's Ctrl shortcuts do
+  not. Focus a field before typing into it.
+- **A key held for no frame is refused.** `KeyDown` and `KeyUp` of one key
+  on one frame, and `Type` while Ctrl is held, stop the replay at load or at
+  the step: nothing would have seen them.
+- **A widget needs a name of its own.** Its path is its scopes plus its
+  label. With no label (or only a glyph such as `+`) it is `?<n>`, and two
+  widgets with one label in one scope share a path. Both fail
+  `game_client/tests/replay.rs`. Fix with `ui.name_next`, `ui.named` or
+  `ui.named_field`; the `add-editor-panel` skill has the cases.
+- **Every name is one segment** (trimmed, `/` becomes `|`), whether it is a
+  label, a scope or a name given with `name_next`, so a name that comes from
+  data needs no escaping. Group the parts of a row with a scope:
+  `ui.named`, or `ui.record_scope` … `ui.end_scope` when the row is itself
+  a widget.
+- **A region and its widget are one entry.** `ui.interact(id, rect)` adds a
+  region; a `ui.record` or `ui.record_scope` with the same `Id` later in the
+  frame completes that entry with its kind, text and state.
+- **Not every pixel that reacts is in the tree.** Window title bars and
+  resize grips, table column borders and the stepper ends of a value field
+  are not: drag those by position (`MoveTo(At(x, y))`).
+- **A name given to no widget fails the run.** `name_next` followed by a
+  widget that is drawn only sometimes leaves the name waiting. Put the
+  `name_next` inside the same condition as the widget.
+- **Never put an `Id` in a path, a dump or a message.** `Id` is hashed with
+  a seed drawn per process, so it differs between runs.
+- **Hierarchy rows are `entities/<name>`**; a second entity of the same
+  name takes the first free `<name>#n`, in row order (an entity named
+  `Player#2` keeps its name; the next `Player` is `Player#3`), and a name
+  with nothing to read is `unnamed`. A row's parts are under it: `entities/Player/expand`,
+  `/visible`, `/rename`, and its context menu's items
+  `entities/Player/context/Delete`. A row scrolled out of the panel is not
+  drawn, so it is not in the tree: `MoveTo` a row that is, then `Scroll`.
+- **A context menu's items are under `context`**, in the scope it was
+  opened from.
+- **Table rows are `row<n>` by index unless the panel names them.** A sort
+  or a filter moves what `row3` holds, so a replay that clicks into a table
+  needs `TableBody::rows_named` (the row's own data as its name), as
+  hierarchy rows are named by their entity.
+- **A color swatch is the field's widget** (`Light/Color`, value `#rrggbb`);
+  the picker's controls are under it once it is open
+  (`Light/Color/hue`, `/saturation`, `/swatch0`). Its RGBA and hex fields
+  are not named yet (part 2).
+- **Moving a panel keeps its paths, not its neighbours'.** A panel's
+  widgets and its tab keep their paths wherever it is docked. A dock
+  splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
+  by the panels beside them, so those change with the layout.
+- **A replay must not save.** `verify` fails a scenario after which
+  `content/` changed, and names the files. It watches `content/` only: the
+  user files are already never written headless. A headless editor refuses
+  to start a build.
+- **The standalone HUD takes no input.** It has no interactive widget, so
+  `StandaloneApp::handle_input` feeds only the game. A HUD button will need
+  the HUD's `handle_input` called there first.
+- **`ViewportClick` has nothing to select yet.** It projects a Z-up world
+  position into the viewport panel and clicks there, but the editor has no
+  click-to-select: only the gizmo and the camera react.
+- **There is no raw mouse-look step.** A headless standalone run never
+  captures the cursor, so raw motion would be ignored there.
+- **Not everything is named yet.** The default layout (the Profiler tab
+  and the menus included) and the Inspector are. The graph editor, the
+  asset browser, the settings windows and the dialogs still have `?<n>`
+  widgets; part 2 of M11.4 names them.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

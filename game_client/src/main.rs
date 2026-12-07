@@ -21,6 +21,7 @@ mod net;
 mod plugin;
 mod prediction;
 mod render_loop;
+mod replay;
 mod replication;
 mod systems;
 mod world_population;
@@ -206,14 +207,8 @@ impl ApplicationHandler for GameApp {
     ) {
         let Some(app) = &mut self.app else { return };
 
-        if let DeviceEvent::MouseMotion { delta } = event {
-            if let Some(im) = app
-                .core
-                .game_world
-                .resource_mut::<rust_engine::InputManager>()
-            {
-                im.handle_raw_mouse_motion(delta.0, delta.1);
-            }
+        if let Some(input) = rust_engine::engine::input::HostInput::from_device_event(&event) {
+            app.handle_input(&input);
         }
     }
 
@@ -500,11 +495,8 @@ impl ApplicationHandler for GameApp {
         event: DeviceEvent,
     ) {
         let Some(app) = &mut self.app else { return };
-        // Raw motion feeds the `look` axis while the cursor is captured (D4).
-        if let DeviceEvent::MouseMotion { delta } = event {
-            if let Some(im) = app.game_world.resource_mut::<rust_engine::InputManager>() {
-                im.handle_raw_mouse_motion(delta.0, delta.1);
-            }
+        if let Some(input) = rust_engine::engine::input::HostInput::from_device_event(&event) {
+            app.handle_input(&input);
         }
     }
 
@@ -537,13 +529,27 @@ impl ApplicationHandler for GameApp {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run()?;
-    // Everything that owned a Vulkan object is gone by now, so the errors
-    // `--validate` counts include the ones from tearing the device down.
-    match rust_engine::engine::core::validation_error_count() {
-        0 => Ok(()),
-        n => Err(format!("{n} Vulkan validation error(s)").into()),
+fn main() -> std::process::ExitCode {
+    let result = run().and_then(|()| {
+        // Everything that owned a Vulkan object is gone by now, so the
+        // errors `--validate` counts include the ones from tearing the
+        // device down.
+        match rust_engine::engine::core::validation_error_count() {
+            0 => Ok(()),
+            n => Err(format!("{n} Vulkan validation error(s)").into()),
+        }
+    });
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            // As text: a replay's message quotes widget paths, and `verify`
+            // shows this line to whoever has to fix the step.
+            eprintln!("Error: {error}");
+            match error.downcast_ref::<replay::ScriptFailed>() {
+                Some(_) => replay::ScriptFailed::EXIT_CODE.into(),
+                None => std::process::ExitCode::FAILURE,
+            }
+        }
     }
 }
 
@@ -608,9 +614,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// or a missing capture is an error. `args` carries the editor's flags.
 #[cfg_attr(not(feature = "editor"), allow(unused_variables))]
 fn run_headless(
-    options: headless::HeadlessOptions,
+    mut options: headless::HeadlessOptions,
     args: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    use replay::Host;
+    // Before anything is built: the replay adds frames to capture.
+    let mut replay = options.load_replay()?;
     // A capture of the wrong scene is worse than no capture, so neither
     // build gets to fall back. Checked here, once for both.
     if let Some(scene) = &options.scene {
@@ -630,17 +639,76 @@ fn run_headless(
     )?;
     #[cfg(not(feature = "editor"))]
     let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
-    for _ in 0..options.frames {
+    let scripted = replay.is_some() || options.dump_ui.is_some();
+    if scripted {
+        app.record_ui();
+    }
+    for frame in 0..options.frames {
         rust_engine::engine::utils::clock::advance(options.dt);
-        #[cfg(feature = "editor")]
-        {
-            editor_frame(&mut app)?;
-            prune_closed_editors(&mut app);
+        let outcome = match scripted {
+            true => scripted_frame(&mut app, &mut replay, frame)?,
+            false => headless_frame(&mut app).map(Ok)?,
+        };
+        if let Err(why) = outcome {
+            // The last finished frame's tree: for an input step, the one
+            // it was looked up in.
+            if let (Some(path), Some(json)) = (options.failure_dump(), app.ui_json()) {
+                headless::write_ui_dump(&path, &json)?;
+            }
+            return Err(replay::ScriptFailed(why).into());
         }
-        #[cfg(not(feature = "editor"))]
-        standalone_frame(&mut app)?;
+    }
+    if let Some(path) = &options.dump_ui {
+        let json = app.ui_json().ok_or("--dump-ui: this build has no UI")?;
+        headless::write_ui_dump(path, &json)?;
     }
     app.finish_headless()
+}
+
+/// The app a headless run drives: the editor, or the standalone client.
+#[cfg(feature = "editor")]
+type HeadlessApp = App;
+#[cfg(not(feature = "editor"))]
+type HeadlessApp = standalone::StandaloneApp;
+
+/// One frame of a headless run, in either build.
+fn headless_frame(app: &mut HeadlessApp) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "editor")]
+    {
+        editor_frame(app)?;
+        prune_closed_editors(app);
+        Ok(())
+    }
+    #[cfg(not(feature = "editor"))]
+    standalone_frame(app)
+}
+
+/// One frame under a script: the replay's input (it arrives between
+/// frames, as a window's does), the frame, the replay's asserts, then the
+/// names of the UI. `Ok(Err(why))` is the script stopping the run.
+fn scripted_frame(
+    app: &mut HeadlessApp,
+    replay: &mut Option<replay::Replay>,
+    frame: u64,
+) -> Result<Result<(), String>, Box<dyn std::error::Error>> {
+    use replay::Host;
+    let stopped = |why: String| Ok(Err(format!("replay: {why}")));
+    if let Some(replay) = replay {
+        if let Err(why) = replay.before_frame(frame, app) {
+            return stopped(why);
+        }
+    }
+    headless_frame(app)?;
+    if let Some(replay) = replay {
+        if let Err(why) = replay.after_frame(frame, app) {
+            return stopped(why);
+        }
+    }
+    // A name that went to no widget would name the wrong one.
+    Ok(match app.ui_problems().first() {
+        Some(problem) => Err(format!("ui names: frame {frame}: {problem}")),
+        None => Ok(()),
+    })
 }
 
 /// One standalone frame: update, then render. Shared by the windowed loop

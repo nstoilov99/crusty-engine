@@ -224,6 +224,14 @@ impl Table {
                 Pos2::new(col_left[i], origin.y),
                 Vec2::new(state.widths[i], header_h),
             );
+            if col.sortable {
+                ui.record(
+                    table_id.with(("header", i as u64)),
+                    crate::ui_tree::WidgetKind::Column,
+                    &col.header,
+                    cell,
+                );
+            }
             // Sort click (ignore the click if we were dragging a border).
             if col.sortable && !resizing_any {
                 let hovered = ui.contains_pointer(cell);
@@ -352,7 +360,23 @@ impl TableBody<'_, '_> {
 
     /// Build `num_rows` rows, virtualized: `add_row` is only invoked for the
     /// rows currently intersecting the (scrolled) viewport.
-    pub fn rows(&mut self, num_rows: usize, mut add_row: impl FnMut(usize, &mut TableRow)) {
+    ///
+    /// In the UI tree each row is the scope `row<n>`, by index: a sort or a
+    /// filter moves what is under `row3`. Use [`rows_named`](Self::rows_named)
+    /// when a script is to find a row by what it shows.
+    pub fn rows(&mut self, num_rows: usize, add_row: impl FnMut(usize, &mut TableRow)) {
+        self.rows_named(num_rows, |r| format!("row{r}"), add_row);
+    }
+
+    /// [`rows`](Self::rows), with each row's scope in the UI tree named by
+    /// `name` (the row's own data, such as the asset's name), so that a
+    /// path survives a sort.
+    pub fn rows_named(
+        &mut self,
+        num_rows: usize,
+        mut name: impl FnMut(usize) -> String,
+        mut add_row: impl FnMut(usize, &mut TableRow),
+    ) {
         let style = self.ui.style();
         let total_h = num_rows as f32 * self.row_height;
         let body_h = total_h.min(self.max_height);
@@ -400,7 +424,15 @@ impl TableBody<'_, '_> {
                 col: 0,
                 spacing: style.spacing.item,
             };
+            // Rows repeat the same widgets, so each is a scope.
+            let naming = row.ui.ctx().recording();
+            if naming {
+                row.ui.ctx_mut().push_name(&name(r));
+            }
             add_row(r, &mut row);
+            if naming {
+                row.ui.ctx_mut().pop_name();
+            }
         }
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);

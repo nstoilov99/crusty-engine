@@ -123,6 +123,13 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
 
     // Camera input gating reads this rect in physical pixels.
     *ctx.viewport_rect = image_rect;
+    // The scene image: where the camera, the gizmo and world clicks act.
+    ui.record(
+        Id::new("vp_scene_view"),
+        crusty_gui::ui_tree::WidgetKind::Image,
+        "view",
+        image_rect,
+    );
     let hovered = ui.contains_pointer(image_rect);
     *ctx.viewport_hovered = hovered;
 
@@ -366,6 +373,7 @@ fn toolbar(
             icons.get(stem).copied(),
             fallback,
             selected,
+            stem,
             tooltip,
         ) {
             settings.tool_mode = mode;
@@ -383,7 +391,9 @@ fn toolbar(
         ("local", "L", "Local space (click for World)")
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
-    if pill_button(ui, r, s, icons.get(stem).copied(), fallback, false, tooltip) {
+    // One name for both states of the toggle.
+    let icon = icons.get(stem).copied();
+    if pill_button(ui, r, s, icon, fallback, false, "space", tooltip) {
         settings.gizmo_orientation = if is_world {
             GizmoOrientation::Local
         } else {
@@ -403,6 +413,7 @@ fn toolbar(
         "▦",
         settings.grid_snap_enabled,
         &format_snap_value(settings.snap_translate),
+        "grid snap",
         "Grid snapping",
         Id::new("vp_grid_snap"),
         100.0 * s,
@@ -423,6 +434,7 @@ fn toolbar(
         "∠",
         settings.rotation_snap_enabled,
         &format!("{}°", settings.snap_rotate as i32),
+        "rotation snap",
         "Rotation snapping",
         Id::new("vp_rotation_snap"),
         80.0 * s,
@@ -443,6 +455,7 @@ fn toolbar(
         "⊞",
         settings.scale_snap_enabled,
         &format_snap_value(settings.snap_scale),
+        "scale snap",
         "Scale snapping",
         Id::new("vp_scale_snap"),
         100.0 * s,
@@ -507,7 +520,9 @@ fn separator(ui: &mut Ui, toolbar_rect: Rect, x: f32, s: f32) -> f32 {
 
 /// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the
 /// accent-soft fill with an accent border and accent icon per the design
-/// system; at rest the button is flat on the panel.
+/// system; at rest the button is flat on the panel. `name` is its path in
+/// the UI tree.
+#[allow(clippy::too_many_arguments)]
 fn pill_button(
     ui: &mut Ui,
     rect: Rect,
@@ -515,11 +530,19 @@ fn pill_button(
     icon: Option<TextureId>,
     fallback: &str,
     selected: bool,
+    name: &str,
     tooltip: &str,
 ) -> bool {
     let style = ui.style();
     let id = ui.alloc_id(("vp_toolbar_btn", tooltip));
+    // Named by `name`, not by the tooltip: a tooltip is copy that may be
+    // reworded, and a path is what replays hold on to.
+    ui.name_next(name);
     let resp = ui.interact(id, rect);
+    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, "", rect) {
+        node.text = tooltip.to_string();
+        node.checked = Some(selected);
+    }
     let rounding = style.rounding.small;
     if selected {
         ui.painter()
@@ -583,7 +606,8 @@ fn paint_icon_centered(
 }
 
 /// Snap split-button: icon zone toggles the snap, dropdown zone opens a value
-/// menu. Returns (icon_clicked, next cursor x).
+/// menu. `name` is its path in the UI tree. Returns (icon_clicked, next
+/// cursor x).
 #[allow(clippy::too_many_arguments)]
 fn snap_split_button(
     ui: &mut Ui,
@@ -593,6 +617,7 @@ fn snap_split_button(
     fallback: &str,
     enabled: bool,
     value_text: &str,
+    name: &str,
     tooltip: &str,
     id: Id,
     popup_width: f32,
@@ -600,13 +625,16 @@ fn snap_split_button(
     current: &mut f32,
     fmt: impl Fn(f32) -> String,
 ) -> (bool, f32) {
-    let (total_rect, icon_rect, dropdown_rect, icon_clicked, dd_clicked) =
-        split_button_chrome(ui, pos, s, icon, fallback, enabled, value_text, tooltip, id);
+    let (total_rect, icon_rect, dropdown_rect, icon_clicked, dd_clicked) = split_button_chrome(
+        ui, pos, s, icon, fallback, enabled, value_text, name, tooltip, id,
+    );
 
     popup(ui, id, total_rect, popup_width, dd_clicked, |ui| {
-        for &value in values {
-            SelectableValue::new(current, value, fmt(value)).show(ui);
-        }
+        ui.named(name, |ui| {
+            for &value in values {
+                SelectableValue::new(current, value, fmt(value)).show(ui);
+            }
+        });
     });
 
     let _ = (icon_rect, dropdown_rect);
@@ -625,6 +653,7 @@ fn split_button_chrome(
     fallback: &str,
     enabled: bool,
     value_text: &str,
+    name: &str,
     tooltip: &str,
     id: Id,
 ) -> (Rect, Rect, Rect, bool, bool) {
@@ -636,8 +665,28 @@ fn split_button_chrome(
     let dropdown_rect =
         Rect::from_min_size(Pos2::new(pos.x + icon_w, pos.y), Vec2::new(dropdown_w, h));
 
+    // The toggle is `name` and holds its dropdown, `<name>/value`. The
+    // tooltip is only its text: copy may be reworded, a path may not.
+    ui.name_next(name);
     let icon_resp = ui.interact(id.with("icon"), icon_rect);
+    ui.record_scope(
+        id.with("icon"),
+        crusty_gui::ui_tree::WidgetKind::Toggle,
+        tooltip,
+        icon_rect,
+        |node| node.checked = Some(enabled),
+    );
+    ui.name_next("value");
     let dd_resp = ui.interact(id.with("dd"), dropdown_rect);
+    if let Some(node) = ui.record(
+        id.with("dd"),
+        crusty_gui::ui_tree::WidgetKind::ComboBox,
+        tooltip,
+        dropdown_rect,
+    ) {
+        node.value = Some(value_text.to_string());
+    }
+    ui.end_scope();
 
     let style = ui.style();
     let r = style.rounding.small.nw;
@@ -747,6 +796,7 @@ fn camera_speed_button(
         "📷",
         false,
         &value_text,
+        "camera speed",
         "Camera speed",
         id,
     );
@@ -754,73 +804,78 @@ fn camera_speed_button(
     let camera_speed = &mut settings.camera_speed;
     let camera_speed_scalar = &mut settings.camera_speed_scalar;
     popup(ui, id, total_rect, 180.0 * s, dd_clicked, |ui| {
-        let style = ui.style();
-        Label::new("CAMERA SPEED")
-            .size(10.0 * s)
-            .color(style.palette.text_disabled)
-            .show(ui);
-        let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0 * s));
-        ui.painter().line_segment(
-            Pos2::new(sep.min.x, sep.center().y),
-            Pos2::new(sep.max.x, sep.center().y),
-            1.0,
-            style.palette.stroke,
-        );
-
-        ui.horizontal(|ui| {
-            Label::new("Camera Speed").size(12.0 * s).show(ui);
-            DragValue::new(camera_speed)
-                .range(0.03..=8.0)
-                .speed(0.01)
-                .decimals(2)
-                .width(52.0 * s)
+        ui.named("camera speed", |ui| {
+            let style = ui.style();
+            Label::new("CAMERA SPEED")
+                .size(10.0 * s)
+                .color(style.palette.text_disabled)
                 .show(ui);
-        });
+            let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0 * s));
+            ui.painter().line_segment(
+                Pos2::new(sep.min.x, sep.center().y),
+                Pos2::new(sep.max.x, sep.center().y),
+                1.0,
+                style.palette.stroke,
+            );
 
-        // Logarithmic slider.
-        let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
-        let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
-        let track = Rect::from_min_max(
-            Pos2::new(
-                slider_rect.min.x + 4.0 * s,
-                slider_rect.center().y - 2.0 * s,
-            ),
-            Pos2::new(
-                slider_rect.max.x - 4.0 * s,
-                slider_rect.center().y + 2.0 * s,
-            ),
-        );
-        let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
-        if resp.pressed {
-            if let Some(p) = ui.ctx().input.pointer_pos {
-                let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
-                *camera_speed = (log_min + t * (log_max - log_min)).exp();
+            ui.horizontal(|ui| {
+                Label::new("Camera Speed").size(12.0 * s).show(ui);
+                ui.name_next("speed");
+                DragValue::new(camera_speed)
+                    .range(0.03..=8.0)
+                    .speed(0.01)
+                    .decimals(2)
+                    .width(52.0 * s)
+                    .show(ui);
+            });
+
+            // Logarithmic slider.
+            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
+            ui.name_next("slider");
+            let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
+            let track = Rect::from_min_max(
+                Pos2::new(
+                    slider_rect.min.x + 4.0 * s,
+                    slider_rect.center().y - 2.0 * s,
+                ),
+                Pos2::new(
+                    slider_rect.max.x - 4.0 * s,
+                    slider_rect.center().y + 2.0 * s,
+                ),
+            );
+            let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
+            if resp.pressed {
+                if let Some(p) = ui.ctx().input.pointer_pos {
+                    let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
+                    *camera_speed = (log_min + t * (log_max - log_min)).exp();
+                }
             }
-        }
-        ui.painter()
-            .rect_filled(track, 2.0 * s, style.palette.header);
-        let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
-        let handle_color = if resp.pressed {
-            style.palette.accent_active
-        } else if resp.hovered {
-            style.palette.text_secondary
-        } else {
-            style.palette.text_disabled
-        };
-        ui.painter().circle_filled(
-            Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
-            6.0 * s,
-            handle_color,
-        );
+            ui.painter()
+                .rect_filled(track, 2.0 * s, style.palette.header);
+            let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+            let handle_color = if resp.pressed {
+                style.palette.accent_active
+            } else if resp.hovered {
+                style.palette.text_secondary
+            } else {
+                style.palette.text_disabled
+            };
+            ui.painter().circle_filled(
+                Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
+                6.0 * s,
+                handle_color,
+            );
 
-        ui.horizontal(|ui| {
-            Label::new("Speed Scalar").size(12.0 * s).show(ui);
-            DragValue::new(camera_speed_scalar)
-                .range(0.1..=10.0)
-                .speed(0.1)
-                .decimals(1)
-                .width(52.0 * s)
-                .show(ui);
+            ui.horizontal(|ui| {
+                Label::new("Speed Scalar").size(12.0 * s).show(ui);
+                ui.name_next("scalar");
+                DragValue::new(camera_speed_scalar)
+                    .range(0.1..=10.0)
+                    .speed(0.1)
+                    .decimals(1)
+                    .width(52.0 * s)
+                    .show(ui);
+            });
         });
     });
 }

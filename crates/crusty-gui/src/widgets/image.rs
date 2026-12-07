@@ -156,6 +156,7 @@ impl ImageButton {
             texture: self.image.texture,
         });
 
+        ui.record(id, crate::ui_tree::WidgetKind::Button, "", rect);
         Response {
             id,
             rect,

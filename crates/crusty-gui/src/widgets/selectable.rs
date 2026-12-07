@@ -117,6 +117,14 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             );
         }
 
+        if let Some(node) = ui.record(
+            id,
+            crate::ui_tree::WidgetKind::Selectable,
+            &self.label,
+            rect,
+        ) {
+            node.checked = Some(*self.value == self.option);
+        }
         Response {
             id,
             rect,

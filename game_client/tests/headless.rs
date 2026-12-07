@@ -8,44 +8,14 @@
 //! skip, unless `CRUSTY_REQUIRE_GPU_TESTS` is set, as it is in the Linux CI
 //! job: there a missing device is a failure, not a quiet pass.
 
+mod common;
+
+use common::{repo_root, vulkan_support};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const FRAMES: &[&str] = &["frame_00000.png", "frame_00015.png", "frame_00029.png"];
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("game_client sits in the workspace root")
-        .to_path_buf()
-}
-
-/// `Some(layer installed)` when this machine can run the client at all.
-fn vulkan_support() -> Option<bool> {
-    let found = (|| {
-        let library = vulkano::VulkanLibrary::new().ok()?;
-        let validation = library
-            .layer_properties()
-            .ok()?
-            .any(|layer| layer.name() == "VK_LAYER_KHRONOS_validation");
-        let instance = vulkano::instance::Instance::new(library, Default::default()).ok()?;
-        instance.enumerate_physical_devices().ok()?.next()?;
-        Some(validation)
-    })();
-    if std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some() {
-        assert_eq!(
-            found,
-            Some(true),
-            "CRUSTY_REQUIRE_GPU_TESTS is set, so this machine must have a Vulkan device \
-             and the validation layer"
-        );
-    }
-    if found.is_none() {
-        eprintln!("skipping: no Vulkan device on this machine");
-    }
-    found
-}
 
 /// Run 30 frames of the client headless, capturing `frames` into `dir`, and
 /// return every file it wrote.

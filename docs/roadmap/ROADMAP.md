@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.3 done; M11.4 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3) |
+| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.3 done; M11.4 part 1 done, part 2 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) (M11.4) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -259,6 +259,17 @@ Golden images and counter checks
 
 **Goal:** an agent drives the game and the editor from a script, and finds
 widgets by name instead of by pixel position.
+
+**Part 1 is done**
+([#24](https://github.com/nstoilov99/crusty-engine/pull/24)): `--replay` and
+`--dump-ui`, widget paths and the UI tree in `crusty-gui`, names for the
+default editor layout and the Inspector, and the editor-session and
+walk-and-jump scenarios. `docs/ARCHITECTURE.md` ▸ Replay and UI Automation
+describes it.
+
+**Part 2 remains:** the graph editor and animation canvas scenarios; names
+for every other panel and dialog, checked by one test that opens each;
+dock drop targets as widgets, and a replay that moves a panel.
 
 **Scope:**
 - A replay file (`.replay.ron`): steps tied to frame numbers. Keys, mouse
@@ -1076,10 +1087,12 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | `physics_rapier` cannot be stripped from exports | M18.2 |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
-| A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | M11.4, with the first replay that needs audio state |
+| A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |
+| Ctrl+D in the editor makes two copies (the hierarchy and the frame shortcuts both act on it), and no Duplicate has an undo entry | M18.2 |
+| A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `cargo xtask verify` is not in `scripts/ci_local.ps1`, and its Windows run is unproven | M11.5 |
-| Synchronous thumbnails and the editor's remaining hash-ordered lists are not covered by a capture: no scenario opens those panels yet | M11.4 |
+| Synchronous thumbnails and the editor's remaining hash-ordered lists are not covered by a capture: no scenario opens those panels yet | M11.4 part 2 |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
 | `--scene` is ignored by the windowed editor | M18 |
 | The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |

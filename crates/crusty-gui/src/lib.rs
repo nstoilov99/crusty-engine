@@ -15,6 +15,7 @@ pub mod paint;
 pub mod response;
 pub mod style;
 pub mod text;
+pub mod ui_tree;
 pub mod widgets;
 
 #[cfg(feature = "winit-window")]

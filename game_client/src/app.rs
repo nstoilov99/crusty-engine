@@ -42,6 +42,7 @@ use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
+use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
@@ -57,9 +58,9 @@ use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use winit::event::{MouseScrollDelta, WindowEvent};
+use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
@@ -1074,6 +1075,9 @@ impl App {
                     bd.settings.output_dir = project_config.build_output_dir.clone();
                     bd.settings.server_uri = project_config.net_host.clone();
                     bd.settings.module = project_config.net_module.clone();
+                    if headless.is_some() {
+                        bd.forbid("A headless run does not build.");
+                    }
                     bd
                 },
                 cursor_released: false,
@@ -2372,25 +2376,35 @@ impl App {
         }
     }
 
+    /// What the window reports. Input is converted and handled in
+    /// [`handle_input`](Self::handle_input); the rest is handled here.
     pub fn handle_window_event(&mut self, event: &WindowEvent, _event_loop: &ActiveEventLoop) {
         #[cfg(feature = "editor")]
-        self.crusty_gui.handle_event(event);
-
-        match event {
-            WindowEvent::Resized(new_size) => {
-                #[cfg(feature = "editor")]
+        {
+            self.crusty_gui.handle_file_event(event);
+            if let WindowEvent::Resized(new_size) = event {
                 self.crusty_gui
                     .set_screen_size(new_size.width as f32, new_size.height as f32);
             }
-            WindowEvent::KeyboardInput {
-                event: key_event, ..
-            } => {
-                let keycode = match key_event.physical_key {
-                    PhysicalKey::Code(code) => Some(code),
-                    _ => None,
-                };
+        }
+        if let Some(input) = HostInput::from_window_event(event) {
+            self.handle_input(&input);
+        }
+    }
 
-                if key_event.state.is_pressed() {
+    /// Input from the window or from a replay: the UI first, then the
+    /// hotkeys that act at once, then the `InputManager` the frame reads.
+    pub fn handle_input(&mut self, input: &HostInput) {
+        #[cfg(feature = "editor")]
+        self.crusty_gui.handle_input(input);
+
+        match input {
+            HostInput::Key {
+                physical, pressed, ..
+            } => {
+                let keycode = *physical;
+
+                if *pressed {
                     if keycode == Some(KeyCode::F12) {
                         self.editor.ui.show_profiler = !self.editor.ui.show_profiler;
                         println!(
@@ -2468,30 +2482,8 @@ impl App {
                         }
                     }
                 }
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_keyboard(keycode, key_event.state);
-                }
             }
-            WindowEvent::MouseInput { button, state, .. } => {
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_button(*button, *state);
-                }
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_move(position.x as f32, position.y as f32);
-                }
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let scroll = match delta {
-                    MouseScrollDelta::LineDelta(_x, y) => *y,
-                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.01,
-                };
-                if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_wheel(scroll);
-                }
-            }
-            WindowEvent::Focused(false) => {
+            HostInput::Focused(false) => {
                 self.editor.viewport.camera.reset_active_drag();
                 if self.editor.viewport.cursor_locked {
                     self.core.release_cursor();
@@ -2511,6 +2503,11 @@ impl App {
                 }
             }
             _ => {}
+        }
+        // Last: the hotkeys above read the keys that were held before
+        // this one.
+        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
+            im.handle_host_input(input);
         }
     }
 
@@ -5004,6 +5001,11 @@ impl App {
             self.handle_editor_action(action);
         }
 
+        // The hierarchy's own Delete (context menu) asks; the host deletes,
+        // so that it can be undone like every other delete.
+        if let Some(entity) = self.editor.scene.hierarchy_panel.take_delete_request() {
+            self.delete_undoable(&[entity], "Delete");
+        }
         self.handle_frame_input(&crusty_result);
 
         // Live-apply + debounced autosave of editor preferences (M10 P7).
@@ -5201,6 +5203,22 @@ impl App {
         Ok(())
     }
 
+    /// A Z-up world position as pixels in the viewport panel, through the
+    /// editor camera.
+    fn world_to_viewport(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
+        let viewport = &self.editor.viewport;
+        let rect = viewport.rect;
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return Err("no viewport panel is showing".into());
+        }
+        rust_engine::engine::adapters::world_to_screen(
+            viewport.camera.view_projection_matrix(),
+            world.into(),
+            [rect.min.x, rect.min.y, rect.width(), rect.height()],
+        )
+        .map_err(|why| why.to_string())
+    }
+
     /// Headless: write `counters.json` and stop the render thread.
     pub fn finish_headless(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.core.render_thread = None;
@@ -5239,7 +5257,9 @@ impl App {
         world
             .resources_mut()
             .insert(rust_engine::engine::ecs::events::Events::<InputEvent>::new());
-        if let Some(gamepad_state) = GamepadState::try_new() {
+        // Headless opens no gamepad, as at start-up.
+        let gamepad = (!self.core.output.is_headless()).then(GamepadState::try_new);
+        if let Some(gamepad_state) = gamepad.flatten() {
             world.resources_mut().insert(gamepad_state);
         }
         // The animation runtime's caches are per world (Task 41.7 finding:
@@ -8723,7 +8743,13 @@ impl App {
         }
         // Every selected entity is a root or lives inside a deleted subtree.
         self.editor.scene.selection.clear();
-        let mut cmd = DeleteSubtreeCommand::new(self.core.game_world.hecs(), &roots, verb);
+        self.delete_undoable(&roots, verb);
+    }
+
+    /// Delete `roots` and their children as one entry on the undo history.
+    /// Whatever of the selection they held is dropped.
+    fn delete_undoable(&mut self, roots: &[hecs::Entity], verb: &str) {
+        let mut cmd = DeleteSubtreeCommand::new(self.core.game_world.hecs(), roots, verb);
         cmd.execute(self.core.game_world.hecs_mut());
         let desc = cmd.description().to_string();
         self.editor
@@ -9549,5 +9575,27 @@ fn restore_graph_ui_state(
     match store.view_for(relative) {
         Some(v) => state.view = v,
         None => state.frame_all_on_open = true,
+    }
+}
+
+impl crate::replay::Host for App {
+    fn input(&mut self, input: &HostInput) {
+        self.handle_input(input);
+    }
+
+    fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
+        self.world_to_viewport(world)
+    }
+
+    fn counter(&self, name: &str) -> Option<u64> {
+        self.core.output.counter(name)
+    }
+
+    fn gui(&self) -> Option<&crate::replay::Gui> {
+        Some(&self.crusty_gui)
+    }
+
+    fn gui_mut(&mut self) -> Option<&mut crate::replay::Gui> {
+        Some(&mut self.crusty_gui)
     }
 }

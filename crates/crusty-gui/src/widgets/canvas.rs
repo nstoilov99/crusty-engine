@@ -274,6 +274,7 @@ impl Canvas {
             Vec2::new(a.x.max(1.0), a.y.max(1.0))
         });
         let rect = ui.allocate(size);
+        ui.record(id, crate::ui_tree::WidgetKind::Canvas, "canvas", rect);
         let hovered = ui.contains_pointer(rect);
         let view_before = *view;
 

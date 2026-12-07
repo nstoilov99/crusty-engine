@@ -62,6 +62,15 @@ impl ComboBox {
         let trigger_h = style.fonts.body + 12.0;
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
+        // The options are named under the combo box.
+        ui.record_scope(
+            id,
+            crate::ui_tree::WidgetKind::ComboBox,
+            &self.id_source,
+            trigger_rect,
+            |node| node.value = Some(self.selected_text.clone()),
+        );
+
         let hovered = ui.contains_pointer(trigger_rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
 
@@ -251,6 +260,8 @@ impl ComboBox {
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
         }
+
+        ui.end_scope();
 
         // ── Persist state
         let mem = ui.ctx_mut().memory.get_or_default(id);

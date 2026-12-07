@@ -210,9 +210,36 @@ pub fn from_winit_mouse_button(
     }
 }
 
+/// Convert the engine's `MouseButton` to winit's.
+pub fn to_winit_mouse_button(button: action::MouseButton) -> winit::event::MouseButton {
+    match button {
+        action::MouseButton::Left => winit::event::MouseButton::Left,
+        action::MouseButton::Right => winit::event::MouseButton::Right,
+        action::MouseButton::Middle => winit::event::MouseButton::Middle,
+        action::MouseButton::Back => winit::event::MouseButton::Back,
+        action::MouseButton::Forward => winit::event::MouseButton::Forward,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrip_mouse_button() {
+        for button in [
+            action::MouseButton::Left,
+            action::MouseButton::Right,
+            action::MouseButton::Middle,
+            action::MouseButton::Back,
+            action::MouseButton::Forward,
+        ] {
+            assert_eq!(
+                from_winit_mouse_button(to_winit_mouse_button(button)),
+                Some(button)
+            );
+        }
+    }
 
     #[test]
     fn roundtrip_keycode() {

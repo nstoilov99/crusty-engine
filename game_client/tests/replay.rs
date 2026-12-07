@@ -1,0 +1,399 @@
+//! `--replay` and `--dump-ui` end to end, on the built binary.
+//!
+//! Built with `--features editor` the replays drive the editor's UI by
+//! widget path; without it they drive the standalone client's keys.
+//!
+//! Needs a Vulkan device, like `headless.rs`.
+
+mod common;
+
+use common::{client, scratch, stderr, vulkan_support};
+use std::path::Path;
+
+fn write(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, text).expect("writable");
+    path
+}
+
+/// `--replay` and `--dump-ui` belong to a headless run: with a window the
+/// frames are not on a fixed step.
+#[test]
+fn replay_flags_need_headless() {
+    for flag in ["--replay", "--dump-ui"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_game"))
+            .current_dir(common::repo_root())
+            .args([flag, "anything"])
+            .output()
+            .expect("the client starts");
+        assert!(!output.status.success());
+        let error = stderr(&output);
+        assert!(
+            error.contains(flag) && error.contains("--headless"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_replay_that_cannot_fit_the_run_is_refused_before_it_starts() {
+    let dir = scratch("replay-refused");
+    let late = write(
+        &dir,
+        "late.replay.ron",
+        "(steps: [(frame: 9, do: Tap(key: KeyW))])",
+    );
+    let output = client()
+        .args(["--frames", "10", "--replay"])
+        .arg(&late)
+        .output()
+        .expect("the client starts");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("the steps need 11 frames"),
+        "{}",
+        stderr(&output)
+    );
+
+    let capture = write(
+        &dir,
+        "capture.replay.ron",
+        "(steps: [(frame: 1, do: Capture(\"x\"))])",
+    );
+    let output = client()
+        .args(["--frames", "10", "--replay"])
+        .arg(&capture)
+        .output()
+        .expect("the client starts");
+    assert!(
+        stderr(&output).contains("needs --capture"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = client()
+        .args(["--frames", "10", "--replay"])
+        .arg(dir.join("missing.replay.ron"))
+        .output()
+        .expect("the client starts");
+    assert!(
+        stderr(&output).contains("missing.replay.ron"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// Keys reach the game: the demo's character stands still without them and
+/// has moved with them, so the same frame differs.
+#[cfg(not(feature = "editor"))]
+#[test]
+fn held_keys_move_the_character() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = scratch("replay-walk");
+    let idle = write(
+        &dir,
+        "idle.replay.ron",
+        "(steps: [(frame: 59, do: Capture(\"end\"))])",
+    );
+    let walk = write(
+        &dir,
+        "walk.replay.ron",
+        "(steps: [
+            (frame: 5, do: KeyDown(KeyW)),
+            (frame: 50, do: KeyUp(KeyW)),
+            (frame: 59, do: Capture(\"end\")),
+            (frame: 59, do: AssertCounter(name: \"draw_calls\", at_least: 1)),
+        ])",
+    );
+    let run = |replay: &Path, out: &str| {
+        let out = dir.join(out);
+        let output = client()
+            .args([
+                "--scene",
+                "scenes/locomotion_demo.scene",
+                "--size",
+                "640x360",
+            ])
+            .args(["--frames", "60", "--replay"])
+            .arg(replay)
+            .arg("--capture")
+            .arg(&out)
+            .output()
+            .expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+        std::fs::read(out.join("frame_00059_end.png")).expect("the named capture")
+    };
+    let stood = run(&idle, "idle");
+    let walked = run(&walk, "walk");
+    assert_ne!(stood, walked, "holding W changed nothing");
+    assert_eq!(
+        walked,
+        run(&walk, "walk-again"),
+        "a replay is the same twice"
+    );
+}
+
+#[cfg(feature = "editor")]
+mod editor {
+    use super::*;
+
+    const SCENE: [&str; 4] = [
+        "--scene",
+        "scenes/locomotion_demo.scene",
+        "--size",
+        "1280x720",
+    ];
+
+    #[test]
+    fn a_replay_opens_a_menu_by_name_and_reads_it() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let dir = scratch("replay-menu");
+        let replay = write(
+            &dir,
+            "menu.replay.ron",
+            "(steps: [
+                (frame: 3, do: AssertWidget(widget: \"menu/File/Exit\", exists: false)),
+                (frame: 4, do: Click(widget: \"menu/File\")),
+                (frame: 8, do: AssertWidget(widget: \"menu/File/Exit\", enabled: true)),
+                (frame: 8, do: Capture(\"menu\")),
+                (frame: 9, do: Tap(key: Escape)),
+                (frame: 12, do: AssertWidget(widget: \"menu/File/Exit\", exists: false)),
+                (frame: 12, do: AssertCounter(name: \"draw_calls\", at_least: 1)),
+            ])",
+        );
+        let run = |out: &str| {
+            let out = dir.join(out);
+            let output = client()
+                .args(SCENE)
+                .args(["--frames", "14", "--capture-frames", "13", "--replay"])
+                .arg(&replay)
+                .arg("--capture")
+                .arg(&out)
+                .output()
+                .expect("the client starts");
+            assert!(output.status.success(), "{}", stderr(&output));
+            let read = |name: &str| std::fs::read(out.join(name)).expect(name);
+            (read("frame_00008_menu.png"), read("frame_00013.png"))
+        };
+        let (menu, closed) = run("first");
+        assert_ne!(menu, closed, "the open menu is in the named capture");
+        assert_eq!((menu, closed), run("second"), "a replay is the same twice");
+    }
+
+    /// The last line names the step, and the tree it was looked up in is
+    /// left beside the captures.
+    #[test]
+    fn a_step_that_fails_stops_the_run_and_leaves_the_tree() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let dir = scratch("replay-fails");
+        for (name, step, why) in [
+            (
+                "missing",
+                "Click(widget: \"menu/File/Exxit\")",
+                "'menu/File/Exxit': no such widget",
+            ),
+            (
+                "assert",
+                "AssertWidget(widget: \"dock/tabs/console\", checked: false)",
+                "checked is true, not false",
+            ),
+        ] {
+            let replay = write(
+                &dir,
+                &format!("{name}.replay.ron"),
+                &format!("(steps: [(frame: 4, do: {step})])"),
+            );
+            let out = dir.join(name);
+            let output = client()
+                .args(SCENE)
+                .args(["--frames", "8", "--replay"])
+                .arg(&replay)
+                .arg("--capture")
+                .arg(&out)
+                .output()
+                .expect("the client starts");
+            // Its own exit code: `verify` tells it from a run that could
+            // not render.
+            assert_eq!(output.status.code(), Some(3), "{name} should fail");
+            let error = stderr(&output);
+            let last = error.lines().last().unwrap_or_default();
+            assert!(
+                last.contains("replay: frame 4: step 0") && last.contains(why),
+                "{name}: {last}"
+            );
+            let tree: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(out.join("ui.json")).expect("ui.json"))
+                    .expect("JSON");
+            assert!(tree["widgets"].as_array().is_some_and(|w| !w.is_empty()));
+        }
+    }
+
+    /// Run the editor with `--dump-ui`, after `replay` when there is one,
+    /// and return the tree.
+    fn dump(name: &str, frames: &str, replay: Option<&str>) -> serde_json::Value {
+        let dir = scratch(name);
+        let file = dir.join("ui.json");
+        let mut command = client();
+        command.args(SCENE).args(["--frames", frames, "--dump-ui"]);
+        command.arg(&file);
+        if let Some(text) = replay {
+            command
+                .arg("--replay")
+                .arg(write(&dir, "steps.replay.ron", text));
+        }
+        let output = command.output().expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+        serde_json::from_slice(&std::fs::read(&file).expect("the dump")).expect("JSON")
+    }
+
+    fn paths(tree: &serde_json::Value) -> Vec<&str> {
+        tree["widgets"]
+            .as_array()
+            .expect("widgets")
+            .iter()
+            .map(|w| w["path"].as_str().expect("a path"))
+            .collect()
+    }
+
+    /// Every widget has a name that is its own: no path twice, and none of
+    /// the `?<n>` a widget gets when nobody named it.
+    fn assert_every_widget_is_named(tree: &serde_json::Value) {
+        assert_eq!(tree["duplicates"], serde_json::json!([]));
+        assert_eq!(tree["problems"], serde_json::json!([]));
+        let unnamed: Vec<&str> = paths(tree)
+            .into_iter()
+            .filter(|path| {
+                let leaf = path.rsplit('/').next().unwrap_or(path);
+                leaf.strip_prefix('?')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .collect();
+        assert_eq!(unnamed, Vec::<&str>::new());
+    }
+
+    /// The roadmap's acceptance: `--dump-ui` lists every interactive widget
+    /// of the default editor layout with a unique id.
+    #[test]
+    fn the_default_layout_has_a_unique_name_for_every_widget() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump("dump-default", "5", None);
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in [
+            "menu/File",
+            "menu/play",
+            "status/Console",
+            "status/command",
+            "dock/tabs/hierarchy",
+            "dock/tabs/inspector/close",
+            "dock/split/hierarchy+viewport:0",
+            "dock/hierarchy/add",
+            "dock/hierarchy/search",
+            "dock/hierarchy/entities/Player",
+            "dock/hierarchy/entities/Player/expand",
+            "dock/hierarchy/entities/Player/visible",
+            "dock/viewport:0/view",
+            "dock/viewport:0/translate",
+            "dock/viewport:0/grid snap/value",
+            "dock/console/Errors",
+            "dock/console/command",
+            "dock/hide tabs/console",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+        // Each entry says what it is and where.
+        let player = tree["widgets"]
+            .as_array()
+            .expect("widgets")
+            .iter()
+            .find(|w| w["path"] == "dock/hierarchy/entities/Player")
+            .expect("the row");
+        assert_eq!(player["kind"], "tree_node");
+        assert_eq!(player["text"], "Player");
+        assert_eq!(player["checked"], false);
+        assert_eq!(player["visible"], true);
+        assert_eq!(player["rect"].as_array().map(Vec::len), Some(4));
+    }
+
+    /// The Inspector fills when an entity is selected: its rows are named
+    /// by section and label.
+    #[test]
+    fn the_inspector_of_a_selected_entity_is_named_too() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "dump-selected",
+            "12",
+            Some("(steps: [(frame: 3, do: Click(widget: \"dock/hierarchy/entities/Player\"))])"),
+        );
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in [
+            "dock/inspector/filter",
+            "dock/inspector/Transform",
+            "dock/inspector/Transform/Position/x",
+            "dock/inspector/Transform/Scale/reset",
+            "dock/inspector/Rigid Body/Mass",
+            "dock/inspector/Rigid Body/Linear Damp/slider",
+            "dock/inspector/Rigid Body/Lock Rotation/y",
+            "dock/inspector/Player Input/Jump",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
+    /// The Profiler is in the default layout, behind the Console tab.
+    #[test]
+    fn the_profiler_tab_of_the_default_layout_is_named_too() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "dump-profiler",
+            "10",
+            Some("(steps: [(frame: 3, do: Click(widget: \"dock/tabs/profiler\"))])"),
+        );
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in ["dock/profiler/pause", "dock/profiler/frame history"] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
+    /// Each menu of the menu bar, open.
+    #[test]
+    fn every_menu_of_the_menu_bar_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        for menu in ["File", "Edit", "View", "Debug", "Help"] {
+            let click = format!("(steps: [(frame: 3, do: Click(widget: \"menu/{menu}\"))])");
+            let tree = dump(&format!("dump-menu-{menu}"), "9", Some(&click));
+            assert_every_widget_is_named(&tree);
+            let scope = format!("menu/{menu}/");
+            let items = paths(&tree)
+                .into_iter()
+                .filter(|path| path.starts_with(&scope))
+                .count();
+            assert!(items > 0, "the {menu} menu is open and has items");
+        }
+    }
+}

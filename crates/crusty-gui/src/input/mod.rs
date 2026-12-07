@@ -9,5 +9,6 @@ mod gesture;
 
 pub use events::{Event, Key, Modifiers, MouseButton, RawInput, Shortcut};
 pub use gesture::{
-    DRAG_THRESHOLD, DragTracker, GestureEnd, GesturePhase, ScrollAccumulator, drag_threshold,
+    DOUBLE_CLICK_DIST, DOUBLE_CLICK_TIME, DRAG_THRESHOLD, DragTracker, GestureEnd, GesturePhase,
+    ScrollAccumulator, drag_threshold,
 };

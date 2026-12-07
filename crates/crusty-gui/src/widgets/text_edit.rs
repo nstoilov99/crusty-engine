@@ -440,6 +440,9 @@ impl<'a> TextEdit<'a> {
         }
         ui.ctx_mut().paint.push(PaintCmd::PopClip);
 
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::TextEdit, "", rect) {
+            node.value = Some(self.value.clone());
+        }
         TextEditOutput {
             response: Response {
                 id,

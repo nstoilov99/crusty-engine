@@ -91,7 +91,9 @@ pub fn context_menu_at(
                 menu_root_id,
             );
             inner.set_area(Some(menu_area_id));
-            body(&mut inner);
+            // The items of a context menu are under `context`, so that one
+            // cannot share a path with a widget of the panel it opens over.
+            inner.named("context", body);
             inner.used_rect().height()
         };
 

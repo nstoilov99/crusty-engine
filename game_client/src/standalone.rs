@@ -19,6 +19,7 @@ use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
+use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
@@ -32,8 +33,8 @@ use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::Arc;
 use vulkano::descriptor_set::DescriptorSet;
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::event::WindowEvent;
+use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
 
 #[allow(dead_code)]
@@ -754,53 +755,36 @@ impl StandaloneApp {
         self.cursor_released = !captured;
     }
 
+    /// What the window reports. Input is converted and handled in
+    /// [`handle_input`](Self::handle_input); the rest is handled here.
     pub fn handle_window_event(&mut self, event: &WindowEvent) {
-        match event {
-            #[cfg_attr(not(feature = "hud"), allow(unused_variables))]
-            WindowEvent::Resized(new_size) => {
-                #[cfg(feature = "hud")]
-                self.hud
-                    .set_screen_size(new_size.width as f32, new_size.height as f32);
-            }
-            WindowEvent::KeyboardInput {
-                event: key_event, ..
-            } => {
-                let keycode = match key_event.physical_key {
-                    PhysicalKey::Code(code) => Some(code),
-                    _ => None,
-                };
-                // D4: Escape toggles cursor release / recapture.
-                if keycode == Some(KeyCode::Escape)
-                    && key_event.state == ElementState::Pressed
-                    && !key_event.repeat
-                {
-                    let recapture = self.cursor_released;
-                    self.set_cursor_captured(recapture);
-                }
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_keyboard(keycode, key_event.state);
-                }
-            }
-            WindowEvent::MouseInput { button, state, .. } => {
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_button(*button, *state);
-                }
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_move(position.x as f32, position.y as f32);
-                }
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let scroll = match delta {
-                    MouseScrollDelta::LineDelta(_x, y) => *y,
-                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.01,
-                };
-                if let Some(im) = self.game_world.resource_mut::<InputManager>() {
-                    im.handle_mouse_wheel(scroll);
-                }
-            }
-            _ => {}
+        #[cfg(feature = "hud")]
+        if let WindowEvent::Resized(new_size) = event {
+            self.hud
+                .set_screen_size(new_size.width as f32, new_size.height as f32);
+        }
+        if let Some(input) = HostInput::from_window_event(event) {
+            self.handle_input(&input);
+        }
+    }
+
+    /// Input from the window or from a replay. The HUD takes none: it has
+    /// no interactive widget.
+    pub fn handle_input(&mut self, input: &HostInput) {
+        // D4: Escape toggles cursor release / recapture.
+        if let HostInput::Key {
+            physical: Some(KeyCode::Escape),
+            pressed: true,
+            repeat: false,
+            ..
+        } = input
+        {
+            let recapture = self.cursor_released;
+            self.set_cursor_captured(recapture);
+        }
+        // Raw motion feeds the `look` axis while the cursor is captured.
+        if let Some(im) = self.game_world.resource_mut::<InputManager>() {
+            im.handle_host_input(input);
         }
     }
 
@@ -928,5 +912,40 @@ impl StandaloneApp {
     /// exits cleanly (code 0).
     pub fn bench_finished(&self) -> bool {
         self.bench.as_ref().is_some_and(|b| b.finished())
+    }
+}
+
+impl crate::replay::Host for StandaloneApp {
+    fn input(&mut self, input: &HostInput) {
+        self.handle_input(input);
+    }
+
+    /// Through the game camera, onto the whole frame.
+    fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
+        let size = self.output.size();
+        rust_engine::engine::adapters::world_to_screen(
+            self.renderer.camera_3d.view_projection_matrix(),
+            world.into(),
+            [0.0, 0.0, size.width as f32, size.height as f32],
+        )
+        .map_err(|why| why.to_string())
+    }
+
+    fn counter(&self, name: &str) -> Option<u64> {
+        self.output.counter(name)
+    }
+
+    fn gui(&self) -> Option<&crate::replay::Gui> {
+        #[cfg(feature = "hud")]
+        return Some(&self.hud);
+        #[cfg(not(feature = "hud"))]
+        None
+    }
+
+    fn gui_mut(&mut self) -> Option<&mut crate::replay::Gui> {
+        #[cfg(feature = "hud")]
+        return Some(&mut self.hud);
+        #[cfg(not(feature = "hud"))]
+        None
     }
 }

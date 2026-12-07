@@ -12,6 +12,7 @@
 //! write the same bytes.
 
 use crate::bench::arg_value;
+use crate::replay::Replay;
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
 use rust_engine::engine::rendering::frame_packet::FrameOutput;
@@ -19,6 +20,7 @@ use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutpu
 use rust_engine::engine::rendering::RenderCounters;
 use rust_engine::Renderer;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use winit::dpi::PhysicalSize;
@@ -32,6 +34,8 @@ const HEADLESS_ONLY: &[&str] = &[
     "--size",
     "--capture",
     "--capture-frames",
+    "--replay",
+    "--dump-ui",
 ];
 
 #[derive(Debug, Clone)]
@@ -48,6 +52,13 @@ pub struct HeadlessOptions {
     /// for both builds. Without it the editor opens the project's start-up
     /// scene and the standalone build its offline scene.
     pub scene: Option<String>,
+    /// `--replay`: the script that drives the run (`crate::replay`).
+    pub replay: Option<PathBuf>,
+    /// `--dump-ui`: where to write the last frame's UI tree as JSON.
+    pub dump_ui: Option<PathBuf>,
+    /// Names for captured frames, from the replay's `Capture` steps:
+    /// frame 40 named `undone` is written as `frame_00040_undone.png`.
+    pub capture_names: BTreeMap<u64, String>,
 }
 
 /// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
@@ -119,17 +130,63 @@ impl HeadlessOptions {
             capture_dir,
             capture_frames,
             scene: arg_value(args, "--scene"),
+            replay: arg_value(args, "--replay").map(PathBuf::from),
+            dump_ui: arg_value(args, "--dump-ui").map(PathBuf::from),
+            capture_names: BTreeMap::new(),
         }))
     }
 }
 
 impl HeadlessOptions {
+    /// Read `--replay` and add what it asks of the run: its `Capture`
+    /// frames join the frames to capture, since those are fixed before the
+    /// first frame is drawn.
+    pub fn load_replay(&mut self) -> Result<Option<Replay>, String> {
+        let Some(path) = &self.replay else {
+            return Ok(None);
+        };
+        let replay = Replay::load(path, self.dt)?;
+        if replay.frames_needed() > self.frames {
+            return Err(format!(
+                "--replay: the steps need {} frames (--frames {})",
+                replay.frames_needed(),
+                self.frames
+            ));
+        }
+        if !replay.captures().is_empty() && self.capture_dir.is_none() {
+            return Err("--replay: a Capture step needs --capture <dir>".into());
+        }
+        for (frame, name) in replay.captures() {
+            if !self.capture_frames.contains(frame) {
+                self.capture_frames.push(*frame);
+            }
+            self.capture_names.insert(*frame, name.clone());
+        }
+        Ok(Some(replay))
+    }
+
+    /// Where the UI tree goes when the run's script stops it: where
+    /// `--dump-ui` asked for it, or else beside the captures.
+    pub fn failure_dump(&self) -> Option<PathBuf> {
+        let beside_captures = || Some(self.capture_dir.as_ref()?.join("ui.json"));
+        self.dump_ui.clone().or_else(beside_captures)
+    }
+
     fn offscreen(&self) -> OffscreenConfig {
         OffscreenConfig {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
         }
     }
+}
+
+/// Write a UI tree to `path`, making the folder it is in.
+pub fn write_ui_dump(path: &std::path::Path, json: &str) -> Result<(), String> {
+    let at = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(folder).map_err(at)?;
+    }
+    std::fs::write(path, json).map_err(at)
 }
 
 /// How the client was started: with a window, or headless. Becomes an
@@ -192,6 +249,7 @@ impl<'a> Start<'a> {
             Start::Headless(options) => Output::Headless {
                 size: options.size,
                 capture: CaptureSink::new(options, renderer.gpu.device.physical_device()),
+                counters: RenderCounters::default(),
             },
         }
     }
@@ -205,6 +263,9 @@ pub enum Output {
     Headless {
         size: [u32; 2],
         capture: CaptureSink,
+        /// The counters of the frame that finished last, for a replay's
+        /// `AssertCounter`.
+        counters: RenderCounters,
     },
 }
 
@@ -238,10 +299,22 @@ impl Output {
     ) -> Result<(), Box<dyn std::error::Error>> {
         match self {
             Output::Window(_) => Ok(()),
-            Output::Headless { capture, .. } => capture.record(
-                frame_number,
-                render_thread.wait_frame_finished(frame_number)?,
-            ),
+            Output::Headless {
+                capture, counters, ..
+            } => {
+                let frame = render_thread.wait_frame_finished(frame_number)?;
+                *counters = frame.counters.clone();
+                capture.record(frame_number, frame)
+            }
+        }
+    }
+
+    /// Headless: a counter of the frame that finished last, by its name in
+    /// `counters.json`.
+    pub fn counter(&self, name: &str) -> Option<u64> {
+        match self {
+            Output::Window(_) => None,
+            Output::Headless { counters, .. } => counters.get(name),
         }
     }
 
@@ -259,6 +332,7 @@ impl Output {
 pub struct CaptureSink {
     dir: Option<PathBuf>,
     wanted: Vec<u64>,
+    names: BTreeMap<u64, String>,
     run: Run,
     captured: Vec<Captured>,
 }
@@ -290,8 +364,13 @@ struct CountersFile<'a> {
     frames: &'a [Captured],
 }
 
-fn frame_file(frame: u64) -> String {
-    format!("frame_{frame:05}.png")
+/// `frame_00060.png`, or `frame_00060_selected.png` for a named capture.
+/// Both start with `frame_`, which is how `verify` knows a golden frame.
+fn frame_file(frame: u64, name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("frame_{frame:05}_{name}.png"),
+        None => format!("frame_{frame:05}.png"),
+    }
 }
 
 impl CaptureSink {
@@ -303,6 +382,7 @@ impl CaptureSink {
         Self {
             dir: options.capture_dir.clone(),
             wanted: options.capture_frames.clone(),
+            names: options.capture_names.clone(),
             run: Run {
                 size: options.size,
                 dt: options.dt,
@@ -323,7 +403,10 @@ impl CaptureSink {
             return Ok(());
         };
         std::fs::create_dir_all(dir)?;
-        let image = frame_file(frame_number);
+        let image = frame_file(
+            frame_number,
+            self.names.get(&frame_number).map(String::as_str),
+        );
         write_png(&dir.join(&image), capture)?;
         self.captured.push(Captured {
             frame: frame_number,
@@ -388,6 +471,7 @@ mod tests {
         assert_eq!(defaults.seed, 0);
         assert!(defaults.capture_dir.is_none() && defaults.capture_frames.is_empty());
         assert!(defaults.scene.is_none());
+        assert!(defaults.replay.is_none() && defaults.dump_ui.is_none());
 
         let explicit = HeadlessOptions::from_args(&args(&[
             "game",
@@ -429,6 +513,36 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_script_leaves_its_tree_where_it_was_asked_for() {
+        let options = |list: &[&str]| {
+            let mut all = vec!["game", "--headless"];
+            all.extend(list);
+            HeadlessOptions::from_args(&args(&all))
+                .expect("parses")
+                .expect("headless")
+        };
+        assert_eq!(options(&[]).failure_dump(), None);
+        assert_eq!(
+            options(&["--capture", "out"]).failure_dump(),
+            Some(PathBuf::from("out").join("ui.json"))
+        );
+        assert_eq!(
+            options(&["--capture", "out", "--dump-ui", "tree.json"]).failure_dump(),
+            Some(PathBuf::from("tree.json"))
+        );
+    }
+
+    #[test]
+    fn a_ui_dump_makes_the_folder_it_goes_in() {
+        let folder = std::env::temp_dir().join(format!("crusty_ui_dump_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let file = folder.join("deep").join("ui.json");
+        write_ui_dump(&file, "{}\n").expect("written");
+        assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), Some("{}\n"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn bad_arguments_are_named() {
         for (bad, names) in [
             (vec!["--size", "320"], "--size"),
@@ -467,11 +581,33 @@ mod tests {
         assert!(error.contains("--frames") && error.contains("--headless"));
     }
 
+    /// Every key `counters.json` writes can be asserted on by that name.
+    /// (That `get` knows every counter is checked beside it, in the
+    /// engine; this is about the names in the file.)
+    #[test]
+    fn every_counter_in_the_file_can_be_read_by_name() {
+        let counters = RenderCounters {
+            draw_calls: 1,
+            triangles: 2,
+            material_changes: 3,
+            visible_entities: 4,
+            gpu_memory_bytes: 5_000_000_000,
+        };
+        let serialized = serde_json::to_value(&counters).expect("serializes");
+        let fields = serialized.as_object().expect("an object");
+        assert_eq!(fields.len(), 5);
+        for (name, value) in fields {
+            assert_eq!(counters.get(name), value.as_u64(), "{name}");
+        }
+        assert_eq!(counters.get("lights"), None);
+    }
+
     #[test]
     fn counters_file_lists_the_run_then_frames_in_capture_order() {
         let sink = CaptureSink {
             dir: None,
             wanted: Vec::new(),
+            names: BTreeMap::new(),
             run: Run {
                 size: [320, 200],
                 dt: 0.02,
@@ -482,7 +618,7 @@ mod tests {
             captured: vec![
                 Captured {
                     frame: 0,
-                    image: frame_file(0),
+                    image: frame_file(0, None),
                     counters: RenderCounters {
                         draw_calls: 6,
                         triangles: 100,
@@ -493,7 +629,7 @@ mod tests {
                 },
                 Captured {
                     frame: 7,
-                    image: frame_file(7),
+                    image: frame_file(7, Some("after_undo")),
                     counters: RenderCounters::default(),
                 },
             ],
@@ -511,7 +647,7 @@ mod tests {
             "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
             "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
             "        \"gpu_memory_bytes\": 5000000000\n      }\n    },\n",
-            "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007.png\",\n",
+            "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
             "        \"gpu_memory_bytes\": 0\n      }\n    }\n",

@@ -170,6 +170,14 @@ impl CollapsingHeader {
         }
         let _ = press_anim;
 
+        // The header names what is under it.
+        ui.record_scope(
+            id,
+            crate::ui_tree::WidgetKind::Header,
+            &self.label,
+            header_rect,
+            |node| node.checked = Some(is_open),
+        );
         if is_open {
             // Indent the body so the hierarchy is clearly nested.
             // ~1.6× the chevron width — children sit visibly to the
@@ -184,6 +192,7 @@ impl CollapsingHeader {
                 });
             });
         }
+        ui.end_scope();
 
         Response {
             id,

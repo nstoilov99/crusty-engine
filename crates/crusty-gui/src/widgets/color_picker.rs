@@ -4,6 +4,7 @@ use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
+use crate::ui_tree::WidgetKind;
 use crate::widgets::{DragValue, TextEdit};
 
 /// HSV working state. Persisted so hue/saturation survive passes through
@@ -148,6 +149,12 @@ impl<'a> ColorPicker<'a> {
         let width = self.width.unwrap_or(48.0);
         let height = self.height.unwrap_or(font + 6.0);
         let trigger_rect = ui.allocate(Vec2::new(width, height));
+        // The swatch is the widget a script clicks to open the picker; the
+        // popup's controls are named under it.
+        let (color, alpha) = (*self.color, self.alpha);
+        ui.record_scope(id, WidgetKind::Button, "", trigger_rect, |node| {
+            node.value = Some(format_hex(color.to_srgb_u8(), alpha));
+        });
 
         let hovered = ui.contains_pointer(trigger_rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
@@ -226,6 +233,7 @@ impl<'a> ColorPicker<'a> {
             let (saved_area, saved_clip) = (ui.area(), ui.clip_rect());
             ui.set_area(Some(popup_area_id));
             ui.set_clip(ui.ctx().screen_rect());
+            ui.name_next("grip");
             let grip_resp = ui.interact(grip_id, grip_rect);
             ui.set_area(saved_area);
             ui.set_clip(saved_clip);
@@ -384,6 +392,7 @@ impl<'a> ColorPicker<'a> {
                 eye.cancelled = false;
             }
         }
+        ui.end_scope();
 
         ui.ctx_mut().memory.data_insert(id, hsv);
         let mem = ui.ctx_mut().memory.get_or_default(id);
@@ -408,6 +417,7 @@ impl<'a> ColorPicker<'a> {
 
         // ── SV square.
         let sq = ui.allocate(Vec2::new(SV_W, SV_H));
+        ui.name_next("saturation");
         let sq_resp = ui.interact(id.with("sv"), sq);
         if sq_resp.pressed
             && let Some(p) = ui.ctx().input.pointer_pos
@@ -425,6 +435,7 @@ impl<'a> ColorPicker<'a> {
 
         // ── Hue bar.
         let hue = ui.allocate(Vec2::new(SV_W, BAR_H));
+        ui.name_next("hue");
         let hue_resp = ui.interact(id.with("hue"), hue);
         if hue_resp.pressed
             && let Some(p) = ui.ctx().input.pointer_pos
@@ -438,6 +449,7 @@ impl<'a> ColorPicker<'a> {
         // ── Alpha bar.
         if self.alpha {
             let bar = ui.allocate(Vec2::new(SV_W, BAR_H));
+            ui.name_next("alpha");
             let resp = ui.interact(id.with("alpha"), bar);
             if resp.pressed
                 && let Some(p) = ui.ctx().input.pointer_pos
@@ -537,6 +549,7 @@ impl<'a> ColorPicker<'a> {
             // ── Pipette button (arms the eyedropper).
             if let Some(eye) = self.eyedropper.as_deref_mut() {
                 let btn = ui.allocate(Vec2::splat(20.0));
+                ui.name_next("dropper");
                 let resp = ui.interact(id.with("dropper"), btn);
                 if resp.hovered {
                     ui.ctx_mut()
@@ -609,6 +622,7 @@ impl<'a> ColorPicker<'a> {
 
             // Save chip: "+" on a plain field.
             let save = chip_rect(0);
+            ui.name_next("save swatch");
             let save_resp = ui.interact(id.with("swatch_save"), save);
             let fill = if save_resp.hovered {
                 style.palette.hover
@@ -645,6 +659,7 @@ impl<'a> ColorPicker<'a> {
             let mut apply: Option<Color> = None;
             for (i, swatch) in swatches.iter().enumerate() {
                 let rect = chip_rect(i + 1);
+                ui.name_next(&format!("swatch{i}"));
                 let resp = ui.interact(id.with(("swatch", i)), rect);
                 if swatch.a < 1.0 {
                     push_checker(&mut ui.ctx_mut().paint, rect.shrink(1.0), 4.0);

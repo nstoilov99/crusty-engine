@@ -272,6 +272,10 @@ impl Button {
             None,
         );
 
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Button, &self.text, rect) {
+            node.enabled = self.enabled;
+            node.checked = self.toggled.then_some(true);
+        }
         Response {
             id,
             rect,

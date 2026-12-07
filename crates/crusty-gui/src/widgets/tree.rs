@@ -126,6 +126,14 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
             Pos2::new(row_rect.min.x + chevron_w, row_rect.min.y),
             row_rect.max,
         );
+        // A node names its children. The label is what a click selects.
+        ui.record_scope(
+            id,
+            crate::ui_tree::WidgetKind::TreeNode,
+            &self.label,
+            label_rect,
+            |node| node.checked = Some(*self.selection == self.value),
+        );
 
         // ── Input
         let chev_hovered = ui.contains_pointer(chevron_rect);
@@ -302,6 +310,7 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
                 });
             });
         }
+        ui.end_scope();
 
         TreeNodeOutput {
             response: Response {

@@ -57,6 +57,8 @@ impl Ui<'_> {
             text_size.x + pad.x * 2.0,
             text_size.y + pad.y * 2.0,
         ));
+        // The menu names its items.
+        self.record_scope(id, crate::ui_tree::WidgetKind::Menu, label, rect, |_| {});
 
         // Shared slot naming the currently open top-level menu, so sibling
         // buttons can hover-switch (standard menu-mode behavior).
@@ -112,6 +114,7 @@ impl Ui<'_> {
                 is_open = false;
             }
         }
+        self.end_scope();
 
         if is_open {
             self.ctx_mut().memory.data_insert(bar_key, id);
@@ -144,6 +147,7 @@ impl Ui<'_> {
 
         let text_size = self.text_mut().measure(label, style.fonts.body, None);
         let rect = self.allocate(Vec2::new(self.available().width(), text_size.y + 6.0));
+        self.record_scope(id, crate::ui_tree::WidgetKind::Menu, label, rect, |_| {});
 
         let hovered = self.contains_pointer(rect);
         let mut is_open = self.ctx().memory.get(id).is_some_and(|m| m.bool_state);
@@ -193,6 +197,7 @@ impl Ui<'_> {
                 is_open = false;
             }
         }
+        self.end_scope();
 
         let mem = self.ctx_mut().memory.get_or_default(id);
         mem.seen_this_frame = true;
@@ -245,6 +250,9 @@ impl Ui<'_> {
 
         let text_size = self.text_mut().measure(label, style.fonts.body, None);
         let rect = self.allocate(Vec2::new(self.available().width(), MENU_ROW_H));
+        if let Some(node) = self.record(id, crate::ui_tree::WidgetKind::MenuItem, label, rect) {
+            node.enabled = enabled;
+        }
         let text_pos = Pos2::new(
             rect.min.x + 10.0,
             rect.min.y + (MENU_ROW_H - text_size.y) * 0.5,

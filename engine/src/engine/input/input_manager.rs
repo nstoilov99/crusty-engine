@@ -103,6 +103,25 @@ impl InputManager {
         }
     }
 
+    /// Take one input from the window or a replay. Modifier state, focus
+    /// and the cursor leaving mean nothing here: keys are tracked one by
+    /// one.
+    pub fn handle_host_input(&mut self, input: &super::HostInput) {
+        use super::host_input::{element_state, HostInput};
+        match input {
+            HostInput::Key {
+                physical, pressed, ..
+            } => self.handle_keyboard(*physical, element_state(*pressed)),
+            HostInput::MouseButton { button, pressed } => {
+                self.handle_mouse_button(*button, element_state(*pressed));
+            }
+            HostInput::CursorMoved { x, y } => self.handle_mouse_move(*x, *y),
+            HostInput::Wheel(delta) => self.handle_mouse_wheel(HostInput::wheel_lines(delta)),
+            HostInput::MouseMotion { dx, dy } => self.handle_raw_mouse_motion(*dx, *dy),
+            HostInput::CursorLeft | HostInput::Modifiers(_) | HostInput::Focused(_) => {}
+        }
+    }
+
     pub fn handle_mouse_move(&mut self, x: f32, y: f32) {
         let old_pos = self.mouse_position;
         self.mouse_position = (x, y);

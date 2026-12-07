@@ -38,6 +38,9 @@ impl CountChip {
         let id = ui.alloc_id(("count_chip", &self.label));
         let label_size = ui.text_mut().measure(&self.label, font, None);
         let rect = ui.allocate(Vec2::new(pad + dot + gap + label_size.x + pad, height));
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Chip, &self.label, rect) {
+            node.checked = Some(self.active);
+        }
         let (response, focused) = chip_interact(ui, id, rect);
 
         let p = &style.palette;
@@ -117,6 +120,9 @@ impl FilterChip {
         let id = ui.alloc_id(("filter_chip", &self.label));
         let label_size = ui.text_mut().measure(&self.label, font, None);
         let rect = ui.allocate(Vec2::new(pad + label_size.x + pad, height));
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Chip, &self.label, rect) {
+            node.checked = Some(self.active);
+        }
         let (response, focused) = chip_interact(ui, id, rect);
 
         let p = &style.palette;
