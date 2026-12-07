@@ -1,0 +1,38 @@
+# Scratch, removed before this PR is ready: does the hosted Windows runner
+# get a Vulkan device from Mesa's lavapipe? (M11.5, design 5)
+name: scratch vulkan windows
+
+on:
+  push:
+    branches: [m11-5-smoke]
+    paths: ['.github/workflows/scratch-vulkan-windows.yml']
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install the Vulkan SDK, the runtime and lavapipe
+        uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8 # v1.8.1
+        with:
+          install_runtime: true
+          install_lavapipe: true
+          cache: false
+
+      - name: What was installed
+        shell: pwsh
+        run: |
+          Write-Host "VULKAN_SDK=$env:VULKAN_SDK"
+          Get-ChildItem C:\lavapipe -Recurse -Depth 4 -File | Select-Object -First 40 -ExpandProperty FullName
+          Get-ChildItem $env:VULKAN_SDK | Select-Object -ExpandProperty Name
+          Get-ChildItem "$env:VULKAN_SDK\runtime" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+          Get-ChildItem "$env:VULKAN_SDK\Bin" -Filter "*layer*" | Select-Object -ExpandProperty Name
+          reg query "HKLM\SOFTWARE\Khronos\Vulkan" /s
+
+      - name: Register lavapipe and ask the loader
+        shell: pwsh
+        run: |
+          reg add "HKLM\SOFTWARE\Khronos\Vulkan\Drivers" /v "C:\lavapipe\share\vulkan\icd.d\lvp_icd.x86_64.json" /t REG_DWORD /d 0 /f
+          $env:PATH = "$env:VULKAN_SDK\runtime\x64;$env:VULKAN_SDK\Bin;$env:PATH"
+          where.exe vulkan-1.dll
+          & "$env:VULKAN_SDK\Bin\vulkaninfoSDK.exe" --summary
