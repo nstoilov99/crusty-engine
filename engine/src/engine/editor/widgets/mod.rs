@@ -776,17 +776,11 @@ fn segments<'a>(
         );
         let is_active = i == active;
         ui.name_next(name);
-        let resp = if enabled {
-            let id = ui.alloc_id((id_source, i));
-            let resp = ui.interact(id, seg);
-            record_segment(ui, id, label, seg, is_active, true);
-            Some(resp)
-        } else {
-            // A disabled segment takes no input, but it is still on screen.
-            let id = crusty_gui::id::Id::new((id_source, i));
-            record_segment(ui, id, label, seg, is_active, false);
-            None
-        };
+        // One id whether or not the control is enabled: a disabled segment
+        // takes no input, but it is still on screen and in the UI tree.
+        let id = ui.alloc_id((id_source, i));
+        let resp = enabled.then(|| ui.interact(id, seg));
+        record_segment(ui, id, label, seg, is_active, enabled);
         let hovered = resp.as_ref().is_some_and(|r| r.hovered);
 
         if is_active && enabled {

@@ -1302,7 +1302,8 @@ fn render_external_decorator<F>(
     };
     // The carried panel is not `dock/<tab>` while it is under the pointer:
     // a script that names one of its widgets means the docked panel.
-    for name in [DOCK_SCOPE, "ghost", tab_id] {
+    let ghost = [DOCK_SCOPE, "ghost", tab_id];
+    for name in ghost {
         ctx.push_name(name);
     }
     let mut ui = Ui::with_root(
@@ -1314,7 +1315,7 @@ fn render_external_decorator<F>(
         Id::ROOT.with("dock_ghost"),
     );
     f(&mut ui, tab_id);
-    for _ in 0..3 {
+    for _ in ghost {
         ctx.pop_name();
     }
     ctx.paint.push(PaintCmd::PopClip);

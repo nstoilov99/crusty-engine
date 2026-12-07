@@ -4012,11 +4012,10 @@ fn draw_and_interact(
         let on_top = node_under(&geoms, header.center(), lod, &m) == Some(g.id);
         on_top.then(|| scope.world_rect_to_screen(header))
     };
-    // The node's entry in the UI tree, whether or not the canvas asked
-    // about it this frame.
-    // A node off the canvas or under another node is hidden: a click cannot
-    // reach it. One the canvas only does not ask about this frame (a field
-    // or a menu has the pointer) is still where it is drawn.
+    // The node's entry in the UI tree. A node off the canvas or under
+    // another node is hidden: a click cannot reach it. One the canvas only
+    // does not ask about this frame (a field or a menu has the pointer) is
+    // still where it is drawn.
     let record_node = |ui: &mut Ui, id: Id, g: &NodeGeom, selected: bool| {
         if !ui.ctx().recording() {
             return;
@@ -4032,9 +4031,7 @@ fn draw_and_interact(
     for g in geoms.iter() {
         let id = ui.alloc_id(("graph_node", g.id));
         let selected = state.selection.contains(&g.id);
-        // A node the canvas does not ask about this frame (it is off the
-        // canvas, or a field or a menu has the pointer) is in the UI tree
-        // all the same.
+        // Not asked about this frame, but in the UI tree (`record_node`).
         if widget_claimed || !visible(g, lod, &m, vis) {
             if ui.ctx().recording() {
                 ui.named(NODES, |ui| {
