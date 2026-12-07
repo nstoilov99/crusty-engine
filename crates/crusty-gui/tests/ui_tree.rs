@@ -555,8 +555,8 @@ fn a_container_holds_its_contents_under_its_own_path() {
 }
 
 /// A combo box has an id source where other widgets have a label. As the
-/// value of a field it is the field, and its options are under it; on its
-/// own, the id source is all there is to call it.
+/// value of a field it is the field, and its options are under it; given a
+/// name, it has that; on its own, the id source is all there is to call it.
 #[test]
 fn a_combo_box_in_a_field_takes_the_field_name() {
     let mut h = harness_or_skip!([400, 300]);
@@ -572,14 +572,22 @@ fn a_combo_box_in_a_field_takes_the_field_name() {
         ComboBox::new("layer")
             .selected_text("Default")
             .show_ui(ui, |_| {});
+        ui.name_next("material");
+        ComboBox::new("slot_Id(1234)")
+            .selected_text("None")
+            .show_ui(ui, |_| {});
     });
     assert_eq!(
         kinds(&tree),
         [
             ("Shape", WidgetKind::ComboBox),
-            ("layer", WidgetKind::ComboBox)
+            ("layer", WidgetKind::ComboBox),
+            ("material", WidgetKind::ComboBox)
         ]
     );
+    // An id source that names nothing is not in the tree at all.
+    let texts: Vec<&str> = tree.widgets.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(texts, ["", "layer", ""]);
     assert_eq!(tree.problems, Vec::<String>::new());
 }
 

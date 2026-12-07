@@ -63,9 +63,10 @@ impl ComboBox {
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
         // The options are named under the combo box. Its id source is a
-        // name for want of a label, so as the value of a field it gives
-        // way to the field's name: `Rigid Body/Type`, not `…/Type/rb_type`.
-        let label = if ui.ctx().field_is_open() {
+        // name for want of a label: when the combo box is named from
+        // outside, as the value of a field is (`Rigid Body/Type`, not
+        // `…/Type/rb_type`), the id source stays out of the tree.
+        let label = if ui.ctx().next_is_named() {
             ""
         } else {
             self.id_source.as_str()

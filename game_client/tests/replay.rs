@@ -591,6 +591,135 @@ mod editor {
         dump("walk-anim", "76", Some(&steps));
     }
 
+    /// The other document editors, each on a file of its kind: the first
+    /// screen, and one or two things opened from it.
+    #[test]
+    fn the_document_editors_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        // (file, last frame, steps after the document opened at frame 26)
+        let documents = [
+            (
+                "curves/duck_hop.curve",
+                62,
+                "(frame: 27, do: Click(widget: \"{TAB}/keys/2\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Interp/Linear\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Tangent/Linear\")),
+                 (frame: 33, do: RightClick(widget: \"{TAB}/keys/2\")),
+                 (frame: 38, do: AssertNamed),
+                 (frame: 39, do: Tap(key: Escape)),
+                 (frame: 42, do: Click(widget: \"{TAB}/add track\")),
+                 (frame: 47, do: AssertNamed),
+                 (frame: 48, do: Tap(key: Escape)),
+                 (frame: 52, do: DoubleClick(widget: \"{TAB}/tracks/lean\")),
+                 (frame: 60, do: AssertNamed),
+                 (frame: 60, do: AssertWidget(widget: \"{TAB}/rename track\", value: \"Lean\")),",
+            ),
+            (
+                "blendspaces/locomotion.blendspace",
+                40,
+                "(frame: 27, do: Click(widget: \"{TAB}/points/2\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/x axis/Max\", value: \"6.00\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate\", value: \"1.00\")),
+                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip\")),
+                 (frame: 38, do: AssertNamed),",
+            ),
+            (
+                "Defeated.mesh",
+                36,
+                "(frame: 27, do: Click(widget: \"{TAB}/[0] Beta_HighLimbsGeoSG3/material\")),
+                 (frame: 33, do: AssertNamed),
+                 (frame: 33, do: AssertWidget(widget: \"{TAB}/[0] Beta_HighLimbsGeoSG3/material/None\", checked: false)),
+                 (frame: 33, do: AssertWidget(widget: \"{TAB}/save\", enabled: false)),",
+            ),
+            (
+                "Shoot.inputaction",
+                36,
+                "(frame: 27, do: Click(widget: \"{TAB}/modifiers/add\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Value Type\", value: \"Digital\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/triggers/1/remove\")),",
+            ),
+            (
+                "NewMappingContext.mappingcontext",
+                52,
+                "(frame: 27, do: Click(widget: \"{TAB}/entry 1/binding 1/details\")),
+                 (frame: 32, do: AssertNamed),
+                 (frame: 33, do: Click(widget: \"{TAB}/entry 1/binding 1/details/modifiers/add\")),
+                 (frame: 38, do: AssertNamed),
+                 (frame: 39, do: Click(widget: \"{TAB}/entry 1/binding 1/details/modifiers/add/DeadZone\")),
+                 (frame: 44, do: AssertNamed),
+                 (frame: 44, do: AssertWidget(widget: \"{TAB}/entry 1/binding 1/details/modifiers/1/kind\", value: \"Radial\")),
+                 (frame: 45, do: Click(widget: \"{TAB}/entry 1/binding 1/listen\")),
+                 (frame: 50, do: AssertNamed),
+                 (frame: 50, do: AssertWidget(widget: \"{TAB}/Cancel\")),",
+            ),
+        ];
+        for (file, last, steps) in documents {
+            // The input editors key their tab by the file's path from the
+            // working directory; the others by its path under `content/`.
+            let tab = match file.rsplit('.').next() {
+                Some("curve") => format!("dock/curve:{}", file.replace('/', "|")),
+                Some("blendspace") => format!("dock/blendspace:{}", file.replace('/', "|")),
+                Some("mesh") => format!("dock/mesh:{file}"),
+                Some("inputaction") => format!("dock/ia:content|{file}"),
+                _ => format!("dock/mc:content|{file}"),
+            };
+            let steps = format!(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"status/Assets\")),
+                {open}
+                (frame: 26, do: AssertNamed),
+                {steps}
+            ])",
+                open = open_asset(8, file),
+                steps = steps.replace("{TAB}", &tab),
+            );
+            let name = format!("walk-{}", file.replace(['/', '.'], "-"));
+            dump(&name, &(last + 2).to_string(), Some(&steps));
+        }
+    }
+
+    /// The Input Settings tab, which the command palette opens, with an
+    /// action and a mapping entry unfolded.
+    #[test]
+    fn the_input_settings_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "walk-input-settings",
+            "34",
+            Some(
+                "(steps: [
+                (frame: 3, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+                (frame: 9, do: Type(\"Open Settings\")),
+                (frame: 12, do: Tap(key: Enter)),
+                (frame: 20, do: AssertNamed),
+                (frame: 21, do: Click(widget: \"dock/input_settings/Actions/move\")),
+                (frame: 26, do: AssertNamed),
+                (frame: 27, do: Click(widget: \"dock/input_settings/Mapping Contexts/global/entry 1\")),
+                (frame: 32, do: AssertNamed),
+            ])",
+            ),
+        );
+        let paths = paths(&tree);
+        for known in [
+            "dock/input_settings/Actions/move/Value Type",
+            "dock/input_settings/Actions/move/triggers/add",
+            "dock/input_settings/Mapping Contexts/global/Priority",
+            "dock/input_settings/Mapping Contexts/global/entry 1/binding 1/input",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
     /// Each menu of the menu bar, open.
     #[test]
     fn every_menu_of_the_menu_bar_is_named() {

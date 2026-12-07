@@ -333,6 +333,7 @@ fn actions_section(ui: &mut Ui, set: &mut InputActionSet) {
         CollapsingHeader::new(name.as_str()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 row_label(ui, "Value Type:", style.fonts.body, style.palette.text);
+                ui.name_next("Value Type");
                 value_type_combo(ui, format!("{id}_vt"), &mut action.value_type, 80.0);
                 Checkbox::new(&mut action.consumes_input, "Consumes Input").show(ui);
             });
@@ -374,11 +375,14 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
         let ctx_id = format!("ctx_{}", mctx.name);
         let header = format!("{} (priority: {})", mctx.name, mctx.priority);
 
+        // The header shows the priority too; the name is the context's.
+        ui.name_next(&mctx.name);
         CollapsingHeader::new(header)
             .default_open(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     row_label(ui, "Priority:", style.fonts.body, style.palette.text);
+                    ui.name_next("Priority");
                     drag_i32(ui, &mut mctx.priority, -1000, 1000, None);
                 });
 
@@ -387,9 +391,12 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
                     let entry = &mut mctx.entries[entry_idx];
                     let entry_id = format!("{}_{}", ctx_id, entry.action_name);
 
+                    // Two entries may bind one action.
+                    ui.name_next(&format!("entry {}", entry_idx + 1));
                     CollapsingHeader::new(entry.action_name.as_str()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             row_label(ui, "Action:", style.fonts.body, style.palette.text);
+                            ui.name_next("action");
                             string_combo(
                                 ui,
                                 format!("{entry_id}_an"),
@@ -408,31 +415,41 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
                         let mut remove_bind = None;
                         for (bi, binding) in entry.bindings.iter_mut().enumerate() {
                             let bind_id = format!("{entry_id}_b{bi}");
-                            ui.horizontal(|ui| {
-                                binding_editor(ui, binding, &bind_id, value_type);
-                                if small_red_button(ui, "X") {
-                                    remove_bind = Some(bi);
-                                }
+                            let scope = format!("binding {}", bi + 1);
+                            ui.named(&scope, |ui| {
+                                ui.horizontal(|ui| {
+                                    binding_editor(ui, binding, &bind_id, value_type);
+                                    ui.name_next("remove");
+                                    if small_red_button(ui, "X") {
+                                        remove_bind = Some(bi);
+                                    }
+                                })
                             });
 
                             if !binding.modifiers.is_empty() || !binding.triggers.is_empty() {
-                                indent(ui, |ui| {
-                                    if !binding.modifiers.is_empty() {
-                                        Label::new("Modifiers:").size(style.fonts.small).show(ui);
-                                        modifier_list(
-                                            ui,
-                                            &mut binding.modifiers,
-                                            &format!("{bind_id}_mod"),
-                                        );
-                                    }
-                                    if !binding.triggers.is_empty() {
-                                        Label::new("Triggers:").size(style.fonts.small).show(ui);
-                                        trigger_list(
-                                            ui,
-                                            &mut binding.triggers,
-                                            &format!("{bind_id}_trig"),
-                                        );
-                                    }
+                                ui.named(&scope, |ui| {
+                                    indent(ui, |ui| {
+                                        if !binding.modifiers.is_empty() {
+                                            Label::new("Modifiers:")
+                                                .size(style.fonts.small)
+                                                .show(ui);
+                                            modifier_list(
+                                                ui,
+                                                &mut binding.modifiers,
+                                                &format!("{bind_id}_mod"),
+                                            );
+                                        }
+                                        if !binding.triggers.is_empty() {
+                                            Label::new("Triggers:")
+                                                .size(style.fonts.small)
+                                                .show(ui);
+                                            trigger_list(
+                                                ui,
+                                                &mut binding.triggers,
+                                                &format!("{bind_id}_trig"),
+                                            );
+                                        }
+                                    })
                                 });
                             }
                         }
@@ -486,6 +503,7 @@ fn binding_editor(
 ) {
     // Source type selector
     let src_label = isp::source_type_label(&binding.source);
+    ui.name_next("source");
     ComboBox::new(format!("{id}_type"))
         .selected_text(src_label)
         .width(90.0)
@@ -525,6 +543,7 @@ fn binding_editor(
 
     // Value selector
     let val_id = format!("{id}_val");
+    ui.name_next("input");
     match &mut binding.source {
         InputSource::Key(key) => key_combo(ui, val_id, key),
         InputSource::MouseButton(btn) => enum_combo(ui, val_id, btn, isp::MOUSE_BUTTONS, 110.0),
@@ -536,6 +555,7 @@ fn binding_editor(
     // Axis contribution
     match value_type {
         InputValueType::Axis1D => {
+            ui.name_next("scale");
             DragValue::new(&mut binding.axis_contribution.0)
                 .range(-10.0..=10.0)
                 .speed(0.1)
@@ -543,11 +563,13 @@ fn binding_editor(
                 .show(ui);
         }
         InputValueType::Axis2D | InputValueType::Axis3D => {
+            ui.name_next("x");
             DragValue::new(&mut binding.axis_contribution.0)
                 .range(-10.0..=10.0)
                 .speed(0.1)
                 .prefix("x: ")
                 .show(ui);
+            ui.name_next("y");
             DragValue::new(&mut binding.axis_contribution.1)
                 .range(-10.0..=10.0)
                 .speed(0.1)
@@ -560,28 +582,38 @@ fn binding_editor(
 
 // ── Modifier list editor ────────────────────────────────────────────────────
 
+/// The modifiers of an action or a binding, under `modifiers` in the UI
+/// tree: `modifiers/1/lower`, `modifiers/1/remove`, `modifiers/add`.
 fn modifier_list(ui: &mut Ui, modifiers: &mut Vec<InputModifier>, id: &str) {
+    ui.named("modifiers", |ui| modifier_rows(ui, modifiers, id));
+}
+
+fn modifier_rows(ui: &mut Ui, modifiers: &mut Vec<InputModifier>, id: &str) {
     let style = ui.style();
     let mut remove_idx = None;
     for (i, modifier) in modifiers.iter_mut().enumerate() {
         let mod_id = format!("{id}_{i}");
-        ui.horizontal(|ui| {
-            row_label(
-                ui,
-                isp::modifier_label(modifier),
-                style.fonts.small,
-                style.palette.text,
-            );
-            modifier_params(ui, modifier, &mod_id);
-            if small_red_button(ui, "X") {
-                remove_idx = Some(i);
-            }
+        ui.named(&(i + 1).to_string(), |ui| {
+            ui.horizontal(|ui| {
+                row_label(
+                    ui,
+                    isp::modifier_label(modifier),
+                    style.fonts.small,
+                    style.palette.text,
+                );
+                modifier_params(ui, modifier, &mod_id);
+                ui.name_next("remove");
+                if small_red_button(ui, "X") {
+                    remove_idx = Some(i);
+                }
+            })
         });
     }
     if let Some(idx) = remove_idx {
         modifiers.remove(idx);
     }
 
+    ui.name_next("add");
     ComboBox::new(format!("{id}_add"))
         .selected_text("+ Add Modifier")
         .width(120.0)
@@ -638,16 +670,19 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
             Checkbox::new(z, "Z").show(ui);
         }
         InputModifier::DeadZone { lower, upper, kind } => {
+            ui.name_next("lower");
             DragValue::new(lower)
                 .range(0.0..=1.0)
                 .speed(0.01)
                 .prefix("lo:")
                 .show(ui);
+            ui.name_next("upper");
             DragValue::new(upper)
                 .range(0.0..=1.0)
                 .speed(0.01)
                 .prefix("hi:")
                 .show(ui);
+            ui.name_next("kind");
             enum_combo(
                 ui,
                 format!("{id}_dzk"),
@@ -657,20 +692,24 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
             );
         }
         InputModifier::Scale { factor } => {
+            ui.name_next("x");
             DragValue::new(&mut factor.x)
                 .speed(0.1)
                 .prefix("x:")
                 .show(ui);
+            ui.name_next("y");
             DragValue::new(&mut factor.y)
                 .speed(0.1)
                 .prefix("y:")
                 .show(ui);
+            ui.name_next("z");
             DragValue::new(&mut factor.z)
                 .speed(0.1)
                 .prefix("z:")
                 .show(ui);
         }
         InputModifier::Smooth { speed, .. } => {
+            ui.name_next("speed");
             DragValue::new(speed)
                 .range(0.1..=100.0)
                 .speed(0.5)
@@ -678,6 +717,7 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
                 .show(ui);
         }
         InputModifier::ResponseCurve { curve } => {
+            ui.name_next("curve");
             ComboBox::new(format!("{id}_curve"))
                 .selected_text(isp::curve_label(curve))
                 .width(80.0)
@@ -694,16 +734,19 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
                 });
         }
         InputModifier::Clamp { min, max } => {
+            ui.name_next("min");
             DragValue::new(&mut min.x)
                 .speed(0.1)
                 .prefix("min:")
                 .show(ui);
+            ui.name_next("max");
             DragValue::new(&mut max.x)
                 .speed(0.1)
                 .prefix("max:")
                 .show(ui);
         }
         InputModifier::Swizzle { order } => {
+            ui.name_next("order");
             enum_combo(ui, format!("{id}_sw"), order, isp::SWIZZLE_ORDERS, 60.0);
         }
     }
@@ -711,27 +754,37 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
 
 // ── Trigger list editor ─────────────────────────────────────────────────────
 
+/// The triggers of an action or a binding, under `triggers` in the UI
+/// tree, as [`modifier_list`] is.
 fn trigger_list(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
+    ui.named("triggers", |ui| trigger_rows(ui, triggers, id));
+}
+
+fn trigger_rows(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
     let style = ui.style();
     let mut remove_idx = None;
     for (i, trigger) in triggers.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            row_label(
-                ui,
-                isp::trigger_label(trigger),
-                style.fonts.small,
-                style.palette.text,
-            );
-            trigger_params(ui, trigger);
-            if small_red_button(ui, "X") {
-                remove_idx = Some(i);
-            }
+        ui.named(&(i + 1).to_string(), |ui| {
+            ui.horizontal(|ui| {
+                row_label(
+                    ui,
+                    isp::trigger_label(trigger),
+                    style.fonts.small,
+                    style.palette.text,
+                );
+                trigger_params(ui, trigger);
+                ui.name_next("remove");
+                if small_red_button(ui, "X") {
+                    remove_idx = Some(i);
+                }
+            })
         });
     }
     if let Some(idx) = remove_idx {
         triggers.remove(idx);
     }
 
+    ui.name_next("add");
     ComboBox::new(format!("{id}_add"))
         .selected_text("+ Add Trigger")
         .width(110.0)
@@ -778,6 +831,7 @@ fn trigger_list(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
 fn trigger_params(ui: &mut Ui, trigger: &mut InputTrigger) {
     match trigger {
         InputTrigger::Held { duration, .. } => {
+            ui.name_next("duration");
             DragValue::new(duration)
                 .range(0.01..=10.0)
                 .speed(0.05)
@@ -786,6 +840,7 @@ fn trigger_params(ui: &mut Ui, trigger: &mut InputTrigger) {
                 .show(ui);
         }
         InputTrigger::Tap { max_duration, .. } => {
+            ui.name_next("max duration");
             DragValue::new(max_duration)
                 .range(0.01..=5.0)
                 .speed(0.05)
@@ -798,15 +853,18 @@ fn trigger_params(ui: &mut Ui, trigger: &mut InputTrigger) {
             trigger_limit,
             ..
         } => {
+            ui.name_next("interval");
             DragValue::new(interval)
                 .range(0.01..=10.0)
                 .speed(0.05)
                 .prefix("int: ")
                 .suffix("s")
                 .show(ui);
+            ui.name_next("limit");
             drag_u32(ui, trigger_limit, "lim: ");
         }
         InputTrigger::ChordAction { action_name } => {
+            ui.name_next("action");
             TextEdit::new(action_name).width(120.0).show(ui);
         }
         _ => {}
@@ -929,6 +987,7 @@ pub fn input_action_panel(
                             });
                             g.cell(|ui| {
                                 let before = action.name.clone();
+                                ui.name_next("Name");
                                 TextEdit::new(&mut action.name).width(280.0).show(ui);
                                 if action.name != before {
                                     dirty = true;
@@ -941,6 +1000,7 @@ pub fn input_action_panel(
                             });
                             g.cell(|ui| {
                                 let before = action.value_type;
+                                ui.name_next("Value Type");
                                 value_type_combo(
                                     ui,
                                     "ia_vt".to_string(),
@@ -962,6 +1022,7 @@ pub fn input_action_panel(
                                 )
                             });
                             g.cell(|ui| {
+                                ui.name_next("Consumes Input");
                                 let r = Checkbox::new(&mut action.consumes_input, "").show(ui);
                                 if r.hovered {
                                     show_tooltip_for(
@@ -1112,6 +1173,7 @@ pub fn input_context_panel(
                             });
                             g.cell(|ui| {
                                 let before = mctx.name.clone();
+                                ui.name_next("Name");
                                 TextEdit::new(&mut mctx.name).width(280.0).show(ui);
                                 if mctx.name != before {
                                     dirty = true;
@@ -1123,6 +1185,7 @@ pub fn input_context_panel(
                                 row_label(ui, "Priority:", style.fonts.body, style.palette.text)
                             });
                             g.cell(|ui| {
+                                ui.name_next("Priority");
                                 if drag_i32(
                                     ui,
                                     &mut mctx.priority,
@@ -1170,11 +1233,14 @@ pub fn input_context_panel(
                             if entry.bindings.len() == 1 { "" } else { "s" }
                         );
 
+                        // The header counts the bindings; the name does not.
+                        ui.name_next(&format!("entry {}", entry_idx + 1));
                         CollapsingHeader::new(header)
                             .default_open(true)
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     row_label(ui, "Action:", style.fonts.body, style.palette.text);
+                                    ui.name_next("action");
                                     if string_combo(
                                         ui,
                                         format!("{entry_id}_an"),
@@ -1194,95 +1260,103 @@ pub fn input_context_panel(
                                     let bind_id = format!("{entry_id}_b{bi}");
                                     let is_listening = listening == Some((entry_idx, bi));
 
-                                    group(ui, &bind_id, |ui| {
-                                        ui.horizontal(|ui| {
-                                            row_label(
-                                                ui,
-                                                &format!("#{}", bi + 1),
-                                                style.fonts.small,
-                                                style.palette.text_secondary,
-                                            );
+                                    let scope = format!("binding {}", bi + 1);
+                                    ui.named(&scope, |ui| {
+                                        group(ui, &bind_id, |ui| {
+                                            ui.horizontal(|ui| {
+                                                row_label(
+                                                    ui,
+                                                    &format!("#{}", bi + 1),
+                                                    style.fonts.small,
+                                                    style.palette.text_secondary,
+                                                );
 
-                                            if is_listening {
-                                                Button::new("...").primary().show(ui);
-                                            } else {
-                                                let r =
-                                                    Button::new("\u{1F3A7}").size(14.0).show(ui);
+                                                // One name for the button's two states.
+                                                ui.name_next("listen");
+                                                if is_listening {
+                                                    Button::new("...").primary().show(ui);
+                                                } else {
+                                                    let r = Button::new("\u{1F3A7}")
+                                                        .size(14.0)
+                                                        .show(ui);
+                                                    if r.hovered {
+                                                        show_tooltip_for(
+                                                            ui,
+                                                            r.rect,
+                                                            "Click to listen for key/mouse input",
+                                                        );
+                                                    }
+                                                    if r.clicked {
+                                                        start_listen = Some((entry_idx, bi));
+                                                    }
+                                                }
+
+                                                binding_editor(
+                                                    ui,
+                                                    binding,
+                                                    &bind_id,
+                                                    InputValueType::Digital,
+                                                );
+
+                                                let small = style.fonts.small;
+                                                ui.name_next("remove");
+                                                let r = Button::new("\u{2716}")
+                                                    .size(small)
+                                                    .danger()
+                                                    .show(ui);
                                                 if r.hovered {
-                                                    show_tooltip_for(
-                                                        ui,
-                                                        r.rect,
-                                                        "Click to listen for key/mouse input",
-                                                    );
+                                                    show_tooltip_for(ui, r.rect, "Remove binding");
                                                 }
                                                 if r.clicked {
-                                                    start_listen = Some((entry_idx, bi));
-                                                }
-                                            }
-
-                                            binding_editor(
-                                                ui,
-                                                binding,
-                                                &bind_id,
-                                                InputValueType::Digital,
-                                            );
-
-                                            let small = style.fonts.small;
-                                            let r = Button::new("\u{2716}")
-                                                .size(small)
-                                                .danger()
-                                                .show(ui);
-                                            if r.hovered {
-                                                show_tooltip_for(ui, r.rect, "Remove binding");
-                                            }
-                                            if r.clicked {
-                                                remove_bind = Some(bi);
-                                                dirty = true;
-                                            }
-                                        });
-
-                                        let details = format!(
-                                            "Modifiers ({}) / Triggers ({})",
-                                            binding.modifiers.len(),
-                                            binding.triggers.len()
-                                        );
-                                        CollapsingHeader::new(details)
-                                            .default_open(
-                                                !binding.modifiers.is_empty()
-                                                    || !binding.triggers.is_empty(),
-                                            )
-                                            .text_size(style.fonts.small)
-                                            .text_color(style.palette.text_secondary)
-                                            .fit_width(true)
-                                            .show(ui, |ui| {
-                                                Label::new("Modifiers:")
-                                                    .size(style.fonts.small)
-                                                    .show(ui);
-                                                let before = binding.modifiers.len();
-                                                modifier_list(
-                                                    ui,
-                                                    &mut binding.modifiers,
-                                                    &format!("{bind_id}_mod"),
-                                                );
-                                                if binding.modifiers.len() != before {
-                                                    dirty = true;
-                                                }
-
-                                                ui.add_space(2.0);
-
-                                                Label::new("Triggers:")
-                                                    .size(style.fonts.small)
-                                                    .show(ui);
-                                                let before = binding.triggers.len();
-                                                trigger_list(
-                                                    ui,
-                                                    &mut binding.triggers,
-                                                    &format!("{bind_id}_trig"),
-                                                );
-                                                if binding.triggers.len() != before {
+                                                    remove_bind = Some(bi);
                                                     dirty = true;
                                                 }
                                             });
+
+                                            let details = format!(
+                                                "Modifiers ({}) / Triggers ({})",
+                                                binding.modifiers.len(),
+                                                binding.triggers.len()
+                                            );
+                                            ui.name_next("details");
+                                            CollapsingHeader::new(details)
+                                                .default_open(
+                                                    !binding.modifiers.is_empty()
+                                                        || !binding.triggers.is_empty(),
+                                                )
+                                                .text_size(style.fonts.small)
+                                                .text_color(style.palette.text_secondary)
+                                                .fit_width(true)
+                                                .show(ui, |ui| {
+                                                    Label::new("Modifiers:")
+                                                        .size(style.fonts.small)
+                                                        .show(ui);
+                                                    let before = binding.modifiers.len();
+                                                    modifier_list(
+                                                        ui,
+                                                        &mut binding.modifiers,
+                                                        &format!("{bind_id}_mod"),
+                                                    );
+                                                    if binding.modifiers.len() != before {
+                                                        dirty = true;
+                                                    }
+
+                                                    ui.add_space(2.0);
+
+                                                    Label::new("Triggers:")
+                                                        .size(style.fonts.small)
+                                                        .show(ui);
+                                                    let before = binding.triggers.len();
+                                                    trigger_list(
+                                                        ui,
+                                                        &mut binding.triggers,
+                                                        &format!("{bind_id}_trig"),
+                                                    );
+                                                    if binding.triggers.len() != before {
+                                                        dirty = true;
+                                                    }
+                                                });
+                                        })
                                     });
                                 }
                                 if let Some(idx) = remove_bind {

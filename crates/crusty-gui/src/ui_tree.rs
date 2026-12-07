@@ -398,11 +398,12 @@ impl Recorder {
         self.pending.is_some()
     }
 
-    /// True inside a field ([`Ui::named_field`](crate::context::Ui::named_field))
-    /// whose own widget has not been drawn yet: the next widget with no
-    /// label and no given name takes the field's path.
-    pub(crate) fn field_is_open(&self) -> bool {
-        self.pending.is_none() && self.marks.last().is_some_and(|mark| mark.field)
+    /// True when the next widget gets its name from outside: a name is
+    /// waiting for it, or it is the value of a field
+    /// ([`Ui::named_field`](crate::context::Ui::named_field)) whose own
+    /// widget has not been drawn yet.
+    pub(crate) fn next_is_named(&self) -> bool {
+        self.pending.is_some() || self.marks.last().is_some_and(|mark| mark.field)
     }
 
     pub(crate) fn name_next(&mut self, name: &str) {

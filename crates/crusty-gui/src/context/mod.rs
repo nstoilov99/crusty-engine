@@ -287,9 +287,11 @@ impl Context {
         self.tree.is_some()
     }
 
-    /// True when the next unlabelled widget would take a field's path.
-    pub(crate) fn field_is_open(&self) -> bool {
-        self.tree.as_deref().is_some_and(Recorder::field_is_open)
+    /// True when the next widget gets its name from outside (a given name,
+    /// or the field it is the value of), so that what it has for a label
+    /// is not needed.
+    pub(crate) fn next_is_named(&self) -> bool {
+        self.tree.as_deref().is_some_and(Recorder::next_is_named)
     }
 
     /// The widgets of the last finished frame, when recording is on.

@@ -20,6 +20,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::MouseButton;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     show_tooltip_for, CollapsingHeader, ComboBox, Label, ScrollArea, TextEdit,
 };
@@ -353,7 +354,11 @@ fn save_bar_ui(
 
     let enabled = data.dirty;
     let id = panel_id.with("save_btn");
+    ui.name_next("save");
     let resp = ui.interact(id, btn);
+    if let Some(node) = ui.record(id, WidgetKind::Button, "Save", btn) {
+        node.enabled = enabled;
+    }
     let hovered = resp.hovered && enabled;
     let fill = if hovered {
         style.palette.hover
@@ -518,7 +523,7 @@ fn slot_card(
                 act.changed = true;
             }
             let trash_rect = ui.allocate(Vec2::splat(sz));
-            if icon_button(
+            if icon_button_impl(
                 ui,
                 id.with("trash"),
                 trash_rect,
@@ -526,11 +531,13 @@ fn slot_card(
                 icons.get("trash").copied(),
                 "\u{2716}",
                 removable,
+                false,
                 if removable {
                     "Remove slot"
                 } else {
                     "Imported slots can't be removed"
                 },
+                "remove slot",
             ) {
                 act.remove = true;
             }
@@ -626,6 +633,7 @@ fn material_picker(
         filename_of(material_path)
     };
     let s = 1.0; // popup content is in points like the rest of the panel
+    ui.name_next("material");
     ComboBox::new(format!("mesh_mat_slot_{:?}", id))
         .selected_text(display)
         .width(width)
@@ -654,6 +662,7 @@ fn material_picker(
             ui.horizontal(|ui| {
                 let btn = 20.0;
                 let w = (ui.available().width() - btn - 6.0).max(60.0);
+                ui.name_next("search");
                 TextEdit::new(&mut search)
                     .width(w)
                     .height(18.0)
@@ -796,6 +805,9 @@ fn picker_row(
     let full = ui.allocate(Vec2::new(ui.available().width(), h));
     let rect = Rect::from_min_max(Pos2::new(full.min.x + indent, full.min.y), full.max);
     let resp = ui.interact(id, rect);
+    if let Some(node) = ui.record(id, WidgetKind::Selectable, label, rect) {
+        node.checked = Some(selected);
+    }
 
     let fill = if selected {
         let mut accent = style.palette.accent_active;
@@ -863,7 +875,10 @@ fn icon_button(
     enabled: bool,
     tooltip: &str,
 ) -> bool {
-    icon_button_impl(ui, id, rect, s, icon, fallback, enabled, false, tooltip)
+    let name = tooltip.to_lowercase();
+    icon_button_impl(
+        ui, id, rect, s, icon, fallback, enabled, false, tooltip, &name,
+    )
 }
 
 /// Icon button with a persistent "on" state (accent stroke).
@@ -878,7 +893,8 @@ fn icon_toggle(
     on: bool,
     tooltip: &str,
 ) -> bool {
-    icon_button_impl(ui, id, rect, s, icon, fallback, true, on, tooltip)
+    let name = tooltip.to_lowercase();
+    icon_button_impl(ui, id, rect, s, icon, fallback, true, on, tooltip, &name)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -892,9 +908,17 @@ fn icon_button_impl(
     enabled: bool,
     on: bool,
     tooltip: &str,
+    // What the button is called in the UI tree: the tooltip, unless that
+    // changes with the button's state.
+    name: &str,
 ) -> bool {
     let style = ui.style();
+    ui.name_next(name);
     let resp = ui.interact(id, rect);
+    if let Some(node) = ui.record(id, WidgetKind::Button, tooltip, rect) {
+        node.enabled = enabled;
+        node.checked = Some(on);
+    }
     let hovered = resp.hovered && enabled;
     let fill = if hovered {
         style.palette.hover
