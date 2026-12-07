@@ -23,8 +23,7 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    # A healthy run takes about half an hour; a hung one would hold the
-    # runner for six hours.
+    # A hung run would otherwise hold the runner for six hours.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

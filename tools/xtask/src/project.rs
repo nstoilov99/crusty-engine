@@ -131,17 +131,18 @@ pub fn changed_files(before: &Files, after: &Files) -> Vec<String> {
     changed
 }
 
+/// An empty folder for one test.
+#[cfg(test)]
+pub fn scratch(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("xtask_{test}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// An empty folder for one test.
-    fn scratch(test: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xtask_{test}_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a scratch directory");
-        dir
-    }
 
     #[test]
     fn the_binary_is_the_one_cargo_reports() {

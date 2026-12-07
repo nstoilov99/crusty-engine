@@ -13,9 +13,9 @@ $SdkSha = "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
 $Mesa = "25.2.8"
 $MesaSha = "e47cfe0be35f0c40c3d488c0e965d10656154ed55cfdfe4f4d79d4395672dc02"
 
-# Downloads into $Downloads, which the job caches, so that a day the SDK's
-# site is down does not fail every pull request. A cached file is checked
-# like a new one.
+# Downloads into $Downloads, which the job caches, so that most runs do not
+# depend on the SDK's site being up. A cached file is checked like a new
+# one.
 function Fetch($Url, $Sha, $To) {
     if (-not (Test-Path $To) -or (Get-FileHash $To -Algorithm SHA256).Hash -ne $Sha) {
         curl.exe --fail --location --silent --show-error --retry 3 --retry-all-errors --output $To $Url

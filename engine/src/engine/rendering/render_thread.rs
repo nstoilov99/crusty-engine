@@ -1027,11 +1027,15 @@ impl Drop for FrameAck<'_> {
 
 /// Whether a swapchain of `extent` no longer fits its window. A driver
 /// does not have to report that: lavapipe on Windows never does, and the
-/// frame is then drawn at the old size and stretched. `packet` is the
-/// window's size when the frame was built, a frame or two ago, so it only
-/// says when the window itself is worth asking.
-fn outgrown(extent: [u32; 2], packet: [u32; 2], window: impl FnOnce() -> Option<[u32; 2]>) -> bool {
-    packet != extent && window().is_some_and(|size| size != extent)
+/// frame is then drawn at the old size and stretched. `reported` is the
+/// window's size as the frame's packet has it, a frame or two old, so it
+/// only says when the window itself is worth asking.
+fn outgrown(
+    extent: [u32; 2],
+    reported: [u32; 2],
+    window: impl FnOnce() -> Option<[u32; 2]>,
+) -> bool {
+    reported != extent && window().is_some_and(|size| size != extent)
 }
 
 /// Copies a finished `B8G8R8A8` target into host memory as opaque RGBA8.
