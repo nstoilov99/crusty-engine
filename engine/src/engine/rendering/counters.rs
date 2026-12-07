@@ -62,3 +62,39 @@ impl ResourceCounters {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A counter added to the struct does not compile here until it is
+    /// listed, and then fails until [`RenderCounters::get`] knows it: the
+    /// struct is taken apart with no `..`.
+    #[test]
+    fn every_counter_can_be_read_by_name() {
+        let counters = RenderCounters {
+            draw_calls: 1,
+            triangles: 2,
+            material_changes: 3,
+            visible_entities: 4,
+            gpu_memory_bytes: 5_000_000_000,
+        };
+        let RenderCounters {
+            draw_calls,
+            triangles,
+            material_changes,
+            visible_entities,
+            gpu_memory_bytes,
+        } = counters.clone();
+        for (name, value) in [
+            ("draw_calls", u64::from(draw_calls)),
+            ("triangles", u64::from(triangles)),
+            ("material_changes", u64::from(material_changes)),
+            ("visible_entities", u64::from(visible_entities)),
+            ("gpu_memory_bytes", gpu_memory_bytes),
+        ] {
+            assert_eq!(counters.get(name), Some(value), "{name}");
+        }
+        assert_eq!(counters.get("lights"), None);
+    }
+}

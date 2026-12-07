@@ -366,7 +366,6 @@ fn toolbar(
     for (mode, stem, fallback, tooltip) in tools {
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
         let selected = settings.tool_mode == mode;
-        ui.name_next(stem);
         if pill_button(
             ui,
             r,
@@ -374,6 +373,7 @@ fn toolbar(
             icons.get(stem).copied(),
             fallback,
             selected,
+            stem,
             tooltip,
         ) {
             settings.tool_mode = mode;
@@ -392,8 +392,8 @@ fn toolbar(
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
     // One name for both states of the toggle.
-    ui.name_next("space");
-    if pill_button(ui, r, s, icons.get(stem).copied(), fallback, false, tooltip) {
+    let icon = icons.get(stem).copied();
+    if pill_button(ui, r, s, icon, fallback, false, "space", tooltip) {
         settings.gizmo_orientation = if is_world {
             GizmoOrientation::Local
         } else {
@@ -520,8 +520,9 @@ fn separator(ui: &mut Ui, toolbar_rect: Rect, x: f32, s: f32) -> f32 {
 
 /// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the
 /// accent-soft fill with an accent border and accent icon per the design
-/// system; at rest the button is flat on the panel. Give it a name with
-/// `ui.name_next` first.
+/// system; at rest the button is flat on the panel. `name` is its path in
+/// the UI tree.
+#[allow(clippy::too_many_arguments)]
 fn pill_button(
     ui: &mut Ui,
     rect: Rect,
@@ -529,13 +530,15 @@ fn pill_button(
     icon: Option<TextureId>,
     fallback: &str,
     selected: bool,
+    name: &str,
     tooltip: &str,
 ) -> bool {
     let style = ui.style();
     let id = ui.alloc_id(("vp_toolbar_btn", tooltip));
-    let resp = ui.interact(id, rect);
-    // The caller names it (`ui.name_next`): a tooltip is copy that may be
+    // Named by `name`, not by the tooltip: a tooltip is copy that may be
     // reworded, and a path is what replays hold on to.
+    ui.name_next(name);
+    let resp = ui.interact(id, rect);
     if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, "", rect) {
         node.text = tooltip.to_string();
         node.checked = Some(selected);

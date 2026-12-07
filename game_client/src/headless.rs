@@ -581,8 +581,9 @@ mod tests {
         assert!(error.contains("--frames") && error.contains("--headless"));
     }
 
-    /// A counter added to `RenderCounters` must be added to its `get` too:
-    /// every key `counters.json` writes can be asserted on by that name.
+    /// Every key `counters.json` writes can be asserted on by that name.
+    /// (That `get` knows every counter is checked beside it, in the
+    /// engine; this is about the names in the file.)
     #[test]
     fn every_counter_in_the_file_can_be_read_by_name() {
         let counters = RenderCounters {

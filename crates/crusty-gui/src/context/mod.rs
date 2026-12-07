@@ -292,23 +292,25 @@ impl Context {
         self.tree.as_deref().map(Recorder::last)
     }
 
-    /// Open a name scope for code that draws with no [`Ui`] at hand (the
-    /// dock). Pair with [`pop_name`](Self::pop_name); inside a `Ui`, use
-    /// [`Ui::named`].
-    pub fn push_name(&mut self, name: &str) {
+    /// Open a name scope for code inside this crate that draws with no
+    /// [`Ui`] at hand (the dock, table rows). Pair with
+    /// [`pop_name`](Self::pop_name). Not public: an unpaired push would
+    /// misname the rest of the frame, so hosts use the closure forms,
+    /// [`Ui::named`] and [`Ui::named_field`].
+    pub(crate) fn push_name(&mut self, name: &str) {
         if let Some(tree) = &mut self.tree {
             tree.push(name, false);
         }
     }
 
-    pub fn pop_name(&mut self) {
+    pub(crate) fn pop_name(&mut self) {
         if let Some(tree) = &mut self.tree {
             tree.pop();
         }
     }
 
     /// Open a field scope ([`Ui::named_field`]), with no `Ui`.
-    pub fn push_field_name(&mut self, name: &str) {
+    pub(crate) fn push_field_name(&mut self, name: &str) {
         if let Some(tree) = &mut self.tree {
             tree.push(name, true);
         }
@@ -332,7 +334,7 @@ impl Context {
     /// [`Ui::record`] for code that draws with no `Ui` (the dock): the
     /// widget is `scopes…/name` whatever scope is open, and `rect` is taken
     /// as it is, in the root UI. `name` is one segment.
-    pub fn record_under(
+    pub(crate) fn record_under(
         &mut self,
         scopes: &[&str],
         name: &str,
