@@ -378,6 +378,64 @@ mod editor {
         }
     }
 
+    /// The Assets tab: both views, the type filter, a folder's menu, an
+    /// asset's menu and the dialog that confirms a delete. `AssertNamed`
+    /// fails the run where a widget has no name of its own.
+    #[test]
+    fn the_asset_browser_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "walk-assets",
+            "70",
+            Some(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"status/Assets\")),
+                // The tab opens beside the Hierarchy: make room for its toolbar.
+                (frame: 6, do: Drag(from: Widget(\"dock/split/hierarchy+viewport:0\"), to: At(700, 300))),
+                (frame: 14, do: AssertNamed),
+                (frame: 15, do: Click(widget: \"dock/assets/folders/Content/expand\")),
+                (frame: 19, do: Click(widget: \"dock/assets/folders/graphs\")),
+                (frame: 24, do: AssertNamed),
+                (frame: 24, do: AssertWidget(widget: \"dock/assets/folders/graphs\", checked: true)),
+                (frame: 24, do: AssertWidget(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
+                (frame: 25, do: Click(widget: \"dock/assets/path/Content\")),
+                (frame: 29, do: Click(widget: \"dock/assets/list view\")),
+                (frame: 34, do: AssertNamed),
+                (frame: 34, do: AssertWidget(widget: \"dock/assets/list view\", checked: true)),
+                (frame: 35, do: Click(widget: \"dock/assets/type\")),
+                (frame: 40, do: AssertNamed),
+                (frame: 41, do: Tap(key: Escape)),
+                (frame: 44, do: RightClick(widget: \"dock/assets/folders/Content\")),
+                (frame: 49, do: AssertNamed),
+                (frame: 50, do: Tap(key: Escape)),
+                // An asset further down the list is not drawn until the
+                // list is scrolled or filtered.
+                (frame: 52, do: AssertWidget(widget: \"dock/assets/items/textures|sprite.png\")),
+                (frame: 53, do: Click(widget: \"dock/assets/search\")),
+                (frame: 57, do: Type(\"Defeated\")),
+                (frame: 59, do: RightClick(widget: \"dock/assets/items/Defeated.anim\")),
+                (frame: 64, do: AssertNamed),
+                (frame: 64, do: Click(widget: \"dock/assets/items/Defeated.anim/context/Delete\")),
+            ])",
+            ),
+        );
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in [
+            "dock/assets/search",
+            "dock/assets/rescan",
+            "dock/assets/items/sort by Name",
+            "dock/assets/Delete Asset/Cancel",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+    }
+
     /// Each menu of the menu bar, open.
     #[test]
     fn every_menu_of_the_menu_bar_is_named() {
