@@ -21,6 +21,19 @@ cargo run --features editor -- --editor-benchmark-tools
 - Shows `File > Benchmark > Run CPU Benchmark`
 - Makes `content/scenes/benchmark.scene.ron` visible in the asset browser
 
+## Smoke run
+
+```bash
+cargo xtask smoke                              # both builds, the usual way
+cargo run -p game_client -- --smoke --validate # one run by hand
+```
+
+`--smoke`
+- Opens the window, draws 120 frames, resizes the window once, and exits
+- Exits 1 with one line saying why when the window path did not work
+- Reads and writes no user file; cannot be combined with `--headless`,
+  `--replay`, `--connect` or `--benchmark`
+
 ## Benchmark Runner
 
 Run the benchmark directly:

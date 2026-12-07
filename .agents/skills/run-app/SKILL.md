@@ -1,6 +1,6 @@
 ---
 name: run-app
-description: Launch this engine's editor, standalone client, locomotion demo or multiplayer loop, smoke-test it for panics, and capture screenshots for visual checks. Use when a change must be seen running, not just compiled.
+description: Launch this engine's editor, standalone client, locomotion demo or multiplayer loop, smoke-test it in a real window (`cargo xtask smoke`), and capture screenshots for visual checks. Use when a change must be seen running, not just compiled.
 ---
 
 ## Launch
@@ -24,15 +24,31 @@ deterministic packaged smoke test. Runbook: `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 ## Smoke run (no human at the keyboard)
 
 ```bash
-cargo build -p game_client --features editor            # build first; never wrap the build in a timeout
-timeout 30 ./target/debug/game.exe > .scratch/smoke.log 2>&1
-grep -iE "panic|panicked|validation|error" .scratch/smoke.log
+cargo xtask smoke     # the game and the editor, each in a real window; exit 0 = both passed
+cargo xtask verify    # headless scenarios against golden images; exit 0 = all match
 ```
 
-Exit 143 is the timeout killing a healthy app — a pass when the grep is
-clean. No logger is installed: only `println!` output and panics reach the
-log. The run rewrites `editor_layout_crusty.ron` and `window_config.ron`;
-do not commit that churn.
+`smoke` builds both clients, runs each for 120 frames with one resize under
+the validation layer, and ends them itself. On Linux the window is on a
+virtual display (`xvfb-run`, lavapipe), so it needs no screen; on Windows it
+opens on the desktop (written, not yet run there: M11.5 part 2). A failure
+prints the end of the log and its path (`target/smoke/<game|editor>.log`,
+under cargo's target directory). It writes no user file.
+
+For one run by hand, with other flags, on Linux as `smoke` starts it:
+
+```bash
+cargo build -p game_client --features editor            # build first; never wrap the build in a timeout
+env -u WAYLAND_DISPLAY VK_LOADER_DRIVERS_SELECT='*lvp*' WINIT_X11_SCALE_FACTOR=1 \
+  xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/game --smoke --validate
+```
+
+Without `-u WAYLAND_DISPLAY` a run inside a desktop session opens on the
+real screen.
+
+No logger is installed: only `println!` output and panics reach the log. A
+windowed run without `--smoke` never ends by itself and rewrites
+`editor_layout_crusty.ron` and `window_config.ron`; do not commit that churn.
 
 ## Screenshots (Windows)
 

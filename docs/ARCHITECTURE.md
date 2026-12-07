@@ -1569,6 +1569,37 @@ A replay delivers the input of frame N before frame N starts, as a window
 does, and looks a widget up in the tree of frame N-1. A press and its
 release fall on different frames.
 
+## Windowed Smoke Test (M11.5)
+
+A headless run has no window, surface or swapchain, so `verify` cannot see
+that path break. `cargo xtask smoke` runs the game and the editor in a real
+window and reads the exit code.
+
+```text
+cargo xtask smoke ──► one build per feature set (as verify)
+        │
+        ▼  per build, in a process group of its own, at most 180 s
+  [xvfb-run -a -s "-screen 0 1920x1080x24"]  game --smoke --validate [--scene …]
+        │                                      │ output → <target>/smoke/<name>.log
+        ▼                                      ▼
+  exit 0, and no project file changed    Smoke (game_client/src/smoke.rs)
+                                           frame 60: window.request_inner_size
+                                           frame 120: verdict, leave the event loop
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| The flag | `game_client/src/smoke.rs`, `main.rs` | `--smoke` counts frames, asks the window for a size 160x90 smaller after frame 60, and after frame 120 gives a verdict. It ignores the user files, connects to no server and does not take the mouse. Windowed only. |
+| The verdict | `Smoke::verdict` | Passes when the app started, all 120 frames ran, the render thread is alive and reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. |
+| Render thread health | `RenderHealth` in `rendering/render_thread.rs` | A count of presented frames and the first failure the thread met, readable from the main thread (`RenderThread::health`). The thread's failures go through `fault!`, which logs and records. |
+| The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and its own driver (written, not yet run: M11.5 part 2). |
+
+A windowed game or editor that cannot start now exits 1, with or without
+`--smoke` (the benchmark runner's window is unchanged), and
+`RenderThread::shutdown` drops the response channel before it joins the
+thread: a render thread blocked on a full channel no longer keeps the
+process from exiting.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
