@@ -816,6 +816,66 @@ pub struct EntityRef {
   other**, and clippy runs with `-D warnings` on both. `xtask`'s image tests
   take the "compare images" switch as an argument for that reason.
 
+## Replay Gotchas (M11.4)
+
+- **See what a script can click.** `game --headless --features editor
+  --scene scenes/locomotion_demo.scene --frames 5 --dump-ui ui.json` writes
+  the widgets of the last frame: `path`, `kind`, `rect` (`[x, y, width,
+  height]`, the visible part), `text`, `enabled`, `focused`, and `checked`
+  and `value` where the widget has them. Add `--replay` to dump a state that
+  takes clicks to reach.
+- **Write a replay** as steps tied to frame numbers; the step list and the
+  frames each takes are at the top of `game_client/src/replay.rs`. Run it
+  with `--replay file --capture out`, look at the captures, then add it to
+  `tests/visual/infra.ron` and bless it.
+- **A step acts on the frame before it.** Input of frame N is looked up in
+  the tree of frame N-1 and takes effect in frame N. So assert a click's
+  result a few frames after its last frame (a click is three frames: move,
+  press, release), not on it.
+- **Leave a gap after anything that opens.** A menu, popup or text field
+  exists in the tree one frame after the press that opens it. A step that
+  names it too early fails with "no such widget".
+- **A failing step says what exists.** The error names the step, the frame
+  and the nearest paths, and the run writes that frame's tree as `ui.json`
+  beside the captures. In CI it is in the `visual` artifact.
+- **Editing a value field is click, type, Enter.** A click turns a drag
+  field into a text field with its text selected, so `Type` replaces the
+  value and `Tap(key: Enter)` commits it. The path stays the same in both
+  modes; the kind changes from `drag_value` to `text_edit`.
+- **A focused widget takes the keyboard.** After a click on a button or in
+  a text field, the editor's own shortcuts (Delete, Ctrl+Z) are held back
+  until something else is pressed or the field commits.
+- **Ctrl is the left Control key.** The editor's Ctrl+Z and Ctrl+S test
+  `ControlLeft`. Write `Tap(key: KeyZ, with: [ControlLeft])`.
+- **Keys follow a US layout**, and a key sends no text while Ctrl, Alt or
+  Super is held. `Type("text")` sends text with no physical key, so it
+  reaches text fields and nothing else.
+- **A widget needs a name of its own.** Its path is its scopes plus its
+  label. With no label (or only a glyph such as `+`) it is `?<n>`, and two
+  widgets with one label in one scope share a path. Both fail
+  `game_client/tests/replay.rs`. Fix with `ui.name_next`, `ui.named` or
+  `ui.named_field`; the `add-editor-panel` skill has the cases.
+- **A name given to no widget fails the run.** `name_next` followed by a
+  widget that is drawn only sometimes leaves the name waiting. Put the
+  `name_next` inside the same condition as the widget.
+- **Never put an `Id` in a path, a dump or a message.** `Id` is hashed with
+  a seed drawn per process, so it differs between runs.
+- **Hierarchy rows are named by entity name**; a second entity of the same
+  name is `Name#2`, in row order. A row's parts are under it:
+  `Player/expand`, `Player/visible`. A row scrolled out of the panel is not
+  drawn, so it is not in the tree: `MoveTo` a row that is, then `Scroll`.
+- **A replay must not save.** `verify` fails a scenario after which
+  `content/` changed, and names the files. A headless editor refuses to
+  start a build.
+- **`ViewportClick` has nothing to select yet.** It projects a Z-up world
+  position into the viewport panel and clicks there, but the editor has no
+  click-to-select: only the gizmo and the camera react.
+- **There is no raw mouse-look step.** A headless standalone run never
+  captures the cursor, so raw motion would be ignored there.
+- **Not everything is named yet.** The default layout and the Inspector
+  are. The graph editor, the asset browser, the profiler and the dialogs
+  still have `?<n>` widgets; part 2 of M11.4 names them.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

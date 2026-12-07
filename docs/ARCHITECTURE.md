@@ -1519,6 +1519,44 @@ output folder: pixels from another driver are not comparable with the
 goldens. `--bless` copies whatever differs over the goldens, and only runs
 on Linux.
 
+## Replay and UI Automation (M11.4)
+
+A headless run can be driven by a script and can say what is on screen by
+name. An agent uses the two together to check a change it cannot see: click
+through the editor, capture frames, and assert on widgets.
+
+```text
+winit event ──► HostInput::from_window_event ─┐
+                                              ├─► App::handle_input / StandaloneApp::handle_input
+replay step ──► Replay::before_frame ─────────┘      │ UI queue, hotkeys, InputManager
+       ▲                                             ▼
+       │ widget_point(path)                    the frame runs
+       │                                             │ every widget calls Ui::record
+  UI tree of frame N-1  ◄──── Context::ui_tree ◄─────┘
+       │
+       └─► Replay::after_frame: AssertWidget, AssertCounter      Capture ─► frame_NNNNN_<name>.png
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| Host input | `engine/src/engine/input/host_input.rs` | `HostInput`: key, mouse button, cursor, wheel, modifiers, focus, raw motion, in winit's plain value types. A window event is converted to it; a replay builds it, which it could not do with a winit `KeyEvent`. |
+| One input path | `App::handle_input`, `StandaloneApp::handle_input` | The UI queue (`CrustyGui::handle_input`), then the hotkeys that act at once, then `InputManager`. `handle_window_event` keeps only resize and file drops. |
+| Widget paths | `crates/crusty-gui/src/ui_tree.rs` | `Ui::named` opens a scope, `Ui::named_field` a labelled value row, `Ui::name_next` names one widget. A widget's default name is its label. |
+| UI tree | `Context::record_ui_tree`, `Context::ui_tree` | Off by default. When on, every widget adds an entry during the frame (`Ui::record`): path, kind, visible rectangle, text, enabled, focused, checked, value. `Ui::interact` adds one for a region drawn by hand. |
+| Click point | `Context::widget_point` | The centre of a widget's visible rectangle, or why a click cannot reach it: missing (with the nearest paths), ambiguous, out of view, or covered by a popup, menu or window. |
+| Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app. |
+| Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. |
+| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: Some("…")` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/`. |
+
+The dock scopes every panel as `dock/<tab id>`, so a path does not change
+when the panel is moved. Containers scope what they hold: a collapsing
+header, a window, a menu and a combo box name their contents by their own
+name.
+
+A replay delivers the input of frame N before frame N starts, as a window
+does, and looks a widget up in the tree of frame N-1. A press and its
+release fall on different frames.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:

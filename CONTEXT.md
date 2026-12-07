@@ -79,3 +79,18 @@ conversation use these words with exactly these meanings.
   (`cargo xtask verify --bless`).
 - **Reference platform**: the system whose pixels the goldens hold: Linux
   with Mesa's lavapipe at the version recorded in `reference.json`.
+- **Host input**: input as the client receives it, from the window or from
+  a replay (`HostInput`). Real and replayed input are handled by the same
+  `handle_input`.
+- **Replay**: a script that drives a headless run: steps tied to frame
+  numbers (`tests/visual/replays/*.replay.ron`, `--replay`).
+- **Step**: one line of a replay: input (`Click`, `Tap`, `Type`, `Drag`), a
+  `Capture`, or an assert on a widget or a counter.
+- **Widget path**: the name a script uses for a widget, such as
+  `dock/inspector/Transform/Position/x`: the scopes it is drawn in, then its
+  own name or label. Not the widget's `Id`, which is a hash that differs
+  between runs.
+- **UI tree**: the widgets of one frame with their paths, kinds, rectangles,
+  text and state. `--dump-ui` writes it as JSON.
+- **Unnamed widget**: one with neither a label nor a given name. Its path
+  ends in `?<n>`, and the dump tests fail on it.
