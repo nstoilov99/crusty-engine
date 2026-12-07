@@ -645,55 +645,70 @@ fn run_headless(
     }
     for frame in 0..options.frames {
         rust_engine::engine::utils::clock::advance(options.dt);
-        // Input arrives between frames, as a window's does.
-        let mut step = match &mut replay {
-            Some(replay) => replay.before_frame(frame, &mut app),
-            None => Ok(()),
+        let outcome = match scripted {
+            true => scripted_frame(&mut app, &mut replay, frame)?,
+            false => headless_frame(&mut app).map(Ok)?,
         };
-        if step.is_ok() {
-            #[cfg(feature = "editor")]
-            {
-                editor_frame(&mut app)?;
-                prune_closed_editors(&mut app);
-            }
-            #[cfg(not(feature = "editor"))]
-            standalone_frame(&mut app)?;
-            step = match &replay {
-                Some(replay) => replay.after_frame(frame, &app),
-                None => Ok(()),
-            };
-        }
-        let mut failed = step.err().map(|why| format!("replay: {why}"));
-        if scripted && failed.is_none() {
-            // A name that went to no widget would name the wrong one.
-            failed = app
-                .ui_problems()
-                .first()
-                .map(|problem| format!("ui names: frame {frame}: {problem}"));
-        }
-        if let Some(why) = failed {
-            // The last finished frame's tree (for an input step, the one it
-            // was looked up in): where `--dump-ui` asked for it, or else
-            // beside the captures.
-            let target = match (&options.dump_ui, &options.capture_dir) {
-                (Some(path), _) => Some(path.clone()),
-                (None, Some(dir)) => Some(dir.join("ui.json")),
-                (None, None) => None,
-            };
-            if let (Some(path), Some(json)) = (target, app.ui_json()) {
-                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Err(why) = outcome {
+            // The last finished frame's tree: for an input step, the one
+            // it was looked up in.
+            if let (Some(path), Some(json)) = (options.failure_dump(), app.ui_json()) {
+                headless::write_ui_dump(&path, &json)?;
             }
             return Err(replay::ScriptFailed(why).into());
         }
     }
     if let Some(path) = &options.dump_ui {
         let json = app.ui_json().ok_or("--dump-ui: this build has no UI")?;
-        std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+        headless::write_ui_dump(path, &json)?;
     }
     app.finish_headless()
+}
+
+/// The app a headless run drives: the editor, or the standalone client.
+#[cfg(feature = "editor")]
+type HeadlessApp = App;
+#[cfg(not(feature = "editor"))]
+type HeadlessApp = standalone::StandaloneApp;
+
+/// One frame of a headless run, in either build.
+fn headless_frame(app: &mut HeadlessApp) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "editor")]
+    {
+        editor_frame(app)?;
+        prune_closed_editors(app);
+        Ok(())
+    }
+    #[cfg(not(feature = "editor"))]
+    standalone_frame(app)
+}
+
+/// One frame under a script: the replay's input (it arrives between
+/// frames, as a window's does), the frame, the replay's asserts, then the
+/// names of the UI. `Ok(Err(why))` is the script stopping the run.
+fn scripted_frame(
+    app: &mut HeadlessApp,
+    replay: &mut Option<replay::Replay>,
+    frame: u64,
+) -> Result<Result<(), String>, Box<dyn std::error::Error>> {
+    use replay::Host;
+    let stopped = |why: String| Ok(Err(format!("replay: {why}")));
+    if let Some(replay) = replay {
+        if let Err(why) = replay.before_frame(frame, app) {
+            return stopped(why);
+        }
+    }
+    headless_frame(app)?;
+    if let Some(replay) = replay {
+        if let Err(why) = replay.after_frame(frame, app) {
+            return stopped(why);
+        }
+    }
+    // A name that went to no widget would name the wrong one.
+    Ok(match app.ui_problems().first() {
+        Some(problem) => Err(format!("ui names: frame {frame}: {problem}")),
+        None => Ok(()),
+    })
 }
 
 /// One standalone frame: update, then render. Shared by the windowed loop

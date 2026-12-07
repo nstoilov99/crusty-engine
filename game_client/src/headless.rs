@@ -165,12 +165,28 @@ impl HeadlessOptions {
         Ok(Some(replay))
     }
 
+    /// Where the UI tree goes when the run's script stops it: where
+    /// `--dump-ui` asked for it, or else beside the captures.
+    pub fn failure_dump(&self) -> Option<PathBuf> {
+        let beside_captures = || Some(self.capture_dir.as_ref()?.join("ui.json"));
+        self.dump_ui.clone().or_else(beside_captures)
+    }
+
     fn offscreen(&self) -> OffscreenConfig {
         OffscreenConfig {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
         }
     }
+}
+
+/// Write a UI tree to `path`, making the folder it is in.
+pub fn write_ui_dump(path: &std::path::Path, json: &str) -> Result<(), String> {
+    let at = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(folder).map_err(at)?;
+    }
+    std::fs::write(path, json).map_err(at)
 }
 
 /// How the client was started: with a window, or headless. Becomes an
@@ -298,9 +314,7 @@ impl Output {
     pub fn counter(&self, name: &str) -> Option<u64> {
         match self {
             Output::Window(_) => None,
-            Output::Headless { counters, .. } => {
-                serde_json::to_value(counters).ok()?.get(name)?.as_u64()
-            }
+            Output::Headless { counters, .. } => counters.get(name),
         }
     }
 
@@ -499,6 +513,36 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_script_leaves_its_tree_where_it_was_asked_for() {
+        let options = |list: &[&str]| {
+            let mut all = vec!["game", "--headless"];
+            all.extend(list);
+            HeadlessOptions::from_args(&args(&all))
+                .expect("parses")
+                .expect("headless")
+        };
+        assert_eq!(options(&[]).failure_dump(), None);
+        assert_eq!(
+            options(&["--capture", "out"]).failure_dump(),
+            Some(PathBuf::from("out").join("ui.json"))
+        );
+        assert_eq!(
+            options(&["--capture", "out", "--dump-ui", "tree.json"]).failure_dump(),
+            Some(PathBuf::from("tree.json"))
+        );
+    }
+
+    #[test]
+    fn a_ui_dump_makes_the_folder_it_goes_in() {
+        let folder = std::env::temp_dir().join(format!("crusty_ui_dump_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let file = folder.join("deep").join("ui.json");
+        write_ui_dump(&file, "{}\n").expect("written");
+        assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), Some("{}\n"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn bad_arguments_are_named() {
         for (bad, names) in [
             (vec!["--size", "320"], "--size"),
@@ -535,6 +579,26 @@ mod tests {
         let error =
             HeadlessOptions::from_args(&args(&["game", "--frames", "3"])).expect_err("rejected");
         assert!(error.contains("--frames") && error.contains("--headless"));
+    }
+
+    /// A counter added to `RenderCounters` must be added to its `get` too:
+    /// every key `counters.json` writes can be asserted on by that name.
+    #[test]
+    fn every_counter_in_the_file_can_be_read_by_name() {
+        let counters = RenderCounters {
+            draw_calls: 1,
+            triangles: 2,
+            material_changes: 3,
+            visible_entities: 4,
+            gpu_memory_bytes: 5_000_000_000,
+        };
+        let serialized = serde_json::to_value(&counters).expect("serializes");
+        let fields = serialized.as_object().expect("an object");
+        assert_eq!(fields.len(), 5);
+        for (name, value) in fields {
+            assert_eq!(counters.get(name), value.as_u64(), "{name}");
+        }
+        assert_eq!(counters.get("lights"), None);
     }
 
     #[test]

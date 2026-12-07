@@ -42,17 +42,30 @@ use std::path::Path;
 use winit::event::MouseScrollDelta;
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKey};
 
+/// What the UI makes of the timing and travel of the pointer. A build with
+/// no UI has nothing that times a double-click or tells a drag from a
+/// click, so it has no limits to keep to.
 #[cfg(any(feature = "hud", feature = "editor"))]
-use rust_engine::engine::gui::crusty::{DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
-/// With no UI, nothing times a double-click or tells a drag from a click;
-/// the values are `crusty-gui`'s, so a file reads the same in both builds.
-#[cfg(not(any(feature = "hud", feature = "editor")))]
-const DOUBLE_CLICK_TIME: f64 = 0.35;
-#[cfg(not(any(feature = "hud", feature = "editor")))]
-const DRAG_THRESHOLD: f32 = 4.0;
+mod pointer {
+    use rust_engine::engine::gui::crusty::{DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
 
-/// How far a `Drag` first moves from where it pressed, to become a drag.
-const DRAG_NUDGE: f32 = 2.0 * DRAG_THRESHOLD;
+    /// How far a `Drag` first moves from where it pressed, to become one.
+    pub const DRAG_NUDGE: f32 = 2.0 * DRAG_THRESHOLD;
+
+    /// True when two presses `seconds` apart are still a double-click.
+    pub fn is_double_click(seconds: f32) -> bool {
+        f64::from(seconds) <= DOUBLE_CLICK_TIME
+    }
+}
+
+#[cfg(not(any(feature = "hud", feature = "editor")))]
+mod pointer {
+    pub const DRAG_NUDGE: f32 = 0.0;
+
+    pub fn is_double_click(_seconds: f32) -> bool {
+        true
+    }
+}
 
 /// What the replay drives: the editor or the standalone client. What
 /// differs between the two is input, the camera and the counters; the UI
@@ -203,6 +216,8 @@ pub struct Widget {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+// A build with no UI only ever finds nothing.
+#[cfg_attr(not(any(feature = "hud", feature = "editor")), allow(dead_code))]
 pub enum Found {
     One(Widget),
     /// With the reason, which names the nearest paths.
@@ -448,7 +463,7 @@ impl Replay {
                     (click(widget_target(widget), MouseButton::Right, 1), 3)
                 }
                 Action::DoubleClick { widget } => {
-                    if f64::from(2.0 * dt) > DOUBLE_CLICK_TIME {
+                    if !pointer::is_double_click(2.0 * dt) {
                         return fail("two presses two frames apart are too slow for a double-click at this --dt");
                     }
                     (click(widget_target(widget), MouseButton::Left, 2), 5)
@@ -465,7 +480,7 @@ impl Replay {
                         // Far enough to become a drag, so that whatever
                         // only exists during one (drop targets) is in the
                         // tree `to` is looked up in.
-                        (2, Op::Nudge(DRAG_NUDGE, DRAG_NUDGE)),
+                        (2, Op::Nudge(pointer::DRAG_NUDGE, pointer::DRAG_NUDGE)),
                         (3, Op::PointAt(to.clone())),
                         // One frame over the target before letting go.
                         (5, Op::Button(left, false)),

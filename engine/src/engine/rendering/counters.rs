@@ -23,6 +23,19 @@ impl RenderCounters {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+
+    /// A counter by the name it has in `counters.json`, for a check that
+    /// names one (a replay's `AssertCounter`).
+    pub fn get(&self, name: &str) -> Option<u64> {
+        Some(match name {
+            "draw_calls" => self.draw_calls.into(),
+            "triangles" => self.triangles.into(),
+            "material_changes" => self.material_changes.into(),
+            "visible_entities" => self.visible_entities.into(),
+            "gpu_memory_bytes" => self.gpu_memory_bytes,
+            _ => return None,
+        })
+    }
 }
 
 /// Scene-level resource counts (snapshot, not per-frame).
