@@ -1010,7 +1010,9 @@ fn preview(
 /// Shared with the blend space tab's preview pane.
 pub fn orbit_controls(ui: &mut Ui, rect: Rect, id: Id, preview: &mut MeshPreviewState) -> bool {
     let mut moved = false;
+    ui.name_next("view");
     let resp = ui.interact(id, rect);
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Image, "view", rect);
     let input = &ui.ctx().input;
     let pointer = input.pointer_pos;
     let scroll_y = input.scroll_delta.y;

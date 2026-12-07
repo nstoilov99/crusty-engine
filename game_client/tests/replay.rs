@@ -436,6 +436,125 @@ mod editor {
         }
     }
 
+    /// Steps that open `asset` (a path under `content/`) from the Assets
+    /// tab, starting at `frame`: 16 frames.
+    fn open_asset(frame: u64, asset: &str) -> String {
+        let item = format!("dock/assets/items/{}", asset.replace('/', "|"));
+        let file = asset.rsplit('/').next().unwrap_or(asset);
+        format!(
+            "(frame: {}, do: Click(widget: \"dock/assets/search\")),
+             (frame: {}, do: Type(\"{file}\")),
+             (frame: {}, do: DoubleClick(widget: \"{item}\")),",
+            frame,
+            frame + 4,
+            frame + 6
+        )
+    }
+
+    /// The graph editor on a script graph: the canvas with its nodes, pins
+    /// and values, both variable lists, the menus, the node palette, and
+    /// the dialog a changed graph asks before it closes.
+    #[test]
+    fn the_graph_editor_is_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const TAB: &str = "dock/graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: AssertNamed),
+            // Variables: a row, its details, the add menu and a draft.
+            (frame: 27, do: Click(widget: \"dock/graph_variables/steps\")),
+            (frame: 32, do: AssertNamed),
+            (frame: 32, do: AssertWidget(widget: \"dock/graph_variables/details/type\", value: \"Int\")),
+            (frame: 33, do: Click(widget: \"dock/graph_variables/add\")),
+            (frame: 38, do: AssertNamed),
+            (frame: 39, do: Click(widget: \"dock/graph_variables/add/Add Variable\")),
+            (frame: 44, do: AssertNamed),
+            (frame: 45, do: Tap(key: Escape)),
+            // A node's menu, the canvas's menu, the palette.
+            (frame: 48, do: RightClick(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 53, do: AssertNamed),
+            (frame: 54, do: Tap(key: Escape)),
+            // A spot with no node and no wire under it.
+            (frame: 57, do: MoveTo(At(900, 450))),
+            (frame: 58, do: MouseDown(Right)),
+            (frame: 59, do: MouseUp(Right)),
+            (frame: 62, do: AssertNamed),
+            (frame: 63, do: Click(widget: \"{TAB}/context/Add Node…\")),
+            (frame: 69, do: AssertNamed),
+            // With a menu open the nodes are still in the tree.
+            (frame: 69, do: AssertWidget(widget: \"{TAB}/nodes/Print#2\")),
+            (frame: 70, do: Type(\"print\")),
+            (frame: 74, do: AssertNamed),
+            (frame: 74, do: AssertWidget(widget: \"{TAB}/palette/print\", text: \"Print\")),
+            (frame: 75, do: Tap(key: Escape)),
+            // Framed, a node shows its pins and values.
+            (frame: 78, do: Click(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 82, do: Tap(key: KeyF)),
+            (frame: 88, do: AssertNamed),
+            (frame: 88, do: AssertWidget(widget: \"{TAB}/nodes/For Loop\", checked: true)),
+            (frame: 88, do: AssertWidget(widget: \"{TAB}/nodes/For Loop/values/last\", value: \"3\")),
+            (frame: 88, do: AssertWidget(widget: \"{TAB}/nodes/For Loop/out/body\", checked: true)),
+            // Moved, the graph is changed, and closing it asks first.
+            (frame: 89, do: Drag(from: Widget(\"{TAB}/nodes/For Loop\"), to: At(760, 420))),
+            (frame: 97, do: Click(widget: \"dock/tabs/graph:graphs|runner_demo.graph/close\")),
+            (frame: 102, do: AssertNamed),
+            (frame: 102, do: Click(widget: \"Unsaved Graph/Cancel\")),
+            (frame: 107, do: AssertWidget(widget: \"Unsaved Graph\", exists: false)),
+            (frame: 107, do: AssertWidget(widget: \"{TAB}/nodes/For Loop\")),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("walk-graph", "109", Some(&steps));
+    }
+
+    /// An animation graph: the pipeline canvas with the Preview tab and
+    /// the parameter strip, the Details of a node, the state machine, and
+    /// a transition's rule, which is a second canvas in the same tab.
+    #[test]
+    fn the_animation_canvases_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const TAB: &str = "dock/graph:graphs|locomotion_demo.animgraph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: AssertNamed),
+            (frame: 26, do: AssertWidget(widget: \"{TAB}/params/speed\", value: \"0\")),
+            (frame: 26, do: AssertWidget(widget: \"dock/anim_preview/play\")),
+            (frame: 27, do: Click(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 32, do: AssertNamed),
+            (frame: 32, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"aim\")),
+            // Into the state machine: states and transitions.
+            (frame: 33, do: DoubleClick(widget: \"{TAB}/nodes/State Machine\")),
+            (frame: 44, do: AssertNamed),
+            (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/ENTRY\")),
+            (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
+            (frame: 45, do: Click(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
+            (frame: 50, do: AssertNamed),
+            (frame: 50, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15\")),
+            // The rule opens over the machine: both canvases are in the tree.
+            (frame: 51, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
+            (frame: 62, do: AssertNamed),
+            (frame: 62, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
+            (frame: 62, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
+            (frame: 63, do: Click(widget: \"{TAB}/close rule\")),
+            (frame: 68, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result\", exists: false)),
+            // Back out by the breadcrumb.
+            (frame: 69, do: Click(widget: \"{TAB}/breadcrumb/locomotion_demo.animgraph\")),
+            (frame: 74, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 74, do: AssertNamed),
+        ])",
+            open = open_asset(8, "graphs/locomotion_demo.animgraph"),
+        );
+        dump("walk-anim", "76", Some(&steps));
+    }
+
     /// Each menu of the menu bar, open.
     #[test]
     fn every_menu_of_the_menu_bar_is_named() {

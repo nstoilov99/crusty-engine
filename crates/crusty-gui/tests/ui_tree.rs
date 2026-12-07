@@ -440,6 +440,35 @@ fn a_container_holds_its_contents_under_its_own_path() {
     assert_eq!(tree.problems, Vec::<String>::new());
 }
 
+/// A combo box has an id source where other widgets have a label. As the
+/// value of a field it is the field, and its options are under it; on its
+/// own, the id source is all there is to call it.
+#[test]
+fn a_combo_box_in_a_field_takes_the_field_name() {
+    let mut h = harness_or_skip!([400, 300]);
+    let mut shape = 0u8;
+    let tree = tree_of(&mut h, |ui| {
+        ui.named_field("Shape", |ui| {
+            ComboBox::new("collider_shape")
+                .selected_text("Box")
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut shape, 0, "Box");
+                });
+        });
+        ComboBox::new("layer")
+            .selected_text("Default")
+            .show_ui(ui, |_| {});
+    });
+    assert_eq!(
+        kinds(&tree),
+        [
+            ("Shape", WidgetKind::ComboBox),
+            ("layer", WidgetKind::ComboBox)
+        ]
+    );
+    assert_eq!(tree.problems, Vec::<String>::new());
+}
+
 /// A colour field is its swatch: the widget a script clicks to open the
 /// picker, whose controls are then named under it.
 #[test]

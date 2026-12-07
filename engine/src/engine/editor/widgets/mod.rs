@@ -687,6 +687,20 @@ impl IconRegistry {
 
 // ── Segmented control ────────────────────────────────────────────────────
 
+fn record_segment(
+    ui: &mut crusty_gui::context::Ui,
+    id: crusty_gui::id::Id,
+    label: &str,
+    rect: crusty_gui::math::Rect,
+    active: bool,
+    enabled: bool,
+) {
+    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Radio, label, rect) {
+        node.checked = Some(active);
+        node.enabled = enabled;
+    }
+}
+
 /// A 3-ish-way segmented choice: one flat group, the active segment carrying
 /// the design system's **toggled-tool** treatment (`accent_soft` fill +
 /// `accent_active` border and text). That is an approved accent spend — the
@@ -722,14 +736,19 @@ pub fn segmented_control(
             Pos2::new(rect.min.x + seg_w * i as f32, rect.min.y),
             Vec2::new(seg_w, rect.height()),
         );
+        let is_active = i == active;
         let resp = if enabled {
             let id = ui.alloc_id((id_source, i));
-            Some(ui.interact(id, seg))
+            let resp = ui.interact(id, seg);
+            record_segment(ui, id, label, seg, is_active, true);
+            Some(resp)
         } else {
+            // A disabled segment takes no input, but it is still on screen.
+            let id = crusty_gui::id::Id::new((id_source, i));
+            record_segment(ui, id, label, seg, is_active, false);
             None
         };
         let hovered = resp.as_ref().is_some_and(|r| r.hovered);
-        let is_active = i == active;
 
         if is_active && enabled {
             ui.painter().rect_filled(seg, rounding, pal.accent_soft);

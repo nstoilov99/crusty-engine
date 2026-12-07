@@ -45,6 +45,10 @@ pub enum WidgetKind {
     Scrollbar,
     Window,
     Canvas,
+    /// A node on a canvas.
+    Node,
+    /// A pin of a node: where a wire starts or ends.
+    Pin,
     Image,
     /// Text given a name so that a script can read it.
     Label,
@@ -76,6 +80,8 @@ impl WidgetKind {
             WidgetKind::Scrollbar => "scrollbar",
             WidgetKind::Window => "window",
             WidgetKind::Canvas => "canvas",
+            WidgetKind::Node => "node",
+            WidgetKind::Pin => "pin",
             WidgetKind::Image => "image",
             WidgetKind::Label => "label",
             WidgetKind::Region => "region",
@@ -390,6 +396,13 @@ impl Recorder {
     /// True while a [`name_next`](Self::name_next) waits for its widget.
     pub(crate) fn has_pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// True inside a field ([`Ui::named_field`](crate::context::Ui::named_field))
+    /// whose own widget has not been drawn yet: the next widget with no
+    /// label and no given name takes the field's path.
+    pub(crate) fn field_is_open(&self) -> bool {
+        self.pending.is_none() && self.marks.last().is_some_and(|mark| mark.field)
     }
 
     pub(crate) fn name_next(&mut self, name: &str) {

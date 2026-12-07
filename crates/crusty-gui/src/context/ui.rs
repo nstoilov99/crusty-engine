@@ -263,6 +263,19 @@ impl<'a> Ui<'a> {
         result
     }
 
+    /// [`named`](Self::named) for several scopes, outermost first: for a
+    /// widget of a row or a node that is drawn far from the rest of it.
+    pub fn named_in<R>(&mut self, names: &[&str], f: impl FnOnce(&mut Ui) -> R) -> R {
+        for name in names {
+            self.ctx.push_name(name);
+        }
+        let result = f(self);
+        for _ in names {
+            self.ctx.pop_name();
+        }
+        result
+    }
+
     /// Draw `f` as the field `name`: a labelled row that holds a value.
     /// The first widget in it with no label and no given name takes `name`
     /// itself as its path (`Rigidbody/Mass`); anything else in the row is
