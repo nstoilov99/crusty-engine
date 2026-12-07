@@ -6237,6 +6237,7 @@ fn find_overlay(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("find");
             let out = TextEdit::new(&mut query)
                 .hint("Find in graph\u{2026}")
                 .width(w - pad)
@@ -13916,6 +13917,7 @@ fn edit_popup(
             spacing: 0.0,
         },
         |ui| {
+            ui.name_next("edit text");
             TextEdit::new(&mut buffer)
                 .width(w - st.metrics.border * 4.0)
                 .request_focus(first_frame)

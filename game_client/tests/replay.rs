@@ -547,6 +547,37 @@ mod editor {
         dump("walk-graph", "109", Some(&steps));
     }
 
+    /// What the graph canvas opens from the keyboard: the find bar, a
+    /// group and its rename field.
+    #[test]
+    fn the_graph_canvas_overlays_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const TAB: &str = "dock/graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: Click(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 30, do: Tap(key: KeyF, with: [ControlLeft])),
+            (frame: 36, do: AssertNamed),
+            (frame: 36, do: AssertWidget(widget: \"{TAB}/find\")),
+            (frame: 37, do: Tap(key: Escape)),
+            (frame: 40, do: Click(widget: \"{TAB}/nodes/For Loop\")),
+            (frame: 44, do: Tap(key: KeyC)),
+            (frame: 50, do: AssertNamed),
+            (frame: 50, do: AssertWidget(widget: \"{TAB}/group 1\")),
+            // The new group is selected: F2 renames it.
+            (frame: 51, do: Tap(key: F2)),
+            (frame: 57, do: AssertNamed),
+            (frame: 57, do: AssertWidget(widget: \"{TAB}/edit text\")),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("walk-graph-overlays", "59", Some(&steps));
+    }
+
     /// An animation graph: the pipeline canvas with the Preview tab and
     /// the parameter strip, the Details of a node, the state machine, and
     /// a transition's rule, which is a second canvas in the same tab.
