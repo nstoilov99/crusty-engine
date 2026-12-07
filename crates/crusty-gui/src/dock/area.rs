@@ -496,9 +496,23 @@ impl DropZone {
     }
 }
 
+/// The scope everything the dock records is under: a panel's widgets
+/// (`dock/<tab>/…`), its tab, the splitters, the drop targets. A host that
+/// adds a widget to the dock's chrome uses it too.
+pub const DOCK_SCOPE: &str = "dock";
+
+/// The scope of the tabs: `dock/tabs/<tab>`.
+const TABS_SCOPE: [&str; 2] = [DOCK_SCOPE, "tabs"];
+
+/// The scope of what belongs to one tab, its close button and its context
+/// menu: `dock/tabs/<tab>`.
+pub fn tab_scope(tab: &str) -> [&str; 3] {
+    [TABS_SCOPE[0], TABS_SCOPE[1], tab]
+}
+
 /// The scope the drop targets are recorded under:
 /// `dock/drop/<first tab of the leaf>/<zone>`.
-const DROP_SCOPE: [&str; 2] = ["dock", "drop"];
+const DROP_SCOPE: [&str; 2] = [DOCK_SCOPE, "drop"];
 
 /// True for the path of a drop target: a widget that exists only while a
 /// tab is carried ([`record_drop_targets`]).
@@ -583,7 +597,7 @@ fn show_node<F>(
                 // Named by the panels it divides.
                 let name = format!("{}+{}", first_tab(&split.first), first_tab(&split.second));
                 ctx.record_under(
-                    &["dock", "split"],
+                    &[DOCK_SCOPE, "split"],
                     &name,
                     splitter_id,
                     crate::ui_tree::WidgetKind::Splitter,
@@ -693,7 +707,7 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::PushClip(content_rect));
     // A panel's widgets are named by its tab, not by where the leaf sits,
     // so their paths survive a move.
-    ctx.push_name("dock");
+    ctx.push_name(DOCK_SCOPE);
     ctx.push_name(&active_tab);
     let mut ui = Ui::with_root(
         ctx,
@@ -887,7 +901,7 @@ fn draw_tabs(
             // Named by the tab's id, shown by its title.
             let id = Id::ROOT.with(("dock_tab", tab));
             if let Some(node) = ctx.record_under(
-                &["dock", "tabs"],
+                &TABS_SCOPE,
                 tab,
                 id,
                 crate::ui_tree::WidgetKind::Tab,
@@ -954,7 +968,7 @@ fn draw_tabs(
             if ctx.recording() {
                 let id = Id::ROOT.with(("dock_tab_close", tab));
                 ctx.record_under(
-                    &["dock", "tabs", tab],
+                    &tab_scope(tab),
                     "close",
                     id,
                     crate::ui_tree::WidgetKind::Button,
@@ -1288,7 +1302,7 @@ fn render_external_decorator<F>(
     };
     // The carried panel is not `dock/<tab>` while it is under the pointer:
     // a script that names one of its widgets means the docked panel.
-    for name in ["dock", "ghost", tab_id] {
+    for name in [DOCK_SCOPE, "ghost", tab_id] {
         ctx.push_name(name);
     }
     let mut ui = Ui::with_root(

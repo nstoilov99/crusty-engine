@@ -1130,7 +1130,7 @@ fn choice_body<T: PartialEq + Copy>(
 ) {
     let rect = Rect::from_min_size(ui.cursor(), Vec2::new(SEG_W, FIELD_H + 2.0));
     let active = options.iter().position(|o| o == value).unwrap_or(0);
-    if let Some(i) = segmented_control(ui, id, rect, labels, None, active, enabled) {
+    if let Some(i) = segmented_control(ui, id, rect, labels, active, enabled) {
         *value = options[i];
     }
     ui.allocate(rect.size());

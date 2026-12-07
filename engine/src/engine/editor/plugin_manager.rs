@@ -27,7 +27,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{ScrollArea, TextEdit};
 
 use super::project_config::ProjectConfig;
-use super::widgets::segmented_control;
+use super::widgets::segmented_control_named;
 use crate::engine::plugins::{
     PluginCounts, PluginEntry, PluginKind, PluginOrigin, PluginSet, RegistrationPhase,
 };
@@ -530,7 +530,6 @@ pub fn plugin_manager_page(
         .iter()
         .map(|f| format!("{} {}", f.label(), model.count(*f)))
         .collect();
-    let seg_refs: Vec<&str> = seg_labels.iter().map(|s| s.as_str()).collect();
     let seg_rect = Rect::from_min_size(
         Pos2::new(filter_rect.min.x + 244.0, filter_rect.min.y + 8.0),
         Vec2::new(300.0, 24.0),
@@ -540,17 +539,13 @@ pub fn plugin_manager_page(
         .position(|f| *f == state.filter)
         .unwrap_or(0);
     // The labels carry counts; the names are the filters'.
-    let seg_names: Vec<&str> = ManagerFilter::ALL.iter().map(|f| f.label()).collect();
+    let named: Vec<(&str, &str)> = ManagerFilter::ALL
+        .iter()
+        .zip(&seg_labels)
+        .map(|(filter, label)| (filter.label(), label.as_str()))
+        .collect();
     let picked = ui.named("show", |ui| {
-        segmented_control(
-            ui,
-            "plugin_filter",
-            seg_rect,
-            &seg_refs,
-            Some(&seg_names),
-            active,
-            true,
-        )
+        segmented_control_named(ui, "plugin_filter", seg_rect, &named, active, true)
     });
     if let Some(i) = picked {
         state.filter = ManagerFilter::ALL[i];

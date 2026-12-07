@@ -3355,6 +3355,7 @@ fn draw_and_interact(
         var_dim.as_ref(),
         &mut watch_rects,
         &mut badge_rects,
+        &names,
     );
 
     // Interactions.
@@ -7333,7 +7334,6 @@ fn graph_toolbar(
             "graph_toolbar_style",
             seg,
             &["Spline", "Manhattan", "Subway"],
-            None,
             active,
             true,
         ) {
@@ -12020,6 +12020,9 @@ fn draw_nodes(
     // Badge gutter slots of nodes carrying a breakpoint mark, for the click
     // that arms/disarms it (GS-4).
     badge_rects: &mut Vec<(u64, Rect)>,
+    // What each node is called in the UI tree (`node_names`): the one map
+    // the caller names the nodes and their pins by.
+    names: &HashMap<u64, String>,
 ) {
     let status = Palette::invariant_status();
     // Collected during the paint pass, applied after (the widget pass needs
@@ -13040,7 +13043,6 @@ fn draw_nodes(
     }
 
     // Editable widgets, after the painter borrow ends.
-    let names = node_names(ui, geoms);
     for (node, slug, cell, kind) in pending_widgets {
         widget_rects.push(cell);
         let id = Id::new(("graph_inline", node, slug.as_str()));

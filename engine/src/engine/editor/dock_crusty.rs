@@ -20,7 +20,7 @@ use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
 use crusty_gui::context::Ui;
-use crusty_gui::dock::{DockNode, DockState, Leaf};
+use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::Label;
@@ -672,7 +672,7 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         Pos2::new(slot.end_x + 4.0, slot.bar_rect.center().y - s * 0.5),
         Vec2::splat(s),
     );
-    let resp = ui.named("dock", |ui| {
+    let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.name_next("new tab");
         ui.interact(Id::ROOT.with("dock_new_tab"), rect)
     });
@@ -719,7 +719,7 @@ pub fn hide_tabs_button(
         return false;
     }
     // One per leaf, told apart by the leaf's first tab.
-    let resp = ui.named("dock", |ui| {
+    let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.named("hide tabs", |ui| {
             ui.name_next(&slot.anchor);
             ui.interact(Id::ROOT.with(("dock_hide_tabs", &slot.anchor)), rect)
@@ -791,7 +791,7 @@ pub fn tab_context_menu(
     let open_at = open.map(|(_, p)| p);
     // The menu belongs to its tab: `dock/tabs/console/context/Close`.
     let scope = tab.clone();
-    ui.named_in(&["dock", "tabs", &scope], |ui| {
+    ui.named_in(&tab_scope(&scope), |ui| {
         crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
             ui.menu_group_header("Tab Options");
             if ui.menu_item("Hide Tabs") {

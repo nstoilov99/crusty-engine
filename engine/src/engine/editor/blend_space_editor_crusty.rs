@@ -297,8 +297,7 @@ fn axes_section(ui: &mut Ui, w: f32, s: f32, st: &Style, state: &mut BlendSpaceE
         Vec2::new(row.width() - LABEL_W * s, row.height()),
     );
     row_label_at(ui, row, s, st, "Axes");
-    if let Some(i) = segmented_control(ui, "bs_axis_count", ctl, &["1D", "2D"], None, active, true)
-    {
+    if let Some(i) = segmented_control(ui, "bs_axis_count", ctl, &["1D", "2D"], active, true) {
         state.set_axis_count(i as u32 + 1);
     }
     for axis in 0..state.doc.active_axes().len() {

@@ -713,38 +713,69 @@ fn record_segment(
 /// -strength border, disabled text) and swallows clicks — rows disable, they
 /// never hide, and they must not change size doing it.
 ///
-/// In the UI tree a segment is called by its label, or by its entry in
-/// `names`, one per label, for labels that change with state (`All 2`,
-/// `Enabled 1`).
+/// In the UI tree a segment is called by its label.
 pub fn segmented_control(
     ui: &mut crusty_gui::context::Ui,
     id_source: &str,
     rect: crusty_gui::math::Rect,
     labels: &[&str],
-    names: Option<&[&str]>,
+    active: usize,
+    enabled: bool,
+) -> Option<usize> {
+    let segment = |i: usize| (labels[i], labels[i]);
+    segments(ui, id_source, rect, labels.len(), segment, active, enabled)
+}
+
+/// [`segmented_control`] over `(name, label)` pairs, for labels that change
+/// with state (`All 2`, `Enabled 1`): the name is what the segment is
+/// called in the UI tree.
+pub fn segmented_control_named(
+    ui: &mut crusty_gui::context::Ui,
+    id_source: &str,
+    rect: crusty_gui::math::Rect,
+    named: &[(&str, &str)],
+    active: usize,
+    enabled: bool,
+) -> Option<usize> {
+    segments(
+        ui,
+        id_source,
+        rect,
+        named.len(),
+        |i| named[i],
+        active,
+        enabled,
+    )
+}
+
+/// The control itself: `count` segments, each a `(name, label)` pair.
+fn segments<'a>(
+    ui: &mut crusty_gui::context::Ui,
+    id_source: &str,
+    rect: crusty_gui::math::Rect,
+    count: usize,
+    segment: impl Fn(usize) -> (&'a str, &'a str),
     active: usize,
     enabled: bool,
 ) -> Option<usize> {
     use crusty_gui::math::{Pos2, Rect, Vec2};
 
-    let names = names.unwrap_or(labels);
-    debug_assert_eq!(names.len(), labels.len(), "one name per segment");
     let style = ui.style();
     let pal = style.palette;
     let rounding = style.rounding.small;
-    let n = labels.len().max(1);
-    let seg_w = rect.width() / n as f32;
+    let seg_w = rect.width() / count.max(1) as f32;
     let mut clicked = None;
 
     ui.painter().rect_filled(rect, rounding, pal.header);
 
-    for (i, label) in labels.iter().enumerate() {
+    for i in 0..count {
+        let (name, label) = segment(i);
         let seg = Rect::from_min_size(
             Pos2::new(rect.min.x + seg_w * i as f32, rect.min.y),
             Vec2::new(seg_w, rect.height()),
         );
         let is_active = i == active;
-        ui.name_next(names[i]);
+        ui.name_next(name);
         let resp = if enabled {
             let id = ui.alloc_id((id_source, i));
             let resp = ui.interact(id, seg);
