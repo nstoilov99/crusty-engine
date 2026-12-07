@@ -151,9 +151,9 @@ impl<'a> ColorPicker<'a> {
         let trigger_rect = ui.allocate(Vec2::new(width, height));
         // The swatch is the widget a script clicks to open the picker; the
         // popup's controls are named under it.
-        let hex = format_hex(self.color.to_srgb_u8(), self.alpha);
+        let (color, alpha) = (*self.color, self.alpha);
         ui.record_scope(id, WidgetKind::Button, "", trigger_rect, |node| {
-            node.value = Some(hex);
+            node.value = Some(format_hex(color.to_srgb_u8(), alpha));
         });
 
         let hovered = ui.contains_pointer(trigger_rect);

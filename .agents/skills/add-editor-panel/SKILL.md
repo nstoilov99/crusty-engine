@@ -59,8 +59,9 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
      its text or state.
    - Rows of a list: name each by what it shows (the entity's name), not by
      its index, under a scope of their own (`entities/<name>`) so that a row
-     cannot share a path with the panel's controls. A name from data is
-     escaped first: `name_next` takes it as written, `/` included.
+     cannot share a path with the panel's controls. A row with parts opens
+     its scope with `ui.record_scope` and closes it with `ui.end_scope`
+     (`hierarchy_crusty.rs` is the example).
 
 ## Verify
 

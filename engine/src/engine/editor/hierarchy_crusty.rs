@@ -218,42 +218,42 @@ fn render_tree(
             // same name is `<name>#2`, in row order.
             let naming = ui.ctx().recording();
             let mut seen: HashSet<String> = HashSet::new();
-            ui.ctx_mut().push_name("entities");
-            for idx in 0..panel.flat_rows.len() {
-                let row = &panel.flat_rows[idx];
-                let entity = row.entity;
-                let depth = row.depth;
-                let has_children = row.has_children;
-                let is_expanded = row.is_expanded;
-                let icon_stem = row.icon_stem;
-                let icon_tint = row.icon_tint;
-                let is_visible = row.is_visible;
-                let name = row.name.clone();
-                let path = naming.then(|| row_path(&name, &mut seen));
-                render_row(
-                    ui,
-                    panel,
-                    world,
-                    selection,
-                    icons,
-                    registry,
-                    read_only,
-                    idx,
-                    &chain_indices,
-                    RowData {
-                        entity,
-                        depth,
-                        name,
-                        path,
-                        has_children,
-                        is_expanded,
-                        icon_stem,
-                        icon_tint,
-                        is_visible,
-                    },
-                );
-            }
-            ui.ctx_mut().pop_name();
+            ui.named("entities", |ui| {
+                for idx in 0..panel.flat_rows.len() {
+                    let row = &panel.flat_rows[idx];
+                    let entity = row.entity;
+                    let depth = row.depth;
+                    let has_children = row.has_children;
+                    let is_expanded = row.is_expanded;
+                    let icon_stem = row.icon_stem;
+                    let icon_tint = row.icon_tint;
+                    let is_visible = row.is_visible;
+                    let name = row.name.clone();
+                    let path = naming.then(|| row_path(&name, &mut seen));
+                    render_row(
+                        ui,
+                        panel,
+                        world,
+                        selection,
+                        icons,
+                        registry,
+                        read_only,
+                        idx,
+                        &chain_indices,
+                        RowData {
+                            entity,
+                            depth,
+                            name,
+                            path,
+                            has_children,
+                            is_expanded,
+                            icon_stem,
+                            icon_tint,
+                            is_visible,
+                        },
+                    );
+                }
+            });
         });
 
     handle_keyboard_shortcuts(ui, panel, world, selection, read_only);
@@ -408,19 +408,15 @@ fn render_row(
     }
 
     let row_id = Id::new("hierarchy_row").with(entity_id);
-    // The parts of a row are named under it: `Player/expand`.
-    let part = |ui: &mut Ui, part: &str| {
-        if let Some(path) = &path {
-            ui.name_next(&format!("{path}/{part}"));
-        }
-    };
     if let Some(path) = &path {
         ui.name_next(path);
     }
     let row_resp = ui.interact(row_id, row_rect);
-    if let Some(node) = ui.record(row_id, WidgetKind::TreeNode, &name, row_rect) {
-        node.checked = Some(is_selected);
-    }
+    // The row holds its parts and its menu, to the end of this function:
+    // `Player/expand`, `Player/visible`, `Player/context/Delete`.
+    ui.record_scope(row_id, WidgetKind::TreeNode, &name, row_rect, |node| {
+        node.checked = Some(is_selected)
+    });
     let dragging = ui.ctx().dnd.is_dragging();
 
     // Selection / hover backgrounds — painted first so they sit behind the
@@ -454,7 +450,7 @@ fn render_row(
         Vec2::splat(INDENT),
     );
     if has_children {
-        part(ui, "expand");
+        ui.name_next("expand");
         let ch_resp = ui.interact(row_id.with("chevron"), chevron_rect);
         let center = chevron_rect.center();
         let s = 3.5;
@@ -565,7 +561,7 @@ fn render_row(
                 spacing: 0.0,
             },
             |ui| {
-                part(ui, "rename");
+                ui.name_next("rename");
                 TextEdit::new(&mut panel.rename_buffer)
                     .width(100.0)
                     .request_focus(request_focus)
@@ -600,7 +596,7 @@ fn render_row(
         );
     }
 
-    part(ui, "visible");
+    ui.name_next("visible");
     render_visibility_toggle(
         ui, world, entity, row_id, row_rect, is_visible, icons, read_only,
     );
@@ -617,9 +613,6 @@ fn render_row(
         if row_resp.double_clicked(ui) {
             panel.start_rename(world, entity);
         }
-        // The row's own menu: `<name>/context/Delete`.
-        let menu_scope = path.clone().unwrap_or_default();
-        ui.ctx_mut().push_name(&menu_scope);
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
             if ui.menu_item("Add Child") {
                 let child = world.spawn((
@@ -641,7 +634,6 @@ fn render_row(
                 panel.request_delete(entity);
             }
         });
-        ui.ctx_mut().pop_name();
         handle_drag_drop(
             ui,
             panel,
@@ -653,6 +645,7 @@ fn render_row(
             is_expanded,
         );
     }
+    ui.end_scope();
 }
 
 #[allow(clippy::too_many_arguments)]

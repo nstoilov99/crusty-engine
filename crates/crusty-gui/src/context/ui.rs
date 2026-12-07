@@ -208,7 +208,10 @@ impl<'a> Ui<'a> {
     /// `id`) for drags. A release that ends an in-flight drag does not
     /// count as a click.
     pub fn interact(&mut self, id: Id, rect: Rect) -> crate::response::Response {
-        self.record(id, WidgetKind::Region, "", rect);
+        if let Some(tree) = &mut self.ctx.tree {
+            let focused = self.ctx.memory.focused_widget == Some(id);
+            tree.record_region(id, rect.intersect(self.clip), self.area, focused);
+        }
         let hovered = self.contains_pointer(rect);
         let pointer_pressed = self.ctx.input.pointer_pressed;
         let pointer_released = self.ctx.input.pointer_released;
@@ -273,8 +276,10 @@ impl<'a> Ui<'a> {
 
     /// Name the next widget, in place of its label. For a widget that has
     /// no label, shares one with a neighbour, or shows a label that changes
-    /// with state. The name is taken as written and may be several
-    /// segments: the parts of a row are `Player/expand`, `Player/visible`.
+    /// with state. The name is one segment, made from `name` as a label
+    /// would be, so a name that comes from data needs no escaping; group
+    /// the parts of a row with [`named`](Self::named) or
+    /// [`record_scope`](Self::record_scope).
     pub fn name_next(&mut self, name: &str) {
         if let Some(tree) = &mut self.ctx.tree {
             tree.name_next(name);

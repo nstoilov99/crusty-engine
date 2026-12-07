@@ -862,10 +862,14 @@ pub struct EntityRef {
   widgets with one label in one scope share a path. Both fail
   `game_client/tests/replay.rs`. Fix with `ui.name_next`, `ui.named` or
   `ui.named_field`; the `add-editor-panel` skill has the cases.
-- **A label is made into one segment** (trimmed, `/` becomes `|`). A name
-  given with `name_next` is taken as written and may be several segments,
-  so escape anything that comes from data (an entity or asset name) before
-  passing it.
+- **Every name is one segment** (trimmed, `/` becomes `|`), whether it is a
+  label, a scope or a name given with `name_next`, so a name that comes from
+  data needs no escaping. Group the parts of a row with a scope:
+  `ui.named`, or `ui.record_scope` … `ui.end_scope` when the row is itself
+  a widget.
+- **A region and its widget are one entry.** `ui.interact(id, rect)` adds a
+  region; a `ui.record` or `ui.record_scope` with the same `Id` later in the
+  frame completes that entry with its kind, text and state.
 - **Not every pixel that reacts is in the tree.** Window title bars and
   resize grips, table column borders and the stepper ends of a value field
   are not: drag those by position (`MoveTo(At(x, y))`).
@@ -885,8 +889,8 @@ pub struct EntityRef {
   opened from.
 - **Table rows are `row<n>` by index unless the panel names them.** A sort
   or a filter moves what `row3` holds, so a replay that clicks into a table
-  needs `TableBody::rows_named` (the row's own data as its name, escaped
-  with `path_segment`), as hierarchy rows are named by their entity.
+  needs `TableBody::rows_named` (the row's own data as its name), as
+  hierarchy rows are named by their entity.
 - **A color swatch is the field's widget** (`Light/Color`, value `#rrggbb`);
   the picker's controls are under it once it is open
   (`Light/Color/hue`, `/saturation`, `/swatch0`). Its RGBA and hex fields

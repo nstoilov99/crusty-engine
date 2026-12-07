@@ -10,12 +10,13 @@ mod common;
 use crusty_gui::context::Ui;
 use crusty_gui::dock::{DockArea, DockNode, DockState};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::{Lookup, UiTree, WidgetKind};
 use crusty_gui::widgets::{
-    Button, Canvas, CanvasView, Checkbox, CollapsingHeader, Column, ComboBox, DragValue,
-    FilterChip, ImageButton, Radio, Slider, Splitter, Table, TextEdit, Toggle, TreeNode, Window,
+    Button, Canvas, CanvasView, Checkbox, CollapsingHeader, ColorPicker, Column, ComboBox,
+    DragValue, FilterChip, ImageButton, Radio, Slider, Splitter, Table, TextEdit, Toggle, TreeNode,
+    Window,
 };
 
 /// The last frame's tree after drawing `build` twice (popups and windows
@@ -410,14 +411,14 @@ fn a_click_point_is_refused_for_a_widget_a_click_cannot_reach() {
     );
 }
 
-/// A container holds its contents under its whole path, however it was
-/// named.
+/// A container holds its contents under its own path, whether that came
+/// from a given name or from the field it is the value of.
 #[test]
-fn a_container_named_in_parts_keeps_its_contents_under_it() {
+fn a_container_holds_its_contents_under_its_own_path() {
     let mut h = harness_or_skip!([400, 300]);
     let tree = tree_of(&mut h, |ui| {
-        ui.name_next("components/Transform");
-        CollapsingHeader::new("Transform")
+        ui.name_next("transform");
+        CollapsingHeader::new("Transform (local)")
             .default_open(true)
             .show(ui, |ui| {
                 ui.button("Reset");
@@ -430,11 +431,47 @@ fn a_container_named_in_parts_keeps_its_contents_under_it() {
     assert_eq!(
         kinds(&tree),
         [
-            ("components/Transform", WidgetKind::Header),
-            ("components/Transform/Reset", WidgetKind::Button),
+            ("transform", WidgetKind::Header),
+            ("transform/Reset", WidgetKind::Button),
             ("Mode", WidgetKind::ComboBox),
             ("After", WidgetKind::Button),
         ]
     );
     assert_eq!(tree.problems, Vec::<String>::new());
+}
+
+/// A colour field is its swatch: the widget a script clicks to open the
+/// picker, whose controls are then named under it.
+#[test]
+fn a_color_field_is_its_swatch() {
+    let mut h = harness_or_skip!([600, 500]);
+    h.ctx.record_ui_tree(true);
+    let mut color = Color::rgb(1.0, 0.0, 0.0);
+    let mut build = |ui: &mut Ui| {
+        ui.named_field("Tint", |ui| {
+            ColorPicker::new("tint", &mut color).show(ui);
+        });
+    };
+    h.run_frames(2, &mut build);
+    let swatch = h
+        .ctx
+        .ui_tree()
+        .expect("on")
+        .find("Tint")
+        .expect("the swatch")
+        .clone();
+    assert_eq!(swatch.kind, WidgetKind::Button);
+    assert!(
+        swatch
+            .value
+            .as_deref()
+            .is_some_and(|hex| hex.starts_with('#'))
+    );
+
+    h.frame(common::click(swatch.center()), &mut build);
+    h.frame(common::release(swatch.center()), &mut build);
+    h.run_frames(2, &mut build);
+    let tree = h.ctx.ui_tree().expect("on");
+    assert!(tree.find("Tint/hue").is_ok(), "{:?}", kinds(tree));
+    assert!(tree.find("Tint/saturation").is_ok());
 }

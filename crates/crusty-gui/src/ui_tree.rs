@@ -15,6 +15,8 @@
 //! turns it on. [`Context::ui_tree`](crate::context::Context::ui_tree) is
 //! then the list of the last finished frame, in draw order.
 
+use std::collections::HashMap;
+
 use crate::id::Id;
 use crate::math::{Pos2, Rect};
 
@@ -98,8 +100,6 @@ pub struct WidgetNode {
     pub checked: Option<bool>,
     /// What a field holds, as it is displayed.
     pub value: Option<String>,
-    /// Never written out: it differs between runs.
-    id: Id,
     /// The floating area the widget was drawn in (`None` = the root UI).
     area: Option<Id>,
 }
@@ -295,6 +295,10 @@ pub(crate) struct Recorder {
     frame: UiTree,
     last: UiTree,
     unnamed: usize,
+    /// The entries [`Ui::interact`](crate::context::Ui::interact) made
+    /// this frame that no widget has completed yet, by `Id`. Only ever
+    /// looked up, never walked: an `Id` is a hash with no stable order.
+    regions: HashMap<Id, usize>,
 }
 
 impl Recorder {
@@ -309,6 +313,7 @@ impl Recorder {
         self.frame.widgets.clear();
         self.frame.problems.clear();
         self.unnamed = 0;
+        self.regions.clear();
     }
 
     pub(crate) fn end_frame(&mut self) {
@@ -431,24 +436,14 @@ impl Recorder {
         area: Option<Id>,
         focused: bool,
     ) -> usize {
-        // A widget drawn through `interact` is a few entries back at most;
-        // looking no further keeps a frame's cost linear in its widgets.
-        const LOOK_BACK: usize = 16;
-        let count = self.frame.widgets.len();
-        let earlier = (id != Id::NULL)
-            .then(|| {
-                let recent = self.frame.widgets.iter().rev().take(LOOK_BACK);
-                recent.zip(1..).find(|(w, _)| w.id == id)
-            })
-            .flatten()
-            .map(|(_, back)| count - back);
-        // A name from code is taken as written, and may be several
-        // segments (`Player/visible`); a label is made into one.
+        // A widget drawn through `interact` has an entry already, which
+        // this completes. A region is completed once: two widgets that
+        // share an `Id` are still two entries.
+        let earlier = self.regions.remove(&id);
+        // A given name is one segment, as a label is: a name that comes
+        // from data (an entity, an asset) needs no escaping by its caller.
         let given = self.pending.take();
-        let named = match &given {
-            Some(given) => Some(given.trim().to_string()).filter(|name| !name.is_empty()),
-            None => path_segment(label),
-        };
+        let named = path_segment(given.as_deref().unwrap_or(label));
         if let Some(at) = earlier {
             let node = &mut self.frame.widgets[at];
             node.kind = kind;
@@ -491,10 +486,19 @@ impl Recorder {
             focused,
             checked: None,
             value: None,
-            id,
             area,
         });
         self.frame.widgets.len() - 1
+    }
+
+    /// The entry of a region drawn by hand, which a
+    /// [`record`](Self::record) for the same `id` may complete later in
+    /// the frame.
+    pub(crate) fn record_region(&mut self, id: Id, rect: Rect, area: Option<Id>, focused: bool) {
+        let at = self.record_at(id, WidgetKind::Region, "", rect, area, focused);
+        if id != Id::NULL {
+            self.regions.insert(id, at);
+        }
     }
 }
 
@@ -554,19 +558,20 @@ mod tests {
     }
 
     #[test]
-    fn a_given_name_may_be_several_segments() {
+    fn a_given_name_is_one_segment_like_a_label() {
         let mut r = Recorder::default();
         r.begin_frame();
-        r.push("hierarchy", false);
-        r.name_next("Player/visible");
+        r.push("assets", false);
+        // A name from data needs no escaping by whoever gives it.
+        r.name_next(" textures/wall.png ");
         let node = r.record(Id(1), WidgetKind::Button, "", RECT, None, false);
         assert_eq!(
             (node.path.as_str(), node.name()),
-            ("hierarchy/Player/visible", "visible")
+            ("assets/textures|wall.png", "textures|wall.png")
         );
-        // An empty name names nothing.
-        r.name_next("  ");
-        assert_eq!(record(&mut r, 2, ""), "hierarchy/?1");
+        // A name with nothing to read names nothing.
+        r.name_next(" + ");
+        assert_eq!(record(&mut r, 2, ""), "assets/?1");
     }
 
     #[test]
@@ -723,41 +728,69 @@ mod tests {
         let mut r = Recorder::default();
         r.begin_frame();
         // `interact` first, with no name; the widget then says what it is.
-        r.record(Id(7), WidgetKind::Region, "", RECT, None, false);
+        r.record_region(Id(7), RECT, None, false);
         let node = r.record(Id(7), WidgetKind::Splitter, "divider", RECT, None, false);
         node.value = Some("0.5".into());
-        // A name given before `interact` is kept.
-        r.name_next("row:Player");
-        r.record(Id(8), WidgetKind::Region, "", RECT, None, false);
-        r.record(Id(8), WidgetKind::TreeNode, "Player", RECT, None, false);
+        // A name given before `interact` is kept, however much is drawn
+        // before the widget says what it is.
+        r.name_next("Player");
+        r.record_region(Id(8), RECT, None, false);
+        for id in 100..140 {
+            record(&mut r, id, "Filler");
+        }
+        r.record(
+            Id(8),
+            WidgetKind::TreeNode,
+            "Player the First",
+            RECT,
+            None,
+            false,
+        );
         let tree = finished(r);
         let seen: Vec<(&str, WidgetKind, &str)> = tree
             .widgets
             .iter()
+            .filter(|w| w.text != "Filler")
             .map(|w| (w.path.as_str(), w.kind, w.text.as_str()))
             .collect();
         assert_eq!(
             seen,
             [
                 ("divider", WidgetKind::Splitter, "divider"),
-                ("row:Player", WidgetKind::TreeNode, "Player"),
+                ("Player", WidgetKind::TreeNode, "Player the First"),
             ]
         );
+        assert_eq!(tree.widgets.len(), 42);
         assert!(tree.problems.is_empty());
     }
 
-    /// A header named `a/b`, or one that took a field's path, holds its
-    /// children under its whole path.
+    /// Completing is for a region: two widgets that share an `Id` by
+    /// mistake are still both in the tree, where the mistake shows.
+    #[test]
+    fn two_widgets_with_one_id_are_two_entries() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        record(&mut r, 7, "First");
+        record(&mut r, 7, "Second");
+        r.record_region(Id(9), RECT, None, false);
+        record(&mut r, 9, "Row");
+        record(&mut r, 9, "Row again");
+        let paths: Vec<String> = finished(r).widgets.into_iter().map(|w| w.path).collect();
+        assert_eq!(paths, ["First", "Second", "Row", "Row again"]);
+    }
+
+    /// A header with a given name, or one that took a field's path, holds
+    /// its children under its whole path.
     #[test]
     fn a_widgets_scope_is_its_whole_path() {
         let mut r = Recorder::default();
         r.begin_frame();
         r.push("panel", false);
-        r.name_next("groups/first");
+        r.name_next("first");
         let path = record(&mut r, 1, "");
-        assert_eq!(path, "panel/groups/first");
+        assert_eq!(path, "panel/first");
         r.push_path(&path);
-        assert_eq!(record(&mut r, 2, "Reset"), "panel/groups/first/Reset");
+        assert_eq!(record(&mut r, 2, "Reset"), "panel/first/Reset");
         r.pop();
         r.push("Mass", true);
         let path = record(&mut r, 3, "");
@@ -776,7 +809,7 @@ mod tests {
         let mut r = Recorder::default();
         r.begin_frame();
         r.name_next("row");
-        r.record(Id(7), WidgetKind::Region, "", RECT, None, false);
+        r.record_region(Id(7), RECT, None, false);
         r.name_next("again");
         r.record(Id(7), WidgetKind::TreeNode, "Player", RECT, None, false);
         let tree = finished(r);
@@ -785,21 +818,6 @@ mod tests {
             tree.problems,
             ["name 'again' was given to 'row', which has a name"]
         );
-    }
-
-    /// Only the last few entries are searched for the same `Id`.
-    #[test]
-    fn an_entry_far_back_is_not_looked_for() {
-        let mut r = Recorder::default();
-        r.begin_frame();
-        record(&mut r, 7, "First");
-        for id in 100..120 {
-            record(&mut r, id, "Filler");
-        }
-        record(&mut r, 7, "Again");
-        let tree = finished(r);
-        assert_eq!(tree.widgets.len(), 22);
-        assert_eq!(tree.widgets[21].path, "Again");
     }
 
     #[test]

@@ -652,23 +652,17 @@ fn split_button_chrome(
     let dropdown_rect =
         Rect::from_min_size(Pos2::new(pos.x + icon_w, pos.y), Vec2::new(dropdown_w, h));
 
-    // The toggle is the tooltip; its dropdown is `<tooltip>/value`.
-    let naming = ui.ctx().recording();
-    if naming {
-        ui.name_next(tooltip);
-    }
+    // The toggle is named by the tooltip and holds its dropdown:
+    // `<tooltip>/value`.
     let icon_resp = ui.interact(id.with("icon"), icon_rect);
-    if let Some(node) = ui.record(
+    ui.record_scope(
         id.with("icon"),
         crusty_gui::ui_tree::WidgetKind::Toggle,
         tooltip,
         icon_rect,
-    ) {
-        node.checked = Some(enabled);
-    }
-    if naming {
-        ui.name_next(&format!("{tooltip}/value"));
-    }
+        |node| node.checked = Some(enabled),
+    );
+    ui.name_next("value");
     let dd_resp = ui.interact(id.with("dd"), dropdown_rect);
     if let Some(node) = ui.record(
         id.with("dd"),
@@ -678,6 +672,7 @@ fn split_button_chrome(
     ) {
         node.value = Some(value_text.to_string());
     }
+    ui.end_scope();
 
     let style = ui.style();
     let r = style.rounding.small.nw;
@@ -794,75 +789,78 @@ fn camera_speed_button(
     let camera_speed = &mut settings.camera_speed;
     let camera_speed_scalar = &mut settings.camera_speed_scalar;
     popup(ui, id, total_rect, 180.0 * s, dd_clicked, |ui| {
-        let style = ui.style();
-        Label::new("CAMERA SPEED")
-            .size(10.0 * s)
-            .color(style.palette.text_disabled)
-            .show(ui);
-        let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0 * s));
-        ui.painter().line_segment(
-            Pos2::new(sep.min.x, sep.center().y),
-            Pos2::new(sep.max.x, sep.center().y),
-            1.0,
-            style.palette.stroke,
-        );
-
-        ui.horizontal(|ui| {
-            Label::new("Camera Speed").size(12.0 * s).show(ui);
-            ui.name_next("Camera speed/speed");
-            DragValue::new(camera_speed)
-                .range(0.03..=8.0)
-                .speed(0.01)
-                .decimals(2)
-                .width(52.0 * s)
+        ui.named("Camera speed", |ui| {
+            let style = ui.style();
+            Label::new("CAMERA SPEED")
+                .size(10.0 * s)
+                .color(style.palette.text_disabled)
                 .show(ui);
-        });
+            let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0 * s));
+            ui.painter().line_segment(
+                Pos2::new(sep.min.x, sep.center().y),
+                Pos2::new(sep.max.x, sep.center().y),
+                1.0,
+                style.palette.stroke,
+            );
 
-        // Logarithmic slider.
-        let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
-        ui.name_next("Camera speed/slider");
-        let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
-        let track = Rect::from_min_max(
-            Pos2::new(
-                slider_rect.min.x + 4.0 * s,
-                slider_rect.center().y - 2.0 * s,
-            ),
-            Pos2::new(
-                slider_rect.max.x - 4.0 * s,
-                slider_rect.center().y + 2.0 * s,
-            ),
-        );
-        let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
-        if resp.pressed {
-            if let Some(p) = ui.ctx().input.pointer_pos {
-                let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
-                *camera_speed = (log_min + t * (log_max - log_min)).exp();
+            ui.horizontal(|ui| {
+                Label::new("Camera Speed").size(12.0 * s).show(ui);
+                ui.name_next("speed");
+                DragValue::new(camera_speed)
+                    .range(0.03..=8.0)
+                    .speed(0.01)
+                    .decimals(2)
+                    .width(52.0 * s)
+                    .show(ui);
+            });
+
+            // Logarithmic slider.
+            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
+            ui.name_next("slider");
+            let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
+            let track = Rect::from_min_max(
+                Pos2::new(
+                    slider_rect.min.x + 4.0 * s,
+                    slider_rect.center().y - 2.0 * s,
+                ),
+                Pos2::new(
+                    slider_rect.max.x - 4.0 * s,
+                    slider_rect.center().y + 2.0 * s,
+                ),
+            );
+            let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
+            if resp.pressed {
+                if let Some(p) = ui.ctx().input.pointer_pos {
+                    let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
+                    *camera_speed = (log_min + t * (log_max - log_min)).exp();
+                }
             }
-        }
-        ui.painter()
-            .rect_filled(track, 2.0 * s, style.palette.header);
-        let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
-        let handle_color = if resp.pressed {
-            style.palette.accent_active
-        } else if resp.hovered {
-            style.palette.text_secondary
-        } else {
-            style.palette.text_disabled
-        };
-        ui.painter().circle_filled(
-            Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
-            6.0 * s,
-            handle_color,
-        );
+            ui.painter()
+                .rect_filled(track, 2.0 * s, style.palette.header);
+            let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+            let handle_color = if resp.pressed {
+                style.palette.accent_active
+            } else if resp.hovered {
+                style.palette.text_secondary
+            } else {
+                style.palette.text_disabled
+            };
+            ui.painter().circle_filled(
+                Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
+                6.0 * s,
+                handle_color,
+            );
 
-        ui.horizontal(|ui| {
-            Label::new("Speed Scalar").size(12.0 * s).show(ui);
-            DragValue::new(camera_speed_scalar)
-                .range(0.1..=10.0)
-                .speed(0.1)
-                .decimals(1)
-                .width(52.0 * s)
-                .show(ui);
+            ui.horizontal(|ui| {
+                Label::new("Speed Scalar").size(12.0 * s).show(ui);
+                ui.name_next("scalar");
+                DragValue::new(camera_speed_scalar)
+                    .range(0.1..=10.0)
+                    .speed(0.1)
+                    .decimals(1)
+                    .width(52.0 * s)
+                    .show(ui);
+            });
         });
     });
 }

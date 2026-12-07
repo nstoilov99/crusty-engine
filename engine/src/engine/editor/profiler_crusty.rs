@@ -543,7 +543,7 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     Pos2::new(slot.min.x, slot.center().y - 3.0 * s),
                     Pos2::new(slot.max.x, slot.center().y + 3.0 * s),
                 );
-                ui.name_next("frame history/scrollbar");
+                ui.name_next("frame history scrollbar");
                 let sr = ui.interact(Id::new("profiler_fh_scrollbar"), slot);
                 let ratio = n as f32 / total as f32;
                 let thumb_w = (track.width() * ratio).max(20.0 * s);

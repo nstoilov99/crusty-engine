@@ -34,7 +34,7 @@
 //! Super is held, as with a real keyboard.
 
 use rust_engine::engine::input::action::{KeyCode, MouseButton};
-use rust_engine::engine::input::key_convert::to_winit_keycode;
+use rust_engine::engine::input::key_convert::{to_winit_keycode, to_winit_mouse_button};
 use rust_engine::engine::input::HostInput;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -434,10 +434,14 @@ impl Replay {
                 }
                 Action::Type(text) => (vec![(0, Op::Text(text.clone()))], 0),
                 Action::MoveTo(target) => (vec![(0, Op::PointAt(target.clone()))], 1),
-                Action::MouseDown(button) => {
-                    (vec![(0, Op::Button(winit_button(*button), true))], 1)
-                }
-                Action::MouseUp(button) => (vec![(0, Op::Button(winit_button(*button), false))], 1),
+                Action::MouseDown(button) => (
+                    vec![(0, Op::Button(to_winit_mouse_button(*button), true))],
+                    1,
+                ),
+                Action::MouseUp(button) => (
+                    vec![(0, Op::Button(to_winit_mouse_button(*button), false))],
+                    1,
+                ),
                 Action::Scroll(lines) => (vec![(0, Op::Scroll(*lines))], 1),
                 Action::Click { widget } => (click(widget_target(widget), MouseButton::Left, 1), 3),
                 Action::RightClick { widget } => {
@@ -695,23 +699,13 @@ fn widget_target(path: &str) -> Op {
 /// Move, then `presses` press-and-release pairs, each event a frame after
 /// the one before.
 fn click(point: Op, button: MouseButton, presses: u64) -> Vec<(u64, Op)> {
-    let button = winit_button(button);
+    let button = to_winit_mouse_button(button);
     let mut ops = vec![(0, point)];
     for press in 0..presses {
         ops.push((1 + press * 2, Op::Button(button, true)));
         ops.push((2 + press * 2, Op::Button(button, false)));
     }
     ops
-}
-
-fn winit_button(button: MouseButton) -> winit::event::MouseButton {
-    match button {
-        MouseButton::Left => winit::event::MouseButton::Left,
-        MouseButton::Right => winit::event::MouseButton::Right,
-        MouseButton::Middle => winit::event::MouseButton::Middle,
-        MouseButton::Back => winit::event::MouseButton::Back,
-        MouseButton::Forward => winit::event::MouseButton::Forward,
-    }
 }
 
 fn modifier_of(key: KeyCode) -> Option<ModifiersState> {

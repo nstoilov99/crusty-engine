@@ -370,7 +370,7 @@ impl TableBody<'_, '_> {
 
     /// [`rows`](Self::rows), with each row's scope in the UI tree named by
     /// `name` (the row's own data, such as the asset's name), so that a
-    /// path survives a sort. The name is taken as written: escape a `/`.
+    /// path survives a sort.
     pub fn rows_named(
         &mut self,
         num_rows: usize,
