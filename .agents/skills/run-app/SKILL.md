@@ -31,7 +31,8 @@ cargo xtask verify    # headless scenarios against golden images; exit 0 = all m
 `smoke` builds both clients, runs each for 120 frames with one resize under
 the validation layer, and ends them itself. On Linux the window is on a
 virtual display (`xvfb-run`, lavapipe), so it needs no screen; on Windows it
-opens on the desktop (written, not yet run there: M11.5 part 2). A failure
+opens two windows on the desktop, one after the other, and needs the
+validation layer (the LunarG SDK). A failure
 prints the end of the log and its path (`target/smoke/<game|editor>.log`,
 under cargo's target directory). It writes no user file.
 
