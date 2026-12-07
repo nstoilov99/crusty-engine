@@ -429,7 +429,9 @@ fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Resul
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let last: Vec<&str> = stderr.lines().rev().take(5).collect();
-        let hint = match REFERENCE_PLATFORM {
+        // A replay that stopped at a step did render; anything else on
+        // this platform is most often a missing driver.
+        let hint = match REFERENCE_PLATFORM && !stderr.contains("Error: replay: ") {
             true => "\n  (verify renders with Mesa's lavapipe: is mesa-vulkan-drivers installed?)",
             false => "",
         };

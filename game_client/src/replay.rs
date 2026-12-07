@@ -187,6 +187,59 @@ fn yes() -> bool {
     true
 }
 
+/// A step as it is written in the file, without the fields left out.
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn field<T: std::fmt::Debug>(name: &str, value: &Option<T>) -> String {
+            value
+                .as_ref()
+                .map(|value| format!(", {name}: {value:?}"))
+                .unwrap_or_default()
+        }
+        match self {
+            Action::Click { widget } => write!(f, "Click(widget: {widget:?})"),
+            Action::DoubleClick { widget } => write!(f, "DoubleClick(widget: {widget:?})"),
+            Action::RightClick { widget } => write!(f, "RightClick(widget: {widget:?})"),
+            Action::Tap { key, with } if with.is_empty() => write!(f, "Tap(key: {key:?})"),
+            Action::Tap { key, with } => write!(f, "Tap(key: {key:?}, with: {with:?})"),
+            Action::Drag { from, to } => write!(f, "Drag(from: {from:?}, to: {to:?})"),
+            Action::ViewportClick { world } => write!(f, "ViewportClick(world: {world:?})"),
+            Action::AssertWidget {
+                widget,
+                exists,
+                text,
+                value,
+                checked,
+                enabled,
+            } => {
+                let exists = if *exists { "" } else { ", exists: false" };
+                write!(
+                    f,
+                    "AssertWidget(widget: {widget:?}{exists}{}{}{}{})",
+                    field("text", text),
+                    field("value", value),
+                    field("checked", checked),
+                    field("enabled", enabled),
+                )
+            }
+            Action::AssertCounter {
+                name,
+                equals,
+                at_least,
+                at_most,
+            } => write!(
+                f,
+                "AssertCounter(name: {name:?}{}{}{})",
+                field("equals", equals),
+                field("at_least", at_least),
+                field("at_most", at_most),
+            ),
+            // One value in brackets: its debug form is the file's form.
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 enum Target {
     Widget(String),
@@ -264,7 +317,7 @@ impl Replay {
         let mut earlier = 0;
         for (index, step) in self.steps.iter().enumerate() {
             let at = step.frame;
-            let fail = |why: &str| Err(format!("step {index} {:?}: {why}", step.action));
+            let fail = |why: &str| Err(format!("step {index} {}: {why}", step.action));
             if at < earlier {
                 return fail("steps must be in frame order");
             }
@@ -383,7 +436,7 @@ impl Replay {
     /// One line: `verify` shows only the end of a failed run's output.
     fn failure(&self, frame: u64, index: usize, why: &str) -> String {
         format!(
-            "frame {frame}: step {index} {:?}: {why}",
+            "frame {frame}: step {index} {}: {why}",
             self.steps[index].action
         )
     }
@@ -966,7 +1019,7 @@ mod tests {
             .expect_err("no such widget");
         assert_eq!(
             error,
-            "frame 7: step 0 Click { widget: \"gone\" }: 'gone': no such widget; nearest: a/b"
+            "frame 7: step 0 Click(widget: \"gone\"): 'gone': no such widget; nearest: a/b"
         );
         let mut replay =
             Replay::parse("(steps: [(frame: 0, do: MouseDown(Left))])", DT).expect("parses");
@@ -974,6 +1027,31 @@ mod tests {
             .before_frame(0, &mut Fake::default())
             .expect_err("nowhere");
         assert!(error.contains("no position yet"), "{error}");
+    }
+
+    #[test]
+    fn a_step_prints_as_it_is_written() {
+        let text = "(steps: [
+            (frame: 0, do: Tap(key: KeyZ, with: [ControlLeft])),
+            (frame: 2, do: Type(\"1.5\")),
+            (frame: 3, do: Drag(from: At(1.0, 2.0), to: Widget(\"a/b\"))),
+            (frame: 9, do: AssertWidget(widget: \"a\", value: \"9\", checked: true)),
+            (frame: 9, do: AssertWidget(widget: \"a\", exists: false)),
+            (frame: 9, do: AssertCounter(name: \"draw_calls\", at_most: 5)),
+        ])";
+        let replay = Replay::parse(text, DT).expect("parses");
+        let printed: Vec<String> = replay.steps.iter().map(|s| s.action.to_string()).collect();
+        assert_eq!(
+            printed,
+            [
+                "Tap(key: KeyZ, with: [ControlLeft])",
+                "Type(\"1.5\")",
+                "Drag(from: At(1.0, 2.0), to: Widget(\"a/b\"))",
+                "AssertWidget(widget: \"a\", value: \"9\", checked: true)",
+                "AssertWidget(widget: \"a\", exists: false)",
+                "AssertCounter(name: \"draw_calls\", at_most: 5)",
+            ]
+        );
     }
 
     #[test]

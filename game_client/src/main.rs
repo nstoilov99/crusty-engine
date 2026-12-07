@@ -529,13 +529,24 @@ impl ApplicationHandler for GameApp {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run()?;
-    // Everything that owned a Vulkan object is gone by now, so the errors
-    // `--validate` counts include the ones from tearing the device down.
-    match rust_engine::engine::core::validation_error_count() {
-        0 => Ok(()),
-        n => Err(format!("{n} Vulkan validation error(s)").into()),
+fn main() -> std::process::ExitCode {
+    let result = run().and_then(|()| {
+        // Everything that owned a Vulkan object is gone by now, so the
+        // errors `--validate` counts include the ones from tearing the
+        // device down.
+        match rust_engine::engine::core::validation_error_count() {
+            0 => Ok(()),
+            n => Err(format!("{n} Vulkan validation error(s)").into()),
+        }
+    });
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            // As text: a replay's message quotes widget paths, and `verify`
+            // shows this line to whoever has to fix the step.
+            eprintln!("Error: {error}");
+            std::process::ExitCode::FAILURE
+        }
     }
 }
 
