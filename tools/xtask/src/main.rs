@@ -1,6 +1,7 @@
 //! `cargo xtask <command>`: the repository's automation, as one program for
 //! Linux and Windows. Each command is a module.
 
+mod project;
 mod scenario;
 mod smoke;
 mod verify;

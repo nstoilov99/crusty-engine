@@ -12,7 +12,7 @@
 //! A run must also leave the project as it found it: a windowed editor
 //! saves its layout and window on exit, which `--smoke` is to prevent.
 
-use crate::verify::{build, changed_files, project_files, target_dir};
+use crate::project::{build, changed_files, project_files, target_dir};
 use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
