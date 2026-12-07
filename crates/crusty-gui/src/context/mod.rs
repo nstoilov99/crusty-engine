@@ -297,7 +297,7 @@ impl Context {
     /// [`Ui::named`].
     pub fn push_name(&mut self, name: &str) {
         if let Some(tree) = &mut self.tree {
-            tree.push(name);
+            tree.push(name, false);
         }
     }
 

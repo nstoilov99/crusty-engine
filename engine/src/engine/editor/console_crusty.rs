@@ -24,6 +24,8 @@ pub struct ConsolePanelCtx<'a> {
 /// Count-chip filter toggle: active = status-tinted pill, muted = neutral
 /// outline. The count stays visible either way.
 fn filter_chip(ui: &mut Ui, show: &mut bool, label: String, color: Color) {
+    // The label ends in a count (`Errors 2`); the name is the word.
+    ui.name_next(label.split(' ').next().unwrap_or(&label));
     if CountChip::new(label, color).active(*show).show(ui).clicked {
         *show = !*show;
     }
@@ -148,6 +150,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, ctx: ConsolePanelCtx) {
 
             // Command input: Enter submits (keeps focus), Up/Down = history,
             // Escape clears.
+            ui.name_next("command");
             let out = TextEdit::new(ctx.input)
                 .width(ui.available().width())
                 .hint("Enter command (type 'help' for available commands)")

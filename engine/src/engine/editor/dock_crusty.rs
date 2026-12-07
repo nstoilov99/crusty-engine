@@ -672,6 +672,7 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         Pos2::new(slot.end_x + 4.0, slot.bar_rect.center().y - s * 0.5),
         Vec2::splat(s),
     );
+    ui.name_next("dock/new tab");
     let resp = ui.interact(Id::ROOT.with("dock_new_tab"), rect);
     let style = ui.style();
     if resp.hovered {
@@ -714,6 +715,10 @@ pub fn hide_tabs_button(
     // Don't draw over the tabs when the strip is packed.
     if rect.min.x < slot.end_x + 4.0 {
         return false;
+    }
+    if ui.ctx().recording() {
+        // One per leaf, told apart by the leaf's first tab.
+        ui.name_next(&format!("dock/hide tabs/{}", slot.anchor.replace('/', "|")));
     }
     let resp = ui.interact(Id::ROOT.with(("dock_hide_tabs", &slot.anchor)), rect);
     let style = ui.style();

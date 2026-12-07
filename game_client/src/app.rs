@@ -5016,6 +5016,11 @@ impl App {
             self.handle_editor_action(action);
         }
 
+        // The hierarchy's own Delete (context menu) asks; the host deletes,
+        // so that it can be undone like every other delete.
+        if let Some(entity) = self.editor.scene.hierarchy_panel.take_delete_request() {
+            self.delete_undoable(&[entity], "Delete");
+        }
         self.handle_frame_input(&crusty_result);
 
         // Live-apply + debounced autosave of editor preferences (M10 P7).
@@ -5268,7 +5273,9 @@ impl App {
         world
             .resources_mut()
             .insert(rust_engine::engine::ecs::events::Events::<InputEvent>::new());
-        if let Some(gamepad_state) = GamepadState::try_new() {
+        // Headless opens no gamepad, as at start-up.
+        let gamepad = (!self.core.output.is_headless()).then(GamepadState::try_new);
+        if let Some(gamepad_state) = gamepad.flatten() {
             world.resources_mut().insert(gamepad_state);
         }
         // The animation runtime's caches are per world (Task 41.7 finding:
@@ -8752,7 +8759,13 @@ impl App {
         }
         // Every selected entity is a root or lives inside a deleted subtree.
         self.editor.scene.selection.clear();
-        let mut cmd = DeleteSubtreeCommand::new(self.core.game_world.hecs(), &roots, verb);
+        self.delete_undoable(&roots, verb);
+    }
+
+    /// Delete `roots` and their children as one entry on the undo history.
+    /// Whatever of the selection they held is dropped.
+    fn delete_undoable(&mut self, roots: &[hecs::Entity], verb: &str) {
+        let mut cmd = DeleteSubtreeCommand::new(self.core.game_world.hecs(), roots, verb);
         cmd.execute(self.core.game_world.hecs_mut());
         let desc = cmd.description().to_string();
         self.editor

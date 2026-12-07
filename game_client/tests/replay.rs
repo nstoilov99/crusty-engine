@@ -156,12 +156,12 @@ mod editor {
             &dir,
             "menu.replay.ron",
             "(steps: [
-                (frame: 3, do: AssertWidget(widget: \"File/Exit\", exists: false)),
-                (frame: 4, do: Click(widget: \"File\")),
-                (frame: 8, do: AssertWidget(widget: \"File/Exit\", enabled: true)),
+                (frame: 3, do: AssertWidget(widget: \"menu/File/Exit\", exists: false)),
+                (frame: 4, do: Click(widget: \"menu/File\")),
+                (frame: 8, do: AssertWidget(widget: \"menu/File/Exit\", enabled: true)),
                 (frame: 8, do: Capture(\"menu\")),
                 (frame: 9, do: Tap(key: Escape)),
-                (frame: 12, do: AssertWidget(widget: \"File/Exit\", exists: false)),
+                (frame: 12, do: AssertWidget(widget: \"menu/File/Exit\", exists: false)),
                 (frame: 12, do: AssertCounter(name: \"draw_calls\", at_least: 1)),
             ])",
         );
@@ -195,8 +195,8 @@ mod editor {
         for (name, step, why) in [
             (
                 "missing",
-                "Click(widget: \"File/Exxit\")",
-                "'File/Exxit': no such widget",
+                "Click(widget: \"menu/File/Exxit\")",
+                "'menu/File/Exxit': no such widget",
             ),
             (
                 "assert",
@@ -229,6 +229,129 @@ mod editor {
                 serde_json::from_slice(&std::fs::read(out.join("ui.json")).expect("ui.json"))
                     .expect("JSON");
             assert!(tree["widgets"].as_array().is_some_and(|w| !w.is_empty()));
+        }
+    }
+
+    /// Run the editor with `--dump-ui`, after `replay` when there is one,
+    /// and return the tree.
+    fn dump(name: &str, frames: &str, replay: Option<&str>) -> serde_json::Value {
+        let dir = scratch(name);
+        let file = dir.join("ui.json");
+        let mut command = client();
+        command.args(SCENE).args(["--frames", frames, "--dump-ui"]);
+        command.arg(&file);
+        if let Some(text) = replay {
+            command
+                .arg("--replay")
+                .arg(write(&dir, "steps.replay.ron", text));
+        }
+        let output = command.output().expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+        serde_json::from_slice(&std::fs::read(&file).expect("the dump")).expect("JSON")
+    }
+
+    fn paths(tree: &serde_json::Value) -> Vec<&str> {
+        tree["widgets"]
+            .as_array()
+            .expect("widgets")
+            .iter()
+            .map(|w| w["path"].as_str().expect("a path"))
+            .collect()
+    }
+
+    /// Every widget has a name that is its own: no path twice, and none of
+    /// the `?<n>` a widget gets when nobody named it.
+    fn assert_every_widget_is_named(tree: &serde_json::Value) {
+        assert_eq!(tree["duplicates"], serde_json::json!([]));
+        assert_eq!(tree["problems"], serde_json::json!([]));
+        let unnamed: Vec<&str> = paths(tree)
+            .into_iter()
+            .filter(|path| {
+                let leaf = path.rsplit('/').next().unwrap_or(path);
+                leaf.strip_prefix('?')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .collect();
+        assert_eq!(unnamed, Vec::<&str>::new());
+    }
+
+    /// The roadmap's acceptance: `--dump-ui` lists every interactive widget
+    /// of the default editor layout with a unique id.
+    #[test]
+    fn the_default_layout_has_a_unique_name_for_every_widget() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump("dump-default", "5", None);
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in [
+            "menu/File",
+            "menu/play",
+            "status/Console",
+            "status/command",
+            "dock/tabs/hierarchy",
+            "dock/tabs/inspector/close",
+            "dock/split/hierarchy+viewport:0",
+            "dock/hierarchy/add",
+            "dock/hierarchy/search",
+            "dock/hierarchy/Player",
+            "dock/hierarchy/Player/expand",
+            "dock/hierarchy/Player/visible",
+            "dock/viewport:0/view",
+            "dock/viewport:0/Translate",
+            "dock/viewport:0/Grid snapping/value",
+            "dock/console/Errors",
+            "dock/console/command",
+            "dock/hide tabs/console",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
+        }
+        // Each entry says what it is and where.
+        let player = tree["widgets"]
+            .as_array()
+            .expect("widgets")
+            .iter()
+            .find(|w| w["path"] == "dock/hierarchy/Player")
+            .expect("the row");
+        assert_eq!(player["kind"], "tree_node");
+        assert_eq!(player["text"], "Player");
+        assert_eq!(player["checked"], false);
+        assert_eq!(player["visible"], true);
+        assert_eq!(player["rect"].as_array().map(Vec::len), Some(4));
+    }
+
+    /// The Inspector fills when an entity is selected: its rows are named
+    /// by section and label.
+    #[test]
+    fn the_inspector_of_a_selected_entity_is_named_too() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let tree = dump(
+            "dump-selected",
+            "12",
+            Some("(steps: [(frame: 3, do: Click(widget: \"dock/hierarchy/Player\"))])"),
+        );
+        assert_every_widget_is_named(&tree);
+        let paths = paths(&tree);
+        for known in [
+            "dock/inspector/filter",
+            "dock/inspector/Transform",
+            "dock/inspector/Transform/Position/x",
+            "dock/inspector/Transform/Scale/reset",
+            "dock/inspector/Rigid Body/Mass",
+            "dock/inspector/Rigid Body/Linear Damp/slider",
+            "dock/inspector/Rigid Body/Lock Rotation/y",
+            "dock/inspector/Player Input/Jump",
+        ] {
+            assert!(
+                paths.contains(&known),
+                "no widget '{known}' among {paths:#?}"
+            );
         }
     }
 }

@@ -123,6 +123,13 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
 
     // Camera input gating reads this rect in physical pixels.
     *ctx.viewport_rect = image_rect;
+    // The scene image: where the camera, the gizmo and world clicks act.
+    ui.record(
+        Id::new("vp_scene_view"),
+        crusty_gui::ui_tree::WidgetKind::Image,
+        "view",
+        image_rect,
+    );
     let hovered = ui.contains_pointer(image_rect);
     *ctx.viewport_hovered = hovered;
 
@@ -383,6 +390,8 @@ fn toolbar(
         ("local", "L", "Local space (click for World)")
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
+    // One name for both states of the toggle.
+    ui.name_next("space");
     if pill_button(ui, r, s, icons.get(stem).copied(), fallback, false, tooltip) {
         settings.gizmo_orientation = if is_world {
             GizmoOrientation::Local
@@ -520,6 +529,11 @@ fn pill_button(
     let style = ui.style();
     let id = ui.alloc_id(("vp_toolbar_btn", tooltip));
     let resp = ui.interact(id, rect);
+    // Named by the tooltip without its shortcut: `Select (Q)` is `Select`.
+    let name = tooltip.split(" (").next().unwrap_or(tooltip);
+    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, name, rect) {
+        node.checked = Some(selected);
+    }
     let rounding = style.rounding.small;
     if selected {
         ui.painter()
@@ -604,9 +618,11 @@ fn snap_split_button(
         split_button_chrome(ui, pos, s, icon, fallback, enabled, value_text, tooltip, id);
 
     popup(ui, id, total_rect, popup_width, dd_clicked, |ui| {
-        for &value in values {
-            SelectableValue::new(current, value, fmt(value)).show(ui);
-        }
+        ui.named(tooltip, |ui| {
+            for &value in values {
+                SelectableValue::new(current, value, fmt(value)).show(ui);
+            }
+        });
     });
 
     let _ = (icon_rect, dropdown_rect);
@@ -636,8 +652,32 @@ fn split_button_chrome(
     let dropdown_rect =
         Rect::from_min_size(Pos2::new(pos.x + icon_w, pos.y), Vec2::new(dropdown_w, h));
 
+    // The toggle is the tooltip; its dropdown is `<tooltip>/value`.
+    let naming = ui.ctx().recording();
+    if naming {
+        ui.name_next(tooltip);
+    }
     let icon_resp = ui.interact(id.with("icon"), icon_rect);
+    if let Some(node) = ui.record(
+        id.with("icon"),
+        crusty_gui::ui_tree::WidgetKind::Toggle,
+        tooltip,
+        icon_rect,
+    ) {
+        node.checked = Some(enabled);
+    }
+    if naming {
+        ui.name_next(&format!("{tooltip}/value"));
+    }
     let dd_resp = ui.interact(id.with("dd"), dropdown_rect);
+    if let Some(node) = ui.record(
+        id.with("dd"),
+        crusty_gui::ui_tree::WidgetKind::ComboBox,
+        tooltip,
+        dropdown_rect,
+    ) {
+        node.value = Some(value_text.to_string());
+    }
 
     let style = ui.style();
     let r = style.rounding.small.nw;
@@ -769,6 +809,7 @@ fn camera_speed_button(
 
         ui.horizontal(|ui| {
             Label::new("Camera Speed").size(12.0 * s).show(ui);
+            ui.name_next("Camera speed/speed");
             DragValue::new(camera_speed)
                 .range(0.03..=8.0)
                 .speed(0.01)
@@ -779,6 +820,7 @@ fn camera_speed_button(
 
         // Logarithmic slider.
         let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
+        ui.name_next("Camera speed/slider");
         let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
         let track = Rect::from_min_max(
             Pos2::new(

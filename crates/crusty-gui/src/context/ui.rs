@@ -260,9 +260,23 @@ impl<'a> Ui<'a> {
         result
     }
 
+    /// Draw `f` as the field `name`: a labelled row that holds a value.
+    /// The first widget in it with no label and no given name takes `name`
+    /// itself as its path (`Rigidbody/Mass`); anything else in the row is
+    /// under it (`Rigidbody/Mass/slider`).
+    pub fn named_field<R>(&mut self, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+        if let Some(tree) = &mut self.ctx.tree {
+            tree.push(name, true);
+        }
+        let result = f(self);
+        self.ctx.pop_name();
+        result
+    }
+
     /// Name the next widget, in place of its label. For a widget that has
     /// no label, shares one with a neighbour, or shows a label that changes
-    /// with state.
+    /// with state. The name is taken as written and may be several
+    /// segments: the parts of a row are `Player/expand`, `Player/visible`.
     pub fn name_next(&mut self, name: &str) {
         if let Some(tree) = &mut self.ctx.tree {
             tree.name_next(name);

@@ -319,6 +319,7 @@ fn render_filter(ui: &mut Ui, panel: &mut InspectorPanel) {
             .x;
         ui.add_space(label_w + 8.0);
         let w = (ui.available_size().x - 2.0).max(60.0);
+        ui.name_next("filter");
         let out = TextEdit::new(&mut panel.search_filter)
             .width(w)
             .height(18.0)
@@ -377,6 +378,7 @@ fn component_section(
     let sid = Id::new("inspector_section").with(title);
     // Before `interact`, which itself creates the memory entry.
     let first_time = ui.ctx().memory.get(sid).is_none();
+    ui.name_next(title);
     let resp = ui.interact(sid, header_rect);
     {
         let mem = ui.ctx_mut().memory.get_or_default(sid);
@@ -395,6 +397,14 @@ fn component_section(
         .get(sid)
         .map(|m| m.bool_state)
         .unwrap_or(true);
+    if let Some(node) = ui.record(
+        sid,
+        crusty_gui::ui_tree::WidgetKind::Header,
+        title,
+        header_rect,
+    ) {
+        node.checked = Some(open);
+    }
 
     let bg = if resp.hovered {
         style.palette.hover
@@ -451,9 +461,11 @@ fn component_section(
     let mut remove = false;
     if removable {
         ui.context_menu_for(("inspector_section_ctx", title), header_rect, |ui| {
-            if ui.menu_item("Remove Component") {
-                remove = true;
-            }
+            ui.named(title, |ui| {
+                if ui.menu_item("Remove Component") {
+                    remove = true;
+                }
+            });
         });
     }
 
@@ -461,7 +473,8 @@ fn component_section(
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
-            ui.vertical(|ui| body(ui));
+            // A section's rows are under its title: `Transform/Position/x`.
+            ui.named(title, |ui| ui.vertical(|ui| body(ui)));
         });
         ui.add_space(6.0);
     }
@@ -500,7 +513,8 @@ fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -
         ui.painter()
             .text(Pos2::new(start.x, start.y + 3.0), label, font, dim, None);
         ui.set_cursor(Pos2::new(start.x + PROP_LABEL_W, start.y));
-        value(ui)
+        // The row is its value: `Rigid Body/Mass`.
+        ui.named_field(label.trim_end_matches(':'), value)
     });
     // Short rows (checkbox, swatch) still advance a full field-height pitch.
     let advanced = ui.cursor().y - top;
@@ -525,39 +539,45 @@ fn vec3_row(
     let font = style.fonts.body;
     let dim = style.palette.text_secondary;
     let axis = super::theme::Palette::invariant_axis();
-    ui.horizontal(|ui| {
-        let start = ui.cursor();
-        ui.painter()
-            .text(Pos2::new(start.x, start.y + 3.0), label, font, dim, None);
-        ui.set_cursor(Pos2::new(start.x + VEC3_LABEL_W, start.y));
+    // The fields are `<label>/x`, `/y`, `/z` and `/reset`.
+    ui.named(label, |ui| {
+        ui.horizontal(|ui| {
+            let start = ui.cursor();
+            ui.painter()
+                .text(Pos2::new(start.x, start.y + 3.0), label, font, dim, None);
+            ui.set_cursor(Pos2::new(start.x + VEC3_LABEL_W, start.y));
 
-        let remain = ui.available_size().x;
-        let field_w = ((remain - (VEC3_RESET_W + 6.0) - 3.0 * 6.0) / 3.0).clamp(40.0, VEC3_INPUT_W);
+            let remain = ui.available_size().x;
+            let field_w =
+                ((remain - (VEC3_RESET_W + 6.0) - 3.0 * 6.0) / 3.0).clamp(40.0, VEC3_INPUT_W);
 
-        for (i, (axis_label, color)) in [("X", axis.x), ("Y", axis.y), ("Z", axis.z)]
-            .into_iter()
-            .enumerate()
-        {
-            let mut dv = DragValue::new(&mut vals[i])
-                .speed(speed)
-                .range(range.clone())
-                .width(field_w)
-                .height(FIELD_H)
-                .axis(axis_label, color);
-            if let Some(suffix) = suffix {
-                dv = dv.suffix(suffix);
+            for (i, (axis_label, color)) in [("X", axis.x), ("Y", axis.y), ("Z", axis.z)]
+                .into_iter()
+                .enumerate()
+            {
+                let mut dv = DragValue::new(&mut vals[i])
+                    .speed(speed)
+                    .range(range.clone())
+                    .width(field_w)
+                    .height(FIELD_H)
+                    .axis(axis_label, color);
+                if let Some(suffix) = suffix {
+                    dv = dv.suffix(suffix);
+                }
+                ui.name_next(["x", "y", "z"][i]);
+                dv.show(ui);
+                ui.add_space(6.0);
             }
-            dv.show(ui);
-            ui.add_space(6.0);
-        }
 
-        let reset = Button::new("R")
-            .exact_size(Vec2::new(VEC3_RESET_W, FIELD_H))
-            .show(ui);
-        if reset.hovered {
-            ui.tooltip_for(reset.rect, "Reset");
-        }
-        reset.clicked
+            ui.name_next("reset");
+            let reset = Button::new("R")
+                .exact_size(Vec2::new(VEC3_RESET_W, FIELD_H))
+                .show(ui);
+            if reset.hovered {
+                ui.tooltip_for(reset.rect, "Reset");
+            }
+            reset.clicked
+        })
     })
 }
 
@@ -574,6 +594,7 @@ fn slider_row(
     property_row(ui, label, |ui| {
         let field_bg = ui.style().palette.input;
         let slider_w = 76.0;
+        ui.name_next("slider");
         Slider::new(value, range.clone()).width(slider_w).show(ui);
         ui.add_space(6.0);
         DragValue::new(value)
@@ -1890,6 +1911,7 @@ fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inacti
                     .text(Pos2::new(p.x, p.y + 1.0), axis, font, color, None);
                 let axis_w = ui.painter().measure_text(axis, font, None).x;
                 ui.add_space(axis_w + 3.0);
+                ui.name_next(&axis.to_lowercase());
                 Checkbox::new(v, "").show(ui);
                 ui.add_space(8.0);
             }

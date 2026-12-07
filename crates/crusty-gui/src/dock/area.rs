@@ -816,7 +816,7 @@ fn draw_tabs(
         if ctx.recording() {
             ctx.push_name("dock");
             ctx.push_name("tabs");
-            ctx.name_next(tab);
+            ctx.name_next(&tab.replace('/', "|"));
             if let Some(node) = ctx.record(
                 Id::ROOT.with(("dock_tab", tab)),
                 crate::ui_tree::WidgetKind::Tab,

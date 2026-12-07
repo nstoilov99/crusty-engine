@@ -29,7 +29,11 @@ const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
 
 /// Returns true when the command field was clicked (host opens the palette).
-pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
+pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> bool {
+    ui.named("status", |ui| status_bar_body(ui, bar_rect, ctx))
+}
+
+fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     let style = ui.style();
     let rect = bar_rect;
 
@@ -63,7 +67,14 @@ pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> b
     x += 8.0;
     let field = Rect::from_min_size(Pos2::new(x, chip_y), Vec2::new(170.0, CHIP_H));
     let field_id = ui.alloc_id("status_cmd_field");
+    ui.name_next("command");
     let field_resp = ui.interact(field_id, field);
+    ui.record(
+        field_id,
+        crusty_gui::ui_tree::WidgetKind::Button,
+        "Command palette",
+        field,
+    );
     let field_stroke = if field_resp.hovered {
         style.palette.stroke_strong
     } else {
@@ -160,6 +171,9 @@ fn panel_chip(
     let resp = ui.interact(id, chip);
 
     let is_open = ctx.dock_state.is_tab_open(tab);
+    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, label, chip) {
+        node.checked = Some(is_open);
+    }
     if is_open || resp.hovered {
         ui.painter()
             .rect_filled(chip, style.rounding.small, style.palette.hover);

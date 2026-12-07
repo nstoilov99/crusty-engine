@@ -312,6 +312,17 @@ impl BuildDialog {
             return;
         }
 
+        // A headless run leaves the checkout as it found it, and a script
+        // that clicks Build must not start cargo under the run it is in.
+        if crate::engine::utils::user_files::ignored() {
+            let msg = "A headless run does not build.".to_string();
+            if let Ok(mut log) = self.build_log.lock() {
+                log.push(format!("ERROR: {msg}"));
+            }
+            self.state = BuildState::Failed { error: msg };
+            return;
+        }
+
         let target = self.settings.target;
 
         if export_blocked_by_dirty_project(target, self.settings.project_dirty) {

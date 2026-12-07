@@ -76,6 +76,11 @@ fn hover_tint(c: Color) -> Color {
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
+    // Everything in the bar is under `menu`: `menu/File/Exit`, `menu/play`.
+    ui.named("menu", |ui| menu_bar_body(ui, bar_rect, ctx))
+}
+
+fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
     let mut action = MenuAction::None;
     // Historical scale factor; 1.0 under the pure-crusty path (pixel-space
     // rects). Kept so the constants below stay in the same units.
@@ -209,11 +214,14 @@ pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuActio
                         ),
                     };
                 ui.menu_group_header("History");
+                // The labels name the command ("Undo Delete Player").
                 let undo_label = undo_desc.unwrap_or_else(|| "Undo".to_string());
+                ui.name_next("Undo");
                 if ui.menu_item_shortcut(undo_label, "Ctrl+Z", can_undo) {
                     action = MenuAction::Undo;
                 }
                 let redo_label = redo_desc.unwrap_or_else(|| "Redo".to_string());
+                ui.name_next("Redo");
                 if ui.menu_item_shortcut(redo_label, "Ctrl+Y", can_redo) {
                     action = MenuAction::Redo;
                 }
@@ -658,6 +666,8 @@ fn render_play_controls(
 
     for (i, b) in buttons.iter().enumerate() {
         let rect = slot(i);
+        // The slot, not the tooltip: the tooltip changes with the mode.
+        ui.name_next(["play", "pause", "stop"][i]);
         if play_icon_button(ui, rect, icons.get(b.icon).copied(), b) && b.action != MenuAction::None
         {
             *action = b.action.clone();
@@ -685,6 +695,7 @@ fn render_play_settings_dropdown(
         action: MenuAction::None,
     };
     let popup_id = ui.alloc_id("play_settings_popup");
+    ui.name_next("play settings");
     if play_icon_button(ui, rect, icons.get(chevron.icon).copied(), &chevron) {
         Popup::toggle(ui, popup_id);
     }
@@ -756,6 +767,7 @@ struct PlayButton<'a> {
 fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayButton) -> bool {
     let id = ui.alloc_id(("menu_play_btn", b.tooltip));
     let resp = ui.interact(id, rect);
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, b.tooltip, rect);
     let tint = if resp.hovered { b.hover } else { b.tint };
 
     if let Some(texture) = icon {

@@ -274,8 +274,9 @@ fn segment(text: &str) -> Option<String> {
 pub(crate) struct Recorder {
     /// Path of the scope being drawn, with no trailing `/`.
     scope: String,
-    /// Length of `scope` before each open scope was pushed.
-    marks: Vec<usize>,
+    /// For each open scope: the length of `scope` before it was pushed, and
+    /// whether it is a field still waiting for its widget.
+    marks: Vec<(usize, bool)>,
     /// The name the next widget takes, and the scope it was given in.
     pending: Option<String>,
     frame: UiTree,
@@ -307,9 +308,12 @@ impl Recorder {
         std::mem::swap(&mut self.frame, &mut self.last);
     }
 
-    pub(crate) fn push(&mut self, name: &str) {
+    /// Open the scope `name`. A `field` is a scope that is itself a
+    /// widget: the first widget in it with no label and no given name
+    /// takes the scope's path, and any others are under it.
+    pub(crate) fn push(&mut self, name: &str, field: bool) {
         self.drop_pending();
-        self.marks.push(self.scope.len());
+        self.marks.push((self.scope.len(), field));
         let name = segment(name).unwrap_or_else(|| {
             self.frame.problems.push(format!(
                 "scope name '{name}' under '{}' is empty",
@@ -326,7 +330,7 @@ impl Recorder {
     pub(crate) fn pop(&mut self) {
         self.drop_pending();
         match self.marks.pop() {
-            Some(len) => self.scope.truncate(len),
+            Some((len, _)) => self.scope.truncate(len),
             None => self
                 .frame
                 .problems
@@ -375,8 +379,12 @@ impl Recorder {
             .iter()
             .rposition(|w| w.id == id && id != Id::NULL)
             .filter(|at| self.frame.widgets.len() - at <= 16);
-        let name = self.pending.take().or_else(|| Some(label.to_string()));
-        let named = name.as_deref().and_then(segment);
+        // A name from code is taken as written, and may be several
+        // segments (`Player/visible`); a label is made into one.
+        let named = match self.pending.take() {
+            Some(given) => Some(given.trim().to_string()).filter(|name| !name.is_empty()),
+            None => segment(label),
+        };
         if let Some(at) = earlier {
             let node = &mut self.frame.widgets[at];
             node.kind = kind;
@@ -389,12 +397,22 @@ impl Recorder {
             }
             return node;
         }
-        let leaf = named.unwrap_or_else(|| {
-            self.unnamed += 1;
-            format!("{UNNAMED}{}", self.unnamed)
-        });
+        // A field's own widget is the scope itself.
+        let is_field = named.is_none()
+            && self
+                .marks
+                .last_mut()
+                .is_some_and(|(_, waiting)| std::mem::take(waiting));
+        let path = match named {
+            Some(leaf) => join(&self.scope, &leaf),
+            None if is_field => self.scope.clone(),
+            None => {
+                self.unnamed += 1;
+                join(&self.scope, &format!("{UNNAMED}{}", self.unnamed))
+            }
+        };
         self.frame.widgets.push(WidgetNode {
-            path: join(&self.scope, &leaf),
+            path,
             kind,
             rect,
             text: label.to_string(),
@@ -441,8 +459,8 @@ mod tests {
         let mut r = Recorder::default();
         r.begin_frame();
         assert_eq!(record(&mut r, 1, "Save"), "Save");
-        r.push("dock");
-        r.push("inspector");
+        r.push("dock", false);
+        r.push("inspector", false);
         assert_eq!(
             record(&mut r, 2, "Add Component"),
             "dock/inspector/Add Component"
@@ -466,10 +484,51 @@ mod tests {
     }
 
     #[test]
+    fn a_given_name_may_be_several_segments() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        r.push("hierarchy", false);
+        r.name_next("Player/visible");
+        let node = r.record(Id(1), WidgetKind::Button, "", RECT, None, false);
+        assert_eq!(
+            (node.path.as_str(), node.name()),
+            ("hierarchy/Player/visible", "visible")
+        );
+        // An empty name names nothing.
+        r.name_next("  ");
+        assert_eq!(record(&mut r, 2, ""), "hierarchy/?1");
+    }
+
+    #[test]
+    fn a_field_is_its_first_widget_without_a_name() {
+        let mut r = Recorder::default();
+        r.begin_frame();
+        r.push("Rigidbody", false);
+        // One value: the row is the widget.
+        r.push("Mass", true);
+        assert_eq!(record(&mut r, 1, ""), "Rigidbody/Mass");
+        r.pop();
+        // A named part first, then the value; a labelled widget keeps its
+        // label, and a second nameless one is still nameless.
+        r.push("Damping", true);
+        r.name_next("slider");
+        assert_eq!(record(&mut r, 2, ""), "Rigidbody/Damping/slider");
+        assert_eq!(record(&mut r, 3, "Reset"), "Rigidbody/Damping/Reset");
+        assert_eq!(record(&mut r, 4, ""), "Rigidbody/Damping");
+        assert_eq!(record(&mut r, 5, ""), "Rigidbody/Damping/?1");
+        r.pop();
+        // A field with no widget is not a mistake: a row may only show text.
+        r.push("Status", true);
+        r.pop();
+        r.pop();
+        assert!(finished(r).problems.is_empty());
+    }
+
+    #[test]
     fn segments_are_trimmed_and_hold_no_slash() {
         let mut r = Recorder::default();
         r.begin_frame();
-        r.push("graph:graphs/runner_demo.graph");
+        r.push("graph:graphs/runner_demo.graph", false);
         assert_eq!(
             record(&mut r, 1, " Console "),
             "graph:graphs|runner_demo.graph/Console"
@@ -480,7 +539,7 @@ mod tests {
     fn a_widget_with_nothing_to_call_it_is_numbered_and_reported() {
         let mut r = Recorder::default();
         r.begin_frame();
-        r.push("toolbar");
+        r.push("toolbar", false);
         assert_eq!(record(&mut r, 1, "+"), "toolbar/?1");
         assert_eq!(record(&mut r, 2, ""), "toolbar/?2");
         assert_eq!(record(&mut r, 3, "Play"), "toolbar/Play");
@@ -498,7 +557,7 @@ mod tests {
     fn a_name_no_widget_took_is_a_problem() {
         let mut r = Recorder::default();
         r.begin_frame();
-        r.push("panel");
+        r.push("panel", false);
         r.name_next("save");
         r.pop();
         r.name_next("first");
@@ -521,7 +580,7 @@ mod tests {
         let mut r = Recorder::default();
         r.begin_frame();
         r.pop();
-        r.push("open");
+        r.push("open", false);
         let tree = finished(r);
         assert_eq!(
             tree.problems,
@@ -553,13 +612,13 @@ mod tests {
     fn find_tells_missing_from_ambiguous() {
         let mut r = Recorder::default();
         r.begin_frame();
-        r.push("dock");
-        r.push("inspector");
+        r.push("dock", false);
+        r.push("inspector", false);
         record(&mut r, 1, "Remove");
         record(&mut r, 2, "Remove");
         record(&mut r, 3, "Add Component");
         r.pop();
-        r.push("hierarchy");
+        r.push("hierarchy", false);
         record(&mut r, 4, "Player");
         r.pop();
         r.pop();

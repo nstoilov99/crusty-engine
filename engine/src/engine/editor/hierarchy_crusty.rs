@@ -11,6 +11,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
 use hecs::{Entity, World};
 
@@ -110,6 +111,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
 fn render_header(ui: &mut Ui, panel: &mut HierarchyPanel, world: &mut World, read_only: bool) {
     let row_top = ui.cursor();
     ui.horizontal_aligned(Align::Max, |ui| {
+        ui.name_next("add");
         let resp = Button::new("+")
             // 23x22 pins the rect to the historical button apparent size
             // (a centered 1px stroke adds a row/col on each side).
@@ -142,6 +144,7 @@ fn render_search(ui: &mut Ui, panel: &mut HierarchyPanel) {
         Label::new("Search:").color(dim).show(ui);
         ui.add_space(8.0);
         let w = ui.available_size().x;
+        ui.name_next("search");
         let out = TextEdit::new(&mut panel.search_text)
             .width(w)
             .height(18.0)
@@ -211,6 +214,10 @@ fn render_tree(
                 }
                 return;
             }
+            // A row's path is its entity's name; a second entity of the
+            // same name is `Name#2`, in row order.
+            let naming = ui.ctx().recording();
+            let mut seen: HashMap<String, u32> = HashMap::new();
             for idx in 0..panel.flat_rows.len() {
                 let row = &panel.flat_rows[idx];
                 let entity = row.entity;
@@ -221,6 +228,14 @@ fn render_tree(
                 let icon_tint = row.icon_tint;
                 let is_visible = row.is_visible;
                 let name = row.name.clone();
+                let path = naming.then(|| {
+                    let count = seen.entry(name.clone()).or_insert(0);
+                    *count += 1;
+                    match *count {
+                        1 => name.clone(),
+                        n => format!("{name}#{n}"),
+                    }
+                });
                 render_row(
                     ui,
                     panel,
@@ -235,6 +250,7 @@ fn render_tree(
                         entity,
                         depth,
                         name,
+                        path,
                         has_children,
                         is_expanded,
                         icon_stem,
@@ -266,7 +282,11 @@ fn render_world_row(
     }
 
     let row_id = Id::new("hierarchy_world_row");
+    ui.name_next("world");
     let resp = ui.interact(row_id, row_rect);
+    if let Some(node) = ui.record(row_id, WidgetKind::TreeNode, name, row_rect) {
+        node.checked = Some(is_selected);
+    }
     let style = ui.style();
     if is_selected {
         ui.painter()
@@ -329,6 +349,8 @@ struct RowData {
     entity: Entity,
     depth: usize,
     name: String,
+    /// The row's path in the UI tree, while one is being recorded.
+    path: Option<String>,
     has_children: bool,
     is_expanded: bool,
     icon_stem: &'static str,
@@ -353,6 +375,7 @@ fn render_row(
         entity,
         depth,
         name,
+        path,
         has_children,
         is_expanded,
         icon_stem,
@@ -375,7 +398,19 @@ fn render_row(
     }
 
     let row_id = Id::new("hierarchy_row").with(entity_id);
+    // The parts of a row are named under it: `Player/expand`.
+    let part = |ui: &mut Ui, part: &str| {
+        if let Some(path) = &path {
+            ui.name_next(&format!("{path}/{part}"));
+        }
+    };
+    if let Some(path) = &path {
+        ui.name_next(path);
+    }
     let row_resp = ui.interact(row_id, row_rect);
+    if let Some(node) = ui.record(row_id, WidgetKind::TreeNode, &name, row_rect) {
+        node.checked = Some(is_selected);
+    }
     let dragging = ui.ctx().dnd.is_dragging();
 
     // Selection / hover backgrounds — painted first so they sit behind the
@@ -409,6 +444,7 @@ fn render_row(
         Vec2::splat(INDENT),
     );
     if has_children {
+        part(ui, "expand");
         let ch_resp = ui.interact(row_id.with("chevron"), chevron_rect);
         let center = chevron_rect.center();
         let s = 3.5;
@@ -519,6 +555,7 @@ fn render_row(
                 spacing: 0.0,
             },
             |ui| {
+                part(ui, "rename");
                 TextEdit::new(&mut panel.rename_buffer)
                     .width(100.0)
                     .request_focus(request_focus)
@@ -553,6 +590,7 @@ fn render_row(
         );
     }
 
+    part(ui, "visible");
     render_visibility_toggle(
         ui, world, entity, row_id, row_rect, is_visible, icons, read_only,
     );
@@ -587,7 +625,7 @@ fn render_row(
             }
             ui.separator();
             if ui.menu_item("Delete") {
-                panel.delete_entity(world, selection, entity);
+                panel.request_delete(entity);
             }
         });
         handle_drag_drop(
@@ -724,6 +762,9 @@ fn render_visibility_toggle(
         Vec2::new(VISIBILITY_COL_WIDTH, ROW_HEIGHT - 2.0),
     );
     let resp = ui.interact(row_id.with("eye"), eye_rect);
+    if let Some(node) = ui.record(row_id.with("eye"), WidgetKind::Toggle, "", eye_rect) {
+        node.checked = Some(is_visible);
+    }
 
     let style = ui.style();
     let base = if resp.hovered {
@@ -873,11 +914,8 @@ fn handle_keyboard_shortcuts(
     if ui.ctx().memory.focused_widget.is_some() {
         return;
     }
-    if ui.ctx().input.key_pressed(Key::Delete) {
-        if let Some(entity) = selection.primary() {
-            panel.delete_entity(world, selection, entity);
-        }
-    }
+    // The Delete key is the host's: its delete can be undone, and it
+    // reads the same key press after this pass.
     if ui.ctx().input.key_pressed(Key::F(2)) {
         if let Some(entity) = selection.primary() {
             panel.start_rename(world, entity);
