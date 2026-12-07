@@ -409,8 +409,13 @@ fn project_files(root: &Path) -> Result<Files, String> {
         .collect();
     for entry in fs::read_dir(root).map_err(at(root))? {
         let path = entry.map_err(at(root))?.path();
+        if path.extension().is_none_or(|ext| ext != "ron") {
+            continue;
+        }
+        // Only now is the file looked at: nothing else in the root (a
+        // dangling link, a build's temporary file) can stop the check.
         let meta = fs::metadata(&path).map_err(at(&path))?;
-        if meta.is_file() && path.extension().is_some_and(|ext| ext == "ron") {
+        if meta.is_file() {
             let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
             files.insert(name, (meta.len(), meta.modified().ok()));
         }

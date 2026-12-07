@@ -2266,6 +2266,8 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
         ui.menu_group_header("Interpolation");
         for (n, mode) in Interp::ALL.iter().enumerate() {
             let cur = f.interp == Some(*mode);
+            // The glyph in front says which is on; the name is the mode's.
+            ui.name_next(mode.label());
             if ui.menu_item_shortcut(
                 format!("{} {}", radio(cur), mode.label()),
                 format!("{}", n + 1),
@@ -2279,6 +2281,8 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
         // Straighten (9) and the footer's fifth segment.
         for (n, mode) in TangentMode::ALL.iter().take(4).enumerate() {
             let cur = f.tangent == Some(*mode);
+            // The glyph in front says which is on; the name is the mode's.
+            ui.name_next(mode.label());
             if ui.menu_item_shortcut(
                 format!("{} {}", radio(cur), mode.label()),
                 format!("{}", n + 4),

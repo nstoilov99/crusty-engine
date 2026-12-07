@@ -3265,7 +3265,9 @@ widgets by name instead of by pixel position.
 | #25 | `ea8b603` | `graph_editor` and `anim_pipeline`; the Assets grid ordered by path |
 | #25 | `22fcb53` | Dock drop targets; the carried panel's scope; a headless float is an error; `dock_move`; `verify` watches the root settings files |
 | #25 | `2b5ad0a` | The curve, blend space, mesh, input action and mapping context editors, and Input Settings |
-| #25 | `645c103` | The settings windows, the dialogs, the popups, every Inspector section; the `DropFiles` step |
+| #25 | `645c103` | The settings windows, the dialogs, the popups, the Inspector's sections; the `DropFiles` step |
+| #25 | `24d1a04`, `1dfd1f6` | The graph canvas's find bar and rename field; close-out docs |
+| #25 | later commits | The code review's fixes and the PR review rounds, listed in the PR description |
 
 **Decisions**
 
@@ -3298,8 +3300,9 @@ widgets by name instead of by pixel position.
 - **D9 Lists name their rows by what they show:** an entity by its name, an
   asset or a folder by its path under `content/`, a graph node by its
   title (`#2` for a repeat, in node-id order), a transition by the states
-  it joins, a plugin and a shortcut by their ids. A row that is scrolled
-  away stays in the tree with an empty rectangle.
+  it joins, a plugin and a shortcut by their ids. A hierarchy row, an
+  asset or a graph node that is scrolled away stays in the tree with an
+  empty rectangle (in part 1 such a row was left out of the tree).
 - **D10 A graph node is clicked on its header,** and a node whose header is
   under another node is out of view. The centre of the body is often a pin
   or a value field.
@@ -3329,31 +3332,49 @@ widgets by name instead of by pixel position.
 | Roadmap item | Result |
 |---|---|
 | The four replay scenarios pass in `cargo xtask verify` on Ubuntu | Verified live and in CI: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline`; `dock_move` is a fifth |
-| `--dump-ui` lists every interactive widget of the default editor layout with a unique id | Proven by tests in `game_client/tests/replay.rs`: the layout, each menu, the Profiler tab, every Inspector section |
+| `--dump-ui` lists every interactive widget of the default editor layout with a unique id | Proven by tests in `game_client/tests/replay.rs`: the layout, each menu, the Profiler tab, the Inspector's sections (all but the Animation Player) |
 | Moving a panel in the dock layout does not break a replay that clicks by id | Verified live: `dock_move` carries the Hierarchy under the Inspector, then selects entities and reads the Inspector by the same paths |
 | Ids for every existing editor panel (scope) | Proven by tests for the list in the PR; **not run** for the surfaces in the ledger |
 | Anything on Windows | **Not run** (M11.5) |
 
 **Review notes.** Each PR had a read-only plan challenge by Claude Opus
 before its packages, the `code-review` skill before it was marked ready,
-and the repository's PR reviewers after. The findings and what was done
-with each are in the two PR descriptions.
+and the repository's PR reviewers after; every finding and what was done
+with it is in the two PR descriptions. What the reviews changed most:
+
+- Part 1: the task was split in two; a key pressed and released in one
+  frame is refused; duplicates fail the dump tests, not every run.
+- Part 2: a node is clicked on its header; drop targets are cut to where a
+  release docks, and are gone on the release frame; the carried panel has
+  a scope of its own; the layout no longer switches under a carried
+  document tab (a test fails without that); `DropFiles` replaced a plan
+  to leave the Import dialog unchecked.
+- Part 2's code review found that several checks passed on things that
+  had not opened (a menu that does not exist, a settings page that did not
+  change, sections a filter hid). Each `AssertNamed` is now followed by an
+  assert on a widget of the thing it checks.
 
 **Deferred ledger**
 
 - **Windows.** Nothing here ran on Windows beyond the build and the unit
   tests. M11.5.
-- **Named but opened by no test:** a plugin's panel (no plugin registers
-  one in an `editor` build), and the graph editor's comments, shortcut
-  sheet, annotation menu, confirm dialogs, instance pickers and PAUSED
-  banner (the last two need a running graph).
-- **Shift+C on the graph canvas does nothing in a replay.** The cause was
-  not looked for.
+- **Named but opened by no test:** a plugin's panel, the Inspector's
+  Animation Player and the Particle Effect's Rendering group, and several
+  parts of the graph editor. The list is in `docs/KNOWLEDGE.md` ▸ Replay
+  Gotchas ▸ "What no test opens".
+- **Shift with a letter never fires a shortcut** in the editor: the key
+  arrives as the capital and the keymap binds the lower case. The graph's
+  Shift+C and its align keys are dead. Found when a replay's Shift+C did
+  nothing; not fixed here.
+- **The part 1 follow-up "no scenario opens those panels yet"** is half
+  closed: the Assets grid and its thumbnails are in two scenarios now, but
+  with one tile. A hash-ordered list in a panel no scenario captures would
+  still go unnoticed.
 - **The carried tab's panel is live under the pointer:** the release that
   docks it can also click one of its widgets.
-- **Small leaves.** In a leaf under about 150 px tall the `north` drop
-  target is small or missing; a replay that needs it has to make the leaf
-  taller first.
+- **Small leaves.** In a leaf under 186 px tall the `north` drop target
+  is cut short, and at 110 px it is gone; a replay that needs it has to
+  make the leaf taller first.
 - **Synthesized node titles** (`Get Speed`, `Timeline: duck_hop`) change
   with the node's settings, and so does the node's path.
 - **The Inspector's Add Component does not mark the scene unsaved.** Seen

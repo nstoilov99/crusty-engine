@@ -789,32 +789,36 @@ pub fn tab_context_menu(
     };
     let (tabs, idx) = leaf_tabs(tree, &tab).unwrap_or((vec![tab.clone()], 0));
     let open_at = open.map(|(_, p)| p);
-    crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
-        ui.menu_group_header("Tab Options");
-        if ui.menu_item("Hide Tabs") {
-            act.hide_tabs = Some(tab.clone());
-        }
-        if ui.menu_item("Close") {
-            act.close.push(tab.clone());
-        }
-        if ui.menu_item_enabled("Close Tabs to the Left", idx > 0) {
-            act.close.extend(tabs[..idx].iter().cloned());
-        }
-        if ui.menu_item_enabled("Close Tabs to the Right", idx + 1 < tabs.len()) {
-            act.close.extend(tabs[idx + 1..].iter().cloned());
-        }
-        if ui.menu_item_enabled("Close Other Tabs", tabs.len() > 1) {
-            act.close
-                .extend(tabs.iter().filter(|t| **t != tab).cloned());
-        }
-        ui.separator();
-        // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
-        // rows stay in place, dimmed, so the menu never changes shape.
-        let _ = ui.menu_item_enabled("Unpin", false);
-        let _ = ui.menu_item_enabled("Split Right", false);
-        let _ = ui.menu_item_enabled("Move to New Window", false);
-        ui.separator();
-        let _ = ui.menu_item_enabled("Focus Viewport", false);
+    // The menu belongs to its tab: `dock/tabs/console/context/Close`.
+    let scope = tab.clone();
+    ui.named_in(&["dock", "tabs", &scope], |ui| {
+        crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
+            ui.menu_group_header("Tab Options");
+            if ui.menu_item("Hide Tabs") {
+                act.hide_tabs = Some(tab.clone());
+            }
+            if ui.menu_item("Close") {
+                act.close.push(tab.clone());
+            }
+            if ui.menu_item_enabled("Close Tabs to the Left", idx > 0) {
+                act.close.extend(tabs[..idx].iter().cloned());
+            }
+            if ui.menu_item_enabled("Close Tabs to the Right", idx + 1 < tabs.len()) {
+                act.close.extend(tabs[idx + 1..].iter().cloned());
+            }
+            if ui.menu_item_enabled("Close Other Tabs", tabs.len() > 1) {
+                act.close
+                    .extend(tabs.iter().filter(|t| **t != tab).cloned());
+            }
+            ui.separator();
+            // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
+            // rows stay in place, dimmed, so the menu never changes shape.
+            let _ = ui.menu_item_enabled("Unpin", false);
+            let _ = ui.menu_item_enabled("Split Right", false);
+            let _ = ui.menu_item_enabled("Move to New Window", false);
+            ui.separator();
+            let _ = ui.menu_item_enabled("Focus Viewport", false);
+        })
     });
     act
 }

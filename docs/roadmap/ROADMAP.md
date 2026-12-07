@@ -1043,8 +1043,8 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `cargo xtask verify` is not in `scripts/ci_local.ps1`, and its Windows run is unproven | M11.5 |
 | A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
-| Named, but opened by no test: a plugin's panel, and the graph editor's comments, shortcut sheet, annotation menu, confirm dialogs, instance pickers and PAUSED banner | M18, when those surfaces are next changed |
-| Shift+C (new comment) does nothing on the graph canvas in a replay; the cause was not looked for | M18 |
+| Named, but opened by no test (the list is in `docs/KNOWLEDGE.md` ▸ Replay Gotchas ▸ "What no test opens"): a plugin's panel, parts of the graph editor that need a running graph or a key that does not fire, the Animation Player | M18, when those surfaces are next changed |
+| Shift with a letter never fires a shortcut: the pressed key arrives as `C`, the keymap binds `c`. Dead in the editor: the graph's Shift+C (comment) and Shift+W/A/S/D (align) | M18 |
 | The panel of a carried dock tab is drawn under the pointer with live widgets, so the release can click one of them | M18 |
 | In the Scene layout the Assets tab opens in the Hierarchy's narrow column, where its toolbar is clipped | M18 |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |

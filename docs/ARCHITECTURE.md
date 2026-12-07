@@ -1548,7 +1548,7 @@ replay step ──► Replay::before_frame ─────────┘      �
 | Drop targets | `crates/crusty-gui/src/dock/area.rs` | While a tab is carried, `record_drop_targets` lists where it can be dropped as `dock/drop/<leaf>/<zone>`, and the carried panel is drawn under `dock/ghost/<tab>`. |
 | Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. A run its script stops exits with code 3 (`ScriptFailed`). |
 | Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: Some("…")` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
-| Panel names | `game_client/tests/replay.rs` | One test per group of surfaces walks to each and checks it with the `AssertNamed` step: the default layout, the Inspector's every section, the Assets tab, the graph and animation canvases, the other document editors, the settings windows, the dialogs and the popups. |
+| Panel names | `game_client/tests/replay.rs` | One test per group of surfaces walks to each and checks it with the `AssertNamed` step: the default layout, the Inspector's sections, the Assets tab, the graph and animation canvases, the other document editors, the settings windows, the dialogs and the popups. |
 
 The dock scopes every panel as `dock/<tab id>`, so the paths of a panel's
 widgets do not change when the panel is moved. Containers scope what they
@@ -1558,9 +1558,10 @@ under `context`.
 
 What a panel draws by hand is named where it is drawn. A list names its
 rows by what they show, not by position: an entity by its name, an asset
-by its path, a graph node by its title, a plugin by its id. A row outside
-the visible part of its panel stays in the tree with an empty rectangle,
-so a script is told to scroll, not that the row is missing.
+by its path, a graph node by its title, a plugin by its id. A hierarchy
+row, an asset or a graph node outside the visible part of its panel stays
+in the tree with an empty rectangle, so a script is told to scroll, not
+that the row is missing.
 
 A replay delivers the input of frame N before frame N starts, as a window
 does, and looks a widget up in the tree of frame N-1. A press and its

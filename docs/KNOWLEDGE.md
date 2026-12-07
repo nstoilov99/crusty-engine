@@ -959,7 +959,14 @@ pub struct EntityRef {
   tooltip after a moment. `MoveTo` a toolbar button first.
 - **Undo follows the focused panel.** Ctrl+Z reaches a graph only when the
   graph tab or one of its side panels was clicked last. Click the canvas
-  (`…/background`) before `Tap(key: KeyZ, with: [ControlLeft])`.
+  (`…/background`) before `Tap(key: KeyZ, with: [ControlLeft])`. That
+  click lands in the middle of the canvas, on whatever is there: a node
+  there is selected by it, a wire's menu opens on a right click. For a
+  spot that is surely empty, use `MoveTo(At(x, y))`.
+- **Shift with a letter is not a shortcut the editor hears.** A shifted
+  key arrives as the capital (`C`), from a keyboard as from a replay, and
+  the keymap's bindings are lower case (`Shift+C`, the graph's comment and
+  align keys), so they never match. Found here, not fixed.
 - **One tab can hold two canvases.** A transition's rule opens over the
   state machine: its widgets are under `…/rule/`, the machine's stay
   where they were. The breadcrumb (`…/breadcrumb/<file>`) leads back out.
@@ -972,9 +979,9 @@ pub struct EntityRef {
 - **Drop targets exist only while a tab is carried:**
   `dock/drop/<first tab of the leaf>/tabs|center|north|south|east|west`,
   for every leaf, though the compass is drawn only in the leaf under the
-  pointer. A target is the part of its button below the leaf's tab bar; in
-  a leaf under about 150 px tall `north` shrinks or is missing, because a
-  release in the tab bar docks as a tab. The centre of a panel is the
+  pointer. A target is the part of its button below the leaf's tab bar,
+  because a release in the tab bar docks as a tab: with the editor's 30 px
+  bar, `north` shrinks in a leaf under 186 px tall and is gone at 110 px. The centre of a panel is the
   `center` target: release somewhere else to leave a tab undocked.
 - **A carried panel is `dock/ghost/<tab>`.** It is drawn under the pointer
   for those frames, and its widgets are not at `dock/<tab>` until it docks.
@@ -992,11 +999,17 @@ pub struct EntityRef {
   Assets list view (file dates). The Assets grid, the graph canvases and
   the animation Preview are the same in every run: the grid is ordered by
   name and then path, and the Preview plays on the fixed time step.
-- **What no test opens.** A plugin's panel (no plugin registers one in an
-  `editor` build), the graph editor's shortcut sheet, comments, annotation
-  menu and confirm dialogs, and its instance pickers and PAUSED banner,
-  which need a running graph. Their hand-drawn parts were given names by
+- **What no test opens.** Their hand-drawn parts were given names by
   reading the code; nothing checks them.
+  - A plugin's panel: no plugin registers one in an `editor` build.
+  - In the graph editor: comments, the shortcut sheet, the wire and
+    annotation menus, the error chip, the Get/Set popup of a dropped
+    variable, the confirm dialogs, a rule opened full size, and the
+    instance pickers and PAUSED banner, which need a running graph.
+  - In the Inspector: the Animation Player (no entity of the test scene
+    has one) and the Particle Effect's Rendering group, closed by default.
+  - The rename field of an asset or a folder, and the Plugins page's
+    "Disable anyway" prompt.
 
 ## Performance Gotchas
 

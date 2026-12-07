@@ -113,8 +113,6 @@ pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
     }
 }
 
-/// Rough y-m-d from the unix epoch — cheap approximation used by the list
-/// view; not calendar-accurate.
 /// The name of an asset or a folder in the UI tree: its path under the
 /// content directory, which no two of them share. The root is `Content`,
 /// as the breadcrumb calls it.
@@ -125,6 +123,8 @@ fn path_name(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Rough y-m-d from the unix epoch — cheap approximation used by the list
+/// view; not calendar-accurate.
 fn format_date(t: SystemTime) -> String {
     let secs = t
         .duration_since(std::time::UNIX_EPOCH)
@@ -915,7 +915,9 @@ fn render_folder_node(
             Pos2::new(left + indent + FOLDER_INDENT, row_rect.min.y),
             row_rect.max,
         );
-        ui.name_next(&path_name(&node.path));
+        if ui.ctx().recording() {
+            ui.name_next(&path_name(&node.path));
+        }
         let resp = ui.interact(row_id, body_rect);
         // The row holds its chevron, its rename field and its menu, to the
         // end of this block: `<path>/expand`, `<path>/context/Rename`.
@@ -1468,7 +1470,9 @@ fn render_grid_card(
         Some(RenameTarget::Asset { id, .. }) if *id == row.id
     );
     let card_id = Id::new("ab_card").with(hash_key(&row.id));
-    ui.name_next(&path_name(&row.path));
+    if ui.ctx().recording() {
+        ui.name_next(&path_name(&row.path));
+    }
     let resp = ui.interact(card_id, card);
     // The card holds its rename field and its menu, to the end of this
     // function.
@@ -1742,7 +1746,9 @@ fn render_list_row(
         Some(RenameTarget::Asset { id, .. }) if *id == row.id
     );
     let row_id = Id::new("ab_list_row").with(hash_key(&row.id));
-    ui.name_next(&path_name(&row.path));
+    if ui.ctx().recording() {
+        ui.name_next(&path_name(&row.path));
+    }
     let resp = ui.interact(row_id, row_rect);
     ui.record_scope(row_id, WidgetKind::Selectable, &row.label, row_rect, |n| {
         n.checked = Some(is_selected)

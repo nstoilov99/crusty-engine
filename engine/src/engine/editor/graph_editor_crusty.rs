@@ -1905,13 +1905,14 @@ fn build_geoms(
             let title_avail = width - m.pad_x * 2.0 - gutter_w - tag_w - m.col_gap;
             // A selected transition is drawn as a card; it keeps the name
             // its badge has.
+            let whole = title;
+            let title = middle_truncate(p, &whole, title_px, title_avail);
             let name =
                 if n.type_id == crate::engine::animation::graph::plan::ANIM_TRANSITION_TYPE_ID {
                     transition_name(&super::graph_anim_chip::transition_chip(&state.doc, n.id))
                 } else {
-                    title.clone()
+                    whole
                 };
-            let title = middle_truncate(p, &title, title_px, title_avail);
 
             let preview_h = desc
                 .and_then(|d| d.preview)
@@ -3083,6 +3084,12 @@ fn numbered_names(mut named: Vec<(u64, &str)>) -> HashMap<u64, String> {
     named
         .into_iter()
         .map(|(id, name)| {
+            // A name is also a scope, for the node's pins: one with no
+            // letter or digit in it cannot be that.
+            let name = match crusty_gui::ui_tree::path_segment(name) {
+                Some(_) => name,
+                None => "unnamed",
+            };
             let count = seen.entry(name).or_insert(0);
             *count += 1;
             let name = match *count {
@@ -6555,6 +6562,8 @@ fn node_menu(
     let mut do_layout = false;
     crusty_gui::widgets::context_menu_at(ui, "graph_node_menu", open_at, |ui| {
         ui.menu_group_header("Node");
+        // The label counts the links; the name does not.
+        ui.name_next("Break all links");
         if ui.menu_item_enabled(format!("Break all links ({links})"), links > 0) {
             brk = true;
         }
@@ -14644,10 +14653,10 @@ mod tests {
         }
     }
 
-    /// Build the two pins of a reroute exactly as `build_geoms` does, so the
-    /// hit-zone tests exercise the shipped layout rather than a copy of it.
     /// A repeated title is numbered by node id, not by the order the nodes
-    /// are drawn in, which changes with the selection.
+    /// are drawn in, which changes with the selection. A title with
+    /// nothing to read in it (it is used as a scope for the node's pins)
+    /// is `unnamed`.
     #[test]
     fn nodes_with_one_title_are_numbered_in_id_order() {
         let drawn = vec![(9, "Print"), (2, "Print"), (5, "Delay"), (4, "Print")];
@@ -14656,6 +14665,11 @@ mod tests {
         assert_eq!(names[&4], "Print#2");
         assert_eq!(names[&9], "Print#3");
         assert_eq!(names[&5], "Delay");
+
+        let names = numbered_names(vec![(1, "\u{2014}"), (2, ""), (3, "unnamed")]);
+        assert_eq!(names[&1], "unnamed");
+        assert_eq!(names[&2], "unnamed#2");
+        assert_eq!(names[&3], "unnamed#3");
     }
 
     #[test]
@@ -14671,6 +14685,8 @@ mod tests {
         assert_eq!(transition_name(&chip), "Idle -> Walk");
     }
 
+    /// Build the two pins of a reroute exactly as `build_geoms` does, so the
+    /// hit-zone tests exercise the shipped layout rather than a copy of it.
     fn reroute_geom(m: &GraphMetrics, min: Pos2, untyped: bool) -> NodeGeom {
         let d = if untyped {
             m.reroute_untyped_d()

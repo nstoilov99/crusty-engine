@@ -2335,6 +2335,8 @@ fn edit_animation_player(ui: &mut Ui, world: &mut World, entity: Entity) {
 
             ui.horizontal(|ui| {
                 let is_playing = player.state == PlaybackState::Playing;
+                // One name for the button's two labels.
+                ui.name_next("play");
                 if Button::new(if is_playing { "Stop" } else { "Play" })
                     .show(ui)
                     .clicked

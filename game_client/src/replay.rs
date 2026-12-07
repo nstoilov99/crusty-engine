@@ -81,9 +81,10 @@ pub trait Host {
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String>;
     /// A render counter of the frame just finished.
     fn counter(&self, name: &str) -> Option<u64>;
-    /// Drop a file on the window, as a file manager does.
-    fn drop_file(&mut self, path: &Path) -> Result<(), String> {
-        ui::drop_file(self.gui_mut(), path)
+    /// Drop a file on the window, as a file manager does. An app that
+    /// does nothing with a dropped file refuses, which is the default.
+    fn drop_file(&mut self, _path: &Path) -> Result<(), String> {
+        Err("this app takes no dropped files".into())
     }
     /// What the frame just finished did that a headless run cannot do (a
     /// tab dropped where a window would open), once. It stops the run.
@@ -190,12 +191,6 @@ mod ui {
         tree.map(|tree| tree.problems.clone()).unwrap_or_default()
     }
 
-    pub fn drop_file(gui: Option<&mut Gui>, path: &std::path::Path) -> Result<(), String> {
-        let dropped = winit::event::WindowEvent::DroppedFile(path.to_path_buf());
-        gui.ok_or(NO_UI)?.handle_file_event(&dropped);
-        Ok(())
-    }
-
     pub fn names(gui: Option<&Gui>) -> Result<(), String> {
         let tree = gui.ok_or(NO_UI)?.context().ui_tree();
         let tree = tree.ok_or("the UI tree is not being recorded")?;
@@ -252,10 +247,6 @@ mod ui {
 
     pub fn problems(_: Option<&Gui>) -> Vec<String> {
         Vec::new()
-    }
-
-    pub fn drop_file(_: Option<&mut Gui>, _: &std::path::Path) -> Result<(), String> {
-        Err(NO_UI.into())
     }
 
     pub fn names(_: Option<&Gui>) -> Result<(), String> {

@@ -9622,4 +9622,11 @@ impl crate::replay::Host for App {
     fn script_error(&mut self) -> Option<String> {
         self.script_error.take()
     }
+
+    /// Onto the queue a window's file drop goes to, which `render` drains.
+    fn drop_file(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let dropped = WindowEvent::DroppedFile(path.to_path_buf());
+        self.crusty_gui.handle_file_event(&dropped);
+        Ok(())
+    }
 }

@@ -270,6 +270,38 @@ mod editor {
         );
     }
 
+    /// A document tab can be carried too. While it is out of the dock the
+    /// layout stays the document's: the panels of a graph are still there
+    /// to drop it beside.
+    #[test]
+    fn carrying_a_document_tab_keeps_its_layout() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const GRAPH: &str = "graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            (frame: 3, do: Click(widget: \"status/Assets\")),
+            {open}
+            (frame: 26, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
+            (frame: 27, do: MoveTo(Widget(\"dock/tabs/{GRAPH}\"))),
+            (frame: 28, do: MouseDown(Left)),
+            (frame: 29, do: MoveTo(Widget(\"dock/graph_variables/filter\"))),
+            // Picked up: out of the dock, and the graph's side panels stay.
+            (frame: 33, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\", exists: false)),
+            (frame: 33, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
+            (frame: 33, do: AssertWidget(widget: \"dock/drop/viewport:0/tabs\")),
+            (frame: 34, do: MoveTo(Widget(\"dock/drop/viewport:0/tabs\"))),
+            (frame: 36, do: MouseUp(Left)),
+            (frame: 41, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\")),
+            (frame: 41, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
+            (frame: 41, do: AssertWidget(widget: \"dock/{GRAPH}/nodes/For Loop\")),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("carry-document", "43", Some(&steps));
+    }
+
     /// Run the editor with `--dump-ui`, after `replay` when there is one,
     /// and return the tree.
     fn dump(name: &str, frames: &str, replay: Option<&str>) -> serde_json::Value {
@@ -442,9 +474,11 @@ mod editor {
                 (frame: 34, do: AssertWidget(widget: \"dock/assets/list view\", checked: true)),
                 (frame: 35, do: Click(widget: \"dock/assets/type\")),
                 (frame: 40, do: AssertNamed),
+                (frame: 40, do: AssertWidget(widget: \"dock/assets/type/All Types\")),
                 (frame: 41, do: Tap(key: Escape)),
                 (frame: 44, do: RightClick(widget: \"dock/assets/folders/Content\")),
                 (frame: 49, do: AssertNamed),
+                (frame: 49, do: AssertWidget(widget: \"dock/assets/folders/Content/context/Create\")),
                 (frame: 50, do: Tap(key: Escape)),
                 // An asset further down the list is not drawn until the
                 // list is scrolled or filtered.
@@ -509,10 +543,12 @@ mod editor {
             (frame: 38, do: AssertNamed),
             (frame: 39, do: Click(widget: \"dock/graph_variables/add/Add Variable\")),
             (frame: 44, do: AssertNamed),
+            (frame: 44, do: AssertWidget(widget: \"dock/graph_variables/new variable/name\")),
             (frame: 45, do: Tap(key: Escape)),
             // A node's menu, the canvas's menu, the palette.
             (frame: 48, do: RightClick(widget: \"{TAB}/nodes/For Loop\")),
             (frame: 53, do: AssertNamed),
+            (frame: 53, do: AssertWidget(widget: \"{TAB}/context/Break all links\", enabled: true)),
             (frame: 54, do: Tap(key: Escape)),
             // A spot with no node and no wire under it.
             (frame: 57, do: MoveTo(At(900, 450))),
@@ -640,9 +676,11 @@ mod editor {
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/Tangent/Linear\")),
                  (frame: 33, do: RightClick(widget: \"{TAB}/keys/2\")),
                  (frame: 38, do: AssertNamed),
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/context/Cubic\")),
                  (frame: 39, do: Tap(key: Escape)),
                  (frame: 42, do: Click(widget: \"{TAB}/add track\")),
                  (frame: 47, do: AssertNamed),
+                 (frame: 47, do: AssertWidget(widget: \"{TAB}/new track\")),
                  (frame: 48, do: Tap(key: Escape)),
                  (frame: 52, do: DoubleClick(widget: \"{TAB}/tracks/lean\")),
                  (frame: 60, do: AssertNamed),
@@ -656,7 +694,8 @@ mod editor {
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/x axis/Max\", value: \"6.00\")),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate\", value: \"1.00\")),
                  (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip\")),
-                 (frame: 38, do: AssertNamed),",
+                 (frame: 38, do: AssertNamed),
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/anims|Idle.anim\")),",
             ),
             (
                 "Defeated.mesh",
@@ -671,6 +710,7 @@ mod editor {
                 36,
                 "(frame: 27, do: Click(widget: \"{TAB}/modifiers/add\")),
                  (frame: 32, do: AssertNamed),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/modifiers/add/Negate\")),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/Value Type\", value: \"Digital\")),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/triggers/1/remove\")),",
             ),
@@ -757,10 +797,12 @@ mod editor {
         let mut steps = String::new();
         for (i, category) in categories.iter().enumerate() {
             let at = frame + i as u64 * 5;
+            // `checked` shows that the page did change.
             steps += &format!(
                 "(frame: {at}, do: Click(widget: \"{window}/categories/{category}\")),
-                 (frame: {}, do: AssertNamed),",
-                at + 4
+                 (frame: {after}, do: AssertWidget(widget: \"{window}/categories/{category}\", checked: true)),
+                 (frame: {after}, do: AssertNamed),",
+                after = at + 4
             );
         }
         steps
@@ -892,9 +934,9 @@ mod editor {
         dump("walk-dialogs", "112", Some(&steps));
     }
 
-    /// The popups of the default layout: a tab's menu, the Hierarchy's add
-    /// menu and rename field, the play settings, a colour picker and the
-    /// Inspector's Add Component menu.
+    /// The popups of the default layout: a tab's menu, the play settings,
+    /// the Hierarchy's rename field, the Inspector's Add Component menu and
+    /// a colour picker.
     #[test]
     fn the_popups_of_the_default_layout_are_named() {
         if vulkan_support().is_none() {
@@ -907,12 +949,11 @@ mod editor {
                 "(steps: [
                 (frame: 3, do: RightClick(widget: \"dock/tabs/console\")),
                 (frame: 8, do: AssertNamed),
+                (frame: 8, do: AssertWidget(widget: \"dock/tabs/console/context/Close\")),
                 (frame: 9, do: Tap(key: Escape)),
-                (frame: 12, do: Click(widget: \"dock/hierarchy/add\")),
-                (frame: 17, do: AssertNamed),
-                (frame: 18, do: Tap(key: Escape)),
                 (frame: 21, do: Click(widget: \"menu/play settings\")),
                 (frame: 26, do: AssertNamed),
+                (frame: 26, do: AssertWidget(widget: \"menu/play settings/Mode\")),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 30, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
                 (frame: 34, do: Tap(key: F2)),
@@ -932,11 +973,10 @@ mod editor {
         );
     }
 
-    /// Every component's section of the Inspector: the ones the scene has,
-    /// and each of the others added from the Add Component menu. Nothing
-    /// is saved.
+    /// The Inspector's sections: the ones the scene has, and each
+    /// component the Add Component menu offers. Nothing is saved.
     #[test]
-    fn every_inspector_section_is_named() {
+    fn the_inspector_sections_are_named() {
         if vulkan_support().is_none() {
             return;
         }
@@ -1015,6 +1055,23 @@ mod editor {
         );
         frame += 5;
         add_all(&mut steps, &mut frame, &["Point Light"]);
+        // The skeleton is on the Player's child, and no menu adds one. The
+        // row is below the panel's edge until it is scrolled. (No entity
+        // of this scene has an Animation Player, the one section left out.)
+        steps += &format!(
+            "(frame: {}, do: Click(widget: \"dock/hierarchy/entities/Player/expand\")),
+             (frame: {}, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 21\"))),
+             (frame: {}, do: Scroll(-8)),
+             (frame: {}, do: Click(widget: \"dock/hierarchy/entities/Character Rig\")),
+             (frame: {at}, do: AssertNamed),
+             (frame: {at}, do: AssertWidget(widget: \"dock/inspector/Skeleton\")),",
+            frame,
+            frame + 4,
+            frame + 5,
+            frame + 8,
+            at = frame + 13,
+        );
+        frame += 14;
         let steps = format!("(steps: [{steps}])");
         dump("walk-inspector", &(frame + 1).to_string(), Some(&steps));
     }
