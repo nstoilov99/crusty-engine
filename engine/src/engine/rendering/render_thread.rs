@@ -421,6 +421,11 @@ impl RenderThread {
                     vulkano::sync::now(gpu.device.clone()).boxed(),
                 ),
                 Target::Swapchain(transfer) => {
+                    needs_recreate |= outgrown(
+                        transfer.swapchain.image_extent(),
+                        packet.window_dimensions,
+                        || crate::engine::core::swapchain::window_extent(&transfer.surface),
+                    );
                     // Handle swapchain recreation
                     if needs_recreate {
                         match crate::engine::core::swapchain::recreate_swapchain(
@@ -1020,6 +1025,15 @@ impl Drop for FrameAck<'_> {
     }
 }
 
+/// Whether a swapchain of `extent` no longer fits its window. A driver
+/// does not have to report that: lavapipe on Windows never does, and the
+/// frame is then drawn at the old size and stretched. `packet` is the
+/// window's size when the frame was built, a frame or two ago, so it only
+/// says when the window itself is worth asking.
+fn outgrown(extent: [u32; 2], packet: [u32; 2], window: impl FnOnce() -> Option<[u32; 2]>) -> bool {
+    packet != extent && window().is_some_and(|size| size != extent)
+}
+
 /// Copies a finished `B8G8R8A8` target into host memory as opaque RGBA8.
 fn read_back_rgba(
     gpu: &GpuContext,
@@ -1135,6 +1149,19 @@ impl Drop for PaletteSlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swapchain_is_outgrown_when_the_window_has_another_size_now() {
+        const OLD: [u32; 2] = [1280, 720];
+        const NEW: [u32; 2] = [1120, 630];
+        assert!(outgrown(OLD, NEW, || Some(NEW)));
+        // The usual frame costs no question to the window.
+        assert!(!outgrown(OLD, OLD, || unreachable!("not asked")));
+        // A packet from before the swapchain was remade for the new size.
+        assert!(!outgrown(NEW, OLD, || Some(NEW)));
+        // Minimized: there is nothing to make a swapchain for.
+        assert!(!outgrown(OLD, [0, 0], || None));
+    }
 
     /// The first failure is the cause; what follows it is its consequence.
     #[test]

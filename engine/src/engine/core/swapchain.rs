@@ -134,6 +134,13 @@ fn choose_present_mode(
     }
 }
 
+/// The size of the window `surface` draws to; `None` while it has none
+/// (minimized).
+pub fn window_extent(surface: &Surface) -> Option<[u32; 2]> {
+    let size = surface.object()?.downcast_ref::<Window>()?.inner_size();
+    (size.width > 0 && size.height > 0).then_some([size.width, size.height])
+}
+
 /// Recreates swapchain when window is resized
 pub fn recreate_swapchain(
     device: Arc<Device>,
