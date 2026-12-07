@@ -40,11 +40,21 @@ pub fn requested(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "--smoke")
 }
 
+/// The flags of the other kinds of run. A smoke run is in a window, on its
+/// own, for a fixed number of frames.
+const OTHER_RUNS: [&str; 5] = [
+    "--headless",
+    "--benchmark",
+    "--connect",
+    "--replay",
+    "--bench-secs",
+];
+
 /// Refuse what would make the run something other than what it says: a
 /// scene that is not there (a window falls back to a test world), and the
 /// flags of the other kinds of run.
 pub fn check_args(args: &[String]) -> Result<(), String> {
-    for other in ["--benchmark", "--connect", "--replay", "--bench-secs"] {
+    for other in OTHER_RUNS {
         // `--flag value` and `--flag=value`, as `bench::arg_value` reads them.
         let given = |arg: &String| {
             arg.strip_prefix(other)
@@ -345,7 +355,7 @@ mod tests {
             check_args(&args(&["game", "--smoke", "--validate"])),
             Ok(())
         );
-        for other in ["--benchmark", "--connect", "--replay", "--bench-secs"] {
+        for other in OTHER_RUNS {
             let error = check_args(&args(&["game", "--smoke", other])).expect_err(other);
             assert!(error.contains(other), "{error}");
         }

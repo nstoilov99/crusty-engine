@@ -937,7 +937,7 @@ impl StandaloneApp {
 
     /// `--smoke`: how the run went, once the event loop has ended. It
     /// stops the render thread. `None` without `--smoke`.
-    pub fn smoke_verdict(
+    pub fn smoke_finish(
         &mut self,
         window: &winit::window::Window,
     ) -> Option<Result<String, String>> {

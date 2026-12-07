@@ -85,7 +85,7 @@ impl GameApp {
     /// that failed, or what a `--smoke` run found.
     fn outcome(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let run = self.app.as_mut().zip(self.window.as_deref());
-        let verdict = run.and_then(|(app, window)| app.smoke_verdict(window));
+        let verdict = run.and_then(|(app, window)| app.smoke_finish(window));
         smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)
     }
 
@@ -446,7 +446,7 @@ impl GameApp {
     /// that failed, or what a `--smoke` run found.
     fn outcome(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let run = self.app.as_mut().zip(self.window.as_deref());
-        let verdict = run.and_then(|(app, window)| app.smoke_verdict(window));
+        let verdict = run.and_then(|(app, window)| app.smoke_finish(window));
         smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)
     }
 }
@@ -619,14 +619,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // No window and no event loop: this must work with no display server.
     let smoke = smoke::requested(&args);
+    if smoke {
+        smoke::check_args(&args)?;
+    }
     if let Some(options) = headless::HeadlessOptions::from_args(&args)? {
-        if smoke {
-            return Err("--smoke runs in a window: leave --headless out".into());
-        }
         return run_headless(options, &args);
     }
     if smoke {
-        smoke::check_args(&args)?;
         // No saved window, layout or preferences: the run starts the same
         // way on every machine and leaves the checkout as it found it.
         rust_engine::engine::utils::user_files::ignore();
