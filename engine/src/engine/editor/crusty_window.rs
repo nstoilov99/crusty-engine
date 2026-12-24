@@ -502,7 +502,7 @@ impl CrustyFloatWindow {
         let future = pre
             .then_execute(queue.clone(), cb)
             .map_err(|e| format!("crusty float window execute failed: {e:?}"))?;
-        let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
+        let submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
         if let Err(e) = future.flush() {
             log::error!("crusty float window flush failed: {e:?}");
             // SAFETY: flush attempted — mark finished so the CBEF drop can't
@@ -515,6 +515,7 @@ impl CrustyFloatWindow {
         unsafe { future.signal_finished() };
 
         match present(
+            &submit_guard,
             future.boxed(),
             queue.clone(),
             SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),

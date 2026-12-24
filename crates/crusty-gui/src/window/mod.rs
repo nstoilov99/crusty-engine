@@ -658,7 +658,8 @@ impl WindowRenderer {
                 SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
             );
         // Flushed before the fence: vulkano would send a rejected present
-        // again when it drops the future.
+        // again when it drops the future. The engine does the same in
+        // `gpu_context::present`; change both together.
         let future = present
             .flush()
             .and_then(|()| present.then_signal_fence_and_flush());

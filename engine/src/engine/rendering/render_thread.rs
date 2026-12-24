@@ -650,7 +650,7 @@ impl RenderThread {
                             );
                             continue;
                         };
-                        let _submit_guard =
+                        let submit_guard =
                             crate::engine::rendering::common::gpu_context::lock_queue_submit();
                         if let Some(future) = future {
                             if let Err(e) = future.flush() {
@@ -661,6 +661,7 @@ impl RenderThread {
                                 palette_guard.set_gpu_flushed();
                                 unsafe { future.signal_finished() };
                                 match present(
+                                    &submit_guard,
                                     future,
                                     gpu.queue.clone(),
                                     SwapchainPresentInfo::swapchain_image_index(
@@ -784,7 +785,7 @@ impl RenderThread {
                 // (G-buffer, plankton buffers) across frames, and vulkano's
                 // cross-submission tracking would reject the overlap. Same-queue
                 // submission order serializes execution in practice.
-                let _submit_guard =
+                let submit_guard =
                     crate::engine::rendering::common::gpu_context::lock_queue_submit();
                 if let Some(future) = future {
                     if let Err(e) = future.flush() {
@@ -794,6 +795,7 @@ impl RenderThread {
                         palette_guard.set_gpu_flushed();
                         unsafe { future.signal_finished() };
                         match present(
+                            &submit_guard,
                             future,
                             gpu.queue.clone(),
                             SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),

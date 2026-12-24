@@ -32,15 +32,17 @@ pub fn lock_queue_submit() -> MutexGuard<'static, ()> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Presents after `future` and returns the fence to wait on. Hold
-/// [`lock_queue_submit`] around it.
+/// Presents after `future` and returns the fence to wait on. `_submit` is the
+/// guard from [`lock_queue_submit`]: this submits to the queue twice.
 ///
 /// The present is flushed before the fence is attached. With
 /// `then_swapchain_present(..).then_signal_fence_and_flush()`, vulkano 0.35
 /// does not record that a present was sent when the driver rejects it, and
 /// sends it again from each of the two futures it then drops. The image is no
-/// longer acquired by then, which is a validation error.
+/// longer acquired by then, which is a validation error. `crusty-gui`, which
+/// does not depend on the engine, does the same in its `WindowRenderer`.
 pub fn present<F: GpuFuture>(
+    _submit: &MutexGuard<'static, ()>,
     future: F,
     queue: Arc<Queue>,
     info: SwapchainPresentInfo,

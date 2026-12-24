@@ -170,8 +170,9 @@ impl Renderer {
             previous.cleanup_finished();
         }
 
-        let _submit_guard = super::gpu_context::lock_queue_submit();
+        let submit_guard = super::gpu_context::lock_queue_submit();
         let future = super::gpu_context::present(
+            &submit_guard,
             acquire_future.then_execute(self.gpu.queue.clone(), command_buffer)?,
             self.gpu.queue.clone(),
             vk_swapchain::SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),

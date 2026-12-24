@@ -11,7 +11,7 @@ use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::physics::PhysicsWorld;
-use rust_engine::engine::rendering::common::gpu_context::present;
+use rust_engine::engine::rendering::common::gpu_context::{lock_queue_submit, present};
 use rust_engine::engine::rendering::rendering_3d::{DeferredRenderer, MeshRenderData};
 use rust_engine::engine::rendering::{RenderTarget, ResourceCounters};
 use rust_engine::{GameLoop, Renderer};
@@ -430,6 +430,7 @@ impl BenchmarkRunner {
         let future = {
             rust_engine::profile_scope!("swapchain_present");
             present(
+                &lock_queue_submit(),
                 acquire_future
                     .then_execute(self.renderer.gpu.queue.clone(), deferred_cb)
                     .map_err(|error| format!("Execute error: {error:?}"))?,
