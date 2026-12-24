@@ -297,9 +297,8 @@ scenes for later milestones.
 - With the runner registered, a merge to `main` produces a timing report.
 - A deliberate 10% slowdown on a PR with the label fails the job.
 - While `GPU_RUNNER` is unset, no GPU job is queued.
-- `verify` and `smoke` pass on this runner. M11.5 proved them on Windows
-  with lavapipe only; this is their first run on a real GPU, and on it
-  `verify` compares counters that nobody has compared on one yet.
+- `verify` and `smoke` pass on this runner. Both have passed on the same
+  machine when run by hand (driver 621.47).
 
 **Verify:** the deliberate-slowdown check, once the owner has registered the
 runner. Until then this task is test-proven only, and its PR says so.
@@ -1013,7 +1012,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Ctrl+D in the editor makes two copies (the hierarchy and the frame shortcuts both act on it), and no Duplicate has an undo entry | M18.2 |
 | A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
-| `verify` and `smoke` have run on Windows with lavapipe only. On a real GPU they are not run, and `verify`'s exact counters (`gpu_memory_bytes` above all) are not known to match there | M11.6, on the RTX 5080 runner; sooner if the owner runs `pwsh scripts/ci_local.ps1` |
+| `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | M11.6, on the RTX 5080 runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
 | Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
