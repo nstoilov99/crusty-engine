@@ -646,7 +646,7 @@ impl WindowRenderer {
 
         let command_buffer = builder.build().expect("failed to build command buffer");
 
-        let future = self
+        let present = self
             .previous_frame_end
             .take()
             .unwrap()
@@ -656,8 +656,12 @@ impl WindowRenderer {
             .then_swapchain_present(
                 self.queue.clone(),
                 SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
-            )
-            .then_signal_fence_and_flush();
+            );
+        // Flushed before the fence: vulkano would send a rejected present
+        // again when it drops the future.
+        let future = present
+            .flush()
+            .and_then(|()| present.then_signal_fence_and_flush());
 
         match future.map_err(Validated::unwrap) {
             Ok(f) => self.previous_frame_end = Some(f.boxed()),
