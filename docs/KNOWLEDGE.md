@@ -809,9 +809,15 @@ pub struct EntityRef {
 - **A counter that depends on the driver cannot be a golden.** `verify`
   compares counters exactly on whatever system it runs on, Windows
   included, where it does not compare images. Keep new counters to things
-  the engine decides (draws, triangles, logical bytes). Nothing runs
-  `verify` on Windows yet: it is in neither `ci_local.ps1` nor the Windows
-  CI job, whose runner has no Vulkan driver. M11.5 adds it.
+  the engine decides (draws, triangles, logical bytes). The Windows CI job
+  runs `verify` on lavapipe, where every counter equals Linux's.
+  `ci_local.ps1` runs it on the developer's own GPU, which nobody has done
+  yet: a counter that differs there is a counter to fix, not a golden to
+  fork.
+- **Where images are not compared, a capture must still be drawn.** Off
+  Linux `verify` checks that each captured frame has the scenario's size
+  and is not one colour. Counters come from the CPU side of the renderer,
+  so without this a device that drew nothing would pass.
 - **A test that needs files only on one system leaves dead helpers on the
   other**, and clippy runs with `-D warnings` on both. `xtask`'s image tests
   take the "compare images" switch as an argument for that reason.
@@ -1041,13 +1047,15 @@ pub struct EntityRef {
   the main thread keeps submitting frames to a renderer that draws none.
   `fault!(health, …)` logs and records the message in `RenderHealth`, which
   the smoke test reads.
-- **The swapchain is only remade when the driver asks for it** (out of date,
-  or suboptimal). The render thread does not compare the window's size with
-  the swapchain's. On X11 with lavapipe the driver asks on every resize
-  (Windows is part 2's to show); a platform that scales a stale swapchain
-  silently would
-  fail the smoke with "no swapchain was made for it", and the fix belongs
-  in `render_thread.rs`.
+- **A driver does not have to say a swapchain is out of date.** On X11
+  lavapipe says so on every resize. On Windows it never does: the old
+  swapchain is stretched to the window, and the smoke failed there with
+  "no swapchain was made for it". The render thread therefore compares the
+  sizes itself (`outgrown` in `render_thread.rs`): when a packet's window
+  size is not the swapchain's, it asks the window and remakes the
+  swapchain if the window really has another size now. The packet's size
+  alone would not do: it is a frame or two old, and remaking for it would
+  drop every frame of a drag.
 - **Under Xvfb the window gets exactly what it asks for.** No window manager
   runs there. `xtask` sets `WINIT_X11_SCALE_FACTOR=1` (the virtual screen
   reports no physical size) and removes `WAYLAND_DISPLAY`, so that a run
@@ -1059,6 +1067,51 @@ pub struct EntityRef {
 - **"It wrote nothing" means the project's files:** `content/` and the
   `.ron` files in the root, the same set `verify` watches. A file written
   elsewhere is not seen.
+
+## Windows Harness Gotchas (M11.5)
+
+- **The hosted Windows runner has no GPU.** `scripts/ci_install_vulkan.ps1`
+  gives it one: the LunarG SDK (the loader, which the installer puts in
+  `System32`, and the validation layer) and Mesa's lavapipe from
+  `pal1000/mesa-dist-win`. Both are fixed versions, checked by SHA-256 and
+  kept in a cache of the job, so most runs download nothing. The cache is
+  keyed on the script: any edit to it downloads both again.
+  The Mesa version is the Linux reference's (25.2.8); its LLVM is not
+  (21.1.7 against 20.1.2).
+- **Raise the SDK or Mesa in a PR of its own.** A newer SDK brings a newer
+  validation layer, which can report errors the old one did not; a newer
+  Mesa is to Windows what a Mesa update is to the Linux goldens.
+- **The driver is registered in the registry, not named in a variable.**
+  The loader ignores `VK_DRIVER_FILES`, `VK_LAYER_PATH` and their `ADD`
+  forms in an elevated process, and every step of a hosted runner is
+  elevated. `HKLM\SOFTWARE\Khronos\Vulkan\Drivers` is what it reads there.
+- **The script ends by checking what the engine will find:** lavapipe as
+  the only device, the validation layer, and `vulkan-1.dll` in `System32`.
+  It has to. Only `game_client`'s tests fail without a device
+  (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip
+  quietly, and `verify`'s counters match on any device.
+- **Do not pass `VULKAN_SDK` to the build.** With it set, `shaderc-sys`
+  links the SDK's shader compiler instead of building its own. The script
+  exports nothing, and what the installer writes to the machine's
+  environment does not reach later steps.
+- **What a Windows pass proves.** The client starts and finishes headless
+  and in a window on a real Vulkan loader, the validation layer stays
+  quiet, every capture is drawn at its size, and the renderer's CPU-side
+  decisions (the counters) equal Linux's. It proves nothing about pixels:
+  images are compared on Linux only.
+- **A path in a widget's name has `|` on both systems.** The input action
+  editor's tab is named from an asset path, which has `\` on Windows;
+  `crusty-gui`'s `path_segment` replaces `\` as it replaces `/`. A replay
+  script therefore names the same widget on both.
+- **The runner's screen was 1024x768 when this was written, and the window
+  still opened at 1280x720.** The smoke shrinks from the size the window
+  has, so a screen that did clamp it would not fail the run.
+- **`taskkill /PID <id> /T /F` stops a hung run with what it started**; a
+  test that only compiles on Windows covers it. Linux cannot compile that
+  test: only the Windows job proves it.
+- **`scripts/ci_local.ps1` ends with `verify` and `smoke`**, on the
+  machine's own GPU. `smoke` needs the validation layer (the LunarG SDK)
+  and opens two windows on the desktop for a few seconds each.
 
 ## Performance Gotchas
 

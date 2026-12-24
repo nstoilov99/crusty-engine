@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+# No job writes to the repository or needs more of the token than this.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Incremental artifacts are never reused in CI and only grow the cache.
@@ -19,8 +23,22 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
+    # A hung run would otherwise hold the runner for six hours.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      # The runner has no GPU. This makes Mesa's lavapipe its Vulkan device
+      # and installs the validation layer, at fixed versions.
+      - name: Cache the Vulkan downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vulkan-downloads
+          key: vulkan-downloads-${{ hashFiles('scripts/ci_install_vulkan.ps1') }}
+
+      - name: Install a Vulkan device (lavapipe) and the validation layer
+        shell: pwsh
+        run: scripts/ci_install_vulkan.ps1
 
       - name: Install Rust toolchain (version from rust-toolchain.toml)
         run: rustup toolchain install --no-self-update
@@ -42,10 +60,16 @@ jobs:
       - name: Build (editor feature)
         run: cargo build -p game_client --features editor
 
+      # With the variable set, a missing device or validation layer fails
+      # the headless tests instead of skipping them.
       - name: Test (default features)
+        env:
+          CRUSTY_REQUIRE_GPU_TESTS: "1"
         run: cargo test --workspace --lib --tests
 
       - name: Test (editor feature)
+        env:
+          CRUSTY_REQUIRE_GPU_TESTS: "1"
         run: cargo test --workspace --lib --tests --features editor
 
       - name: Clippy (default features)
@@ -56,6 +80,39 @@ jobs:
 
       - name: Format check
         run: cargo fmt --all -- --check
+
+      # Counters, and each capture drawn at its size: images are compared on
+      # Linux only, the reference platform.
+      # Last, as in the Linux job, so that a failure never hides the lints.
+      # The step's own time limit: `verify` has none per scenario, and the
+      # job's limit would cancel the upload below with everything else.
+      - name: Visual verification
+        id: verify
+        timeout-minutes: 15
+        run: cargo xtask verify
+
+      - name: Upload the captures of a failed verification
+        if: failure() && steps.verify.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-windows
+          path: target/visual
+          if-no-files-found: error
+
+      # The game and the editor in a real window on the runner's desktop.
+      - name: Windowed smoke test
+        id: smoke
+        if: success() || steps.verify.conclusion == 'failure'
+        timeout-minutes: 15
+        run: cargo xtask smoke
+
+      - name: Upload the logs of a failed smoke test
+        if: failure() && steps.smoke.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-windows
+          path: target/smoke
+          if-no-files-found: error
 
   # Crusty design-system lint: no raw hex outside the token module, 2px
   # reserved for the active-tab / type edge. Fixture-tested (DESIGN.md ▸

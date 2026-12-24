@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.4 done; M11.5 part 1 done, part 2 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) (M11.5) |
+| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.5 done; M11.6 next | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -245,63 +245,21 @@ something.
 **Demo:** `cargo xtask verify` on Ubuntu captures the locomotion demo and the
 editor on lavapipe, compares them with committed goldens, replays a scripted
 editor session that clicks widgets by id, and exits 0. The same command runs
-on Windows (proven in M11.5).
+on Windows, where it compares counters and no image (proven in M11.5).
 
 **Done:** M11.1 Green `main` and required checks
 ([#17](https://github.com/nstoilov99/crusty-engine/pull/17)), M11.2
 Surfaceless offscreen mode and frame capture
 ([#19](https://github.com/nstoilov99/crusty-engine/pull/19)), M11.3
 Golden images and counter checks
-([#22](https://github.com/nstoilov99/crusty-engine/pull/22)) and M11.4
+([#22](https://github.com/nstoilov99/crusty-engine/pull/22)), M11.4
 Input replay and UI automation
 ([#24](https://github.com/nstoilov99/crusty-engine/pull/24),
-[#25](https://github.com/nstoilov99/crusty-engine/pull/25)); see
+[#25](https://github.com/nstoilov99/crusty-engine/pull/25)) and M11.5
+Windowed smoke test and the agent entry point
+([#26](https://github.com/nstoilov99/crusty-engine/pull/26),
+[#27](https://github.com/nstoilov99/crusty-engine/pull/27)); see
 [COMPLETED.md](COMPLETED.md#m111-green-main-and-required-checks).
-
-### M11.5 Windowed smoke test and the agent entry point
-
-**Goal:** the real window and swapchain path is exercised on both systems,
-and agents have one documented way to check their work.
-
-**Part 1 is done**
-([#26](https://github.com/nstoilov99/crusty-engine/pull/26)): the client's
-`--smoke` flag, `cargo xtask smoke`, its step in the Linux CI job and in
-`scripts/ci_local.sh`, and the agent entry point in `CLAUDE.md` and the
-`run-app` skill. `docs/ARCHITECTURE.md` ▸ Windowed Smoke Test describes it.
-
-**Part 2 remains:** everything on Windows. A Vulkan device on the hosted
-Windows job (the pieces install there and report lavapipe; the engine has
-not run on it yet), the GPU tests of M11.2 to M11.4 required there,
-`cargo xtask verify` and `cargo xtask smoke` in that job and in
-`scripts/ci_local.ps1`. If the hosted runner cannot do it within a day, the
-Windows run moves to M11.6.
-
-**Scope:**
-- `cargo xtask smoke`: the windowed client and editor run 120 frames with a
-  real swapchain, resize once, and exit 0 with no validation error. It runs
-  under `xvfb-run` on Linux and on the desktop on Windows.
-- The Linux CI job runs it.
-- Windows runtime proof for everything in M11.2–M11.4 is collected here. For
-  the hosted Windows job, try Mesa's lavapipe build for Windows; if that
-  does not work within a day, the Windows run of `verify` and `smoke` moves
-  to the self-hosted runner (M11.6) and the PR says so.
-- Update the `run-app` skill and `CLAUDE.md` ▸ Before Making Changes:
-  `cargo xtask verify` is the gate for visual and editor work.
-  `scripts/screenshot.ps1` remains for a desktop session.
-
-**Out of scope:** new scenarios.
-
-**Depends on:** M11.4.
-
-**Acceptance:**
-- `cargo xtask smoke` passes on Ubuntu under Xvfb.
-- `cargo xtask verify` and `cargo xtask smoke` pass on Windows, on the
-  hosted job or on the self-hosted runner. If neither exists yet, the PR
-  lists the Windows run as not run and M11.6 closes it.
-- A fresh agent following `CLAUDE.md` alone can run the harness.
-
-**Verify:** run both commands on both systems; record which Windows path was
-taken.
 
 ### M11.6 GPU runner workflow and baselines
 
@@ -339,8 +297,9 @@ scenes for later milestones.
 - With the runner registered, a merge to `main` produces a timing report.
 - A deliberate 10% slowdown on a PR with the label fails the job.
 - While `GPU_RUNNER` is unset, no GPU job is queued.
-- If M11.5 deferred the Windows run, `verify` and `smoke` pass on this
-  runner.
+- `verify` and `smoke` pass on this runner. M11.5 proved them on Windows
+  with lavapipe only; this is their first run on a real GPU, and on it
+  `verify` compares counters that nobody has compared on one yet.
 
 **Verify:** the deliberate-slowdown check, once the owner has registered the
 runner. Until then this task is test-proven only, and its PR says so.
@@ -1054,7 +1013,11 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Ctrl+D in the editor makes two copies (the hierarchy and the frame shortcuts both act on it), and no Duplicate has an undo entry | M18.2 |
 | A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
-| `cargo xtask verify` is not in `scripts/ci_local.ps1`, and its Windows run is unproven | M11.5 |
+| `verify` and `smoke` have run on Windows with lavapipe only. On a real GPU they are not run, and `verify`'s exact counters (`gpu_memory_bytes` above all) are not known to match there | M11.6, on the RTX 5080 runner; sooner if the owner runs `pwsh scripts/ci_local.ps1` |
+| `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
+| Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
+| The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
+| The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |
 | A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
 | Named, but opened by no test (the list is in `docs/KNOWLEDGE.md` ▸ Replay Gotchas ▸ "What no test opens"): a plugin's panel, parts of the graph editor that need a running graph or a key that does not fire, the Animation Player | M18, when those surfaces are next changed |
 | Shift with a letter never fires a shortcut: the pressed key arrives as `C`, the keymap binds `c`. Dead in the editor: the graph's Shift+C (comment) and Shift+W/A/S/D (align) | M18 |

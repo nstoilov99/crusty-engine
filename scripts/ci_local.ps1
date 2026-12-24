@@ -42,4 +42,10 @@ if (Get-Command bash -ErrorAction SilentlyContinue) {
     Write-Host "`n(skipping design lint: bash not found)" -ForegroundColor Yellow
 }
 
+# On this machine's own GPU. Here `verify` compares counters and checks that
+# each capture was drawn; images are compared on Linux, the reference
+# platform.
+Step "visual verification" { cargo xtask verify }
+Step "windowed smoke test" { cargo xtask smoke }
+
 Write-Host "`nFull gate passed." -ForegroundColor Green

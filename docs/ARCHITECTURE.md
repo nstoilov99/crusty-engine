@@ -1594,13 +1594,29 @@ cargo xtask smoke ──► one build per feature set (as verify)
 | The flag | `game_client/src/smoke.rs`, `main.rs` | `--smoke` counts frames, asks the window for a size 160x90 smaller after frame 60, and after frame 120 leaves the event loop. It ignores the user files, connects to no server and does not take the mouse. Windowed only. |
 | The verdict | `Smoke::finish`, then `Smoke::verdict` | Taken after the event loop has ended. Passes when the app started, all 120 frames ran, the render thread reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. `finish` stops the render thread first, so the frames still queued when the loop ended count too; taking the verdict inside the loop would miss them. |
 | Render thread health | `RenderHealth` in `rendering/render_thread.rs` | A count of presented frames and the first failure the thread met, readable from the main thread (`RenderThread::health`). The thread's failures go through `fault!`, which logs and records. |
-| The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and its own driver (written, not yet run: M11.5 part 2). |
+| The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
 
 A windowed game or editor that cannot start now exits 1, with or without
 `--smoke` (the benchmark runner's window is unchanged), and
 `RenderThread::shutdown` drops the response channel before it joins the
 thread: a render thread blocked on a full channel no longer keeps the
 process from exiting.
+
+**The swapchain follows the window, not the driver.** A driver may report a
+swapchain as out of date after a resize; lavapipe on Windows never does.
+When a packet's `window_dimensions` are not the swapchain's size, the render
+thread asks the window (`core::swapchain::window_extent`) and remakes the
+swapchain if the two really differ (`outgrown` in `render_thread.rs`).
+
+**On both systems in CI.** The Linux and the Windows job each end with
+`cargo xtask verify` and `cargo xtask smoke`, both on Mesa's lavapipe.
+
+| | Linux job | Windows job |
+|---|---|---|
+| Vulkan device | `mesa-vulkan-drivers` from Ubuntu | `scripts/ci_install_vulkan.ps1`: the LunarG SDK and lavapipe at fixed versions |
+| `verify` compares | counters and images | counters; each capture must be drawn at its size |
+| `smoke` window | a virtual display (`xvfb-run`) | the runner's desktop |
+| Device tests | required for `game_client` (`CRUSTY_REQUIRE_GPU_TESTS`) | the same, and the install step fails without a device |
 
 ## Future Architecture Plans
 

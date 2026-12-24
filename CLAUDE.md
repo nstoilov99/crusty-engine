@@ -42,7 +42,7 @@ Game World (Z-up)          Vulkan Render (Y-up)
    cargo xtask smoke    # the game and the editor in a real window: 120 frames, one resize; exit 0 = both passed
    ```
 
-   The full local gate on Linux (`bash scripts/ci_local.sh`) ends with both. They run on Mesa's software renderer (lavapipe), so a pass proves the engine's side and not a real GPU or Windows; a change to a golden (`tests/visual/golden/`) is itself something to review. Linux packages they need beyond the build's own: `mesa-vulkan-drivers vulkan-validationlayers xvfb libxkbcommon-x11-0`. A failure names the folder with the captures or the log. How to read one, add a scenario or drive the editor from a script: `docs/KNOWLEDGE.md` ▸ Visual Verification Gotchas, Replay Gotchas, Smoke Test Gotchas. To look at the running app yourself, use the `run-app` skill (`.claude/skills/run-app/SKILL.md`).
+   The full local gate (`bash scripts/ci_local.sh`, `pwsh scripts/ci_local.ps1`) ends with both, and so do the Linux and the Windows CI job. On Linux and in CI they run on Mesa's software renderer (lavapipe), so a pass proves the engine's side and not a real GPU; images are compared on Linux only. A change to a golden (`tests/visual/golden/`) is itself something to review. Linux packages they need beyond the build's own: `mesa-vulkan-drivers vulkan-validationlayers xvfb libxkbcommon-x11-0`. A failure names the folder with the captures or the log. How to read one, add a scenario or drive the editor from a script: `docs/KNOWLEDGE.md` ▸ Visual Verification Gotchas, Replay Gotchas, Smoke Test Gotchas, Windows Harness Gotchas. To look at the running app yourself, use the `run-app` skill (`.claude/skills/run-app/SKILL.md`).
 
 ## Key Documentation
 

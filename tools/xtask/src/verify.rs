@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use golden_image::{Image, compare, read_png, write_png};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
+use crate::project::{build, changed_files, project_files, target_dir};
 use crate::scenario::{self, Scenario};
 
 const NO_GOLDEN: &str = "no golden yet; look at the capture, then run with --bless";
@@ -167,15 +168,18 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     continue;
                 }
             };
-            if REFERENCE_PLATFORM {
-                let Reference { device, driver } = &capture.reference;
-                if !std::mem::replace(&mut announced, true) {
-                    println!("  on {device}, {driver}, {}", cpu_model());
-                }
-                if check_reference(recorded.as_ref(), &capture.reference, blessing_all)? {
-                    recorded = Some(capture.reference.clone());
-                    new_reference = recorded.clone();
-                }
+            // On every system the log says what drew. Only the reference
+            // platform holds it to the recorded driver; on the Windows job
+            // the install script is what makes it lavapipe.
+            let Reference { device, driver } = &capture.reference;
+            if !std::mem::replace(&mut announced, true) {
+                println!("  on {device}, {driver}, {}", cpu_model());
+            }
+            if REFERENCE_PLATFORM
+                && check_reference(recorded.as_ref(), &capture.reference, blessing_all)?
+            {
+                recorded = Some(capture.reference.clone());
+                new_reference = recorded.clone();
             }
             let mode = Mode {
                 bless: options.bless,
@@ -236,7 +240,9 @@ fn check(
     }
 
     if !images {
-        println!("  images  not compared on this system");
+        for frame in actual {
+            passed &= check_drawn(&frame.image, scenario, dirs)?;
+        }
         return Ok(passed);
     }
     for frame in actual {
@@ -246,6 +252,25 @@ fn check(
         remove_stale_frames(actual, &dirs.golden)?;
     }
     Ok(passed)
+}
+
+/// What can be said of a capture where there is no golden to compare it
+/// with: it has the size the scenario asked for, and something is in it.
+fn check_drawn(name: &str, scenario: &Scenario, dirs: &Dirs) -> Result<bool, String> {
+    let path = dirs.out.join(name);
+    let image = read_png(&path).map_err(at(&path))?;
+    let asked = [scenario.size.0, scenario.size.1];
+    let (pixels, _) = image.rgba().as_chunks::<4>();
+    let verdict = if image.size() != asked {
+        format!("is {:?}, the scenario asks for {asked:?}", image.size())
+    } else if pixels.iter().all(|pixel| Some(pixel) == pixels.first()) {
+        "is one colour: nothing was drawn".to_string()
+    } else {
+        println!("  {name}  drawn; not compared on this system");
+        return Ok(true);
+    };
+    println!("  {name}  FAILED  {verdict}\n    see {}", path.display());
+    Ok(false)
 }
 
 /// Compares one captured frame with its golden of the same name. A frame
@@ -375,67 +400,6 @@ fn check_reference(
     }
 }
 
-/// Every file under `dir` with its size and modification time: enough to
-/// see that a run wrote one.
-pub(crate) type Files = BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)>;
-
-fn files_of(root: &Path) -> Result<Files, String> {
-    let mut files = Files::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(&dir).map_err(at(&dir))? {
-            let path = entry.map_err(at(&dir))?.path();
-            let meta = fs::metadata(&path).map_err(at(&path))?;
-            if meta.is_dir() {
-                pending.push(path);
-            } else {
-                // Named from `root`, which is how a failure reports it.
-                let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                files.insert(name, (meta.len(), meta.modified().ok()));
-            }
-        }
-    }
-    Ok(files)
-}
-
-/// What a scripted run must leave as it found it: everything under
-/// `content/`, and the settings files beside it (`project.ron`, the layout
-/// and the window files), which Project Settings ▸ Save and its like write.
-pub(crate) fn project_files(root: &Path) -> Result<Files, String> {
-    let content = Path::new("content");
-    let mut files: Files = files_of(&root.join(content))?
-        .into_iter()
-        .map(|(name, stamp)| (content.join(name), stamp))
-        .collect();
-    for entry in fs::read_dir(root).map_err(at(root))? {
-        let path = entry.map_err(at(root))?.path();
-        if path.extension().is_none_or(|ext| ext != "ron") {
-            continue;
-        }
-        // Only now is the file looked at: nothing else in the root (a
-        // dangling link, a build's temporary file) can stop the check.
-        let meta = fs::metadata(&path).map_err(at(&path))?;
-        if meta.is_file() {
-            let name = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-            files.insert(name, (meta.len(), meta.modified().ok()));
-        }
-    }
-    Ok(files)
-}
-
-/// The files that were added, removed or written between two listings.
-pub(crate) fn changed_files(before: &Files, after: &Files) -> Vec<String> {
-    let mut changed: Vec<String> = before
-        .iter()
-        .filter(|(path, was)| after.get(*path) != Some(was))
-        .chain(after.iter().filter(|(path, _)| !before.contains_key(*path)))
-        .map(|(path, _)| path.display().to_string())
-        .collect();
-    changed.sort();
-    changed.dedup();
-    changed
-}
-
 /// The client's exit code when its script stopped the run
 /// (`game_client`'s `replay::ScriptFailed`).
 const SCRIPT_FAILED: i32 = 3;
@@ -477,76 +441,17 @@ fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Resul
     read_json(&file)?.ok_or_else(|| format!("the client wrote no {}", file.display()))
 }
 
-/// Builds the client and returns the binary. It uses the two commands CI
-/// and `ci_local` already run, so nothing is compiled a second time:
-/// `-p game_client` alone resolves other dependency features than
-/// `--workspace` does.
-pub(crate) fn build(root: &Path, features: &[String]) -> Result<PathBuf, String> {
-    let mut command = cargo();
-    command.current_dir(root).arg("build");
-    match features {
-        [] => command.arg("--workspace"),
-        _ => command.args(["-p", "game_client", "--features", &features.join(",")]),
-    };
-    // cargo says on stdout where the binary is; progress and compiler
-    // messages still go to the terminal.
-    command.args(["--bin", "game", "--message-format=json-render-diagnostics"]);
-    command.stdout(Stdio::piped()).stderr(Stdio::inherit());
-    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
-        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
-        command.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
-    }
-    let output = command
-        .output()
-        .map_err(|e| format!("cargo did not start: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("building the client failed ({})", output.status));
-    }
-    built_binary(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| "cargo built no `game` binary".to_string())
-}
-
-/// The `game` executable named in cargo's JSON build messages.
-fn built_binary(messages: &str) -> Option<PathBuf> {
-    let messages = messages
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok());
-    messages
-        .filter(|m: &serde_json::Value| m["target"]["name"] == "game")
-        .filter_map(|m| Some(PathBuf::from(m["executable"].as_str()?)))
-        .next_back()
-}
-
-fn cargo() -> Command {
-    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-}
-
-pub(crate) fn target_dir(root: &Path) -> Result<PathBuf, String> {
-    let output = cargo()
-        .current_dir(root)
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .output()
-        .map_err(|e| format!("cargo did not start: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("cargo metadata failed: {}", stderr.trim()));
-    }
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
-    match metadata["target_directory"].as_str() {
-        Some(dir) => Ok(PathBuf::from(dir)),
-        None => Err("cargo metadata names no target directory".into()),
-    }
-}
-
 /// Worth a line when two machines disagree: lavapipe compiles for the host
 /// CPU, and [`capture`] only removes the differences that are known.
 fn cpu_model() -> String {
     let info = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let model = info
         .lines()
-        .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1));
-    model.unwrap_or("unknown CPU").trim().to_string()
+        .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1))
+        .map(str::to_string);
+    // Windows has no such file, and names the CPU in its environment.
+    let model = model.or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok());
+    model.as_deref().unwrap_or("unknown CPU").trim().to_string()
 }
 
 /// `None` when the file does not exist.
@@ -607,8 +512,7 @@ mod tests {
 
     /// Empty output and golden folders for one test.
     fn dirs(test: &str) -> Dirs {
-        let base = std::env::temp_dir().join(format!("xtask_{test}_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = crate::project::scratch(test);
         let dirs = Dirs {
             out: base.join("out"),
             golden: base.join("golden"),
@@ -744,22 +648,6 @@ mod tests {
     }
 
     #[test]
-    fn the_binary_is_the_one_cargo_reports() {
-        let messages = r#"{"reason":"compiler-artifact","target":{"name":"rust_engine"},"executable":null}
-not json
-{"reason":"compiler-artifact","target":{"name":"game"},"executable":"/t/x86_64/debug/game"}
-{"reason":"build-finished","success":true}"#;
-        assert_eq!(
-            built_binary(messages),
-            Some(PathBuf::from("/t/x86_64/debug/game"))
-        );
-        assert_eq!(
-            built_binary(r#"{"reason":"build-finished","success":true}"#),
-            None
-        );
-    }
-
-    #[test]
     fn a_frame_of_another_size_fails_and_leaves_the_golden_beside_it() {
         let dirs = dirs("size");
         let scenario = scenario("demo", &[], &[0]);
@@ -818,12 +706,6 @@ not json
         tolerant.tolerance.channel = 1;
         assert_eq!(check(&tolerant, &counters, &dirs, VERIFY), Ok(true));
 
-        // Off the reference platform only the counters decide.
-        let counters_only = Mode {
-            images: false,
-            ..VERIFY
-        };
-        assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(true));
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
@@ -858,50 +740,35 @@ not json
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
-    /// What `verify` uses to see that a replay saved over tracked content.
+    /// Off the reference platform the counters decide, and a capture only
+    /// has to be a picture of the size the scenario asks for.
     #[test]
-    fn a_file_a_run_wrote_added_or_removed_is_named() {
-        let dir = dirs("content").out;
-        fs::create_dir_all(dir.join("scenes")).expect("a directory");
-        let write = |name: &str, text: &str| fs::write(dir.join(name), text).expect("writable");
-        write("scenes/kept.scene", "same");
-        write("scenes/saved.scene", "before");
-        write("removed.graph", "x");
-        let before = files_of(&dir).expect("listed");
-        assert_eq!(changed_files(&before, &before), Vec::<String>::new());
+    fn where_images_are_not_compared_a_capture_must_still_be_drawn() {
+        let dirs = dirs("drawn");
+        let scenario = scenario("demo", &[], &[0]);
+        let counters = [frame(0, &[("draw_calls", 6)])];
+        write_json(&dirs.golden.join("counters.json"), &counters).expect("counters");
+        let counters_only = Mode {
+            bless: false,
+            images: false,
+        };
+        let capture = dirs.out.join("frame_00000.png");
 
-        // A different length, so the test does not rest on the clock.
-        write("scenes/saved.scene", "after a save");
-        write("new.curve", "y");
-        fs::remove_file(dir.join("removed.graph")).expect("removable");
-        let after = files_of(&dir).expect("listed");
-        let changed = changed_files(&before, &after);
-        let saved = Path::new("scenes")
-            .join("saved.scene")
-            .display()
-            .to_string();
-        assert_eq!(changed, ["new.curve", "removed.graph", saved.as_str()]);
-    }
+        // One colour all over, as a frame nothing was drawn in would be.
+        write_png(&capture, &grey(50)).expect("capture");
+        assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(false));
 
-    /// The settings files beside `content/` are watched too, and nothing
-    /// else there is.
-    #[test]
-    fn a_settings_file_a_run_wrote_is_named() {
-        let root = dirs("project").out;
-        fs::create_dir_all(root.join("content")).expect("a directory");
-        fs::create_dir_all(root.join("target")).expect("a directory");
-        let write = |name: &str, text: &str| fs::write(root.join(name), text).expect("writable");
-        write("content/a.scene", "scene");
-        write("project.ron", "()");
-        write("target/build.ron", "()");
-        write("notes.txt", "x");
-        let before = project_files(&root).expect("listed");
+        let mut pixels = [50, 50, 50, 255].repeat(8);
+        pixels[0] = 200;
+        write_png(&capture, &Image::new([4, 2], pixels).expect("4x2")).expect("capture");
+        assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(true));
 
-        write("project.ron", "(name: \"saved\")");
-        write("target/build.ron", "(changed: true)");
-        write("notes.txt", "changed");
-        let after = project_files(&root).expect("listed");
-        assert_eq!(changed_files(&before, &after), ["project.ron"]);
-        let _ = fs::remove_dir_all(&root);
+        let mut wider = scenario.clone();
+        wider.size = (8, 2);
+        assert_eq!(check(&wider, &counters, &dirs, counters_only), Ok(false));
+
+        fs::remove_file(&capture).expect("removable");
+        assert!(check(&scenario, &counters, &dirs, counters_only).is_err());
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 }
