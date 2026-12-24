@@ -5,7 +5,7 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
-use crate::engine::rendering::common::gpu_context::GpuContext;
+use crate::engine::rendering::common::gpu_context::{present, GpuContext};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
@@ -650,7 +650,7 @@ impl RenderThread {
                             );
                             continue;
                         };
-                        let _submit_guard =
+                        let submit_guard =
                             crate::engine::rendering::common::gpu_context::lock_queue_submit();
                         if let Some(future) = future {
                             if let Err(e) = future.flush() {
@@ -660,16 +660,15 @@ impl RenderThread {
                             } else {
                                 palette_guard.set_gpu_flushed();
                                 unsafe { future.signal_finished() };
-                                let present = future
-                                    .then_swapchain_present(
-                                        gpu.queue.clone(),
-                                        SwapchainPresentInfo::swapchain_image_index(
-                                            swapchain,
-                                            image_index,
-                                        ),
-                                    )
-                                    .then_signal_fence_and_flush();
-                                match present {
+                                match present(
+                                    &submit_guard,
+                                    future,
+                                    gpu.queue.clone(),
+                                    SwapchainPresentInfo::swapchain_image_index(
+                                        swapchain,
+                                        image_index,
+                                    ),
+                                ) {
                                     Ok(fence) => {
                                         health.count_presented();
                                         Some(fence.boxed())
@@ -786,7 +785,7 @@ impl RenderThread {
                 // (G-buffer, plankton buffers) across frames, and vulkano's
                 // cross-submission tracking would reject the overlap. Same-queue
                 // submission order serializes execution in practice.
-                let _submit_guard =
+                let submit_guard =
                     crate::engine::rendering::common::gpu_context::lock_queue_submit();
                 if let Some(future) = future {
                     if let Err(e) = future.flush() {
@@ -795,13 +794,12 @@ impl RenderThread {
                     } else {
                         palette_guard.set_gpu_flushed();
                         unsafe { future.signal_finished() };
-                        let present = future
-                            .then_swapchain_present(
-                                gpu.queue.clone(),
-                                SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),
-                            )
-                            .then_signal_fence_and_flush();
-                        match present {
+                        match present(
+                            &submit_guard,
+                            future,
+                            gpu.queue.clone(),
+                            SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),
+                        ) {
                             Ok(f) => {
                                 health.count_presented();
                                 fence_slots[slot] = Some((packet.frame_number, f.boxed()));

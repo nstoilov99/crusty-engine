@@ -20,7 +20,7 @@ use vulkano::command_buffer::PrimaryAutoCommandBuffer;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use vulkano::swapchain::{self, Surface, Swapchain, SwapchainPresentInfo};
+use vulkano::swapchain::{self, PresentFuture, Surface, Swapchain, SwapchainPresentInfo};
 use vulkano::sync::future::FenceSignalFuture;
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
@@ -32,6 +32,7 @@ use super::dock_crusty::{self, DockArea};
 use super::dock_layout::EditorTab;
 use crate::engine::core::swapchain::{create_swapchain, recreate_swapchain};
 use crate::engine::gui::crusty::{CrustyGui, CrustyRenderer};
+use crate::engine::rendering::common::gpu_context::present;
 
 /// Request to spawn a float window for a torn-off tab, produced by the main
 /// dock when a drag is released over no drop target.
@@ -57,7 +58,7 @@ pub struct CrustyFloatWindow {
     swapchain: Arc<Swapchain>,
     images: Vec<Arc<Image>>,
     recreate_swapchain: bool,
-    previous_frame_end: Option<FenceSignalFuture<Box<dyn GpuFuture>>>,
+    previous_frame_end: Option<FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>>,
     pub gui: CrustyGui,
     renderer: CrustyRenderer,
     /// This window's own icon uploads (TextureIds are registry-local).
@@ -501,7 +502,7 @@ impl CrustyFloatWindow {
         let future = pre
             .then_execute(queue.clone(), cb)
             .map_err(|e| format!("crusty float window execute failed: {e:?}"))?;
-        let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
+        let submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
         if let Err(e) = future.flush() {
             log::error!("crusty float window flush failed: {e:?}");
             // SAFETY: flush attempted — mark finished so the CBEF drop can't
@@ -513,14 +514,12 @@ impl CrustyFloatWindow {
         // SAFETY: flush succeeded — all CBs submitted.
         unsafe { future.signal_finished() };
 
-        let present = future
-            .then_swapchain_present(
-                queue.clone(),
-                SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
-            )
-            .boxed()
-            .then_signal_fence_and_flush();
-        match present {
+        match present(
+            &submit_guard,
+            future.boxed(),
+            queue.clone(),
+            SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
+        ) {
             Ok(f) => self.previous_frame_end = Some(f),
             Err(e) => {
                 log::warn!("crusty float window present failed: {e:?}");
