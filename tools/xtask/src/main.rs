@@ -1,6 +1,7 @@
 //! `cargo xtask <command>`: the repository's automation, as one program for
 //! Linux and Windows. Each command is a module.
 
+mod bench;
 mod project;
 mod scenario;
 mod smoke;
@@ -10,7 +11,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask verify [--bless] [scenario…]\n       cargo xtask smoke";
+const USAGE: &str = "usage: cargo xtask verify [--bless] [scenario…]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]";
 
 /// Puts the file's path in front of an error: `.map_err(at(path))`.
 fn at<E: Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
@@ -22,6 +23,7 @@ fn main() -> ExitCode {
     let result = match args.split_first() {
         Some((command, rest)) if command == "verify" => verify::run(rest),
         Some((command, rest)) if command == "smoke" => smoke::run(rest),
+        Some((command, rest)) if command == "bench" => bench::run(rest),
         _ => Err(USAGE.to_string()),
     };
     match result {

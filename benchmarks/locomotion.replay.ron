@@ -1,0 +1,16 @@
+// Walk a square in the locomotion demo, with a jump on each side, so the
+// character ends near where it began.
+(steps: [
+    (frame: 5, do: KeyDown(KeyW)),
+    (frame: 100, do: Tap(key: Space)),
+    (frame: 245, do: KeyUp(KeyW)),
+    (frame: 245, do: KeyDown(KeyD)),
+    (frame: 340, do: Tap(key: Space)),
+    (frame: 485, do: KeyUp(KeyD)),
+    (frame: 485, do: KeyDown(KeyS)),
+    (frame: 580, do: Tap(key: Space)),
+    (frame: 725, do: KeyUp(KeyS)),
+    (frame: 725, do: KeyDown(KeyA)),
+    (frame: 820, do: Tap(key: Space)),
+    (frame: 955, do: KeyUp(KeyA)),
+])

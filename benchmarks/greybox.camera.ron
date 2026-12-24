@@ -1,0 +1,11 @@
+// Look around and climb over one cell of the greybox world. Z-up, seconds
+// of the run. The world streams around the camera, so it stays inside the
+// cell it starts in (x -64 to 0, y 0 to 64): no cell loads while frames are
+// measured, and disk reads stay out of the CPU time.
+(keys: [
+    (at: 0.0, from: (-24.0, 4.0, 14.0), to: (40.0, 4.0, 5.0)),
+    (at: 4.0, from: (-8.0, 32.0, 20.0), to: (110.0, 90.0, 0.0)),
+    (at: 8.0, from: (-32.0, 56.0, 45.0), to: (60.0, -20.0, 0.0)),
+    (at: 12.0, from: (-56.0, 32.0, 60.0), to: (0.0, 32.0, 0.0)),
+    (at: 16.0, from: (-24.0, 4.0, 14.0), to: (40.0, 4.0, 5.0)),
+])

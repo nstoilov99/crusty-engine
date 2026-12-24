@@ -1,0 +1,32 @@
+// What `cargo xtask bench` measures. Each scene is a headless run of the
+// standalone client, release build, at a quality preset (`presets/`). The
+// same frames are drawn every time, so a frame can be compared with itself.
+//
+// `args` are more arguments for the client. Changing a scene changes what
+// its numbers mean: bless the baseline again.
+[
+    // The smallest frame: one character, a few boxes, a shadow map.
+    (
+        name: "locomotion",
+        scene: "scenes/locomotion_demo.scene",
+        preset: "floor",
+        frames: 960,
+        args: ["--replay", "benchmarks/locomotion.replay.ron"],
+    ),
+    // The streamed world, seen from a camera that flies through it.
+    (
+        name: "greybox",
+        scene: "scenes/greybox.scene",
+        preset: "floor",
+        frames: 960,
+        args: ["--camera-path", "benchmarks/greybox.camera.ron"],
+    ),
+    // Skinned characters, for a frame with real work on the GPU.
+    (
+        name: "crowd",
+        scene: "scenes/locomotion_demo.scene",
+        preset: "floor",
+        frames: 960,
+        args: ["--stress-anim", "100"],
+    ),
+]
