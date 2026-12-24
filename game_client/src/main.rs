@@ -9,6 +9,8 @@ mod app;
 mod asset_resolve;
 mod bench;
 mod benchmark_runner;
+#[cfg(not(feature = "editor"))]
+mod camera_path;
 mod game_setup;
 mod headless;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
@@ -701,14 +703,14 @@ fn run_headless(
             // The last finished frame's tree: for an input step, the one
             // it was looked up in.
             if let (Some(path), Some(json)) = (options.failure_dump(), app.ui_json()) {
-                headless::write_ui_dump(&path, &json)?;
+                headless::write_text(&path, &json)?;
             }
             return Err(replay::ScriptFailed(why).into());
         }
     }
     if let Some(path) = &options.dump_ui {
         let json = app.ui_json().ok_or("--dump-ui: this build has no UI")?;
-        headless::write_ui_dump(path, &json)?;
+        headless::write_text(path, &json)?;
     }
     app.finish_headless()
 }

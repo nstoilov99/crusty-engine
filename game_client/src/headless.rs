@@ -10,12 +10,20 @@
 //! captured frame with its `RenderCounters`, under the settings and the
 //! device the run used. Two runs with the same arguments on one machine
 //! write the same bytes.
+//!
+//! `--timings out.json` writes what every frame cost: main thread, render
+//! thread, and the GPU time of each pass. `--preset floor` takes the size
+//! and the post-processing from `presets/floor.ron`, and `--camera-path`
+//! flies the camera (`crate::camera_path`). These three are for
+//! `cargo xtask bench` and work in the standalone build only.
 
 use crate::bench::arg_value;
 use crate::replay::Replay;
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
 use rust_engine::engine::rendering::frame_packet::FrameOutput;
+use rust_engine::engine::rendering::gpu_timer::FrameTimings;
+use rust_engine::engine::rendering::quality::QualityPreset;
 use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
 use rust_engine::engine::rendering::RenderCounters;
 use rust_engine::Renderer;
@@ -23,6 +31,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
@@ -36,7 +45,13 @@ const HEADLESS_ONLY: &[&str] = &[
     "--capture-frames",
     "--replay",
     "--dump-ui",
+    "--timings",
+    "--preset",
+    "--camera-path",
 ];
+
+/// Flags the editor build refuses: its frame is the editor's, not the game's.
+const STANDALONE_ONLY: &[&str] = &["--timings", "--preset", "--camera-path"];
 
 #[derive(Debug, Clone)]
 pub struct HeadlessOptions {
@@ -59,6 +74,13 @@ pub struct HeadlessOptions {
     /// Names for captured frames, from the replay's `Capture` steps:
     /// frame 40 named `undone` is written as `frame_00040_undone.png`.
     pub capture_names: BTreeMap<u64, String>,
+    /// `--timings`: where to write what each frame cost.
+    pub timings: Option<PathBuf>,
+    /// `--preset`: the size and post-processing, by the preset's name.
+    pub preset: Option<(String, QualityPreset)>,
+    /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub camera_path: Option<PathBuf>,
 }
 
 /// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
@@ -92,13 +114,28 @@ impl HeadlessOptions {
             }
         }
 
-        let size = match arg_value(args, "--size") {
-            Some(v) => v
+        if cfg!(feature = "editor") {
+            let given = |name: &&&str| arg_value(args, name).is_some();
+            if let Some(name) = STANDALONE_ONLY.iter().find(given) {
+                return Err(format!("{name} needs the standalone build"));
+            }
+        }
+        let preset = match arg_value(args, "--preset") {
+            Some(name) => {
+                let preset = QualityPreset::load(&name).map_err(|e| format!("--preset: {e}"))?;
+                Some((name, preset))
+            }
+            None => None,
+        };
+        let size = match (arg_value(args, "--size"), &preset) {
+            (Some(_), Some(_)) => return Err("--size: the preset sets the size".into()),
+            (Some(v), None) => v
                 .split_once('x')
                 .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
                 .filter(|[w, h]: &[u32; 2]| *w > 0 && *h > 0)
                 .ok_or(format!("--size: expected WxH, got '{v}'"))?,
-            None => [1280, 720],
+            (None, Some((_, preset))) => preset.size,
+            (None, None) => [1280, 720],
         };
         let frames: u64 = parsed(args, "--frames", 1)?;
         let dt: f32 = parsed(args, "--dt", 1.0 / 60.0)?;
@@ -133,6 +170,9 @@ impl HeadlessOptions {
             replay: arg_value(args, "--replay").map(PathBuf::from),
             dump_ui: arg_value(args, "--dump-ui").map(PathBuf::from),
             capture_names: BTreeMap::new(),
+            timings: arg_value(args, "--timings").map(PathBuf::from),
+            preset,
+            camera_path: arg_value(args, "--camera-path").map(PathBuf::from),
         }))
     }
 }
@@ -176,18 +216,18 @@ impl HeadlessOptions {
         OffscreenConfig {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
-            timings: false,
+            timings: self.timings.is_some(),
         }
     }
 }
 
-/// Write a UI tree to `path`, making the folder it is in.
-pub fn write_ui_dump(path: &std::path::Path, json: &str) -> Result<(), String> {
+/// Write `text` to `path`, making the folder it is in.
+pub fn write_text(path: &std::path::Path, text: &str) -> Result<(), String> {
     let at = |e: std::io::Error| format!("{}: {e}", path.display());
     if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(folder).map_err(at)?;
     }
-    std::fs::write(path, json).map_err(at)
+    std::fs::write(path, text).map_err(at)
 }
 
 /// How the client was started: with a window, or headless. Becomes an
@@ -251,6 +291,8 @@ impl<'a> Start<'a> {
                 size: options.size,
                 capture: CaptureSink::new(options, renderer.gpu.device.physical_device()),
                 counters: RenderCounters::default(),
+                timings: TimingSink::new(options, renderer.gpu.device.physical_device())
+                    .map(Box::new),
             },
         }
     }
@@ -267,6 +309,8 @@ pub enum Output {
         /// The counters of the frame that finished last, for a replay's
         /// `AssertCounter`.
         counters: RenderCounters,
+        /// `--timings`.
+        timings: Option<Box<TimingSink>>,
     },
 }
 
@@ -290,6 +334,18 @@ impl Output {
         }
     }
 
+    /// The main thread starts a frame: from here its time counts.
+    #[cfg(not(feature = "editor"))]
+    pub fn begin_frame(&mut self) {
+        if let Output::Headless {
+            timings: Some(sink),
+            ..
+        } = self
+        {
+            sink.started = Instant::now();
+        }
+    }
+
     /// Headless: block until the render thread has finished `frame_number`
     /// and write it if it was requested, so the next frame starts only once
     /// this one is on disk. With a window the render thread runs ahead.
@@ -301,9 +357,21 @@ impl Output {
         match self {
             Output::Window(_) => Ok(()),
             Output::Headless {
-                capture, counters, ..
+                capture,
+                counters,
+                timings,
+                ..
             } => {
-                let frame = render_thread.wait_frame_finished(frame_number)?;
+                let main_thread = timings.as_ref().map(|sink| sink.started.elapsed());
+                let mut frame = render_thread.wait_frame_finished(frame_number)?;
+                if let (Some(sink), Some(cpu)) = (timings, main_thread) {
+                    let render = frame.timings.take();
+                    sink.frames.push(TimedFrame {
+                        cpu_ms: cpu.as_secs_f64() * 1e3,
+                        render: render.ok_or("the render thread timed nothing")?,
+                        counters: frame.counters.clone(),
+                    });
+                }
                 *counters = frame.counters.clone();
                 capture.record(frame_number, frame)
             }
@@ -324,8 +392,69 @@ impl Output {
     pub fn finish(&self) -> Result<(), Box<dyn std::error::Error>> {
         match self {
             Output::Window(_) => Ok(()),
-            Output::Headless { capture, .. } => capture.finish(),
+            Output::Headless {
+                capture, timings, ..
+            } => {
+                if let Some(sink) = timings {
+                    sink.write()?;
+                }
+                capture.finish()
+            }
         }
+    }
+}
+
+/// Collects what each frame cost, and writes `--timings` at the end.
+pub struct TimingSink {
+    path: PathBuf,
+    preset: Option<String>,
+    run: Run,
+    /// When the main thread began the frame it is working on.
+    started: Instant,
+    frames: Vec<TimedFrame>,
+}
+
+/// One frame in the `--timings` file.
+#[derive(Serialize)]
+struct TimedFrame {
+    /// The main thread's work, up to handing the frame over.
+    cpu_ms: f64,
+    #[serde(flatten)]
+    render: FrameTimings,
+    /// What it drew: a frame compares only with one that drew the same.
+    counters: RenderCounters,
+}
+
+/// The `--timings` file, read by `cargo xtask bench`.
+#[derive(Serialize)]
+struct TimingsFile<'a> {
+    #[serde(flatten)]
+    run: &'a Run,
+    preset: Option<&'a str>,
+    frames: &'a [TimedFrame],
+}
+
+impl TimingSink {
+    fn new(
+        options: &HeadlessOptions,
+        device: &vulkano::device::physical::PhysicalDevice,
+    ) -> Option<Self> {
+        Some(Self {
+            path: options.timings.clone()?,
+            preset: options.preset.as_ref().map(|(name, _)| name.clone()),
+            run: Run::new(options, device),
+            started: Instant::now(),
+            frames: Vec::new(),
+        })
+    }
+
+    fn write(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let file = TimingsFile {
+            run: &self.run,
+            preset: self.preset.as_deref(),
+            frames: &self.frames,
+        };
+        Ok(write_text(&self.path, &serde_json::to_string(&file)?)?)
     }
 }
 
@@ -338,7 +467,8 @@ pub struct CaptureSink {
     captured: Vec<Captured>,
 }
 
-/// The settings and device a run used: the head of `counters.json`.
+/// The settings and device a run used: the head of `counters.json` and of
+/// the `--timings` file.
 #[derive(Serialize)]
 struct Run {
     size: [u32; 2],
@@ -346,6 +476,19 @@ struct Run {
     seed: u64,
     device: String,
     driver: String,
+}
+
+impl Run {
+    fn new(options: &HeadlessOptions, device: &vulkano::device::physical::PhysicalDevice) -> Self {
+        let properties = device.properties();
+        Self {
+            size: options.size,
+            dt: options.dt,
+            seed: options.seed,
+            device: properties.device_name.clone(),
+            driver: properties.driver_info.clone().unwrap_or_default(),
+        }
+    }
 }
 
 /// One captured frame in `counters.json`.
@@ -379,18 +522,11 @@ impl CaptureSink {
         options: &HeadlessOptions,
         device: &vulkano::device::physical::PhysicalDevice,
     ) -> Self {
-        let properties = device.properties();
         Self {
             dir: options.capture_dir.clone(),
             wanted: options.capture_frames.clone(),
             names: options.capture_names.clone(),
-            run: Run {
-                size: options.size,
-                dt: options.dt,
-                seed: options.seed,
-                device: properties.device_name.clone(),
-                driver: properties.driver_info.clone().unwrap_or_default(),
-            },
+            run: Run::new(options, device),
             captured: Vec::new(),
         }
     }
@@ -538,7 +674,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("crusty_ui_dump_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let file = folder.join("deep").join("ui.json");
-        write_ui_dump(&file, "{}\n").expect("written");
+        write_text(&file, "{}\n").expect("written");
         assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), Some("{}\n"));
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -565,6 +701,44 @@ mod tests {
             list.extend(bad);
             let error = HeadlessOptions::from_args(&args(&list)).expect_err("rejected");
             assert!(error.contains(names), "{error}");
+        }
+    }
+
+    #[cfg(not(feature = "editor"))]
+    #[test]
+    fn a_bench_run_names_its_files_and_its_preset_sets_the_size() {
+        let options = HeadlessOptions::from_args(&args(&[
+            "game",
+            "--headless",
+            "--timings",
+            "out.json",
+            "--camera-path",
+            "fly.ron",
+        ]))
+        .expect("parses")
+        .expect("headless");
+        assert_eq!(options.timings, Some(PathBuf::from("out.json")));
+        assert_eq!(options.camera_path, Some(PathBuf::from("fly.ron")));
+        assert!(options.offscreen().timings);
+
+        let list = ["game", "--headless", "--preset", "no_such"];
+        let error = HeadlessOptions::from_args(&args(&list)).expect_err("rejected");
+        assert!(
+            error.contains("--preset") && error.contains("no_such.ron"),
+            "{error}"
+        );
+    }
+
+    #[cfg(feature = "editor")]
+    #[test]
+    fn the_editor_build_refuses_the_flags_of_a_bench_run() {
+        for flag in STANDALONE_ONLY {
+            let error = HeadlessOptions::from_args(&args(&["game", "--headless", flag, "x"]))
+                .expect_err("rejected");
+            assert!(
+                error.contains(flag) && error.contains("standalone"),
+                "{error}"
+            );
         }
     }
 

@@ -2172,13 +2172,13 @@ pub struct LightUniformData {
 unsafe impl bytemuck::Pod for LightUniformData {}
 unsafe impl bytemuck::Zeroable for LightUniformData {}
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ExposureMode {
     Auto,
     Manual(f32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ToneMapMode {
     Reinhard,
     AcesFilmic,
@@ -2186,10 +2186,12 @@ pub enum ToneMapMode {
 
 /// Post-processing knobs consumed by the deferred renderer each frame.
 ///
-/// Reaches the render thread as `FramePacket::post_processing` — today the
-/// packet builders always use `Default`, so a future settings page (Editor
-/// Preferences / Project Settings) plugs in by writing these fields on the
-/// packet before send.
+/// Reaches the render thread as `FramePacket::post_processing`. The packet
+/// builders use `Default`, and a quality preset replaces it
+/// (`rendering::quality`). A future settings page (Editor Preferences /
+/// Project Settings) plugs in the same way, before the packet is sent.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PostProcessingSettings {
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,

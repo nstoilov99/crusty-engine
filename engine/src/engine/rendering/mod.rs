@@ -6,6 +6,7 @@ pub mod frame_packet;
 pub mod gpu_timer;
 pub mod graph;
 pub mod pipeline_registry;
+pub mod quality;
 pub mod render_target;
 pub mod render_thread;
 #[cfg(feature = "editor")]
