@@ -47,6 +47,7 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
+use vulkano::query::QueryPool;
 use winit::event::WindowEvent;
 
 /// Glyph shaper/atlas shared between the main-thread layout pass and the
@@ -397,6 +398,16 @@ impl CrustyRenderer {
         Ok(self
             .renderer
             .render(&mut text, view, paint, backdrop, clear))
+    }
+
+    /// Write a timestamp after the last command of the next frame.
+    ///
+    /// # Safety
+    ///
+    /// As for [`TargetRenderer::timestamp_next_frame`].
+    pub unsafe fn timestamp_next_frame(&mut self, pool: Arc<QueryPool>, query: u32) {
+        // SAFETY: the caller answers for the query.
+        unsafe { self.renderer.timestamp_next_frame(pool, query) }
     }
 
     /// Register an engine image view (viewport render target, thumbnail) so

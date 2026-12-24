@@ -176,6 +176,7 @@ impl HeadlessOptions {
         OffscreenConfig {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
+            timings: false,
         }
     }
 }

@@ -1,6 +1,7 @@
 use super::pass_node::{PassBuilder, PassContext, PassIndex, PassNode};
 use super::resource::{ResourceDesc, ResourceId, ResourceKind, ResourceTable};
 use crate::engine::rendering::error::RenderError;
+use crate::engine::rendering::gpu_timer::GpuTimer;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
@@ -168,9 +169,12 @@ impl<'exec> RenderGraph<'exec> {
     /// - an executor returning an error → wrapped with the pass name;
     /// - (debug builds) an executor that marked a read/write it did not
     ///   declare in setup → error naming pass and resource.
+    ///
+    /// `timer` gets a mark after every pass, under the pass's name.
     pub fn execute(
         &mut self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        mut timer: Option<&mut GpuTimer>,
     ) -> Result<(), RenderError> {
         let executors = &mut self.executors;
         let passes = &self.passes;
@@ -193,6 +197,10 @@ impl<'exec> RenderGraph<'exec> {
 
             #[cfg(debug_assertions)]
             Self::check_touches(&passes[idx], &ctx, resources)?;
+
+            if let Some(timer) = timer.as_deref_mut() {
+                timer.mark(builder, name)?;
+            }
         }
         Ok(())
     }
