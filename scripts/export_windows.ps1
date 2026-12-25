@@ -47,6 +47,10 @@ if ($Target -eq "mp-client") {
         Write-Host "ERROR: invalid server URI '$ServerUri'" -ForegroundColor Red
         exit 1
     }
+    if (($Features -split ',').Trim() -notcontains 'net') {
+        Write-Host "ERROR: -Target mp-client needs the feature 'net'; -Features is '$Features'" -ForegroundColor Red
+        exit 1
+    }
 }
 
 Write-Host "=== Rust Game Engine - Windows Export ===" -ForegroundColor Cyan

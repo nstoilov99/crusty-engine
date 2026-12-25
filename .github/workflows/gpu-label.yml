@@ -25,4 +25,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/gpu-check"
+        # Asked again: with two pushes in a row, the first run took it off.
+        run: |
+          url="repos/$GITHUB_REPOSITORY/issues/$PR/labels"
+          labels=$(gh api "$url" --jq '.[].name')
+          if grep -qx gpu-check <<<"$labels"; then
+            gh api -X DELETE "$url/gpu-check"
+          fi

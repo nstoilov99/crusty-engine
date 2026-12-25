@@ -89,7 +89,6 @@ src/engine/
 │   └── render_adapter.rs   # Z-up ↔ Y-up conversion
 │
 ├── camera/         # Camera systems
-│   ├── camera_2d.rs
 │   └── camera_3d.rs
 │
 ├── input/          # Input handling
