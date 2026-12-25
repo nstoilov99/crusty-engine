@@ -25,5 +25,8 @@ fn launch(port: u16, module: &str) -> Result<(), String> {
     if output.status.success() {
         return Ok(());
     }
-    Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    // The compiler writes there too; the reason is at the end.
+    let text = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<_> = text.lines().collect();
+    Err(lines[lines.len().saturating_sub(20)..].join("\n"))
 }

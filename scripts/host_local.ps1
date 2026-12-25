@@ -12,6 +12,7 @@ param(
     [switch]$Wipe
 )
 
+$ErrorActionPreference = "Stop" # also when cargo is not found
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $Port = 3100
 $ServerUri = "http://127.0.0.1:$Port"

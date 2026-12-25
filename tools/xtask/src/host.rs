@@ -36,7 +36,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--module" => parsed.module = value()?.clone(),
             "--port" => {
                 let port = value()?;
-                parsed.port = port.parse().map_err(|_| format!("'{port}' is no port"))?;
+                let number = port.parse().ok().filter(|port| *port != 0);
+                parsed.port = number.ok_or(format!("'{port}' is no port"))?;
             }
             "--wipe" => parsed.wipe = true,
             "--stop" => parsed.stop = true,
@@ -80,6 +81,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let root = crate::project::root();
     // Not under the target directory: `cargo clean` must not delete players.
     let dir = root.join(".spacetime").join(args.port.to_string());
+    fs::create_dir_all(&dir).map_err(at(&dir))?;
+    // The editor can ask for a publish while another one runs. Held until this
+    // program ends.
+    let lock = dir.join("lock");
+    let lock = fs::File::create(&lock).map_err(at(&lock))?;
+    lock.lock().map_err(|e| format!("cannot lock: {e}"))?;
     let server = Server::new(dir, args.port);
     if args.stop {
         println!(
@@ -122,7 +129,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     {
         check(rows)?;
     }
-    server.publish(&root.join("server/game_module"), module, args.wipe)?;
+    server.publish_shown(&root.join("server/game_module"), module, args.wipe)?;
     // The build id has a reducer of its own, because `init` does not run again.
     server.call(module, "set_build_id", &[])?;
     check(protocol()?)?;
@@ -178,6 +185,7 @@ mod tests {
         for wrong in [
             "--port",
             "--port x",
+            "--port 0",
             "--wipe --stop",
             "extra",
             "--module --delete-data=always",

@@ -874,3 +874,17 @@ fn cell_border_wiggle_does_not_thrash_interest() {
     );
     m.leave();
 }
+
+/// Every local server has keys of its own, so after another checkout's server
+/// took the port, or a new one was made, the stored login is worth nothing.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn a_refused_login_is_replaced() {
+    let stored =
+        || spacetimedb_sdk::credentials::File::new("rust-engine-rust-engine-dev-host-3100-acc-old");
+    stored().save("no login of this server").expect("writable");
+    Bot::enter("acc-old").leave();
+    let token = stored().load().expect("readable").expect("a new login");
+    Bot::enter("acc-old").leave();
+    assert_eq!(stored().load().expect("readable"), Some(token), "kept");
+}

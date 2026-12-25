@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use game_shared::net::protocol::{
-    ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr, WorldSnapshot,
+    local_port, ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr,
+    WorldSnapshot,
 };
 use game_shared::net::schema::{version_compatible, PROTOCOL_VERSION};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
@@ -419,11 +420,17 @@ impl SpacetimeNetClient {
             .map(|id| id.to_hex().to_string())
     }
 
-    fn credentials_key(&self, module: &str) -> String {
-        match &self.net_id {
-            Some(id) => format!("rust-engine-{module}-{id}"),
-            None => format!("rust-engine-{module}"),
+    /// A server on this machine has logins of its own: it refuses the ones of
+    /// another server, and a refused one is deleted.
+    fn credentials_key(&self, addr: &ModuleAddr) -> String {
+        let mut key = format!("rust-engine-{}", addr.module);
+        if let Some(port) = local_port(&addr.host) {
+            key += &format!("-host-{port}");
         }
+        if let Some(id) = &self.net_id {
+            key += &format!("-{id}");
+        }
+        key
     }
 
     /// The SDK has no delete API; remove the token file it writes under
@@ -724,7 +731,7 @@ impl NetClient for SpacetimeNetClient {
         self.flags = Arc::new(Flags::default());
         self.pending.clear();
 
-        let key = self.credentials_key(&addr.module);
+        let key = self.credentials_key(addr);
         self.credentials_key = Some(key.clone());
         let token = match credentials::File::new(key.clone()).load() {
             Ok(t) => t,
@@ -773,6 +780,16 @@ impl NetClient for SpacetimeNetClient {
                 self.conn = Some(conn);
                 self.state = ConnectionState::Connecting;
                 self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+            }
+            // Contract §4.1, for the usual case: the server answers the
+            // handshake with a 401, which arrives here and in no callback.
+            // The second attempt has no token, so there is no third.
+            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
+                log::warn!("stored login refused; connecting with a new one");
+                if let Some(key) = &self.credentials_key {
+                    Self::delete_credentials(key);
+                }
+                self.connect(addr);
             }
             Err(e) => {
                 self.state = ConnectionState::Disconnected;
@@ -1085,5 +1102,31 @@ impl NetClient for SpacetimeNetClient {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two local servers must not take each other's logins, for a named
+    /// player either.
+    #[test]
+    fn each_local_port_has_logins_of_its_own() {
+        let key = |host: &str, id: Option<&str>| {
+            let mut client = SpacetimeNetClient::new();
+            client.net_id = id.map(String::from);
+            client.credentials_key(&ModuleAddr {
+                host: host.into(),
+                module: "m".into(),
+            })
+        };
+        let (one, two) = ("http://127.0.0.1:3100", "http://127.0.0.1:3101");
+        assert_eq!(key(one, None), "rust-engine-m-host-3100");
+        assert_eq!(key(one, Some("p1")), "rust-engine-m-host-3100-p1");
+        assert_eq!(key(two, Some("p1")), "rust-engine-m-host-3101-p1");
+        let elsewhere = "https://maincloud.spacetimedb.com";
+        assert_eq!(key(elsewhere, None), "rust-engine-m");
+        assert_eq!(key(elsewhere, Some("p1")), "rust-engine-m-p1");
     }
 }

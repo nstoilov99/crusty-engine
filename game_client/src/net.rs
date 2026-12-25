@@ -10,7 +10,7 @@ use crate::prediction::Prediction;
 use crate::replication::Replication;
 use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::motion::MotionConfig;
-use game_shared::net::protocol::{local_port, ClientInput, ModuleAddr};
+use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::traits::{ConnectionState, NetClient, NetEvent};
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
@@ -88,18 +88,13 @@ impl NetSession {
         println!("net: connecting to {} / {}", addr.host, addr.module);
         let mut client = SpacetimeNetClient::new();
         // `--net-id <name>`: distinct identity per name for local multi-
-        // instance testing. By default a module has one, and a server on this
-        // machine one of its own: servers refuse each other's logins, and the
-        // client deletes a refused one.
-        let named = args.iter().position(|a| a == "--net-id");
-        let net_id = named
-            .and_then(|i| args.get(i + 1))
-            .filter(|a| !a.starts_with("--"))
-            .cloned()
-            .or_else(|| local_port(&addr.host).map(|port| format!("host-{port}")));
-        if let Some(id) = net_id {
-            println!("net: using identity slot '{id}'");
-            client.set_net_id(id);
+        // instance testing (default: one shared identity per module, and
+        // one more per port of this machine).
+        if let Some(i) = args.iter().position(|a| a == "--net-id") {
+            if let Some(id) = args.get(i + 1).filter(|a| !a.starts_with("--")) {
+                println!("net: using identity slot '{id}'");
+                client.set_net_id(id.clone());
+            }
         }
         // M9 D4: advisory build stamp (short git hash from build.rs).
         client.set_expected_build_id(env!("GIT_HASH").to_string());

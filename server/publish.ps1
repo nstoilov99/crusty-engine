@@ -8,6 +8,8 @@ param(
     [string]$Module = "rust-engine-dev"
 )
 
+$ErrorActionPreference = "Stop" # also when the spacetime CLI is not found
+
 if ($Module -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') {
     Write-Error "invalid module name '$Module' (must match ^[a-z0-9]+(-[a-z0-9]+)*$)"
     exit 1

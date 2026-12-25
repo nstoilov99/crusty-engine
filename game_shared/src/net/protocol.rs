@@ -109,7 +109,8 @@ pub const LOCAL_HOST: &str = "http://127.0.0.1:3100";
 pub fn local_port(host: &str) -> Option<u16> {
     let address = host.strip_prefix("http://")?.trim_end_matches('/');
     let (name, port) = address.split_once(':').unwrap_or((address, "80"));
-    matches!(name, "127.0.0.1" | "localhost").then(|| port.parse().ok())?
+    let local = name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost");
+    port.parse().ok().filter(|_| local)
 }
 
 /// Address of one module instance. Part of the seam so zone→module routing
@@ -129,7 +130,7 @@ mod tests {
     #[test]
     fn only_this_machine_has_a_local_port() {
         assert_eq!(local_port(LOCAL_HOST), Some(3100));
-        assert_eq!(local_port("http://localhost:3000/"), Some(3000));
+        assert_eq!(local_port("http://Localhost:3000/"), Some(3000));
         assert_eq!(local_port("http://127.0.0.1"), Some(80));
         for other in [
             "https://maincloud.spacetimedb.com",

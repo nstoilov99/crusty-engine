@@ -56,10 +56,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
     // Writes sender/src/remote_bindings, as spacetime.json says.
     server.generate(dir, "idc-sender")?;
-    let published = server.publish(&dir.join("receiver"), "idc-receiver", false)?;
+    let published = server.publish(&dir.join("receiver"), "idc-receiver")?;
     let receiver =
         identity(&published).ok_or_else(|| format!("publish named no identity:\n{published}"))?;
-    server.publish(&dir.join("sender"), "idc-sender", false)?;
+    server.publish(&dir.join("sender"), "idc-sender")?;
     for text in CALLS {
         let args = [format!("\"0x{receiver}\""), format!("\"{text}\"")];
         server.call("idc-sender", "send", &args)?;

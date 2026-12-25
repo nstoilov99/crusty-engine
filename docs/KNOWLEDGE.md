@@ -1247,9 +1247,10 @@ pub struct EntityRef {
   name port 3000: that starts a second server there, or fails if one of yours
   is on it. Set the port to 3100 in the play settings.
 - **A client keeps one login per module name and local port**, and one for all
-  servers elsewhere. It deletes a login that a server refuses, so the first
-  join after `.spacetime/<port>` is gone fails, and the next one works.
-  `--net-id <name>` keeps a separate one.
+  servers elsewhere (`credentials_key` in `game_client_net`); `--net-id <name>`
+  keeps a separate one. When a server refuses it, the client takes a new one
+  and is a new player there. So two checkouts that take turns on one port lose
+  each other's players: give one of them another `--port`.
 - **On Windows a child inherits handles you never see.** cargo passes its own
   output on beside the copies xtask uses, so a server that is to stay must get
   none of them (`detach` in `spacetime.rs`), or whoever reads the output waits
