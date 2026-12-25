@@ -77,7 +77,7 @@ only its own milestone's row and section.
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
-| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
+| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
@@ -274,38 +274,9 @@ repository-wide mechanical change made while nothing else is in flight.
 **Demo:** a before-and-after table of crate counts and `target/` size, the
 harness still green, and the M8 load scenarios passing on SpacetimeDB 2.16.
 
-### M12.1 Remove unused dependencies and put networking behind a feature
-
-**Goal:** the build carries nothing it does not use.
-
-**Scope:**
-- Remove `typetag` (no uses). Remove `assets/async_loader.rs` (no callers)
-  and the engine's `tokio` dependency with it.
-- A `net` feature on `game_client`, on by default, that gates
-  `game_client_net` and through it `spacetimedb-sdk`. An offline build
-  (`--no-default-features --features hud,graph-scripting`) must not compile
-  the SDK.
-- Delete code the compiler confirms is dead: candidates are the forward
-  pipelines and their shaders in `rendering/3d/pipeline_3d.rs`,
-  `TransientResourcePool`, unused parts of `rendering/2d`, and
-  `EntityBuilder` in `ecs/world.rs`. Remove only what has no caller.
-- Turn off `resvg`'s `text` and `system-fonts` features if no icon contains
-  text.
-
-**Out of scope:** replacing any library in use; `tobj`, `puffin` and `tracy`
-stay.
-
-**Depends on:** M11.
-
-**Acceptance:**
-- `cargo tree` for the offline build has no `spacetimedb-sdk` and no
-  `tokio`.
-- The PR states the lock-file package count before and after (708 before).
-- `cargo xtask verify` and all CI jobs pass, including an offline-build
-  check added to CI.
-
-**Verify:** `cargo tree -p game_client --no-default-features --features
-hud,graph-scripting -e normal`, then the harness.
+**Done:** M12.1 Remove unused dependencies and put networking behind a
+feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); see
+[COMPLETED.md](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature).
 
 ### M12.2 Dev profile that does not fill the disk
 
