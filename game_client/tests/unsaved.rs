@@ -488,3 +488,33 @@ fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
         "looking around, and the eye that only hides in the editor"
     );
 }
+
+/// The click on the × also ends the edit, in the same frame.
+#[test]
+fn an_edit_that_the_close_button_ends_is_unsaved_work() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
+    let dir = project("unsaved-same-frame", &[]);
+    for (start, text) in [
+        (
+            r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+            r#"Type("3")"#,
+        ),
+        (r#"Tap(key: F2)"#, r#"Type("Goose")"#),
+    ] {
+        run(
+            &dir,
+            &[
+                r#"Click(widget: "dock/new tab")"#,
+                r#"Click(widget: "dock/tabs/viewport:0")"#,
+                DUCK,
+                start,
+                text,
+                r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+                r#"AssertWidget(widget: "Unsaved Scene/Cancel")"#,
+            ],
+        );
+    }
+}

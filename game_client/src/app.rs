@@ -4803,6 +4803,14 @@ impl App {
             crusty_result
         };
 
+        // Both panels write to the world directly, with no undo entry yet.
+        // First of all: a click on a tab's × ends a field edit and closes the
+        // scene in one frame.
+        let hierarchy_edit = self.editor.scene.hierarchy_panel.take_edited_scene();
+        if self.editor.scene.inspector_panel.take_edited_scene() || hierarchy_edit {
+            self.editor.scene.command_history.mark_dirty();
+        }
+
         // Subgraph node double-clicked in a docked graph → open its doc (P6).
         if let Some(style) = graph_style_request {
             self.editor.ui.settings.prefs.graph.wires.style = style;
@@ -4882,11 +4890,6 @@ impl App {
         // so that it can be undone like every other delete.
         if let Some(entity) = self.editor.scene.hierarchy_panel.take_delete_request() {
             self.delete_undoable(&[entity], "Delete");
-        }
-        // Both panels write to the world directly, with no undo entry yet.
-        let hierarchy_edit = self.editor.scene.hierarchy_panel.take_edited_scene();
-        if self.editor.scene.inspector_panel.take_edited_scene() || hierarchy_edit {
-            self.editor.scene.command_history.mark_dirty();
         }
         self.handle_frame_input(&crusty_result);
 
