@@ -73,7 +73,7 @@ fn resolve_addr(positionals: &[String], cfg: &NetConfig) -> ModuleAddr {
 /// The address of `--connect [host [module]]`; what is missing there comes
 /// from `net_config.ron` beside the exe, then from the compiled defaults
 /// (M9 D1). The editor pre-fills its Play As Client settings with it (M9.6).
-pub fn connect_args(args: &[String]) -> Option<ModuleAddr> {
+pub fn connect_addr(args: &[String]) -> Option<ModuleAddr> {
     let idx = args.iter().position(|a| a == "--connect")?;
     // Positionals stop at the first `--flag` so e.g. `--connect --net-id b`
     // doesn't read `b` as the module name.
@@ -90,7 +90,7 @@ pub fn connect_args(args: &[String]) -> Option<ModuleAddr> {
 /// module (double-click-the-exe multiplayer).
 #[cfg(not(feature = "editor"))]
 pub fn startup_addr(args: &[String]) -> Option<ModuleAddr> {
-    connect_args(args).or_else(|| {
+    connect_addr(args).or_else(|| {
         let cfg = NetConfig::load();
         cfg.auto_connect.then(|| resolve_addr(&[], &cfg))
     })

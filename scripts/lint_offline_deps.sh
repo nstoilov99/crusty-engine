@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # Dependencies of every system, so that Linux also answers for Windows.
-tree=$(cargo tree --locked -p game_client --no-default-features --features base \
+tree=$(cargo tree --locked -p game_client --no-default-features --features no-net-defaults \
   -e normal,build --target all --prefix none -f '{p}')
 
 # grep exits 1 when nothing matches; anything above is an error.

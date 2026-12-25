@@ -8,10 +8,10 @@ name = "game"
 path = "src/main.rs"
 
 [features]
-default = ["base", "hud", "net"]
+default = ["no-net-defaults", "hud", "net"]
 # The defaults that do not need networking. CI lints a client of only these
-# and checks its dependencies (`--no-default-features --features base`).
-base = ["graph-scripting"]
+# and checks its dependencies (`--no-default-features --features no-net-defaults`).
+no-net-defaults = ["graph-scripting"]
 # Multiplayer: the SpacetimeDB client. Without it every run is an offline one
 # and the SDK is not compiled. An export takes its features from
 # `plugins::EXPORT_BASE_FEATURES`.

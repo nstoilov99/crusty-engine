@@ -220,7 +220,7 @@ jobs:
 
       # The client without networking (`net`), which no other step compiles.
       - name: Clippy (offline client)
-        run: cargo clippy -p game_client --bins --tests --no-default-features --features base -- -D warnings
+        run: cargo clippy -p game_client --bins --tests --no-default-features --features no-net-defaults -- -D warnings
 
       - name: Offline client has no networking dependencies
         run: bash scripts/lint_offline_deps.sh
