@@ -3673,7 +3673,7 @@ an independent review for part 2.
   as `graph_scripting`'s does, would let a project leave it out.
 - **D5 CI lints the offline client and checks its dependencies** on Linux,
   for the dependencies of every system (`scripts/lint_offline_deps.sh`).
-  Its feature set has one name, `offline`, which is also part of `default`.
+  Its feature set has one name, `base`, which is also part of `default`.
 - **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
   HUD without networking was built and never drew.
 
