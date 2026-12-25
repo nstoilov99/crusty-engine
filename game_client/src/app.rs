@@ -4803,13 +4803,7 @@ impl App {
             crusty_result
         };
 
-        // Both panels write to the world directly, with no undo entry yet.
-        // First of all: a click on a tab's × ends a field edit and closes the
-        // scene in one frame.
-        let hierarchy_edit = self.editor.scene.hierarchy_panel.take_edited_scene();
-        if self.editor.scene.inspector_panel.take_edited_scene() || hierarchy_edit {
-            self.editor.scene.command_history.mark_dirty();
-        }
+        self.mark_panel_edits_unsaved();
 
         // Subgraph node double-clicked in a docked graph → open its doc (P6).
         if let Some(style) = graph_style_request {
@@ -5336,6 +5330,19 @@ impl App {
             if let Some(doc) = doc {
                 self.editor.ui.crusty_dock.swap_profile(profile, &doc);
             }
+        }
+    }
+
+    /// The Hierarchy and the Inspector write to the world directly, with no undo
+    /// entry yet. Call this right after they are drawn, in the main window or a
+    /// float window, before anything closes or switches scenes: a click on a
+    /// tab ends a field edit in the same frame.
+    #[cfg(feature = "editor")]
+    fn mark_panel_edits_unsaved(&mut self) {
+        let scene = &mut self.editor.scene;
+        let hierarchy_edit = scene.hierarchy_panel.take_edited_scene();
+        if scene.inspector_panel.take_edited_scene() || hierarchy_edit {
+            scene.command_history.mark_dirty();
         }
     }
 
@@ -6957,6 +6964,8 @@ impl App {
                 tab.request,
             );
         }
+
+        self.mark_panel_edits_unsaved();
 
         // The destructured borrows above are done; blend spaces descended
         // into from a float `.animgraph` open as main-dock tabs now.
