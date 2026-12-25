@@ -18,6 +18,18 @@ pub struct PingResultTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `ping_result`.
+pub struct PingResultTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for PingResultTableAccessor {
+    type Row = PingResult;
+    type Handle<'db> = PingResultTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.ping_result()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `ping_result`.
 ///
@@ -39,6 +51,18 @@ impl PingResultTableAccess for super::RemoteTables {
 
 pub struct PingResultInsertCallbackId(__sdk::CallbackId);
 pub struct PingResultDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for PingResultTableHandle<'ctx> {
+    type Row = PingResult;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = PingResult> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for PingResultTableHandle<'ctx> {
     type Row = PingResult;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for PingResultTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for PingResultTableHandle<'ctx> {
+    type InsertCallbackId = PingResultInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> PingResultInsertCallbackId {
+        PingResultInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: PingResultInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for PingResultTableHandle<'ctx> {
+    type DeleteCallbackId = PingResultDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> PingResultDeleteCallbackId {
+        PingResultDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: PingResultDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct PingResultUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for PingResultTableHandle<'ctx> {
+    type UpdateCallbackId = PingResultUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> PingResultUpdateCallbackId {
+        PingResultUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: PingResultUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for PingResultTableHandle<'ctx> {
     type UpdateCallbackId = PingResultUpdateCallbackId;
 
     fn on_update(

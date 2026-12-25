@@ -4,12 +4,14 @@ version = "0.1.0"
 edition = "2021"
 
 # Workspace-excluded: built by the spacetime CLI toolchain, not cargo-in-tree.
+# Its own workspace, so that it also builds in a worktree inside the repository.
+[workspace]
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-spacetimedb = "2.6"
+spacetimedb = "=2.16.3"
 log = "0.4"
 glam = "0.29"
 game_shared = { path = "../../game_shared" }

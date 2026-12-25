@@ -18,6 +18,18 @@ pub struct TombstoneTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `tombstone`.
+pub struct TombstoneTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for TombstoneTableAccessor {
+    type Row = Tombstone;
+    type Handle<'db> = TombstoneTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.tombstone()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `tombstone`.
 ///
@@ -39,6 +51,18 @@ impl TombstoneTableAccess for super::RemoteTables {
 
 pub struct TombstoneInsertCallbackId(__sdk::CallbackId);
 pub struct TombstoneDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for TombstoneTableHandle<'ctx> {
+    type Row = Tombstone;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = Tombstone> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for TombstoneTableHandle<'ctx> {
     type Row = Tombstone;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for TombstoneTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for TombstoneTableHandle<'ctx> {
+    type InsertCallbackId = TombstoneInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> TombstoneInsertCallbackId {
+        TombstoneInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: TombstoneInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for TombstoneTableHandle<'ctx> {
+    type DeleteCallbackId = TombstoneDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> TombstoneDeleteCallbackId {
+        TombstoneDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: TombstoneDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct TombstoneUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for TombstoneTableHandle<'ctx> {
+    type UpdateCallbackId = TombstoneUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> TombstoneUpdateCallbackId {
+        TombstoneUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: TombstoneUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for TombstoneTableHandle<'ctx> {
     type UpdateCallbackId = TombstoneUpdateCallbackId;
 
     fn on_update(

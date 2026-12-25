@@ -18,6 +18,18 @@ pub struct EntityCoarseTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `entity_coarse`.
+pub struct EntityCoarseTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for EntityCoarseTableAccessor {
+    type Row = EntityCoarse;
+    type Handle<'db> = EntityCoarseTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.entity_coarse()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `entity_coarse`.
 ///
@@ -39,6 +51,18 @@ impl EntityCoarseTableAccess for super::RemoteTables {
 
 pub struct EntityCoarseInsertCallbackId(__sdk::CallbackId);
 pub struct EntityCoarseDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for EntityCoarseTableHandle<'ctx> {
+    type Row = EntityCoarse;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = EntityCoarse> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for EntityCoarseTableHandle<'ctx> {
     type Row = EntityCoarse;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for EntityCoarseTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for EntityCoarseTableHandle<'ctx> {
+    type InsertCallbackId = EntityCoarseInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> EntityCoarseInsertCallbackId {
+        EntityCoarseInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: EntityCoarseInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for EntityCoarseTableHandle<'ctx> {
+    type DeleteCallbackId = EntityCoarseDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> EntityCoarseDeleteCallbackId {
+        EntityCoarseDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: EntityCoarseDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct EntityCoarseUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for EntityCoarseTableHandle<'ctx> {
+    type UpdateCallbackId = EntityCoarseUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> EntityCoarseUpdateCallbackId {
+        EntityCoarseUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: EntityCoarseUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for EntityCoarseTableHandle<'ctx> {
     type UpdateCallbackId = EntityCoarseUpdateCallbackId;
 
     fn on_update(

@@ -18,6 +18,18 @@ pub struct NpcTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `npc`.
+pub struct NpcTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for NpcTableAccessor {
+    type Row = Npc;
+    type Handle<'db> = NpcTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.npc()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `npc`.
 ///
@@ -39,6 +51,18 @@ impl NpcTableAccess for super::RemoteTables {
 
 pub struct NpcInsertCallbackId(__sdk::CallbackId);
 pub struct NpcDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for NpcTableHandle<'ctx> {
+    type Row = Npc;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = Npc> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for NpcTableHandle<'ctx> {
     type Row = Npc;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for NpcTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for NpcTableHandle<'ctx> {
+    type InsertCallbackId = NpcInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> NpcInsertCallbackId {
+        NpcInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: NpcInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for NpcTableHandle<'ctx> {
+    type DeleteCallbackId = NpcDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> NpcDeleteCallbackId {
+        NpcDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: NpcDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct NpcUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for NpcTableHandle<'ctx> {
+    type UpdateCallbackId = NpcUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> NpcUpdateCallbackId {
+        NpcUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: NpcUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for NpcTableHandle<'ctx> {
     type UpdateCallbackId = NpcUpdateCallbackId;
 
     fn on_update(

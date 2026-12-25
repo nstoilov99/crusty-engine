@@ -18,6 +18,18 @@ pub struct ProjectileTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `projectile`.
+pub struct ProjectileTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for ProjectileTableAccessor {
+    type Row = Projectile;
+    type Handle<'db> = ProjectileTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.projectile()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `projectile`.
 ///
@@ -39,6 +51,18 @@ impl ProjectileTableAccess for super::RemoteTables {
 
 pub struct ProjectileInsertCallbackId(__sdk::CallbackId);
 pub struct ProjectileDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for ProjectileTableHandle<'ctx> {
+    type Row = Projectile;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = Projectile> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for ProjectileTableHandle<'ctx> {
     type Row = Projectile;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for ProjectileTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for ProjectileTableHandle<'ctx> {
+    type InsertCallbackId = ProjectileInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> ProjectileInsertCallbackId {
+        ProjectileInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: ProjectileInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for ProjectileTableHandle<'ctx> {
+    type DeleteCallbackId = ProjectileDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> ProjectileDeleteCallbackId {
+        ProjectileDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: ProjectileDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct ProjectileUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for ProjectileTableHandle<'ctx> {
+    type UpdateCallbackId = ProjectileUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> ProjectileUpdateCallbackId {
+        ProjectileUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: ProjectileUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for ProjectileTableHandle<'ctx> {
     type UpdateCallbackId = ProjectileUpdateCallbackId;
 
     fn on_update(
