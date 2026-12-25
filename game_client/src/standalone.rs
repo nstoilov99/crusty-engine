@@ -528,6 +528,13 @@ impl StandaloneApp {
         transform_cache.propagate(self.game_world.hecs_mut());
         self.game_world.resources_mut().insert(transform_cache);
 
+        self.resolve_assets();
+        self.world_ready = true;
+        Ok(())
+    }
+
+    /// Load the meshes and materials that entities name and nobody loaded yet.
+    fn resolve_assets(&mut self) {
         crate::asset_resolve::resolve_mesh_paths(self.game_world.hecs_mut(), &self.asset_manager);
         let gpu = crate::asset_resolve::MaterialGpu {
             allocator: self.renderer.gpu.memory_allocator.clone(),
@@ -543,8 +550,6 @@ impl StandaloneApp {
             &gpu,
             &mut self.materials,
         );
-        self.world_ready = true;
-        Ok(())
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -657,6 +662,9 @@ impl StandaloneApp {
         }
         if !self.world_ready {
             self.poll_deferred_world();
+        }
+        if self.net.as_mut().is_some_and(|net| net.take_spawned()) {
+            self.resolve_assets();
         }
         self.update_world_streaming();
         let delta_time = self.game_loop.tick();

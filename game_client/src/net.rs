@@ -125,6 +125,12 @@ impl NetSession {
         }
     }
 
+    /// See [`Replication::take_spawned`].
+    #[cfg(not(feature = "editor"))]
+    pub fn take_spawned(&mut self) -> bool {
+        self.replication.take_spawned()
+    }
+
     /// Pump once per frame on the main thread: drain events (acks reconcile
     /// prediction), run fixed-step prediction from raw WASD+Space (M6 D4),
     /// forward its input samples, and evaluate proxy interpolation at
