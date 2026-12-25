@@ -444,4 +444,32 @@ fn exit_asks_about_unsaved_animation_markers() {
     let before = std::fs::read(&file).expect("the clip");
     assert!(exited(&run(&dir, &steps)));
     assert_ne!(std::fs::read(&file).expect("the clip"), before);
+/// A scene that does not load opens no tab, so there is nothing to save
+/// over the file.
+#[test]
+fn a_scene_that_does_not_load_keeps_its_file() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-broken", &[]);
+    let broken = "(version: \"1.0\", name: \"Broken\", entities: [";
+    std::fs::write(dir.join("content/scenes/broken.scene"), broken).expect("writable");
+    let steps = [
+        r#"Click(widget: "status/Assets")"#,
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("broken")"#,
+        r#"DoubleClick(widget: "dock/assets/items/scenes|broken.scene")"#,
+        r#"Capture("could-not-open")"#,
+        r#"Click(widget: "Could Not Open/OK")"#,
+        r#"AssertWidget(widget: "dock/tabs/viewport:1", exists: false)"#,
+        r#"MoveTo(At(640, 300))"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+    ];
+    let output = editor(&dir, &steps)
+        .arg("--capture")
+        .arg(dir.join("captures"))
+        .output()
+        .expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(content(&dir, "scenes/broken.scene"), broken);
 }
