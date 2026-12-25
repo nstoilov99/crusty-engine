@@ -199,9 +199,9 @@ gates apply from the task that adds each counter.
 
 Evidence a PR carries before anyone merges it:
 
-1. The full local gate (`scripts/ci_local.sh` or `.ps1`) green on the head
-   commit, and the branch up to date with `main`. For a big change, CI green
-   on that commit too (below).
+1. The branch up to date with `main`, and its head commit green on Linux and
+   on Windows: by the full local gate on both, or by CI for a big change
+   (both below).
 2. The plan and the acceptance checklist in the description, with proof for
    each item.
 3. Harness output, once the relevant harness exists and exercises the
@@ -213,14 +213,23 @@ Evidence a PR carries before anyone merges it:
 7. The roadmap status updated in the same PR.
 
 **CI runs only for the `run-ci` label.** Add it for a big change: a finished
-feature, a change across several engine subsystems, a toolchain or dependency
-upgrade, or `cfg(windows)` code, which the Linux gate cannot check. Leave it
-off everything else, and say in the PR that CI did not run.
+feature, a change across several engine subsystems, or a toolchain or
+dependency upgrade. Leave it off everything else.
 
-- Add it last, once the review findings are fixed. It covers one commit: a
-  new commit takes it off, and adding it again runs CI again.
+- Add it last, once the review findings are fixed and the branch is up to
+  date. It covers one commit: a new commit takes it off, and adding it again
+  runs CI again.
 - Leave it on when merging. CI then also runs on `main`, which refreshes the
   build cache that later runs start from.
+
+**Without the label the full local gate runs on both systems**, on the head
+commit, and the PR gives the result of each:
+
+- Linux: `bash scripts/ci_local.sh` on the agent server.
+- Windows: `pwsh scripts/ci_local.ps1` on the owner's desktop, in a worktree
+  of its own. It uses the whole machine and opens two windows, so never start
+  it while a game is running: wait and look again later. If the desktop
+  cannot be reached, say so in the PR and leave the merge to the owner.
 
 ### Closing a task
 
