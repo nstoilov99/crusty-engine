@@ -1164,6 +1164,21 @@ pub struct EntityRef {
 - **A timed run records no UI tree**, so a bench replay can send keys but
   cannot name a widget.
 
+## Build Directory Gotchas (M12.2)
+
+- **What grows `target/` is the number of configurations, not of builds.**
+  Editing a source file replaces its artifacts. A change of features,
+  profile, toolchain or `Cargo.lock` writes a new copy of every crate it
+  touches beside the old one, and so do `cargo test` and `cargo clippy`.
+  Cargo never deletes the old copies.
+- **To prune:** `cargo clean --workspace` removes only the workspace's own
+  crates, which are the largest part, and leaves the dependencies compiled.
+  `cargo clean` removes everything. Both take `--dry-run`.
+- **Debug builds have line tables only**, and dependencies have no debug
+  info. Backtraces show file and line in the workspace's code, but a debugger
+  shows no variables. For one session with them:
+  `CARGO_PROFILE_DEV_DEBUG=full cargo build -p game_client`.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

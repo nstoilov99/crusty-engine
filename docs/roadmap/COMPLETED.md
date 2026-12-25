@@ -3693,6 +3693,47 @@ an independent review for part 2.
 - **An export with `net` was not run on Windows.** Tests hold the feature
   list; nothing was exported.
 
+### M12.2 Dev profile that does not fill the disk
+**Status:** ✅ **Complete** (2026-12-25), in
+[#32](https://github.com/nstoilov99/crusty-engine/pull/32).
+
+**Goal:** a debug build that stays debuggable in the workspace's own code and
+costs far less disk.
+
+Clean debug builds on Ubuntu, `du -sm` of an empty target directory:
+
+| | Before | After | |
+|---|---|---|---|
+| `cargo build --workspace` | 9,015 MB | 3,219 MB | 64% smaller |
+| and then `-p game_client --features editor` | 13,564 MB | 4,680 MB | 65% smaller |
+
+**What the roadmap said and what was true:** `target/` does not grow with
+incremental sessions. Of 1,168 incremental directories on the build machine
+(168 GB in all), 1,166 held one session. It grows because cargo keeps the
+artifacts of every configuration it ever built; see `docs/KNOWLEDGE.md` ▸
+Build Directory Gotchas.
+
+**Decisions**
+
+- **D1 `line-tables-only` for the workspace, no debug info for the rest**
+  (`[profile.dev]` in the root `Cargo.toml`). The two patched crates in
+  `crates/` are not workspace members, so they count as the rest.
+- **D2 A debugger no longer shows variables.** Whoever needs them sets
+  `CARGO_PROFILE_DEV_DEBUG=full` for that build. Rejected: a second profile,
+  which would be one more set of artifacts for the same thing.
+- **D3 The optimisation levels are unchanged.** They were not measured.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| A clean debug build of both feature sets is at least 40% smaller | **Verified live**: 65% |
+| A panic in workspace code still prints file and line | **Verified live**: a panic put into `pack_directory` printed `engine/src/engine/assets/pak.rs:39:43`, and the backtrace had the line of its caller in `pak_tool` |
+
+**Deferred ledger**
+
+- Nothing.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice
