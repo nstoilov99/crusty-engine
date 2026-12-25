@@ -51,7 +51,7 @@ impl Bot {
         client.set_net_id(net_id.to_string());
         client.connect(&ModuleAddr {
             host: game_shared::net::protocol::LOCAL_HOST.to_string(),
-            module: "rust-engine-dev".to_string(),
+            module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
         });
         let mut bot = Self {
             client,

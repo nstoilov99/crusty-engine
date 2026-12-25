@@ -6,7 +6,7 @@
 
 use std::sync::mpsc::{channel, Receiver};
 
-use rust_engine::engine::editor::build_dialog::host_command;
+use rust_engine::engine::editor::local_server::host_command;
 
 /// Off-thread launcher; the receiver yields exactly one message. Dropping
 /// the receiver abandons the wait but not the server (by design).

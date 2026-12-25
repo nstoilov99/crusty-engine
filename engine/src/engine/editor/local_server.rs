@@ -1,0 +1,28 @@
+//! The commands that start a game server on this machine and publish to one,
+//! for Listen Server and for the build dialog.
+
+use std::process::Command;
+
+use game_shared::net::protocol::local_port;
+
+/// `cargo xtask host`: starts the server on a port of this machine unless it
+/// is running, and publishes the module to it.
+pub fn host_command(port: u16, module: &str) -> Command {
+    let mut command = Command::new("cargo");
+    command.args(["--quiet", "xtask", "host", "--port", &port.to_string()]);
+    command.args(["--module", module]);
+    command
+}
+
+/// Publishes the module: here with [`host_command`], to a server elsewhere
+/// with `server/publish.ps1` and the user's login.
+pub fn publish_command(server_uri: &str, module: &str) -> Command {
+    if let Some(port) = local_port(server_uri) {
+        return host_command(port, module);
+    }
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-ExecutionPolicy", "Bypass"]);
+    command.args(["-File", "server/publish.ps1"]);
+    command.args(["-Server", server_uri, "-Module", module]);
+    command
+}

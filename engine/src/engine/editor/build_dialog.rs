@@ -4,6 +4,7 @@
 //! and shows progress in the File > Build Game submenu.
 
 use super::console::LogMessage;
+use super::local_server::publish_command;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -135,7 +136,7 @@ impl Default for BuildSettings {
             output_dir: "build/export".to_string(),
             target: BuildTarget::Standalone,
             server_uri: game_shared::net::protocol::LOCAL_HOST.to_string(),
-            module: "rust-engine-dev".to_string(),
+            module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
             features: crate::engine::plugins::EXPORT_BASE_FEATURES
                 .iter()
                 .map(|s| (*s).to_string())
@@ -480,24 +481,6 @@ fn run_cargo_build(
     Ok(binary_size)
 }
 
-/// `cargo xtask host`: starts the server on a port of this machine unless it
-/// is running, and publishes the module to it.
-pub fn host_command(port: u16, module: &str) -> Command {
-    let mut command = Command::new("cargo");
-    command.args(["--quiet", "xtask", "host", "--port", &port.to_string()]);
-    command.args(["--module", module]);
-    command
-}
-
-/// `server/publish.ps1`: publishes to a server elsewhere, with the user's login.
-fn publish_command(server_uri: &str, module: &str) -> Command {
-    let mut command = Command::new("powershell");
-    command.args(["-NoProfile", "-ExecutionPolicy", "Bypass"]);
-    command.args(["-File", "server/publish.ps1"]);
-    command.args(["-Server", server_uri, "-Module", module]);
-    command
-}
-
 /// MP Server target (M9 D6): no exe build — publish the WASM module. Both
 /// commands also stamp the build id (D4). They stay the authority; this just
 /// streams them into the dialog. A missing `spacetime` CLI surfaces as a
@@ -507,11 +490,7 @@ fn run_publish(
     module: String,
     build_log: Arc<Mutex<Vec<String>>>,
 ) -> Result<u64, String> {
-    let mut command = match game_shared::net::protocol::local_port(&server_uri) {
-        Some(port) => host_command(port, &module),
-        None => publish_command(&server_uri, &module),
-    };
-    let child = command
+    let child = publish_command(&server_uri, &module)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

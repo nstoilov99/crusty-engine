@@ -129,7 +129,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     {
         check(rows)?;
     }
-    server.publish_shown(&root.join("server/game_module"), module, args.wipe)?;
+    server.publish_to_terminal(&root.join("server/game_module"), module, args.wipe)?;
     // The build id has a reducer of its own, because `init` does not run again.
     server.call(module, "set_build_id", &[])?;
     check(protocol()?)?;
@@ -164,19 +164,15 @@ mod tests {
     #[test]
     fn arguments() {
         let default = args("").expect("valid");
-        assert_eq!(
-            (default.module.as_str(), default.port),
-            ("rust-engine-dev", 3100)
-        );
         assert!(!default.wipe && !default.stop);
         let protocol = crate::project::root().join("game_shared/src/net/protocol.rs");
-        let clients = format!("LOCAL_HOST: &str = \"http://127.0.0.1:{}\"", default.port);
-        assert!(
-            fs::read_to_string(protocol)
-                .expect("readable")
-                .contains(&clients),
-            "clients look for the server on another port"
-        );
+        let protocol = fs::read_to_string(protocol).expect("readable");
+        for clients in [
+            format!("LOCAL_HOST: &str = \"http://127.0.0.1:{}\"", default.port),
+            format!("LOCAL_MODULE: &str = \"{}\"", default.module),
+        ] {
+            assert!(protocol.contains(&clients), "clients look for another one");
+        }
         let all = args("--module test --port 3200 --wipe").expect("valid");
         assert_eq!(
             (all.module.as_str(), all.port, all.wipe),

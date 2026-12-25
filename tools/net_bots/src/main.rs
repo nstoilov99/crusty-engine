@@ -54,7 +54,7 @@ fn parse_args() -> Args {
         scenario: Scenario::Uniform,
         duration: 120.0,
         host: game_shared::net::protocol::LOCAL_HOST.to_string(),
-        module: "rust-engine-dev".to_string(),
+        module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
         center: [32.0, 32.0],
         disperse: 0.0, // 0 → duration/2
         area: 200.0,

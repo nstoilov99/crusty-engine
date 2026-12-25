@@ -446,6 +446,73 @@ impl SpacetimeNetClient {
         }
     }
 
+    /// Connects with a stored login, or as somebody new without one. The login
+    /// the server hands out is stored under `key`.
+    fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
+        self.flags = Arc::new(Flags::default());
+        self.pending.clear();
+        self.credentials_key = Some(key.clone());
+        let presented_token = token.is_some();
+        let stored = key.clone();
+
+        let on_connect = self.flags.clone();
+        let on_conn_err = self.flags.clone();
+        let on_disc = self.flags.clone();
+        let result = DbConnection::builder()
+            .with_uri(addr.host.clone())
+            .with_database_name(addr.module.clone())
+            .with_token(token)
+            .on_connect(move |_conn, _identity, tok| {
+                if let Err(e) = credentials::File::new(stored).save(tok) {
+                    log::warn!("failed to persist credentials: {e}");
+                }
+                on_connect.connected.store(true, Ordering::Release);
+            })
+            .on_connect_error(move |_ctx, err| {
+                let msg = format!("connect failed: {err}");
+                // Contract §4.1: a rejected stored token is deleted so the
+                // next attempt connects fresh.
+                let lower = msg.to_lowercase();
+                if presented_token && (lower.contains("token") || lower.contains("auth")) {
+                    on_conn_err.auth_rejected.store(true, Ordering::Release);
+                }
+                on_conn_err.set_error(msg);
+                on_conn_err.disconnected.store(true, Ordering::Release);
+            })
+            .on_disconnect(move |_ctx, err| {
+                if let Some(err) = err {
+                    on_disc.set_error(err.to_string());
+                }
+                on_disc.disconnected.store(true, Ordering::Release);
+            })
+            .build();
+
+        match result {
+            Ok(conn) => {
+                Self::register_row_callbacks(&conn, &self.flags);
+                self.conn = Some(conn);
+                self.state = ConnectionState::Connecting;
+                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+            }
+            // Contract §4.1, for the usual case: the server answers the
+            // handshake with a 401, which arrives here and in no callback.
+            // The second attempt has no token, so there is no third, even when
+            // the file cannot be deleted.
+            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
+                log::warn!("stored login refused; connecting with a new one");
+                Self::delete_credentials(&key);
+                self.connect_as(addr, key, None);
+            }
+            Err(e) => {
+                self.state = ConnectionState::Disconnected;
+                self.pending
+                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
+                        format!("connect failed: {e}"),
+                    )));
+            }
+        }
+    }
+
     fn teardown(&mut self) {
         self.handshake_deadline = None;
         self.base_sub = None;
@@ -728,11 +795,7 @@ impl NetClient for SpacetimeNetClient {
         if self.conn.is_some() {
             return;
         }
-        self.flags = Arc::new(Flags::default());
-        self.pending.clear();
-
         let key = self.credentials_key(addr);
-        self.credentials_key = Some(key.clone());
         let token = match credentials::File::new(key.clone()).load() {
             Ok(t) => t,
             Err(e) => {
@@ -740,65 +803,7 @@ impl NetClient for SpacetimeNetClient {
                 None
             }
         };
-        let presented_token = token.is_some();
-
-        let on_connect = self.flags.clone();
-        let on_conn_err = self.flags.clone();
-        let on_disc = self.flags.clone();
-        let result = DbConnection::builder()
-            .with_uri(addr.host.clone())
-            .with_database_name(addr.module.clone())
-            .with_token(token)
-            .on_connect(move |_conn, _identity, tok| {
-                if let Err(e) = credentials::File::new(key).save(tok) {
-                    log::warn!("failed to persist credentials: {e}");
-                }
-                on_connect.connected.store(true, Ordering::Release);
-            })
-            .on_connect_error(move |_ctx, err| {
-                let msg = format!("connect failed: {err}");
-                // Contract §4.1: a rejected stored token is deleted so the
-                // next attempt connects fresh.
-                let lower = msg.to_lowercase();
-                if presented_token && (lower.contains("token") || lower.contains("auth")) {
-                    on_conn_err.auth_rejected.store(true, Ordering::Release);
-                }
-                on_conn_err.set_error(msg);
-                on_conn_err.disconnected.store(true, Ordering::Release);
-            })
-            .on_disconnect(move |_ctx, err| {
-                if let Some(err) = err {
-                    on_disc.set_error(err.to_string());
-                }
-                on_disc.disconnected.store(true, Ordering::Release);
-            })
-            .build();
-
-        match result {
-            Ok(conn) => {
-                Self::register_row_callbacks(&conn, &self.flags);
-                self.conn = Some(conn);
-                self.state = ConnectionState::Connecting;
-                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
-            }
-            // Contract §4.1, for the usual case: the server answers the
-            // handshake with a 401, which arrives here and in no callback.
-            // The second attempt has no token, so there is no third.
-            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
-                log::warn!("stored login refused; connecting with a new one");
-                if let Some(key) = &self.credentials_key {
-                    Self::delete_credentials(key);
-                }
-                self.connect(addr);
-            }
-            Err(e) => {
-                self.state = ConnectionState::Disconnected;
-                self.pending
-                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
-                        format!("connect failed: {e}"),
-                    )));
-            }
-        }
+        self.connect_as(addr, key, token);
     }
 
     fn disconnect(&mut self) {

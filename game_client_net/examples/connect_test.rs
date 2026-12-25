@@ -28,7 +28,7 @@ fn main() {
 
     client.connect(&ModuleAddr {
         host: game_shared::net::protocol::LOCAL_HOST.to_string(),
-        module: "rust-engine-dev".to_string(),
+        module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
     });
 
     let deadline = Instant::now() + Duration::from_secs(if hold { 60 } else { 10 });

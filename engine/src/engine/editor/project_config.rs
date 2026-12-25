@@ -62,7 +62,7 @@ impl Default for ProjectConfig {
             gravity_z: -9.81,
             fixed_timestep_hz: 60.0,
             net_host: game_shared::net::protocol::LOCAL_HOST.to_string(),
-            net_module: "rust-engine-dev".to_string(),
+            net_module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
             net_auto_connect: true,
             stream_r_load: 2,
             stream_r_unload: 3,

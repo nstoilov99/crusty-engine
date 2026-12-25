@@ -102,8 +102,10 @@ pub struct ClockSample {
     pub rtt_us: u64,
 }
 
-/// The server that `cargo xtask host` runs. An xtask test compares the port.
+/// The server that `cargo xtask host` runs, and the database it publishes. An
+/// xtask test compares both.
 pub const LOCAL_HOST: &str = "http://127.0.0.1:3100";
+pub const LOCAL_MODULE: &str = "rust-engine-dev";
 
 /// The port of a server on this machine; `None` for any other host.
 pub fn local_port(host: &str) -> Option<u16> {
@@ -119,7 +121,7 @@ pub fn local_port(host: &str) -> Option<u16> {
 pub struct ModuleAddr {
     /// e.g. [`LOCAL_HOST`]
     pub host: String,
-    /// Database/module name, e.g. "rust-engine-dev"
+    /// Database/module name, e.g. [`LOCAL_MODULE`]
     pub module: String,
 }
 

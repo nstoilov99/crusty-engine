@@ -166,18 +166,24 @@ impl Server {
         }
     }
 
-    /// Builds the module and publishes it. Returns what the CLI said.
+    /// Builds the module and publishes it. Returns the CLI's output.
     pub fn publish(&self, module: &Path, database: &str) -> Result<String, String> {
-        self.run(self.publishing(module, database, false), BUILD_TIMEOUT)
+        self.run(self.publish_command(module, database, false), BUILD_TIMEOUT)
     }
 
-    /// The same for somebody who watches: the CLI writes to our output.
-    pub fn publish_shown(&self, module: &Path, database: &str, wipe: bool) -> Result<(), String> {
-        let mut command = self.publishing(module, database, wipe);
+    /// The same, with the CLI's output on ours, and optionally into an empty
+    /// database.
+    pub fn publish_to_terminal(
+        &self,
+        module: &Path,
+        database: &str,
+        wipe: bool,
+    ) -> Result<(), String> {
+        let mut command = self.publish_command(module, database, wipe);
         finish(&mut command, BUILD_TIMEOUT).map_err(|e| format!("spacetime publish: {e}"))
     }
 
-    fn publishing(&self, module: &Path, database: &str, wipe: bool) -> Command {
+    fn publish_command(&self, module: &Path, database: &str, wipe: bool) -> Command {
         let mut command = self.on_server("publish");
         command.arg("--module-path").arg(module);
         if wipe {
