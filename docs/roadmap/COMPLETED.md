@@ -3840,7 +3840,7 @@ The 1060's column is the `vulkaninfo` log of a real machine
 | Item | Result |
 |---|---|
 | Starts on lavapipe, printing its capabilities | **Verified live** |
-| Starts on the RTX 5080, printing its capabilities | **Not run yet**: it needs the owner's PC |
+| Starts on the RTX 5080, printing its capabilities | **Verified live** at `a03a17f`, driver 621.47: headless and `cargo xtask smoke` with validation; the integrated AMD GPU was listed and not chosen |
 | A unit test covers the missing-feature error | **Proven by tests**; also **verified live** with a feature lavapipe lacks: headless and windowed print it and exit with 1 |
 | Every golden image is unchanged | **Verified live**: 8 of 8 scenarios, with no re-bless |
 
