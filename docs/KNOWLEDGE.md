@@ -237,8 +237,8 @@ if let Some(selected) = editor_state.selected_entity {
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 - **An Inspector row writes only when the user edits it.** The Inspector finds edits by comparing
-  `serialize_entity` before and after it draws, so a row that normalizes, clamps or fills in a
-  default while it is drawn marks the scene unsaved as soon as its entity is selected.
+  `serialize_entity_to_string` before and after it draws, so a row that normalizes, clamps or
+  fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
 
 ### Layout profiles (per-document layouts)
 

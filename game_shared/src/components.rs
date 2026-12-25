@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// Lives on the entity that carries the Rapier capsule (`RigidBody` +
 /// `Collider`). Written by `PlayerInputSystem` (intent) and
 /// `CharacterMovementSystem` (state); read by the anim bridge.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CharacterMovement {
     /// Horizontal speed with no sprint, m/s.
@@ -101,7 +101,7 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 // ---------------------------------------------------------------------------
 
 /// Input configuration for a player-controlled entity.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlayerInput {
     pub mapping_context: String,
@@ -135,7 +135,7 @@ impl Default for PlayerInput {
 /// Lives on the `Camera` entity, not parented to the target — the boom is
 /// computed. `target` is the followed entity's GUID (`EntityGuid.0`); `None`
 /// means "the first `CharacterMovement` entity".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrbitCamera {
     pub target: Option<uuid::Uuid>,

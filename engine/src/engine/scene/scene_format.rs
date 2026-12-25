@@ -10,7 +10,7 @@ pub struct SceneFile {
 }
 
 /// Entity data for serialization
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntityData {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -25,7 +25,7 @@ pub struct EntityData {
 /// structs. RON serializes `Perspective` as a bare identifier, but serde's
 /// internal tagging expects a string — causing "Expected string or map but
 /// found a unit value" on load.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum CameraProjectionData {
     #[default]
     Perspective,
@@ -96,7 +96,7 @@ impl<'de> Deserialize<'de> for CameraProjectionData {
 
 /// Light falloff model for scene serialization.
 /// Custom serde impl for the same RON internally-tagged enum reason as CameraProjectionData.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum LightFalloffData {
     Linear,
     #[default]
@@ -143,7 +143,7 @@ impl<'de> Deserialize<'de> for LightFalloffData {
 
 /// Rigidbody type for scene serialization.
 /// Custom serde impl for the same RON internally-tagged enum reason as CameraProjectionData.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum RigidBodyTypeData {
     #[default]
     Dynamic,
@@ -192,7 +192,7 @@ impl<'de> Deserialize<'de> for RigidBodyTypeData {
 ///
 /// Custom serde keeps existing saved scenes loadable while writing an explicit
 /// `type` field for new files.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum ColliderShapeData {
     Cuboid { half_extents: [f32; 3] },
     Ball { radius: f32 },
@@ -412,7 +412,7 @@ fn default_plankton_initial_velocity() -> [f32; 3] {
 
 /// Spawn shape for scene serialization.
 /// Custom serde impl for the same RON internally-tagged enum reason as CameraProjectionData.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum SpawnShapeData {
     #[default]
     Point,
@@ -525,7 +525,7 @@ impl<'de> Deserialize<'de> for SpawnShapeData {
 
 /// Composable update module for scene serialization.
 /// Uses the same custom serde pattern as other scene enums.
-#[derive(Debug, Clone, PartialEq, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum UpdateModuleData {
     Gravity([f32; 3]),
     Drag(f32),
@@ -691,7 +691,7 @@ impl<'de> Deserialize<'de> for UpdateModuleData {
 }
 
 /// Render mode for scene serialization.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum RenderModeData {
     #[default]
     Billboard,
@@ -728,7 +728,7 @@ impl<'de> Deserialize<'de> for RenderModeData {
 }
 
 /// Component data enum for all component types
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ComponentData {
     Transform {

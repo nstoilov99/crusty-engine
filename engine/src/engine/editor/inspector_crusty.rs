@@ -36,7 +36,7 @@ use crate::engine::ecs::{
     PointLight, SpawnShape, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
-use crate::engine::scene::serialize_entity;
+use crate::engine::scene::serialize_entity_to_string;
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 
 /// Section accent stripes: the 2px left bar is one of DESIGN.md's named
@@ -183,11 +183,11 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                     }
                     // Every field writes to the world on its own; comparing
                     // what a save would write catches them all.
-                    let before = serialize_entity(world, entity);
+                    let before = serialize_entity_to_string(world, entity);
                     render_components(ui, panel, world, entity, asset_browser, picker_icon, icons);
                     ui.separator();
                     render_add_component(ui, panel, world, entity);
-                    panel.edited_scene |= serialize_entity(world, entity) != before;
+                    panel.edited_scene |= serialize_entity_to_string(world, entity) != before;
                 });
         },
     );
