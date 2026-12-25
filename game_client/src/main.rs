@@ -198,6 +198,9 @@ impl ApplicationHandler for GameApp {
 
         match &event {
             WindowEvent::CloseRequested => {
+                if !app.request_exit() {
+                    return;
+                }
                 app.save_layout_on_exit();
                 println!("Closing...");
                 self.should_exit = true;

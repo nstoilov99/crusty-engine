@@ -3,6 +3,8 @@
 //! Split into CoreApp (engine core) and EditorApp (editor UI).
 //! The App struct composes both, with EditorApp only present in editor builds.
 
+mod unsaved;
+
 use super::{game_setup, input_handler, render_loop};
 use rust_engine::assets::asset_source;
 use rust_engine::assets::AssetType;
@@ -22,6 +24,7 @@ use rust_engine::engine::ecs::hierarchy::{
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
@@ -233,6 +236,9 @@ pub struct SceneEditorState {
     pub input_context_editor: InputContextEditor,
     /// Active "Save As" dialog state (shown when saving an untitled scene).
     pub save_as_dialog: Option<SaveAsDialog>,
+    /// The close that waits for the Save As dialog: an untitled scene needs
+    /// a name before it can be saved.
+    pub close_after_save: Option<CloseTarget>,
     /// Entity clipboard: serialized subtrees from Copy/Cut.
     pub clipboard: Vec<EntityData>,
 }
@@ -1013,6 +1019,7 @@ impl App {
                 input_action_editor: InputActionEditor::new(),
                 input_context_editor: InputContextEditor::new(),
                 save_as_dialog: None,
+                close_after_save: None,
                 clipboard: Vec::new(),
             },
             ui: EditorUIState {
@@ -1518,18 +1525,13 @@ impl App {
                 }
             }
             SecondaryWindowKind::Graph => {
-                if let Some(state) = self.editor.scene.graph_editors.get_mut(key) {
-                    let abs = std::path::Path::new("content").join(&state.path);
-                    state.save(&abs)?;
-                }
+                self.save_graph_editor(key)?;
             }
             SecondaryWindowKind::Curve => {
-                #[cfg(feature = "editor")]
-                self.save_curve_editor(key);
+                self.save_curve_editor(key)?;
             }
             SecondaryWindowKind::BlendSpace => {
-                #[cfg(feature = "editor")]
-                self.save_blend_space_editor(key);
+                self.save_blend_space_editor(key)?;
             }
             SecondaryWindowKind::InputAction => {
                 if let Some(data) = self
@@ -1621,22 +1623,14 @@ impl App {
             }
             EditorAction::SaveScene => self.save_active_scene(),
             EditorAction::SaveSceneAs(path) => {
-                if let Some(path) = path {
-                    let filename = path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or("Untitled");
-                    self.commit_save_as(filename);
-                } else if self.editor.scene.save_as_dialog.is_none() {
-                    let initial = self.editor.scene.current_scene_name.clone();
-                    self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
+                self.open_save_as_dialog();
+                let name = path.as_deref().and_then(|p| p.file_stem()?.to_str());
+                if let (Some(name), Some(dialog)) = (name, &mut self.editor.scene.save_as_dialog) {
+                    dialog.filename = name.to_string();
+                    dialog.commit = true;
                 }
             }
-            EditorAction::Quit => {
-                self.save_layout_on_exit();
-                println!("Closing...");
-                std::process::exit(0);
-            }
+            EditorAction::Quit => self.exit_if_allowed(),
             EditorAction::Undo => {
                 if self.play_mode() == PlayMode::Edit {
                     if let Some(desc) = self
@@ -1851,95 +1845,13 @@ impl App {
                     .crusty_dock
                     .open_tab(EditorTab::InputSettings);
             }
-            EditorAction::SaveAndCloseEditor { kind, key } => {
-                match self.save_secondary_editor(kind, &key) {
-                    Ok(()) => {
-                        self.set_secondary_editor_open(kind, &key, false);
-                        #[cfg(feature = "editor")]
-                        if kind == SecondaryWindowKind::Graph {
-                            self.close_graph_tab(&key);
-                        }
-                        #[cfg(feature = "editor")]
-                        if kind == SecondaryWindowKind::Curve {
-                            self.close_curve_tab(&key);
-                        }
-                        #[cfg(feature = "editor")]
-                        if kind == SecondaryWindowKind::BlendSpace {
-                            self.close_blend_space_tab(&key);
-                        }
-                    }
-                    Err(error) => self.editor.console.messages.push(LogMessage::error(format!(
-                        "Failed to save '{}': {}",
-                        key, error
-                    ))),
-                }
-            }
-            EditorAction::DiscardAndCloseEditor { kind, key } => {
-                match kind {
-                    SecondaryWindowKind::Mesh => {
-                        if let Some(data) = self.editor.scene.mesh_editors.get_mut(&key) {
-                            data.dirty = false;
-                        }
-                    }
-                    SecondaryWindowKind::Graph => {
-                        if let Some(state) = self.editor.scene.graph_editors.get_mut(&key) {
-                            state.dirty = false;
-                        }
-                    }
-                    SecondaryWindowKind::Curve => {
-                        if let Some(state) = self.editor.scene.curve_editors.get_mut(&key) {
-                            state.dirty = false;
-                        }
-                    }
-                    SecondaryWindowKind::BlendSpace => {
-                        if let Some(state) = self.editor.scene.blend_space_editors.get_mut(&key) {
-                            state.dirty = false;
-                        }
-                    }
-                    SecondaryWindowKind::InputAction => {
-                        if let Some(data) = self
-                            .editor
-                            .scene
-                            .input_action_editor
-                            .open_actions
-                            .get_mut(&key)
-                        {
-                            data.dirty = false;
-                        }
-                    }
-                    SecondaryWindowKind::InputContext => {
-                        if let Some(data) = self
-                            .editor
-                            .scene
-                            .input_context_editor
-                            .open_contexts
-                            .get_mut(&key)
-                        {
-                            data.dirty = false;
-                        }
-                    }
-                    _ => {}
-                }
-                self.editor.services.dirty.clear_asset(&key);
-                self.set_secondary_editor_open(kind, &key, false);
-                #[cfg(feature = "editor")]
-                if kind == SecondaryWindowKind::Graph {
-                    self.close_graph_tab(&key);
-                }
-                #[cfg(feature = "editor")]
-                if kind == SecondaryWindowKind::Curve {
-                    self.close_curve_tab(&key);
-                }
-                #[cfg(feature = "editor")]
-                if kind == SecondaryWindowKind::BlendSpace {
-                    self.close_blend_space_tab(&key);
-                }
-            }
+            EditorAction::SaveAndClose(target) => self.save_and_close(target),
+            EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
             {
                 #[cfg(feature = "editor")]
                 match self.active_graph_key() {
-                    Some(key) => self.save_graph_editor(&key),
+                    Some(key) => self.save_document(SecondaryWindowKind::Graph, &key),
                     None => self.editor.console.messages.push(LogMessage::info(
                         "Graph: Save Graph — focus a graph tab first".to_string(),
                     )),
@@ -2447,13 +2359,13 @@ impl App {
                         // otherwise the active scene.
                         #[cfg(feature = "editor")]
                         let saved_graph = if let Some(key) = self.active_graph_key() {
-                            self.save_graph_editor(&key);
+                            self.save_document(SecondaryWindowKind::Graph, &key);
                             true
                         } else if let Some(key) = self.active_curve_key() {
-                            self.save_curve_editor(&key);
+                            self.save_document(SecondaryWindowKind::Curve, &key);
                             true
                         } else if let Some(key) = self.active_blend_space_key() {
-                            self.save_blend_space_editor(&key);
+                            self.save_document(SecondaryWindowKind::BlendSpace, &key);
                             true
                         } else {
                             false
@@ -3039,6 +2951,7 @@ impl App {
         // Done BEFORE we take the mutable borrow of command_history below.
         self.editor.scene.active_dirty = self.editor.scene.command_history.is_dirty();
         let active_dirty = self.editor.scene.active_dirty;
+        let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
 
@@ -3062,7 +2975,6 @@ impl App {
 
         let mut menu_action = MenuAction::None;
         let toolbar_action = MenuAction::None;
-        let close_scene_request: Option<SceneId> = None;
 
         // Apply edited input bindings back to the InputSubsystem
         if let Some(new_set) = self.editor.ui.input_settings_panel.take_pending_apply() {
@@ -3071,22 +2983,7 @@ impl App {
             }
         }
 
-        // Process Save As dialog commit
-        let save_as_commit = self
-            .editor
-            .scene
-            .save_as_dialog
-            .as_ref()
-            .map(|d| (d.commit, d.filename.clone()));
-        if let Some((true, filename)) = save_as_commit {
-            self.editor.scene.save_as_dialog = None;
-            self.commit_save_as(&filename);
-        }
-
-        // Process viewport tab close requests (deferred from on_close).
-        if let Some(scene_id) = close_scene_request {
-            self.close_scene_tab(scene_id);
-        }
+        self.poll_save_as_dialog();
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
         // not the active scene id, perform a swap.
@@ -3113,11 +3010,7 @@ impl App {
             }
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::CookCollision => self.cook_scene_collision(),
-            MenuAction::Exit => {
-                self.save_layout_on_exit();
-                println!("Closing...");
-                std::process::exit(0);
-            }
+            MenuAction::Exit => self.exit_if_allowed(),
             MenuAction::Undo => self.handle_editor_action(EditorAction::Undo),
             MenuAction::Redo => self.handle_editor_action(EditorAction::Redo),
             MenuAction::Cut => self.handle_editor_action(EditorAction::Cut),
@@ -3256,15 +3149,11 @@ impl App {
                             let relative =
                                 asset_source::to_content_relative(&meta_path.to_string_lossy());
 
-                            // If this scene is already the active tab, nothing to do.
-                            if relative == self.editor.scene.current_scene_relative {
-                                continue;
-                            }
-                            // If it's open in another tab, just focus that tab.
-                            if let Some(existing_id) =
-                                self.editor.scene.registry.find_dormant_by_path(&relative)
-                            {
-                                self.switch_to_scene(existing_id);
+                            // A scene that is already open gets no second tab, its own comes to
+                            // the front.
+                            if let Some(open) = self.open_scene_on_file(&relative) {
+                                self.editor.ui.crusty_dock.open_viewport_tab(open);
+                                self.switch_to_scene(open);
                                 continue;
                             }
 
@@ -4304,32 +4193,6 @@ impl App {
             let blend_textures = &self.crusty_blend_textures;
             let icons = &self.crusty_icons;
             let icon_registry = self.editor.services.icons.clone();
-            // Per-file editor dirty dots: build the set of dirty tab ids so
-            // mesh/graph tabs show the warning dot (scene tabs still route
-            // through the scene registry inside `tab_titles`).
-            let editor_dirty: std::collections::HashSet<String> = mesh_editors
-                .iter()
-                .filter(|(_, d)| d.dirty)
-                .map(|(k, _)| format!("mesh:{k}"))
-                .chain(
-                    graph_editors
-                        .iter()
-                        .filter(|(_, s)| s.dirty)
-                        .map(|(k, _)| format!("graph:{k}")),
-                )
-                .chain(
-                    curve_editors
-                        .iter()
-                        .filter(|(_, s)| s.dirty)
-                        .map(|(k, _)| format!("curve:{k}")),
-                )
-                .chain(
-                    blend_space_editors
-                        .iter()
-                        .filter(|(_, s)| s.dirty)
-                        .map(|(k, _)| format!("blendspace:{k}")),
-                )
-                .collect();
             // Both driven by the *active* runtime plugin set (39.8 §5.8/D7),
             // never by a pending manifest edit.
             let physics_inactive = !self
@@ -4813,7 +4676,7 @@ impl App {
                 if let Some(slot) = resp
                     .tab_bar_slots
                     .iter()
-                    .find(|s| s.anchor.starts_with("viewport:"))
+                    .find(|s| dock_crusty::is_scene_id(&s.anchor))
                 {
                     if dock_crusty::new_tab_button(ui, slot) {
                         crusty_menu_action = MenuAction::NewScene;
@@ -4848,7 +4711,7 @@ impl App {
                     *dock_drag = None;
                 } else if drag_released {
                     if let Some(tab) = dock_drag.take() {
-                        if tab.starts_with("viewport:") {
+                        if dock_crusty::is_scene_id(&tab) {
                             // Viewports render only in the main window.
                             crusty_dock.tree.add_tab(tab);
                         } else if headless {
@@ -4879,7 +4742,6 @@ impl App {
                 toasts_panel(ui, crusty_screen_rect, toasts, &theme);
 
                 use rust_engine::engine::editor::{command_palette_crusty, dialogs_crusty};
-                crusty_dialog_actions = dialogs_crusty::dialog_stack_panel(ui, dialog_stack);
                 if let Some(action) = command_palette_crusty::command_palette_panel(
                     ui,
                     command_palette,
@@ -4897,6 +4759,9 @@ impl App {
                 if let Some(dlg) = save_as_dialog.as_mut() {
                     save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
                 }
+                // After the other dialogs, so that a question about closing the
+                // editor is not hidden behind the one that is open.
+                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
                     use rust_engine::engine::editor::settings_crusty;
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap);
@@ -4913,6 +4778,7 @@ impl App {
             });
             if save_as_cancel {
                 *save_as_dialog = None;
+                self.editor.scene.close_after_save = None;
             }
             // Ticket 06: land the preview strips' parameter edits on their
             // bound runtimes — after the UI, when the world is reachable
@@ -4961,11 +4827,11 @@ impl App {
         if !graph_debug.is_empty() {
             self.apply_graph_debug(&graph_debug);
         }
-        for key in std::mem::take(&mut curve_save_requests) {
-            self.save_curve_editor(&key);
+        for key in curve_save_requests {
+            self.save_document(SecondaryWindowKind::Curve, &key);
         }
-        for key in std::mem::take(&mut blend_space_save_requests) {
-            self.save_blend_space_editor(&key);
+        for key in blend_space_save_requests {
+            self.save_document(SecondaryWindowKind::BlendSpace, &key);
         }
 
         // Commit (or veto) a crusty dock tab-close request.
@@ -5278,6 +5144,13 @@ impl App {
     /// Move the currently-active scene's state into a [`DormantScene`] record
     /// (preserving its id) and return it.
     fn park_active_scene(&mut self) -> DormantScene {
+        // Save As is about the scene that was active when it opened.
+        self.editor.scene.save_as_dialog = None;
+        self.editor.scene.close_after_save = None;
+        // The play session, and the snapshot that ends it, are this scene's.
+        if self.play_mode() != PlayMode::Edit {
+            self.stop_play_mode();
+        }
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
         // world (mesh refcounts, StreamedCell entities).
@@ -5295,7 +5168,7 @@ impl App {
             id,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
             display_name: std::mem::take(&mut self.editor.scene.current_scene_name),
-            dirty: std::mem::replace(&mut self.editor.scene.active_dirty, false),
+            dirty: parked_history.is_dirty(),
             world: parked_world,
             selection: parked_selection,
             command_history: parked_history,
@@ -5387,149 +5260,17 @@ impl App {
         self.restore_dormant_scene(target);
     }
 
-    /// Close (and drop) a scene tab. If it's the active tab and other tabs exist,
-    /// switches to one of the others first. Refuses to close the last scene tab.
-    ///
-    /// `on_close` already removed the dock tab by the time we get here, so the
-    /// remaining-viewport-tabs count of 0 means we just closed the only one.
-    fn close_scene_tab(&mut self, id: SceneId) {
-        let remaining_viewport_tabs: usize = {
-            let mut tabs = Vec::new();
-            self.editor.ui.crusty_dock.tree.collect_tabs(&mut tabs);
-            tabs.iter().filter(|t| t.starts_with("viewport:")).count()
-        };
-
-        if remaining_viewport_tabs == 0 {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Cannot close the last scene tab".to_string(),
-            ));
-            // Re-add the tab since the dock has already removed it.
-            self.editor.ui.crusty_dock.open_viewport_tab(id);
-            return;
-        }
-
-        if id == self.editor.scene.registry.active_id {
-            // Pick any other dormant id as the new active.
-            let next_active = self.editor.scene.registry.dormant.first().map(|d| d.id);
-            if let Some(next_id) = next_active {
-                self.switch_to_scene(next_id);
-            }
-        }
-
-        // Now `id` should be in dormant; drop it.
-        self.editor.scene.registry.drop_dormant(id);
-    }
-
     /// Handle a crusty dock ×-close click. The tree is not mutated yet —
-    /// this is the veto point: the last scene tab is refused, anything else
-    /// is committed via `close_tab`.
+    /// this is the veto point: the last scene tab is refused, and unsaved
+    /// work is asked about first.
     #[cfg(feature = "editor")]
     fn handle_crusty_tab_close(&mut self, tab: &str) {
         use rust_engine::engine::editor::dock_crusty;
-        if let Some(EditorTab::Viewport(id)) = dock_crusty::parse_tab(tab) {
-            let mut all = Vec::new();
-            self.editor.ui.crusty_dock.tree.collect_tabs(&mut all);
-            if all.iter().filter(|t| t.starts_with("viewport:")).count() <= 1 {
-                self.editor.console.messages.push(LogMessage::warning(
-                    "Cannot close the last scene tab".to_string(),
-                ));
-                return;
-            }
-            self.editor.ui.crusty_dock.tree.close_tab(tab);
-            if id == self.editor.scene.registry.active_id {
-                if let Some(next_id) = self.editor.scene.registry.dormant.first().map(|d| d.id) {
-                    self.switch_to_scene(next_id);
-                }
-            }
-            self.editor.scene.registry.drop_dormant(id);
-        } else if let Some(key) = tab.strip_prefix("graph:") {
-            // Dirty graph → veto the close and confirm save/discard first.
-            if self
-                .editor
-                .scene
-                .graph_editors
-                .get(key)
-                .is_some_and(|s| s.dirty)
-            {
-                let key = key.to_string();
-                let msg = format!("Save changes to '{key}' before closing?");
-                self.editor.services.dialogs.save_discard_cancel(
-                    format!("graph_close:{key}"),
-                    "Unsaved Graph",
-                    msg,
-                    EditorAction::SaveAndCloseEditor {
-                        kind: SecondaryWindowKind::Graph,
-                        key: key.clone(),
-                    },
-                    EditorAction::DiscardAndCloseEditor {
-                        kind: SecondaryWindowKind::Graph,
-                        key,
-                    },
-                );
-                return;
-            }
-            self.close_graph_tab(key);
-        } else if let Some(key) = tab.strip_prefix("curve:") {
-            // Dirty curve → same veto-and-confirm as a dirty graph.
-            if self
-                .editor
-                .scene
-                .curve_editors
-                .get(key)
-                .is_some_and(|s| s.dirty)
-            {
-                let key = key.to_string();
-                let msg = format!("Save changes to '{key}' before closing?");
-                self.editor.services.dialogs.save_discard_cancel(
-                    format!("curve_close:{key}"),
-                    "Unsaved Curve",
-                    msg,
-                    EditorAction::SaveAndCloseEditor {
-                        kind: SecondaryWindowKind::Curve,
-                        key: key.clone(),
-                    },
-                    EditorAction::DiscardAndCloseEditor {
-                        kind: SecondaryWindowKind::Curve,
-                        key,
-                    },
-                );
-                return;
-            }
-            self.close_curve_tab(key);
-        } else if let Some(key) = tab.strip_prefix("blendspace:") {
-            if self
-                .editor
-                .scene
-                .blend_space_editors
-                .get(key)
-                .is_some_and(|s| s.dirty)
-            {
-                let key = key.to_string();
-                let msg = format!("Save changes to '{key}' before closing?");
-                self.editor.services.dialogs.save_discard_cancel(
-                    format!("blendspace_close:{key}"),
-                    "Unsaved Blend Space",
-                    msg,
-                    EditorAction::SaveAndCloseEditor {
-                        kind: SecondaryWindowKind::BlendSpace,
-                        key: key.clone(),
-                    },
-                    EditorAction::DiscardAndCloseEditor {
-                        kind: SecondaryWindowKind::BlendSpace,
-                        key,
-                    },
-                );
-                return;
-            }
-            self.close_blend_space_tab(key);
-        } else {
-            self.editor.ui.crusty_dock.tree.close_tab(tab);
-            if let Some(key) = tab.strip_prefix("mesh:") {
-                // Closing the tab closes the editor (`open = false` is culled
-                // by the per-frame retain in run_frame, allowing reopen).
-                if let Some(data) = self.editor.scene.mesh_editors.get_mut(key) {
-                    data.open = false;
-                }
+        match dock_crusty::parse_tab(tab) {
+            Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
+            _ if unsaved::is_document(tab) => self.request_close_document(tab),
+            _ => {
+                self.editor.ui.crusty_dock.tree.close_tab(tab);
             }
         }
     }
@@ -5696,9 +5437,9 @@ impl App {
         }
     }
 
-    /// Save the graph editor `key` to disk, reporting failures to the console.
+    /// Save the graph editor `key` to disk.
     #[cfg(feature = "editor")]
-    fn save_graph_editor(&mut self, key: &str) {
+    fn save_graph_editor(&mut self, key: &str) -> Result<(), Box<dyn std::error::Error>> {
         // A save is also a natural point to remember where the author is
         // looking, and costs nothing next to the file write.
         self.persist_graph_ui_state(key);
@@ -5715,14 +5456,9 @@ impl App {
                 st.cancel_interactions();
             }
             let abs = std::path::Path::new("content").join(&st.path);
-            if let Err(e) = st.save(&abs) {
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to save graph '{key}': {e}"
-                )));
-                return;
-            }
+            st.save(&abs)?;
         } else {
-            return;
+            return Ok(());
         }
         // The write is what makes the cached plan stale, so invalidation
         // belongs *here* and not in the watcher handler — whose echo guard
@@ -5730,7 +5466,7 @@ impl App {
         // edit. Missing this meant play mode kept executing the plan the file
         // no longer contains, across restarts, for the rest of the session.
         //
-        // Same shape as `save_curve_state` (P8b): write, then invalidate.
+        // Same shape as `save_curve_editor` (P8b): write, then invalidate.
         if key.ends_with(".animgraph") {
             // Task 41: the animation plan cache is this document's consumer;
             // the generation bump restarts live machines on their next tick.
@@ -5747,7 +5483,7 @@ impl App {
             // disk, so they are recomputed now rather than on its next edit.
             let key = key.to_string();
             self.refresh_anim_graph_hosts(&key);
-            return;
+            return Ok(());
         }
         #[cfg(feature = "graph-scripting")]
         if let Some(cache) = self
@@ -5758,6 +5494,7 @@ impl App {
         {
             cache.invalidate(key);
         }
+        Ok(())
     }
 
     /// Recompute the domain-compiler refusals of every open `.animgraph` tab
@@ -5772,22 +5509,6 @@ impl App {
                 st.refresh_domain_errors();
             }
         }
-    }
-
-    /// Close a graph tab everywhere (main dock + any float window) and drop
-    /// its document.
-    #[cfg(feature = "editor")]
-    fn close_graph_tab(&mut self, key: &str) {
-        let tab = format!("graph:{key}");
-        self.editor.ui.crusty_dock.tree.close_tab(&tab);
-        for fw in self.crusty_floats.values_mut() {
-            fw.tree.close_tab(&tab);
-        }
-        // Persist the view and bookmarks *before* the state goes: closing a
-        // tab after only panning would otherwise lose both, since the prefs
-        // autosave that normally carries them never fired.
-        self.persist_graph_ui_state(key);
-        self.editor.scene.graph_editors.remove(key);
     }
 
     /// Write one graph's view + bookmarks to the user-local sidecar.
@@ -6116,28 +5837,26 @@ impl App {
         }
     }
 
-    /// Save the blend space editor `key` (docked path). See [`save_blend_space_state`].
+    /// Save a blend space editor: write, then the ticket 02 invalidation pair:
+    /// drop the cached space + every animation plan (a state compiles the
+    /// space into its plan) and recompute the open `.animgraph` hosts'
+    /// anchored refusals, exactly what the `BlendSpaceChanged` reload arm does.
     #[cfg(feature = "editor")]
-    fn save_blend_space_editor(&mut self, key: &str) {
-        save_blend_space_state(
-            &mut self.editor.scene.blend_space_editors,
-            &mut self.editor.scene.graph_editors,
-            &mut self.editor.console,
-            &mut self.core.game_world,
+    fn save_blend_space_editor(&mut self, key: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(st) = self.editor.scene.blend_space_editors.get_mut(key) else {
+            return Ok(());
+        };
+        st.save(&std::path::Path::new("content").join(&st.path))?;
+        rust_engine::engine::animation::graph::invalidate_blend_space(
+            self.core.game_world.resources_mut(),
             key,
         );
-    }
-
-    /// Close a blend space tab everywhere (main dock + float windows) and
-    /// drop its document.
-    #[cfg(feature = "editor")]
-    fn close_blend_space_tab(&mut self, key: &str) {
-        let tab = format!("blendspace:{key}");
-        self.editor.ui.crusty_dock.tree.close_tab(&tab);
-        for fw in self.crusty_floats.values_mut() {
-            fw.tree.close_tab(&tab);
+        for g in self.editor.scene.graph_editors.values_mut() {
+            if g.domain.is_animation() {
+                g.refresh_domain_errors();
+            }
         }
-        self.editor.scene.blend_space_editors.remove(key);
+        Ok(())
     }
 
     /// The watcher echo of this editor's own `.blendspace` save: one event
@@ -6221,27 +5940,35 @@ impl App {
         }
     }
 
-    /// Save the curve editor `key` (docked path). See [`save_curve_state`].
+    /// Write one open `.curve` to disk and make every consumer re-read it.
+    ///
+    /// Three caches, one write. The editor's own resolver map is rebuilt from
+    /// the open document every frame, so Timeline pins in open graphs already
+    /// track the edit; the runtime's `CurveCache` and the compiled
+    /// `GraphPlanCache` are keyed by path and have to be told. The plan cache
+    /// is cleared wholesale rather than per-graph: a track added or removed
+    /// changes the pin list of every Timeline that names this curve, and the
+    /// cache does not track that reference tree (the same reasoning
+    /// `invalidate` gives for subgraphs).
     #[cfg(feature = "editor")]
-    fn save_curve_editor(&mut self, key: &str) {
-        save_curve_state(
-            &mut self.editor.scene.curve_editors,
-            &mut self.editor.console,
-            &mut self.core.game_world,
-            key,
-        );
-    }
-
-    /// Close a curve tab everywhere (main dock + any float window) and drop
-    /// its document.
-    #[cfg(feature = "editor")]
-    fn close_curve_tab(&mut self, key: &str) {
-        let tab = format!("curve:{key}");
-        self.editor.ui.crusty_dock.tree.close_tab(&tab);
-        for fw in self.crusty_floats.values_mut() {
-            fw.tree.close_tab(&tab);
+    fn save_curve_editor(&mut self, key: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(st) = self.editor.scene.curve_editors.get_mut(key) else {
+            return Ok(());
+        };
+        // `save` settles its own in-flight gesture, so there is nothing to do
+        // here but name the file.
+        st.save(&std::path::Path::new("content").join(&st.path))?;
+        #[cfg(feature = "graph-scripting")]
+        {
+            let res = self.core.game_world.resources_mut();
+            if let Some(curves) = res.get_mut::<rust_engine::engine::scripting::CurveCache>() {
+                curves.invalidate(key);
+            }
+            if let Some(plans) = res.get_mut::<rust_engine::engine::scripting::GraphPlanCache>() {
+                plans.invalidate_all();
+            }
         }
-        self.editor.scene.curve_editors.remove(key);
+        Ok(())
     }
 
     /// Rebuild the subgraph resolver from open docs + disk and refresh every
@@ -7185,24 +6912,6 @@ impl App {
                 .open_tab(EditorTab::GraphEditor(relative));
         }
 
-        for key in std::mem::take(&mut float_curve_saves) {
-            save_curve_state(
-                curve_editors,
-                &mut editor.console,
-                &mut core.game_world,
-                &key,
-            );
-        }
-        for key in std::mem::take(&mut float_blend_space_saves) {
-            save_blend_space_state(
-                blend_space_editors,
-                graph_editors,
-                &mut editor.console,
-                &mut core.game_world,
-                &key,
-            );
-        }
-
         // Ticket 06, float-window path: same edit delivery as the docked one
         // — done here because the world is mutably reachable again.
         apply_anim_param_edits(
@@ -7229,162 +6938,36 @@ impl App {
             );
         }
 
-        crusty_floats.retain(|_, fw| {
-            let mut tabs = Vec::new();
-            fw.tree.collect_tabs(&mut tabs);
-            if fw.close_requested {
-                // Dirty graph → veto: confirm via the main dialog stack and
-                // keep the window open (the dialog's Save/Discard drives the
-                // actual close through `close_graph_tab`, emptying this window).
-                let dirty_graph = tabs.iter().find_map(|t| {
-                    let key = t.strip_prefix("graph:")?;
-                    graph_editors
-                        .get(key)
-                        .filter(|s| s.dirty)
-                        .map(|_| key.to_string())
-                });
-                let dirty_curve = tabs.iter().find_map(|t| {
-                    let key = t.strip_prefix("curve:")?;
-                    curve_editors
-                        .get(key)
-                        .filter(|s| s.dirty)
-                        .map(|_| key.to_string())
-                });
-                let dirty_blend_space = tabs.iter().find_map(|t| {
-                    let key = t.strip_prefix("blendspace:")?;
-                    blend_space_editors
-                        .get(key)
-                        .filter(|s| s.dirty)
-                        .map(|_| key.to_string())
-                });
-                if let Some(key) = dirty_blend_space {
-                    let msg = format!("Save changes to '{key}' before closing?");
-                    editor.services.dialogs.save_discard_cancel(
-                        format!("blendspace_close:{key}"),
-                        "Unsaved Blend Space",
-                        msg,
-                        EditorAction::SaveAndCloseEditor {
-                            kind: SecondaryWindowKind::BlendSpace,
-                            key: key.clone(),
-                        },
-                        EditorAction::DiscardAndCloseEditor {
-                            kind: SecondaryWindowKind::BlendSpace,
-                            key,
-                        },
-                    );
-                    fw.close_requested = false;
-                    return true;
-                }
-                if let Some(key) = dirty_curve {
-                    let msg = format!("Save changes to '{key}' before closing?");
-                    editor.services.dialogs.save_discard_cancel(
-                        format!("curve_close:{key}"),
-                        "Unsaved Curve",
-                        msg,
-                        EditorAction::SaveAndCloseEditor {
-                            kind: SecondaryWindowKind::Curve,
-                            key: key.clone(),
-                        },
-                        EditorAction::DiscardAndCloseEditor {
-                            kind: SecondaryWindowKind::Curve,
-                            key,
-                        },
-                    );
-                    fw.close_requested = false;
-                    return true;
-                }
-                if let Some(key) = dirty_graph {
-                    let msg = format!("Save changes to '{key}' before closing?");
-                    editor.services.dialogs.save_discard_cancel(
-                        format!("graph_close:{key}"),
-                        "Unsaved Graph",
-                        msg,
-                        EditorAction::SaveAndCloseEditor {
-                            kind: SecondaryWindowKind::Graph,
-                            key: key.clone(),
-                        },
-                        EditorAction::DiscardAndCloseEditor {
-                            kind: SecondaryWindowKind::Graph,
-                            key,
-                        },
-                    );
-                    fw.close_requested = false;
-                    return true;
-                }
-                for tab in tabs {
-                    if let Some(key) = tab.strip_prefix("mesh:") {
-                        // Asset editors close with their window (`open = false`
-                        // is culled by the per-frame retain in run_frame).
-                        if let Some(data) = mesh_editors.get_mut(key) {
-                            data.open = false;
-                        }
-                    } else if let Some(key) = tab.strip_prefix("graph:") {
-                        // Clean graph: drop the doc.
-                        graph_editors.remove(key);
-                    } else if let Some(key) = tab.strip_prefix("curve:") {
-                        curve_editors.remove(key);
-                    } else if let Some(key) = tab.strip_prefix("blendspace:") {
-                        blend_space_editors.remove(key);
-                    } else {
-                        dock_crusty::redock_tab(&mut editor.ui.crusty_dock.tree, tab);
-                    }
-                }
-                return false;
-            }
-            !tabs.is_empty()
-        });
-
         // The destructured borrows above are done; blend spaces descended
         // into from a float `.animgraph` open as main-dock tabs now.
         for relative in float_blend_space_opens {
             self.open_blend_space_document(relative);
         }
+        for key in float_curve_saves {
+            self.save_document(SecondaryWindowKind::Curve, &key);
+        }
+        for key in float_blend_space_saves {
+            self.save_document(SecondaryWindowKind::BlendSpace, &key);
+        }
+        self.close_requested_floats();
     }
 
     fn save_active_scene(&mut self) {
         if self.play_mode() != PlayMode::Edit {
-            log::warn!("Cannot save scene during play mode");
+            self.push_action_unavailable("Save Scene", "stop play mode first");
             return;
         }
 
         // Untitled scene: open the Save As dialog instead of saving silently.
         if self.editor.scene.current_scene_relative.is_empty() {
-            if self.editor.scene.save_as_dialog.is_none() {
-                let initial = self.editor.scene.current_scene_name.clone();
-                self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
-            }
+            self.open_save_as_dialog();
             return;
         }
 
-        let scene_relative = self.editor.scene.current_scene_relative.clone();
-        let scene_name = self.editor.scene.current_scene_name.clone();
-        let scene_path = asset_source::resolve(&scene_relative);
-
-        match save_scene(
-            self.core.game_world.hecs(),
-            &scene_path.to_string_lossy(),
-            &scene_name,
-            self.editor.scene.hierarchy_panel.root_order(),
-        ) {
-            Ok(_) => {
-                println!("Scene saved to {}", scene_path.display());
-                self.editor.scene.active_dirty = false;
-                self.editor.scene.command_history.mark_saved();
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("Saved scene: {}", scene_relative)));
-                if !rust_engine::engine::collision::output::cook_is_current(&scene_relative) {
-                    self.cook_scene_collision();
-                }
-            }
-            Err(error) => {
-                eprintln!("Save failed: {}", error);
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to save scene '{}': {}",
-                    scene_relative, error
-                )));
-            }
+        let relative = self.editor.scene.current_scene_relative.clone();
+        let name = self.editor.scene.current_scene_name.clone();
+        if let Err(error) = self.write_active_scene(relative.clone(), name) {
+            self.report_save_failure(&relative, &error.to_string());
         }
 
         // Project settings ride along with Ctrl+S.
@@ -7436,6 +7019,9 @@ impl App {
             || scene.registry.dormant.iter().any(|d| d.dirty)
         {
             refusals.push("Save scenes before relaunching");
+        }
+        if self.has_dirty_documents() {
+            refusals.push("Save open assets before relaunching");
         }
         if matches!(
             self.editor.play.build_dialog.state,
@@ -7674,55 +7260,46 @@ impl App {
         }
     }
 
-    /// Commit the Save As dialog: persist the active scene to the chosen filename
-    /// and update the active scene's path/name accordingly.
-    fn commit_save_as(&mut self, filename: &str) {
-        let trimmed = filename.trim();
-        if trimmed.is_empty() {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Save As: filename cannot be empty".to_string(),
-            ));
-            return;
+    fn open_save_as_dialog(&mut self) {
+        if self.play_mode() != PlayMode::Edit {
+            self.push_action_unavailable("Save Scene As", "stop play mode first");
+        } else if self.editor.scene.save_as_dialog.is_none() {
+            let initial = self.editor.scene.current_scene_name.clone();
+            self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
         }
-        let relative = format!("scenes/{}.scene", trimmed);
-        let scene_path = asset_source::resolve(&relative);
-        // Use the trimmed filename as the display name if the scene is untitled.
-        let display_name = if self.editor.scene.current_scene_name.is_empty()
-            || self.editor.scene.current_scene_name == "Untitled Scene"
-        {
-            trimmed.to_string()
-        } else {
-            self.editor.scene.current_scene_name.clone()
-        };
+    }
 
-        match save_scene(
+    /// Write the active scene to `relative`, which becomes its file, and
+    /// mark it saved.
+    fn write_active_scene(
+        &mut self,
+        relative: String,
+        name: String,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // While the game runs, the world is the game's and not the scene.
+        if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
+            return Err("the scene is in play mode".into());
+        }
+        let scene_path = asset_source::resolve(&relative);
+        save_scene(
             self.core.game_world.hecs(),
             &scene_path.to_string_lossy(),
-            &display_name,
+            &name,
             self.editor.scene.hierarchy_panel.root_order(),
-        ) {
-            Ok(_) => {
-                println!("Scene saved to {}", scene_path.display());
-                self.editor.scene.current_scene_relative = relative.clone();
-                self.editor.scene.current_scene_name = display_name;
-                self.editor.scene.active_dirty = false;
-                self.editor.scene.command_history.mark_saved();
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("Saved scene: {}", relative)));
-                if !rust_engine::engine::collision::output::cook_is_current(&relative) {
-                    self.cook_scene_collision();
-                }
-            }
-            Err(error) => {
-                eprintln!("Save failed: {}", error);
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to save scene '{}': {}",
-                    relative, error
-                )));
-            }
+        )?;
+        println!("Scene saved to {}", scene_path.display());
+        self.editor.scene.current_scene_relative = relative.clone();
+        self.editor.scene.current_scene_name = name;
+        self.editor.scene.active_dirty = false;
+        self.editor.scene.command_history.mark_saved();
+        self.editor
+            .console
+            .messages
+            .push(LogMessage::info(format!("Saved scene: {relative}")));
+        if !rust_engine::engine::collision::output::cook_is_current(&relative) {
+            self.cook_scene_collision();
         }
+        Ok(())
     }
 
     /// Import files dropped from the OS file manager into the current asset browser folder.
@@ -8017,40 +7594,38 @@ impl App {
         &mut self,
         action: rust_engine::engine::editor::anim_events_dialog::AnimEventsAction,
     ) {
-        use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache};
         use rust_engine::engine::editor::anim_events_dialog::AnimEventsAction;
         match action {
             AnimEventsAction::None => {}
             AnimEventsAction::Cancel => {
                 self.editor.scene.anim_events_dialog = None;
             }
-            AnimEventsAction::Save => {
-                let Some(mut dlg) = self.editor.scene.anim_events_dialog.take() else {
-                    return;
-                };
-                match dlg.save() {
-                    Ok(()) => {
-                        let resources = self.core.game_world.resources_mut();
-                        if let Some(clips) = resources.get_mut::<AnimClipCache>() {
-                            clips.invalidate(&dlg.relative);
-                        }
-                        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
-                            plans.invalidate(&dlg.relative);
-                        }
-                        self.editor.console.messages.push(LogMessage::info(format!(
-                            "Anim events saved: {}",
-                            dlg.relative
-                        )));
-                    }
-                    Err(e) => {
-                        self.editor
-                            .console
-                            .messages
-                            .push(LogMessage::error(format!("Anim events save failed: {e}")));
-                    }
-                }
-            }
+            AnimEventsAction::Save => match self.save_anim_events() {
+                Ok(()) => self.editor.scene.anim_events_dialog = None,
+                Err(error) => self.report_save_failure("Animation markers", &error.to_string()),
+            },
         }
+    }
+
+    /// Write the markers of the open Anim Events dialog.
+    fn save_anim_events(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache};
+        let Some(dlg) = self.editor.scene.anim_events_dialog.as_mut() else {
+            return Ok(());
+        };
+        dlg.save()?;
+        let resources = self.core.game_world.resources_mut();
+        if let Some(clips) = resources.get_mut::<AnimClipCache>() {
+            clips.invalidate(&dlg.relative);
+        }
+        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
+            plans.invalidate(&dlg.relative);
+        }
+        self.editor.console.messages.push(LogMessage::info(format!(
+            "Anim events saved: {}",
+            dlg.relative
+        )));
+        Ok(())
     }
 
     /// Execute model import: convert source files to .mesh using the dialog's settings.
@@ -8383,6 +7958,7 @@ impl App {
             self.core.game_world.hecs(),
             &mut self.editor.scene.hierarchy_panel,
             &self.editor.scene.selection,
+            self.editor.scene.command_history.is_dirty(),
         ) {
             Ok(snapshot) => {
                 self.editor.play.snapshot = Some(snapshot);
@@ -9334,91 +8910,6 @@ fn drive_blend_space_previews(
                 AnimParamEdit::SetFloat(axis.param_name().to_string(), point[k])
                     .apply(&mut rt.params);
             }
-        }
-    }
-}
-
-/// Write one open `.curve` to disk and make every consumer re-read it.
-///
-/// A free function because two callers need it under different borrows: the
-/// docked path holds `&mut self`, the float-window path holds `self`
-/// destructured into pieces.
-///
-/// Three caches, one write. The editor's own resolver map is rebuilt from the
-/// open document every frame, so Timeline pins in open graphs already track
-/// the edit; the runtime's `CurveCache` and the compiled `GraphPlanCache` are
-/// keyed by path and have to be told. The plan cache is cleared wholesale
-/// rather than per-graph: a track added or removed changes the pin list of
-/// every Timeline that names this curve, and the cache does not track that
-/// reference tree (the same reasoning `invalidate` gives for subgraphs).
-#[cfg(feature = "editor")]
-fn save_curve_state(
-    curve_editors: &mut std::collections::HashMap<
-        String,
-        rust_engine::engine::editor::curve_editor::CurveEditorState,
-    >,
-    console: &mut ConsoleState,
-    world: &mut GameWorld,
-    key: &str,
-) {
-    let Some(st) = curve_editors.get_mut(key) else {
-        return;
-    };
-    // `save` settles its own in-flight gesture, so there is nothing to do
-    // here but name the file.
-    let abs = std::path::Path::new("content").join(&st.path);
-    if let Err(e) = st.save(&abs) {
-        console.messages.push(LogMessage::error(format!(
-            "Failed to save curve '{key}': {e}"
-        )));
-        return;
-    }
-    #[cfg(feature = "graph-scripting")]
-    {
-        let res = world.resources_mut();
-        if let Some(curves) = res.get_mut::<rust_engine::engine::scripting::CurveCache>() {
-            curves.invalidate(key);
-        }
-        if let Some(plans) = res.get_mut::<rust_engine::engine::scripting::GraphPlanCache>() {
-            plans.invalidate_all();
-        }
-    }
-    #[cfg(not(feature = "graph-scripting"))]
-    let _ = world;
-}
-
-/// Save a blend space editor: write, then the ticket 02 invalidation pair:
-/// drop the cached space + every animation plan (a state compiles the space
-/// into its plan) and recompute the open `.animgraph` hosts' anchored
-/// refusals, exactly what the `BlendSpaceChanged` reload arm does.
-#[cfg(feature = "editor")]
-fn save_blend_space_state(
-    editors: &mut std::collections::HashMap<
-        String,
-        rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState,
-    >,
-    graph_editors: &mut std::collections::HashMap<
-        String,
-        rust_engine::engine::editor::graph_editor::GraphEditorState,
-    >,
-    console: &mut ConsoleState,
-    world: &mut GameWorld,
-    key: &str,
-) {
-    let Some(st) = editors.get_mut(key) else {
-        return;
-    };
-    let abs = std::path::Path::new("content").join(&st.path);
-    if let Err(e) = st.save(&abs) {
-        console.messages.push(LogMessage::error(format!(
-            "Failed to save blend space '{key}': {e}"
-        )));
-        return;
-    }
-    rust_engine::engine::animation::graph::invalidate_blend_space(world.resources_mut(), key);
-    for g in graph_editors.values_mut() {
-        if g.domain.is_animation() {
-            g.refresh_domain_errors();
         }
     }
 }

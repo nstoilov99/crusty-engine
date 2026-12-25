@@ -31,3 +31,27 @@ pub enum SecondaryWindowKind {
     #[cfg(feature = "editor-debug")]
     IconInspector,
 }
+
+impl SecondaryWindowKind {
+    /// What the editor calls a document of this kind; `None` for the kinds
+    /// that hold no document.
+    pub fn document_name(self) -> Option<&'static str> {
+        match self {
+            Self::Mesh => Some("Mesh"),
+            Self::Graph => Some("Graph"),
+            Self::Curve => Some("Curve"),
+            Self::BlendSpace => Some("Blend Space"),
+            Self::InputAction => Some("Input Action"),
+            Self::InputContext => Some("Mapping Context"),
+            Self::Hierarchy
+            | Self::Inspector
+            | Self::AssetBrowser
+            | Self::Console
+            | Self::Profiler
+            | Self::InputSettings
+            | Self::Plugin => None,
+            #[cfg(feature = "editor-debug")]
+            Self::IconInspector => None,
+        }
+    }
+}
