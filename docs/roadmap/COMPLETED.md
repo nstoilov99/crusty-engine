@@ -3707,11 +3707,11 @@ Clean debug builds on Ubuntu, `du -sm` of an empty target directory:
 | `cargo build --workspace` | 9,015 MB | 3,219 MB | 64% smaller |
 | and then `-p game_client --features editor` | 13,564 MB | 4,680 MB | 65% smaller |
 
-**What the roadmap said and what was true:** `target/` does not grow with
-incremental sessions. Of 1,168 incremental directories on the build machine
-(168 GB in all), 1,166 held one session. It grows because cargo keeps the
-artifacts of every configuration it ever built; see `docs/KNOWLEDGE.md` ▸
-Build Directory Gotchas.
+**What the roadmap said and what was true:** incremental sessions are not
+what fills `target/`. When the build machine's held 168 GB, 1,166 of its
+1,168 incremental directories had one session. What adds up is artifacts of
+configurations no longer built; see `docs/KNOWLEDGE.md` ▸ Build Directory
+Gotchas.
 
 **Decisions**
 
@@ -3730,9 +3730,13 @@ Build Directory Gotchas.
 | A clean debug build of both feature sets is at least 40% smaller | **Verified live**: 65% |
 | A panic in workspace code still prints file and line | **Verified live**: a panic put into `pack_directory` printed `engine/src/engine/assets/pak.rs:39:43`, and the backtrace had the line of its caller in `pak_tool` |
 
+**Review notes.** One independent review (GPT Sol) of the plan and the diff:
+nothing wrong with the profile, four corrections to these docs, all taken.
+
 **Deferred ledger**
 
-- Nothing.
+- **The saving on Windows was not measured.** Debug info is in separate PDB
+  files there.
 
 ---
 

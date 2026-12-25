@@ -276,8 +276,9 @@ harness still green, and the M8 load scenarios passing on SpacetimeDB 2.16.
 
 **Done:** M12.1 Remove unused dependencies and put networking behind a
 feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); M12.2 Dev
-profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32));
-see [COMPLETED.md](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature).
+profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)). See
+COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature),
+[M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk).
 
 ### M12.3 One math library
 
