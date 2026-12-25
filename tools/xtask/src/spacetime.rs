@@ -132,6 +132,10 @@ impl Server {
     /// The same for one that this program has started, whether it answers or
     /// is too busy to.
     pub fn end(&self, gently: bool) -> Result<(), String> {
+        // It crashed, and its number may be another program's by now.
+        if self.port_is_free() {
+            return Ok(());
+        }
         // With what it started: on Windows `spacetime start` stays, as the
         // parent of the server itself.
         let pid = self.pid()?;

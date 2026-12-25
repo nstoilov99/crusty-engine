@@ -1304,6 +1304,10 @@ pub struct EntityRef {
   compiler makes the ticks three to five times slower. A run is **void**, and
   says nothing about the server, when other programs used more than half a core
   in some minute or the bots sent more than 1% of their inputs late.
+- **"inputs of all bots" falls when the server lets players in slowly** or
+  drops them: a bot has inputs due only while it is alive in the world. Below
+  90% (churn 75%, because it is away part of the time) the run fails, since the
+  server had less to do than the scenario says.
 - **One thread plays five bots.** 50 bots on one thread could not read what a
   crowd of 250 sends, and that looks like a slow server. For the same reason
   they take no world events (`SpacetimeNetClient::without_world_events`) and read the

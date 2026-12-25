@@ -291,7 +291,7 @@ struct Machine {
 impl Machine {
     fn seconds(&self) -> f64 {
         let (before, after) = &self.window;
-        (after.at - before.at).as_secs_f64().max(1.0)
+        after.at.saturating_sub(before.at).as_secs_f64().max(1.0)
     }
 }
 
@@ -300,11 +300,13 @@ impl Machine {
 fn others(samples: &[Sample]) -> f64 {
     let cores = |from: &Sample, to: &Sample| {
         let used = |s: &Sample| s.computer - s.server.cpu - s.bots.cpu;
-        (used(to) - used(from)) / (to.at - from.at).as_secs_f64().max(1.0)
+        (used(to) - used(from)) / to.at.saturating_sub(from.at).as_secs_f64().max(1.0)
     };
     let minute = Duration::from_secs(60);
     let minutes = samples.iter().enumerate().filter_map(|(i, from)| {
-        let to = samples[i..].iter().find(|to| to.at - from.at >= minute)?;
+        let to = samples[i..]
+            .iter()
+            .find(|to| to.at.saturating_sub(from.at) >= minute)?;
         Some(cores(from, to))
     });
     // A run that was stopped may have no whole minute.
@@ -478,7 +480,8 @@ fn load(scenario: &Scenario, run: &Measured) -> Line {
 
 /// Says nothing about the server, good or bad.
 fn void(run: &Measured) -> bool {
-    let late = |window: &Window| failed(&on_schedule(window));
+    // With no input due the server has let nobody in, or dropped everybody.
+    let late = |window: &Window| window.inputs_due > 0 && failed(&on_schedule(window));
     // A server that had to be stopped has failed, late bots or not.
     let bots = late(&run.report.main) || run.report.recovery.iter().any(late);
     failed(&alone(&run.machine)) || bots && run.machine.stopped.is_none()
@@ -641,12 +644,20 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     write_json(&report, &tables)?;
     for (name, run, scenario) in plan {
         println!("… {name}, run {run}");
-        let measured = measure(root, &dir.join("run"), &bots, &scenario, args.offline);
+        let folder = dir.join("run");
+        let measured = measure(root, &folder, &bots, &scenario, args.offline);
         let (void, lines) = match &measured {
             Ok(measured) => (void(measured), lines(&scenario, measured)),
-            // The others are still worth their time.
+            // The others are still worth their time, and must not delete why.
             Err(e) => {
-                let mut line = shown("it broke off", e.trim());
+                let kept = dir.join(format!("broken-{name}-{run}"));
+                let _ = fs::remove_dir_all(&kept);
+                let files = match fs::rename(&folder, &kept) {
+                    Ok(()) => kept,
+                    Err(_) => folder,
+                };
+                let text = format!("{} (its files: {})", e.trim(), files.display());
+                let mut line = shown("it broke off", text);
                 line.passed = Some(false);
                 (false, vec![line])
             }
@@ -1244,6 +1255,9 @@ mod tests {
         assert!(!void(&run), "late bots of a server that was stopped");
         run.machine.others = 0.51;
         assert!(void(&run), "other programs");
+        let mut run = good();
+        run.report.recovery = Some(Window::default());
+        assert!(!void(&run), "everybody was dropped");
     }
 
     /// A server that answered nothing must not pass for want of bad numbers.
