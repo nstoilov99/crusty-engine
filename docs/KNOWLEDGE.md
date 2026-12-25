@@ -362,6 +362,10 @@ f32. Never "simplify" the cast path back to f32.
   (a drift-guard test fails until you do).
 - `game_shared` must keep compiling for `wasm32-unknown-unknown`
   (`cargo check -p game_shared --target wasm32-unknown-unknown`).
+- **A cast that starts in touch with a surface is blocked at once, in every
+  direction**, also away from it. So a character must keep a gap: `motion::step`
+  restores 1 mm (`MIN_GAP`) at its start. Without it, half of all players were
+  stuck for good after half an hour of walking on slopes.
 
 ## Serialization Patterns
 

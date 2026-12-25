@@ -623,6 +623,70 @@ fn randomized_intent_fuzz() {
     }
 }
 
+/// Whether one second of walking leads away from here in some direction.
+fn can_leave(cfg: &MotionConfig, from: &MotionState, store: &ChunkStore) -> bool {
+    (0..8).any(|i| {
+        let (y, x) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        let mut state = *from;
+        for _ in 0..20 {
+            state = step(cfg, &state, &walk([x, y], false, false), store);
+        }
+        (state.pos - from.pos).truncate().length() > 1.0
+    })
+}
+
+/// Places on open ground where players of a load test were stuck for good: the
+/// capsule touches a slope, and a cast from there is blocked in all directions.
+#[test]
+fn a_player_who_touches_a_slope_can_walk() {
+    let store = greybox_store();
+    let cfg = MotionConfig::default();
+    for pos in [
+        Vec3::new(144.56416, -36.310474, 6.9864173),
+        Vec3::new(25.064693, 107.428246, 6.1496363),
+        Vec3::new(-140.60649, 71.98792, 13.050432),
+        Vec3::new(-25.98991, 154.72119, 8.65521),
+    ] {
+        let state = MotionState {
+            pos,
+            ..MotionState::standing_at(&cfg, pos)
+        };
+        assert!(can_leave(&cfg, &state, &store), "stuck at {pos}");
+    }
+}
+
+/// Before steps restored the gap, one in 35 walkers was stuck after a minute,
+/// and half of them after thirty.
+#[test]
+fn nobody_gets_stuck_by_walking() {
+    let store = greybox_store();
+    let cfg = MotionConfig::default();
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut random = |lo: f32, hi: f32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (hi - lo) * ((seed >> 40) as f32 / (1u64 << 24) as f32)
+    };
+    for walker in 0..100 {
+        let (x, y) = (random(-200.0, 200.0), random(-200.0, 200.0));
+        let mut state = standing_on(&store, &cfg, x, y);
+        let mut heading = random(0.0, std::f32::consts::TAU);
+        for i in 0..1200 {
+            if i % 60 == 0 {
+                heading += random(-1.2, 1.2);
+            }
+            let (y, x) = heading.sin_cos();
+            state = step(&cfg, &state, &walk([x, y], false, false), &store);
+        }
+        let pos = state.pos;
+        assert!(
+            can_leave(&cfg, &state, &store),
+            "{walker} is stuck at {pos}"
+        );
+    }
+}
+
 /// Records the full parity battery onto `src/motion/traces/`. Each script is
 /// anchored to gym stations (`tools/greybox_gen/src/gym.rs`, plateau ground
 /// z = 9) and sanity-checked so a silently-degenerate recording can't be
