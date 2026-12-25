@@ -22,7 +22,9 @@
 //! }
 //!
 //! // In game loop
-//! physics.step(delta_time, &mut world);
+//! for entity in physics.step(delta_time, &world) {
+//!     mark_transform_dirty(&mut world, entity);
+//! }
 //! ```
 
 mod components;

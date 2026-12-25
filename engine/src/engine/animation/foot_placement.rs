@@ -21,6 +21,7 @@ use crate::engine::animation::graph::machine::{whole_body_slot, AnimEventFire};
 use crate::engine::animation::graph::runner::{
     AnimGraphRuntime, HeldContact, IkTarget, IkTargets, RELEASE_SECS,
 };
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{Parent, TransformCache};
 use crate::engine::ecs::resources::{Resources, Time};
@@ -259,50 +260,33 @@ pub fn exclude_handle(
 /// The system: [`place_feet`] per entity with armed foot chains, rays
 /// through the physics world, excluding the entity's own rigid body (or
 /// its parent's — see [`exclude_handle`]).
-///
-/// Structural licence: inserts a default `IkTargets` on entities that need
-/// one — serial work, same terms as `AnimGraphSystem`'s arming.
-pub struct FootPlacementSystem {
-    /// Entities missing an `IkTargets` (scratch, reused across frames).
-    missing: Vec<hecs::Entity>,
-}
-
-impl FootPlacementSystem {
-    pub fn new() -> Self {
-        Self {
-            missing: Vec::new(),
-        }
-    }
-}
-
-impl Default for FootPlacementSystem {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub struct FootPlacementSystem;
 
 impl System for FootPlacementSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    /// Entities with armed foot chains get their `IkTargets`.
+    fn prepare(
+        &mut self,
+        world: &hecs::World,
+        _resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
+        let mut query = world.query::<&AnimGraphRuntime>().without::<&IkTargets>();
+        for (entity, rt) in query.iter() {
+            if rt.disabled.is_none() && rt.ik.iter().any(|c| c.foot.is_some()) {
+                commands.insert(entity, IkTargets::default());
+            }
+        }
+    }
+
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         crate::profile_scope!("foot_placement");
 
         let dt = Time::playing_delta(resources);
-
-        // Entities with armed foot chains get their `IkTargets` created here.
-        self.missing.clear();
-        self.missing.extend(
-            world
-                .query::<&AnimGraphRuntime>()
-                .iter()
-                .filter(|(e, rt)| {
-                    rt.disabled.is_none()
-                        && rt.ik.iter().any(|c| c.foot.is_some())
-                        && world.get::<&IkTargets>(*e).is_err()
-                })
-                .map(|(e, _)| e),
-        );
-        for &e in &self.missing {
-            let _ = world.insert_one(e, IkTargets::default());
-        }
 
         let physics = resources.get::<PhysicsWorld>();
         let cache = resources.get::<TransformCache>();

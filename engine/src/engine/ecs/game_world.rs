@@ -125,7 +125,8 @@ impl GameWorld {
 
     /// Apply all pending commands to the hecs world.
     pub fn apply_commands(&mut self) {
-        self.command_buffer.apply(&mut self.hecs_world);
+        self.command_buffer
+            .apply(&mut self.hecs_world, &mut self.resources);
     }
 
     // === Change ticks access ===
@@ -268,7 +269,7 @@ impl GameWorld {
     // === Schedule integration ===
 
     /// Run a schedule against this GameWorld.
-    /// Decomposes self into parts for systems, applies commands between stages.
+    /// Decomposes self into parts for systems, applies commands after each system.
     pub fn run_schedule(&mut self, schedule: &mut Schedule) {
         schedule.run_raw(
             &mut self.hecs_world,

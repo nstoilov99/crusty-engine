@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{MeshRenderer, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
 use crate::engine::ecs::resources::{Resources, Time};
@@ -840,21 +841,14 @@ impl AnimClipCache {
 /// its entry state in the editor viewport too, which is how an author judges
 /// a graph without entering play mode.
 ///
-/// Like the script runner, this system performs structural work the
-/// descriptor cannot declare (inserting `SkeletonInstance` /
-/// `AnimGraphRuntime` at arm time); the sequential executor makes that safe
-/// today, and the same Task 58 prerequisite recorded for
-/// `GraphScriptRunnerSystem` applies here.
+/// Arming adds components, so it is a step of its own (`prepare`): its
+/// commands are in the world when `run` ticks the new machines.
 pub struct AnimGraphSystem {
     loader: Box<dyn AnimAssetLoader + Send + Sync>,
     /// True only while the parallel evaluation section (step 3) runs. `arm`
     /// debug-asserts against it so structural mutation can never migrate into
     /// the parallel region unnoticed (plan §7 risk 2).
     evaluating: std::sync::atomic::AtomicBool,
-    /// Lifecycle scratch reused across frames: cleared each run, never
-    /// reallocated at steady state (both stay empty once the scene settles).
-    dead: Vec<hecs::Entity>,
-    needs_runtime: Vec<(hecs::Entity, String)>,
     /// Frames this system has run — the clock the per-bucket stagger phases
     /// against (see the significance pre-pass in `run`).
     frame: u64,
@@ -898,8 +892,6 @@ impl AnimGraphSystem {
         Self {
             loader,
             evaluating: std::sync::atomic::AtomicBool::new(false),
-            dead: Vec::new(),
-            needs_runtime: Vec::new(),
             frame: 0,
             skipped: std::sync::atomic::AtomicU32::new(0),
         }
@@ -1547,53 +1539,51 @@ fn two_bone_goal(
 }
 
 impl System for AnimGraphSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
-        crate::profile_scope!("anim_graph");
+    fn prepare(
+        &mut self,
+        world: &hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
+        crate::profile_scope!("anim_graph_arm");
 
-        let dt = Time::playing_delta(resources);
         let generation = resources
             .get::<AnimGraphPlanCache>()
             .map(|c| c.generation())
             .unwrap_or(0);
 
         // 1. Drop runtimes whose plan went stale (invalidation) or whose
-        //    runner was disabled / re-pointed. Re-arming next tick restarts
-        //    the machine at ENTRY — a stale plan never ticks again.
-        self.dead.clear();
-        self.dead.extend(
-            world
-                .query::<&AnimGraphRuntime>()
-                .iter()
-                .filter(|(e, rt)| {
-                    rt.generation != generation
-                        || world
-                            .get::<&AnimGraphRunner>(*e)
-                            .map(|r| !r.is_runnable() || r.graph != rt.graph)
-                            .unwrap_or(true)
-                })
-                .map(|(e, _)| e),
-        );
-        for &e in &self.dead {
-            let _ = world.remove_one::<AnimGraphRuntime>(e);
+        //    runner was disabled / re-pointed. A stale plan never ticks again.
+        let current = |rt: &AnimGraphRuntime, runner: &AnimGraphRunner| {
+            rt.generation == generation && runner.is_runnable() && runner.graph == rt.graph
+        };
+        for (entity, (rt, runner)) in world
+            .query::<(&AnimGraphRuntime, Option<&AnimGraphRunner>)>()
+            .iter()
+        {
+            if !runner.is_some_and(|runner| current(rt, runner)) {
+                commands.remove::<AnimGraphRuntime>(entity);
+            }
         }
 
-        // 2. Arm anything runnable that has no runtime yet. (The Vec is taken
-        //    out of `self` so `arm(&self)` can borrow alongside the drain.)
-        let mut needs_runtime = std::mem::take(&mut self.needs_runtime);
-        needs_runtime.extend(
-            world
-                .query::<&AnimGraphRunner>()
-                .iter()
-                .filter(|(e, r)| r.is_runnable() && world.get::<&AnimGraphRuntime>(*e).is_err())
-                .map(|(e, r)| (e, r.graph.clone())),
-        );
-        for (entity, graph) in needs_runtime.drain(..) {
-            let mut runtime = self.arm(&graph, generation, resources);
+        // 2. Arm anything runnable that has no runtime, or lost it above:
+        //    that one restarts at ENTRY in this very tick.
+        for (entity, (runner, rt)) in world
+            .query::<(&AnimGraphRunner, Option<&AnimGraphRuntime>)>()
+            .iter()
+        {
+            if !runner.is_runnable() || rt.is_some_and(|rt| current(rt, runner)) {
+                continue;
+            }
+            let graph = runner.graph.as_str();
+            let mut runtime = self.arm(graph, generation, resources);
 
             // A machine needs a skeleton to pose. An entity that has a
             // skinned mesh but no instance yet gets one from the mesh's
             // bones; anything else refuses with a reason.
-            if runtime.disabled.is_none() && world.get::<&SkeletonInstance>(entity).is_err() {
+            let existing = world.get::<&SkeletonInstance>(entity).ok();
+            let mut created = None;
+            if runtime.disabled.is_none() && existing.is_none() {
                 let mesh_path = world
                     .get::<&MeshRenderer>(entity)
                     .map(|m| m.mesh_path.clone())
@@ -1605,16 +1595,17 @@ impl System for AnimGraphSystem {
                 if bones.is_empty() {
                     runtime.disabled = Some(format!("{graph}: entity has no skeleton to animate"));
                 } else {
-                    let _ = world.insert_one(entity, SkeletonInstance::from_bones(bones));
+                    created = Some(SkeletonInstance::from_bones(bones));
                 }
             }
+            let skeleton = existing.as_deref().or(created.as_ref());
 
             // Arm-time IK resolution (Task 41.5 P5): bone names → this
             // skeleton's indices. A missing bone refuses the whole runtime,
             // like a missing clip — anchored on the chain that named it.
             if runtime.disabled.is_none() && !runtime.plan.ik_chains.is_empty() {
-                if let Ok(skel) = world.get::<&SkeletonInstance>(entity) {
-                    match arm_ik_chains(&runtime.plan, &skel) {
+                if let Some(skel) = skeleton {
+                    match arm_ik_chains(&runtime.plan, skel) {
                         Ok((chains, pelvis)) => {
                             runtime.ik = chains;
                             runtime.pelvis = pelvis;
@@ -1626,8 +1617,8 @@ impl System for AnimGraphSystem {
             // Task 41.7: Layer / masked Play Once masks resolve against the
             // same skeleton, with the same refusal shape.
             if runtime.disabled.is_none() {
-                if let Ok(skel) = world.get::<&SkeletonInstance>(entity) {
-                    match arm_masks(&runtime.plan, &skel) {
+                if let Some(skel) = skeleton {
+                    match arm_masks(&runtime.plan, skel) {
                         Ok(masks) => runtime.masks = masks,
                         Err(why) => runtime.disabled = Some(format!("{graph}: {why}")),
                     }
@@ -1637,10 +1628,8 @@ impl System for AnimGraphSystem {
             // Task 41.6 D7: clip sets whose bone table differs from this
             // skeleton's get by-name remapped copies (once per pair).
             if runtime.disabled.is_none() {
-                if let (Ok(skel), Some(cache)) = (
-                    world.get::<&SkeletonInstance>(entity),
-                    resources.get_mut::<AnimClipCache>(),
-                ) {
+                if let (Some(skel), Some(cache)) = (skeleton, resources.get_mut::<AnimClipCache>())
+                {
                     let armed = arm_clips(&runtime.plan, &skel.bones, cache);
                     runtime.clips = armed;
                 }
@@ -1661,16 +1650,29 @@ impl System for AnimGraphSystem {
                         .unwrap_or_else(|_| format!("{entity:?}"));
                     sink_line(
                         resources,
-                        &graph,
+                        graph,
                         &who,
                         format!("will not animate — {why}"),
                         true,
                     );
                 }
             }
-            let _ = world.insert_one(entity, runtime);
+            if let Some(skeleton) = created {
+                commands.insert(entity, skeleton);
+            }
+            commands.insert(entity, runtime);
         }
-        self.needs_runtime = needs_runtime;
+    }
+
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
+        crate::profile_scope!("anim_graph");
+
+        let dt = Time::playing_delta(resources);
 
         // 2.5. Significance pre-pass (S-D4): decide, per entity, whether pose
         //    evaluation is due this frame. Serial by design — it reads the

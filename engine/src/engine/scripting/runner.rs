@@ -16,16 +16,12 @@
 //! serialized, so it simply ceases to exist and re-entry re-arms naturally.
 //! Nothing has to remember to reset anything.
 //!
-//! ## Effect application (D4, with one correction)
+//! ## Effect application (D4)
 //!
-//! D4 says structural effects go through `world.commands()`. They cannot: a
-//! scheduled `System` receives `(&mut hecs::World, &mut Resources)`, and the
-//! command buffer belongs to the scheduler, which never hands it to a system.
-//! Since this system holds `&mut hecs::World` exclusively for its whole run,
-//! it applies both kinds directly and declares itself `exclusive()` — honest
-//! about what it does rather than pretending to defer. Ordering within a tick
-//! is still deterministic: effects apply in emission order, per instance, in
-//! stable entity order.
+//! Effects apply after the whole tick loop, in emission order, per instance, in
+//! stable entity order. Those that write an existing component do it directly.
+//! Spawns and despawns go through the command buffer, after all of the others,
+//! so a spawn is there before its owner's next tick.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -43,7 +39,8 @@ use node_graph_exec::{
 use node_graph_exec::{tick_debug, DEFAULT_BUDGET};
 use node_graph_types::{EventPhase, GraphDoc, GraphRealm, NodeRegistry};
 
-use crate::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
+use crate::engine::ecs::commands::CommandBuffer;
+use crate::engine::ecs::components::{EntityGuid, Name, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::input::subsystem::InputSubsystem;
@@ -482,7 +479,70 @@ struct PendingSpawn {
 }
 
 impl System for GraphScriptRunnerSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    /// Drops the runtimes that no longer match and arms whatever has none.
+    fn prepare(
+        &mut self,
+        world: &hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
+        // No clock, no tick (see `run`), so nothing to arm either.
+        if resources.get::<Time>().is_none() {
+            return;
+        }
+        let generation = resources
+            .get::<GraphPlanCache>()
+            .map(|c| c.generation())
+            .unwrap_or(0);
+
+        // An instance whose plan went stale under it (hot reload).
+        // Edit-during-play is a stated non-goal (D9): the honest response is
+        // to restart it, which re-fires BeginPlay. Dropping the component is
+        // enough, the pass below arms it again on the next tick.
+        for (entity, rt) in world.query::<&GraphRuntime>().iter() {
+            if rt.generation != generation {
+                commands.remove::<GraphRuntime>(entity);
+            }
+        }
+
+        let mut logs: Vec<GraphLogEntry> = Vec::new();
+        for (entity, runner) in world
+            .query::<&GraphRunner>()
+            .without::<&GraphRuntime>()
+            .iter()
+        {
+            if !runner.is_runnable() {
+                continue;
+            }
+            let runtime = self.arm(&runner.graph, generation, resources);
+            // An instance that refused to arm — a compile error, a realm
+            // violation, a Timeline whose curve no longer has the track a wire
+            // names — must say so. Silence here reads as "the graph does
+            // nothing", which is the one diagnosis that is never true.
+            if let Some(why) = &runtime.disabled {
+                report_disabled(entity, world, &runner.graph, why, &mut logs);
+            }
+            commands.insert(entity, runtime);
+        }
+        flush_logs(resources, logs);
+
+        // A runner switched off or re-pointed mid-play: the graph the
+        // component names and the one that runs disagree. After the inserts,
+        // because the order of these edits decides the order in which hecs
+        // yields the instances, and with it the order of their effects.
+        for (entity, (rt, runner)) in world.query::<(&GraphRuntime, &GraphRunner)>().iter() {
+            if !runner.is_runnable() || runner.graph != rt.graph {
+                commands.remove::<GraphRuntime>(entity);
+            }
+        }
+    }
+
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
         crate::profile_scope!("graph_script_runner");
 
         // Frame dt, matching `PhysicsStepSystem` (`Time::delta`). Graphs are
@@ -493,34 +553,6 @@ impl System for GraphScriptRunnerSystem {
             Some(t) => (t.delta, t.total),
             None => return,
         };
-        let generation = resources
-            .get::<GraphPlanCache>()
-            .map(|c| c.generation())
-            .unwrap_or(0);
-
-        // 1. Arm anything that needs arming. Collected first: creating the
-        //    runtime component is a structural change.
-        let needs_runtime: Vec<(hecs::Entity, String)> = world
-            .query::<&GraphRunner>()
-            .iter()
-            .filter(|(e, r)| r.is_runnable() && world.get::<&GraphRuntime>(*e).is_err())
-            .map(|(e, r)| (e, r.graph.clone()))
-            .collect();
-
-        // …and anything whose plan went stale under it (hot reload).
-        let stale: Vec<hecs::Entity> = world
-            .query::<&GraphRuntime>()
-            .iter()
-            .filter(|(_, rt)| rt.generation != generation)
-            .map(|(e, _)| e)
-            .collect();
-        for e in stale {
-            // Edit-during-play is a stated non-goal (D9): the honest response
-            // is to restart the instance, which re-fires BeginPlay. Dropping
-            // the component is enough — the arming pass above picks it up on
-            // the next tick.
-            let _ = world.remove_one::<GraphRuntime>(e);
-        }
 
         // Console lines this tick produced, collected while the world is
         // borrowed and handed to the sink once at the end. One flush rather
@@ -528,35 +560,7 @@ impl System for GraphScriptRunnerSystem {
         // path below free of a second mutable borrow.
         let mut logs: Vec<GraphLogEntry> = Vec::new();
 
-        for (entity, graph) in needs_runtime {
-            let runtime = self.arm(&graph, generation, resources);
-            // An instance that refused to arm — a compile error, a realm
-            // violation, a Timeline whose curve no longer has the track a wire
-            // names — must say so. Silence here reads as "the graph does
-            // nothing", which is the one diagnosis that is never true.
-            if let Some(why) = runtime.disabled.clone() {
-                report_disabled(entity, world, &graph, &why, &mut logs);
-            }
-            let _ = world.insert_one(entity, runtime);
-        }
-
-        // 1b. Config changed under a live instance (D9 non-goal, but silence
-        //     is not an option): a runner switched off or re-pointed mid-play
-        //     keeps its old runtime otherwise, so the graph the component
-        //     names and the graph that is running disagree. Dropping the
-        //     runtime stops it now; the arming pass re-creates it next tick if
-        //     the component is runnable again.
-        let mismatched: Vec<hecs::Entity> = world
-            .query::<(&GraphRunner, &GraphRuntime)>()
-            .iter()
-            .filter(|(_, (r, rt))| !r.is_runnable() || r.graph != rt.graph)
-            .map(|(e, _)| e)
-            .collect();
-        for e in mismatched {
-            let _ = world.remove_one::<GraphRuntime>(e);
-        }
-
-        // 1c. Deliver this frame's input actions (D3's reserved drain slot).
+        // 1. Deliver this frame's input actions (D3's reserved drain slot).
         //
         //     **Before** the tick loop, because the interpreter drains the
         //     queue at the head of a tick: enqueue here and the event reaches
@@ -704,29 +708,26 @@ impl System for GraphScriptRunnerSystem {
         let mut despawns: Vec<hecs::Entity> = Vec::new();
         for (owner, list) in &effects {
             for effect in list {
-                self.apply(world, *owner, effect, &mut spawns, &mut despawns, &mut logs);
+                apply(
+                    world,
+                    commands,
+                    *owner,
+                    effect,
+                    &mut spawns,
+                    &mut despawns,
+                    &mut logs,
+                );
             }
         }
 
-        // Hand the tick's console lines over before the structural pass takes
-        // its own `Resources` borrow. Absent sink = a shipped game, where the
-        // `println!`s above are the whole story and this is one failed lookup.
-        if !logs.is_empty() {
-            if let Some(sink) = resources.get_mut::<GraphLogSink>() {
-                for entry in logs {
-                    sink.push(entry);
-                }
-            }
-        }
+        flush_logs(resources, logs);
 
-        // Rapier registration rides along with the structural pass: a body
-        // created mid-play has to be *told* to Rapier, and a despawned one
-        // has to be taken back out or it keeps colliding invisibly. Optional
-        // by design — `PhysicsWorld` is engine-core (39.8 D7) but a build or
-        // a project with the Rapier plugin off simply has no resource here,
-        // and graphs still spawn and despawn.
-        let physics = resources.get_mut::<crate::engine::physics::PhysicsWorld>();
-        self.apply_structural(world, spawns, despawns, physics);
+        if !spawns.is_empty() || !despawns.is_empty() {
+            let content_root = self.content_root.clone();
+            commands.custom(move |world, resources| {
+                apply_structural(&content_root, world, resources, spawns, despawns);
+            });
+        }
     }
 
     fn name(&self) -> &str {
@@ -824,162 +825,164 @@ impl GraphScriptRunnerSystem {
             }
         }
     }
+}
 
-    fn apply(
-        &self,
-        world: &mut hecs::World,
-        owner: hecs::Entity,
-        effect: &Effect,
-        spawns: &mut Vec<PendingSpawn>,
-        despawns: &mut Vec<hecs::Entity>,
-        logs: &mut Vec<GraphLogEntry>,
-    ) {
-        let resolve = |world: &hecs::World, e: EntityRef| -> Option<hecs::Entity> {
-            match e {
-                EntityRef::SelfEntity => Some(owner),
-                EntityRef::Spawned(a) => world
-                    .get::<&GraphRuntime>(owner)
-                    .ok()
-                    .and_then(|rt| rt.aliases.get(&a).copied()),
+fn apply(
+    world: &hecs::World,
+    commands: &mut CommandBuffer,
+    owner: hecs::Entity,
+    effect: &Effect,
+    spawns: &mut Vec<PendingSpawn>,
+    despawns: &mut Vec<hecs::Entity>,
+    logs: &mut Vec<GraphLogEntry>,
+) {
+    let resolve = |world: &hecs::World, e: EntityRef| -> Option<hecs::Entity> {
+        match e {
+            EntityRef::SelfEntity => Some(owner),
+            EntityRef::Spawned(a) => world
+                .get::<&GraphRuntime>(owner)
+                .ok()
+                .and_then(|rt| rt.aliases.get(&a).copied()),
+        }
+    };
+    match effect {
+        Effect::Log { level, text } => {
+            let who = world
+                .get::<&Name>(owner)
+                .map(|n| n.0.clone())
+                .unwrap_or_else(|_| format!("{owner:?}"));
+            let graph = world
+                .get::<&GraphRunner>(owner)
+                .map(|r| r.graph.clone())
+                .unwrap_or_default();
+            // Tagged with the graph, as D6 asks: a print with no idea
+            // which asset produced it is a print you cannot act on.
+            //
+            // stdout *and* the sink, not one or the other: a shipped game
+            // has a terminal and no console, the editor has a console and
+            // no terminal, and the line should be readable in whichever
+            // one the person is looking at.
+            println!("[graph {graph} on {who}] {level:?}: {text}");
+            logs.push(GraphLogEntry::new(*level, &graph, &who, text.clone()));
+        }
+        Effect::SetPosition { entity, position } => {
+            if let Some(e) = resolve(world, *entity) {
+                if let Ok(mut t) = world.get::<&mut Transform>(e) {
+                    t.position = Vec3::new(position[0], position[1], position[2]);
+                }
+                commands.mark_transform_dirty(e);
             }
+        }
+        Effect::SetRotation { entity, rotation } => {
+            if let Some(e) = resolve(world, *entity) {
+                if let Ok(mut t) = world.get::<&mut Transform>(e) {
+                    t.rotation =
+                        Quat::from_xyzw(rotation[0], rotation[1], rotation[2], rotation[3]);
+                }
+                commands.mark_transform_dirty(e);
+            }
+        }
+        Effect::SetScale { entity, scale } => {
+            if let Some(e) = resolve(world, *entity) {
+                if let Ok(mut t) = world.get::<&mut Transform>(e) {
+                    t.scale = Vec3::new(scale[0], scale[1], scale[2]);
+                }
+                commands.mark_transform_dirty(e);
+            }
+        }
+        Effect::SpawnPrefab {
+            path,
+            alias,
+            transform,
+        } => spawns.push(PendingSpawn {
+            owner,
+            alias: *alias,
+            path: path.clone(),
+            transform: *transform,
+        }),
+        Effect::DestroyEntity { entity } => {
+            if let Some(e) = resolve(world, *entity) {
+                despawns.push(e);
+            }
+        }
+        // The core already queued this on the emitting instance
+        // (same-entity scope, resolved question 3). Delivering it again
+        // here would double-fire it.
+        Effect::EmitEvent { .. } => {}
+    }
+}
+
+/// Structural changes, after every non-structural one has landed.
+///
+/// Rapier has to be told: a body created mid-play joins the simulation here,
+/// and a despawned one that stays keeps colliding invisibly. Optional by
+/// design: a project with the Rapier plugin off has no `PhysicsWorld`, and
+/// its graphs still spawn and despawn.
+fn apply_structural(
+    content_root: &std::path::Path,
+    world: &mut hecs::World,
+    resources: &mut Resources,
+    spawns: Vec<PendingSpawn>,
+    despawns: Vec<hecs::Entity>,
+) {
+    let mut physics = resources.get_mut::<crate::engine::physics::PhysicsWorld>();
+    for s in spawns {
+        let full = content_root.join(&s.path);
+        let Ok(prefab) = crate::engine::scene::prefab::Prefab::load(&full.to_string_lossy()) else {
+            println!("[graph] spawn_prefab: '{}' could not be loaded", s.path);
+            continue;
         };
-        match effect {
-            Effect::Log { level, text } => {
-                let who = world
-                    .get::<&Name>(owner)
-                    .map(|n| n.0.clone())
-                    .unwrap_or_else(|_| format!("{owner:?}"));
-                let graph = world
-                    .get::<&GraphRunner>(owner)
-                    .map(|r| r.graph.clone())
-                    .unwrap_or_default();
-                // Tagged with the graph, as D6 asks: a print with no idea
-                // which asset produced it is a print you cannot act on.
-                //
-                // stdout *and* the sink, not one or the other: a shipped game
-                // has a terminal and no console, the editor has a console and
-                // no terminal, and the line should be readable in whichever
-                // one the person is looking at.
-                println!("[graph {graph} on {who}] {level:?}: {text}");
-                logs.push(GraphLogEntry::new(*level, &graph, &who, text.clone()));
+        let entity = prefab.instantiate(world);
+        // Prefab instantiation may not carry a guid; every entity needs
+        // one for scene serialization and hierarchy bookkeeping.
+        if world.get::<&EntityGuid>(entity).is_err() {
+            let _ = world.insert_one(entity, EntityGuid::new());
+        }
+        let position = Vec3::new(
+            s.transform.position[0],
+            s.transform.position[1],
+            s.transform.position[2],
+        );
+        // The spawn position wins over whatever the prefab declared —
+        // that is what the pin is for. A prefab with no Transform gets
+        // one, since an entity a graph placed has a place.
+        let placed = match world.get::<&mut Transform>(entity) {
+            Ok(mut t) => {
+                t.position = position;
+                true
             }
-            Effect::SetPosition { entity, position } => {
-                if let Some(e) = resolve(world, *entity) {
-                    if let Ok(mut t) = world.get::<&mut Transform>(e) {
-                        t.position = Vec3::new(position[0], position[1], position[2]);
-                    }
-                    let _ = world.insert_one(e, TransformDirty);
-                }
-            }
-            Effect::SetRotation { entity, rotation } => {
-                if let Some(e) = resolve(world, *entity) {
-                    if let Ok(mut t) = world.get::<&mut Transform>(e) {
-                        t.rotation =
-                            Quat::from_xyzw(rotation[0], rotation[1], rotation[2], rotation[3]);
-                    }
-                    let _ = world.insert_one(e, TransformDirty);
-                }
-            }
-            Effect::SetScale { entity, scale } => {
-                if let Some(e) = resolve(world, *entity) {
-                    if let Ok(mut t) = world.get::<&mut Transform>(e) {
-                        t.scale = Vec3::new(scale[0], scale[1], scale[2]);
-                    }
-                    let _ = world.insert_one(e, TransformDirty);
-                }
-            }
-            Effect::SpawnPrefab {
-                path,
-                alias,
-                transform,
-            } => spawns.push(PendingSpawn {
-                owner,
-                alias: *alias,
-                path: path.clone(),
-                transform: *transform,
-            }),
-            Effect::DestroyEntity { entity } => {
-                if let Some(e) = resolve(world, *entity) {
-                    despawns.push(e);
-                }
-            }
-            // The core already queued this on the emitting instance
-            // (same-entity scope, resolved question 3). Delivering it again
-            // here would double-fire it.
-            Effect::EmitEvent { .. } => {}
+            Err(_) => false,
+        };
+        if !placed {
+            let _ = world.insert_one(entity, Transform::new(position));
+        }
+        // A prefab carrying a RigidBody+Collider joins the simulation
+        // now. Registration reads the Transform we just wrote, so it runs
+        // *after* the placement above and the body starts where the graph
+        // put it.
+        if let Some(pw) = physics.as_deref_mut() {
+            crate::engine::physics::register_entity(pw, world, entity);
+        }
+        // Bind the alias **before the owner's next tick**, which is what
+        // lets a graph spawn something and act on it next frame.
+        if let Ok(mut rt) = world.get::<&mut GraphRuntime>(s.owner) {
+            rt.aliases.insert(s.alias, entity);
+            // Drain the handshake: what remains is what is still unbound.
+            rt.instance.pending_aliases.retain(|a| *a != s.alias);
         }
     }
-
-    /// Structural changes, after every non-structural one has landed.
-    ///
-    /// `physics` is `None` when nothing put a `PhysicsWorld` in `Resources`;
-    /// spawns and despawns still work, they just do not reach Rapier.
-    fn apply_structural(
-        &self,
-        world: &mut hecs::World,
-        spawns: Vec<PendingSpawn>,
-        despawns: Vec<hecs::Entity>,
-        mut physics: Option<&mut crate::engine::physics::PhysicsWorld>,
-    ) {
-        for s in spawns {
-            let full = self.content_root.join(&s.path);
-            let Ok(prefab) = crate::engine::scene::prefab::Prefab::load(&full.to_string_lossy())
-            else {
-                println!("[graph] spawn_prefab: '{}' could not be loaded", s.path);
-                continue;
-            };
-            let entity = prefab.instantiate(world);
-            // Prefab instantiation may not carry a guid; every entity needs
-            // one for scene serialization and hierarchy bookkeeping.
-            if world.get::<&EntityGuid>(entity).is_err() {
-                let _ = world.insert_one(entity, EntityGuid::new());
-            }
-            let position = Vec3::new(
-                s.transform.position[0],
-                s.transform.position[1],
-                s.transform.position[2],
-            );
-            // The spawn position wins over whatever the prefab declared —
-            // that is what the pin is for. A prefab with no Transform gets
-            // one, since an entity a graph placed has a place.
-            let placed = match world.get::<&mut Transform>(entity) {
-                Ok(mut t) => {
-                    t.position = position;
-                    true
-                }
-                Err(_) => false,
-            };
-            if !placed {
-                let _ = world.insert_one(entity, Transform::new(position));
-            }
-            // A prefab carrying a RigidBody+Collider joins the simulation
-            // now. Registration reads the Transform we just wrote, so it runs
-            // *after* the placement above and the body starts where the graph
-            // put it.
-            if let Some(pw) = physics.as_deref_mut() {
-                crate::engine::physics::register_entity(pw, world, entity);
-            }
-            // Bind the alias **before the owner's next tick**, which is what
-            // lets a graph spawn something and act on it next frame.
-            if let Ok(mut rt) = world.get::<&mut GraphRuntime>(s.owner) {
-                rt.aliases.insert(s.alias, entity);
-                // Drain the handshake: what remains is what is still unbound.
-                rt.instance.pending_aliases.retain(|a| *a != s.alias);
+    for e in despawns {
+        // Children go with the parent, so every body in the subtree has to
+        // come out of Rapier — walking the subtree *before* the despawn is
+        // the only moment the hierarchy still exists.
+        if let Some(pw) = physics.as_deref_mut() {
+            let mut subtree = Vec::new();
+            collect_subtree(world, e, &mut subtree);
+            for entity in subtree {
+                crate::engine::physics::deregister_entity(pw, world, entity);
             }
         }
-        for e in despawns {
-            // Children go with the parent, so every body in the subtree has to
-            // come out of Rapier — walking the subtree *before* the despawn is
-            // the only moment the hierarchy still exists.
-            if let Some(pw) = physics.as_deref_mut() {
-                let mut subtree = Vec::new();
-                collect_subtree(world, e, &mut subtree);
-                for entity in subtree {
-                    crate::engine::physics::deregister_entity(pw, world, entity);
-                }
-            }
-            crate::engine::ecs::hierarchy::despawn_recursive(world, e);
-        }
+        crate::engine::ecs::hierarchy::despawn_recursive(world, e);
     }
 }
 
@@ -994,6 +997,19 @@ fn collect_subtree(world: &hecs::World, entity: hecs::Entity, out: &mut Vec<hecs
         .unwrap_or_default();
     for c in children {
         collect_subtree(world, c, out);
+    }
+}
+
+/// Hand a tick's console lines to the editor. Absent sink = a shipped game,
+/// where the `println!`s are the whole story.
+fn flush_logs(resources: &mut Resources, logs: Vec<GraphLogEntry>) {
+    if logs.is_empty() {
+        return;
+    }
+    if let Some(sink) = resources.get_mut::<GraphLogSink>() {
+        for entry in logs {
+            sink.push(entry);
+        }
     }
 }
 

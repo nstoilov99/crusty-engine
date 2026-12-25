@@ -1,9 +1,11 @@
 //! Deferred structural operations for the ECS world.
 //!
-//! Commands are queued during system execution and applied between stages
-//! by GameWorld. This prevents borrow conflicts during iteration.
+//! A system queues what adds or removes entities and components. The schedule
+//! applies it when the system is done, so the next one sees the result.
 
 use hecs::Entity;
+
+use super::resources::Resources;
 
 /// A deferred command to be applied to the hecs world.
 ///
@@ -27,16 +29,18 @@ pub enum EcsCommand {
         remove_fn: Box<dyn FnOnce(&mut hecs::World) + Send + Sync>,
     },
 
-    /// Execute an arbitrary closure against the world.
-    Custom(Box<dyn FnOnce(&mut hecs::World) + Send + Sync>),
+    /// Mark a moved entity for transform propagation. Not an insert: there is
+    /// one per moved entity and frame, and this one allocates nothing.
+    MarkTransformDirty(Entity),
+
+    /// Execute an arbitrary closure against the world and the resources.
+    Custom(Box<dyn FnOnce(&mut hecs::World, &mut Resources) + Send + Sync>),
 }
 
 /// Buffer for deferred ECS commands.
 ///
-/// Systems push commands here during execution. GameWorld applies them
-/// between stages via `apply()`.
-///
-/// **Lives ONLY in GameWorld** — not in Resources, not duplicated.
+/// Lives in `GameWorld`; a system gets it as an argument, see
+/// [`System::run`](super::schedule::System::run).
 pub struct CommandBuffer {
     commands: Vec<EcsCommand>,
 }
@@ -81,16 +85,23 @@ impl CommandBuffer {
         });
     }
 
+    /// Queue marking an entity whose `Transform` changed. Dropped when the
+    /// entity is gone by then.
+    pub fn mark_transform_dirty(&mut self, entity: Entity) {
+        self.commands.push(EcsCommand::MarkTransformDirty(entity));
+    }
+
     /// Queue a custom operation.
     pub fn custom<F>(&mut self, op: F)
     where
-        F: FnOnce(&mut hecs::World) + Send + Sync + 'static,
+        F: FnOnce(&mut hecs::World, &mut Resources) + Send + Sync + 'static,
     {
         self.commands.push(EcsCommand::Custom(Box::new(op)));
     }
 
-    /// Apply all buffered commands to the world, then clear the buffer.
-    pub fn apply(&mut self, world: &mut hecs::World) {
+    /// Apply all buffered commands in the order of the calls, then clear the
+    /// buffer.
+    pub fn apply(&mut self, world: &mut hecs::World, resources: &mut Resources) {
         for command in self.commands.drain(..) {
             match command {
                 EcsCommand::Spawn(spawn_fn) => {
@@ -105,8 +116,11 @@ impl CommandBuffer {
                 EcsCommand::RemoveComponent { remove_fn, .. } => {
                     remove_fn(world);
                 }
+                EcsCommand::MarkTransformDirty(entity) => {
+                    super::hierarchy::mark_transform_dirty(world, entity);
+                }
                 EcsCommand::Custom(op) => {
-                    op(world);
+                    op(world, resources);
                 }
             }
         }
@@ -147,7 +161,7 @@ mod tests {
         buf.spawn(|w: &mut World| w.spawn((42_i32,)));
         assert_eq!(buf.len(), 1);
 
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
         assert_eq!(world.len(), 1);
         assert!(buf.is_empty());
     }
@@ -160,7 +174,7 @@ mod tests {
 
         let mut buf = CommandBuffer::new();
         buf.despawn(entity);
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
 
         assert_eq!(world.len(), 0);
     }
@@ -172,7 +186,7 @@ mod tests {
 
         let mut buf = CommandBuffer::new();
         buf.insert(entity, 2.72_f32);
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
 
         let val = world
             .get::<&f32>(entity)
@@ -187,7 +201,7 @@ mod tests {
 
         let mut buf = CommandBuffer::new();
         buf.remove::<f32>(entity);
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
 
         assert!(world.get::<&f32>(entity).is_err());
         assert!(world.get::<&i32>(entity).is_ok());
@@ -199,12 +213,12 @@ mod tests {
         let entity = world.spawn((0_i32,));
 
         let mut buf = CommandBuffer::new();
-        buf.custom(move |w: &mut World| {
+        buf.custom(move |w: &mut World, _: &mut Resources| {
             if let Ok(mut val) = w.get::<&mut i32>(entity) {
                 *val = 999;
             }
         });
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
 
         let val = world.get::<&i32>(entity).expect("i32 should exist");
         assert_eq!(*val, 999);
@@ -217,18 +231,18 @@ mod tests {
 
         let mut buf = CommandBuffer::new();
         // First set to 10
-        buf.custom(move |w: &mut World| {
+        buf.custom(move |w: &mut World, _: &mut Resources| {
             if let Ok(mut val) = w.get::<&mut i32>(entity) {
                 *val = 10;
             }
         });
         // Then multiply by 2
-        buf.custom(move |w: &mut World| {
+        buf.custom(move |w: &mut World, _: &mut Resources| {
             if let Ok(mut val) = w.get::<&mut i32>(entity) {
                 *val *= 2;
             }
         });
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
 
         let val = world.get::<&i32>(entity).expect("i32 should exist");
         assert_eq!(*val, 20);
@@ -241,7 +255,7 @@ mod tests {
 
         let mut buf = CommandBuffer::new();
         assert!(buf.is_empty());
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
 
         assert_eq!(world.len(), 1);
     }
@@ -257,7 +271,7 @@ mod tests {
         assert!(buf.is_empty());
 
         let mut world = World::new();
-        buf.apply(&mut world);
+        buf.apply(&mut world, &mut Resources::new());
         assert_eq!(world.len(), 0);
     }
 }

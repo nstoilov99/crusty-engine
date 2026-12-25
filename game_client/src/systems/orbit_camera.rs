@@ -18,8 +18,8 @@
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 use glam::{Quat, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
+use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::{Camera, EntityGuid, Transform, TransformDirty};
-use rust_engine::engine::ecs::hierarchy::mark_transform_dirty;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
@@ -50,7 +50,12 @@ struct Target {
 pub struct OrbitCameraSystem;
 
 impl System for OrbitCameraSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
         let cams: Vec<(hecs::Entity, Option<Uuid>)> = world
             .query::<(&Camera, &OrbitCamera)>()
             .with::<&Transform>()
@@ -104,7 +109,7 @@ impl System for OrbitCameraSystem {
         }
 
         for entity in moved {
-            mark_transform_dirty(world, entity);
+            commands.mark_transform_dirty(entity);
         }
     }
 

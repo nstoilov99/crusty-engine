@@ -8,6 +8,7 @@
 
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 use rust_engine::engine::ecs::access::SystemDescriptor;
+use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::EntityGuid;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
@@ -18,7 +19,12 @@ use uuid::Uuid;
 pub struct PlayerInputSystem;
 
 impl System for PlayerInputSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         let Some(input) = resources.get_mut::<InputSubsystem>() else {
             return;
         };

@@ -159,13 +159,26 @@ pub struct TimedAnimGraph(pub rust_engine::engine::animation::graph::AnimGraphSy
 
 #[cfg(not(feature = "editor"))]
 impl rust_engine::engine::ecs::schedule::System for TimedAnimGraph {
+    /// Arming is part of the time, inserting what it armed is not.
+    fn prepare(
+        &mut self,
+        world: &hecs::World,
+        resources: &mut rust_engine::engine::ecs::resources::Resources,
+        commands: &mut rust_engine::engine::ecs::commands::CommandBuffer,
+    ) {
+        let t0 = std::time::Instant::now();
+        self.0.prepare(world, resources, commands);
+        ANIM_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+    }
+
     fn run(
         &mut self,
         world: &mut hecs::World,
         resources: &mut rust_engine::engine::ecs::resources::Resources,
+        commands: &mut rust_engine::engine::ecs::commands::CommandBuffer,
     ) {
         let t0 = std::time::Instant::now();
-        self.0.run(world, resources);
+        self.0.run(world, resources, commands);
         ANIM_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
         EVAL_SKIPS.fetch_add(self.0.evals_skipped_last_run(), Relaxed);
     }

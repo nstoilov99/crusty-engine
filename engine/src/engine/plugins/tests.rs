@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::engine::ecs::access::SystemDescriptor;
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::resources::Resources;
 use crate::engine::ecs::schedule::{Schedule, Stage};
 use crate::engine::node_graph::doc::{NodeRealm, PinType};
@@ -54,7 +55,7 @@ impl EnginePlugin for TestPlugin {
 
 struct NoopSystem(&'static str);
 impl crate::engine::ecs::schedule::System for NoopSystem {
-    fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources) {}
+    fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
     fn name(&self) -> &str {
         self.0
     }

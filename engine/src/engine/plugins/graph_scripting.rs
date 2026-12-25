@@ -150,9 +150,8 @@ impl EnginePlugin for GraphScriptingPlugin {
         //
         //    **KNOWN UNDERSTATEMENT (45-A review, finding 8).** The declared
         //    set below is not the whole truth. The system also:
-        //      - spawns and despawns entities (a scheduled `System` never
-        //        receives the command buffer — that belongs to the scheduler),
-        //        which touches every component of the affected archetypes;
+        //      - spawns and despawns entities through its commands, which
+        //        touches every component of the affected archetypes;
         //      - writes `Name`, `EntityGuid`, `RigidBody`, `Collider` and the
         //        hierarchy components on spawn, none of which are declared;
         //      - writes `PhysicsWorld` when it registers or removes a

@@ -712,7 +712,7 @@ impl App {
             // Task 41.5 P6: foot placement feeds IK targets from ground
             // raycasts — serial, immediately before the graph system.
             schedule.add_system_described(
-                rust_engine::engine::animation::FootPlacementSystem::new(),
+                rust_engine::engine::animation::FootPlacementSystem,
                 Stage::PreUpdate,
                 SystemDescriptor::new(rust_engine::engine::ecs::system_names::FOOT_PLACEMENT)
                     .reads_resource::<Time>()

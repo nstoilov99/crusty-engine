@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(physics_world.rigid_body_set.len(), 1);
         assert_eq!(physics_world.collider_set.len(), 1);
 
-        physics_world.step(0.5, &mut world);
+        physics_world.step(0.5, &world);
 
         let transform = world
             .get::<&Transform>(entity)

@@ -282,6 +282,12 @@ impl TransformCache {
     /// - Incremental re-propagation when only transform values have changed.
     /// - No-op when nothing is dirty and no full rebuild is required.
     pub fn propagate(&mut self, world: &mut World) {
+        clear_dirty(world, self.propagate_marked(world));
+    }
+
+    /// [`propagate`](Self::propagate) without clearing the markers: returns
+    /// the entities whose `TransformDirty` it has dealt with.
+    fn propagate_marked(&mut self, world: &World) -> Vec<Entity> {
         crate::profile_scope!("transform_propagation");
 
         // Detect structural changes (spawn/despawn/reparent) that happened
@@ -291,22 +297,14 @@ impl TransformCache {
             self.needs_full = true;
         }
 
+        let dirty = dirty_entities(world);
         if self.needs_full {
             self.propagate_full_inner(world);
             self.needs_full = false;
-            // Clear any dirty flags left over — full propagation already handled them.
-            let dirty_entities: Vec<Entity> = world
-                .query::<&TransformDirty>()
-                .iter()
-                .map(|(e, _)| e)
-                .collect();
-            for entity in dirty_entities {
-                let _ = world.remove_one::<TransformDirty>(entity);
-            }
-            return;
+        } else {
+            self.propagate_incremental(world, &dirty);
         }
-
-        self.propagate_incremental(world);
+        dirty
     }
 
     /// Full rebuild — clears caches and walks the entire hierarchy.
@@ -318,15 +316,7 @@ impl TransformCache {
         crate::profile_scope!("transform_propagation_full");
         self.propagate_full_inner(world);
         self.needs_full = false;
-        // Clear stale dirty flags.
-        let dirty_entities: Vec<Entity> = world
-            .query::<&TransformDirty>()
-            .iter()
-            .map(|(e, _)| e)
-            .collect();
-        for entity in dirty_entities {
-            let _ = world.remove_one::<TransformDirty>(entity);
-        }
+        clear_dirty(world, dirty_entities(world));
     }
 
     fn propagate_full_inner(&mut self, world: &World) {
@@ -382,18 +372,9 @@ impl TransformCache {
 
     /// Incremental propagation — only re-computes subtrees rooted at dirty entities.
     ///
-    /// 1. Collect all entities with `TransformDirty`.
-    /// 2. Find "dirty roots" — dirty entities whose ancestors are all clean.
-    /// 3. BFS-repropagate from each dirty root downward.
-    /// 4. Clear all `TransformDirty` markers.
-    fn propagate_incremental(&mut self, world: &mut World) {
-        // Collect dirty entities.
-        let dirty_entities: Vec<Entity> = world
-            .query::<&TransformDirty>()
-            .iter()
-            .map(|(e, _)| e)
-            .collect();
-
+    /// 1. Find "dirty roots" — dirty entities whose ancestors are all clean.
+    /// 2. BFS-repropagate from each dirty root downward.
+    fn propagate_incremental(&mut self, world: &World, dirty_entities: &[Entity]) {
         if dirty_entities.is_empty() {
             return; // nothing changed — skip entirely
         }
@@ -402,7 +383,7 @@ impl TransformCache {
 
         // Find dirty roots: dirty entities with no dirty ancestor.
         let mut dirty_roots: Vec<Entity> = Vec::new();
-        for &entity in &dirty_entities {
+        for &entity in dirty_entities {
             let mut is_root = true;
             let mut current = entity;
             while let Ok(parent) = world.get::<&Parent>(current) {
@@ -471,11 +452,6 @@ impl TransformCache {
                 }
             }
         }
-
-        // Clear dirty flags.
-        for entity in dirty_entities {
-            let _ = world.remove_one::<TransformDirty>(entity);
-        }
     }
 
     /// Get cached world transform in Z-up space.
@@ -505,6 +481,17 @@ impl Default for TransformCache {
     }
 }
 
+fn dirty_entities(world: &World) -> Vec<Entity> {
+    let mut query = world.query::<&TransformDirty>();
+    query.iter().map(|(entity, _)| entity).collect()
+}
+
+fn clear_dirty(world: &mut World, entities: Vec<Entity>) {
+    for entity in entities {
+        let _ = world.remove_one::<TransformDirty>(entity);
+    }
+}
+
 /// Resource flag set by `GameWorld` when structural hierarchy changes occur
 /// (spawn, despawn, reparent). The `TransformPropagationSystem` reads and
 /// clears this flag to trigger a full cache rebuild.
@@ -517,7 +504,12 @@ pub struct HierarchyChanged(pub bool);
 pub struct TransformPropagationSystem;
 
 impl super::schedule::System for TransformPropagationSystem {
-    fn run(&mut self, world: &mut World, resources: &mut super::resources::Resources) {
+    fn run(
+        &mut self,
+        world: &mut World,
+        resources: &mut super::resources::Resources,
+        commands: &mut super::commands::CommandBuffer,
+    ) {
         // Check if structural hierarchy changes occurred since last frame.
         let hierarchy_changed = resources
             .get_mut::<HierarchyChanged>()
@@ -532,7 +524,10 @@ impl super::schedule::System for TransformPropagationSystem {
             if hierarchy_changed {
                 cache.request_full_propagation();
             }
-            cache.propagate(world);
+            let dirty = cache.propagate_marked(world);
+            if !dirty.is_empty() {
+                commands.custom(move |world, _| clear_dirty(world, dirty));
+            }
         }
     }
 

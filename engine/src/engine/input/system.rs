@@ -7,6 +7,7 @@ use super::gamepad::GamepadState;
 use super::input_reader::{FullInputReader, InputReader};
 use super::InputManager;
 use crate::engine::ecs::access::SystemDescriptor;
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::resources::Resources;
 use crate::engine::ecs::schedule::{Stage, System};
 
@@ -123,7 +124,12 @@ fn resolve_action(def: &ActionDefinition, reader: &dyn InputReader) -> ActionVal
 pub struct InputActionSystem;
 
 impl System for InputActionSystem {
-    fn run(&mut self, _world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        _world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         crate::profile_scope!("input_action_system");
 
         let Some(input_manager) = resources.get::<InputManager>() else {
