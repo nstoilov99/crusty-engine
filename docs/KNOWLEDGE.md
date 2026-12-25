@@ -1239,6 +1239,19 @@ pub struct EntityRef {
   the checkout; removing a worktree removes it.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3000`). The CLI's default may be Maincloud, which is public.
+- **Its server accepts no login of another one.** `server/publish.ps1` and
+  `scripts/host_local.ps1` use your normal login and get a 401 from it: publish
+  again with `cargo xtask host`.
+- **A client keeps one login per module name, whatever the server**, and
+  deletes it when a server refuses it. Join with `--net-id`, as the printed
+  command does, or the login for another server's module of that name is gone.
+- **On Windows a child inherits handles you never see.** cargo passes its own
+  output on beside the copies xtask uses, so a server that is to stay must get
+  none of them (`detach` in `spacetime.rs`), or whoever reads the output waits
+  for ever. The server's own `spacetime.pid` is locked while it runs.
+- **Check xtask for Windows from Linux:** `rustup target add
+  x86_64-pc-windows-msvc`, then `cargo clippy -p xtask --all-targets --target
+  x86_64-pc-windows-msvc`. It needs no linker.
 - **A protocol bump leaves every old database behind.** `init` does not run
   again, so the database keeps its old number and all new clients refuse it.
   Publish under a new name, or wipe it and lose its players.

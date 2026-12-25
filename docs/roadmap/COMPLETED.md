@@ -3909,18 +3909,20 @@ client, not the server.
 | The WASM parity suite passes | **Verified live**, with the other 17 tests against a live server |
 | An asynchronous call between two databases works | **Verified live**: `cargo xtask idc-check`, three calls delivered, one refused, all four results back at the sender |
 | `net_bots` stays within the bars | **Verified live**, see the table |
-| `scripts/smoke_packaged.ps1` on Windows | **Not run**; `server/publish.ps1`, which it uses, was changed and not run either |
-| `cargo xtask host` on Ubuntu and Windows | Ubuntu **verified live**: start, reuse, an old database, a wipe, a foreign server on the port beside a leftover pid file, a wrong CLI version, stop. Windows: builds and unit tests in CI, **not run** |
+| `scripts/smoke_packaged.ps1` on Windows | At `3f594a9` with `-Export`, on the owner's PC: login, spawn, log markers and the cleanup after a kill passed; **the build stamp check failed**, because the export makes the tree dirty between the two builds. The script now publishes before it exports; **not run since** |
+| `server/publish.ps1` | Changed (names the local server), **not run** |
+| `cargo xtask host` on Ubuntu and Windows | Ubuntu **verified live**: start, reuse, an old database, a wipe, a foreign server on the port beside a leftover pid file, a wrong CLI version, stop. Windows **verified live** at `1f37d85`: start with the output redirected in three ways, reuse, data kept over a restart, a wipe, a wrong CLI version, stop, and `idc-check` |
 
 **Review notes.** A plan challenge (Claude Opus) before any code tried the
 upgrade and the two-database call in a copy, and found that an old database
 keeps its protocol, that the CLI's default server can be Maincloud, and that a
 server in the foreground is fragile. An independent review of the
-diff (GPT Sol) had 13 findings, all fixed, the two about Windows without a run
-there. The worst three: a module name could
+diff (GPT Sol) had 13 findings, all fixed. The worst three: a module name could
 be read as `--delete-data`, a leftover pid file could make `host` publish to
 another server or stop another program, and `cargo clean` deleted the
-players.
+players. The first run on Windows found two bugs that no reviewer saw: `host`
+never returned when its output was redirected, and `--stop` could not read the
+server's pid file, which Windows locks.
 
 **What M17 inherits**
 
