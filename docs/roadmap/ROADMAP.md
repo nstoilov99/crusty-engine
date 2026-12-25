@@ -78,7 +78,7 @@ only its own milestone's row and section.
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
-| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.1 | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
+| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.1 done | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
@@ -312,38 +312,8 @@ finished (about 13 Hz), and on 2.16 it runs on a fixed 20 Hz clock. That is
 also half as much movement work again per second, so only a baseline taken on
 2.16 counts.
 
-### M13.1 One command measures the gate
-
-**Goal:** every number in the gate comes from one repeatable command, before
-anything is optimised.
-
-**Scope:**
-- `cargo xtask server-gate`: starts a fresh database, seeds 2,000 offline
-  player rows, runs each scenario with 50 bots per process, and prints the
-  gate table.
-- `tools/net_bots` reports what the gate needs and does not have yet: the
-  simulation rate per minute, the number of other full-detail avatars each
-  client receives, and the staleness of visible players.
-- `move_tick` duration covers the whole reducer body, including the player
-  scan (today's stopwatch starts after it). Host-side timing or the module's
-  stopwatch logs are both acceptable sources, as long as the command turns
-  them into p95 and the maximum by itself.
-- Server and bot CPU are reported separately. A run is void when the bots
-  miss more than 1% of their own 20 Hz send deadlines, so that a starved bot
-  process is never read as a slow server. The agent machine has 16 cores,
-  and M8's hotspot-150 used 12.
-- The `server-gate` subcommand is the Server track's module in `tools/xtask`.
-- A baseline run on the agent machine, recorded in the PR.
-
-**Out of scope:** any optimisation.
-
-**Depends on:** M12.5.
-
-**Acceptance:** the command runs unattended on Ubuntu and on Windows and
-produces the full table, with today's failures visible in it.
-
-**Verify:** run it twice; the two tables agree within run-to-run noise,
-which the PR states.
+**Done:** M13.1 One command measures the gate (the first numbers are in its
+close-out in [COMPLETED.md](COMPLETED.md)).
 
 ### M13.2 Tick cost
 
@@ -354,11 +324,13 @@ clock.
 - Build the module at `opt-level = 3`.
 - Iterate online movers only, through a table or index that holds them.
 - Skip players with no input and no motion.
-- Ticks on a fixed 20 Hz clock. SpacetimeDB 2.16 may already anchor interval
-  schedules: measure the cadence from M13.1 first and change the scheduling
-  only if it drifts.
+- Ticks on a fixed 20 Hz clock. SpacetimeDB 2.16 has one: M13.1 measured
+  20 ticks/s in every minute as long as the server keeps up, and a late tick is
+  skipped. Nothing to change unless that stops being true.
 - Remove the per-call allocation in `game_shared/src/collision/store.rs` and
   reduce the candidate set before the shape cast.
+- The bots report prediction error, which M13.3 compares: they need the
+  client's prediction for it.
 
 **Out of scope:** changing what is replicated (M13.3); the f64 shape cast
 stays, because the collision regression tests depend on it.

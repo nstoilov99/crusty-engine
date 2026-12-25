@@ -1291,6 +1291,34 @@ pub struct EntityRef {
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
 
+## Server Gate Gotchas (M13.1)
+
+- **`cargo xtask server-gate` measures the server.** Each scenario gets a new
+  server on port 3190 with a new database and 2,000 offline players, 60 s to
+  warm up, and one window of 10 minutes. `--minutes 1 uniform-250` is a quick look,
+  `hotspot-150` another crowd, `--offline 0` a database without old players,
+  `--runs 3 --soak` the whole gate. The numbers also go to
+  `<target>/server-gate/report.json`, and the server's and the bots' files of
+  the last run stay beside it in `run/`.
+- **Build nothing beside it**, in no other checkout or session either: a
+  compiler makes the ticks three to five times slower. A run is **void**, and
+  says nothing about the server, when other programs used more than half a core
+  or the bots sent more than 1% of their inputs late.
+- **One thread plays five bots.** 50 bots on one thread could not read what a
+  crowd of 250 sends, and that looks like a slow server. For the same reason
+  they take no world events (`GameClient::without_world_events`) and read the
+  client's tables.
+- **A server that cannot send as fast as it must keeps the rest in memory**,
+  without limit: about 13 GiB a minute with 250 players in one place. The
+  command stops a run at 16 GiB, prints what it has and fails it. Round trips
+  read "nothing measured" there, because no ping comes back in 2 s.
+- **The tick time is a line in the module's log** (`Timing span "move_tick"`),
+  and ticks per second are its lines counted: SpacetimeDB skips a tick it is
+  late for. `move_tick` writes none until somebody online has moved, so an idle
+  server's log does not grow.
+- **`seed_offline_players` works for the database's owner only** and adds
+  players that nobody can log in as. Use it on throwaway databases.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing
