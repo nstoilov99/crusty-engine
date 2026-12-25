@@ -119,12 +119,26 @@ struct Machine {
     cpu: String,
 }
 
+/// How a frame's time is made from the runs. Times made by another rule do not
+/// compare: more of the slow runs in them would hide that something got slower.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct Rule {
+    runs: usize,
+    fastest: usize,
+    warm_up: usize,
+}
+
+const RULE: Rule = Rule {
+    runs: RUNS,
+    fastest: FASTEST,
+    warm_up: WARM_UP,
+};
+
 /// The baseline file, and the report of a run.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Report {
     machine: Machine,
-    /// How a frame's time is made from the runs ([`rule`]).
-    rule: String,
+    rule: Rule,
     scenes: Vec<SceneReport>,
 }
 
@@ -221,7 +235,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             driver: first.driver.clone(),
             cpu: cpu_model(),
         },
-        rule: rule(),
+        rule: RULE,
         scenes: scenes
             .iter()
             .zip(&runs)
@@ -379,12 +393,6 @@ fn fingerprint(root: &Path, scene: &Scene) -> Result<String, String> {
     Ok(format!("{hash:016x}"))
 }
 
-/// Times made by another rule do not compare: more of the slow runs in them
-/// would hide that something got slower.
-fn rule() -> String {
-    format!("fastest {FASTEST} of {RUNS} runs, without {WARM_UP} frames of warm-up")
-}
-
 /// The mean of the [`FASTEST`] times.
 fn fastest(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
@@ -434,7 +442,15 @@ fn comparable(report: &Report, baseline: Option<&Report>, all: bool) -> Result<(
         ));
     }
     if baseline.rule != report.rule {
-        return Err(format!("{BASELINE} holds the {}", baseline.rule));
+        let Rule {
+            runs,
+            fastest,
+            warm_up,
+        } = baseline.rule;
+        return Err(format!(
+            "{BASELINE} holds the fastest {fastest} of {runs} runs, \
+             without {warm_up} frames of warm-up"
+        ));
     }
     for now in &report.scenes {
         let name = &now.scene.name;
@@ -596,7 +612,7 @@ mod tests {
         let baseline = read_json::<Report>(&root.join(BASELINE));
         let baseline = baseline.expect("readable").expect("committed");
         assert!(baseline.machine.device.contains(BASELINE_GPU));
-        assert_eq!(baseline.rule, rule());
+        assert_eq!(baseline.rule, RULE);
         assert_eq!(comparable(&baseline, Some(&baseline), true), Ok(()));
     }
 
@@ -708,7 +724,7 @@ mod tests {
                 driver: driver.into(),
                 cpu: "CPU".into(),
             },
-            rule: rule(),
+            rule: RULE,
             scenes: scenes
                 .iter()
                 .map(|name| {
@@ -739,7 +755,7 @@ mod tests {
         other_files.scenes[1].files = "g".into();
         assert!(why(other_files).contains("b is not the scene"));
         let mut other_rule = baseline.clone();
-        other_rule.rule = "fastest 8 of 15 runs".into();
+        other_rule.rule.fastest = 8;
         assert!(why(other_rule).contains("fastest 2 of 15"));
         let mut emptied = baseline.clone();
         emptied.scenes[0].measured.clear();

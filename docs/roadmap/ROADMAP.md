@@ -229,10 +229,10 @@ Only the owner can do these. Agents work around them until they are done.
 | Decide whether the Windows desktop (RTX 5080) becomes a self-hosted runner; the repository is public, so read [gpu-runner-setup.md](../gpu-runner-setup.md) first. Until then `cargo xtask bench --check` is run there by hand | any time |
 | Choose production server hosting | end of M17 |
 
-The GPU runner runs on `main` after each merge. On a PR it runs for one
-commit only, when whoever holds merge authority adds the `gpu-check` label:
-the job checks out the head commit recorded in that label event, and the
-label is removed automatically on every new push. It never runs for forks.
+If the owner registers the runner, `gpu.yml` measures each merge to `main`
+and any PR commit that whoever holds merge authority labels `gpu-check` (see
+its header). Until then nothing is measured by itself: a change that may cost
+frame time needs `cargo xtask bench --check` run by hand on the desktop.
 
 ---
 

@@ -4,7 +4,11 @@
     "driver": "621.47",
     "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor"
   },
-  "rule": "fastest 2 of 15 runs, without 60 frames of warm-up",
+  "rule": {
+    "runs": 15,
+    "fastest": 2,
+    "warm_up": 60
+  },
   "scenes": [
     {
       "scene": {
