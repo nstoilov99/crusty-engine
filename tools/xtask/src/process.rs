@@ -18,8 +18,8 @@ pub fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>, 
     }
 }
 
-/// Start the child in a process group of its own, so that [`stop`] can end
-/// the display server and the client with the wrapper that started them.
+/// Start the child in a process group of its own, so that [`end_tree`] can
+/// end the display server and the client with the wrapper that started them.
 #[cfg(unix)]
 pub fn own_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -29,20 +29,39 @@ pub fn own_group(command: &mut Command) {
 #[cfg(not(unix))]
 pub fn own_group(_: &mut Command) {}
 
+/// End a child of [`own_group`] and everything it started. `gently` lets them
+/// finish first; Windows knows no such way for a program without a window.
+pub fn end_tree(pid: u32, gently: bool) -> Result<(), String> {
+    let mut command = match cfg!(windows) {
+        true => Command::new("taskkill"),
+        false => Command::new("kill"),
+    };
+    match cfg!(windows) {
+        true => command.args(["/F", "/T", "/PID", &pid.to_string()]),
+        // `--`: without it procps reads the negative id as an option, kills
+        // nothing and reports success.
+        false => command.args([
+            if gently { "-TERM" } else { "-KILL" },
+            "--",
+            &format!("-{pid}"),
+        ]),
+    };
+    let output = command
+        .output()
+        .map_err(|e| format!("stopping {pid}: {e}"))?;
+    match output.status.success() {
+        true => Ok(()),
+        false => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(format!("stopping {pid}: {}", stderr.trim()))
+        }
+    }
+}
+
 /// End the child and everything it started.
 pub fn stop(child: &mut Child) {
-    let id = child.id().to_string();
-    // Best effort either way: the run has failed already.
-    // `--`: without it procps reads the negative id as an option, kills
-    // nothing and reports success.
-    #[cfg(unix)]
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{id}")])
-        .status();
-    #[cfg(not(unix))]
-    let _ = Command::new("taskkill")
-        .args(["/PID", &id, "/T", "/F"])
-        .status();
+    // Best effort: the run has failed already.
+    let _ = end_tree(child.id(), false);
     let _ = child.kill();
     let _ = child.wait();
 }

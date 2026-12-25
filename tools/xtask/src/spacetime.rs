@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::at;
-use crate::process::{stop, wait};
+use crate::process::{end_tree, stop, wait};
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -127,21 +127,7 @@ impl Server {
         let pid: u32 = pid.trim().parse().map_err(at(&file))?;
         // With what it started: on Windows `spacetime start` stays, as the
         // parent of the server itself.
-        let mut command = match cfg!(windows) {
-            true => Command::new("taskkill"),
-            false => Command::new("kill"),
-        };
-        match cfg!(windows) {
-            true => command.args(["/F", "/T", "/PID", &pid.to_string()]),
-            false => command.args(["-TERM", "--", &format!("-{pid}")]),
-        };
-        let output = command
-            .output()
-            .map_err(|e| format!("stopping {pid}: {e}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("stopping {pid}: {}", stderr.trim()));
-        }
+        end_tree(pid, true)?;
         let started = Instant::now();
         while self.occupant() == Occupant::Ours {
             if started.elapsed() > START_TIMEOUT {
