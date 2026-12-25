@@ -41,6 +41,13 @@ fn exit_message(unsaved: &[String]) -> String {
     lines.join("\n")
 }
 
+/// Whether two content-relative paths name one existing file, however they
+/// are spelled (`./a`, or another case on Windows).
+fn is_same_file(a: &str, b: &str) -> bool {
+    let file = |path: &str| asset_source::resolve(path).canonicalize().ok();
+    !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
+}
+
 pub(super) fn is_document(tab: &str) -> bool {
     document_of(tab).is_some()
 }
@@ -56,6 +63,20 @@ fn document_of(tab: &str) -> Option<Document> {
                 K::Mesh | K::Graph | K::Curve | K::BlendSpace | K::InputAction | K::InputContext
             )
         })
+}
+
+/// Title of the question before a document closes.
+fn close_title(kind: SecondaryWindowKind) -> &'static str {
+    use SecondaryWindowKind as K;
+    match kind {
+        K::Mesh => "Unsaved Mesh",
+        K::Graph => "Unsaved Graph",
+        K::Curve => "Unsaved Curve",
+        K::BlendSpace => "Unsaved Blend Space",
+        K::InputAction => "Unsaved Input Action",
+        K::InputContext => "Unsaved Mapping Context",
+        _ => "Unsaved Changes",
+    }
 }
 
 fn tab_of((kind, key): &Document) -> Option<String> {
@@ -128,7 +149,28 @@ impl App {
         if self.editor.ui.settings.project_dirty() {
             unsaved.push("Project settings".to_string());
         }
+        if let Some(dialog) = &self.editor.scene.anim_events_dialog {
+            if dialog.is_dirty() {
+                unsaved.push(format!("Animation markers: {}", dialog.relative));
+            }
+        }
+        if unsaved.is_empty() && self.edit_in_progress() {
+            unsaved.push("The edit you are making".to_string());
+        }
         unsaved
+    }
+
+    /// Whether a drag or a field edit has changed something but has not
+    /// marked it unsaved yet, which happens when it ends.
+    fn edit_in_progress(&self) -> bool {
+        let scene = &self.editor.scene;
+        self.editor.viewport.gizmo_handler.is_dragging()
+            || scene.graph_editors.values().any(|d| d.gesture_in_flight())
+            || scene.curve_editors.values().any(|d| d.gesture_in_flight())
+            || scene
+                .blend_space_editors
+                .values()
+                .any(|d| d.gesture_in_flight())
     }
 
     /// Whether the editor may exit now. With unsaved work it asks first and
@@ -183,6 +225,10 @@ impl App {
                         return;
                     }
                 }
+                if let Err(error) = self.save_anim_events() {
+                    self.report_save_failure("Animation markers", &error.to_string());
+                    return;
+                }
                 if let Err(error) = self.save_project_settings() {
                     self.report_save_failure("Project settings", &error.to_string());
                     return;
@@ -230,18 +276,28 @@ impl App {
         let Some(relative) = dialog.relative_path() else {
             return;
         };
-        let conflict = if relative == scene.current_scene_relative {
-            None
-        } else if scene.registry.find_dormant_by_path(&relative).is_some() {
+        let open_in_another_tab = scene
+            .registry
+            .dormant
+            .iter()
+            .any(|d| is_same_file(&d.relative_path, &relative));
+        let own = is_same_file(&scene.current_scene_relative, &relative);
+        let conflict = if open_in_another_tab {
             Some(SaveAsConflict::OpenInAnotherTab)
+        } else if !own && asset_source::resolve(&relative).exists() {
+            Some(SaveAsConflict::Exists)
         } else {
-            asset_source::resolve(&relative)
-                .exists()
-                .then_some(SaveAsConflict::Exists)
+            None
         };
         if !dialog.may_write(conflict) {
             return;
         }
+        // One spelling per file: tabs are matched by path.
+        let relative = if own {
+            scene.current_scene_relative.clone()
+        } else {
+            relative
+        };
         // An untitled scene takes the filename as its name.
         let name = match scene.current_scene_name.as_str() {
             "" | "Untitled Scene" => dialog.filename.trim().to_string(),
@@ -259,12 +315,7 @@ impl App {
     /// Close a scene tab, after asking when it has unsaved edits. The last
     /// scene tab stays.
     pub(super) fn request_close_scene(&mut self, id: SceneId) {
-        let mut tabs = Vec::new();
-        self.editor.ui.crusty_dock.tree.collect_tabs(&mut tabs);
-        if tabs.iter().filter(|t| t.starts_with("viewport:")).count() <= 1 {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Cannot close the last scene tab".to_string(),
-            ));
+        if self.is_last_scene_tab() {
             return;
         }
         let dirty = self.dirty_scenes().into_iter().find(|(d, _)| *d == id);
@@ -281,13 +332,40 @@ impl App {
         );
     }
 
+    fn is_last_scene_tab(&mut self) -> bool {
+        let mut tabs = Vec::new();
+        self.editor.ui.crusty_dock.tree.collect_tabs(&mut tabs);
+        let last = tabs.iter().filter(|t| t.starts_with("viewport:")).count() <= 1;
+        if last {
+            self.editor.console.messages.push(LogMessage::warning(
+                "Cannot close the last scene tab".to_string(),
+            ));
+        }
+        last
+    }
+
     fn close_scene(&mut self, id: SceneId) {
-        self.editor
-            .ui
-            .crusty_dock
-            .remove_tab(&EditorTab::Viewport(id));
+        // Asked again: several questions can be open, one for each tab.
+        if self.is_last_scene_tab() {
+            return;
+        }
+        let dock = &mut self.editor.ui.crusty_dock;
+        dock.remove_tab(&EditorTab::Viewport(id));
         if id == self.editor.scene.registry.active_id {
-            if let Some(next) = self.editor.scene.registry.dormant.first().map(|d| d.id) {
+            // The dock's front tab, when it is a scene, is the one to see.
+            let front = match dock
+                .active_document()
+                .as_deref()
+                .map(dock_crusty::parse_tab)
+            {
+                Some(Some(EditorTab::Viewport(front))) => Some(front),
+                _ => None,
+            };
+            if let Some(front) = front {
+                dock.open_viewport_tab(front);
+            }
+            let first = self.editor.scene.registry.dormant.first().map(|d| d.id);
+            if let Some(next) = front.or(first) {
                 self.switch_to_scene(next);
             }
         }
@@ -319,7 +397,7 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
-            "Unsaved Changes",
+            close_title(kind),
             format!("Save changes to '{key}' before closing?"),
             EditorAction::SaveAndCloseEditor {
                 kind,
@@ -373,10 +451,24 @@ impl App {
         }
     }
 
-    /// Close the float windows whose × was clicked. Their documents close
+    /// Close the tabs and float windows whose × was clicked. A window's documents close
     /// with them, a dirty one asks first and keeps its window, and side
     /// panels go back to the main dock.
     pub(super) fn close_requested_floats(&mut self) {
+        let tabs: Vec<String> = self
+            .crusty_floats
+            .values_mut()
+            .filter_map(|window| window.close_tab.take())
+            .collect();
+        for tab in tabs {
+            if is_document(&tab) {
+                self.request_close_document(&tab);
+            } else {
+                for window in self.crusty_floats.values_mut() {
+                    window.tree.close_tab(&tab);
+                }
+            }
+        }
         let closing: Vec<_> = self
             .crusty_floats
             .iter()

@@ -30,6 +30,7 @@ const OPEN_THE_CURVE: [&str; 4] = [
     r#"Type("duck_hop")"#,
     r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
 ];
+const OPEN_THE_PALETTE: &str = r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#;
 const EDIT_THE_CURVE: &str =
     r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#;
 const CLOSE_THE_CURVE: &str = r#"Click(widget: "dock/tabs/curve:curves|duck_hop.curve/close")"#;
@@ -183,7 +184,7 @@ fn closing_an_unsaved_mesh_editor_asks_first() {
             r#"Click(widget: "dock/mesh:Defeated.mesh/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
             r#"Click(widget: "dock/tabs/mesh:Defeated.mesh/close")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh")"#,
-            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Unsaved Mesh/Save")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh", exists: false)"#,
         ],
     );
@@ -203,11 +204,11 @@ fn a_curve_that_cannot_be_saved_stays_open() {
         &[
             EDIT_THE_CURVE,
             CLOSE_THE_CURVE,
-            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Unsaved Curve/Save")"#,
             r#"Click(widget: "Could Not Save/OK")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
             CLOSE_THE_CURVE,
-            r#"AssertWidget(widget: "Unsaved Changes/Save")"#,
+            r#"AssertWidget(widget: "Unsaved Curve/Save")"#,
         ],
     ]
     .concat();
@@ -261,6 +262,10 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
             r#"Tap(key: F1)"#,
             r#"MoveTo(At(640, 300))"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            OPEN_THE_PALETTE,
+            r#"Type("save scene as")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
             r#"Tap(key: F5)"#,
         ],
         &EXIT,
@@ -269,4 +274,110 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
     .concat();
     run(&dir, &steps);
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
+}
+
+/// Two tabs on one file would overwrite each other's edits, whichever way
+/// the name is spelled.
+#[test]
+fn save_as_refuses_a_scene_that_is_open_in_another_tab() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-two-tabs", &[]);
+    let before = content(&dir, "scenes/demo.scene");
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("./demo")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "Save Scene As/Save", enabled: false)"#,
+        ],
+    );
+    assert_eq!(content(&dir, "scenes/demo.scene"), before);
+}
+
+/// Save As belongs to the scene it was opened for, and the question about
+/// closing the editor shows above it.
+#[test]
+fn a_command_under_the_save_as_dialog_does_not_mix_up_scenes() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-save-as", &[]);
+    let save_as = [
+        OPEN_THE_PALETTE,
+        r#"Type("save scene as")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "Save Scene As/Save")"#,
+        OPEN_THE_PALETTE,
+    ];
+    let other_scene = [
+        &save_as[..],
+        &[
+            r#"Type("new scene")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
+        ],
+    ]
+    .concat();
+    run(&dir, &other_scene);
+
+    let quit = [
+        &DUPLICATE_THE_DUCK[..],
+        &save_as,
+        &[
+            r#"Type("quit")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Click(widget: "Unsaved Changes/Discard")"#,
+        ],
+    ]
+    .concat();
+    assert!(exited(&run(&dir, &quit)));
+}
+
+/// The tab the dock shows next is the scene that keys and saves act on.
+#[test]
+fn closing_a_scene_between_two_others_activates_the_one_shown() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-middle-tab", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Click(widget: "dock/tabs/viewport:1")"#,
+            r#"Click(widget: "dock/tabs/viewport:1/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:2", checked: true)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            // Only that scene has no file yet.
+            r#"AssertWidget(widget: "Save Scene As/Save")"#,
+        ],
+    );
+}
+
+#[test]
+fn exit_asks_about_unsaved_animation_markers() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-markers", &["Defeated.anim"]);
+    let steps = [
+        r#"Click(widget: "status/Assets")"#,
+        r#"DoubleClick(widget: "dock/assets/items/Defeated.anim")"#,
+        r#"Click(widget: "Anim Events/Add Marker")"#,
+        OPEN_THE_PALETTE,
+        r#"Type("quit")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Unsaved Changes/Save")"#,
+    ];
+    let file = dir.join("content/Defeated.anim");
+    let before = std::fs::read(&file).expect("the clip");
+    assert!(exited(&run(&dir, &steps)));
+    assert_ne!(std::fs::read(&file).expect("the clip"), before);
 }

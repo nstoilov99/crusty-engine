@@ -22,6 +22,8 @@ pub struct AnimEventsDialog {
     abs_path: PathBuf,
     bone_names: Vec<String>,
     clips: Vec<RawAnimationClip>,
+    /// The markers of each clip as they are on disk.
+    saved: Vec<Vec<AnimEventMarker>>,
     selected: usize,
 }
 
@@ -45,9 +47,14 @@ impl AnimEventsDialog {
             relative,
             abs_path,
             bone_names,
+            saved: clips.iter().map(|clip| clip.events.clone()).collect(),
             clips,
             selected: 0,
         })
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.clips.iter().map(|clip| &clip.events).ne(&self.saved)
     }
 
     /// Write the edited markers back (sorted by time — the order crossing
@@ -206,6 +213,7 @@ mod tests {
             dlg.selected_events_mut().is_empty(),
             "viewable: starts empty"
         );
+        assert!(!dlg.is_dirty());
         dlg.selected_events_mut().extend([
             AnimEventMarker {
                 time_seconds: 0.7,
@@ -216,6 +224,7 @@ mod tests {
                 name: "lift".into(),
             },
         ]);
+        assert!(dlg.is_dirty());
         dlg.save().expect("saves");
 
         let (_, clips) = load_anim_binary(&path).expect("reloads");

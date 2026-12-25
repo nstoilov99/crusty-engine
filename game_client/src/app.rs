@@ -4750,7 +4750,6 @@ impl App {
                 toasts_panel(ui, crusty_screen_rect, toasts, &theme);
 
                 use rust_engine::engine::editor::{command_palette_crusty, dialogs_crusty};
-                crusty_dialog_actions = dialogs_crusty::dialog_stack_panel(ui, dialog_stack);
                 if let Some(action) = command_palette_crusty::command_palette_panel(
                     ui,
                     command_palette,
@@ -4768,6 +4767,9 @@ impl App {
                 if let Some(dlg) = save_as_dialog.as_mut() {
                     save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
                 }
+                // After the other dialogs, so that a question about closing the
+                // editor is not hidden behind the one that is open.
+                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
                     use rust_engine::engine::editor::settings_crusty;
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap);
@@ -5150,6 +5152,13 @@ impl App {
     /// Move the currently-active scene's state into a [`DormantScene`] record
     /// (preserving its id) and return it.
     fn park_active_scene(&mut self) -> DormantScene {
+        // Save As is about the scene that was active when it opened.
+        self.editor.scene.save_as_dialog = None;
+        self.editor.scene.close_after_save = None;
+        // The play session, and the snapshot that ends it, are this scene's.
+        if self.play_mode() != PlayMode::Edit {
+            self.stop_play_mode();
+        }
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
         // world (mesh refcounts, StreamedCell entities).
@@ -5246,10 +5255,6 @@ impl App {
     fn switch_to_scene(&mut self, target_id: SceneId) {
         if self.editor.scene.registry.active_id == target_id {
             return;
-        }
-        // The play session, and the snapshot that ends it, are this scene's.
-        if self.play_mode() != PlayMode::Edit {
-            self.stop_play_mode();
         }
         let Some(target) = self.editor.scene.registry.take_dormant(target_id) else {
             log::warn!(
@@ -7597,40 +7602,38 @@ impl App {
         &mut self,
         action: rust_engine::engine::editor::anim_events_dialog::AnimEventsAction,
     ) {
-        use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache};
         use rust_engine::engine::editor::anim_events_dialog::AnimEventsAction;
         match action {
             AnimEventsAction::None => {}
             AnimEventsAction::Cancel => {
                 self.editor.scene.anim_events_dialog = None;
             }
-            AnimEventsAction::Save => {
-                let Some(mut dlg) = self.editor.scene.anim_events_dialog.take() else {
-                    return;
-                };
-                match dlg.save() {
-                    Ok(()) => {
-                        let resources = self.core.game_world.resources_mut();
-                        if let Some(clips) = resources.get_mut::<AnimClipCache>() {
-                            clips.invalidate(&dlg.relative);
-                        }
-                        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
-                            plans.invalidate(&dlg.relative);
-                        }
-                        self.editor.console.messages.push(LogMessage::info(format!(
-                            "Anim events saved: {}",
-                            dlg.relative
-                        )));
-                    }
-                    Err(e) => {
-                        self.editor
-                            .console
-                            .messages
-                            .push(LogMessage::error(format!("Anim events save failed: {e}")));
-                    }
-                }
-            }
+            AnimEventsAction::Save => match self.save_anim_events() {
+                Ok(()) => self.editor.scene.anim_events_dialog = None,
+                Err(error) => self.report_save_failure("Animation markers", &error.to_string()),
+            },
         }
+    }
+
+    /// Write the markers of the open Anim Events dialog.
+    fn save_anim_events(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache};
+        let Some(dlg) = self.editor.scene.anim_events_dialog.as_mut() else {
+            return Ok(());
+        };
+        dlg.save()?;
+        let resources = self.core.game_world.resources_mut();
+        if let Some(clips) = resources.get_mut::<AnimClipCache>() {
+            clips.invalidate(&dlg.relative);
+        }
+        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
+            plans.invalidate(&dlg.relative);
+        }
+        self.editor.console.messages.push(LogMessage::info(format!(
+            "Anim events saved: {}",
+            dlg.relative
+        )));
+        Ok(())
     }
 
     /// Execute model import: convert source files to .mesh using the dialog's settings.

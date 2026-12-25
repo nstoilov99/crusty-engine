@@ -72,6 +72,9 @@ pub struct CrustyFloatWindow {
     pub tree: DockNode,
     pub state: DockState,
     pub close_requested: bool,
+    /// Tab whose × was clicked. The host closes it: a document may have
+    /// unsaved edits to ask about.
+    pub close_tab: Option<String>,
     pub drag_out: Option<DragOut>,
     /// Last client-space cursor position.
     cursor: Pos2,
@@ -148,6 +151,7 @@ impl CrustyFloatWindow {
             tree: DockNode::leaf(tab),
             state: DockState::default(),
             close_requested: false,
+            close_tab: None,
             drag_out: None,
             cursor: Pos2::ZERO,
             cursor_screen: None,
@@ -409,10 +413,8 @@ impl CrustyFloatWindow {
             let tabs_end_x = resp.tab_bar_slots.first().map_or(rect.min.x, |s| s.end_x);
             caption = caption_controls(ui, rect, tabs_end_x, maximized);
         });
-        if let Some(tab) = close_tab {
-            // Non-viewport panels are always closable; an empty window is
-            // removed by the host next frame.
-            self.tree.close_tab(&tab);
+        if close_tab.is_some() {
+            self.close_tab = close_tab;
         }
         if let Some(det) = detached {
             // Keep rendering the panel — the window itself is the ghost.
