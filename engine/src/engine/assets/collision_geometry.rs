@@ -74,7 +74,7 @@ pub fn model_collision_geometry_zup(model: &Model) -> (Vec<CollisionMeshGeometry
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+    use crate::engine::rendering::rendering_3d::Vertex3D;
 
     fn mesh_with(positions: &[[f32; 3]], skinned: bool) -> LoadedMesh {
         LoadedMesh {

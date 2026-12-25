@@ -12,7 +12,7 @@ default = ["graph-scripting"]
 # Runtime HUD: crusty-gui without any editor machinery.
 hud = ["dep:crusty-gui"]
 # Editor UI is crusty-gui.
-editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:tokio", "dep:shaderc", "dep:resvg"]
+editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:shaderc", "dep:resvg"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 editor-debug = ["editor"]
@@ -49,7 +49,7 @@ vulkano-shaders = "0.35"
 image = "0.25"
 
 # SVG rasterization (editor only — used for hierarchy panel icons)
-resvg = { version = "0.45", optional = true, default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.45", optional = true, default-features = false }
 bytemuck = "1.24.0"
 
 gltf = "1.4"
@@ -71,12 +71,8 @@ parking_lot = "0.12"
 # Bounded channels for render thread communication
 crossbeam-channel = "0.5"
 
-# Async runtime for background loading (editor only)
-tokio = { version = "1.35", features = ["rt", "rt-multi-thread", "sync"], optional = true }
-
 # Serialization
 ron = "0.8"
-typetag = "0.2"
 
 # crusty-gui — in-house GUI library, workspace member
 crusty-gui = { path = "../crates/crusty-gui", default-features = false, features = ["winit-window", "vulkano-renderer", "serde"], optional = true }

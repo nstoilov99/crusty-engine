@@ -11,7 +11,7 @@ use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
 };
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::io;

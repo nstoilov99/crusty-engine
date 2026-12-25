@@ -3618,6 +3618,10 @@ an independent review for part 2.
 
 - **The first run on a GitHub runner,** once the owner registers one: a
   merge to `main`, then a labelled PR with a slowdown.
+- **The label stays on a PR with a merge conflict.** #30 used
+  `pull_request_target` to avoid that. It never started, because GitHub
+  blocks that event by default in public repositories since 2026-12-02; #31
+  went back to `pull_request`.
 - **A git tool that refreshes the index makes `game_client` rebuild** before
   a bench, because its build script stamps the commit. It costs minutes and
   changes no result.
@@ -3627,6 +3631,67 @@ an independent review for part 2.
   present.
 
 ---
+
+---
+
+## M12: Build diet, upgrades and shared-API changes
+
+### M12.1 Remove unused dependencies and put networking behind a feature
+**Status:** ✅ **Complete** (2026-12-25), in
+[#31](https://github.com/nstoilov99/crusty-engine/pull/31).
+
+**Goal:** the build carries nothing it does not use.
+
+| | Before | After |
+|---|---|---|
+| Packages in `Cargo.lock` | 710 | 700 |
+| Packages in the default client (`cargo tree -e normal`, every system) | 562 | 558 |
+| In the editor | 609 | 599 |
+| In the client without `net` | not possible | 377 |
+
+**What the roadmap said and what was true:**
+
+- **"Unused parts of `rendering/2d`."** All of it was unused, and so were the
+  2D scene types and `Camera2D` that only it needed. Two `mod.rs` files next
+  to it were never compiled, so no compiler could report them. With the
+  forward pipelines, that commit deletes about 2,300 lines.
+- **Not in the roadmap: exports.** They build with `--no-default-features`
+  and a list of features, so a new default feature is silently missing from
+  every exported game until it is in that list.
+
+**Decisions**
+
+- **D1 `net` is a default feature, and `editor` includes it.** Play As Client
+  needs it.
+- **D2 Without `net`, `NetSession` is an empty enum** (`net_offline.rs`), so
+  the client's code around `Option<NetSession>` is the same in both builds.
+  Rejected: a `cfg` at every use.
+- **D3 An offline client that is told to connect says that it cannot** and
+  plays offline, for `--connect` and for `auto_connect` in `net_config.ron`.
+- **D4 Every export keeps `net`** (`EXPORT_BASE_FEATURES`), as before. This is
+  not the end state: a `multiplayer` plugin whose manifest names the feature,
+  as `graph_scripting`'s does, would let a project leave it out.
+- **D5 CI lints the offline client and checks its dependencies** on Linux,
+  for the dependencies of every system (`scripts/lint_offline_deps.sh`).
+  Its feature set has one name, `base`, which is also part of `default`.
+- **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
+  HUD without networking was built and never drew.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| `cargo tree` for the offline build has no `spacetimedb-sdk` and no `tokio` | **Verified live**, and checked by CI. The check fails when a dependency that is there is put on its list |
+| The PR states the lock-file package count before and after | 710 and 700. The roadmap's 708 was the count of 2026-11-30, before M11.3 added two |
+| `cargo xtask verify` and all CI jobs pass, including an offline-build check | **Verified live**, locally and in #31 |
+| An offline client runs | **Verified live** in a window on lavapipe: `--smoke` passes, and `--connect` prints that the build has no networking |
+
+**Deferred ledger**
+
+- **A single-player export without networking** (D4), when someone wants the
+  smaller file.
+- **An export with `net` was not run on Windows.** Tests hold the feature
+  list; nothing was exported.
 
 ---
 

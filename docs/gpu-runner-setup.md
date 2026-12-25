@@ -85,7 +85,7 @@ cd C:\actions-runner; .\run.cmd
   to `false` when it stays off for longer, or they pile up and fail.
 - With a game running the job fails and says so: such timings mean nothing.
 - `gpu-check` measures the commit it was added to. A new commit takes the
-  label off again.
+  label off again, except while the PR has a merge conflict.
 
 ## 6. Pin the driver
 

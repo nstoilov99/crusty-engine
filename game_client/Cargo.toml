@@ -8,11 +8,19 @@ name = "game"
 path = "src/main.rs"
 
 [features]
-default = ["hud", "graph-scripting"]
-# In-game HUD (crusty-gui) in the standalone client.
-hud = ["rust_engine/hud"]
-# Editor UI is crusty-gui.
-editor = ["rust_engine/editor"]
+default = ["base", "hud", "net"]
+# The defaults that do not need networking. CI lints a client of only these
+# and checks its dependencies (`--no-default-features --features base`).
+base = ["graph-scripting"]
+# Multiplayer: the SpacetimeDB client. Without it every run is an offline one
+# and the SDK is not compiled. An export takes its features from
+# `plugins::EXPORT_BASE_FEATURES`.
+net = ["dep:game_client_net"]
+# In-game HUD (crusty-gui) in the standalone client. It includes `net`
+# because all it shows comes from the server.
+hud = ["net", "rust_engine/hud"]
+# Editor UI is crusty-gui. Play As Client needs `net`.
+editor = ["rust_engine/editor", "net"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 editor-debug = ["editor", "rust_engine/editor-debug"]
@@ -28,7 +36,7 @@ tracy = ["rust_engine/tracy"]
 [dependencies]
 rust_engine = { path = "../engine" }
 game_shared = { path = "../game_shared" }
-game_client_net = { path = "../game_client_net" }
+game_client_net = { path = "../game_client_net", optional = true }
 
 # Workspace shared deps
 glam = { workspace = true }

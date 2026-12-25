@@ -16,14 +16,24 @@ mod headless;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
 mod hud;
 mod input_handler;
+#[cfg(feature = "net")]
 mod interp;
 #[cfg(feature = "editor")]
 mod listen_server;
+#[cfg(feature = "net")]
 mod net;
+#[cfg(not(feature = "net"))]
+#[path = "net_offline.rs"]
+mod net;
+#[cfg(feature = "net")]
+mod net_anim_bridge;
+mod net_config;
 mod plugin;
+#[cfg(feature = "net")]
 mod prediction;
 mod render_loop;
 mod replay;
+#[cfg(feature = "net")]
 mod replication;
 mod smoke;
 mod systems;

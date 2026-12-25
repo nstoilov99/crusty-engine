@@ -67,7 +67,7 @@ pub mod plugins;
 
 // Re-export commonly used types
 pub use assets::{load_gltf, load_model, load_texture, LoadedMesh, Model};
-pub use camera::*; // Camera2D, Camera3D, CameraPushConstants
+pub use camera::*;
 pub use core::{
     create_logical_device, select_physical_device, LogicalDeviceContext, VulkanContext,
 };
@@ -78,11 +78,10 @@ pub use input::{
 };
 pub use physics::{Collider, ColliderShape, PhysicsWorld, RigidBody, RigidBodyType, Velocity};
 pub use rendering::common::*; // Renderer, framebuffer functions, etc.
-pub use rendering::rendering_2d::{AnimatedSprite, SpriteBatch};
 pub use rendering::rendering_3d::{
     create_cube, create_plane, AmbientLight, DirectionalLight, GpuMesh, MeshManager, PointLight,
 };
-pub use scene::*; // Scene, Entity, SpriteComponent, Transform2D, SpriteSheet, Animation, etc.
+pub use scene::*;
 pub use utils::*; // GameLoop, coords functions
 
 // Commonly used external types (optional, for convenience)

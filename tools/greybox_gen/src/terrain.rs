@@ -8,7 +8,7 @@
 
 use glam::Vec3;
 use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
-use rust_engine::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::coords::convert_position_zup_to_yup;
 
 use crate::height::height_at;

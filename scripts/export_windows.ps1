@@ -8,9 +8,9 @@
 #
 # Features (Task 39.8 D9): exports build with
 #   --no-default-features --features <base + enabled runtime plugin features>
-# `default` contains the non-plugin `hud`, so adding features on top of it
+# `default` contains the non-plugin `hud` and `net`, so adding features on top of it
 # could never *remove* a default-enabled plugin feature, and
-# --no-default-features alone would strip the HUD. The base list therefore has
+# --no-default-features alone would strip them. The base list therefore has
 # to be carried back in explicitly. The editor's Build dialog computes this
 # list from the plugin manifests + project.ron; from the command line pass it
 # yourself. Editor-only plugins never appear in it.
@@ -30,7 +30,7 @@ param(
     # Base = the non-plugin defaults (keep in step with
     # `plugins::EXPORT_BASE_FEATURES`). Append enabled runtime plugin
     # features, comma-separated.
-    [string]$Features = "hud"
+    [string]$Features = "hud,net"
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,6 +45,11 @@ if ($Target -eq "mp-client") {
     $parsed = $null
     if (-not [System.Uri]::TryCreate($ServerUri, [System.UriKind]::Absolute, [ref]$parsed)) {
         Write-Host "ERROR: invalid server URI '$ServerUri'" -ForegroundColor Red
+        exit 1
+    }
+    # `hud` includes `net`.
+    if ($Features -notmatch '\b(hud|net)\b') {
+        Write-Host "ERROR: -Target mp-client needs the feature 'net'; -Features is '$Features'" -ForegroundColor Red
         exit 1
     }
 }

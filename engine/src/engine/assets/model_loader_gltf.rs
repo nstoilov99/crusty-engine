@@ -1,6 +1,6 @@
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::material::*;
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat4, Quat, Vec3};
 use gltf;
 use std::collections::HashMap;

@@ -74,7 +74,7 @@ impl BuildProfile {
 
     /// Full argv for an export build, including the D9 feature selection.
     ///
-    /// `--no-default-features` is mandatory: `default` contains `hud`, so
+    /// `--no-default-features` is mandatory: `default` contains `hud` and `net`, so
     /// adding features on top of it could never *remove* a default-enabled
     /// plugin feature. `features` therefore has to carry the non-plugin base
     /// back in (see `plugins::EXPORT_BASE_FEATURES`).

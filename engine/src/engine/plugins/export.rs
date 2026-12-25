@@ -37,11 +37,11 @@ use super::{PluginEntry, PluginKind, PluginManifest};
 ///
 /// Keep in step with `game_client`'s `[features] default` **minus anything a
 /// plugin already carries as its `cargo_feature`**. `graph-scripting` is
-/// default-on and in that default list, but it stays out of here on purpose:
+/// default-on (through `base`), but it stays out of here on purpose:
 /// it is the feature `graph_scripting`'s manifest names, so the export
 /// resolver adds it exactly when that plugin is enabled. Listing it here too
 /// would make it unconditional and quietly undo the gate.
-pub const EXPORT_BASE_FEATURES: &[&str] = &["hud"];
+pub const EXPORT_BASE_FEATURES: &[&str] = &["hud", "net"];
 
 /// A runtime plugin that will be compiled into an export.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn base_features_survive_no_default_features() {
         let features = export_features(&[], &[]);
-        assert_eq!(features, vec!["hud".to_string()]);
+        assert_eq!(features, vec!["hud".to_string(), "net".to_string()]);
     }
 
     /// D9's headline rule, and the P3 note: an editor-only plugin never
@@ -134,7 +134,7 @@ mod tests {
         let manifests = vec![m("dev_nodes", PluginKind::EditorOnly, Some("dev_nodes"))];
         assert_eq!(
             export_features(&manifests, &[PluginEntry::new("dev_nodes", true)]),
-            vec!["hud".to_string()],
+            vec!["hud".to_string(), "net".to_string()],
             "dev_nodes is fixture content; it must never ship"
         );
         assert!(exported_plugins(&manifests, &[]).is_empty());
@@ -145,7 +145,11 @@ mod tests {
         let manifests = vec![m("steam", PluginKind::Runtime, Some("plugin-steam"))];
         assert_eq!(
             export_features(&manifests, &[]),
-            vec!["hud".to_string(), "plugin-steam".to_string()]
+            vec![
+                "hud".to_string(),
+                "net".to_string(),
+                "plugin-steam".to_string()
+            ]
         );
     }
 
@@ -154,7 +158,7 @@ mod tests {
         let manifests = vec![m("steam", PluginKind::Runtime, Some("plugin-steam"))];
         assert_eq!(
             export_features(&manifests, &[PluginEntry::new("steam", false)]),
-            vec!["hud".to_string()]
+            vec!["hud".to_string(), "net".to_string()]
         );
         assert!(exported_plugins(&manifests, &[PluginEntry::new("steam", false)]).is_empty());
     }
@@ -165,7 +169,10 @@ mod tests {
     #[test]
     fn ungated_runtime_plugin_always_ships_and_is_still_listed() {
         let manifests = vec![m("physics_rapier", PluginKind::Runtime, None)];
-        assert_eq!(export_features(&manifests, &[]), vec!["hud".to_string()]);
+        assert_eq!(
+            export_features(&manifests, &[]),
+            vec!["hud".to_string(), "net".to_string()]
+        );
 
         let listed = exported_plugins(&manifests, &[PluginEntry::new("physics_rapier", false)]);
         assert_eq!(
@@ -179,7 +186,10 @@ mod tests {
     #[test]
     fn internal_plugins_carry_no_feature() {
         let manifests = vec![m("game_client", PluginKind::Runtime, Some("nope")).internal()];
-        assert_eq!(export_features(&manifests, &[]), vec!["hud".to_string()]);
+        assert_eq!(
+            export_features(&manifests, &[]),
+            vec!["hud".to_string(), "net".to_string()]
+        );
         assert!(exported_plugins(&manifests, &[]).is_empty());
     }
 
@@ -192,7 +202,12 @@ mod tests {
         ];
         assert_eq!(
             export_features(&manifests, &[]),
-            vec!["alpha".to_string(), "hud".to_string(), "zeta".to_string()]
+            vec![
+                "alpha".to_string(),
+                "hud".to_string(),
+                "net".to_string(),
+                "zeta".to_string()
+            ]
         );
     }
 }
