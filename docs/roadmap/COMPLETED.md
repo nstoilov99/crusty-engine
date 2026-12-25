@@ -3607,8 +3607,8 @@ doing anything by hand.
 |---|---|
 | With the runner registered, a merge to `main` produces a timing report | **Not run:** no runner is registered. The command it runs is verified live on that PC by hand |
 | A deliberate 10% slowdown on a PR with the label fails the job | **Not run** as a job. **Verified live** by hand: `bench --check` exits 1 for a slower lighting pass and for slower recording, and names only those |
-| While `GPU_RUNNER` is unset, no GPU job is queued | **GPU_UNSET** |
-| `verify` and `smoke` pass on this runner | **Verified live** by hand on the RTX 5080 at `9a619b0`. **Not run** as a job |
+| While `GPU_RUNNER` is unset, no GPU job is queued | **Verified live:** on #30, with the `gpu-check` label, the job was skipped at once ([run](https://github.com/nstoilov99/crusty-engine/actions/runs/51715662818)) |
+| `verify` and `smoke` pass on this runner | **Verified live** by hand on the RTX 5080, last on the branch of #30. **Not run** as a job |
 
 **Review notes** are in the descriptions of #29 and #30: a plan challenge
 (Claude Opus), a code review and an independent review (GPT Sol) for part 1,
