@@ -72,7 +72,10 @@ impl DialogStack {
         Self::default()
     }
 
+    /// Show `dialog` on top. Asking the same question again (a second click
+    /// on a close button) replaces the first one.
     pub fn push(&mut self, dialog: Dialog) {
+        self.dialogs.retain(|open| open.id != dialog.id);
         self.dialogs.push(dialog);
     }
 
@@ -133,5 +136,23 @@ impl DialogStack {
 
     pub fn pop_top(&mut self) {
         self.dialogs.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asking_the_same_question_twice_shows_it_once() {
+        let mut stack = DialogStack::new();
+        let mut ask = |id, message| {
+            stack.save_discard_cancel(id, "", message, EditorAction::Undo, EditorAction::Redo)
+        };
+        ask("a", "first");
+        ask("b", "other");
+        ask("a", "second");
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack.top().map(|d| d.message.as_str()), Some("second"));
     }
 }

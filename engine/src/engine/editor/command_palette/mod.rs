@@ -2,7 +2,7 @@
 
 pub mod action;
 
-pub use action::{dispatch_action, EditorAction};
+pub use action::{dispatch_action, CloseTarget, EditorAction};
 
 #[derive(Debug, Clone)]
 pub struct Command {

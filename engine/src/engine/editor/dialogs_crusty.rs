@@ -5,7 +5,7 @@
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
-use super::scene_tab::SaveAsDialog;
+use super::scene_tab::{SaveAsConflict, SaveAsDialog};
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
@@ -96,27 +96,48 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 }
 
 /// Save Scene As: filename entry. Sets `dlg.commit` on Save/Enter; returns
-/// true when the dialog should close without saving (Cancel/Escape).
+/// true when the dialog should close without saving (Cancel/Escape). A name
+/// that belongs to another scene needs a click on Replace: Enter, which the
+/// user may still be pressing from the first try, does not give it.
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
     let mut cancel = false;
     dialog_window("Save Scene As", 360.0).show(ui, |ui| {
         Label::new("Filename (saved to content/scenes/<name>.scene):").show(ui);
         ui.name_next("name");
-        let out = TextEdit::new(&mut dlg.filename).width(300.0).show_full(ui);
-        if out.submitted {
-            dlg.commit = true;
-        }
+        let out = TextEdit::new(&mut dlg.filename)
+            .width(300.0)
+            .keep_focus_on_submit(true)
+            .request_focus(std::mem::take(&mut dlg.just_opened))
+            .show_full(ui);
         if out.cancelled {
             cancel = true;
         }
+        let path = dlg.relative_path();
+        let conflict = dlg.conflict();
+        if out.submitted && path.is_some() && conflict.is_none() {
+            dlg.commit = true;
+        }
+        if let (Some(conflict), Some(path)) = (conflict, &path) {
+            let warning = super::theme::Palette::invariant_status().warning;
+            let text = match conflict {
+                SaveAsConflict::Exists => format!("{path} already exists. Replace it?"),
+                SaveAsConflict::OpenInAnotherTab => {
+                    format!("{path} is open in another tab. Choose another name.")
+                }
+            };
+            ui.add_space(4.0);
+            Label::new(text).color(warning).show(ui);
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if Button::new("Save")
-                .primary()
-                .min_size(BUTTON_SIZE)
-                .show(ui)
-                .clicked
-            {
+            let save = match conflict {
+                Some(SaveAsConflict::Exists) => Button::new("Replace").danger(),
+                Some(SaveAsConflict::OpenInAnotherTab) => {
+                    Button::new("Save").primary().enabled(false)
+                }
+                None => Button::new("Save").primary().enabled(path.is_some()),
+            };
+            if save.min_size(BUTTON_SIZE).show(ui).clicked {
                 dlg.commit = true;
             }
             ui.add_space(8.0);

@@ -3,6 +3,7 @@
 //! All editor commands route through `EditorAction` → `dispatch_action`.
 //! This avoids closure-vs-borrow-checker issues by keeping actions as plain data.
 
+use crate::engine::editor::scene_tab::SceneId;
 use crate::engine::editor::secondary_kind::SecondaryWindowKind;
 use crate::engine::editor::theme::Density;
 use crate::engine::rendering::rendering_3d::deferred::deferred_renderer::DebugView;
@@ -78,6 +79,16 @@ pub enum EditorAction {
         kind: SecondaryWindowKind,
         key: String,
     },
+    SaveAndClose(CloseTarget),
+    DiscardAndClose(CloseTarget),
+}
+
+/// What a "save changes?" dialog is about to close, besides asset editors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseTarget {
+    /// The whole editor.
+    Editor,
+    Scene(SceneId),
 }
 
 /// Central dispatcher. Single big match; handlers have full mutable access

@@ -1,0 +1,272 @@
+//! Closing and saving in the editor without losing work, end to end on the
+//! built binary. Each test runs in a small project of its own, so what a
+//! save wrote can be read back.
+//!
+//! Needs a Vulkan device, like `headless.rs`.
+#![cfg(feature = "editor")]
+
+mod common;
+
+use common::{client, repo_root, scratch, stderr, vulkan_support};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+/// Frames between two steps: enough for a click to land and a dialog or a
+/// panel to open.
+const GAP: u64 = 8;
+
+const DUPLICATE_THE_DUCK: [&str; 3] = [
+    r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+    r#"Click(widget: "menu/Edit")"#,
+    r#"Click(widget: "menu/Edit/Duplicate")"#,
+];
+const EXIT: [&str; 2] = [
+    r#"Click(widget: "menu/File")"#,
+    r#"Click(widget: "menu/File/Exit")"#,
+];
+const OPEN_THE_CURVE: [&str; 4] = [
+    r#"Click(widget: "status/Assets")"#,
+    r#"Click(widget: "dock/assets/search")"#,
+    r#"Type("duck_hop")"#,
+    r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
+];
+const EDIT_THE_CURVE: &str =
+    r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#;
+const CLOSE_THE_CURVE: &str = r#"Click(widget: "dock/tabs/curve:curves|duck_hop.curve/close")"#;
+
+/// A project directory with one scene, the model the client always loads, and
+/// `files` of the real content.
+fn project(name: &str, files: &[&str]) -> PathBuf {
+    let dir = scratch(name);
+    for file in ["scenes/demo.scene", "models/Duck.glb"].iter().chain(files) {
+        let to = dir.join("content").join(file);
+        std::fs::create_dir_all(to.parent().expect("a folder")).expect("writable");
+        std::fs::copy(repo_root().join("content").join(file), to).expect(file);
+    }
+    dir
+}
+
+/// The editor on `project`'s scene, driven by `steps`.
+fn editor(project: &Path, steps: &[&str]) -> Command {
+    let script: Vec<String> = (1..)
+        .zip(steps)
+        .map(|(n, step)| format!("(frame: {}, do: {step}),", n * GAP))
+        .collect();
+    let replay = project.join("steps.replay.ron");
+    std::fs::write(&replay, format!("(steps: [{}])", script.join("\n"))).expect("writable");
+    let mut command = client();
+    command
+        .current_dir(project)
+        .args(["--scene", "scenes/demo.scene", "--size", "1280x720"])
+        .args(["--frames", &((steps.len() as u64 + 2) * GAP).to_string()])
+        .arg("--replay")
+        .arg(replay)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn run(project: &Path, steps: &[&str]) -> Output {
+    let output = editor(project, steps).output().expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    output
+}
+
+/// Whether the editor closed itself, and did not just reach the last frame.
+fn exited(output: &Output) -> bool {
+    String::from_utf8_lossy(&output.stdout).contains("Closing...")
+}
+
+fn content(project: &Path, file: &str) -> String {
+    std::fs::read_to_string(project.join("content").join(file)).expect(file)
+}
+
+fn ducks(project: &Path, scene: &str) -> usize {
+    content(project, scene).matches("name: \"Duck").count()
+}
+
+#[test]
+fn exit_asks_about_unsaved_work_and_does_what_the_answer_says() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-exit", &[]);
+    let clean = run(&dir, &EXIT);
+    assert!(exited(&clean), "nothing unsaved, nothing to ask");
+
+    let answer = |button: &'static str| {
+        let click = format!("Click(widget: \"Unsaved Changes/{button}\")");
+        let steps = [&DUPLICATE_THE_DUCK[..], &EXIT, &[&click]].concat();
+        exited(&run(&dir, &steps))
+    };
+    assert!(!answer("Cancel"), "Cancel keeps the editor open");
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 1);
+    assert!(answer("Discard"));
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 1);
+    assert!(answer("Save"));
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 2);
+}
+
+/// A new scene has no file, so saving it on the way out asks for a name.
+#[test]
+fn exit_saves_a_scene_without_a_file_through_save_as() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-untitled", &[]);
+    let steps = [
+        &[
+            r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+            r#"MoveTo(At(640, 300))"#,
+            r#"Tap(key: KeyC, with: [ControlLeft])"#,
+            r#"Click(widget: "dock/new tab")"#,
+            r#"MoveTo(At(640, 300))"#,
+            r#"Tap(key: KeyV, with: [ControlLeft])"#,
+        ][..],
+        &EXIT,
+        &[
+            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("second")"#,
+            r#"Tap(key: Enter)"#,
+        ],
+    ]
+    .concat();
+    assert!(exited(&run(&dir, &steps)));
+    assert_eq!(ducks(&dir, "scenes/second.scene"), 1);
+}
+
+#[test]
+fn closing_an_unsaved_scene_tab_asks_first() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-scene-tab", &[]);
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+            r#"Click(widget: "Unsaved Scene/Cancel")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
+            r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+            r#"Click(widget: "Unsaved Scene/Save")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", exists: false)"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+        ],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 2);
+}
+
+#[test]
+fn closing_an_unsaved_mesh_editor_asks_first() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project(
+        "unsaved-mesh",
+        &[
+            "Defeated.mesh",
+            "Defeated.mesh.ron",
+            "Defeated_Beta_HighLimbsGeoSG3.material",
+            "Defeated_Beta_Joints_MAT1.material",
+        ],
+    );
+    let before = content(&dir, "Defeated.mesh.ron");
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "status/Assets")"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.mesh")"#,
+            r#"Click(widget: "dock/mesh:Defeated.mesh/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
+            r#"Click(widget: "dock/tabs/mesh:Defeated.mesh/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh")"#,
+            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh", exists: false)"#,
+        ],
+    );
+    assert_ne!(content(&dir, "Defeated.mesh.ron"), before);
+}
+
+/// Save and close keeps the document when the file cannot be written.
+#[test]
+fn a_curve_that_cannot_be_saved_stays_open() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-curve", &["curves/duck_hop.curve"]);
+    let before = content(&dir, "curves/duck_hop.curve");
+    let steps = [
+        &OPEN_THE_CURVE[..],
+        &[
+            EDIT_THE_CURVE,
+            CLOSE_THE_CURVE,
+            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Could Not Save/OK")"#,
+            r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
+            CLOSE_THE_CURVE,
+            r#"AssertWidget(widget: "Unsaved Changes/Save")"#,
+        ],
+    ]
+    .concat();
+    let child = editor(&dir, &steps).spawn().expect("the client starts");
+    // A folder where the save puts its temporary file makes it fail on
+    // every platform.
+    let in_the_way = format!("content/curves/duck_hop.curve.{}.tmp", child.id());
+    std::fs::create_dir(dir.join(in_the_way)).expect("writable");
+    let output = child.wait_with_output().expect("the client ends");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(content(&dir, "curves/duck_hop.curve"), before);
+}
+
+#[test]
+fn save_as_replaces_another_scene_only_on_request() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-replace", &["scenes/main.scene"]);
+    let before = content(&dir, "scenes/main.scene");
+    let ask = [
+        r#"Click(widget: "dock/new tab")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("main")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "Save Scene As/Replace")"#,
+    ];
+    run(&dir, &ask);
+    assert_eq!(content(&dir, "scenes/main.scene"), before);
+
+    let replace = [&ask[..], &[r#"Click(widget: "Save Scene As/Replace")"#]].concat();
+    run(&dir, &replace);
+    assert_ne!(content(&dir, "scenes/main.scene"), before);
+}
+
+/// Playing and stopping changes nothing about what is saved, and the
+/// running game is never written over the scene.
+#[test]
+fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-play", &[]);
+    let before = content(&dir, "scenes/demo.scene");
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &[
+            r#"Click(widget: "menu/play")"#,
+            r#"Tap(key: F1)"#,
+            r#"MoveTo(At(640, 300))"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"Tap(key: F5)"#,
+        ],
+        &EXIT,
+        &[r#"AssertWidget(widget: "Unsaved Changes/Save")"#],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(content(&dir, "scenes/demo.scene"), before);
+}

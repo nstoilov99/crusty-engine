@@ -155,7 +155,7 @@ pub use input_settings_panel::InputSettingsPanel;
 pub use inspector_panel::*;
 pub use menu_bar::*;
 pub use profiler::ProfilerPanel;
-pub use scene_tab::{DormantScene, SaveAsDialog, SceneId, SceneRegistry};
+pub use scene_tab::{DormantScene, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry};
 pub use secondary_kind::SecondaryWindowKind;
 pub use selection::*;
 pub use services::EditorServices;
