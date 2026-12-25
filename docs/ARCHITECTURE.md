@@ -1650,6 +1650,7 @@ cargo xtask bench ──► one release build of the standalone client
 | Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
+| The GPU job | `.github/workflows/gpu.yml`, `gpu-label.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
 `--timings`, `--preset` and `--camera-path` work in the standalone build and
 with `--headless` only.

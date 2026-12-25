@@ -3545,6 +3545,89 @@ and agents have one documented way to check their work.
 
 ---
 
+### M11.6 GPU runner workflow and baselines
+**Status:** ✅ **Complete** (2026-12-25), in two PRs:
+[#29](https://github.com/nstoilov99/crusty-engine/pull/29) (GPU timers,
+presets, camera paths and `cargo xtask bench`) and
+[#30](https://github.com/nstoilov99/crusty-engine/pull/30) (the workflows,
+the committed baseline and the owner's setup page). The bench is verified
+live on the owner's RTX 5080. **The workflow has never run on a GitHub
+runner:** none is registered, which is the owner's decision
+(`docs/gpu-runner-setup.md`).
+
+**Goal:** frame timings are measured on real hardware without the owner
+doing anything by hand.
+
+**What the roadmap said and what was true:**
+
+- **"A deliberate 10% slowdown … fails the job"** needs a bench that passes
+  against itself first. The first rule (the faster half of 15 runs) failed
+  16 of 42 comparisons of one build, all on the composite pass, which takes
+  8.8 or 10.9 microseconds for a whole run of the client. The fastest 2 of
+  15 fail none.
+- **"Without the owner doing anything by hand."** The repository is public,
+  and GitHub advises against self-hosted runners there. The setup page says
+  so first and names the alternatives. Until the owner decides, an agent
+  with access to the desktop runs the bench by hand, when the owner is not
+  using the GPU.
+
+**Commit map**
+
+| PR | Commit | Package |
+|---|---|---|
+| #29 | `2d39e56` | GPU timestamps around every pass of a headless frame |
+| #29 | `166fc9b` | `--timings`, `--preset`, `--camera-path`; `presets/floor.ron` |
+| #29 | `cc15d33`, `31b3805`, `84b1178` | `cargo xtask bench` and how its runs combine |
+| #29 | `1dfeae5` to `275d170` | The reviews' points |
+| #30 | `ci: measure main and labelled PRs on the GPU runner` | `gpu.yml`, `gpu-label.yml`, `docs/gpu-runner-setup.md` |
+| #30 | `perf: commit the RTX 5080 baseline` | `benchmarks/baseline-5080.json`, measured at `84b1178` |
+
+**Decisions**
+
+- **D1 The bench drives the headless client:** the same frames every run,
+  no window, no present. Rejected: `--benchmark`, which bypasses the render
+  thread.
+- **D2 One chain of timestamps, not a pair per pass,** so the passes add up
+  to the frame.
+- **D3 Runs combine frame by frame:** the time of frame N is the mean of
+  its fastest 2 of 15 times, then p50 and p99 over the frames. The limits
+  are the roadmap's, +5% and +10%, with no exception for short passes.
+- **D4 A baseline names its machine and its scenes.** `--check` fails when
+  either differs; only an RTX 5080 can `--bless`.
+- **D5 A busy GPU is refused** by `--check` and `--bless`.
+- **D6 The job also runs `verify` and `smoke`,** and measures even when one
+  of them failed.
+- **D7 The runner is started by hand and not as a service.** A service has
+  no desktop, and the owner plays on that PC.
+- **D8 The task was split**, because the bench is useful without a runner.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| With the runner registered, a merge to `main` produces a timing report | **Not run:** no runner is registered. The command it runs is verified live on that PC by hand |
+| A deliberate 10% slowdown on a PR with the label fails the job | **Not run** as a job. **Verified live** by hand: `bench --check` exits 1 for a slower lighting pass and for slower recording, and names only those |
+| While `GPU_RUNNER` is unset, no GPU job is queued | **GPU_UNSET** |
+| `verify` and `smoke` pass on this runner | **Verified live** by hand on the RTX 5080 at `9a619b0`. **Not run** as a job |
+
+**Review notes** are in the descriptions of #29 and #30: a plan challenge
+(Claude Opus), a code review and an independent review (GPT Sol) for part 1,
+an independent review for part 2.
+
+**Deferred ledger**
+
+- **The first run on a GitHub runner,** once the owner registers one: a
+  merge to `main`, then a labelled PR with a slowdown.
+- **A git tool that refreshes the index makes `game_client` rebuild** before
+  a bench, because its build script stamps the commit. It costs minutes and
+  changes no result.
+- **The bench does not see random stalls,** nor contention between the main
+  and the render thread (`docs/KNOWLEDGE.md` ▸ Benchmark Gotchas).
+- **The timings are of a headless frame,** so of no swapchain and no
+  present.
+
+---
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice
