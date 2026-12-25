@@ -229,12 +229,24 @@ fn exit_in_the_middle_of_a_drag_saves_it() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("unsaved-mid-drag", &["curves/duck_hop.curve"]);
-    let before = content(&dir, "curves/duck_hop.curve");
-    let steps = [
-        &OPEN_THE_CURVE[..],
-        &[
-            r#"MoveTo(Widget("dock/curve:curves|duck_hop.curve/keys/2"))"#,
+    for (file, tab, part) in [
+        (
+            "curves/duck_hop.curve",
+            "curve:curves|duck_hop.curve",
+            "keys/2",
+        ),
+        ("graphs/demo.graph", "graph:graphs|demo.graph", "nodes/calc"),
+    ] {
+        let dir = project("unsaved-mid-drag", &[file]);
+        let before = content(&dir, file);
+        let item = file.replace('/', "|");
+        let (_, name) = file.split_once('/').expect("a folder");
+        let steps = [
+            r#"Click(widget: "status/Assets")"#,
+            r#"Click(widget: "dock/assets/search")"#,
+            &format!("Type({name:?})"),
+            &format!("DoubleClick(widget: \"dock/assets/items/{item}\")"),
+            &format!("MoveTo(Widget(\"dock/{tab}/{part}\"))"),
             "MouseDown(Left)",
             "MoveTo(At(640, 280))",
             "MoveTo(At(640, 300))",
@@ -244,11 +256,10 @@ fn exit_in_the_middle_of_a_drag_saves_it() {
             r#"AssertWidget(widget: "Unsaved Changes/Save")"#,
             "MouseUp(Left)",
             r#"Click(widget: "Unsaved Changes/Save")"#,
-        ],
-    ]
-    .concat();
-    assert!(exited(&run(&dir, &steps)));
-    assert_ne!(content(&dir, "curves/duck_hop.curve"), before);
+        ];
+        assert!(exited(&run(&dir, &steps)), "{file}");
+        assert_ne!(content(&dir, file), before, "{file}");
+    }
 }
 
 #[test]
