@@ -6,9 +6,10 @@
 //! them with the committed baseline.
 //!
 //! The runs draw the same frames, so they are combined frame by frame: the
-//! time of frame N is the median of its times over the runs. What the
-//! machine did in one of them drops out, and a frame that is slow in all of
-//! them stays, which is what p99 is to show.
+//! time of frame N is the mean of the faster half of its times over the
+//! runs. What the machine did in some of them drops out, and a frame that
+//! is slow in all of them stays, which is what p99 is to show. A stall that
+//! comes at random is not seen.
 //!
 //! Times mean nothing on another machine. The baseline names the one it was
 //! measured on, and anywhere else the numbers are only printed.
@@ -26,11 +27,15 @@ use crate::project::{Profile, build, cpu_model, read_json, target_dir, write_jso
 const SCENES: &str = "benchmarks/scenes.ron";
 const BASELINE: &str = "benchmarks/baseline-5080.json";
 
-/// Runs of each scene.
-const RUNS: usize = 5;
+/// Runs of each scene. On the RTX 5080 one build measured against itself is
+/// over a limit now and then with 5 or 10 (docs/KNOWLEDGE.md).
+const RUNS: usize = 15;
 /// Frames left out at the start of a run: pipelines are built, the first
 /// uploads happen, and the GPU raises its clock.
 const WARM_UP: usize = 60;
+/// A GPU this busy (percent) before the bench starts is shared with a game
+/// or the like, and its times are not the engine's.
+const BUSY: u32 = 25;
 /// How much slower than the baseline still passes.
 const P50_LIMIT: f64 = 0.05;
 const P99_LIMIT: f64 = 0.10;
@@ -165,6 +170,13 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let baseline: Option<Report> = read_json(&baseline_file)?;
     let out = target_dir(&root)?.join("bench");
     let client = build(&root, &[], Profile::Release)?;
+    if let Some(load) = gpu_load().filter(|load| *load > BUSY) {
+        let why = format!("something else keeps the GPU {load}% busy");
+        if options.check || options.bless {
+            return Err(format!("{why}: close it and run this again"));
+        }
+        println!("WARNING: {why}, so these times are not the engine's alone");
+    }
 
     // Round by round, not scene by scene, so that a slow moment of the
     // machine falls on one run of each scene and not on all runs of one.
@@ -294,7 +306,7 @@ fn summarize(scene: &Scene, runs: &[Run]) -> Result<SceneReport, String> {
         let measured: Vec<_> = frames.iter().map(|frame| frame.values()).collect();
         for (index, (name, _)) in measured[0].iter().enumerate() {
             let times = measured.iter().map(|run| run[index].1).collect();
-            let time = percentile(times, 0.5);
+            let time = faster_half(times);
             match samples.iter_mut().find(|(n, _)| n == name) {
                 Some((_, samples)) => samples.push(time),
                 None => samples.push((name.clone(), vec![time])),
@@ -311,6 +323,28 @@ fn summarize(scene: &Scene, runs: &[Run]) -> Result<SceneReport, String> {
         preset: scene.preset.clone(),
         measured: measured.collect(),
     })
+}
+
+/// The mean of the faster half, the middle one included.
+fn faster_half(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times.truncate(times.len().div_ceil(2));
+    times.iter().sum::<f64>() / times.len() as f64
+}
+
+/// How busy the NVIDIA GPU is in percent; `None` where that cannot be told.
+fn gpu_load() -> Option<u32> {
+    let query = [
+        "--query-gpu=utilization.gpu",
+        "--format=csv,noheader,nounits",
+    ];
+    let output = Command::new("nvidia-smi").args(query).output().ok()?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// The smallest sample that at least `share` of them do not exceed.
@@ -405,7 +439,7 @@ fn print_scene(scene: &SceneReport, before: Option<&SceneReport>) {
     }
     if let (Some(gpu), "floor") = (scene.get(GPU), scene.preset.as_str()) {
         println!(
-            "  GPU p99 is {:.0}% of the floor preset's {FLOOR_MS} ms (recorded, not a limit)",
+            "  GPU p99 is {:.0}% of the {FLOOR_MS} ms the floor preset has on an RTX 5080 (never a failure)",
             100.0 * gpu.p99 / FLOOR_MS
         );
     }
@@ -476,6 +510,13 @@ mod tests {
         assert_eq!(percentile(vec![7.0], 0.99), 7.0);
     }
 
+    #[test]
+    fn the_slower_half_of_the_runs_does_not_count() {
+        assert_eq!(faster_half(vec![9.0, 1.0, 3.0, 2.0, 50.0]), 2.0);
+        assert_eq!(faster_half(vec![4.0, 2.0]), 2.0);
+        assert_eq!(faster_half(vec![7.0]), 7.0);
+    }
+
     /// Frame 2 is slow in every run and stays; a stall that only one run
     /// had, in the warm-up or after it, does not count.
     #[test]
@@ -489,7 +530,8 @@ mod tests {
             let frame = |index| frame(cost(index), &[("geometry", 0.25), ("ui", 0.5)]);
             run((0..WARM_UP + 4).map(frame).collect())
         };
-        let runs = [frames(0), frames(WARM_UP), frames(WARM_UP + 1)];
+        let runs = [frames(0), frames(WARM_UP), frames(WARM_UP)];
+        let runs = [&runs[..], &[frames(WARM_UP + 1), frames(WARM_UP + 1)]].concat();
         let report = summarize(&scene(WARM_UP + 4), &runs).expect("combines");
         assert_eq!(
             report,

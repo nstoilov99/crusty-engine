@@ -34,6 +34,26 @@ cargo run -p game_client -- --smoke --validate # one run by hand
 - Reads and writes no user file; cannot be combined with `--headless`,
   `--replay`, `--connect`, `--benchmark` or `--bench-secs`
 
+## Benchmark against the baseline
+
+```bash
+cargo xtask bench                 # every scene; compared when the baseline is this machine's
+cargo xtask bench crowd           # one scene
+cargo xtask bench --check         # fail when there is no baseline for this machine
+cargo xtask bench --bless         # make this run the baseline
+```
+
+It runs the standalone client with these flags, which need `--headless`:
+
+`--timings <file>`
+- Writes the CPU, recording and per-pass GPU time of every frame as JSON
+
+`--preset <name>`
+- Takes the frame size and the post-processing from `presets/<name>.ron`; cannot be combined with `--size`
+
+`--camera-path <file>`
+- Flies the camera along timed positions and targets (`benchmarks/greybox.camera.ron` is one)
+
 ## Benchmark Runner
 
 Run the benchmark directly:
