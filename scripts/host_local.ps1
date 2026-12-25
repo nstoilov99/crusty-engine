@@ -12,7 +12,12 @@ param(
     [switch]$Wipe
 )
 
-$ErrorActionPreference = "Stop" # also when cargo is not found
+# Not `$ErrorActionPreference = "Stop"`: to Windows PowerShell each line that
+# cargo writes to a redirected stderr is an error.
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    Write-Host "ERROR: cargo is not found (install Rust: https://rustup.rs)" -ForegroundColor Red
+    exit 1
+}
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $Port = 3100
 $ServerUri = "http://127.0.0.1:$Port"

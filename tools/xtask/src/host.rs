@@ -85,7 +85,13 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     // The editor can ask for a publish while another one runs. Held until this
     // program ends.
     let lock = dir.join("lock");
-    let lock = fs::File::create(&lock).map_err(at(&lock))?;
+    // Not `File::create`: Windows may refuse to truncate a file that is locked.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(at(&lock))?;
     lock.lock().map_err(|e| format!("cannot lock: {e}"))?;
     let server = Server::new(dir, args.port);
     if args.stop {
