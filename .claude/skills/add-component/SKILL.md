@@ -29,6 +29,8 @@ consistent. Exemplar: commit `2855d9a` (inspector sections for
    variant, and a guarded `Default` insertion in `render_add_component`;
    clamp ranges there. Note: Inspector edits do **not** record undo today
    (`InspectorPanelCtx` has no `CommandHistory`) — do not claim undo coverage.
+   Drawing a row must not write to the component (KNOWLEDGE.md ▸ Closing and
+   unsaved work).
 4. **GUID fields.** Paste regenerates entity GUIDs and remaps only
    `Parent.parent_guid`; a component holding an entity GUID needs its own
    remap in the subtree paste path or the reference dangles.
