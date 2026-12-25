@@ -66,8 +66,9 @@ coding.
   the output for the PR.
 - Working notes and recordings go in `.scratch/<task>/` (gitignored).
 
-Done when every package is committed and the full local gate
-(`scripts/ci_local.sh` without `--quick`) is green.
+Done when every package is committed and the head commit is green on Linux and
+on Windows, the way `ROADMAP.md` ▸ **Merge policy and PR evidence** asks: the
+full local gate on both, or CI for a big change.
 
 ## 4. Close-out — every file, every time
 
