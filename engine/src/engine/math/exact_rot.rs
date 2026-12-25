@@ -44,19 +44,19 @@ pub fn quat_mul(a: Quat, b: Quat) -> Quat {
     )
 }
 
-/// The angles about Z, Y and X, in that order, in radians. At a pitch of
-/// ±90° the angle about Z is 0 and the one about X holds both.
-pub fn euler_angles_zyx(q: Quat) -> [f32; 3] {
+/// The angles whose turns about X, then Y, then Z give `q`, in radians: `x` is
+/// the angle about X. At a pitch of ±90° `z` is 0 and `x` holds both.
+pub fn euler_angles_zyx(q: Quat) -> Vec3 {
     let m = quat_to_mat3(q);
     let (x, y, z) = (m.x_axis, m.y_axis, m.z_axis);
     if x.z.abs() < 1.0 {
         let pitch = -x.z.asin();
         let c = pitch.cos();
-        [(x.y / c).atan2(x.x / c), pitch, (y.z / c).atan2(z.z / c)]
+        Vec3::new((y.z / c).atan2(z.z / c), pitch, (x.y / c).atan2(x.x / c))
     } else if x.z <= -1.0 {
-        [0.0, std::f32::consts::FRAC_PI_2, y.x.atan2(z.x)]
+        Vec3::new(y.x.atan2(z.x), std::f32::consts::FRAC_PI_2, 0.0)
     } else {
-        [0.0, -std::f32::consts::FRAC_PI_2, (-y.x).atan2(-z.x)]
+        Vec3::new((-y.x).atan2(-z.x), -std::f32::consts::FRAC_PI_2, 0.0)
     }
 }
 
@@ -145,13 +145,13 @@ mod tests {
             )
         };
         for (q, expected) in [
-            (turn(20.0, 30.0, 40.0), [20.0, 30.0, 40.0]),
-            (turn(-120.0, -60.0, 170.0), [-120.0, -60.0, 170.0]),
+            (turn(20.0, 30.0, 40.0), [40.0, 30.0, 20.0]),
+            (turn(-120.0, -60.0, 170.0), [170.0, -60.0, -120.0]),
             // Exactly ±90° of pitch: these two have no rounding.
-            (Quat::from_xyzw(0.5, 0.5, -0.5, 0.5), [0.0, 90.0, 90.0]),
-            (Quat::from_xyzw(0.5, -0.5, 0.5, 0.5), [0.0, -90.0, 90.0]),
+            (Quat::from_xyzw(0.5, 0.5, -0.5, 0.5), [90.0, 90.0, 0.0]),
+            (Quat::from_xyzw(0.5, -0.5, 0.5, 0.5), [90.0, -90.0, 0.0]),
         ] {
-            let angles = euler_angles_zyx(q).map(f32::to_degrees);
+            let angles = euler_angles_zyx(q).to_array().map(f32::to_degrees);
             for (angle, expected) in angles.iter().zip(expected) {
                 assert!(
                     (angle - expected).abs() < 0.01,

@@ -209,7 +209,8 @@ impl InspectorPanel {
 /// undo this one for a rotation about X or Z.
 pub(crate) fn quaternion_to_euler_degrees(q: &Quat) -> [f32; 3] {
     // Normalize quaternion to prevent NaN from denormalized quats
-    exact_rot::euler_angles_zyx(q.normalize()).map(|angle| {
+    let angles = exact_rot::euler_angles_zyx(q.normalize());
+    [angles.z, angles.y, angles.x].map(|angle| {
         if angle.is_finite() {
             clean_display_degrees(angle.to_degrees())
         } else {
