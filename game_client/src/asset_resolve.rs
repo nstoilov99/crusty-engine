@@ -45,28 +45,31 @@ fn needs_sidecar(mr: &MeshRenderer) -> bool {
 
 /// Mesh and material paths that entities name and that are not loaded, and the
 /// meshes whose sidecar has yet to name an entity's materials. Leaves out
-/// `known`, and allocates nothing if there is no other.
+/// `known`, and allocates nothing if there is no other. Streamed cells are left
+/// out too: the streamer loads and evicts their meshes, which have no materials.
 #[cfg(not(feature = "editor"))]
-pub fn unloaded_paths<T>(
+pub fn unresolved_paths<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
     store: &MaterialStore,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
-    let mut unloaded = std::collections::HashSet::new();
-    for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
+    use rust_engine::engine::world::StreamedCell;
+    let mut unresolved = std::collections::HashSet::new();
+    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
+    for (_entity, mr) in renderers.iter() {
         let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
         let mesh = (!loaded || needs_sidecar(mr)).then_some(&mr.mesh_path);
         let materials = mr.material_paths.iter();
         let materials = materials.filter(|p| !store.cache.contains_key(*p));
-        unloaded.extend(
+        unresolved.extend(
             mesh.into_iter()
                 .chain(materials)
                 .filter(|p| !p.is_empty() && !known.contains(*p))
                 .cloned(),
         );
     }
-    unloaded
+    unresolved
 }
 
 /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
@@ -407,6 +410,7 @@ fn cache_material_instance(
 mod tests {
     use super::*;
     use rust_engine::engine::rendering::rendering_3d::MeshManager;
+    use rust_engine::engine::world::StreamedCell;
 
     #[test]
     fn what_is_spawned_later_is_missing_until_it_is_loaded() {
@@ -423,20 +427,26 @@ mod tests {
         // Neither an unset mesh nor an unset material is missing.
         world.spawn((renderer("__primitive__/cube", &[""]),));
         world.spawn((renderer("", &[]),));
-        assert!(unloaded_paths(&world, &meshes, &store, &none).is_empty());
+        assert!(unresolved_paths(&world, &meshes, &store, &none).is_empty());
 
         world.spawn((renderer("hero.mesh", &["hero.material"]),));
-        let missing = unloaded_paths(&world, &meshes, &store, &none);
+        let missing = unresolved_paths(&world, &meshes, &store, &none);
         assert_eq!(missing.len(), 2);
         assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
-        assert!(unloaded_paths(&world, &meshes, &store, &missing).is_empty());
+        assert!(unresolved_paths(&world, &meshes, &store, &missing).is_empty());
 
         meshes.insert_streamed("hero.mesh", vec![2]);
-        let missing = unloaded_paths(&world, &meshes, &store, &none);
+        let missing = unresolved_paths(&world, &meshes, &store, &none);
         assert!(!missing.contains("hero.mesh"));
+
+        // The streamer looks after its cells.
+        let coord = glam::IVec2::ZERO;
+        world.spawn((renderer("cell.mesh", &[]), StreamedCell { coord }));
+        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        assert!(!missing.contains("cell.mesh"));
 
         // Loaded, but its materials are still to be read from the sidecar.
         world.spawn((renderer("hero.mesh", &[]),));
-        assert!(unloaded_paths(&world, &meshes, &store, &none).contains("hero.mesh"));
+        assert!(unresolved_paths(&world, &meshes, &store, &none).contains("hero.mesh"));
     }
 }

@@ -538,9 +538,9 @@ impl StandaloneApp {
         Ok(())
     }
 
-    fn unloaded_paths(&self, known: &HashSet<String>) -> HashSet<String> {
+    fn unresolved_paths(&self, known: &HashSet<String>) -> HashSet<String> {
         let meshes = self.asset_manager.meshes.read();
-        crate::asset_resolve::unloaded_paths(
+        crate::asset_resolve::unresolved_paths(
             self.game_world.hecs(),
             &meshes,
             &self.materials,
@@ -565,7 +565,7 @@ impl StandaloneApp {
             &gpu,
             &mut self.materials,
         );
-        self.failed_paths = self.unloaded_paths(&HashSet::new());
+        self.failed_paths = self.unresolved_paths(&HashSet::new());
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -703,7 +703,7 @@ impl StandaloneApp {
 
         // Net players and graph prefabs appear after the scene was loaded. Last, so
         // that what this frame spawned is loaded before it is drawn.
-        if self.world_ready && !self.unloaded_paths(&self.failed_paths).is_empty() {
+        if self.world_ready && !self.unresolved_paths(&self.failed_paths).is_empty() {
             self.resolve_assets();
         }
     }
