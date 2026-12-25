@@ -36,7 +36,6 @@ pub struct RenderGraph<'exec> {
     /// only) — executing such a pass is a hard error, never a silent no-op.
     executors: Vec<Option<PassExecutor<'exec>>>,
     pub(crate) resources: ResourceTable,
-    pub(crate) transient_resources: Vec<ResourceId>,
     compiled_order: Vec<PassIndex>,
     output_resources: HashSet<ResourceId>,
     culling_enabled: bool,
@@ -48,7 +47,6 @@ impl Default for RenderGraph<'_> {
             passes: Vec::new(),
             executors: Vec::new(),
             resources: ResourceTable::new(),
-            transient_resources: Vec::new(),
             compiled_order: Vec::new(),
             output_resources: HashSet::new(),
             culling_enabled: false,
@@ -118,32 +116,6 @@ impl<'exec> RenderGraph<'exec> {
     }
 
     pub fn compile(&mut self) -> Result<(), GraphError> {
-        let order = self.topological_sort()?;
-
-        if self.culling_enabled {
-            self.compiled_order = self.cull_passes(&order);
-        } else {
-            self.compiled_order = order;
-        }
-
-        Ok(())
-    }
-
-    pub fn compile_with_pool<F>(
-        &mut self,
-        pool: &mut super::resource_pool::TransientResourcePool,
-        mut create_fn: F,
-    ) -> Result<(), Box<dyn std::error::Error>>
-    where
-        F: FnMut(&ResourceDesc) -> Result<Arc<ImageView>, Box<dyn std::error::Error>>,
-    {
-        for &id in &self.transient_resources {
-            if let Some(desc) = self.resources.desc(id).cloned() {
-                let image = pool.allocate(&desc, &mut create_fn)?;
-                self.resources.set_image(id, image);
-            }
-        }
-
         let order = self.topological_sort()?;
 
         if self.culling_enabled {
@@ -249,7 +221,6 @@ impl<'exec> RenderGraph<'exec> {
         self.passes.clear();
         self.executors.clear();
         self.resources.clear();
-        self.transient_resources.clear();
         self.compiled_order.clear();
         self.output_resources.clear();
     }

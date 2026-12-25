@@ -10,7 +10,6 @@ pub mod resources;
 pub mod schedule;
 pub mod system_names;
 pub mod systems;
-pub mod world;
 
 #[cfg(test)]
 #[allow(dead_code)]
@@ -29,4 +28,3 @@ pub use schedule::{
     Always, FunctionSystem, RunCriteria, RunIfEditing, RunIfNotPaused, RunIfPlaying, Schedule,
     Stage, System,
 };
-pub use world::*;

@@ -1,5 +1,5 @@
 use super::render_graph::RenderGraph;
-use super::resource::{ResourceDesc, ResourceId, ResourceKind, ResourceTable};
+use super::resource::{ResourceId, ResourceTable};
 use std::sync::Arc;
 use vulkano::command_buffer::AutoCommandBufferBuilder;
 use vulkano::image::view::ImageView;
@@ -45,16 +45,6 @@ impl<'a, 'exec> PassBuilder<'a, 'exec> {
 
     pub fn modify(&mut self, resource: ResourceId) {
         self.graph.passes[self.pass_index].modifies.push(resource);
-    }
-
-    pub fn create_transient(&mut self, name: &str, kind: ResourceKind) -> ResourceId {
-        let desc = ResourceDesc {
-            name: name.to_string(),
-            kind,
-        };
-        let id = self.graph.resources.insert(desc, None);
-        self.graph.transient_resources.push(id);
-        id
     }
 }
 

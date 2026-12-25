@@ -12,15 +12,6 @@ pub mod render_thread;
 #[cfg(feature = "editor")]
 pub mod shader_compiler;
 
-#[path = "2d"]
-pub mod rendering_2d {
-    pub mod pipeline_2d;
-    pub mod sprite_batch;
-
-    pub use pipeline_2d::*;
-    pub use sprite_batch::{AnimatedSprite, SpriteBatch};
-}
-
 #[path = "3d"]
 pub mod rendering_3d {
     pub mod deferred;

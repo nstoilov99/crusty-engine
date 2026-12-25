@@ -51,25 +51,20 @@ src/engine/
 │   ├── graph/          # Render graph (frame graph) system
 │   │   ├── render_graph.rs   # RenderGraph: topological sort, culling, execution
 │   │   ├── pass_node.rs      # PassNode, PassBuilder, PassContext
-│   │   ├── resource.rs       # ResourceId, ResourceDesc, ResourceTable
-│   │   └── resource_pool.rs  # TransientResourcePool (texture reuse across frames)
-│   ├── 2d/             # 2D sprite rendering
-│   │   ├── pipeline_2d.rs
-│   │   └── sprite_batch.rs
+│   │   └── resource.rs       # ResourceId, ResourceDesc, ResourceTable
 │   └── 3d/             # 3D deferred rendering
 │       ├── deferred.rs     # G-buffer and deferred pipeline
 │       ├── light.rs        # Light types and calculations
 │       ├── material.rs     # PBR material system
 │       ├── mesh.rs         # Mesh primitives (cube, plane)
 │       ├── mesh_manager.rs # GPU mesh management
-│       ├── pipeline_3d.rs  # Forward pipeline (fallback)
+│       ├── pipeline_3d.rs  # Vertex3D, the mesh vertex format
 │       └── shadow.rs       # Shadow mapping
 │
 ├── ecs/            # Entity Component System
 │   ├── components.rs   # Core components (Transform, MeshRenderer, etc.)
 │   ├── hierarchy.rs    # Parent-child relationships, world transforms
-│   ├── systems.rs      # System trait and scheduler
-│   └── world.rs        # World wrapper and utilities
+│   └── systems.rs      # System trait and scheduler
 │
 ├── editor/         # Editor UI and tools
 │   ├── panels/         # Editor panels (hierarchy, inspector, console)
