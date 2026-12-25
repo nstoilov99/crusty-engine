@@ -182,7 +182,8 @@ pub fn step(
             pos: pos + push.normalize() * max_push,
             vel: Vec3::ZERO,
             yaw: wrap_yaw(intent.yaw, state.yaw),
-            ..*state
+            grounded: was_grounded, // no probe this step: don't start a fall
+            ground_ref: None,
         };
     }
     pos += push;
