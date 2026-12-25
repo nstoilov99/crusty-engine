@@ -3,6 +3,7 @@
 //! All editor commands route through `EditorAction` → `dispatch_action`.
 //! This avoids closure-vs-borrow-checker issues by keeping actions as plain data.
 
+use crate::engine::editor::scene_tab::SceneId;
 use crate::engine::editor::secondary_kind::SecondaryWindowKind;
 use crate::engine::editor::theme::Density;
 use crate::engine::rendering::rendering_3d::deferred::deferred_renderer::DebugView;
@@ -70,11 +71,18 @@ pub enum EditorAction {
     GraphSaveGraph,
 
     // --- Editor window lifecycle ---
-    SaveAndCloseEditor {
-        kind: SecondaryWindowKind,
-        key: String,
-    },
-    DiscardAndCloseEditor {
+    SaveAndClose(CloseTarget),
+    DiscardAndClose(CloseTarget),
+}
+
+/// What a "save changes?" dialog is about to close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseTarget {
+    /// The whole application.
+    App,
+    Scene(SceneId),
+    /// An asset document: the editor that holds it, and its key there.
+    Document {
         kind: SecondaryWindowKind,
         key: String,
     },

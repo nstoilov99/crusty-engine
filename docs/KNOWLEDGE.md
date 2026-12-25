@@ -80,7 +80,7 @@ impl Health {
 
 ```rust
 // GOOD: System function
-pub fn damage_system(world: &mut World, delta: f32) {
+pub fn damage_system(world: &World, delta: f32) {
     for (id, (health, damage)) in world.query::<(&mut Health, &Damage)>().iter() {
         health.current -= damage.amount * delta;
     }
@@ -92,11 +92,17 @@ pub struct DamageSystem {
 }
 
 impl System for DamageSystem {
-    fn update(&mut self, world: &mut World, delta: f32) {
+    fn run(&mut self, world: &World, resources: &mut Resources, commands: &mut CommandBuffer) {
         // Use self.damage_multiplier
     }
 }
 ```
+
+`query()` checks its borrows at run time. Inside a loop over
+`query::<(&mut Transform, &Player)>()`, a `world.get::<&Transform>(other)`
+panics when `other` is in an archetype the loop visits (any entity with both
+components), and works when it is not. Read what you need before the loop, or
+take it into the query.
 
 ### Querying Patterns
 
@@ -113,11 +119,11 @@ for (id, (transform, mesh_opt)) in world.query::<(&Transform, Option<&MeshRender
 }
 
 // Mutable access
-for (id, transform) in world.query_mut::<&mut Transform>() { }
+for (id, transform) in world.query::<&mut Transform>().iter() { }
 
 // Exclude component
 for (id, transform) in world.query::<&Transform>()
-    .without::<Static>()
+    .without::<&Static>()
     .iter() { }
 ```
 
@@ -215,6 +221,19 @@ if let Some(selected) = editor_state.selected_entity {
 3. Entity selection
 4. Panel interaction (lowest when cursor in viewport)
 
+### Closing and unsaved work
+
+- **Every close goes through `game_client/src/app/unsaved.rs`:** the window's ×, File ▸ Exit,
+  Quit in the palette, scene tabs, document tabs and float windows. It asks Save / Discard /
+  Cancel when something would be lost, and a save that fails keeps the thing open. Do not call
+  `process::exit` or drop an editor's state anywhere else.
+- **A new kind of document editor** gets a name in `SecondaryWindowKind::document_name` (the
+  compiler asks for it), its state in `dirty_documents` there, and a save in
+  `save_secondary_editor` in `app.rs`. That gives it the dot on its tab, the question on close
+  and its line in the exit dialog.
+- **A save function returns its error** and the caller reports it. One that only logs lets
+  "Save" close a document that was never written.
+
 ### Layout profiles (per-document layouts)
 
 The dock has one tree per *document kind* (`dock_crusty::LayoutProfile`: `Scene`, `AnimGraph`,
@@ -276,12 +295,10 @@ RigidBodyType::Static
 ### Sync Timing
 
 ```rust
-// Physics runs AFTER ECS systems, BEFORE rendering
-loop {
-    input.update();
-    systems.update(world, delta);  // Game logic first
-    physics.step(world, delta);    // Then physics
-    render(world);                 // Then render
+// `PhysicsStepSystem` runs in PreUpdate, after the animation systems, and
+// marks what moved, so that transform propagation (PostUpdate) picks it up.
+for entity in physics.step(delta, world) {
+    commands.mark_transform_dirty(entity);
 }
 ```
 
@@ -560,9 +577,8 @@ pub struct EntityRef {
   to feature-gated systems must be `#[cfg]`-gated (dangling names are
   rejected globally), and **only a launch builds the runtime schedule** —
   or the `plugin.rs` test `gameplay_systems_validate_against_the_host_
-  schedule`, which stubs the hosts' descriptors; extend it (and keep the
-  FOOT_PLACEMENT descriptor identical in `app.rs`, `standalone.rs` and
-  the stub) rather than waiting for a launch panic.
+  schedule`, which stubs the hosts' systems and uses their real
+  descriptors; extend it rather than waiting for a launch panic.
 - **Mixamo rigs face −X after import.** The controller faces +X, so the
   rig child's `Transform` carries a 180° yaw (`rotation: (0, 0, 1, 0)`); a
   character that runs backwards or sideways is a rig-yaw bug, not a
@@ -1288,7 +1304,7 @@ crate::profile_scope!("expensive_operation");
 
 ```rust
 // BAD: Allocates every frame
-fn update(&mut self, world: &mut World) {
+fn update(&mut self, world: &World) {
     let entities: Vec<Entity> = world.query::<&Transform>()
         .iter()
         .map(|(e, _)| e)
@@ -1300,7 +1316,7 @@ struct MySystem {
     entity_buffer: Vec<Entity>,
 }
 
-fn update(&mut self, world: &mut World) {
+fn update(&mut self, world: &World) {
     self.entity_buffer.clear();
     self.entity_buffer.extend(
         world.query::<&Transform>().iter().map(|(e, _)| e)
@@ -1377,7 +1393,7 @@ fn test_damage_system() {
     let mut world = World::new();
     let entity = world.spawn((Health { current: 100.0, max: 100.0 }, Damage { amount: 10.0 }));
 
-    damage_system(&mut world, 1.0);
+    damage_system(&world, 1.0);
 
     let health = world.get::<&Health>(entity).unwrap();
     assert_eq!(health.current, 90.0);

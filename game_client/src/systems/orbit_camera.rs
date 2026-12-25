@@ -52,7 +52,7 @@ pub struct OrbitCameraSystem;
 impl System for OrbitCameraSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {
@@ -75,15 +75,16 @@ impl System for OrbitCameraSystem {
             return;
         };
 
-        let mut moved = Vec::with_capacity(cams.len());
         for (entity, target_guid) in cams {
             let Some(target) = resolve_target(world, target_guid) else {
                 continue;
             };
             let look = input.axis_2d(&target.look_action);
-            let Ok((transform, oc)) =
-                world.query_one_mut::<(&mut Transform, &mut OrbitCamera)>(entity)
+            let Ok(mut query) = world.query_one::<(&mut Transform, &mut OrbitCamera)>(entity)
             else {
+                continue;
+            };
+            let Some((transform, oc)) = query.get() else {
                 continue;
             };
 
@@ -105,10 +106,6 @@ impl System for OrbitCameraSystem {
 
             transform.position = pivot - fwd * len;
             transform.rotation = look_rotation(oc.yaw, oc.pitch);
-            moved.push(entity);
-        }
-
-        for entity in moved {
             commands.mark_transform_dirty(entity);
         }
     }
@@ -121,6 +118,7 @@ impl System for OrbitCameraSystem {
 impl OrbitCameraSystem {
     pub fn descriptor() -> SystemDescriptor {
         let d = SystemDescriptor::new(system_names::ORBIT_CAMERA)
+            .structural()
             .reads_resource::<InputSubsystem>()
             // Scroll is not an Enhanced Input action; read the raw delta.
             .reads_resource::<InputManager>()

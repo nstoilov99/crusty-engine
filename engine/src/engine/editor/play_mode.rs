@@ -19,6 +19,8 @@ pub struct PlayModeSnapshot {
     pub root_order_guids: Vec<Uuid>,
     /// Primary selected entity GUID at time of snapshot.
     pub selected_guid: Option<Uuid>,
+    /// Whether the scene had unsaved edits.
+    pub unsaved: bool,
 }
 
 /// Build a mapping from UUID -> Entity for all entities with EntityGuid.
@@ -39,10 +41,12 @@ pub fn selection_guid(world: &hecs::World, selection: &Selection) -> Option<Uuid
 
 /// Create a snapshot of the current scene state.
 /// Syncs hierarchy root order with ECS before serializing to ensure no entities are missed.
+/// `unsaved` says whether the scene has edits its file does not have.
 pub fn create_snapshot(
     world: &hecs::World,
     hierarchy_panel: &mut HierarchyPanel,
     selection: &Selection,
+    unsaved: bool,
 ) -> Result<PlayModeSnapshot, Box<dyn std::error::Error>> {
     hierarchy_panel.sync_root_order(world);
 
@@ -61,6 +65,7 @@ pub fn create_snapshot(
         scene_data,
         root_order_guids,
         selected_guid,
+        unsaved,
     })
 }
 
@@ -110,6 +115,9 @@ pub fn restore_snapshot(
 
     // Clear undo/redo history (commands reference stale Entity handles)
     command_history.clear();
+    if snapshot.unsaved {
+        command_history.mark_dirty();
+    }
 
     Ok(())
 }

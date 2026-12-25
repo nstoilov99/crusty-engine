@@ -1343,9 +1343,12 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
         DockNode::Leaf(leaf) => {
             if let Some(i) = leaf.tabs.iter().position(|t| t == tab_id) {
                 leaf.tabs.remove(i);
-                if leaf.active >= leaf.tabs.len() && !leaf.tabs.is_empty() {
-                    leaf.active = leaf.tabs.len() - 1;
+                // The tab in front stays in front; when it is the one that
+                // goes, its right neighbour takes over, or the last tab.
+                if i < leaf.active {
+                    leaf.active -= 1;
                 }
+                leaf.active = leaf.active.min(leaf.tabs.len().saturating_sub(1));
                 return true;
             }
             false
@@ -1527,4 +1530,26 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
         lerp(a.b, b.b, t),
         lerp(a.a, b.a, t),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_a_tab_keeps_the_one_in_front() {
+        let front_after = |active: usize, closed: &str| {
+            let tabs = ["a", "b", "c"].map(String::from).to_vec();
+            let mut tree = DockNode::Leaf(Leaf::new(tabs, active));
+            assert!(tree.close_tab(closed));
+            match tree {
+                DockNode::Leaf(leaf) => leaf.tabs[leaf.active].clone(),
+                DockNode::Split(_) => unreachable!("a leaf stays a leaf"),
+            }
+        };
+        assert_eq!(front_after(1, "a"), "b");
+        assert_eq!(front_after(1, "c"), "b");
+        assert_eq!(front_after(1, "b"), "c", "the right neighbour takes over");
+        assert_eq!(front_after(2, "c"), "b", "or the last tab");
+    }
 }

@@ -2610,7 +2610,7 @@ home when the owning task is scheduled.
   executor; **a prerequisite for the parallel executor (Task 58)** is a
   structural-access bit on `SystemDescriptor`, since neither `exclusive()` nor
   the current per-type declarations can express it. Documented at the
-  descriptor.
+  descriptor. *Fixed in M12.6: `SystemDescriptor::structural()`.*
 - **Graph-spawned physics needs the Rapier plugin to actually move**
   (review finding 4 residual): the runner registers a spawned body with
   `PhysicsWorld` whenever that resource exists, but *stepping* is the Rapier
@@ -3791,7 +3791,8 @@ rounding is kept and recorded above.
 
 - **The Inspector's rotation fields:** it shows the angles about Z, Y and X in
   the fields X, Y and Z, and reads the fields as X, Y and Z. Editing one field
-  of an entity turned about X or Z changes its whole rotation.
+  of an entity turned about X or Z changes its whole rotation. **Fixed**
+  2026-12-25, before M18.2.
 
 ### M12.4 Vulkan device features
 **Status:** ✅ **Complete** (2026-12-25), in
@@ -3942,6 +3943,71 @@ server's pid file, which Windows locks.
   `cargo xtask host`, and `publish.ps1` is for servers elsewhere.*
 - **`wasm-opt` is not installed on the agent machine**, so the module is
   published without that optimisation.
+
+### M12.6 Systems take `&World`
+**Status:** ✅ **Complete** (2026-12-25), in
+[#36](https://github.com/nstoilov99/crusty-engine/pull/36) and
+[#37](https://github.com/nstoilov99/crusty-engine/pull/37).
+
+**Goal:** the ECS API stops handing every system the whole world mutably,
+which is what blocked running systems in parallel later.
+
+`System::run` takes `&hecs::World`, `&mut Resources` and a `CommandBuffer`.
+What adds or removes entities or components is queued and applied right after
+the system. A system that arms something and works on it in the same frame does
+the arming in `prepare`. How it works: `docs/ARCHITECTURE.md`, ECS section.
+
+**Decisions**
+
+- **D1 Our command buffer, not `hecs::CommandBuffer`.** That one cannot
+  despawn a subtree and cannot reach `Resources`, and a spawned prefab has to
+  register its physics body.
+- **D2 Commands are applied after every system,** so the next one sees what it
+  saw before this task.
+- **D3 `prepare` is a step of its own.** Rejected: a separate arming system
+  for each of the three. It would share its partner's state and need
+  registration in both hosts. A deferred insert alone would start every
+  machine one frame late.
+- **D4 `structural()` is no conflict.** Commands never run beside another
+  system, and half of PreUpdate marks transforms, so a flag that conflicts
+  with everything would only cost ordering edges. Debug builds stop when a
+  system with a descriptor queues commands without it.
+- **D5 The stage and descriptor of a system that the hosts register live with
+  the system,** in `stage()` and `descriptor()`. Both hosts and the test that validates their
+  schedule had copies, and the test's copy had fallen behind.
+- **D6 Scripts act in entity order.** They followed hecs' archetype order,
+  which changes whenever a component comes or goes, so two graphs that write
+  the same entity could swap from one frame to the next.
+
+**Time** of `run_schedule` on the main thread, median per frame, headless on
+the agent machine, against the state before #36:
+
+| Scene | Before | After #37 | |
+|---|---|---|---|
+| greybox, 3 runs | 26.5 µs (25.9 to 28.1) | 26.5 µs (26.0 to 27.3) | the same |
+| greybox and 1,000 falling bodies, 3 runs | 621 µs (621 to 631) | 633 µs (631 to 637) | +1.9% |
+| main and 40 animated characters, 8 runs | 394 µs (376 to 405) | 398 µs (379 to 412) | +0.8%, inside the spread |
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| No system receives `&mut World` | **Proven by the compiler**: the trait's signature |
+| Golden images unchanged, all tests pass | **Verified live**: `cargo xtask verify` without a re-bless, `cargo xtask smoke` |
+| Schedule validation runs in CI | **Proven by tests**: `gameplay_systems_validate_against_the_host_schedule`; the smoke run starts both hosts, which validate too |
+| Schedule time within 5% with `--stress-anim 300` | **With 40 characters**, because the software renderer needs seconds per frame for 300. The run with 300 on a real GPU: **pending**, an open follow-up in ROADMAP.md |
+
+**Review notes.** Reviewed by an independent agent (GPT Sol), once per PR; no
+blocker. It found descriptors that had been incomplete since before this task,
+now corrected: the physics step writes `Velocity`, the three animation systems
+read `EditorState`, input writes its events, audio reads the asset manager.
+
+**Deferred ledger**
+
+- **`&mut Resources` is still exclusive.** Running systems in parallel needs
+  access per resource first. The descriptors list it, but nothing checks the
+  lists, and `EnhancedInputSystem` takes the resources it declares as read out
+  of `Resources` for the length of its run.
 
 ---
 

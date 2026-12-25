@@ -14,7 +14,7 @@ pub struct PhysicsStepSystem;
 impl System for PhysicsStepSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {

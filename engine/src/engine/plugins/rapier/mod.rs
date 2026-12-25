@@ -44,8 +44,8 @@ use crate::engine::ecs::components::{Transform, TransformDirty};
 use crate::engine::ecs::resources::Time;
 use crate::engine::ecs::schedule::{RunIfPlaying, Stage};
 use crate::engine::physics::{
-    rebuild_bodies_from_world, submit_collider_debug_draws, Collider, PhysicsStepSystem,
-    PhysicsWorld, RigidBody, Velocity,
+    rebuild_bodies_from_world, submit_collider_debug_draws, PhysicsStepSystem, PhysicsWorld,
+    RigidBody, Velocity,
 };
 
 use super::{EnginePlugin, PluginContext, PluginError, PluginKind, PluginManifest, PluginOrigin};
@@ -86,13 +86,13 @@ impl EnginePlugin for RapierPhysicsPlugin {
             PhysicsStepSystem,
             Stage::PreUpdate,
             SystemDescriptor::new("PhysicsStepSystem")
+                .structural()
                 .reads_resource::<Time>()
                 .writes_resource::<PhysicsWorld>()
                 .writes::<Transform>()
                 .writes::<TransformDirty>()
+                .writes::<Velocity>()
                 .reads::<RigidBody>()
-                .reads::<Collider>()
-                .reads::<Velocity>()
                 .after(crate::engine::ecs::system_names::ANIMATION_UPDATE)
                 .after(crate::engine::ecs::system_names::FOOT_PLACEMENT)
                 .after(crate::engine::ecs::system_names::ANIM_GRAPH),
@@ -126,6 +126,7 @@ mod tests {
     use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
     use crate::engine::ecs::schedule::Schedule;
     use crate::engine::node_graph::NodeRegistry;
+    use crate::engine::physics::Collider;
     use crate::engine::plugins::{PluginEntry, PluginSet, PluginTargets};
 
     /// A world with one dynamic body, the shape every content moment produces.
@@ -177,13 +178,7 @@ mod tests {
         fn with_core_systems(mut self) -> Self {
             struct Stub(&'static str);
             impl crate::engine::ecs::schedule::System for Stub {
-                fn run(
-                    &mut self,
-                    _w: &mut hecs::World,
-                    _r: &mut Resources,
-                    _c: &mut CommandBuffer,
-                ) {
-                }
+                fn run(&mut self, _w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
                 fn name(&self) -> &str {
                     self.0
                 }
@@ -302,7 +297,7 @@ mod tests {
     fn disabling_physics_cascades_to_dependents_and_leaves_no_dangling_edge() {
         struct Gameplay;
         impl crate::engine::ecs::schedule::System for Gameplay {
-            fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
+            fn run(&mut self, _w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
             fn name(&self) -> &str {
                 "PlayerInputSystem"
             }

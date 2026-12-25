@@ -22,6 +22,8 @@ pub struct AnimEventsDialog {
     abs_path: PathBuf,
     bone_names: Vec<String>,
     clips: Vec<RawAnimationClip>,
+    /// The markers of each clip as they are on disk.
+    saved: Vec<Vec<AnimEventMarker>>,
     selected: usize,
 }
 
@@ -45,9 +47,14 @@ impl AnimEventsDialog {
             relative,
             abs_path,
             bone_names,
+            saved: saved_events(&clips),
             clips,
             selected: 0,
         })
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.clips.iter().map(|clip| &clip.events).ne(&self.saved)
     }
 
     /// Write the edited markers back (sorted by time — the order crossing
@@ -58,7 +65,9 @@ impl AnimEventsDialog {
                 .sort_by(|a, b| a.time_seconds.total_cmp(&b.time_seconds));
         }
         write_anim_binary(&self.abs_path, &self.clips, &self.bone_names)
-            .map_err(|e| format!("'{}': {e}", self.relative))
+            .map_err(|e| format!("'{}': {e}", self.relative))?;
+        self.saved = saved_events(&self.clips);
+        Ok(())
     }
 
     /// The markers of the selected clip — what the panel's list edits in
@@ -66,6 +75,10 @@ impl AnimEventsDialog {
     pub fn selected_events_mut(&mut self) -> &mut Vec<AnimEventMarker> {
         &mut self.clips[self.selected].events
     }
+}
+
+fn saved_events(clips: &[RawAnimationClip]) -> Vec<Vec<AnimEventMarker>> {
+    clips.iter().map(|clip| clip.events.clone()).collect()
 }
 
 /// The modal list: a clip selector when the container holds several, then one
@@ -206,6 +219,7 @@ mod tests {
             dlg.selected_events_mut().is_empty(),
             "viewable: starts empty"
         );
+        assert!(!dlg.is_dirty());
         dlg.selected_events_mut().extend([
             AnimEventMarker {
                 time_seconds: 0.7,
@@ -216,7 +230,9 @@ mod tests {
                 name: "lift".into(),
             },
         ]);
+        assert!(dlg.is_dirty());
         dlg.save().expect("saves");
+        assert!(!dlg.is_dirty(), "saved means nothing left to save");
 
         let (_, clips) = load_anim_binary(&path).expect("reloads");
         assert_eq!(

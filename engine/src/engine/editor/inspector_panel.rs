@@ -203,14 +203,12 @@ impl InspectorPanel {
     }
 }
 
-/// The angles about Z, Y and X, in that order, in degrees.
-///
-/// [`euler_degrees_to_quaternion`] reads them as X, Y and Z, so it does not
-/// undo this one for a rotation about X or Z.
+/// The angles about X, Y and Z in degrees, as [`euler_degrees_to_quaternion`]
+/// reads them.
 pub(crate) fn quaternion_to_euler_degrees(q: &Quat) -> [f32; 3] {
     // Normalize quaternion to prevent NaN from denormalized quats
     let angles = exact_rot::euler_angles_zyx(q.normalize());
-    [angles.z, angles.y, angles.x].map(|angle| {
+    angles.to_array().map(|angle| {
         if angle.is_finite() {
             clean_display_degrees(angle.to_degrees())
         } else {
@@ -227,13 +225,13 @@ pub(crate) fn clean_display_degrees(value: f32) -> f32 {
     }
 }
 
-/// Convert Euler angles (degrees) to quaternion
+/// The rotation by the angles (degrees) about X, then Y, then Z, all three
+/// axes those of the parent.
 pub(crate) fn euler_degrees_to_quaternion(euler: &[f32; 3]) -> Quat {
     let rad_x = euler[0].to_radians();
     let rad_y = euler[1].to_radians();
     let rad_z = euler[2].to_radians();
 
-    // Build quaternion from euler angles (XYZ order)
     let qx = Quat::from_axis_angle(Vec3::X, rad_x);
     let qy = Quat::from_axis_angle(Vec3::Y, rad_y);
     let qz = Quat::from_axis_angle(Vec3::Z, rad_z);
@@ -253,6 +251,37 @@ pub(crate) fn quaternions_approximately_equal(a: &Quat, b: &Quat) -> bool {
 mod tests {
     use super::*;
     use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
+
+    /// The fields are labelled X, Y and Z: each has to show the angle about
+    /// its own axis.
+    #[test]
+    fn each_rotation_field_shows_its_own_axis() {
+        for (field, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
+            let shown = quaternion_to_euler_degrees(&Quat::from_axis_angle(axis, 0.5));
+            let mut expected = [0.0; 3];
+            expected[field] = 0.5_f32.to_degrees();
+            for (shown, expected) in shown.into_iter().zip(expected) {
+                assert!((shown - expected).abs() < 1e-3, "{axis}: {shown:?}");
+            }
+        }
+    }
+
+    /// Editing one field writes all three back. What the fields showed must be
+    /// the rotation the entity had, also with Y at a right angle, where X and Z
+    /// turn about the same axis.
+    #[test]
+    fn the_rotation_fields_give_back_the_rotation() {
+        for x in (-180..=180).step_by(30) {
+            for y in (-90..=90).step_by(15) {
+                for z in (-180..=180).step_by(30) {
+                    let q = euler_degrees_to_quaternion(&[x, y, z].map(|a| a as f32));
+                    let back = euler_degrees_to_quaternion(&quaternion_to_euler_degrees(&q));
+                    let angle = 2.0 * q.dot(back).abs().min(1.0).acos().to_degrees();
+                    assert!(angle < 0.1, "{x} {y} {z}: off by {angle} degrees");
+                }
+            }
+        }
+    }
 
     #[test]
     fn presence_probe_sees_the_gameplay_components() {

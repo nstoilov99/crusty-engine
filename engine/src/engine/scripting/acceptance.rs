@@ -1738,6 +1738,25 @@ fn a_print_reaches_the_log_sink_with_its_tag_fields() {
     );
 }
 
+/// hecs yields `b` first here, because the marker moves `a` to a newer
+/// archetype.
+#[cfg(feature = "editor")]
+#[test]
+fn instances_act_in_entity_order_whatever_components_they_have() {
+    use crate::engine::scripting::log_sink::GraphLogSink;
+    struct Marker;
+
+    let mut h = Harness::new(&[("say.graph", print_on_begin_play("hello"))]);
+    let a = h.spawn_runner("a", "say.graph");
+    h.spawn_runner("b", "say.graph");
+    h.world.insert_one(a, Marker).unwrap();
+    h.tick(0.1);
+
+    let sink = h.resources.get::<GraphLogSink>().unwrap();
+    let order: Vec<_> = sink.iter().map(|e| e.entity.as_str()).collect();
+    assert_eq!(order, ["a", "b"]);
+}
+
 /// A refusal to arm reaches the same sink. This is the message that *must*
 /// not be stdout-only: the graph emitted no effects, so there is nothing else
 /// on screen to notice.

@@ -143,7 +143,7 @@ impl CharacterAnimBridgeSystem {
 impl System for CharacterAnimBridgeSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         _resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {
