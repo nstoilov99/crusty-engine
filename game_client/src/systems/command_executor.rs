@@ -10,7 +10,7 @@ pub struct GameCommandExecutor;
 impl System for GameCommandExecutor {
     fn run(
         &mut self,
-        _world: &mut hecs::World,
+        _world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {

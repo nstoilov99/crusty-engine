@@ -34,7 +34,7 @@
 use std::path::PathBuf;
 
 use crate::engine::ecs::access::SystemDescriptor;
-use crate::engine::ecs::components::{Transform, TransformDirty};
+use crate::engine::ecs::components::{Name, Transform, TransformDirty};
 use crate::engine::ecs::resources::Time;
 use crate::engine::ecs::schedule::{RunIfPlaying, Stage};
 use crate::engine::input::subsystem::InputSubsystem;
@@ -148,28 +148,17 @@ impl EnginePlugin for GraphScriptingPlugin {
         //    mean naming every other Update system in an `after` edge, which
         //    is a coupling this plugin has no business having.
         //
-        //    **KNOWN UNDERSTATEMENT (45-A review, finding 8).** The declared
-        //    set below is not the whole truth. The system also:
-        //      - spawns and despawns entities through its commands, which
-        //        touches every component of the affected archetypes;
-        //      - writes `Name`, `EntityGuid`, `RigidBody`, `Collider` and the
-        //        hierarchy components on spawn, none of which are declared;
-        //      - writes `PhysicsWorld` when it registers or removes a
-        //        graph-spawned body.
-        //    The sequential executor makes this safe today — structural work
-        //    between systems cannot race anything — and declaring it honestly
-        //    would mean either `exclusive()` (rejected above) or a
-        //    structural-access bit the descriptor does not have.
-        //
-        //    This is therefore a **prerequisite for the parallel executor**
-        //    (Task 58), recorded in the 45-A deferred ledger: `SystemDescriptor`
-        //    needs a way to say "structural" before this declaration can be
-        //    made true, and until then no parallel schedule may include it.
+        //    That covers what the system touches while it runs. What its
+        //    commands do (spawn a prefab with any components, register its
+        //    bodies, despawn a subtree) is `structural()`: it happens when no
+        //    other system runs, and no list could name it.
         ctx.add_system_with_criteria(
             GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone()),
             Stage::Update,
             SystemDescriptor::new("GraphScriptRunnerSystem")
+                .structural()
                 .reads_resource::<Time>()
+                .reads_resource::<std::sync::Arc<crate::engine::node_graph::NodeRegistry>>()
                 // `event_input_action` entries are fed from here: the runner
                 // asks `just_pressed` for the actions its live plans name.
                 // Read-only, and only on a frame where some plan names one.
@@ -184,6 +173,7 @@ impl EnginePlugin for GraphScriptingPlugin {
                 // whenever it is there.
                 .writes_resource::<GraphLogSink>()
                 .reads::<GraphRunner>()
+                .reads::<Name>()
                 .writes::<GraphRuntime>()
                 .writes::<Transform>()
                 .writes::<TransformDirty>()

@@ -172,6 +172,9 @@ pub struct SystemDescriptor {
     pub name: String,
     /// The access set declaring reads/writes.
     pub access: AccessSet,
+    /// Set by [`structural`](Self::structural). Not part of `access`, because
+    /// it decides no conflict.
+    pub structural: bool,
     /// Systems that must run before this one (within the same stage).
     pub after: Vec<String>,
     /// Systems that must run after this one (within the same stage).
@@ -185,6 +188,7 @@ impl SystemDescriptor {
         Self {
             name: name.into(),
             access: AccessSet::new(),
+            structural: false,
             after: Vec::new(),
             before: Vec::new(),
             type_names: HashMap::new(),
@@ -234,6 +238,18 @@ impl SystemDescriptor {
     /// Mark this system as requiring exclusive World access.
     pub fn exclusive(mut self) -> Self {
         self.access.exclusive = true;
+        self
+    }
+
+    /// Declare that this system adds or removes entities or components,
+    /// through its [`CommandBuffer`](super::commands::CommandBuffer). The
+    /// schedule checks it in debug builds.
+    ///
+    /// Not a conflict: the commands never run beside another system. What
+    /// another system can see of them is declared as a write (`writes::<T>()`
+    /// for a marker it sets); what a prefab contains cannot be.
+    pub fn structural(mut self) -> Self {
+        self.structural = true;
         self
     }
 

@@ -111,82 +111,55 @@ mod tests {
     use super::*;
     use rust_engine::engine::ecs::commands::CommandBuffer;
     use rust_engine::engine::ecs::resources::{EditorState, Resources};
-    use rust_engine::engine::ecs::schedule::{Schedule, Stage, System};
-    use rust_engine::engine::ecs::system_names;
+    use rust_engine::engine::ecs::schedule::{Schedule, System};
     use rust_engine::engine::plugins::PluginTargets;
 
-    struct Stub(&'static str);
+    struct Stub(String);
     impl System for Stub {
-        fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
+        fn run(&mut self, _w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
         fn name(&self) -> &str {
-            self.0
+            &self.0
         }
     }
 
-    /// The gameplay systems share PreUpdate with the anim stack and the
-    /// physics step, and Update with the graph runner. Only a launch builds
-    /// the runtime schedule, so this mirrors both hosts' own registrations
-    /// (same descriptors as `app.rs` / `standalone.rs`; neither host puts
-    /// anything in Update itself) and runs the validator over the real
-    /// plugin set: every overlapping access must be declared and ordered,
-    /// and every `.after`/`.before` name must exist.
+    /// Only a launch builds the runtime schedule, so this puts together what
+    /// `app.rs` and `standalone.rs` do, with the stages and descriptors they
+    /// use, and runs the validator over the real plugin set: every
+    /// overlapping access must be declared and ordered, and every
+    /// `.after`/`.before` name must exist.
     #[test]
     fn gameplay_systems_validate_against_the_host_schedule() {
-        use rust_engine::engine::animation::graph::{AnimGraphRunner, AnimGraphRuntime, IkTargets};
-        use rust_engine::engine::animation::{AnimationPlayer, SkeletonInstance};
-        use rust_engine::engine::ecs::components::{Transform, TransformDirty};
-        use rust_engine::engine::ecs::hierarchy::TransformCache;
-        use rust_engine::engine::ecs::hierarchy::{Children, HierarchyChanged, Parent};
-        use rust_engine::engine::ecs::resources::Time;
-        use rust_engine::engine::physics::{PhysicsWorld, RigidBody};
+        use rust_engine::engine::animation::graph::AnimGraphSystem;
+        use rust_engine::engine::animation::{AnimationUpdateSystem, FootPlacementSystem};
+        use rust_engine::engine::audio::AudioSystem;
+        use rust_engine::engine::ecs::hierarchy::TransformPropagationSystem;
+        use rust_engine::engine::input::subsystem::EnhancedInputSystem;
+        use rust_engine::engine::physics::PhysicsWorld;
 
         let mut schedule = Schedule::new();
-        schedule.add_system_described(
-            Stub(system_names::ANIMATION_UPDATE),
-            Stage::PreUpdate,
-            SystemDescriptor::new(system_names::ANIMATION_UPDATE)
-                .reads_resource::<Time>()
-                .writes::<AnimationPlayer>()
-                .writes::<SkeletonInstance>(),
-        );
-        schedule.add_system_described(
-            Stub(system_names::FOOT_PLACEMENT),
-            Stage::PreUpdate,
-            SystemDescriptor::new(system_names::FOOT_PLACEMENT)
-                .reads_resource::<Time>()
-                .reads_resource::<PhysicsWorld>()
-                .reads_resource::<TransformCache>()
-                .reads::<Transform>()
-                .reads::<RigidBody>()
-                .reads::<Parent>()
-                .writes::<AnimGraphRuntime>()
-                .writes::<IkTargets>()
-                .after(system_names::ANIMATION_UPDATE)
-                .before(system_names::ANIM_GRAPH),
-        );
-        schedule.add_system_described(
-            Stub(system_names::ANIM_GRAPH),
-            Stage::PreUpdate,
-            SystemDescriptor::new(system_names::ANIM_GRAPH)
-                .reads_resource::<Time>()
-                .reads_resource::<TransformCache>()
-                .reads::<AnimGraphRunner>()
-                .reads::<Transform>()
-                .writes::<AnimGraphRuntime>()
-                .writes::<SkeletonInstance>()
-                .after(system_names::ANIMATION_UPDATE),
-        );
-        schedule.add_system_described(
-            Stub(system_names::TRANSFORM_PROPAGATION),
-            Stage::PostUpdate,
-            SystemDescriptor::new(system_names::TRANSFORM_PROPAGATION)
-                .writes_resource::<TransformCache>()
-                .writes_resource::<HierarchyChanged>()
-                .reads::<Transform>()
-                .reads::<Parent>()
-                .reads::<Children>()
-                .writes::<TransformDirty>(),
-        );
+        for (stage, descriptor) in [
+            (
+                EnhancedInputSystem::stage(),
+                EnhancedInputSystem::descriptor(),
+            ),
+            (
+                AnimationUpdateSystem::stage(),
+                AnimationUpdateSystem::descriptor(),
+            ),
+            (
+                FootPlacementSystem::stage(),
+                FootPlacementSystem::descriptor(),
+            ),
+            (AnimGraphSystem::stage(), AnimGraphSystem::descriptor()),
+            (
+                TransformPropagationSystem::stage(),
+                TransformPropagationSystem::descriptor(),
+            ),
+            // The editor only.
+            (AudioSystem::stage(), AudioSystem::descriptor()),
+        ] {
+            schedule.add_system_described(Stub(descriptor.name.clone()), stage, descriptor);
+        }
 
         let mut resources = Resources::new();
         resources.insert(PhysicsWorld::new());

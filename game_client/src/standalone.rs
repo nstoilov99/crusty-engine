@@ -5,16 +5,13 @@
 use super::{game_setup, render_loop};
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
-use rust_engine::engine::animation::{AnimationPlayer, AnimationUpdateSystem, SkeletonInstance};
+use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::access::SystemDescriptor;
-use rust_engine::engine::ecs::components::{Camera, Transform, TransformDirty};
+use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{
-    Children, HierarchyChanged, Parent, TransformCache, TransformPropagationSystem,
-};
+use rust_engine::engine::ecs::hierarchy::{TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
-use rust_engine::engine::ecs::schedule::{Schedule, Stage};
+use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -256,18 +253,14 @@ impl StandaloneApp {
         );
         schedule.add_system_described(
             AnimationUpdateSystem,
-            Stage::PreUpdate,
-            SystemDescriptor::new("AnimationUpdateSystem")
-                .reads_resource::<Time>()
-                .writes::<AnimationPlayer>()
-                .writes::<SkeletonInstance>(),
+            AnimationUpdateSystem::stage(),
+            AnimationUpdateSystem::descriptor(),
         );
         // Task 41: `.animgraph` state machines — same registration as the
         // editor build (see `app.rs`).
         {
             use rust_engine::engine::animation::graph::{
-                AnimClipCache, AnimGraphPlanCache, AnimGraphRunner, AnimGraphRuntime,
-                AnimGraphSystem, BlendSpaceCache, DiskAnimAssets, IkTargets,
+                AnimClipCache, AnimGraphPlanCache, AnimGraphSystem, BlendSpaceCache, DiskAnimAssets,
             };
             game_world.resources_mut().insert(AnimGraphPlanCache::new());
             game_world.resources_mut().insert(AnimClipCache::new());
@@ -276,33 +269,9 @@ impl StandaloneApp {
             // raycasts — serial, immediately before the graph system.
             schedule.add_system_described(
                 rust_engine::engine::animation::FootPlacementSystem,
-                Stage::PreUpdate,
-                SystemDescriptor::new(rust_engine::engine::ecs::system_names::FOOT_PLACEMENT)
-                    .reads_resource::<Time>()
-                    .reads_resource::<rust_engine::engine::physics::PhysicsWorld>()
-                    .reads_resource::<TransformCache>()
-                    .reads::<Transform>()
-                    .reads::<rust_engine::engine::physics::RigidBody>()
-                    .reads::<rust_engine::engine::ecs::hierarchy::Parent>()
-                    .writes::<AnimGraphRuntime>()
-                    .writes::<IkTargets>()
-                    .after(rust_engine::engine::ecs::system_names::ANIMATION_UPDATE)
-                    .before(rust_engine::engine::ecs::system_names::ANIM_GRAPH),
+                rust_engine::engine::animation::FootPlacementSystem::stage(),
+                rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
-            let descriptor = || {
-                SystemDescriptor::new(rust_engine::engine::ecs::system_names::ANIM_GRAPH)
-                    .reads_resource::<Time>()
-                    .reads_resource::<rust_engine::engine::animation::graph::AnimViewInfo>()
-                    .reads_resource::<TransformCache>()
-                    .writes_resource::<AnimGraphPlanCache>()
-                    .writes_resource::<AnimClipCache>()
-                    .writes_resource::<BlendSpaceCache>()
-                    .reads::<AnimGraphRunner>()
-                    .reads::<Transform>()
-                    .writes::<AnimGraphRuntime>()
-                    .writes::<SkeletonInstance>()
-                    .after(rust_engine::engine::ecs::system_names::ANIMATION_UPDATE)
-            };
             let system = AnimGraphSystem::new(Box::new(DiskAnimAssets {
                 content_root: rust_engine::engine::assets::content_root::content_root(),
             }));
@@ -311,11 +280,15 @@ impl StandaloneApp {
             if bench_flags.bench_secs.is_some() {
                 schedule.add_system_described(
                     crate::bench::TimedAnimGraph(system),
-                    Stage::PreUpdate,
-                    descriptor(),
+                    AnimGraphSystem::stage(),
+                    AnimGraphSystem::descriptor(),
                 );
             } else {
-                schedule.add_system_described(system, Stage::PreUpdate, descriptor());
+                schedule.add_system_described(
+                    system,
+                    AnimGraphSystem::stage(),
+                    AnimGraphSystem::descriptor(),
+                );
             }
         }
         // `PhysicsStepSystem` is registered by `RapierPhysicsPlugin` below.
@@ -360,14 +333,8 @@ impl StandaloneApp {
 
         schedule.add_system_described(
             TransformPropagationSystem,
-            Stage::PostUpdate,
-            SystemDescriptor::new("TransformPropagationSystem")
-                .writes_resource::<TransformCache>()
-                .writes_resource::<HierarchyChanged>()
-                .reads::<Transform>()
-                .reads::<Parent>()
-                .reads::<Children>()
-                .writes::<TransformDirty>(),
+            TransformPropagationSystem::stage(),
+            TransformPropagationSystem::descriptor(),
         );
 
         let validation_errors = schedule.validate();

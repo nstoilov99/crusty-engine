@@ -469,7 +469,7 @@ pub struct EnhancedInputSystem;
 impl crate::engine::ecs::schedule::System for EnhancedInputSystem {
     fn run(
         &mut self,
-        _world: &mut hecs::World,
+        _world: &hecs::World,
         resources: &mut crate::engine::ecs::resources::Resources,
         _commands: &mut CommandBuffer,
     ) {
@@ -548,6 +548,7 @@ impl EnhancedInputSystem {
             .reads_resource::<crate::engine::ecs::resources::Time>()
             .writes_resource::<InputSubsystem>()
             .writes_resource::<super::action_state::ActionState>()
+            .writes_resource::<Events<InputEvent>>()
     }
 
     pub fn stage() -> crate::engine::ecs::schedule::Stage {

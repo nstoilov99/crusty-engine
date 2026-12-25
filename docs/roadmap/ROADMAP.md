@@ -77,7 +77,7 @@ only its own milestone's row and section.
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
-| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 to M12.5 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5) |
+| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
@@ -279,44 +279,15 @@ feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); M12.2 Dev
 profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)); M12.3 One math
 library ([#33](https://github.com/nstoilov99/crusty-engine/pull/33)); M12.4 Vulkan
 device features ([#34](https://github.com/nstoilov99/crusty-engine/pull/34)); M12.5
-SpacetimeDB 2.6 to 2.16 ([#35](https://github.com/nstoilov99/crusty-engine/pull/35)). See
+SpacetimeDB 2.6 to 2.16 ([#35](https://github.com/nstoilov99/crusty-engine/pull/35)); M12.6
+Systems take `&World` ([#36](https://github.com/nstoilov99/crusty-engine/pull/36),
+[#37](https://github.com/nstoilov99/crusty-engine/pull/37)). See
 COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature),
 [M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk),
 [M12.3](COMPLETED.md#m123-one-math-library),
 [M12.4](COMPLETED.md#m124-vulkan-device-features),
-[M12.5](COMPLETED.md#m125-spacetimedb-26-to-216).
-
-### M12.6 Systems take `&World`
-
-**Goal:** the ECS API stops handing every system the whole world mutably,
-which is what blocks running systems in parallel later. This is the early
-half of old Task 58, done now because it touches about 70 files.
-
-**Scope, as two PRs that each build and pass:**
-1. A command buffer for structural edits (`hecs` has `CommandBuffer` and
-   `reserve_entity(&self)`). Systems move their spawns, despawns and
-   component adds or removes onto it; commands are applied between systems.
-2. `System::run` changes from `&mut hecs::World` to `&hecs::World` plus the
-   command buffer. A structural-access flag on `SystemDescriptor`;
-   `GraphScriptRunnerSystem` declares its real writes. Schedule validation
-   runs in CI.
-
-`&mut Resources` stays as it is in this task.
-
-**Out of scope:** a parallel executor and per-resource access declarations
-(both come when a profile asks for parallel systems), change detection,
-moving off `hecs` 0.10.
-
-**Depends on:** M12.5.
-
-**Acceptance:**
-- No system receives `&mut World`.
-- Every golden image is unchanged and all tests pass.
-- Main-thread schedule time, as the median of three headless runs with
-  `--stress-anim 300`, is within 5% of the previous commit. The tier 2
-  runner confirms it once it exists.
-
-**Verify:** `cargo xtask verify`; the three-run timing before and after.
+[M12.5](COMPLETED.md#m125-spacetimedb-26-to-216),
+[M12.6](COMPLETED.md#m126-systems-take-world).
 
 ---
 
@@ -829,11 +800,11 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Inspector edits bypass undo | M18.2 |
 | Plugin-staged resources reach only the startup world | M18.1 |
 | `event_input_action` has only a Pressed output | M19 |
-| `GraphScriptRunnerSystem` understates its writes | M12.6 |
 | Animation content: jump, fall, land and cast clips, strafing, FK/IK split, pelvis-drop cap, additive layers | M19 |
 | Server ceiling of about 150 movers | M13 |
 | Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
 | `physics_rapier` cannot be stripped from exports | M18.2 |
+| M12.6 was measured with 40 animated characters (+0.8%), not with `--stress-anim 300`, which needs a real GPU: three headless runs before #36 and after #37, schedule time within 5% | The owner's PC, when it is free |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |

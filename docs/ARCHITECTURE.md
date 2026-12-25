@@ -202,29 +202,50 @@ pub struct Transform {
     pub scale: Vec3,
 }
 
-// Systems use Resources for global state
-fn movement_system(world: &mut hecs::World, resources: &mut Resources) {
+// A system gets the world shared: it changes components in place, and queues
+// what adds or removes entities and components
+fn movement_system(world: &hecs::World, resources: &mut Resources, commands: &mut CommandBuffer) {
     let delta = resources.get::<Time>().map(|t| t.scaled_delta()).unwrap_or(0.0);
 
-    for (id, (transform, velocity)) in world.query_mut::<(&mut Transform, &Velocity)>() {
-        transform.position += velocity.0 * delta;
+    for (id, (transform, velocity)) in world.query::<(&mut Transform, &Velocity)>().iter() {
+        transform.position += velocity.linear * delta;
+        commands.mark_transform_dirty(id);
     }
 }
 
-// Systems registered to stages with run criteria
-schedule.add_system_with_criteria(
+// Registered to a stage, with what it touches and when it runs
+schedule.add_system_described_with_criteria(
     FunctionSystem::new("movement", movement_system),
     Stage::Update,
-    RunIfPlaying,  // Only runs during play mode
+    SystemDescriptor::new("movement")
+        .structural() // it queues commands
+        .reads_resource::<Time>()
+        .reads::<Velocity>()
+        .writes::<Transform>()
+        .writes::<TransformDirty>(),
+    RunIfPlaying, // Only runs during play mode
 );
-
-// Deferred ops via Commands (no borrow conflicts during iteration)
-fn spawner_system(world: &mut hecs::World, resources: &mut Resources) {
-    let commands = resources.get_mut::<CommandBuffer>().unwrap();
-    commands.spawn((Transform::default(), Name::new("New Entity")));
-    // Applied between stages by Schedule
-}
 ```
+
+A system registered without a descriptor counts as touching everything.
+
+One system's turn (`run_system` in `ecs/schedule.rs`):
+
+1. `prepare(&World, …)`, empty for most systems. Its commands are applied.
+2. `run(&World, …)`. Its commands are applied, so the next system sees them.
+
+`prepare` is for a system that creates what it works on in the same frame: the
+script runner, the animation graph and foot placement arm there. A `custom`
+command is a closure over `&mut World` and `&mut Resources`, because spawning
+a prefab also registers its physics body.
+
+A system that queues commands says so with `SystemDescriptor::structural()`;
+debug builds stop when one with a descriptor does not. The flag is no
+conflict, since commands never run beside another system. What others can see
+of them is still declared as a write. A system that the hosts register keeps
+its stage and its descriptor in `stage()` and `descriptor()`, used by both
+hosts and by the test that validates their schedule; a plugin's system has
+them where the plugin registers it.
 
 ### Core Components
 
@@ -759,11 +780,11 @@ re-entry point after IK edits model space.
 ### Parallel pose evaluation
 
 `AnimGraphSystem::run` parallelizes only step 3 — the per-entity tick —
-via rayon over `query_mut::<(&mut AnimGraphRuntime, &mut
-SkeletonInstance)>().into_iter_batched(64).par_bridge()`. Everything
-structural stays serial: stale-runtime removal, arming (plan compile, clip
-prefetch — the only `AnimClipCache` mutation — component inserts), the
-significance pre-pass, and IK target resolution. The parallel closure
+via rayon over `query::<(&mut AnimGraphRuntime, &mut
+SkeletonInstance)>().iter_batched(64).par_bridge()`. Everything
+structural stays serial, in `prepare`: stale-runtime removal and arming (plan
+compile, clip prefetch — the only `AnimClipCache` mutation — component
+inserts). So do the significance pre-pass and IK target resolution in `run`. The parallel closure
 touches only that entity's two components plus an immutable clip-cache
 borrow; per-thread `PoseScratch` lives in a `thread_local`, reused across
 frames. An `evaluating: AtomicBool` brackets the parallel region and
@@ -913,8 +934,8 @@ shares data with (movement names `FOOT_PLACEMENT`, `ANIM_GRAPH` and
 `#[cfg]`-gated the same way (`GraphScriptRunnerSystem`). Cross-stage edges
 are legal (ignored by the per-stage pass; only the dangling-name check is
 global). `plugin.rs::gameplay_systems_validate_against_the_host_schedule`
-builds the real plugin set against stubs of the hosts' descriptors and runs
-`validate()` — the stand-in for a launch.
+builds the real plugin set against stubs with the hosts' stages and descriptors and
+runs `validate()` — the stand-in for a launch.
 
 ### Velocity-set capsule controller
 
@@ -1658,7 +1679,7 @@ with `--headless` only.
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
-- Parallel system execution (Task 58) — needs the structural-access bit on `SystemDescriptor` first
+- Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
 - Component schema / registry driving the Inspector, prefab overrides and plugin export stripping (Task 54-A)
 - Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)

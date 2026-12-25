@@ -495,12 +495,17 @@ impl System for GraphScriptRunnerSystem {
             .map(|c| c.generation())
             .unwrap_or(0);
 
-        // An instance whose plan went stale under it (hot reload).
-        // Edit-during-play is a stated non-goal (D9): the honest response is
-        // to restart it, which re-fires BeginPlay. Dropping the component is
-        // enough, the pass below arms it again on the next tick.
-        for (entity, rt) in world.query::<&GraphRuntime>().iter() {
-            if rt.generation != generation {
+        // An instance whose plan went stale under it (hot reload), and one
+        // whose runner was switched off or re-pointed mid-play. Edit-during-play
+        // is a stated non-goal (D9): the honest response is to restart it,
+        // which re-fires BeginPlay. Dropping the component is enough, the pass
+        // below arms it again on the next tick.
+        for (entity, (rt, runner)) in world
+            .query::<(&GraphRuntime, Option<&GraphRunner>)>()
+            .iter()
+        {
+            let changed = runner.is_some_and(|r| !r.is_runnable() || r.graph != rt.graph);
+            if changed || rt.generation != generation {
                 commands.remove::<GraphRuntime>(entity);
             }
         }
@@ -525,21 +530,11 @@ impl System for GraphScriptRunnerSystem {
             commands.insert(entity, runtime);
         }
         flush_logs(resources, logs);
-
-        // A runner switched off or re-pointed mid-play: the graph the
-        // component names and the one that runs disagree. After the inserts,
-        // because the order of these edits decides the order in which hecs
-        // yields the instances, and with it the order of their effects.
-        for (entity, (rt, runner)) in world.query::<(&GraphRuntime, &GraphRunner)>().iter() {
-            if !runner.is_runnable() || runner.graph != rt.graph {
-                commands.remove::<GraphRuntime>(entity);
-            }
-        }
     }
 
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {
@@ -617,14 +612,16 @@ impl System for GraphScriptRunnerSystem {
             }
         }
 
-        // 2. Tick each instance and collect what it emitted. Entity order is
-        //    stable (hecs iterates its archetypes deterministically), which is
-        //    the iteration-order half of the determinism contract.
-        let entities: Vec<hecs::Entity> = world
+        // 2. Tick each instance and collect what it emitted. Sorted, because
+        //    hecs' own order changes when any component comes or goes, and two
+        //    graphs may write the same entity: the iteration-order half of the
+        //    determinism contract.
+        let mut entities: Vec<hecs::Entity> = world
             .query::<&GraphRuntime>()
             .iter()
             .map(|(e, _)| e)
             .collect();
+        entities.sort_unstable();
 
         // Borrowed read-only for the whole tick loop: arming is finished, so
         // nothing below writes to `Resources`, and every instance samples the

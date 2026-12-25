@@ -21,11 +21,13 @@ use crate::engine::animation::graph::machine::{whole_body_slot, AnimEventFire};
 use crate::engine::animation::graph::runner::{
     AnimGraphRuntime, HeldContact, IkTarget, IkTargets, RELEASE_SECS,
 };
+use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{Parent, TransformCache};
-use crate::engine::ecs::resources::{Resources, Time};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::resources::{EditorState, Resources, Time};
+use crate::engine::ecs::schedule::{Stage, System};
+use crate::engine::ecs::system_names;
 use crate::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
 use crate::engine::utils::coords::{convert_position_yup_to_zup, convert_position_zup_to_yup};
 use glam::Vec3;
@@ -262,6 +264,28 @@ pub fn exclude_handle(
 /// its parent's — see [`exclude_handle`]).
 pub struct FootPlacementSystem;
 
+impl FootPlacementSystem {
+    pub fn stage() -> Stage {
+        Stage::PreUpdate
+    }
+
+    pub fn descriptor() -> SystemDescriptor {
+        SystemDescriptor::new(system_names::FOOT_PLACEMENT)
+            .structural()
+            .reads_resource::<Time>()
+            .reads_resource::<EditorState>()
+            .reads_resource::<PhysicsWorld>()
+            .reads_resource::<TransformCache>()
+            .reads::<Transform>()
+            .reads::<RigidBody>()
+            .reads::<Parent>()
+            .writes::<AnimGraphRuntime>()
+            .writes::<IkTargets>()
+            .after(system_names::ANIMATION_UPDATE)
+            .before(system_names::ANIM_GRAPH)
+    }
+}
+
 impl System for FootPlacementSystem {
     /// Entities with armed foot chains get their `IkTargets`.
     fn prepare(
@@ -280,7 +304,7 @@ impl System for FootPlacementSystem {
 
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {

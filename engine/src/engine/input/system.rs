@@ -126,7 +126,7 @@ pub struct InputActionSystem;
 impl System for InputActionSystem {
     fn run(
         &mut self,
-        _world: &mut hecs::World,
+        _world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {

@@ -1,6 +1,7 @@
 //! AudioSystem — ECS system that drives Kira playback from AudioEmitter components.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::engine::math::exact_rot;
 use glam::Vec3;
@@ -12,10 +13,13 @@ use std::time::Duration;
 
 use super::components::{AudioBus, AudioEmitter, AudioListener};
 use super::engine::AudioEngine;
+use crate::engine::assets::AssetManager;
+use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{Camera, Transform};
 use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::schedule::{Stage, System};
+use crate::engine::ecs::system_names;
 
 /// Per-entity runtime playback state (not serialized, not an ECS component).
 struct EmitterPlaybackState {
@@ -66,6 +70,23 @@ impl AudioSystem {
         }
     }
 
+    pub fn stage() -> Stage {
+        Stage::PostUpdate
+    }
+
+    pub fn descriptor() -> SystemDescriptor {
+        SystemDescriptor::new(system_names::AUDIO)
+            .reads_resource::<EditorState>()
+            .reads_resource::<Arc<AssetManager>>()
+            .writes_resource::<AudioEngine>()
+            .writes_resource::<AudioReloadQueue>()
+            .reads::<Transform>()
+            .reads::<Camera>()
+            .reads::<AudioEmitter>()
+            .reads::<AudioListener>()
+            .after(system_names::TRANSFORM_PROPAGATION)
+    }
+
     /// Extract listener position/forward/up from a Transform.
     fn extract_listener_transform(
         transform: &Transform,
@@ -100,7 +121,7 @@ impl AudioSystem {
 impl System for AudioSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {
@@ -192,9 +213,7 @@ impl System for AudioSystem {
 
         if !reloaded_paths.is_empty() {
             // Reload the asset cache entries
-            if let Some(asset_mgr) =
-                resources.get::<std::sync::Arc<crate::engine::assets::AssetManager>>()
-            {
+            if let Some(asset_mgr) = resources.get::<Arc<AssetManager>>() {
                 for path in &reloaded_paths {
                     if let Err(e) = asset_mgr.audio.reload(path) {
                         log::warn!("Failed to reload audio asset '{path}': {e}");
@@ -292,8 +311,7 @@ impl System for AudioSystem {
 
                 // Load audio data
                 let sound_data = {
-                    let asset_mgr =
-                        resources.get::<std::sync::Arc<crate::engine::assets::AssetManager>>();
+                    let asset_mgr = resources.get::<Arc<AssetManager>>();
                     let Some(asset_mgr) = asset_mgr else {
                         continue;
                     };

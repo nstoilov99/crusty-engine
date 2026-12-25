@@ -83,6 +83,9 @@ constraints (`.after("OtherSystem")`) may reference core systems — but if you
 `.after()` a system owned by *another plugin*, `depends_on` that plugin too,
 or validation will reject the dangling edge when it is disabled.
 
+A system gets `&World`. It spawns, despawns, and adds or removes components
+through its `CommandBuffer`, and its descriptor says `.structural()`.
+
 ### Resources
 
 ```rust

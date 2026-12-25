@@ -173,7 +173,7 @@ impl rust_engine::engine::ecs::schedule::System for TimedAnimGraph {
 
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut rust_engine::engine::ecs::resources::Resources,
         commands: &mut rust_engine::engine::ecs::commands::CommandBuffer,
     ) {
