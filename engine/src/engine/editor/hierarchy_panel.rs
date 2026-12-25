@@ -99,6 +99,8 @@ pub struct HierarchyPanel {
     pub(crate) drag_hover_start: Option<Instant>,
     /// Set by the context menu's Delete, taken by the host.
     delete_request: Option<Entity>,
+    /// Whether the panel changed something a scene file holds.
+    edited_scene: bool,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
     /// One-shot flag: the rename editor should grab keyboard focus on its
@@ -125,6 +127,7 @@ impl HierarchyPanel {
             drag_hover_entity: None,
             drag_hover_start: None,
             delete_request: None,
+            edited_scene: false,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
         }
@@ -313,13 +316,25 @@ impl HierarchyPanel {
         false
     }
 
-    pub(crate) fn create_empty_entity(&self, world: &mut World) {
+    pub(crate) fn create_empty_entity(&mut self, world: &mut World) {
+        self.edited_scene = true;
         let count = world.iter().count();
         world.spawn((
             Transform::default(),
             Name::new(format!("Entity {}", count)),
             EntityGuid::new(),
         ));
+    }
+
+    pub(crate) fn add_child(&mut self, world: &mut World, parent: Entity) {
+        self.edited_scene = true;
+        let child = world.spawn((
+            Transform::default(),
+            Name::new("New Child"),
+            EntityGuid::new(),
+        ));
+        set_parent(world, child, parent);
+        self.expanded.insert(parent.id() as u64);
     }
 
     pub(crate) fn start_rename(&mut self, world: &World, entity: Entity) {
@@ -332,20 +347,18 @@ impl HierarchyPanel {
     }
 
     pub(crate) fn commit_rename(&mut self, world: &mut World, entity: Entity) {
-        if !self.rename_buffer.is_empty() {
-            let has_name = world.get::<&Name>(entity).is_ok();
-            if has_name {
-                if let Ok(mut name) = world.get::<&mut Name>(entity) {
-                    name.0 = self.rename_buffer.clone();
-                }
-            } else {
-                let _ = world.insert_one(entity, Name::new(self.rename_buffer.clone()));
-            }
-        }
         self.renaming_entity = None;
+        let old = world.get::<&Name>(entity).map(|n| n.0.clone()).ok();
+        // Leaving the field without a change commits too, and edits nothing.
+        if self.rename_buffer.is_empty() || old.as_ref() == Some(&self.rename_buffer) {
+            return;
+        }
+        let name = Name::new(self.rename_buffer.clone());
+        self.edited_scene |= world.insert_one(entity, name).is_ok();
     }
 
-    pub fn duplicate_entity(&self, world: &mut World, entity: Entity) {
+    pub fn duplicate_entity(&mut self, world: &mut World, entity: Entity) {
+        self.edited_scene = true;
         let name = world
             .get::<&Name>(entity)
             .map(|n| format!("{} (Copy)", n.0))
@@ -361,6 +374,12 @@ impl HierarchyPanel {
     /// not despawn: only the host's delete goes on the undo history.
     pub(crate) fn request_delete(&mut self, entity: Entity) {
         self.delete_request = Some(entity);
+    }
+
+    /// Whether the panel changed the scene since the last call. The host then
+    /// marks it unsaved.
+    pub fn take_edited_scene(&mut self) -> bool {
+        std::mem::take(&mut self.edited_scene)
     }
 
     /// The entity whose deletion was asked for since the last call.
@@ -413,6 +432,7 @@ impl HierarchyPanel {
         target: Entity,
         drop_mode: DropMode,
     ) {
+        let old_place = self.place_of(world, source);
         match drop_mode {
             DropMode::MakeChild => {
                 set_parent(world, source, target);
@@ -423,6 +443,18 @@ impl HierarchyPanel {
                 self.perform_sibling_drop(world, source, target, drop_above);
             }
         }
+        // A drop next to where the entity already is moves nothing.
+        self.edited_scene |= self.place_of(world, source) != old_place;
+    }
+
+    /// The parent of `entity`, and its position among its siblings.
+    fn place_of(&self, world: &World, entity: Entity) -> (Option<Entity>, Option<usize>) {
+        let Ok(parent) = world.get::<&Parent>(entity).map(|parent| parent.0) else {
+            return (None, self.root_order.iter().position(|&e| e == entity));
+        };
+        let children = world.get::<&Children>(parent);
+        let index = children.ok().and_then(|c| c.index_of(entity));
+        (Some(parent), index)
     }
 
     pub(crate) fn perform_sibling_drop(
@@ -492,6 +524,37 @@ impl HierarchyPanel {
                 };
                 self.move_root(source, insert_idx);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_drop_that_moves_something_is_an_edit() {
+        let mut world = World::new();
+        let [a, b, first, second] =
+            ["a", "b", "first", "second"].map(|name| world.spawn((Name::new(name),)));
+        set_parent(&mut world, first, b);
+        set_parent(&mut world, second, b);
+        let mut panel = HierarchyPanel::new();
+        panel.sync_root_order(&world);
+        panel.root_order = vec![a, b];
+
+        for (source, target, mode, edits) in [
+            (a, b, DropMode::InsertAbove, false),
+            (b, a, DropMode::InsertBelow, false),
+            (first, second, DropMode::InsertAbove, false),
+            (second, b, DropMode::MakeChild, false),
+            (a, b, DropMode::InsertBelow, true),
+            (first, second, DropMode::InsertBelow, true),
+            (first, a, DropMode::MakeChild, true),
+            (second, a, DropMode::InsertAbove, true),
+        ] {
+            panel.perform_drop(&mut world, source, target, mode);
+            assert_eq!(panel.take_edited_scene(), edits, "{source:?} on {target:?}");
         }
     }
 }

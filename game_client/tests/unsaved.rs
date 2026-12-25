@@ -441,3 +441,103 @@ fn a_scene_that_does_not_load_keeps_its_file() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(content(&dir, "scenes/broken.scene"), broken);
 }
+
+/// The Inspector and the Hierarchy write to the world on their own, so each
+/// has to say that the scene is unsaved, and only when it is.
+#[test]
+fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
+    const RENAME: [&str; 2] = [DUCK, r#"Tap(key: F2)"#];
+    const ENTER: &str = r#"Tap(key: Enter)"#;
+    let dir = project("unsaved-panels", &[]);
+    let asks = |edit: &[&str]| !exited(&run(&dir, &[edit, &EXIT].concat()));
+
+    assert!(
+        asks(&[
+            DUCK,
+            r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+            r#"Type("3")"#,
+            ENTER,
+        ]),
+        "a moved entity"
+    );
+    assert!(
+        asks(&[r#"Click(widget: "dock/hierarchy/add")"#]),
+        "a new entity"
+    );
+    assert!(
+        asks(&[&RENAME[..], &[r#"Type("Goose")"#, ENTER]].concat()),
+        "a renamed entity"
+    );
+    assert!(
+        !asks(
+            &[
+                &RENAME[..],
+                &[
+                    ENTER,
+                    r#"Click(widget: "dock/hierarchy/entities/Duck/visible")"#,
+                    r#"Click(widget: "dock/hierarchy/entities/Main Camera")"#,
+                    r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
+                ]
+            ]
+            .concat()
+        ),
+        "looking around, and the eye that only hides in the editor"
+    );
+}
+
+/// The click on the × also ends the edit, in the same frame.
+#[test]
+fn an_edit_that_the_close_button_ends_is_unsaved_work() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
+    let dir = project("unsaved-same-frame", &[]);
+    for (start, text) in [
+        (
+            r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+            r#"Type("3")"#,
+        ),
+        (r#"Tap(key: F2)"#, r#"Type("Goose")"#),
+    ] {
+        run(
+            &dir,
+            &[
+                r#"Click(widget: "dock/new tab")"#,
+                r#"Click(widget: "dock/tabs/viewport:0")"#,
+                DUCK,
+                start,
+                text,
+                r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+                r#"AssertWidget(widget: "Unsaved Scene/Cancel")"#,
+            ],
+        );
+    }
+}
+
+/// The field shows fewer decimals than the file has.
+#[test]
+fn a_look_into_a_number_field_does_not_round_the_value() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-look", &[]);
+    let scene = content(&dir, "scenes/demo.scene");
+    let precise = scene.replacen(
+        "position: (0.0, 0.0, 0.0)",
+        "position: (1.23456, 0.0, 0.0)",
+        1,
+    );
+    assert_ne!(precise, scene);
+    std::fs::write(dir.join("content/scenes/demo.scene"), precise).expect("writable");
+    let look = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+    ];
+    assert!(exited(&run(&dir, &[&look[..], &EXIT].concat())));
+}
