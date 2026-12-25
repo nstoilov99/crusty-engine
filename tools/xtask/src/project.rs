@@ -152,8 +152,14 @@ pub fn cpu_model() -> String {
         .lines()
         .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1))
         .map(str::to_string);
-    // Windows has no such file, and names the CPU in its environment.
-    let model = model.or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok());
+    // Windows has no such file, and keeps the name in the registry.
+    let model = model.or_else(|| {
+        let key = r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+        let query = ["query", key, "/v", "ProcessorNameString"];
+        let output = Command::new("reg").args(query).output().ok()?;
+        let answer = String::from_utf8_lossy(&output.stdout).into_owned();
+        Some(answer.split("REG_SZ").nth(1)?.trim().to_string())
+    });
     model.as_deref().unwrap_or("unknown CPU").trim().to_string()
 }
 

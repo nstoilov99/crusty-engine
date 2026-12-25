@@ -1153,8 +1153,12 @@ pub struct EntityRef {
   path stays inside the cell it starts in.
 - **"The runs differ in frame N"** means two runs drew different things:
   something in the scene does not follow the fixed time step or the seed.
-- **A baseline is one machine's.** Device, driver and CPU must all match, so
-  a driver update needs a new `--bless`, in a commit that says so.
+- **A baseline is one machine's, and one set of scenes'.** Device, driver and
+  CPU must all match, and so must a scene's entry, its preset, its replay and
+  its camera path. After a driver update or a changed scene, `--bless` again,
+  in a commit that says so. Only an RTX 5080 can.
+- **A timed run records no UI tree**, so a bench replay can send keys but
+  cannot name a widget.
 
 ## Performance Gotchas
 

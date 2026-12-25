@@ -26,6 +26,8 @@ use crate::project::{Profile, build, cpu_model, read_json, target_dir, write_jso
 
 const SCENES: &str = "benchmarks/scenes.ron";
 const BASELINE: &str = "benchmarks/baseline-5080.json";
+/// The GPU the baseline and the floor budget are for.
+const BASELINE_GPU: &str = "RTX 5080";
 
 /// Runs of each scene. On the RTX 5080 one build measured against itself is
 /// over a limit now and then with 5 or 10 (docs/KNOWLEDGE.md).
@@ -44,7 +46,7 @@ const P99_LIMIT: f64 = 0.10;
 const FLOOR_MS: f64 = 4.2;
 
 /// One entry of `benchmarks/scenes.ron`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Scene {
     name: String,
@@ -119,8 +121,11 @@ struct Report {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct SceneReport {
-    name: String,
-    preset: String,
+    /// What was measured. Another number of frames or characters is another
+    /// scene, and does not compare.
+    scene: Scene,
+    /// Of the files the scene is made from ([`fingerprint`]).
+    files: String,
     measured: Vec<Measured>,
 }
 
@@ -167,7 +172,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scenes = select(load_scenes(&root.join(SCENES))?, &options.names)?;
     let baseline_file = root.join(BASELINE);
-    let baseline: Option<Report> = read_json(&baseline_file)?;
+    // A bless replaces it, so it need not be readable then.
+    let baseline: Option<Report> = match options.bless {
+        true => None,
+        false => read_json(&baseline_file)?,
+    };
     let out = target_dir(&root)?.join("bench");
     let client = build(&root, &[], Profile::Release)?;
     if let Some(load) = gpu_load().filter(|load| *load > BUSY) {
@@ -185,7 +194,14 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         println!("round {round} of {RUNS}");
         for (scene, runs) in scenes.iter().zip(&mut runs) {
             let file = out.join(format!("{}_{round}.json", scene.name));
-            runs.push(run_client(&root, &client, scene, &file)?);
+            let run = run_client(&root, &client, scene, &file)?;
+            if options.bless && !run.device.contains(BASELINE_GPU) {
+                return Err(format!(
+                    "{BASELINE} is for the {BASELINE_GPU}, this is {}",
+                    run.device
+                ));
+            }
+            runs.push(run);
         }
     }
 
@@ -199,7 +215,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         scenes: scenes
             .iter()
             .zip(&runs)
-            .map(|(scene, runs)| summarize(scene, runs))
+            .map(|(scene, runs)| summarize(scene, fingerprint(&root, scene)?, runs))
             .collect::<Result<_, _>>()?,
     };
     let report_file = out.join("report.json");
@@ -211,12 +227,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         cpu,
     } = &report.machine;
     println!("\non {device}, {driver}, {cpu}");
-    let comparable = comparable(&report, baseline.as_ref());
-    let baseline = baseline.filter(|_| comparable.is_ok() && !options.bless);
+    let comparable = comparable(&report, baseline.as_ref(), options.names.is_empty());
+    let baseline = baseline.filter(|_| comparable.is_ok());
     let mut slower = Vec::new();
     for scene in &report.scenes {
-        let before = baseline.as_ref().and_then(|b| b.scene(&scene.name));
-        print_scene(scene, before);
+        let before = baseline.as_ref().and_then(|b| b.scene(&scene.scene.name));
+        print_scene(scene, before, device);
         slower.extend(before.into_iter().flat_map(|b| regressions(b, scene)));
     }
     println!("\nThe numbers are in {}", report_file.display());
@@ -291,7 +307,7 @@ fn run_client(root: &Path, client: &Path, scene: &Scene, file: &Path) -> Result<
 }
 
 /// p50 and p99 of everything measured, over the frames after the warm-up.
-fn summarize(scene: &Scene, runs: &[Run]) -> Result<SceneReport, String> {
+fn summarize(scene: &Scene, files: String, runs: &[Run]) -> Result<SceneReport, String> {
     if runs.iter().any(|run| run.frames.len() != scene.frames) {
         return Err(format!("{}: a run stopped early", scene.name));
     }
@@ -319,10 +335,28 @@ fn summarize(scene: &Scene, runs: &[Run]) -> Result<SceneReport, String> {
         p99: percentile(samples, 0.99),
     });
     Ok(SceneReport {
-        name: scene.name.clone(),
-        preset: scene.preset.clone(),
+        scene: scene.clone(),
+        files,
         measured: measured.collect(),
     })
+}
+
+/// A number for the preset and the files named in `args` (a replay, a camera
+/// path). The scene itself and what it draws are the engine's business: a
+/// faster way to draw it must still compare.
+fn fingerprint(root: &Path, scene: &Scene) -> Result<String, String> {
+    let preset = root.join(format!("presets/{}.ron", scene.preset));
+    let named = scene.args.iter().map(|arg| root.join(arg));
+    // FNV-1a: std's hasher may change with the toolchain.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for file in std::iter::once(preset).chain(named.filter(|path| path.is_file())) {
+        let bytes = fs::read(&file).map_err(at(&file))?;
+        // Git may check the file out with other line ends on Windows.
+        for byte in bytes.into_iter().filter(|byte| *byte != b'\r') {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    Ok(format!("{hash:016x}"))
 }
 
 /// The mean of the faster half, the middle one included.
@@ -354,8 +388,9 @@ fn percentile(mut samples: Vec<f64>, share: f64) -> f64 {
     samples[rank.clamp(1, samples.len()) - 1]
 }
 
-/// Why `report` cannot be compared with the baseline.
-fn comparable(report: &Report, baseline: Option<&Report>) -> Result<(), String> {
+/// Why `report` cannot be compared with the baseline. `all`: it has every
+/// scene there is.
+fn comparable(report: &Report, baseline: Option<&Report>, all: bool) -> Result<(), String> {
     let Some(baseline) = baseline else {
         return Err(format!(
             "there is no {BASELINE}; `cargo xtask bench --bless` makes one"
@@ -371,16 +406,28 @@ fn comparable(report: &Report, baseline: Option<&Report>) -> Result<(), String> 
             "{BASELINE} was measured on {device}, {driver}, {cpu}"
         ));
     }
-    let missing = |scene: &&SceneReport| baseline.scene(&scene.name).is_none();
-    match report.scenes.iter().find(missing) {
-        Some(scene) => Err(format!("{BASELINE} has no scene {}", scene.name)),
-        None => Ok(()),
+    for now in &report.scenes {
+        let name = &now.scene.name;
+        let Some(was) = baseline.scene(name) else {
+            return Err(format!("{BASELINE} has no scene {name}"));
+        };
+        if was.scene != now.scene || was.files != now.files {
+            return Err(format!("{name} is not the scene {BASELINE} measured"));
+        }
+    }
+    let gone = |was: &&SceneReport| report.scene(&was.scene.name).is_none();
+    match baseline.scenes.iter().find(gone) {
+        Some(was) if all => Err(format!(
+            "{} is in {BASELINE} and not in {SCENES}",
+            was.scene.name
+        )),
+        _ => Ok(()),
     }
 }
 
 impl Report {
     fn scene(&self, name: &str) -> Option<&SceneReport> {
-        self.scenes.iter().find(|scene| scene.name == name)
+        self.scenes.iter().find(|report| report.scene.name == name)
     }
 }
 
@@ -398,10 +445,11 @@ fn change(before: f64, now: f64) -> f64 {
 /// Everything of `now` that is over its limit, as lines to print.
 fn regressions(before: &SceneReport, now: &SceneReport) -> Vec<String> {
     let mut slower = Vec::new();
+    let scene = &now.scene.name;
     for was in &before.measured {
         // A pass that is gone would otherwise take its limit with it.
         let Some(is) = now.get(&was.name) else {
-            slower.push(format!("{} {}: no longer measured", now.name, was.name));
+            slower.push(format!("{scene} {}: no longer measured", was.name));
             continue;
         };
         for (what, was_ms, is_ms, limit) in [
@@ -410,8 +458,7 @@ fn regressions(before: &SceneReport, now: &SceneReport) -> Vec<String> {
         ] {
             if is_ms > was_ms * (1.0 + limit) {
                 slower.push(format!(
-                    "{} {} {what}: {was_ms:.4} ms, now {is_ms:.4} ms ({:+.1}%, limit +{:.0}%)",
-                    now.name,
+                    "{scene} {} {what}: {was_ms:.4} ms, now {is_ms:.4} ms ({:+.1}%, limit +{:.0}%)",
                     was.name,
                     100.0 * change(was_ms, is_ms),
                     100.0 * limit
@@ -422,8 +469,9 @@ fn regressions(before: &SceneReport, now: &SceneReport) -> Vec<String> {
     slower
 }
 
-fn print_scene(scene: &SceneReport, before: Option<&SceneReport>) {
-    println!("\n{} ({} preset)", scene.name, scene.preset);
+fn print_scene(scene: &SceneReport, before: Option<&SceneReport>, device: &str) {
+    let Scene { name, preset, .. } = &scene.scene;
+    println!("\n{name} ({preset} preset)");
     println!("  {:<24} {:>10} {:>10}", "ms", "p50", "p99");
     for now in &scene.measured {
         let was = before.and_then(|scene| scene.get(&now.name));
@@ -437,9 +485,10 @@ fn print_scene(scene: &SceneReport, before: Option<&SceneReport>) {
             now.name, now.p50, now.p99
         );
     }
-    if let (Some(gpu), "floor") = (scene.get(GPU), scene.preset.as_str()) {
+    let budgeted = preset == "floor" && device.contains(BASELINE_GPU);
+    if let Some(gpu) = scene.get(GPU).filter(|_| budgeted) {
         println!(
-            "  GPU p99 is {:.0}% of the {FLOOR_MS} ms the floor preset has on an RTX 5080 (never a failure)",
+            "  GPU p99 is {:.0}% of the {FLOOR_MS} ms the floor preset has here (never a failure)",
             100.0 * gpu.p99 / FLOOR_MS
         );
     }
@@ -483,8 +532,8 @@ mod tests {
             p99: *p99,
         });
         SceneReport {
-            name: "demo".into(),
-            preset: "floor".into(),
+            scene: scene(WARM_UP + 4),
+            files: "f".into(),
             measured: measured.collect(),
         }
     }
@@ -500,6 +549,24 @@ mod tests {
         assert_eq!(one.len(), 1);
         let error = select(scenes, &["crowds".to_string()]).expect_err("refused");
         assert!(error.contains("crowds") && error.contains("greybox"));
+    }
+
+    #[test]
+    fn an_edited_camera_path_is_another_scene() {
+        let root = crate::project::scratch("fingerprint");
+        fs::create_dir_all(root.join("presets")).expect("a directory");
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).expect("writable");
+        let mut scene = scene(100);
+        scene.args = vec!["--camera-path".into(), "fly.ron".into()];
+        write("presets/floor.ron", "(a)");
+        write("fly.ron", "(\n)\n");
+        let of = |scene: &Scene| fingerprint(&root, scene).expect("readable");
+        let before = of(&scene);
+        write("fly.ron", "(\r\n)\r\n");
+        assert_eq!(of(&scene), before);
+        write("fly.ron", "(b)");
+        assert_ne!(of(&scene), before);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -532,7 +599,7 @@ mod tests {
         };
         let runs = [frames(0), frames(WARM_UP), frames(WARM_UP)];
         let runs = [&runs[..], &[frames(WARM_UP + 1), frames(WARM_UP + 1)]].concat();
-        let report = summarize(&scene(WARM_UP + 4), &runs).expect("combines");
+        let report = summarize(&scene(WARM_UP + 4), "f".into(), &runs).expect("combines");
         assert_eq!(
             report,
             scene_report(&[
@@ -553,10 +620,11 @@ mod tests {
         let mut other_draws = steady.clone();
         other_draws.frames[WARM_UP].counters = serde_json::json!({ "draw_calls": 4 });
         for other in [other_pass, other_draws] {
-            let error = summarize(&scene(WARM_UP + 1), &[steady.clone(), other]);
+            let runs = [steady.clone(), other];
+            let error = summarize(&scene(WARM_UP + 1), "f".into(), &runs);
             assert!(error.expect_err("refused").contains("frame 60"));
         }
-        let error = summarize(&scene(WARM_UP + 2), &[steady]).expect_err("refused");
+        let error = summarize(&scene(WARM_UP + 2), "f".into(), &[steady]).expect_err("refused");
         assert!(error.contains("stopped early"));
     }
 
@@ -585,21 +653,29 @@ mod tests {
             },
             scenes: scenes
                 .iter()
-                .map(|name| SceneReport {
-                    name: name.to_string(),
-                    ..scene_report(&[])
+                .map(|name| {
+                    let mut report = scene_report(&[]);
+                    report.scene.name = name.to_string();
+                    report
                 })
                 .collect(),
         };
         let baseline = report("621.47", &["a", "b"]);
         assert_eq!(
-            comparable(&report("621.47", &["b"]), Some(&baseline)),
+            comparable(&report("621.47", &["b"]), Some(&baseline), false),
             Ok(())
         );
-        let why = |report| comparable(&report, Some(&baseline)).expect_err("not comparable");
+        let why = |report| comparable(&report, Some(&baseline), true).expect_err("not comparable");
         assert!(why(report("630.00", &["a"])).contains("621.47"));
         assert!(why(report("621.47", &["c"])).contains("no scene c"));
-        let none = comparable(&baseline, None).expect_err("not comparable");
+        assert!(why(report("621.47", &["b"])).contains("a is in"));
+        let mut lighter = baseline.clone();
+        lighter.scenes[0].scene.args = vec!["--stress-anim".into(), "50".into()];
+        assert!(why(lighter).contains("a is not the scene"));
+        let mut other_files = baseline.clone();
+        other_files.scenes[1].files = "g".into();
+        assert!(why(other_files).contains("b is not the scene"));
+        let none = comparable(&baseline, None, true).expect_err("not comparable");
         assert!(none.contains("--bless"));
     }
 
