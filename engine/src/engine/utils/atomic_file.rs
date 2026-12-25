@@ -30,8 +30,13 @@ use std::io;
 use std::path::Path;
 
 /// Write `contents` to `path`, replacing any existing file atomically. Like a
-/// plain write it refuses a read-only file and keeps the file's permissions.
+/// plain write it refuses a read-only file, keeps the file's permissions and
+/// writes to the file behind a symbolic link. Another hard link to the file
+/// keeps the old contents, which a replace cannot avoid.
 pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let target = path.is_symlink().then(|| std::fs::canonicalize(path));
+    let target = target.transpose()?;
+    let path = target.as_deref().unwrap_or(path);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()
@@ -184,6 +189,21 @@ mod tests {
             let after = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(after & 0o777, mode);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_stays_and_its_file_is_written() {
+        let dir = temp_dir("symlink");
+        let (file, link) = (dir.join("shared/main.scene"), dir.join("main.scene"));
+        std::fs::create_dir(dir.join("shared")).unwrap();
+        std::fs::write(&file, "old").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+
+        atomic_write(&link, "new").expect("write");
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
