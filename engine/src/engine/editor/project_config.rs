@@ -112,7 +112,7 @@ impl ProjectConfig {
             let p = PathBuf::from(dir).join("net_config.ron");
             if p.exists() {
                 let s = ron::ser::to_string_pretty(&net, Default::default())?;
-                std::fs::write(p, s)?;
+                crate::engine::utils::atomic_file::atomic_write(&p, s)?;
             }
         }
         Ok(())

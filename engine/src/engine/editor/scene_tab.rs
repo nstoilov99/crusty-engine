@@ -27,14 +27,20 @@ pub enum SaveAsConflict {
     OpenInAnotherTab,
 }
 
+/// How the Save As dialog was committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveAsCommit {
+    Save,
+    /// A click on Replace: the consent to replace the file.
+    Replace,
+}
+
 /// Modal state for "Save As" — collecting a filename for an untitled scene.
 pub struct SaveAsDialog {
     /// Editable filename (relative to `content/scenes/`, without extension).
     pub filename: String,
-    /// Set to true to commit the save next frame.
-    pub commit: bool,
-    /// The commit is a click on Replace: the consent to replace the file.
-    pub replace: bool,
+    /// Set to commit the save next frame.
+    pub commit: Option<SaveAsCommit>,
     /// True until the first frame has put the cursor in the filename.
     pub just_opened: bool,
     /// The conflict the last commit ran into, and the filename it was for.
@@ -59,8 +65,7 @@ impl SaveAsDialog {
         }
         Self {
             filename: sanitised,
-            commit: false,
-            replace: false,
+            commit: None,
             just_opened: true,
             conflict: None,
         }
@@ -81,10 +86,10 @@ impl SaveAsDialog {
             .map(|(conflict, _)| *conflict)
     }
 
-    /// Whether a commit that ran into `found` may write. When it may not,
+    /// Whether a `commit` that ran into `found` may write. When it may not,
     /// the dialog shows why, and offers Replace for a file that only exists.
-    pub fn try_commit(&mut self, found: Option<SaveAsConflict>) -> bool {
-        let agreed = std::mem::take(&mut self.replace) && found == Some(SaveAsConflict::Exists);
+    pub fn try_commit(&mut self, commit: SaveAsCommit, found: Option<SaveAsConflict>) -> bool {
+        let agreed = commit == SaveAsCommit::Replace && found == Some(SaveAsConflict::Exists);
         self.conflict = found.map(|conflict| (conflict, self.filename.clone()));
         found.is_none() || agreed
     }
@@ -157,26 +162,26 @@ mod tests {
         let exists = Some(SaveAsConflict::Exists);
         let mut dialog = SaveAsDialog::new("Main");
         assert_eq!(dialog.relative_path().as_deref(), Some("scenes/main.scene"));
-        assert!(!dialog.try_commit(exists));
+        assert!(!dialog.try_commit(SaveAsCommit::Save, exists));
         assert_eq!(dialog.conflict(), exists);
 
         dialog.filename = "other".to_string();
         assert_eq!(dialog.conflict(), None, "each name is asked about");
-        assert!(!dialog.try_commit(exists));
-        assert!(!dialog.try_commit(exists), "committing again is no consent");
-        dialog.replace = true;
-        assert!(dialog.try_commit(exists));
-        assert!(!dialog.try_commit(exists), "one click replaces one file");
+        assert!(!dialog.try_commit(SaveAsCommit::Save, exists));
+        assert!(
+            !dialog.try_commit(SaveAsCommit::Save, exists),
+            "saving again is no consent"
+        );
+        assert!(dialog.try_commit(SaveAsCommit::Replace, exists));
     }
 
     #[test]
     fn a_scene_open_in_another_tab_is_never_replaced() {
         let open = Some(SaveAsConflict::OpenInAnotherTab);
         let mut dialog = SaveAsDialog::new("main");
-        assert!(!dialog.try_commit(open));
-        dialog.replace = true;
-        assert!(!dialog.try_commit(open));
-        assert!(dialog.try_commit(None));
+        assert!(!dialog.try_commit(SaveAsCommit::Save, open));
+        assert!(!dialog.try_commit(SaveAsCommit::Replace, open));
+        assert!(dialog.try_commit(SaveAsCommit::Save, None));
     }
 
     #[test]

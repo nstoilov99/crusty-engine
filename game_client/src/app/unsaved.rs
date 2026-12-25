@@ -268,9 +268,9 @@ impl App {
         let Some(dialog) = self.editor.scene.save_as_dialog.as_mut() else {
             return;
         };
-        if !std::mem::take(&mut dialog.commit) {
+        let Some(commit) = dialog.commit.take() else {
             return;
-        }
+        };
         let Some(relative) = dialog.relative_path() else {
             return;
         };
@@ -288,7 +288,7 @@ impl App {
         let Some(dialog) = scene.save_as_dialog.as_mut() else {
             return;
         };
-        if !dialog.try_commit(conflict) {
+        if !dialog.try_commit(commit, conflict) {
             return;
         }
         // The scene keeps its spelling of its own file.

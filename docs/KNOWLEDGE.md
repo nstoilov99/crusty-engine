@@ -230,9 +230,8 @@ if let Some(selected) = editor_state.selected_entity {
 - **A new kind of document editor**: the compiler asks for its name
   (`SecondaryWindowKind::document_name`) and its tab (`EditorTab::to_window_kind`,
   `from_window_kind`). It does not ask for the rest: add its state to `documents_to_save` and
-  `close_document` there, its save to `save_secondary_editor` in `app.rs`, and its tab to
-  `dock_crusty::is_document`. That gives it the dot on its tab, the question on close and its
-  line in the exit dialog.
+  `close_document` there, and its save to `save_secondary_editor` in `app.rs`. That gives it the
+  dot on its tab, the question on close and its line in the exit dialog.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
