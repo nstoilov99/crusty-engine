@@ -85,6 +85,17 @@ conversation use these words with exactly these meanings.
 - **Smoke run**: the client or the editor started with `--smoke`: a real
   window and swapchain, 120 frames, one resize, and an exit code. It proves
   the window path, not what was drawn (`cargo xtask smoke`).
+- **Bench scene**: a headless run whose cost is measured, described in
+  `benchmarks/scenes.ron`: a scene, a preset, a number of frames.
+- **Baseline**: the committed times a bench is compared with, and the machine
+  they were measured on (`benchmarks/baseline-5080.json`).
+- **Quality preset**: a named file with the frame size and the
+  post-processing settings (`presets/`). **Floor** is the one the minimum
+  hardware must run.
+- **Camera path**: timed positions and targets a headless run's camera
+  follows (`--camera-path`).
+- **Mark**: a GPU timestamp that ends a pass. A pass's time is the distance
+  to the mark before it.
 - **Replay**: a script that drives a headless run: steps tied to frame
   numbers (`tests/visual/replays/*.replay.ron`, `--replay`).
 - **Step**: one line of a replay: input (`Click`, `Tap`, `Type`, `Drag`), a
