@@ -5,6 +5,9 @@
 //! and the user's login, default server (which may be the public Maincloud)
 //! and default data are never used. The keys also tell this server from any
 //! other one on the port: see [`Server::occupant`].
+//!
+//! `scripts/smoke_packaged.ps1` reads the CLI config of `cargo xtask host`,
+//! `.spacetime/<port>/cli.toml`: change that path in both.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -20,7 +23,7 @@ use crate::process::{end_tree, stop, wait};
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// For a command that compiles a module, from nothing on a slow machine.
-pub const BUILD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const BUILD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// For a command that only talks to the server.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -54,7 +57,7 @@ impl Server {
 
     /// `spacetime` with this server's config. `--server` is still needed:
     /// the config's default is not this server.
-    pub fn cli(&self) -> Command {
+    fn cli(&self) -> Command {
         let mut command = Command::new("spacetime");
         command.arg("--config-path").arg(self.config());
         command.stdin(Stdio::null());
@@ -191,6 +194,15 @@ impl Server {
             .ok_or_else(|| format!("'{query}' answered:\n{text}"))
     }
 
+    /// Writes the bindings that `<project>/spacetime.json` lists for a
+    /// database. Builds modules and asks no server.
+    pub fn generate(&self, project: &Path, database: &str) -> Result<(), String> {
+        let mut command = self.cli();
+        command.current_dir(project);
+        command.args(["generate", database, "--yes"]);
+        self.run(command, BUILD_TIMEOUT).map(drop)
+    }
+
     /// A subcommand that goes to this server and nowhere else, whatever a
     /// `spacetime.json` says.
     fn on_server(&self, subcommand: &str) -> Command {
@@ -201,7 +213,7 @@ impl Server {
 
     /// Runs a command to its end, or stops it after `timeout`. Its output,
     /// or an error that contains it.
-    pub fn run(&self, mut command: Command, timeout: Duration) -> Result<String, String> {
+    fn run(&self, mut command: Command, timeout: Duration) -> Result<String, String> {
         // Into files: nobody has to empty a pipe while waiting.
         let paths = [self.dir.join("cli.out"), self.dir.join("cli.err")];
         let [out, err] = &paths;
@@ -259,8 +271,11 @@ fn detach(command: &mut Command) {
     }
     command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     // Every handle, not only our three: cargo passes us its own output beside
-    // the copies we use, and `std` lets a child inherit all of them. There is
-    // no list to ask for, so this tries each number a handle can have.
+    // the copies we use, and `std` lets a child inherit all of them. Windows
+    // can limit a child to a list of handles, but stable `std` cannot pass
+    // one on, and calling `CreateProcessW` ourselves is far more code. So this
+    // tries each number a handle can have. Nothing in xtask relies on a child
+    // that inherits a handle other than its output, which `std` copies.
     for handle in (4..1 << 20).step_by(4) {
         // SAFETY: the call only changes a flag, and reports a number that is
         // no handle by its result. A child that is to share our output gets
@@ -327,9 +342,10 @@ mod tests {
         assert_eq!(cli_version("command not found"), None);
     }
 
-    /// Bindings from another CLI may not match what the server sends.
+    /// Bindings from another CLI may not match what the server sends, and
+    /// `idc-check` has to try the version that the game uses.
     #[test]
-    fn the_bindings_come_from_the_locked_version() {
+    fn everything_is_on_the_locked_version() {
         let read = |path: &str| fs::read_to_string(crate::project::root().join(path)).expect(path);
         let lock = read("server/game_module/Cargo.lock");
         let version = locked_version(&lock).expect("a spacetimedb package");
@@ -338,6 +354,10 @@ mod tests {
                 .contains(&format!("spacetimedb cli version {version} ")),
             "regenerate the bindings with the spacetime CLI {version}"
         );
+        for module in ["sender", "receiver"] {
+            let lock = read(&format!("server/idc_check/{module}/Cargo.lock"));
+            assert_eq!(locked_version(&lock), Some(version), "idc_check/{module}");
+        }
     }
 
     #[test]

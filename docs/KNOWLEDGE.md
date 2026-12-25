@@ -1259,11 +1259,12 @@ pub struct EntityRef {
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
   game_client_net/src/module_bindings`.
-- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module` and
-  `game_client_net`, run `cargo update -p spacetimedb --precise <version>` in
-  the first and `-p spacetimedb-sdk` in the root, install that CLI, regenerate
-  the bindings, and run the live tests in
-  `game_client_net/tests/acceptance.rs`.
+- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module`, both
+  modules of `server/idc_check` and `game_client_net`. Run
+  `cargo update -p spacetimedb --precise <version>` in the first three and
+  `-p spacetimedb-sdk` in the root. Install that CLI, regenerate the bindings,
+  and run `cargo xtask idc-check` and the live tests in
+  `game_client_net/tests/acceptance.rs`. An xtask test finds a missed version.
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
