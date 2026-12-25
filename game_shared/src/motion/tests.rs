@@ -430,6 +430,44 @@ fn traces_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/motion/traces")
 }
 
+/// The server and the prediction do not step a body that is grounded and has no
+/// velocity. Stepping it on must not lead anywhere else.
+#[test]
+fn a_body_at_rest_stays_there() {
+    let store = greybox_store();
+    let cfg = MotionConfig::default();
+    let mut rested = 0;
+    for i in 0..400u32 {
+        // Scattered over the middle of the map, slopes and edges included.
+        let unit = |step: f64| (f64::from(i) * step).fract() as f32 * 240.0 - 120.0;
+        let mut state = MotionState {
+            pos: Vec3::new(unit(0.754_877_67), unit(0.569_840_3), 30.0),
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            grounded: false,
+            ground_ref: None,
+        };
+        let idle = |state| step(&cfg, &state, &MoveIntent::IDLE, &store);
+        for _ in 0..80 {
+            state = idle(state);
+            if state.grounded && state.vel == Vec3::ZERO {
+                break;
+            }
+        }
+        if !state.grounded {
+            continue; // on a slope too steep to stand on
+        }
+        rested += 1;
+        let rest = state.pos;
+        for _ in 0..100 {
+            state = idle(state);
+        }
+        let moved = rest.distance(state.pos);
+        assert!(state.grounded && moved < 1e-3, "{rest}: moved {moved} m");
+    }
+    assert!(rested > 300, "only {rested} bodies came to rest");
+}
+
 /// Golden parity trace (D5): recorded once by `record_greybox_trace`,
 /// committed, and replayed here natively (and in WASM via `run_parity_trace`).
 #[test]

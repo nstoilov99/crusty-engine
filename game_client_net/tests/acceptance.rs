@@ -768,6 +768,69 @@ fn idle_players_produce_no_deliveries() {
     k.leave();
 }
 
+/// The server does not step a player who stands still, and knows who is online
+/// from a list of its own. Whatever happens to a resting player must still
+/// happen, and an offline one must not get on that list.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn a_resting_player_is_not_forgotten() {
+    let mut a = Bot::enter("acc-rest-a");
+    let own = a.own_id();
+    let rest = |b: &mut Bot| {
+        b.teleport_and_settle([-250.0, -200.0, 30.0]);
+        b.wait("own row grounded", |b| {
+            b.entity(own)
+                .is_some_and(|e| e.vel == [0.0; 3] && e.pos[2] < 25.0)
+        });
+        b.settle_secs(0.5);
+    };
+    // Lifted while it rests, it falls again.
+    rest(&mut a);
+    rest(&mut a);
+
+    // Killed while it rests, it comes back.
+    let generation = a.entity(own).expect("own row").generation;
+    a.client.dev_damage(own, 1000.0);
+    a.wait("dead", |a| a.entity(own).is_some_and(|e| !e.alive));
+    a.wait("respawned", |a| {
+        a.entity(own)
+            .is_some_and(|e| e.alive && e.generation > generation)
+    });
+
+    // A second connection takes over, and the first one closes late.
+    rest(&mut a);
+    let mut b = Bot::enter("acc-rest-a");
+    assert_eq!(b.own_id(), own);
+    a.leave();
+    b.settle_secs(0.5);
+    let (epoch, seq) = b.ack.expect("an ack");
+    let x = b.own_pos()[0];
+    for i in 1..=10 {
+        b.client
+            .dev_submit_input_raw(epoch, seq + i, [1.0, 0.0], 0.0);
+        b.settle_secs(0.05);
+    }
+    b.wait("moved by its inputs", |b| (b.own_pos()[0] - x).abs() > 1.0);
+
+    // Killed after it left, it stays dead: only who is online respawns.
+    rest(&mut b);
+    let mut c = Bot::enter("acc-rest-c");
+    c.teleport_and_settle([-248.0, -200.0, 30.0]);
+    c.wait("the other in scope", |c| c.sees(own));
+    b.leave();
+    c.settle_secs(0.5);
+    c.client.dev_damage(own, 1000.0);
+    c.wait("dead", |c| c.entity(own).is_some_and(|e| !e.alive));
+    c.settle_secs(game_shared::combat::RESPAWN_SECS + 1.0);
+    assert!(!c.entity(own).expect("in scope").alive, "it was offline");
+    let mut b = Bot::enter("acc-rest-a");
+    b.wait("respawned after login", |b| {
+        b.entity(own).is_some_and(|e| e.alive)
+    });
+    b.leave();
+    c.leave();
+}
+
 /// M8 D3: tier hand-off. A parked row two cells away is coarse-only (far
 /// ring); moving next to it promotes it to the full tier; moving away
 /// demotes it back; killing it in the far ring deletes its coarse row, so
