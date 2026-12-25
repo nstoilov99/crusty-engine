@@ -36,8 +36,8 @@ use rust_engine::engine::editor::{
     EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, ImportDialogAction,
     ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InputSettingsPanel,
     InspectorPanel, LogFilter, LogMessage, MenuAction, PasteCommand, ProfilerPanel, RenameTarget,
-    SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, ViewportSettings,
-    ViewportTexture, WindowConfig,
+    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection,
+    ViewportSettings, ViewportTexture, WindowConfig,
 };
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
@@ -1630,7 +1630,7 @@ impl App {
                 let name = path.as_deref().and_then(|p| p.file_stem()?.to_str());
                 if let (Some(name), Some(dialog)) = (name, &mut self.editor.scene.save_as_dialog) {
                     dialog.filename = name.to_string();
-                    dialog.commit = true;
+                    dialog.commit = Some(SaveAsCommit::Save);
                 }
             }
             EditorAction::Quit => self.exit_if_allowed(),
