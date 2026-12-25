@@ -835,6 +835,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Server ceiling of about 150 movers | M13 |
 | Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
 | `physics_rapier` cannot be stripped from exports | M18.2 |
+| Play As Listen Server shows nothing in the console while the module builds, up to minutes the first time; the build dialog streams the same command | M18 |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |
