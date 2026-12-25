@@ -99,21 +99,32 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     };
     println!("SpacetimeDB {version} at {url} ({state}); publishing…");
     let module = &args.module;
-    server.publish(&root.join("server/game_module"), module, args.wipe)?;
-    // `init` runs on the first publish only: the build id has a reducer of
-    // its own, and the protocol of an older database stays what it was.
-    server.call(module, "set_build_id", &[])?;
-    let rows = server.rows(module, "SELECT protocol_version FROM config")?;
     let spoken = client_protocol(root)?;
-    let protocol = rows.first().map(|row| row[0].to_string());
-    let protocol = protocol.unwrap_or_else(|| "unknown".into());
-    if protocol != spoken.to_string() {
-        return Err(format!(
-            "the database '{module}' is of protocol {protocol} and clients of this checkout \
+    let protocol = || server.rows(module, "SELECT protocol_version FROM config");
+    let check = |rows: Vec<serde_json::Value>| {
+        let found = rows.first().map(|row| row[0].to_string());
+        let found = found.unwrap_or_else(|| "unknown".into());
+        if found == spoken.to_string() {
+            return Ok(());
+        }
+        Err(format!(
+            "the database '{module}' is of protocol {found} and clients of this checkout \
              speak {spoken}.\n  To keep its players, publish under another --module name; \
              to delete them, add --wipe"
-        ));
+        ))
+    };
+    // Before the publish: `init` runs on the first one only, so an older
+    // database would run this module and still name its old protocol. No
+    // answer means that there is no database yet.
+    if !args.wipe
+        && let Ok(rows) = protocol()
+    {
+        check(rows)?;
     }
+    server.publish(&root.join("server/game_module"), module, args.wipe)?;
+    // The build id has a reducer of its own, because `init` does not run again.
+    server.call(module, "set_build_id", &[])?;
+    check(protocol()?)?;
     println!("'{module}' is published, protocol {spoken}.");
     // Clients keep one login per module name, whatever the server. Without a
     // name of its own this one would replace the login for another server.
