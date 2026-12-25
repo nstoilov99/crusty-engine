@@ -3791,7 +3791,8 @@ rounding is kept and recorded above.
 
 - **The Inspector's rotation fields:** it shows the angles about Z, Y and X in
   the fields X, Y and Z, and reads the fields as X, Y and Z. Editing one field
-  of an entity turned about X or Z changes its whole rotation.
+  of an entity turned about X or Z changes its whole rotation. **Fixed**
+  2026-12-25, before M18.2.
 
 ### M12.4 Vulkan device features
 **Status:** ✅ **Complete** (2026-12-25), in
