@@ -58,7 +58,7 @@ src/engine/
 │       ├── material.rs     # PBR material system
 │       ├── mesh.rs         # Mesh primitives (cube, plane)
 │       ├── mesh_manager.rs # GPU mesh management
-│       ├── pipeline_3d.rs  # Vertex3D, the mesh vertex format
+│       ├── vertex.rs       # Vertex3D, the mesh vertex format
 │       └── shadow.rs       # Shadow mapping
 │
 ├── ecs/            # Entity Component System

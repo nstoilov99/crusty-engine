@@ -9,7 +9,7 @@ use super::texture_manager::TextureManager;
 use crate::engine::audio::AudioAssetManager;
 use crate::engine::math::Aabb;
 use crate::engine::rendering::rendering_3d::mesh_manager::GpuMesh;
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::MeshManager;
 
 /// Master asset manager - provides access to all asset types

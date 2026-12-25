@@ -39,8 +39,8 @@ use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::pipeline::PipelineBindPoint;
 
 use crate::engine::assets::model_loader::{LoadedMesh, Model};
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 
 mod thumbnail_vs {
     vulkano_shaders::shader! {

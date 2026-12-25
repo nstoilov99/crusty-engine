@@ -1,4 +1,4 @@
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::Vec3;
 use std::path::Path;
 

@@ -13,7 +13,8 @@ default = ["hud", "graph-scripting", "net"]
 # and the SDK is not compiled. An export takes its features from
 # `plugins::EXPORT_BASE_FEATURES`.
 net = ["dep:game_client_net"]
-# In-game HUD (crusty-gui) in the standalone client.
+# In-game HUD (crusty-gui) in the standalone client. It draws nothing without
+# `net` until it has something of its own to show.
 hud = ["rust_engine/hud"]
 # Editor UI is crusty-gui. Play As Client needs `net`.
 editor = ["rust_engine/editor", "net"]

@@ -33,8 +33,8 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::mesh_import::MeshImportMeta;
 use crate::engine::rendering::rendering_3d::mesh_manager::MeshManager;
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 use vulkano::pipeline::PipelineBindPoint;
 
 /// GPU mesh data for preview rendering: (vertex_buffer, index_buffer, index_count).

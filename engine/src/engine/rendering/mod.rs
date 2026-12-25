@@ -20,9 +20,9 @@ pub mod rendering_3d {
     pub mod material_manager;
     pub mod mesh;
     pub mod mesh_manager;
-    pub mod pipeline_3d;
     pub mod shadow;
     pub mod skinning;
+    pub mod vertex;
 
     pub use deferred::*;
     pub use light::{AmbientLight, DirectionalLight, PointLight};
@@ -30,12 +30,12 @@ pub mod rendering_3d {
     pub use material_manager::{MaterialInstanceDef, MaterialInstanceId, MaterialManager};
     pub use mesh::{create_cube, create_plane};
     pub use mesh_manager::{GpuMesh, MeshManager};
-    pub use pipeline_3d::*;
     pub use shadow::*;
     pub use skinning::{
         InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, PALETTE_RING_REGIONS,
         PALETTE_RING_SLOTS,
     };
+    pub use vertex::Vertex3D;
 }
 
 pub use common::*;

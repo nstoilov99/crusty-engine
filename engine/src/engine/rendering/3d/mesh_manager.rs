@@ -1,5 +1,5 @@
 use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::rendering_3d::pipeline_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::Arc;

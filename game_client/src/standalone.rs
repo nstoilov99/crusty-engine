@@ -915,15 +915,11 @@ impl StandaloneApp {
         packet.post_processing = self.post_processing.clone();
         self.frame_number += 1;
 
-        #[cfg(feature = "hud")]
+        // All the HUD shows comes from the server.
+        #[cfg(all(feature = "hud", feature = "net"))]
         {
-            // All the HUD shows comes from the server.
-            #[cfg(feature = "net")]
             let state = self.net.as_mut().map(|n| n.hud_state());
-            let out = self.hud.layout(|_ui| {
-                #[cfg(feature = "net")]
-                crate::hud::draw(_ui, state.as_ref());
-            });
+            let out = self.hud.layout(|ui| crate::hud::draw(ui, state.as_ref()));
             packet.crusty_paint = Some(out.paint);
         }
 
