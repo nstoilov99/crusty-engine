@@ -3944,6 +3944,66 @@ server's pid file, which Windows locks.
 - **`wasm-opt` is not installed on the agent machine**, so the module is
   published without that optimisation.
 
+### M12.6 Systems take `&World`
+**Status:** ✅ **Complete** (2026-12-25), in
+[#36](https://github.com/nstoilov99/crusty-engine/pull/36) and
+[#37](https://github.com/nstoilov99/crusty-engine/pull/37).
+
+**Goal:** the ECS API stops handing every system the whole world mutably,
+which is what blocked running systems in parallel later.
+
+`System::run` takes `&hecs::World`, `&mut Resources` and a `CommandBuffer`.
+What adds or removes entities or components is queued and applied right after
+the system. A system that arms something and works on it in the same frame does
+the arming in `prepare`. How it works: `docs/ARCHITECTURE.md`, ECS section.
+
+**Decisions**
+
+- **D1 Our command buffer, not `hecs::CommandBuffer`.** That one cannot
+  despawn a subtree and cannot reach `Resources`, and a spawned prefab has to
+  register its physics body.
+- **D2 Commands are applied after every system,** so the next one sees what it
+  saw before this task.
+- **D3 `prepare` is a step of its own.** Rejected: a separate arming system
+  for each of the three. It would share its partner's state and need
+  registration in both hosts. A deferred insert alone would start every
+  machine one frame late.
+- **D4 `structural()` is no conflict.** Commands never run beside another
+  system, and half of PreUpdate marks transforms, so a flag that conflicts
+  with everything would only cost ordering edges. Debug builds stop when a
+  system queues commands without it.
+- **D5 A system's descriptor lives with the system,** in `descriptor()`. Both
+  hosts and the test that validates their schedule had copies, and the test's
+  copy had fallen behind.
+
+**Time** of `run_schedule` on the main thread, median per frame, headless on
+the agent machine, against the state before #36:
+
+| Scene | Before | After #37 | |
+|---|---|---|---|
+| greybox, 3 runs | 26.5 µs (25.9 to 28.1) | 26.5 µs (26.0 to 27.3) | the same |
+| greybox and 1,000 falling bodies, 3 runs | 621 µs (621 to 631) | 633 µs (631 to 637) | +1.9% |
+| main and 40 animated characters, 8 runs | 394 µs (376 to 405) | 398 µs (379 to 412) | +0.8%, inside the spread |
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| No system receives `&mut World` | **Proven by the compiler**: the trait's signature |
+| Golden images unchanged, all tests pass | **Verified live**: `cargo xtask verify` without a re-bless, `cargo xtask smoke` |
+| Schedule validation runs in CI | **Proven by tests**: `gameplay_systems_validate_against_the_host_schedule`; the smoke run starts both hosts, which validate too |
+| Schedule time within 5% with `--stress-anim 300` | **With 40 characters**, because the software renderer needs seconds per frame for 300. The run with 300 on a real GPU: **not run** |
+
+**Review notes.** REVIEW
+
+**Deferred ledger**
+
+- **`&mut Resources` is still exclusive.** Running systems in parallel needs
+  access per resource first; the descriptors already list it.
+- **The order in which scripts of different entities act** follows hecs'
+  archetype order, which changes when components come and go. Two graphs that
+  write the same entity in one frame depend on it.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice
