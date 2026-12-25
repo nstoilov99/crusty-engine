@@ -882,7 +882,7 @@ fn cell_border_wiggle_does_not_thrash_interest() {
 #[ignore = "needs local spacetime standalone + published module"]
 fn a_refused_login_is_replaced() {
     let port = local_port(LOCAL_HOST).expect("a local server");
-    let key = format!("rust-engine-{LOCAL_MODULE}-host-{port}-acc-old");
+    let key = format!("rust-engine-{LOCAL_MODULE}@{port}-acc-old");
     let stored = || spacetimedb_sdk::credentials::File::new(key.clone());
     let refused = "no login of this server";
     stored().save(refused).expect("writable");

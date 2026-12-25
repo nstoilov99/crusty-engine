@@ -416,11 +416,12 @@ impl SpacetimeNetClient {
     }
 
     /// A server on this machine has logins of its own: it refuses the ones of
-    /// another server, and a refused one is deleted.
+    /// another server, and a refused one is deleted. No `--net-id` gives the
+    /// same key: that comes after a `-`, and the port after a `@`.
     fn credentials_key(&self, addr: &ModuleAddr) -> String {
         let mut key = format!("rust-engine-{}", addr.module);
         if let Some(port) = local_port(&addr.host) {
-            key += &format!("-host-{port}");
+            key += &format!("@{port}");
         }
         if let Some(id) = &self.net_id {
             key += &format!("-{id}");
@@ -1110,9 +1111,9 @@ mod tests {
             })
         };
         let (one, two) = ("http://127.0.0.1:3100", "http://127.0.0.1:3101");
-        assert_eq!(key(one, None), "rust-engine-m-host-3100");
-        assert_eq!(key(one, Some("p1")), "rust-engine-m-host-3100-p1");
-        assert_eq!(key(two, Some("p1")), "rust-engine-m-host-3101-p1");
+        assert_eq!(key(one, None), "rust-engine-m@3100");
+        assert_eq!(key(one, Some("p1")), "rust-engine-m@3100-p1");
+        assert_eq!(key(two, Some("p1")), "rust-engine-m@3101-p1");
         let elsewhere = "https://maincloud.spacetimedb.com";
         assert_eq!(key(elsewhere, None), "rust-engine-m");
         assert_eq!(key(elsewhere, Some("p1")), "rust-engine-m-p1");
