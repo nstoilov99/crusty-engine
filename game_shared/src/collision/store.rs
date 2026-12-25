@@ -14,8 +14,8 @@
 //! per-triangle cast → earliest TOI, tie-broken on the lowest stable triangle
 //! id. Border-duplicated triangles therefore resolve to one consistent hit.
 //!
-//! Precision: per-triangle shape-casts run in **f64** (`parry3d-f64`, same
-//! pin). f32 GJK terminates at ~1e-3 relative error, which misses the golden
+//! Precision: per-triangle shape-casts and contacts run in **f64**
+//! (`parry3d-f64`, same pin). f32 GJK terminates at ~1e-3 relative error, which misses the golden
 //! battery's 1 mm / 0.1° tolerances and — worse — mis-orders face-vs-edge
 //! contacts near triangle seams, producing tilted normals on flat ground.
 //! f64 arithmetic (add/mul/sqrt only) is IEEE-deterministic on both x86-64
@@ -350,7 +350,8 @@ impl ChunkStore {
     /// Contact/overlap probe: all triangles within `prediction` distance of
     /// `shape` (negative `distance` = penetration). Border-duplicated
     /// triangles are deduplicated by stable id, keeping the deepest contact.
-    /// Results are sorted by (distance, triangle id) — deepest first.
+    /// Results are sorted by (distance, triangle id) — deepest first. A capsule
+    /// is measured from its core segment, less the radius.
     pub fn contacts(
         &self,
         shape: &dyn Shape,
@@ -417,7 +418,7 @@ impl ChunkStore {
     }
 }
 
-/// A swept query shape widened to f64 for the precise cast path.
+/// A query shape widened to f64 for the precise cast and contact paths.
 enum WideShape {
     Ball(BallF64),
     Capsule(CapsuleF64),
@@ -434,7 +435,7 @@ impl WideShape {
     }
 }
 
-/// Shapes the game doesn't sweep fall back to the f32 cast (`None`).
+/// Shapes the game doesn't use fall back to the f32 query (`None`).
 fn widen_shape(shape: &dyn Shape) -> Option<WideShape> {
     use parry3d::shape::TypedShape;
     match shape.as_typed_shape() {
