@@ -4054,11 +4054,10 @@ on each line. How to use and read it: `KNOWLEDGE.md` ▸ Server Gate Gotchas.
 | Bot CPU | none | 6.1 / 6.1 cores | 10.0 / 10.0 cores |
 
 - **uniform-250:** a tick takes a little more than its 50 ms, so every second one
-  is skipped. With less machine it does not degrade slowly: a late tick applies
-  up to four inputs of each player and is later still, and the rate falls to 2.
-- **hotspot-250** ended at the memory limit after 80 to 90 s. The first of the two
-  is void as well (1.13% late inputs): bots and server together fill the
-  machine.
+  is skipped. When other programs take cores as well, the rate falls to 2: a
+  late tick applies up to four inputs of each player, and so is later still.
+- **hotspot-250** ended at the memory limit after 80 to 90 s. Bots and server
+  together fill the machine there: about 1% of the inputs were late.
 - **Regression scenarios pass:** churn-100 round trip p50 10.3 / 12.3 ms (43 ms
   allowed), thrash-50 at most 2 swaps (3 allowed). So does uniform-100, which is
   not part of the gate: 20 ticks/s, p95 12 ms.
@@ -4069,7 +4068,7 @@ on each line. How to use and read it: `KNOWLEDGE.md` ▸ Server Gate Gotchas.
 |---|---|
 | Runs unattended on Ubuntu and prints the full table, today's failures in it | **Verified live** |
 | The same on Windows | **Not run yet**, see #40 |
-| Two runs agree within noise | **Yes**, for undisturbed runs: ticks per second within 2% where the server is not at the memory limit, `move_tick` p95 within 7%, round trip p50 within 4 ms at up to 100 players and 10 ms at 250. Runs disturbed by other programs were void |
+| Two runs agree within noise | **Yes**, for undisturbed runs: ticks per second within 2%, `move_tick` p95 within 7%, round trip p50 within 4 ms at up to 100 players and 10 ms at 250. In hotspot-250, which ends at the memory limit, they differ by 10% and 15%. Runs disturbed by other programs were void |
 
 **Review notes.** A plan challenge (GPT Sol) before any code had 11 findings. A
 review of the diff (Claude Opus) had 14, and four more on the fixes; all are
