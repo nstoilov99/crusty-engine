@@ -19,7 +19,9 @@ use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::schema::{accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS};
 use game_shared::world_grid::cell_id_from_position;
 use glam::Vec3;
-use spacetimedb::{reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, Table};
+use spacetimedb::{
+    reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Table,
+};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -196,8 +198,6 @@ pub struct Player {
     #[index(btree)]
     cell_id: u64,
     epoch: u32,
-    /// Highest *received* seq (acceptance guard, M5 semantics).
-    last_input_seq: u32,
     /// Highest seq *consumed by the movement tick* — what client prediction
     /// reconciles against (M6 D3).
     last_applied_seq: u32,
@@ -610,7 +610,6 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
             }
             p.session = Some(conn);
             p.epoch += 1;
-            p.last_input_seq = 0;
             p.last_applied_seq = 0;
             p.last_update_micros = now_micros(ctx);
             let (entity_id, yaw) = (p.entity_id, p.yaw);
@@ -665,7 +664,6 @@ fn new_player(ctx: &ReducerContext, entity_id: u64, owner: Identity, character_i
         gcd_until_micros: 0,
         cell_id: cell_id_from_position(x, y),
         epoch: 1,
-        last_input_seq: 0,
         last_applied_seq: 0,
         last_update_micros: now_micros(ctx),
     }
@@ -701,65 +699,68 @@ pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Re
     Ok(())
 }
 
-/// Contract §5 + §4.4: session-scoped input. Anything not acceptable is
-/// dropped silently — never an error (stale/duplicate/wrong-epoch input is
-/// normal during reconnect churn).
-///
-/// M6 (D3): intent-only. Accepted inputs are queued for the movement tick;
-/// this reducer moves nothing. `last_input_seq` advances at acceptance
-/// (reorder/replay guard); `last_applied_seq` advances when the tick
-/// consumes the input.
-#[reducer]
-pub fn submit_input(
-    ctx: &ReducerContext,
-    epoch: u32,
+/// What a player pressed in one prediction step of the client.
+#[derive(SpacetimeType)]
+pub struct InputSample {
     seq: u32,
     move_x: f32,
     move_y: f32,
     yaw: f32,
     sprint: bool,
     jump: bool,
-) -> Result<(), String> {
-    let Some(mut p) = ctx.db.player().owner_identity().find(ctx.sender()) else {
-        return Ok(());
+}
+
+/// Contract §5 + §4.4: session-scoped inputs, usually one, and more when the
+/// client catches up after a slow frame. Anything not acceptable is dropped
+/// silently — never an error (stale/duplicate/wrong-epoch input is normal
+/// during reconnect churn), and without effect on the others.
+///
+/// M6 (D3): intent-only. Accepted inputs are queued for the movement tick;
+/// this reducer moves nothing, and nothing it writes is visible to a client.
+/// `last_applied_seq` advances when the tick consumes the input.
+#[reducer]
+pub fn submit_inputs(ctx: &ReducerContext, epoch: u32, inputs: Vec<InputSample>) {
+    let Some(p) = ctx.db.player().owner_identity().find(ctx.sender()) else {
+        return;
     };
     // §4.4: only the active session may act.
     if p.session.is_none() || p.session != ctx.connection_id() {
-        return Ok(());
+        return;
     }
     // M7 D5: corpses don't move — dropped silently like any stale input.
     if !p.alive {
-        return Ok(());
+        return;
     }
-    if !accept_input(p.epoch, p.last_input_seq, epoch, seq) {
-        return Ok(());
-    }
-    if ![move_x, move_y, yaw].iter().all(|v| v.is_finite()) {
-        return Ok(());
-    }
-    p.last_input_seq = seq;
-    let entity_id = p.entity_id;
-    ctx.db.player().entity_id().update(p);
-
-    ctx.db.pending_input().insert(PendingInput {
-        id: 0, // auto_inc
-        entity_id,
-        seq,
-        move_x,
-        move_y,
-        yaw,
-        sprint,
-        jump,
+    let mut queued: Vec<PendingInput> =
+        ctx.db.pending_input().entity_id().filter(p.entity_id).collect();
+    queued.sort_by_key(|i| i.seq);
+    let mut last_seen = queued.last().map_or(p.last_applied_seq, |i| i.seq);
+    let mut accepted = inputs;
+    accepted.retain(|i| {
+        let finite = [i.move_x, i.move_y, i.yaw].iter().all(|v| v.is_finite());
+        let accept = finite && accept_input(p.epoch, last_seen, epoch, i.seq);
+        if accept {
+            last_seen = i.seq;
+        }
+        accept
     });
     // Depth cap: drop oldest — reconciliation snaps the client past the gap.
-    let mut queued: Vec<PendingInput> = ctx.db.pending_input().entity_id().filter(entity_id).collect();
-    if queued.len() > MAX_QUEUE_DEPTH {
-        queued.sort_by_key(|i| i.seq);
-        for stale in &queued[..queued.len() - MAX_QUEUE_DEPTH] {
-            ctx.db.pending_input().id().delete(stale.id);
-        }
+    let excess = (queued.len() + accepted.len()).saturating_sub(MAX_QUEUE_DEPTH);
+    for stale in queued.iter().take(excess) {
+        ctx.db.pending_input().id().delete(stale.id);
     }
-    Ok(())
+    for i in accepted.into_iter().skip(excess.saturating_sub(queued.len())) {
+        ctx.db.pending_input().insert(PendingInput {
+            id: 0, // auto_inc
+            entity_id: p.entity_id,
+            seq: i.seq,
+            move_x: i.move_x,
+            move_y: i.move_y,
+            yaw: i.yaw,
+            sprint: i.sprint,
+            jump: i.jump,
+        });
+    }
 }
 
 /// Dev/test reducer (unauthenticated like `despawn_npc`): teleports the
@@ -1056,7 +1057,6 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     p.gcd_until_micros = 0;
     p.generation += 1;
     p.epoch += 1;
-    p.last_input_seq = 0;
     p.last_applied_seq = 0;
     p.cell_id = cell_id_from_position(p.x, p.y);
     p.last_update_micros = now;

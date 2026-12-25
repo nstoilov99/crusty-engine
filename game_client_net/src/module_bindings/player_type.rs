@@ -29,7 +29,6 @@ pub struct Player {
     pub gcd_until_micros: i64,
     pub cell_id: u64,
     pub epoch: u32,
-    pub last_input_seq: u32,
     pub last_applied_seq: u32,
     pub last_update_micros: i64,
 }
@@ -64,7 +63,6 @@ pub struct PlayerCols {
     pub gcd_until_micros: __sdk::__query_builder::Col<Player, i64>,
     pub cell_id: __sdk::__query_builder::Col<Player, u64>,
     pub epoch: __sdk::__query_builder::Col<Player, u32>,
-    pub last_input_seq: __sdk::__query_builder::Col<Player, u32>,
     pub last_applied_seq: __sdk::__query_builder::Col<Player, u32>,
     pub last_update_micros: __sdk::__query_builder::Col<Player, i64>,
 }
@@ -95,7 +93,6 @@ impl __sdk::__query_builder::HasCols for Player {
             gcd_until_micros: __sdk::__query_builder::Col::new(table_name, "gcd_until_micros"),
             cell_id: __sdk::__query_builder::Col::new(table_name, "cell_id"),
             epoch: __sdk::__query_builder::Col::new(table_name, "epoch"),
-            last_input_seq: __sdk::__query_builder::Col::new(table_name, "last_input_seq"),
             last_applied_seq: __sdk::__query_builder::Col::new(table_name, "last_applied_seq"),
             last_update_micros: __sdk::__query_builder::Col::new(table_name, "last_update_micros"),
         }

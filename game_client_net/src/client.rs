@@ -24,10 +24,10 @@ use spacetimedb_sdk::{
 
 use crate::module_bindings::{
     cast_ability, despawn_npc, dev_damage, dev_teleport, enter_world, ping, run_parity_trace,
-    submit_input, AbilityCooldownTableAccess, ActiveCastTableAccess, ConfigTableAccess,
-    DbConnection, EntityCoarseTableAccess, Npc, NpcTableAccess, ParityResultTableAccess,
-    PingResultTableAccess, Player, PlayerTableAccess, ProjectileTableAccess, SubscriptionHandle,
-    TombstoneTableAccess,
+    submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, ConfigTableAccess,
+    DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
+    ParityResultTableAccess, PingResultTableAccess, Player, PlayerTableAccess,
+    ProjectileTableAccess, SubscriptionHandle, TombstoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -381,14 +381,21 @@ impl SpacetimeNetClient {
             })
     }
 
-    /// Dev/test hook: raw `submit_input` with caller-controlled epoch AND
-    /// seq, bypassing the own-row epoch stamping — the exploit battery
-    /// forges stale and foreign values through this.
-    pub fn dev_submit_input_raw(&mut self, epoch: u32, seq: u32, move_dir: [f32; 2], yaw: f32) {
+    /// Dev/test hook: raw `submit_inputs`, one per number in `seqs`, with
+    /// caller-controlled epoch AND seq, bypassing the own-row epoch stamping —
+    /// the exploit battery forges stale and foreign values through this.
+    pub fn dev_submit_inputs_raw(&mut self, epoch: u32, seqs: &[u32], move_dir: [f32; 2]) {
         if let Some(conn) = &self.conn {
-            let _ =
-                conn.reducers
-                    .submit_input(epoch, seq, move_dir[0], move_dir[1], yaw, false, false);
+            let sample = |&seq| InputSample {
+                seq,
+                move_x: move_dir[0],
+                move_y: move_dir[1],
+                yaw: 0.0,
+                sprint: false,
+                jump: false,
+            };
+            let inputs = seqs.iter().map(sample).collect();
+            let _ = conn.reducers.submit_inputs(epoch, inputs);
         }
     }
 
@@ -435,8 +442,8 @@ impl SpacetimeNetClient {
         self.ping_nonce
     }
 
-    /// Inputs handed to the connection so far, without those the rate limit
-    /// or a new epoch dropped.
+    /// Inputs handed to the connection so far, without those a new epoch
+    /// dropped or the rate limit still holds back.
     pub fn inputs_sent(&self) -> u64 {
         self.inputs_sent
     }
@@ -1092,23 +1099,24 @@ impl NetClient for SpacetimeNetClient {
                         });
                     }
 
-                    // Forward queued input samples without re-stamping or
-                    // coalescing (M6 D4). A failed call is dropped, never
-                    // retried (contract §5).
-                    for input in self.pending_inputs.drain(..) {
-                        if !self.limiter.allow() {
-                            break;
+                    // Forward the queued input samples in one call, without
+                    // re-stamping or coalescing (M6 D4). A failed call is
+                    // dropped, never retried (contract §5).
+                    if !self.pending_inputs.is_empty() && self.limiter.allow() {
+                        let sample = |input: ClientInput| InputSample {
+                            seq: input.seq,
+                            move_x: input.move_dir[0],
+                            move_y: input.move_dir[1],
+                            yaw: input.yaw,
+                            sprint: input.sprint,
+                            jump: input.jump,
+                        };
+                        let inputs: Vec<_> = self.pending_inputs.drain(..).map(sample).collect();
+                        let count = inputs.len() as u64;
+                        let sent = conn.reducers.submit_inputs(self.input_epoch, inputs);
+                        if sent.is_ok() {
+                            self.inputs_sent += count;
                         }
-                        let sent = conn.reducers.submit_input(
-                            self.input_epoch,
-                            input.seq,
-                            input.move_dir[0],
-                            input.move_dir[1],
-                            input.yaw,
-                            input.sprint,
-                            input.jump,
-                        );
-                        self.inputs_sent += u64::from(sent.is_ok());
                     }
                 }
 

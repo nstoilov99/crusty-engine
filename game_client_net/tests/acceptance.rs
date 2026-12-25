@@ -647,7 +647,7 @@ fn movement_input_interrupts_cast() {
     a.wait("heal cast started", |a| a.combat().active_cast.is_some());
     let (epoch, seq) = a.ack.expect("own-row ack seen");
     a.client
-        .dev_submit_input_raw(epoch, seq + 1, [1.0, 0.0], 0.0);
+        .dev_submit_inputs_raw(epoch, &[seq + 1], [1.0, 0.0]);
     a.wait("movement cancels the cast", |a| {
         a.combat().active_cast.is_none()
     });
@@ -670,7 +670,7 @@ fn forged_inputs_do_not_move() {
 
     // Foreign epoch: dropped before simulation.
     a.client
-        .dev_submit_input_raw(epoch + 7, seq + 1, [1.0, 0.0], 0.0);
+        .dev_submit_inputs_raw(epoch + 7, &[seq + 1], [1.0, 0.0]);
     a.settle_secs(1.0);
     let p1 = a.own_pos();
     assert!(
@@ -679,13 +679,42 @@ fn forged_inputs_do_not_move() {
     );
 
     // Replayed (already-consumed) seq under the right epoch: also dropped.
-    a.client.dev_submit_input_raw(epoch, seq, [1.0, 0.0], 0.0);
+    a.client.dev_submit_inputs_raw(epoch, &[seq], [1.0, 0.0]);
     a.settle_secs(1.0);
     let p2 = a.own_pos();
     assert!(
         (p2[0] - p0[0]).abs() < 0.05 && (p2[1] - p0[1]).abs() < 0.05,
         "replayed-seq input moved the player: {p0:?} -> {p2:?}"
     );
+    a.leave();
+}
+
+/// Each input of a call is judged on its own, and the queue holds the newest 8.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn several_inputs_in_one_call() {
+    let mut a = Bot::enter("acc-batch");
+    a.teleport_and_settle([70.0, 70.0, 9.0]);
+    a.settle_secs(2.0);
+    let (epoch, seq) = a.ack.expect("own-row ack seen");
+
+    // An old number and a repeated one, between two that count.
+    let x = a.own_pos()[0];
+    let batch = [seq, seq + 1, seq + 1, seq + 2];
+    a.client.dev_submit_inputs_raw(epoch, &batch, [1.0, 0.0]);
+    a.wait("both applied", |a| a.ack == Some((epoch, seq + 2)));
+    a.settle_secs(1.0);
+    // Two steps, and then the 5 ticks the server repeats the last input for.
+    let walked = a.own_pos()[0] - x;
+    assert!((0.5..1.6).contains(&walked), "walked {walked} m");
+
+    let x = a.own_pos()[0];
+    let batch: Vec<u32> = (seq + 3..seq + 103).collect();
+    a.client.dev_submit_inputs_raw(epoch, &batch, [1.0, 0.0]);
+    a.wait("the newest applied", |a| a.ack == Some((epoch, seq + 102)));
+    a.settle_secs(1.0);
+    let walked = a.own_pos()[0] - x;
+    assert!((1.0..3.0).contains(&walked), "walked {walked} m");
     a.leave();
 }
 
@@ -817,7 +846,7 @@ fn a_resting_player_is_not_forgotten() {
     let x = b.own_pos()[0];
     for i in 1..=10 {
         b.client
-            .dev_submit_input_raw(epoch, seq + i, [1.0, 0.0], 0.0);
+            .dev_submit_inputs_raw(epoch, &[seq + i], [1.0, 0.0]);
         b.settle_secs(0.05);
     }
     b.wait("moved by its inputs", |b| (b.own_pos()[0] - x).abs() > 1.0);

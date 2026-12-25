@@ -25,6 +25,7 @@ pub mod entity_allocator_type;
 pub mod entity_coarse_table;
 pub mod entity_coarse_type;
 pub mod held_intent_type;
+pub mod input_sample_type;
 pub mod metrics_type;
 pub mod module_owner_type;
 pub mod move_timer_type;
@@ -43,7 +44,7 @@ pub mod projectile_type;
 pub mod run_parity_trace_reducer;
 pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
-pub mod submit_input_reducer;
+pub mod submit_inputs_reducer;
 pub mod tick_timer_type;
 pub mod tombstone_table;
 pub mod tombstone_type;
@@ -67,6 +68,7 @@ pub use entity_allocator_type::EntityAllocator;
 pub use entity_coarse_table::*;
 pub use entity_coarse_type::EntityCoarse;
 pub use held_intent_type::HeldIntent;
+pub use input_sample_type::InputSample;
 pub use metrics_type::Metrics;
 pub use module_owner_type::ModuleOwner;
 pub use move_timer_type::MoveTimer;
@@ -85,7 +87,7 @@ pub use projectile_type::Projectile;
 pub use run_parity_trace_reducer::run_parity_trace;
 pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
-pub use submit_input_reducer::submit_input;
+pub use submit_inputs_reducer::submit_inputs;
 pub use tick_timer_type::TickTimer;
 pub use tombstone_table::*;
 pub use tombstone_type::Tombstone;
@@ -126,14 +128,9 @@ pub enum Reducer {
         extent: f32,
     },
     SetBuildId,
-    SubmitInput {
+    SubmitInputs {
         epoch: u32,
-        seq: u32,
-        move_x: f32,
-        move_y: f32,
-        yaw: f32,
-        sprint: bool,
-        jump: bool,
+        inputs: Vec<InputSample>,
     },
 }
 
@@ -153,7 +150,7 @@ impl __sdk::Reducer for Reducer {
             Reducer::RunParityTrace { .. } => "run_parity_trace",
             Reducer::SeedOfflinePlayers { .. } => "seed_offline_players",
             Reducer::SetBuildId => "set_build_id",
-            Reducer::SubmitInput { .. } => "submit_input",
+            Reducer::SubmitInputs { .. } => "submit_inputs",
             _ => unreachable!(),
         }
     }
@@ -201,23 +198,12 @@ impl __sdk::Reducer for Reducer {
                 })
             }
             Reducer::SetBuildId => __sats::bsatn::to_vec(&set_build_id_reducer::SetBuildIdArgs {}),
-            Reducer::SubmitInput {
-                epoch,
-                seq,
-                move_x,
-                move_y,
-                yaw,
-                sprint,
-                jump,
-            } => __sats::bsatn::to_vec(&submit_input_reducer::SubmitInputArgs {
-                epoch: epoch.clone(),
-                seq: seq.clone(),
-                move_x: move_x.clone(),
-                move_y: move_y.clone(),
-                yaw: yaw.clone(),
-                sprint: sprint.clone(),
-                jump: jump.clone(),
-            }),
+            Reducer::SubmitInputs { epoch, inputs } => {
+                __sats::bsatn::to_vec(&submit_inputs_reducer::SubmitInputsArgs {
+                    epoch: epoch.clone(),
+                    inputs: inputs.clone(),
+                })
+            }
             _ => unreachable!(),
         }
     }
