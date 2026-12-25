@@ -169,7 +169,7 @@ Performance is accepted in three tiers, on fixed scenes and camera paths:
 
 | Tier | Where | What it checks | Gate? |
 |---|---|---|---|
-| 1 | CPU Vulkan, every PR | Counters: draw and indirect calls, triangles submitted and after culling, culled fraction, lights per cluster, GPU memory (at most 3 GB at the floor preset). CPU frame and record time are reported. | Counters are hard gates; times are not |
+| 1 | CPU Vulkan, every PR (the local gate, and CI when it runs) | Counters: draw and indirect calls, triangles submitted and after culling, culled fraction, lights per cluster, GPU memory (at most 3 GB at the floor preset). CPU frame and record time are reported. | Counters are hard gates; times are not |
 | 2 | The RTX 5080 runner, fixed settings and driver | GPU time per pass, CPU frame time and record time against a committed baseline | Fails at +5% p50 or +10% p99 |
 | 3 | The RTX 5080 runner | The floor preset at 1080p against one eighth of the floor frame budget (4.2 ms) | Recorded only |
 
@@ -199,8 +199,9 @@ gates apply from the task that adds each counter.
 
 Evidence a PR carries before anyone merges it:
 
-1. Required checks green on the head commit, and the branch up to date with
-   `main`.
+1. The full local gate (`scripts/ci_local.sh` or `.ps1`) green on the head
+   commit, and the branch up to date with `main`. For a big change, CI green
+   on that commit too (below).
 2. The plan and the acceptance checklist in the description, with proof for
    each item.
 3. Harness output, once the relevant harness exists and exercises the
@@ -210,6 +211,16 @@ Evidence a PR carries before anyone merges it:
 5. An independent review, with each finding fixed or dismissed in writing.
 6. No test deleted or loosened. Every new dependency justified in one line.
 7. The roadmap status updated in the same PR.
+
+**CI runs only for the `run-ci` label.** Add it for a big change: a finished
+feature, a change across several engine subsystems, a toolchain or dependency
+upgrade, or `cfg(windows)` code, which the Linux gate cannot check. Leave it
+off everything else, and say in the PR that CI did not run.
+
+- Add it last, once the review findings are fixed. It covers one commit: a
+  new commit takes it off, and adding it again runs CI again.
+- Leave it on when merging. CI then also runs on `main`, which refreshes the
+  build cache that later runs start from.
 
 ### Closing a task
 
@@ -224,7 +235,6 @@ Only the owner can do these. Agents work around them until they are done.
 
 | Action | Needed by |
 |---|---|
-| Make these four checks required on `main`, once #17 has merged: `Windows`, `Linux`, `wasm32 (game_shared, graph interpreter)`, `Design lint` | now |
 | Install the Claude GitHub App (https://github.com/apps/claude), or leave the AI-review jobs skipping | any time |
 | Decide whether the Windows desktop (RTX 5080) becomes a self-hosted runner; the repository is public, so read [gpu-runner-setup.md](../gpu-runner-setup.md) first. Until then `cargo xtask bench --check` is run there by hand | any time |
 | Choose production server hosting | end of M17 |

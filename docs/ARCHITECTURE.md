@@ -1504,7 +1504,7 @@ session, stays in Edit mode, and takes its scene from `--scene`.
 `cargo xtask verify` runs every visual scenario as a headless run and
 compares what it captured with committed goldens. It is how a change to
 rendering or to the editor is checked on a machine with no GPU, and the
-Linux CI job runs it on every PR.
+Linux CI job runs it on a PR labelled `run-ci`.
 
 ```text
 tests/visual/<track>.ron ──► scenario::load_all ──► one build per feature set
