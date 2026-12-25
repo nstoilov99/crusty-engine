@@ -293,7 +293,10 @@ impl<'a> Start<'a> {
             Start::Window(window) => Output::Window(window),
             Start::Headless(options) => Output::Headless {
                 size: options.size,
-                capture: CaptureSink::new(options, renderer.gpu.device.physical_device()),
+                capture: Box::new(CaptureSink::new(
+                    options,
+                    renderer.gpu.device.physical_device(),
+                )),
                 counters: RenderCounters::default(),
                 timings: TimingSink::new(options, renderer.gpu.device.physical_device())
                     .map(Box::new),
@@ -309,7 +312,7 @@ pub enum Output {
     /// the render thread, and `capture` writes the requested ones to disk.
     Headless {
         size: [u32; 2],
-        capture: CaptureSink,
+        capture: Box<CaptureSink>,
         /// The counters of the frame that finished last, for a replay's
         /// `AssertCounter`.
         counters: RenderCounters,
