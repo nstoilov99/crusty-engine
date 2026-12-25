@@ -1290,6 +1290,8 @@ pub struct EntityRef {
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
+- **Removing or changing a column needs `--wipe`.** SpacetimeDB cannot carry the
+  old rows over and refuses the publish.
 - **`held_intent` is the list of players online**, one row each, dead ones
   included. Loops about players go through it: `player` keeps everybody who ever
   played.
@@ -1297,6 +1299,30 @@ pub struct EntityRef {
   queued or held. Code that moves a player or the ground under one must say so:
   set `grounded` to false, give a velocity, or reset the row with
   `clear_input_queue`, which allows a second to settle.
+
+## Replication Cost Gotchas (M13.3)
+
+- **A transaction that changes a public row sends a message to every client that
+  sees the row**, however small the change. In a crowd of 250 that is 250
+  messages. What happens per input must not touch a public row that others
+  subscribe to; what happens per tick belongs in one transaction, `move_tick`.
+- **An update carries the old and the new row in full.** So a player is three
+  rows, by who needs it and how often: `player` (rarely changes), `player_pos`
+  (34 bytes, 20 times a second, for everybody near) and `own_player` (exact
+  motion state, ack, mana, for its owner). A new field goes into the one whose
+  readers need it, and never into `player_pos` without a look at hotspot-250.
+- **The simulation runs on `own_player`, never on `player_pos`**, which is
+  rounded to 1/1024 m. `write_motion` writes both.
+- **`own_player` is not secret.** Clients subscribe to their own row, but could
+  ask for another. Nothing private goes in there.
+- **Join a player's rows inside the row callbacks**, where the client's cache
+  shows exactly the state of that transaction. Joined at the end of a frame, a
+  position from before a respawn gets the new life.
+- **The client turns off two defaults of the SDK.** Compression is done anew for
+  each client and message, and costs a busy area more time than all the rest.
+  "Confirmed reads" hold each update back until it is on the server's disk.
+  Without them a client may have seen the last moment before a server crash,
+  which is then lost; it gets the kept state when it connects again.
 
 ## Server Gate Gotchas (M13.1)
 
