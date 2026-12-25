@@ -127,16 +127,11 @@ pub const DOCUMENTS_TAB: &str = "documents";
 /// True for tabs that live in the document strip (every such tab has a
 /// [`LayoutProfile`]); false for side panels.
 pub fn is_document(tab: &EditorTab) -> bool {
-    matches!(
-        tab,
-        EditorTab::Viewport(_)
-            | EditorTab::MeshEditor(_)
-            | EditorTab::GraphEditor(_)
-            | EditorTab::CurveEditor(_)
-            | EditorTab::BlendSpace(_)
-            | EditorTab::InputActionEditor(_)
-            | EditorTab::InputContextEditor(_)
-    )
+    let is_asset = |tab: &EditorTab| {
+        let kind = tab.to_window_kind();
+        kind.is_some_and(|(kind, _)| kind.document_name().is_some())
+    };
+    matches!(tab, EditorTab::Viewport(_)) || is_asset(tab)
 }
 
 /// True for the id of a scene tab.
