@@ -18,6 +18,18 @@ pub struct AbilityCooldownTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `ability_cooldown`.
+pub struct AbilityCooldownTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for AbilityCooldownTableAccessor {
+    type Row = AbilityCooldown;
+    type Handle<'db> = AbilityCooldownTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.ability_cooldown()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `ability_cooldown`.
 ///
@@ -39,6 +51,18 @@ impl AbilityCooldownTableAccess for super::RemoteTables {
 
 pub struct AbilityCooldownInsertCallbackId(__sdk::CallbackId);
 pub struct AbilityCooldownDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for AbilityCooldownTableHandle<'ctx> {
+    type Row = AbilityCooldown;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = AbilityCooldown> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for AbilityCooldownTableHandle<'ctx> {
     type Row = AbilityCooldown;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for AbilityCooldownTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for AbilityCooldownTableHandle<'ctx> {
+    type InsertCallbackId = AbilityCooldownInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> AbilityCooldownInsertCallbackId {
+        AbilityCooldownInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: AbilityCooldownInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for AbilityCooldownTableHandle<'ctx> {
+    type DeleteCallbackId = AbilityCooldownDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> AbilityCooldownDeleteCallbackId {
+        AbilityCooldownDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: AbilityCooldownDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct AbilityCooldownUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for AbilityCooldownTableHandle<'ctx> {
+    type UpdateCallbackId = AbilityCooldownUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> AbilityCooldownUpdateCallbackId {
+        AbilityCooldownUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: AbilityCooldownUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for AbilityCooldownTableHandle<'ctx> {
     type UpdateCallbackId = AbilityCooldownUpdateCallbackId;
 
     fn on_update(

@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::at;
 
+/// The repository's root.
+pub fn root() -> &'static Path {
+    let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
+    xtask.ancestors().nth(2).unwrap_or(xtask)
+}
+
 /// What to build: the client with its debug assertions, or as it ships.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Profile {

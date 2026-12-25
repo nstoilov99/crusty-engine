@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::at;
 use crate::project::{
-    Profile, build, changed_files, cpu_model, project_files, read_json, target_dir, write_json,
+    Profile, build, changed_files, cpu_model, project_files, read_json, root, target_dir,
+    write_json,
 };
 use crate::scenario::{self, Scenario};
 
@@ -119,13 +120,13 @@ type Groups = BTreeMap<Vec<String>, Vec<Scenario>>;
 /// `Ok(false)` when a scenario failed; `Err` when nothing could be compared.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args, REFERENCE_PLATFORM)?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = root();
     let groups = options.select(scenario::load_all(&root.join("tests/visual"))?)?;
     let golden_root = root.join("tests/visual/golden");
     let reference_file = golden_root.join("reference.json");
     let mut recorded: Option<Reference> = read_json(&reference_file)?;
     let blessing_all = options.bless && options.names.is_empty();
-    let out_root = target_dir(&root)?.join("visual");
+    let out_root = target_dir(root)?.join("visual");
     if options.names.is_empty() {
         // A full run leaves nothing of an earlier one for CI to upload.
         let _ = fs::remove_dir_all(&out_root);
@@ -136,7 +137,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut new_reference: Option<Reference> = None;
     let (mut failed, mut total) = (0, 0);
     for (features, scenarios) in &groups {
-        let client = build(&root, features, Profile::Dev)?;
+        let client = build(root, features, Profile::Dev)?;
         for scenario in scenarios {
             total += 1;
             println!("\n{}", scenario.name);
@@ -146,12 +147,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             };
             // A replay can reach a Save: it must leave the project alone.
             let before = match &scenario.replay {
-                Some(_) => Some(project_files(&root)?),
+                Some(_) => Some(project_files(root)?),
                 None => None,
             };
-            let captured = capture(&root, &client, scenario, &dirs.out);
+            let captured = capture(root, &client, scenario, &dirs.out);
             let changed = match &before {
-                Some(before) => changed_files(before, &project_files(&root)?),
+                Some(before) => changed_files(before, &project_files(root)?),
                 None => Vec::new(),
             };
             // Reported whether or not the run itself finished.

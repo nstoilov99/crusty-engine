@@ -26,8 +26,9 @@ cargo run -p game_client --release -- --benchmark                    # benchmark
 Full local CI gate (what GitHub Actions runs): `pwsh scripts/ci_local.ps1`
 or `bash scripts/ci_local.sh`; `-Quick` / `--quick` for check + clippy + fmt.
 
-Multiplayer: `scripts/export_windows.ps1` then `scripts/host_local.ps1`
-(local SpacetimeDB + exported client). See `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
+Multiplayer: `cargo xtask host` starts a local server and prints how to join
+it. Packaged, on Windows: `scripts/export_windows.ps1` then `scripts/host_local.ps1`
+(another local server, on port 3000 with your own login, + exported client). See `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 
 ## Workspace
 

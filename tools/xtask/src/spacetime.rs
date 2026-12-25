@@ -1,0 +1,382 @@
+//! A local SpacetimeDB that xtask starts, publishes to and stops.
+//!
+//! Each server has one directory with its data, signing keys, log and CLI
+//! config. The databases and the identity that owns them so stay together,
+//! and the user's login, default server (which may be the public Maincloud)
+//! and default data are never used. The keys also tell this server from any
+//! other one on the port: see [`Server::occupant`].
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::at;
+use crate::process::{end_tree, stop, wait};
+
+/// A cold start takes about a second.
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// For a command that compiles a module, from nothing on a slow machine.
+pub const BUILD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// For a command that only talks to the server.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub struct Server {
+    dir: PathBuf,
+    port: u16,
+}
+
+#[derive(Debug, PartialEq)]
+enum Occupant {
+    Free,
+    /// This server answers.
+    Ours,
+    /// Something else does.
+    Taken,
+}
+
+impl Server {
+    pub fn new(dir: PathBuf, port: u16) -> Self {
+        Self { dir, port }
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.dir.join("cli.toml")
+    }
+
+    /// `spacetime` with this server's config. `--server` is still needed:
+    /// the config's default is not this server.
+    pub fn cli(&self) -> Command {
+        let mut command = Command::new("spacetime");
+        command.arg("--config-path").arg(self.config());
+        command.stdin(Stdio::null());
+        command
+    }
+
+    /// Starts the server unless it is running. `Ok(true)` when it was
+    /// started. It outlives this program; [`Server::stop`] ends it.
+    pub fn start(&self, in_memory: bool) -> Result<bool, String> {
+        match self.occupant() {
+            Occupant::Free => {}
+            Occupant::Ours => return Ok(false),
+            Occupant::Taken => {
+                return Err(format!(
+                    "port {} is in use by something `cargo xtask host` did not start here: \
+                     stop it, or give another --port",
+                    self.port
+                ));
+            }
+        }
+        fs::create_dir_all(&self.dir).map_err(at(&self.dir))?;
+        let log = self.dir.join("server.log");
+        let file = fs::File::create(&log).map_err(at(&log))?;
+        let mut command = self.cli();
+        command
+            .args(["start", "--non-interactive", "--listen-addr"])
+            .arg(format!("127.0.0.1:{}", self.port));
+        for (option, name) in [
+            ("--data-dir", "data"),
+            ("--jwt-pub-key-path", PUBLIC_KEY),
+            ("--jwt-priv-key-path", "key"),
+        ] {
+            command.arg(option).arg(self.dir.join(name));
+        }
+        if in_memory {
+            command.arg("--in-memory");
+        }
+        command.stdout(file.try_clone().map_err(at(&log))?);
+        command.stderr(file);
+        detach(&mut command);
+        let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
+
+        let started = Instant::now();
+        while self.occupant() != Occupant::Ours {
+            let ended = child.try_wait().map_err(|e| e.to_string())?.is_some();
+            if ended || started.elapsed() > START_TIMEOUT {
+                stop(&mut child);
+                let text = fs::read_to_string(&log).unwrap_or_default();
+                return Err(format!("the server did not start:\n{text}"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let file = self.dir.join(PID);
+        if let Err(e) = fs::write(&file, child.id().to_string()) {
+            stop(&mut child);
+            return Err(at(&file)(e));
+        }
+        Ok(true)
+    }
+
+    /// `Ok(false)` when it was not running.
+    pub fn stop(&self) -> Result<bool, String> {
+        // The file outlives the server, and the number may be another
+        // program's by now. While the server answers, it is the server's.
+        if self.occupant() != Occupant::Ours {
+            return Ok(false);
+        }
+        let file = self.dir.join(PID);
+        let pid = fs::read_to_string(&file).map_err(at(&file))?;
+        let pid: u32 = pid.trim().parse().map_err(at(&file))?;
+        // With what it started: on Windows `spacetime start` stays, as the
+        // parent of the server itself.
+        end_tree(pid, true)?;
+        let started = Instant::now();
+        while self.occupant() == Occupant::Ours {
+            if started.elapsed() > START_TIMEOUT {
+                return Err(format!("the server ({pid}) does not stop"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(true)
+    }
+
+    /// Who is on the port. Every SpacetimeDB hands out its public key; this
+    /// one's was made in its own directory, so no other server has it.
+    fn occupant(&self) -> Occupant {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let timeout = Duration::from_secs(2);
+        let Ok(mut stream) = TcpStream::connect_timeout(&address, timeout) else {
+            return Occupant::Free;
+        };
+        let mut ask = || -> std::io::Result<String> {
+            stream.set_read_timeout(Some(timeout))?;
+            stream.write_all(b"GET /v1/identity/public-key HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+            let mut answer = String::new();
+            (&mut stream).take(4096).read_to_string(&mut answer)?;
+            Ok(answer)
+        };
+        let answer = ask().unwrap_or_default();
+        let served = answer.split_once("\r\n\r\n").map(|(_, body)| body.trim());
+        let own = fs::read_to_string(self.dir.join(PUBLIC_KEY)).unwrap_or_default();
+        match !own.is_empty() && served == Some(own.trim()) {
+            true => Occupant::Ours,
+            false => Occupant::Taken,
+        }
+    }
+
+    /// Builds the module and publishes it. Returns what the CLI said.
+    pub fn publish(&self, module: &Path, database: &str, wipe: bool) -> Result<String, String> {
+        let mut command = self.on_server("publish");
+        command.arg("--module-path").arg(module);
+        if wipe {
+            command.arg("--delete-data=always");
+        }
+        command.args(["--yes", "--", database]);
+        self.run(command, BUILD_TIMEOUT)
+    }
+
+    pub fn call(&self, database: &str, reducer: &str, args: &[String]) -> Result<(), String> {
+        let mut command = self.on_server("call");
+        command.args(["--", database, reducer]).args(args);
+        self.run(command, CALL_TIMEOUT).map(drop)
+    }
+
+    /// The rows that a query returns, each a list of its columns.
+    pub fn rows(&self, database: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
+        let mut command = self.on_server("sql");
+        command.args(["--format", "json", "--", database, query]);
+        let text = self.run(command, CALL_TIMEOUT)?;
+        let answer: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("'{query}': {e}:\n{text}"))?;
+        let rows = answer[0]["rows"].as_array();
+        rows.cloned()
+            .ok_or_else(|| format!("'{query}' answered:\n{text}"))
+    }
+
+    /// A subcommand that goes to this server and nowhere else, whatever a
+    /// `spacetime.json` says.
+    fn on_server(&self, subcommand: &str) -> Command {
+        let mut command = self.cli();
+        command.args([subcommand, "--no-config", "--server", &self.url()]);
+        command
+    }
+
+    /// Runs a command to its end, or stops it after `timeout`. Its output,
+    /// or an error that contains it.
+    pub fn run(&self, mut command: Command, timeout: Duration) -> Result<String, String> {
+        // Into files: nobody has to empty a pipe while waiting.
+        let paths = [self.dir.join("cli.out"), self.dir.join("cli.err")];
+        let [out, err] = &paths;
+        command.stdout(fs::File::create(out).map_err(at(out))?);
+        command.stderr(fs::File::create(err).map_err(at(err))?);
+        // Left in xtask's process group, so that Ctrl-C ends it too: a wipe that
+        // goes on after it was cancelled is worse than a compiler that does
+        // after a timeout.
+        let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
+        let status = wait(&mut child, timeout)?;
+        if status.is_none() {
+            stop(&mut child);
+        }
+        let [stdout, stderr] = paths.map(|path| {
+            let text = fs::read(path).unwrap_or_default();
+            String::from_utf8_lossy(&text).into_owned()
+        });
+        let outcome = match status {
+            Some(status) if status.success() => return Ok(stdout),
+            Some(status) => status.to_string(),
+            None => format!("stopped after {} s", timeout.as_secs()),
+        };
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        Err(format!(
+            "spacetime {}: {outcome}\n{stdout}{stderr}",
+            args.join(" ")
+        ))
+    }
+}
+
+/// In the server's directory; the server makes it on its first start.
+const PUBLIC_KEY: &str = "key.pub";
+
+/// The process we started. The server has a file like it among its data, but
+/// on Windows nobody can read that one while the server runs.
+const PID: &str = "server.pid";
+
+/// Keeps Ctrl-C and a closing terminal away from the server.
+#[cfg(unix)]
+fn detach(command: &mut Command) {
+    crate::process::own_group(command);
+}
+
+/// The same, and keeps our caller's output from the server: whoever reads it
+/// through a pipe would wait until the server ends.
+#[cfg(windows)]
+fn detach(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: usize, mask: u32, flags: u32) -> i32;
+    }
+    command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    // Every handle, not only our three: cargo passes us its own output beside
+    // the copies we use, and `std` lets a child inherit all of them. There is
+    // no list to ask for, so this tries each number a handle can have.
+    for handle in (4..1 << 20).step_by(4) {
+        // SAFETY: the call only changes a flag, and reports a number that is
+        // no handle by its result. A child that is to share our output gets
+        // an inheritable copy from `std`.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+/// Fails unless the `spacetime` on the path has the version the module is
+/// locked to: another one generates other bindings and may refuse the module.
+/// Returns that version.
+pub fn check_cli(root: &Path) -> Result<String, String> {
+    let lock = root.join("server/game_module/Cargo.lock");
+    let text = fs::read_to_string(&lock).map_err(at(&lock))?;
+    let wanted = locked_version(&text)
+        .ok_or_else(|| format!("{}: no spacetimedb package", lock.display()))?;
+    let answer = Command::new("spacetime")
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("spacetime: {e}\n  (install it: https://spacetimedb.com/install)"))?;
+    let answer = String::from_utf8_lossy(&answer.stdout);
+    let found = cli_version(&answer).unwrap_or("unknown");
+    if found == wanted {
+        return Ok(wanted.to_string());
+    }
+    Err(format!(
+        "the spacetime CLI is {found}, the module needs {wanted}:\n  \
+         spacetime version install {wanted} && spacetime version use {wanted}"
+    ))
+}
+
+/// `spacetimedb`'s version in a `Cargo.lock`.
+fn locked_version(lock: &str) -> Option<&str> {
+    let (_, rest) = lock.split_once("name = \"spacetimedb\"")?;
+    let (_, rest) = rest.split_once("version = \"")?;
+    rest.split('"').next()
+}
+
+/// The version in the answer to `spacetime --version`.
+fn cli_version(answer: &str) -> Option<&str> {
+    let (_, rest) = answer.split_once("tool version ")?;
+    rest.split(';').next()
+}
+
+/// `… database with name: x, identity: <64 hex digits>` from `publish`.
+pub fn identity(text: &str) -> Option<String> {
+    let (_, rest) = text.rsplit_once("identity: ")?;
+    let id: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+    (id.len() == 64).then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_read_from_the_lockfile_and_the_cli() {
+        let lock = "[[package]]\nname = \"spacetimedb-lib\"\nversion = \"9.9.9\"\n\n\
+                    [[package]]\nname = \"spacetimedb\"\nversion = \"2.16.3\"\nsource = \"x\"\n";
+        assert_eq!(locked_version(lock), Some("2.16.3"));
+        let answer = "spacetime Path: /x/2.1.0/spacetimedb-cli\nCommit: d0413bd\n\
+                      spacetimedb tool version 2.16.3; spacetimedb-lib version 2.16.3;\n";
+        assert_eq!(cli_version(answer), Some("2.16.3"));
+        assert_eq!(cli_version("command not found"), None);
+    }
+
+    /// Bindings from another CLI may not match what the server sends.
+    #[test]
+    fn the_bindings_come_from_the_locked_version() {
+        let read = |path: &str| fs::read_to_string(crate::project::root().join(path)).expect(path);
+        let lock = read("server/game_module/Cargo.lock");
+        let version = locked_version(&lock).expect("a spacetimedb package");
+        assert!(
+            read("game_client_net/src/module_bindings/mod.rs")
+                .contains(&format!("spacetimedb cli version {version} ")),
+            "regenerate the bindings with the spacetime CLI {version}"
+        );
+    }
+
+    #[test]
+    fn an_identity_is_read_from_what_publish_prints() {
+        let id = "c2".repeat(32);
+        let text = format!("Created new database with name: x, identity: {id}\n");
+        assert_eq!(identity(&text), Some(id));
+        assert_eq!(identity("Updated database"), None);
+    }
+
+    /// Another server on the port must not be published to or stopped, even
+    /// when this one left its pid file behind.
+    #[test]
+    fn only_the_server_with_our_key_is_ours() {
+        let dir = crate::project::scratch("server");
+        fs::write(dir.join(PID), "0").expect("writable");
+        fs::write(dir.join(PUBLIC_KEY), "OUR KEY\n").expect("writable");
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let server = Server::new(dir.clone(), port);
+        let other = std::thread::spawn(move || {
+            for body in ["OUR KEY", "OTHER KEY", "", "OTHER KEY", "OTHER KEY"] {
+                let (mut stream, _) = listener.accept().expect("a connection");
+                let mut request = [0; 256];
+                let _ = stream.read(&mut request);
+                let answer = format!("HTTP/1.1 200 OK\r\n\r\n{body}\n");
+                stream.write_all(answer.as_bytes()).expect("sent");
+            }
+        });
+        assert_eq!(server.occupant(), Occupant::Ours);
+        assert_eq!(server.occupant(), Occupant::Taken, "another key");
+        assert_eq!(server.occupant(), Occupant::Taken, "no key");
+        assert!(
+            server.start(false).is_err(),
+            "it would publish to the other"
+        );
+        assert_eq!(server.stop(), Ok(false), "it would stop another process");
+        other.join().expect("no panic");
+        assert_eq!(server.occupant(), Occupant::Free);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

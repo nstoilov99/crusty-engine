@@ -8,8 +8,8 @@
 #   ./scripts/smoke_packaged.ps1 -Export      - run standalone export first
 #   ./scripts/smoke_packaged.ps1 -ExportDir <dir> -Module <name>
 #
-# Owns only the smoke module and build/smoke/. Never stops a running
-# SpacetimeDB; starts one (own window) only when :3000 is quiet.
+# The server is `cargo xtask host`'s, on a port of its own: it has its own
+# data and login, and is stopped at the end. No other SpacetimeDB is touched.
 param(
     [string]$ExportDir = "build/export",
     [string]$Module = "rust-engine-smoke",
@@ -17,15 +17,36 @@ param(
 )
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-$ServerUri = "http://127.0.0.1:3000"
+$Port = 3010
+$ServerUri = "http://127.0.0.1:$Port"
+$CliConfig = Join-Path $RepoRoot ".spacetime/$Port/cli.toml"
 $SmokeDir = Join-Path $RepoRoot "build/smoke"
 $ClientLog = Join-Path $SmokeDir "client.log"
 $ClientErr = Join-Path $SmokeDir "client.err"
 
+New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
+Remove-Item $ClientLog, $ClientErr -Force -ErrorAction SilentlyContinue
+
+function Invoke-Host {
+    Push-Location $RepoRoot
+    cargo xtask host --port $Port @args
+    Pop-Location
+}
+
+Invoke-Host --module $Module --wipe
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ERROR: the server did not start or publish" -ForegroundColor Red
+    Invoke-Host --stop
+    exit 1
+}
+
+# After the publish: the export writes over tracked files, and the build stamp
+# of a module built from then on would say "-dirty" where the client's does not.
 if ($Export) {
     & (Join-Path $RepoRoot "scripts/export_windows.ps1") -OutputDir $ExportDir -Target standalone
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERROR: export failed" -ForegroundColor Red
+        Invoke-Host --stop
         exit 1
     }
 }
@@ -33,44 +54,17 @@ if ($Export) {
 $Exe = Join-Path (Join-Path $RepoRoot $ExportDir) "game.exe"
 if (-not (Test-Path $Exe)) {
     Write-Host "ERROR: no exported client at $Exe - run scripts/export_windows.ps1 (or pass -Export)" -ForegroundColor Red
+    Invoke-Host --stop
     exit 1
 }
 
-New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
-Remove-Item $ClientLog, $ClientErr -Force -ErrorAction SilentlyContinue
-
-function Test-Server {
-    try {
-        (Invoke-WebRequest -Uri "$ServerUri/v1/ping" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200
-    } catch { $false }
-}
-
-if (Test-Server) {
-    Write-Host "SpacetimeDB already running at $ServerUri (reusing)"
-} else {
-    Write-Host "Starting SpacetimeDB in its own window..." -ForegroundColor Yellow
-    Start-Process spacetime -ArgumentList "start"
-}
-
-# Readiness gate = wipe-publish succeeding; retries cover a cold start.
-# Only sleep time counts toward the budget (host_local convention).
-$Publish = Join-Path $RepoRoot "server/publish.ps1"
-$waited = 0
-while ($true) {
-    & $Publish -Module $Module -Wipe
-    if ($LASTEXITCODE -eq 0) { break }
-    if ($waited -ge 30) {
-        Write-Host "ERROR: publish kept failing for ${waited}s of retries - is SpacetimeDB healthy?" -ForegroundColor Red
-        exit 1
-    }
-    Write-Host "publish failed; retrying in 2 s..." -ForegroundColor Yellow
-    Start-Sleep -Seconds 2
-    $waited += 2
-}
+# A new identity for every run: the server's keys differ between checkouts, and
+# it refuses a login that another one gave out.
+$NetId = "smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
 
 # Data rows of `select entity_id, session from player` (skips header/rule).
 function Get-PlayerRows {
-    $out = spacetime sql $Module "select entity_id, session from player" 2>$null | Out-String
+    $out = spacetime --config-path $CliConfig sql --server $ServerUri $Module "select entity_id, session from player" 2>$null | Out-String
     @($out -split "`r?`n" | Where-Object { $_ -match '^\s*\d+\s*\|' })
 }
 
@@ -83,7 +77,7 @@ function Read-ClientLog {
 
 Write-Host "Launching client -> $ServerUri / $Module" -ForegroundColor Green
 $proc = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) `
-    -ArgumentList @("--connect", $ServerUri, $Module) `
+    -ArgumentList @("--connect", $ServerUri, $Module, "--net-id", $NetId) `
     -RedirectStandardOutput $ClientLog -RedirectStandardError $ClientErr -PassThru
 
 $failures = @()
@@ -161,8 +155,9 @@ if (-not $proc.HasExited) {
 
 # --- Report ---------------------------------------------------------------
 # Post-mortem snapshot next to the client log.
-spacetime sql $Module "select entity_id, session from player" 2>$null |
+spacetime --config-path $CliConfig sql --server $ServerUri $Module "select entity_id, session from player" 2>$null |
     Out-File (Join-Path $SmokeDir "player_rows.txt")
+Invoke-Host --stop
 
 Write-Host ""
 if ($failures.Count -eq 0) {

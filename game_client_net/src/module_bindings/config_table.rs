@@ -18,6 +18,18 @@ pub struct ConfigTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `config`.
+pub struct ConfigTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for ConfigTableAccessor {
+    type Row = Config;
+    type Handle<'db> = ConfigTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.config()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `config`.
 ///
@@ -39,6 +51,18 @@ impl ConfigTableAccess for super::RemoteTables {
 
 pub struct ConfigInsertCallbackId(__sdk::CallbackId);
 pub struct ConfigDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for ConfigTableHandle<'ctx> {
+    type Row = Config;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = Config> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for ConfigTableHandle<'ctx> {
     type Row = Config;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for ConfigTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for ConfigTableHandle<'ctx> {
+    type InsertCallbackId = ConfigInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> ConfigInsertCallbackId {
+        ConfigInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: ConfigInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for ConfigTableHandle<'ctx> {
+    type DeleteCallbackId = ConfigDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> ConfigDeleteCallbackId {
+        ConfigDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: ConfigDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct ConfigUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for ConfigTableHandle<'ctx> {
+    type UpdateCallbackId = ConfigUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> ConfigUpdateCallbackId {
+        ConfigUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: ConfigUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for ConfigTableHandle<'ctx> {
     type UpdateCallbackId = ConfigUpdateCallbackId;
 
     fn on_update(

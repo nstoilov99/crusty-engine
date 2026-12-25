@@ -14,8 +14,9 @@ if ($Module -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') {
     exit 1
 }
 
-$modArgs = @("publish", "--module-path", "$PSScriptRoot/game_module", $Module)
-if ($Server) { $modArgs += @("--server", $Server) }
+# Named even when local: the CLI's own default server can be Maincloud.
+$Target = if ($Server) { $Server } else { "http://127.0.0.1:3000" }
+$modArgs = @("publish", "--server", $Target, "--module-path", "$PSScriptRoot/game_module", $Module)
 if ($Wipe) { $modArgs += "--delete-data=always" }
 # --yes: wipe skips the data-destruction prompt; non-local targets skip the
 # "publish to a non-local server?" prompt (M9.5: scripted Maincloud publish).
@@ -28,9 +29,7 @@ if ($LASTEXITCODE -ne 0) {
 
 # M9 D4: `init` only runs on the first publish - stamp the build id every
 # time so Config tracks the deployed WASM. Soft stamp: failure is a warning.
-$callArgs = @("call")
-if ($Server) { $callArgs += @("--server", $Server) }
-$callArgs += @($Module, "set_build_id")
+$callArgs = @("call", "--server", $Target, $Module, "set_build_id")
 & spacetime @callArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Warning "set_build_id call failed (exit $LASTEXITCODE) - Config.build_id may be stale"

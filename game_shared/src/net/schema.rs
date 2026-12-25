@@ -5,8 +5,8 @@
 
 use uuid::Uuid;
 
-/// v6: M9.6 server-announced world (`Config.world_scene`).
-pub const PROTOCOL_VERSION: u32 = 6;
+/// v7: M12.5 SpacetimeDB 2.16 on both sides. The tables are those of v6.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// M5 runs a single module instance; the realm id exists so sharded modules
 /// (M8+) can never collide in identity-keyed structures.

@@ -1230,6 +1230,44 @@ pub struct EntityRef {
   limits. Its texture count is an upper bound: before sizing a bindless array,
   ask `Device::descriptor_set_layout_support` about the real layout.
 
+## Local Server Gotchas (M12.5)
+
+- **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3100 unless it
+  is running, publishes the module and ends; `--stop` stops it, `--port` runs
+  another beside it, `--wipe` deletes the database. It prints the command to
+  join and the one that shows the log. The data is in `.spacetime/<port>` in
+  the checkout; removing a worktree removes it.
+- **Name the server in every `spacetime` command** (`--server
+  http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
+- **Its server accepts no login of another one.** `server/publish.ps1`,
+  `scripts/host_local.ps1` and the editor's listen server use your normal
+  login and a server on port 3000; against this one they get a 401. Publish
+  again with `cargo xtask host`.
+- **A client keeps one login per module name, whatever the server**, and
+  deletes it when a server refuses it. Join with `--net-id`, as the printed
+  command does, or the login for another server's module of that name is gone.
+- **On Windows a child inherits handles you never see.** cargo passes its own
+  output on beside the copies xtask uses, so a server that is to stay must get
+  none of them (`detach` in `spacetime.rs`), or whoever reads the output waits
+  for ever. The server's own `spacetime.pid` is locked while it runs.
+- **Check xtask for Windows from Linux:** `rustup target add
+  x86_64-pc-windows-msvc`, then `cargo clippy -p xtask --all-targets --target
+  x86_64-pc-windows-msvc`. It needs no linker.
+- **A protocol bump leaves every old database behind.** `init` does not run
+  again, so the database keeps its old number and all new clients refuse it.
+  Publish under a new name, or wipe it and lose its players.
+- **The bindings follow the module.** After a change to a table or a reducer:
+  `spacetime generate --lang rust --module-path server/game_module --out-dir
+  game_client_net/src/module_bindings`.
+- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module` and
+  `game_client_net`, run `cargo update -p spacetimedb --precise <version>` in
+  the first and `-p spacetimedb-sdk` in the root, install that CLI, regenerate
+  the bindings, and run the live tests in
+  `game_client_net/tests/acceptance.rs`.
+- **`spacetime start --in-memory` still writes database names to disk.** A
+  throwaway server needs `--data-dir` and `--config-path` too, or the next one
+  refuses the same names with a 403.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

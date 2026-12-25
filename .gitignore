@@ -1,6 +1,11 @@
 # Rust build artifacts
 /target/
 /server/game_module/target/
+# Data of the servers that `cargo xtask host` starts
+/.spacetime/
+
+# What scripts/smoke_packaged.ps1 writes: an untracked file makes the build stamp "-dirty"
+/build/smoke/
 **/*.rs.bk
 *.pdb
 # Local-only roadmap material: legacy tutorials/prompts and rendered HTML.

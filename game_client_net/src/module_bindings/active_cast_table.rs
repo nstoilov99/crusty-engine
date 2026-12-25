@@ -18,6 +18,18 @@ pub struct ActiveCastTableHandle<'ctx> {
     ctx: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
+/// Lifetime-aware accessor marker for the table `active_cast`.
+pub struct ActiveCastTableAccessor;
+
+impl __sdk::TableAccessor<super::RemoteTables> for ActiveCastTableAccessor {
+    type Row = ActiveCast;
+    type Handle<'db> = ActiveCastTableHandle<'db>;
+
+    fn get<'db>(db: &'db super::RemoteTables) -> Self::Handle<'db> {
+        db.active_cast()
+    }
+}
+
 #[allow(non_camel_case_types)]
 /// Extension trait for access to the table `active_cast`.
 ///
@@ -39,6 +51,18 @@ impl ActiveCastTableAccess for super::RemoteTables {
 
 pub struct ActiveCastInsertCallbackId(__sdk::CallbackId);
 pub struct ActiveCastDeleteCallbackId(__sdk::CallbackId);
+
+impl<'ctx> __sdk::TableLike for ActiveCastTableHandle<'ctx> {
+    type Row = ActiveCast;
+    type EventContext = super::EventContext;
+
+    fn count(&self) -> u64 {
+        self.imp.count()
+    }
+    fn iter(&self) -> impl Iterator<Item = ActiveCast> + '_ {
+        self.imp.iter()
+    }
+}
 
 impl<'ctx> __sdk::Table for ActiveCastTableHandle<'ctx> {
     type Row = ActiveCast;
@@ -78,9 +102,54 @@ impl<'ctx> __sdk::Table for ActiveCastTableHandle<'ctx> {
     }
 }
 
+impl<'ctx> __sdk::WithInsert for ActiveCastTableHandle<'ctx> {
+    type InsertCallbackId = ActiveCastInsertCallbackId;
+
+    fn on_insert(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> ActiveCastInsertCallbackId {
+        ActiveCastInsertCallbackId(self.imp.on_insert(Box::new(callback)))
+    }
+
+    fn remove_on_insert(&self, callback: ActiveCastInsertCallbackId) {
+        self.imp.remove_on_insert(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithDelete for ActiveCastTableHandle<'ctx> {
+    type DeleteCallbackId = ActiveCastDeleteCallbackId;
+
+    fn on_delete(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row) + Send + 'static,
+    ) -> ActiveCastDeleteCallbackId {
+        ActiveCastDeleteCallbackId(self.imp.on_delete(Box::new(callback)))
+    }
+
+    fn remove_on_delete(&self, callback: ActiveCastDeleteCallbackId) {
+        self.imp.remove_on_delete(callback.0)
+    }
+}
+
 pub struct ActiveCastUpdateCallbackId(__sdk::CallbackId);
 
 impl<'ctx> __sdk::TableWithPrimaryKey for ActiveCastTableHandle<'ctx> {
+    type UpdateCallbackId = ActiveCastUpdateCallbackId;
+
+    fn on_update(
+        &self,
+        callback: impl FnMut(&Self::EventContext, &Self::Row, &Self::Row) + Send + 'static,
+    ) -> ActiveCastUpdateCallbackId {
+        ActiveCastUpdateCallbackId(self.imp.on_update(Box::new(callback)))
+    }
+
+    fn remove_on_update(&self, callback: ActiveCastUpdateCallbackId) {
+        self.imp.remove_on_update(callback.0)
+    }
+}
+
+impl<'ctx> __sdk::WithUpdate for ActiveCastTableHandle<'ctx> {
     type UpdateCallbackId = ActiveCastUpdateCallbackId;
 
     fn on_update(
