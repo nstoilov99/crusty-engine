@@ -1268,8 +1268,7 @@ mod tests {
 
     fn test_gpu() -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
         use crate::engine::core::{
-            create_logical_device, select_physical_device, DeviceCaps, InstanceOptions,
-            VulkanContext,
+            create_logical_device, select_physical_device, InstanceOptions, VulkanContext,
         };
         use crate::engine::rendering::common::GpuAllocator;
         use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -1286,7 +1285,7 @@ mod tests {
         let context = create_logical_device(physical_device, None)?;
         let device = context.device;
         Ok(Arc::new(GpuContext {
-            caps: DeviceCaps::new(device.physical_device()),
+            caps: context.caps,
             device: device.clone(),
             queue: context.queue,
             memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),

@@ -19,8 +19,13 @@ pub fn select_physical_device(
         .enumerate_physical_devices()
         .map_err(|e| format!("Failed to enumerate devices: {}", e))?;
 
+    if devices.len() == 0 {
+        return Err("No Vulkan device found".to_string());
+    }
+
     let mut report = String::new();
-    let mut usable = Vec::new();
+    let mut candidates = Vec::new();
+    let mut kinds = Vec::new();
     for device in devices {
         let can_draw = super::logical_device::graphics_queue_family(&device, surface).is_some()
             && (surface.is_none() || device.supported_extensions().khr_swapchain);
@@ -37,15 +42,14 @@ pub fn select_physical_device(
             report += &format!(": {problem}");
         }
         if can_draw {
-            usable.push((device.clone(), properties.device_type, verdict.is_ok()));
+            candidates.push(device.clone());
+            kinds.push((properties.device_type, verdict.is_ok()));
         }
     }
     println!("📊 Available GPUs:{report}");
 
-    let kinds: Vec<_> = usable.iter().map(|(_, kind, ok)| (*kind, *ok)).collect();
     match choose(&kinds) {
-        Some(index) => Ok(usable.swap_remove(index).0),
-        None if report.is_empty() => Err("No Vulkan device found".to_string()),
+        Some(index) => Ok(candidates.swap_remove(index)),
         None if kinds.iter().any(|(_, ok)| *ok) => Err(format!(
             "No suitable GPU found:{report}\nA CPU device does not stand in for a GPU."
         )),

@@ -12,8 +12,8 @@ use crate::engine::core::swapchain::{
     create_swapchain, create_swapchain_with_present_mode, SwapchainPresentModePreference,
 };
 use crate::engine::core::{
-    create_logical_device, select_physical_device, DeviceCaps, InstanceOptions,
-    LogicalDeviceContext, VulkanContext,
+    create_logical_device, select_physical_device, InstanceOptions, LogicalDeviceContext,
+    VulkanContext,
 };
 use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
@@ -123,9 +123,6 @@ impl Renderer {
         swapchain_state: Option<SwapchainState>,
         size: [f32; 2],
     ) -> Self {
-        let caps = DeviceCaps::new(device_context.device.physical_device());
-        println!("✓ Selected GPU: {caps}");
-
         let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
             device_context.device.clone(),
             Default::default(),
@@ -137,7 +134,7 @@ impl Renderer {
         ));
 
         let gpu = Arc::new(super::gpu_context::GpuContext {
-            caps,
+            caps: device_context.caps,
             device: device_context.device,
             queue: device_context.queue,
             memory_allocator,
