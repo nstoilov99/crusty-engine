@@ -163,26 +163,37 @@ mod tests {
         assert!(client_protocol(crate::project::root()).expect("found") >= 7);
     }
 
+    /// Everything that names the local server without asking for it here. Not
+    /// project.ron and the layout: the editor saves other choices to them.
     #[test]
-    fn arguments() {
-        let default = args("").expect("valid");
-        assert!(!default.wipe && !default.stop);
-        // Everything that names the local server without asking for it here. Not
-        // project.ron and the layout: the editor saves other choices to them.
-        let (port, module) = (default.port.to_string(), default.module);
-        for file in [
-            "game_shared/src/net/local.rs",
-            "scripts/export_windows.ps1",
-            "scripts/export_windows.sh",
-            "scripts/host_local.ps1",
-            "tools/net_bots/run_scenarios.ps1",
-            "tools/net_bots/tick_stats.ps1",
+    fn every_default_is_this_server() {
+        let Args { port, module, .. } = args("").expect("valid");
+        for (file, port) in [
+            (
+                "game_shared/src/net/local.rs",
+                format!("127.0.0.1:{port}\""),
+            ),
+            ("scripts/export_windows.ps1", format!("127.0.0.1:{port}\"")),
+            ("scripts/export_windows.sh", format!("127.0.0.1:{port}\"")),
+            ("scripts/host_local.ps1", format!("$Port = {port}\n")),
+            (
+                "tools/net_bots/run_scenarios.ps1",
+                format!("127.0.0.1:{port}\""),
+            ),
+            ("tools/net_bots/tick_stats.ps1", format!("$Port = {port}\n")),
         ] {
             let text = fs::read_to_string(crate::project::root().join(file)).expect(file);
+            let text = text.replace('\r', "");
             assert!(text.contains(&port), "{file}: another port");
             let module = format!("\"{module}\"");
             assert!(text.contains(&module), "{file}: another database");
         }
+    }
+
+    #[test]
+    fn arguments() {
+        let default = args("").expect("valid");
+        assert!(!default.wipe && !default.stop);
         let all = args("--module test --port 3200 --wipe").expect("valid");
         assert_eq!(
             (all.module.as_str(), all.port, all.wipe),
