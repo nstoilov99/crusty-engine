@@ -4883,6 +4883,11 @@ impl App {
         if let Some(entity) = self.editor.scene.hierarchy_panel.take_delete_request() {
             self.delete_undoable(&[entity], "Delete");
         }
+        // Both panels write to the world directly, with no undo entry yet.
+        let hierarchy_edit = self.editor.scene.hierarchy_panel.take_edited_scene();
+        if self.editor.scene.inspector_panel.take_edited_scene() || hierarchy_edit {
+            self.editor.scene.command_history.mark_dirty();
+        }
         self.handle_frame_input(&crusty_result);
 
         // Live-apply + debounced autosave of editor preferences (M10 P7).

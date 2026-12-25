@@ -21,9 +21,8 @@ use super::hierarchy_panel::{
 use super::icon_classes::ChromeState;
 use super::widgets::IconRegistry;
 use super::Selection;
-use crate::engine::ecs::hierarchy::{can_set_parent, set_parent};
+use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::{EntityGuid, Name, Transform};
 
 /// dnd payload carried while a hierarchy row is dragged.
 struct DragEntity(Entity);
@@ -615,13 +614,7 @@ fn render_row(
         }
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
             if ui.menu_item("Add Child") {
-                let child = world.spawn((
-                    Transform::default(),
-                    Name::new("New Child"),
-                    EntityGuid::new(),
-                ));
-                set_parent(world, child, entity);
-                panel.expanded.insert(entity_id);
+                panel.add_child(world, entity);
             }
             if ui.menu_item("Rename") {
                 panel.start_rename(world, entity);

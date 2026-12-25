@@ -17,7 +17,7 @@ use log;
 use std::fs;
 
 /// Serialize a single entity to EntityData
-fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
+pub fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
     let mut components = Vec::new();
 
     // Get entity name first
