@@ -569,8 +569,10 @@ impl RenderThread {
             let timer_start = match deferred_renderer.record_timer_start() {
                 Ok(start) => start,
                 Err(e) => {
+                    // Not drawn: reading the marks back would wait for one
+                    // that was never written.
                     ack.fail(format!("timing the frame failed: {e}"));
-                    None
+                    continue;
                 }
             };
             if is_editor {
@@ -777,7 +779,10 @@ impl RenderThread {
                         Some(Ok((pool, query))) => unsafe {
                             crusty_r.timestamp_next_frame(pool, query)
                         },
-                        Some(Err(e)) => ack.fail(format!("timing the UI failed: {e}")),
+                        Some(Err(e)) => {
+                            ack.fail(format!("timing the UI failed: {e}"));
+                            continue;
+                        }
                         None => {}
                     }
                     match crusty_r.render(target_image.clone(), paint, None, None) {
