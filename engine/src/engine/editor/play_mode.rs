@@ -129,14 +129,14 @@ mod tests {
     use super::rebuild_physics;
     use crate::engine::ecs::components::Transform;
     use crate::engine::physics::{Collider, PhysicsWorld, RigidBody};
+    use glam::Vec3;
     use hecs::World;
-    use nalgebra_glm as glm;
 
     #[test]
     fn rebuild_physics_re_registers_bodies_with_stale_handles() {
         let mut world = World::new();
         let entity = world.spawn((
-            Transform::new(glm::vec3(0.0, 0.0, 5.0)),
+            Transform::new(Vec3::new(0.0, 0.0, 5.0)),
             RigidBody::dynamic(),
             Collider::cuboid(0.5, 0.5, 0.5),
         ));

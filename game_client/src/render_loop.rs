@@ -2,8 +2,8 @@
 //!
 //! Handles mesh/light data preparation, swapchain management, and frame rendering.
 
+use glam::{Mat4, Vec3};
 use hecs::World;
-use nalgebra_glm as glm;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::SkeletonInstance;
@@ -220,10 +220,7 @@ pub fn prepare_mesh_data(
             };
 
         let model_matrix = transform_cache.get_render(entity);
-        let glam_model = glam::Mat4::from_cols_array_2d(&unsafe {
-            std::mem::transmute::<nalgebra_glm::Mat4, [[f32; 4]; 4]>(model_matrix)
-        });
-        let model_array: [[f32; 4]; 4] = unsafe { std::mem::transmute(model_matrix) };
+        let model_array = model_matrix.to_cols_array_2d();
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
@@ -258,7 +255,7 @@ pub fn prepare_mesh_data(
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
                 let local_aabb = Aabb::new(gpu_mesh.aabb_min, gpu_mesh.aabb_max);
-                let world_aabb = local_aabb.transformed(&glam_model);
+                let world_aabb = local_aabb.transformed(&model_matrix);
                 let in_camera = camera_frustum.contains_aabb(world_aabb.min, world_aabb.max);
 
                 // Resolve material descriptor set from cache, falling back to
@@ -370,22 +367,16 @@ pub fn prepare_mesh_data(
     skinning.end_frame()
 }
 
-fn compute_light_vp(light_dir_render: glm::Vec3) -> glam::Mat4 {
-    let dir =
-        glam::Vec3::new(light_dir_render.x, light_dir_render.y, light_dir_render.z).normalize();
+fn compute_light_vp(light_dir_render: Vec3) -> Mat4 {
+    let dir = light_dir_render.normalize();
     let distance = 100.0;
     let half_size = 50.0;
-    let light_pos = glam::Vec3::ZERO - dir * distance;
+    let light_pos = Vec3::ZERO - dir * distance;
 
-    let up = if dir.y.abs() > 0.99 {
-        glam::Vec3::X
-    } else {
-        glam::Vec3::Y
-    };
+    let up = if dir.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
 
-    let view = glam::Mat4::look_at_rh(light_pos, glam::Vec3::ZERO, up);
-    let proj =
-        glam::Mat4::orthographic_rh(-half_size, half_size, -half_size, half_size, 0.1, 200.0);
+    let view = Mat4::look_at_rh(light_pos, Vec3::ZERO, up);
+    let proj = Mat4::orthographic_rh(-half_size, half_size, -half_size, half_size, 0.1, 200.0);
     proj * view
 }
 
@@ -393,7 +384,7 @@ fn compute_light_vp(light_dir_render: glm::Vec3) -> glam::Mat4 {
 pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformData {
     rust_engine::profile_scope!("prepare_light_data");
 
-    let identity: [[f32; 4]; 4] = glam::Mat4::IDENTITY.to_cols_array_2d();
+    let identity: [[f32; 4]; 4] = Mat4::IDENTITY.to_cols_array_2d();
     let camera_pos = renderer.camera_3d.position;
     let mut light_data = LightUniformData {
         camera_position: [camera_pos.x, camera_pos.y, camera_pos.z],
@@ -408,7 +399,9 @@ pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformDat
     };
 
     if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
-        let direction = glm::normalize(&render_adapter::direction_to_render(&dir_light.direction));
+        let direction = render_adapter::direction_to_render(&dir_light.direction);
+        // Not `normalize`, which rounds differently: the goldens are exact.
+        let direction = direction / direction.length();
         light_data.directional_light_dir = [direction.x, direction.y, direction.z];
         light_data.directional_light_color =
             [dir_light.color.x, dir_light.color.y, dir_light.color.z];
@@ -609,8 +602,7 @@ pub fn prepare_plankton_data(
 
         let world_matrix_zup = transform_cache.get_world(entity);
         let world_matrix_yup = render_adapter::world_matrix_to_render(&world_matrix_zup);
-        let model_array: [[f32; 4]; 4] =
-            unsafe { std::mem::transmute::<nalgebra_glm::Mat4, [[f32; 4]; 4]>(world_matrix_yup) };
+        let model_array = world_matrix_yup.to_cols_array_2d();
 
         // Extract module values with defaults
         let gravity_raw = effect.gravity().unwrap_or([0.0, 0.0, 0.0]);
@@ -624,14 +616,14 @@ pub fn prepare_plankton_data(
         let (size_start, size_end) = effect.size_over_life().unwrap_or((0.1, 0.0));
 
         // Convert Z-up force vectors to Y-up render space
-        let gravity_yup = render_adapter::direction_to_render(&glm::vec3(
+        let gravity_yup = render_adapter::direction_to_render(&Vec3::new(
             gravity_raw[0],
             gravity_raw[1],
             gravity_raw[2],
         ));
         let wind_yup =
-            render_adapter::direction_to_render(&glm::vec3(wind_raw[0], wind_raw[1], wind_raw[2]));
-        let vel_yup = render_adapter::direction_to_render(&glm::vec3(
+            render_adapter::direction_to_render(&Vec3::new(wind_raw[0], wind_raw[1], wind_raw[2]));
+        let vel_yup = render_adapter::direction_to_render(&Vec3::new(
             effect.initial_velocity[0],
             effect.initial_velocity[1],
             effect.initial_velocity[2],

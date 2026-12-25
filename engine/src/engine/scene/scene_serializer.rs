@@ -11,9 +11,9 @@ use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use log;
-use nalgebra_glm as glm;
 use std::fs;
 
 /// Serialize a single entity to EntityData
@@ -41,10 +41,10 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
                 transform.position.z,
             ],
             rotation: [
-                transform.rotation.coords.x,
-                transform.rotation.coords.y,
-                transform.rotation.coords.z,
-                transform.rotation.coords.w,
+                transform.rotation.x,
+                transform.rotation.y,
+                transform.rotation.z,
+                transform.rotation.w,
             ],
             scale: [transform.scale.x, transform.scale.y, transform.scale.z],
         });
@@ -479,11 +479,11 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 scale,
             } => {
                 // Create quaternion from [x, y, z, w] array
-                let quat = glm::Quat::new(rotation[3], rotation[0], rotation[1], rotation[2]); // w, x, y, z
+                let quat = Quat::from_array(*rotation);
                 let transform = Transform {
-                    position: glm::vec3(position[0], position[1], position[2]),
+                    position: Vec3::new(position[0], position[1], position[2]),
                     rotation: quat,
-                    scale: glm::vec3(scale[0], scale[1], scale[2]),
+                    scale: Vec3::new(scale[0], scale[1], scale[2]),
                 };
                 builder.add(transform);
             }
@@ -551,8 +551,8 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 shadow_bias,
             } => {
                 builder.add(DirectionalLight {
-                    direction: glm::vec3(direction[0], direction[1], direction[2]),
-                    color: glm::vec3(color[0], color[1], color[2]),
+                    direction: Vec3::new(direction[0], direction[1], direction[2]),
+                    color: Vec3::new(color[0], color[1], color[2]),
                     intensity: *intensity,
                     shadow_enabled: *shadow_enabled,
                     shadow_bias: *shadow_bias,
@@ -566,7 +566,7 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 falloff,
             } => {
                 builder.add(PointLight {
-                    color: glm::vec3(color[0], color[1], color[2]),
+                    color: Vec3::new(color[0], color[1], color[2]),
                     intensity: *intensity,
                     radius: *radius,
                     shadow_enabled: *shadow_enabled,
@@ -612,7 +612,7 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 builder.add(PhysCollider {
                     shape: match shape {
                         ColliderShapeData::Cuboid { half_extents } => ColliderShape::Cuboid {
-                            half_extents: glm::vec3(
+                            half_extents: Vec3::new(
                                 half_extents[0],
                                 half_extents[1],
                                 half_extents[2],

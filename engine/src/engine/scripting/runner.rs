@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use nalgebra_glm as glm;
+use glam::{Quat, Vec3};
 #[cfg(not(feature = "editor"))]
 use node_graph_exec::tick;
 use node_graph_exec::{
@@ -382,12 +382,7 @@ impl WorldRead for LiveWorld<'_> {
         let t = self.world.get::<&Transform>(e).ok()?;
         Some(TransformSnapshot {
             position: [t.position.x, t.position.y, t.position.z],
-            rotation: [
-                t.rotation.coords.x,
-                t.rotation.coords.y,
-                t.rotation.coords.z,
-                t.rotation.coords.w,
-            ],
+            rotation: [t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w],
             scale: [t.scale.x, t.scale.y, t.scale.z],
         })
     }
@@ -871,7 +866,7 @@ impl GraphScriptRunnerSystem {
             Effect::SetPosition { entity, position } => {
                 if let Some(e) = resolve(world, *entity) {
                     if let Ok(mut t) = world.get::<&mut Transform>(e) {
-                        t.position = glm::vec3(position[0], position[1], position[2]);
+                        t.position = Vec3::new(position[0], position[1], position[2]);
                     }
                     let _ = world.insert_one(e, TransformDirty);
                 }
@@ -879,7 +874,8 @@ impl GraphScriptRunnerSystem {
             Effect::SetRotation { entity, rotation } => {
                 if let Some(e) = resolve(world, *entity) {
                     if let Ok(mut t) = world.get::<&mut Transform>(e) {
-                        t.rotation = glm::quat(rotation[0], rotation[1], rotation[2], rotation[3]);
+                        t.rotation =
+                            Quat::from_xyzw(rotation[0], rotation[1], rotation[2], rotation[3]);
                     }
                     let _ = world.insert_one(e, TransformDirty);
                 }
@@ -887,7 +883,7 @@ impl GraphScriptRunnerSystem {
             Effect::SetScale { entity, scale } => {
                 if let Some(e) = resolve(world, *entity) {
                     if let Ok(mut t) = world.get::<&mut Transform>(e) {
-                        t.scale = glm::vec3(scale[0], scale[1], scale[2]);
+                        t.scale = Vec3::new(scale[0], scale[1], scale[2]);
                     }
                     let _ = world.insert_one(e, TransformDirty);
                 }
@@ -938,7 +934,7 @@ impl GraphScriptRunnerSystem {
             if world.get::<&EntityGuid>(entity).is_err() {
                 let _ = world.insert_one(entity, EntityGuid::new());
             }
-            let position = glm::vec3(
+            let position = Vec3::new(
                 s.transform.position[0],
                 s.transform.position[1],
                 s.transform.position[2],

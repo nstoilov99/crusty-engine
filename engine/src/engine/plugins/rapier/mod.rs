@@ -131,7 +131,7 @@ mod tests {
     fn world_with_a_body() -> hecs::World {
         let mut world = hecs::World::new();
         world.spawn((
-            Transform::new(nalgebra_glm::vec3(0.0, 0.0, 5.0)),
+            Transform::new(glam::Vec3::new(0.0, 0.0, 5.0)),
             RigidBody::dynamic(),
             Collider::cuboid(0.5, 0.5, 0.5),
         ));

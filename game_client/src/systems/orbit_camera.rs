@@ -16,7 +16,7 @@
 //! and before transform propagation (the viewport follows this frame).
 
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
-use nalgebra_glm as glm;
+use glam::{Quat, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::components::{Camera, EntityGuid, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::mark_transform_dirty;
@@ -24,6 +24,7 @@ use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
 use rust_engine::engine::input::subsystem::InputSubsystem;
+use rust_engine::engine::math::rotation;
 use rust_engine::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
 use rust_engine::InputManager;
 use uuid::Uuid;
@@ -41,7 +42,7 @@ const GRAPH_SCRIPT_RUNNER: &str = "GraphScriptRunnerSystem";
 
 /// What the camera needs from the entity it follows.
 struct Target {
-    position: glm::Vec3,
+    position: Vec3,
     body: Option<RigidBodyHandle>,
     look_action: String,
 }
@@ -173,22 +174,22 @@ fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
 
 /// Unit view direction for a heading `yaw` (0 = +X) and elevation `pitch`
 /// (positive = up), Z-up.
-pub fn forward(yaw: f32, pitch: f32) -> glm::Vec3 {
+pub fn forward(yaw: f32, pitch: f32) -> Vec3 {
     let (sy, cy) = yaw.sin_cos();
     let (sp, cp) = pitch.sin_cos();
-    glm::vec3(cp * cy, cp * sy, sp)
+    Vec3::new(cp * cy, cp * sy, sp)
 }
 
 /// Camera right for a heading `yaw`: +Y at yaw 0.
-pub fn right(yaw: f32) -> glm::Vec3 {
+pub fn right(yaw: f32) -> Vec3 {
     let (sy, cy) = yaw.sin_cos();
-    glm::vec3(-sy, cy, 0.0)
+    Vec3::new(-sy, cy, 0.0)
 }
 
 /// Pivot: `pivot_height` above the target's origin, `shoulder` along the
 /// camera's right.
-pub fn boom_pivot(target: glm::Vec3, yaw: f32, pivot_height: f32, shoulder: f32) -> glm::Vec3 {
-    target + glm::vec3(0.0, 0.0, pivot_height) + right(yaw) * shoulder
+pub fn boom_pivot(target: Vec3, yaw: f32, pivot_height: f32, shoulder: f32) -> Vec3 {
+    target + Vec3::new(0.0, 0.0, pivot_height) + right(yaw) * shoulder
 }
 
 /// Shortest boom a wall can push the camera to (`min_distance` is the
@@ -208,11 +209,13 @@ pub fn boom_length(distance: f32, hit_distance: Option<f32>) -> f32 {
 
 /// Roll-free rotation aiming local +X along `forward(yaw, pitch)` with local
 /// +Y kept horizontal (the render side reads forward from local +X).
-pub fn look_rotation(yaw: f32, pitch: f32) -> glm::Quat {
+pub fn look_rotation(yaw: f32, pitch: f32) -> Quat {
     // Pitch about local Y first (positive pitch = nose up = rotate X toward
     // +Z, which is a negative rotation about +Y), then yaw about world Z.
-    glm::quat_angle_axis(yaw, &glm::vec3(0.0, 0.0, 1.0))
-        * glm::quat_angle_axis(-pitch, &glm::vec3(0.0, 1.0, 0.0))
+    rotation::quat_mul(
+        Quat::from_axis_angle(Vec3::Z, yaw),
+        Quat::from_axis_angle(Vec3::Y, -pitch),
+    )
 }
 
 /// Clamp a pitch in radians to degree limits.
@@ -230,28 +233,25 @@ mod tests {
     use super::*;
     use std::f32::consts::FRAC_PI_2;
 
-    fn close(a: glm::Vec3, b: glm::Vec3) -> bool {
-        (a - b).norm() < 1e-5
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
     }
 
     #[test]
     fn forward_and_right_follow_the_zup_convention() {
-        assert!(close(forward(0.0, 0.0), glm::vec3(1.0, 0.0, 0.0)));
-        assert!(close(forward(FRAC_PI_2, 0.0), glm::vec3(0.0, 1.0, 0.0)));
-        assert!(
-            close(forward(0.0, FRAC_PI_2), glm::vec3(0.0, 0.0, 1.0)),
-            "pitch up is +Z"
-        );
-        assert!(close(right(0.0), glm::vec3(0.0, 1.0, 0.0)));
-        assert!(close(right(FRAC_PI_2), glm::vec3(-1.0, 0.0, 0.0)));
+        assert!(close(forward(0.0, 0.0), Vec3::X));
+        assert!(close(forward(FRAC_PI_2, 0.0), Vec3::Y));
+        assert!(close(forward(0.0, FRAC_PI_2), Vec3::Z), "pitch up is +Z");
+        assert!(close(right(0.0), Vec3::Y));
+        assert!(close(right(FRAC_PI_2), Vec3::NEG_X));
     }
 
     #[test]
     fn pivot_is_above_and_to_the_right_of_the_target() {
-        let p = boom_pivot(glm::vec3(1.0, 2.0, 0.0), 0.0, 1.4, 0.4);
-        assert!(close(p, glm::vec3(1.0, 2.4, 1.4)));
-        let p = boom_pivot(glm::vec3(0.0, 0.0, 0.0), FRAC_PI_2, 1.4, 0.4);
-        assert!(close(p, glm::vec3(-0.4, 0.0, 1.4)));
+        let p = boom_pivot(Vec3::new(1.0, 2.0, 0.0), 0.0, 1.4, 0.4);
+        assert!(close(p, Vec3::new(1.0, 2.4, 1.4)));
+        let p = boom_pivot(Vec3::ZERO, FRAC_PI_2, 1.4, 0.4);
+        assert!(close(p, Vec3::new(-0.4, 0.0, 1.4)));
     }
 
     #[test]
@@ -274,23 +274,23 @@ mod tests {
     fn look_rotation_aims_local_x_at_forward_and_stays_level() {
         for (yaw, pitch) in [(0.0, 0.0), (0.7, 0.3), (-2.0, -0.9), (3.0, 1.1)] {
             let q = look_rotation(yaw, pitch);
-            let fwd = glm::quat_rotate_vec3(&q, &glm::vec3(1.0, 0.0, 0.0));
+            let fwd = rotation::rotate(q, Vec3::X);
             assert!(
                 close(fwd, forward(yaw, pitch)),
                 "yaw {yaw} pitch {pitch}: {fwd:?}"
             );
-            let rgt = glm::quat_rotate_vec3(&q, &glm::vec3(0.0, 1.0, 0.0));
+            let rgt = rotation::rotate(q, Vec3::Y);
             assert!(close(rgt, right(yaw)), "right stays horizontal: {rgt:?}");
-            let up = glm::quat_rotate_vec3(&q, &glm::vec3(0.0, 0.0, 1.0));
+            let up = rotation::rotate(q, Vec3::Z);
             assert!(up.z > 0.0, "never upside down");
         }
     }
 
     #[test]
     fn camera_sits_behind_the_pivot() {
-        let pivot = boom_pivot(glm::vec3(0.0, 0.0, 0.0), 0.0, 1.4, 0.0);
+        let pivot = boom_pivot(Vec3::ZERO, 0.0, 1.4, 0.0);
         let cam = pivot - forward(0.0, 0.0) * 3.5;
-        assert!(close(cam, glm::vec3(-3.5, 0.0, 1.4)));
+        assert!(close(cam, Vec3::new(-3.5, 0.0, 1.4)));
     }
 
     #[test]

@@ -642,12 +642,8 @@ impl StandaloneApp {
             }
             let render_mat = cache.get_render(entity);
 
-            let pos = glam::Vec3::new(render_mat[(0, 3)], render_mat[(1, 3)], render_mat[(2, 3)]);
-            let forward = glam::Vec3::new(
-                -render_mat[(0, 2)],
-                -render_mat[(1, 2)],
-                -render_mat[(2, 2)],
-            );
+            let pos = render_mat.w_axis.truncate();
+            let forward = -render_mat.z_axis.truncate();
 
             renderer.camera_3d.position = pos;
             renderer.camera_3d.target = pos + forward;
@@ -853,10 +849,7 @@ impl StandaloneApp {
         }
         if let Some((path, dt)) = &self.camera_path {
             let (from, to) = path.at(self.frame_number as f32 * dt);
-            let to_render = |p: glam::Vec3| {
-                let p = render_adapter::position_to_render(&nalgebra_glm::vec3(p.x, p.y, p.z));
-                glam::Vec3::new(p.x, p.y, p.z)
-            };
+            let to_render = |p: glam::Vec3| render_adapter::position_to_render(&p);
             self.renderer.camera_3d.position = to_render(from);
             self.renderer.camera_3d.target = to_render(to);
         }

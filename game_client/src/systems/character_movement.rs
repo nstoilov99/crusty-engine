@@ -17,13 +17,14 @@
 //! simulation will actually integrate, not the render frame (P6, F3/F4).
 
 use game_shared::components::{jump_velocity, CharacterMovement};
-use nalgebra_glm as glm;
+use glam::{Quat, Vec2, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::components::{Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::mark_transform_dirty;
 use rust_engine::engine::ecs::resources::{Resources, Time};
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
+use rust_engine::engine::math::rotation;
 use rust_engine::engine::physics::{Collider, ColliderShape, PhysicsWorld, RigidBody};
 use std::f32::consts::{PI, TAU};
 
@@ -65,7 +66,7 @@ impl System for CharacterMovementSystem {
         // fixed step this frame releases, not just one.
         let fixed_dt = physics.integration_horizon(dt);
         let gravity_z = physics.gravity().z;
-        let down = glm::vec3(0.0, 0.0, -1.0);
+        let down = Vec3::NEG_Z;
         let mut turned: Vec<hecs::Entity> = Vec::new();
 
         for (entity, (transform, rb, cm, collider)) in world.query_mut::<(
@@ -97,16 +98,16 @@ impl System for CharacterMovementSystem {
 
             let target_speed = if cm.run { cm.run_speed } else { cm.walk_speed };
             let has_input = cm.desired_dir[0] != 0.0 || cm.desired_dir[1] != 0.0;
-            let desired = glm::vec2(cm.desired_dir[0], cm.desired_dir[1]) * target_speed;
+            let desired = Vec2::new(cm.desired_dir[0], cm.desired_dir[1]) * target_speed;
             let xy = accelerate_toward(
-                glm::vec2(vel.x, vel.y),
+                Vec2::new(vel.x, vel.y),
                 desired,
                 cm.accel,
                 cm.decel,
                 grounded,
                 dt,
             );
-            let speed = xy.norm();
+            let speed = xy.length();
 
             let mut vz = vel.z;
             let feet_z = centre.z - feet;
@@ -149,15 +150,15 @@ impl System for CharacterMovementSystem {
                     let mut follow = hit.normal;
                     let mut snap = true;
                     if speed > MIN_STEP_SPEED {
-                        let heading = glm::vec3(xy.x / speed, xy.y / speed, 0.0);
-                        let knee = centre - glm::vec3(0.0, 0.0, feet - KNEE_ABOVE_FEET);
+                        let heading = Vec3::new(xy.x / speed, xy.y / speed, 0.0);
+                        let knee = centre - Vec3::new(0.0, 0.0, feet - KNEE_ABOVE_FEET);
                         let ahead =
                             physics.raycast_filtered(knee, heading, STEP_PROBE_LEN, Some(handle));
                         match ahead {
                             Some(h) if is_step_face(&h.normal) => {
                                 // A steep face at knee height: a step if the
                                 // same probe at `step_height` is clear.
-                                let step = centre - glm::vec3(0.0, 0.0, feet - cm.step_height);
+                                let step = centre - Vec3::new(0.0, 0.0, feet - cm.step_height);
                                 let step_clear = physics
                                     .raycast_filtered(step, heading, STEP_PROBE_LEN, Some(handle))
                                     .is_none();
@@ -165,7 +166,7 @@ impl System for CharacterMovementSystem {
                                     // Find the step's top: probe down from
                                     // just above step height, ahead of the body.
                                     let above = centre + heading * STEP_PROBE_LEN
-                                        - glm::vec3(0.0, 0.0, feet - cm.step_height - 0.01);
+                                        - Vec3::new(0.0, 0.0, feet - cm.step_height - 0.01);
                                     let top = physics
                                         .raycast_filtered(
                                             above,
@@ -217,7 +218,7 @@ impl System for CharacterMovementSystem {
             }
             cm.jump_requested = false;
 
-            let new_vel = glm::vec3(xy.x, xy.y, vz);
+            let new_vel = Vec3::new(xy.x, xy.y, vz);
             physics.set_linear_velocity(handle, new_vel);
             // Frictionless while moving (no dragging on risers and edges),
             // grippy the moment input stops (no sliding off tread edges or
@@ -233,7 +234,7 @@ impl System for CharacterMovementSystem {
                     xy.y.atan2(xy.x),
                     cm.turn_rate_deg.to_radians() * dt,
                 );
-                let rot = glm::quat_angle_axis(yaw, &glm::vec3(0.0, 0.0, 1.0));
+                let rot = Quat::from_axis_angle(Vec3::Z, yaw);
                 transform.rotation = rot;
                 // The step copies the body's rotation back into the
                 // transform, so the body must carry the new yaw too.
@@ -280,21 +281,21 @@ impl CharacterMovementSystem {
 /// input, at `decel` when coasting to a stop on the ground. Airborne with no
 /// input the velocity is kept — braking mid-jump would kill the arc.
 pub fn accelerate_toward(
-    current: glm::Vec2,
-    desired: glm::Vec2,
+    current: Vec2,
+    desired: Vec2,
     accel: f32,
     decel: f32,
     grounded: bool,
     dt: f32,
-) -> glm::Vec2 {
-    let has_input = desired.norm_squared() > 1e-6;
+) -> Vec2 {
+    let has_input = desired.length_squared() > 1e-6;
     let rate = match (has_input, grounded) {
         (true, _) => accel,
         (false, true) => decel,
         (false, false) => return current,
     };
     let delta = desired - current;
-    let dist = delta.norm();
+    let dist = delta.length();
     let max_step = rate * dt;
     if dist <= max_step {
         desired
@@ -325,7 +326,7 @@ pub fn feet_below_centre(collider: Option<&Collider>) -> f32 {
 /// capsule rests on a plane with unit `normal`: the contact sits off-axis on
 /// a slope, so the straight-down distance grows by `radius (1/n.z − 1)`.
 /// Walls (too steep) return `feet` unchanged.
-pub fn feet_on_slope(feet: f32, radius: f32, normal: &glm::Vec3) -> f32 {
+pub fn feet_on_slope(feet: f32, radius: f32, normal: &Vec3) -> f32 {
     if normal.z < MIN_WALKABLE_NZ {
         return feet;
     }
@@ -334,14 +335,14 @@ pub fn feet_on_slope(feet: f32, radius: f32, normal: &glm::Vec3) -> f32 {
 
 /// A knee-probe hit counts as a step face only when it is too steep to
 /// walk; a walkable slope ahead is ridden by the slope projection instead.
-pub fn is_step_face(normal: &glm::Vec3) -> bool {
+pub fn is_step_face(normal: &Vec3) -> bool {
     normal.z < MIN_WALKABLE_NZ
 }
 
 /// Vertical velocity that keeps a horizontal velocity on the ground plane
 /// with unit `normal` (uphill positive, downhill negative). Too-steep
 /// normals are walls: the current `vz` is kept.
-pub fn slope_vz(xy: &glm::Vec2, normal: &glm::Vec3, current_vz: f32) -> f32 {
+pub fn slope_vz(xy: &Vec2, normal: &Vec3, current_vz: f32) -> f32 {
     if normal.z < MIN_WALKABLE_NZ {
         return current_vz;
     }
@@ -388,8 +389,8 @@ pub fn turn_toward(yaw: f32, target: f32, max_delta: f32) -> f32 {
 }
 
 /// Heading of a Z-up rotation: the angle of its rotated +X in the XY plane.
-pub fn yaw_of(rotation: &glm::Quat) -> f32 {
-    let fwd = glm::quat_rotate_vec3(rotation, &glm::vec3(1.0, 0.0, 0.0));
+pub fn yaw_of(rotation: &Quat) -> f32 {
+    let fwd = rotation::rotate(*rotation, Vec3::X);
     fwd.y.atan2(fwd.x)
 }
 
@@ -404,34 +405,27 @@ mod tests {
 
     #[test]
     fn accelerates_toward_desired_and_snaps_when_close() {
-        let v = accelerate_toward(
-            glm::vec2(0.0, 0.0),
-            glm::vec2(4.0, 0.0),
-            20.0,
-            30.0,
-            true,
-            0.1,
-        );
+        let v = accelerate_toward(Vec2::ZERO, Vec2::new(4.0, 0.0), 20.0, 30.0, true, 0.1);
         assert!((v.x - 2.0).abs() < 1e-5 && v.y.abs() < 1e-5, "{v:?}");
-        let v = accelerate_toward(v, glm::vec2(4.0, 0.0), 20.0, 30.0, true, 0.5);
+        let v = accelerate_toward(v, Vec2::new(4.0, 0.0), 20.0, 30.0, true, 0.5);
         assert_eq!(
             v,
-            glm::vec2(4.0, 0.0),
+            Vec2::new(4.0, 0.0),
             "reaches the target without overshoot"
         );
     }
 
     #[test]
     fn decelerates_on_ground_and_coasts_in_air() {
-        let moving = glm::vec2(3.0, 0.0);
-        let v = accelerate_toward(moving, glm::vec2(0.0, 0.0), 20.0, 30.0, true, 0.05);
+        let moving = Vec2::new(3.0, 0.0);
+        let v = accelerate_toward(moving, Vec2::ZERO, 20.0, 30.0, true, 0.05);
         assert!(
             (v.x - 1.5).abs() < 1e-5,
             "decel 30 * 0.05 = 1.5 m/s off: {v:?}"
         );
-        let v = accelerate_toward(moving, glm::vec2(0.0, 0.0), 20.0, 30.0, false, 0.05);
+        let v = accelerate_toward(moving, Vec2::ZERO, 20.0, 30.0, false, 0.05);
         assert_eq!(v, moving, "no input in the air keeps the velocity");
-        let v = accelerate_toward(moving, glm::vec2(0.0, 1.0), 20.0, 30.0, false, 0.05);
+        let v = accelerate_toward(moving, Vec2::new(0.0, 1.0), 20.0, 30.0, false, 0.05);
         assert!(v.y > 0.0, "air control with input still steers");
     }
 
@@ -453,7 +447,7 @@ mod tests {
     #[test]
     fn yaw_of_zup_rotation_roundtrips() {
         for deg in [-170.0_f32, -45.0, 0.0, 30.0, 120.0] {
-            let q = glm::quat_angle_axis(deg.to_radians(), &glm::vec3(0.0, 0.0, 1.0));
+            let q = Quat::from_axis_angle(Vec3::Z, deg.to_radians());
             assert!((yaw_of(&q) - deg.to_radians()).abs() < 1e-5, "{deg}");
         }
     }
@@ -469,18 +463,18 @@ mod tests {
 
     #[test]
     fn slope_projection_rides_the_ground_and_ignores_walls() {
-        let flat = glm::vec3(0.0, 0.0, 1.0);
-        assert_eq!(slope_vz(&glm::vec2(3.0, 0.0), &flat, -5.0), 0.0);
+        let flat = Vec3::Z;
+        assert_eq!(slope_vz(&Vec2::new(3.0, 0.0), &flat, -5.0), 0.0);
         // 30° ramp rising along +X: normal tilts back toward -X.
         let a = 30.0_f32.to_radians();
-        let ramp = glm::vec3(-a.sin(), 0.0, a.cos());
-        let up = slope_vz(&glm::vec2(4.5, 0.0), &ramp, 0.0);
+        let ramp = Vec3::new(-a.sin(), 0.0, a.cos());
+        let up = slope_vz(&Vec2::new(4.5, 0.0), &ramp, 0.0);
         assert!((up - 4.5 * a.tan()).abs() < 1e-4, "uphill vz {up}");
-        let down = slope_vz(&glm::vec2(-4.5, 0.0), &ramp, 0.0);
+        let down = slope_vz(&Vec2::new(-4.5, 0.0), &ramp, 0.0);
         assert!((down + 4.5 * a.tan()).abs() < 1e-4, "downhill vz {down}");
-        let wall = glm::vec3(-1.0, 0.0, 0.1);
+        let wall = Vec3::new(-1.0, 0.0, 0.1);
         assert_eq!(
-            slope_vz(&glm::vec2(1.0, 0.0), &wall, -2.0),
+            slope_vz(&Vec2::new(1.0, 0.0), &wall, -2.0),
             -2.0,
             "wall keeps vz"
         );
@@ -488,17 +482,17 @@ mod tests {
 
     #[test]
     fn slope_rest_distance_grows_with_tilt_and_steps_are_steep_faces() {
-        let flat = glm::vec3(0.0, 0.0, 1.0);
+        let flat = Vec3::Z;
         assert_eq!(feet_on_slope(0.9, 0.4, &flat), 0.9);
         let a = 30.0_f32.to_radians();
-        let ramp = glm::vec3(-a.sin(), 0.0, a.cos());
+        let ramp = Vec3::new(-a.sin(), 0.0, a.cos());
         let rest = feet_on_slope(0.9, 0.4, &ramp);
         assert!(
             (rest - (0.9 + 0.4 * (1.0 / a.cos() - 1.0))).abs() < 1e-5,
             "{rest}"
         );
         assert!(rest > 0.9 && rest < 1.0, "a few cm longer on 30°: {rest}");
-        let wall = glm::vec3(-1.0, 0.0, 0.0);
+        let wall = Vec3::NEG_X;
         assert_eq!(feet_on_slope(0.9, 0.4, &wall), 0.9, "walls are not slopes");
         assert!(is_step_face(&wall));
         assert!(!is_step_face(&ramp), "a 30° ramp is walkable, not a step");

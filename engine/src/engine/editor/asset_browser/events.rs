@@ -4,8 +4,8 @@
 //! editor panels (viewport, inspector, etc.).
 
 use crate::engine::assets::{AssetId, AssetType};
+use glam::Vec3;
 use hecs::Entity;
-use nalgebra_glm as glm;
 use std::path::PathBuf;
 
 /// Events emitted by the asset browser for other panels to handle
@@ -21,7 +21,7 @@ pub enum AssetBrowserEvent {
     AssetDroppedInViewport {
         id: AssetId,
         /// World position where the asset was dropped
-        position: glm::Vec3,
+        position: Vec3,
         /// Entity created from the drop (if successful)
         created_entity: Option<Entity>,
     },

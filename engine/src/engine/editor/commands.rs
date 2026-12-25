@@ -8,8 +8,8 @@ use crate::engine::ecs::hierarchy::despawn_recursive;
 use crate::engine::ecs::{Name, Transform};
 use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use nalgebra_glm as glm;
 
 /// Resolve an entity by its GUID string (entities are respawned across
 /// undo/redo, so commands track GUIDs instead of `Entity` ids).
@@ -172,12 +172,12 @@ impl Default for CommandHistory {
 /// Command for changing a Transform
 pub struct TransformChangeCommand {
     entity: Entity,
-    old_position: glm::Vec3,
-    old_rotation: glm::Quat,
-    old_scale: glm::Vec3,
-    new_position: glm::Vec3,
-    new_rotation: glm::Quat,
-    new_scale: glm::Vec3,
+    old_position: Vec3,
+    old_rotation: Quat,
+    old_scale: Vec3,
+    new_position: Vec3,
+    new_rotation: Quat,
+    new_scale: Vec3,
 }
 
 impl TransformChangeCommand {

@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use nalgebra_glm as glm;
+use glam::Vec3;
 use node_graph_exec::{
     compile, nodes, tick, Effect, EntityRef, GraphInstance, TickInput, TransformSnapshot, WorldRead,
 };
@@ -50,7 +50,7 @@ impl WorldRead for EntityView<'_> {
                 // this side, plain Z-up arrays on the portable one.
                 TransformSnapshot {
                     position: [t.position.x, t.position.y, t.position.z],
-                    rotation: [t.rotation.i, t.rotation.j, t.rotation.k, t.rotation.w],
+                    rotation: t.rotation.to_array(),
                     scale: [t.scale.x, t.scale.y, t.scale.z],
                 }
             }),
@@ -77,7 +77,7 @@ fn apply(world: &mut GameWorld, self_entity: hecs::Entity, effects: &[Effect]) -
                 position,
             } => {
                 if let Ok(mut t) = world.get_component_mut::<Transform>(self_entity) {
-                    t.position = glm::vec3(position[0], position[1], position[2]);
+                    t.position = Vec3::new(position[0], position[1], position[2]);
                 }
             }
             Effect::Log { text, .. } => logged.push(text.clone()),
@@ -147,7 +147,7 @@ fn graph_effects_apply_to_a_real_world() {
 
     // A real world, a real entity, a real Transform — Z-up, unconverted.
     let mut world = GameWorld::new();
-    let entity = world.spawn((Transform::new(glm::vec3(1.0, 2.0, 3.0)),));
+    let entity = world.spawn((Transform::new(Vec3::new(1.0, 2.0, 3.0)),));
 
     let mut instance = GraphInstance::new(&plan, EntityRef::SelfEntity, 0xC0FFEE);
     let mut effects: Vec<Effect> = Vec::new();
@@ -176,7 +176,7 @@ fn graph_effects_apply_to_a_real_world() {
     // engine applies the stream.
     assert_eq!(
         world.get::<Transform>(entity).unwrap().position,
-        glm::vec3(1.0, 2.0, 3.0),
+        Vec3::new(1.0, 2.0, 3.0),
         "running a graph must not touch the world by itself"
     );
 
@@ -184,7 +184,7 @@ fn graph_effects_apply_to_a_real_world() {
     assert_eq!(logged, vec!["moved"]);
     assert_eq!(
         world.get::<Transform>(entity).unwrap().position,
-        glm::vec3(4.0, 5.0, 6.0),
+        Vec3::new(4.0, 5.0, 6.0),
         "the SetPosition effect applied to the real Transform, Z-up intact"
     );
 

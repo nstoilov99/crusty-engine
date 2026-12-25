@@ -31,7 +31,7 @@ fn transform_roundtrip() {
     // Set non-default scale
     {
         let mut t = world.get::<&mut Transform>(entity).expect("transform");
-        t.scale = nalgebra_glm::vec3(0.5, 1.5, 2.5);
+        t.scale = glam::Vec3::new(0.5, 1.5, 2.5);
     }
 
     let new_world = roundtrip(&world, &[entity]);
@@ -115,8 +115,8 @@ fn directional_light_roundtrip() {
         EntityGuid::new(),
         Transform::default(),
         DirectionalLight {
-            direction: nalgebra_glm::vec3(0.0, -1.0, -0.5),
-            color: nalgebra_glm::vec3(1.0, 0.9, 0.8),
+            direction: glam::Vec3::new(0.0, -1.0, -0.5),
+            color: glam::Vec3::new(1.0, 0.9, 0.8),
             intensity: 2.5,
             shadow_enabled: true,
             shadow_bias: 0.01,
@@ -138,7 +138,7 @@ fn point_light_roundtrip() {
         EntityGuid::new(),
         Transform::default(),
         PointLight {
-            color: nalgebra_glm::vec3(1.0, 0.5, 0.0),
+            color: glam::Vec3::new(1.0, 0.5, 0.0),
             intensity: 5.0,
             radius: 20.0,
             shadow_enabled: false,

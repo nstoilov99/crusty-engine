@@ -542,12 +542,11 @@ impl BenchmarkRunner {
             }
 
             let render_mat = cache.get_render(entity);
-            let position =
-                glam::Vec3::new(render_mat[(0, 3)], render_mat[(1, 3)], render_mat[(2, 3)]);
+            let position = render_mat.w_axis.truncate();
             let forward = glam::Vec3::new(
-                -render_mat[(0, 2)],
-                -render_mat[(1, 2)],
-                -render_mat[(2, 2)],
+                -render_mat.z_axis.x,
+                -render_mat.z_axis.y,
+                -render_mat.z_axis.z,
             );
 
             renderer.camera_3d.position = position;

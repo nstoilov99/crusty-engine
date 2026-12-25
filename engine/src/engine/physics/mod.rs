@@ -11,7 +11,7 @@
 //!
 //! // Spawn an entity with physics components
 //! world.spawn((
-//!     Transform::new(glm::vec3(0.0, 10.0, 0.0)),
+//!     Transform::new(Vec3::new(0.0, 10.0, 0.0)),
 //!     RigidBody::dynamic(),
 //!     Collider::ball(1.0),
 //! ));
@@ -156,7 +156,7 @@ pub use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 
 // Serde helper for Vec3 (reused pattern from ecs/components.rs)
 pub(crate) mod vec3_serde {
-    use nalgebra_glm as glm;
+    use glam::Vec3;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -166,7 +166,7 @@ pub(crate) mod vec3_serde {
         z: f32,
     }
 
-    pub fn serialize<S>(vec: &glm::Vec3, serializer: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S>(vec: &Vec3, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -178,11 +178,11 @@ pub(crate) mod vec3_serde {
         .serialize(serializer)
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<glm::Vec3, D::Error>
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec3, D::Error>
     where
         D: Deserializer<'de>,
     {
         let s = Vec3Surrogate::deserialize(deserializer)?;
-        Ok(glm::vec3(s.x, s.y, s.z))
+        Ok(Vec3::new(s.x, s.y, s.z))
     }
 }

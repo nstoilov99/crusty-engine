@@ -27,9 +27,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{IVec2, Vec3};
+use crate::engine::math::rotation;
+use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
-use nalgebra_glm as glm;
 
 use game_shared::collision::format::{
     fnv1a_64, write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection,
@@ -142,7 +142,7 @@ fn gather_mesh_triangles(
     // (guid, mesh_path, world matrix). Entities and manifest cells merge into
     // one GUID-sorted list so source order is deterministic regardless of
     // where a mesh comes from.
-    let mut sources: Vec<(uuid::Uuid, String, glm::Mat4)> = Vec::new();
+    let mut sources: Vec<(uuid::Uuid, String, Mat4)> = Vec::new();
     let entities: Vec<(uuid::Uuid, hecs::Entity)> = world
         .query::<&EntityGuid>()
         .with::<(&MeshRenderer, &StaticCollision)>()
@@ -164,7 +164,7 @@ fn gather_mesh_triangles(
     sources.extend(
         manifest_cells
             .iter()
-            .map(|(guid, path)| (*guid, path.clone(), glm::Mat4::identity())),
+            .map(|(guid, path)| (*guid, path.clone(), Mat4::IDENTITY)),
     );
     sources.sort_by_key(|(guid, _, _)| *guid.as_bytes());
 
@@ -193,14 +193,14 @@ fn gather_mesh_triangles(
             }
             geoms
         };
-        let flip = glm::determinant(&m) < 0.0;
+        let flip = m.determinant() < 0.0;
         let mut tri_index: u32 = 0;
         for geom in geoms {
             for tri in geom.indices.as_chunks::<3>().0 {
                 let mut v = [Vec3::ZERO; 3];
                 for (k, &i) in tri.iter().enumerate() {
                     let p = geom.positions[i as usize];
-                    let w = m * glm::vec4(p.x, p.y, p.z, 1.0);
+                    let w = m * Vec4::new(p.x, p.y, p.z, 1.0);
                     v[k] = Vec3::new(w.x, w.y, w.z);
                 }
                 if flip {
@@ -246,7 +246,7 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
         };
         for (tri_index, tri) in local.into_iter().enumerate() {
             let v = tri.map(|p| {
-                let r = glm::quat_rotate_vec3(&t.rotation, &glm::vec3(p.x, p.y, p.z));
+                let r = rotation::rotate(t.rotation, Vec3::new(p.x, p.y, p.z));
                 Vec3::new(r.x + t.position.x, r.y + t.position.y, r.z + t.position.z)
             });
             out.push(SourceTri {
@@ -541,7 +541,7 @@ mod tests {
         None
     }
 
-    fn fixed_cuboid(world: &mut World, pos: glm::Vec3, half: f32) {
+    fn fixed_cuboid(world: &mut World, pos: Vec3, half: f32) {
         world.spawn((
             EntityGuid(uuid::Uuid::new_v4()),
             Transform::new(pos),
@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn cooks_fixed_cuboid_into_chunk() {
         let mut world = World::new();
-        fixed_cuboid(&mut world, glm::vec3(10.0, 10.0, 0.0), 1.0);
+        fixed_cuboid(&mut world, Vec3::new(10.0, 10.0, 0.0), 1.0);
         let cooked = cook_scene(&world, "test", &[], &mut no_models);
         assert_eq!(cooked.chunks.len(), 1);
         assert_eq!(cooked.chunks[0].0, IVec2::new(0, 0));
@@ -568,7 +568,7 @@ mod tests {
         let mut world = World::new();
         world.spawn((
             EntityGuid(uuid::Uuid::new_v4()),
-            Transform::new(glm::vec3(10.0, 10.0, 0.0)),
+            Transform::new(Vec3::new(10.0, 10.0, 0.0)),
             MeshRenderer {
                 mesh_path: "__primitive__/Cube".to_string(),
                 ..Default::default()
@@ -588,7 +588,7 @@ mod tests {
         let mut world = World::new();
         world.spawn((
             EntityGuid(guid),
-            Transform::new(glm::vec3(0.0, 0.0, 0.0)),
+            Transform::new(Vec3::ZERO),
             MeshRenderer {
                 mesh_path: "__primitive__/Cube".to_string(),
                 ..Default::default()
@@ -610,7 +610,7 @@ mod tests {
     fn border_cuboid_duplicates_into_both_chunks() {
         let mut world = World::new();
         // Straddles the x = 64 chunk border.
-        fixed_cuboid(&mut world, glm::vec3(CHUNK_SIZE, 10.0, 0.0), 1.0);
+        fixed_cuboid(&mut world, Vec3::new(CHUNK_SIZE, 10.0, 0.0), 1.0);
         let cooked = cook_scene(&world, "test", &[], &mut no_models);
         let coords: Vec<IVec2> = cooked.chunks.iter().map(|(c, _)| *c).collect();
         assert_eq!(coords, vec![IVec2::new(0, 0), IVec2::new(1, 0)]);
@@ -627,13 +627,13 @@ mod tests {
         let mut world = World::new();
         world.spawn((
             EntityGuid(uuid::Uuid::new_v4()),
-            Transform::new(glm::vec3(0.0, 0.0, 0.0)),
+            Transform::new(Vec3::ZERO),
             RigidBody::dynamic(),
             Collider::cuboid(1.0, 1.0, 1.0),
         ));
         world.spawn((
             EntityGuid(uuid::Uuid::new_v4()),
-            Transform::new(glm::vec3(5.0, 5.0, 0.0)),
+            Transform::new(Vec3::new(5.0, 5.0, 0.0)),
             RigidBody::fixed(),
             Collider::cuboid(1.0, 1.0, 1.0).as_sensor(),
         ));
@@ -647,7 +647,7 @@ mod tests {
         let guid = uuid::Uuid::from_u128(42);
         world.spawn((
             EntityGuid(guid),
-            Transform::new(glm::vec3(3.0, 4.0, 5.0)),
+            Transform::new(Vec3::new(3.0, 4.0, 5.0)),
             RigidBody::fixed(),
             Collider::capsule(1.0, 0.5),
         ));
@@ -662,7 +662,7 @@ mod tests {
         // A giant floor triangle spanning many chunks must cook without a
         // single chunk holding a triangle bigger than the span limit.
         let mut world = World::new();
-        fixed_cuboid(&mut world, glm::vec3(0.0, 0.0, 0.0), 200.0);
+        fixed_cuboid(&mut world, Vec3::ZERO, 200.0);
         let cooked = cook_scene(&world, "test", &[], &mut no_models);
         assert!(cooked.warnings.iter().any(|w| w.contains("subdivided")));
         for (coord, bytes) in &cooked.chunks {

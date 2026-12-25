@@ -140,7 +140,7 @@ pub fn spawn_stress_characters(world: &mut hecs::World, n: usize) {
         let row = (i / side) as f32;
         // Centered on the origin, nudged +X so row 0 doesn't overlap the
         // scene's own character at (0,0,0).
-        let pos = nalgebra_glm::vec3((col - half) * spacing + 2.0, (row - half) * spacing, 0.0);
+        let pos = glam::Vec3::new((col - half) * spacing + 2.0, (row - half) * spacing, 0.0);
         world.spawn((
             Transform::new(pos),
             mesh.clone(),

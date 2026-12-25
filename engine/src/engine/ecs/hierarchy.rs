@@ -2,8 +2,8 @@
 //!
 //! These components enable transform inheritance and tree-structured scenes.
 
+use glam::Mat4;
 use hecs::{Entity, World};
-use nalgebra_glm as glm;
 use std::collections::{HashMap, HashSet};
 
 use super::components::TransformDirty;
@@ -224,11 +224,11 @@ pub fn despawn_recursive(world: &mut World, entity: Entity) {
 /// let world_zup = get_world_transform(world, entity);
 /// let render_matrix = render_adapter::world_matrix_to_render(&world_zup);
 /// ```
-pub fn get_world_transform(world: &World, entity: Entity) -> glm::Mat4 {
+pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
     let local_transform = world
         .get::<&Transform>(entity)
         .map(|t| t.local_matrix_zup())
-        .unwrap_or_else(|_| glm::identity());
+        .unwrap_or(Mat4::IDENTITY);
 
     // Check for parent
     if let Ok(parent) = world.get::<&Parent>(entity) {
@@ -250,9 +250,9 @@ pub fn get_world_transform(world: &World, entity: Entity) -> glm::Mat4 {
 /// recomputation each frame.
 pub struct TransformCache {
     /// World transforms in Z-up space (for game logic, physics)
-    world_cache: HashMap<Entity, glm::Mat4>,
+    world_cache: HashMap<Entity, Mat4>,
     /// Render transforms in Y-up space (for GPU submission)
-    render_cache: HashMap<Entity, glm::Mat4>,
+    render_cache: HashMap<Entity, Mat4>,
     /// When true, the next propagation must be a full rebuild
     /// (set on spawn, despawn, reparent, scene load, play-mode transitions).
     needs_full: bool,
@@ -334,7 +334,7 @@ impl TransformCache {
         self.render_cache.clear();
 
         // Seed with all root entities (no Parent component).
-        let mut queue: Vec<(Entity, glm::Mat4)> = Vec::new();
+        let mut queue: Vec<(Entity, Mat4)> = Vec::new();
 
         // Collect entities with parents for the root-detection pass.
         let entities_with_parents: HashSet<Entity> =
@@ -345,7 +345,7 @@ impl TransformCache {
                 let local = world
                     .get::<&Transform>(entity)
                     .map(|t| t.local_matrix_zup())
-                    .unwrap_or_else(|_| glm::identity());
+                    .unwrap_or(Mat4::IDENTITY);
                 self.world_cache.insert(entity, local);
                 let render =
                     crate::engine::adapters::render_adapter::world_matrix_to_render(&local);
@@ -369,7 +369,7 @@ impl TransformCache {
                 let local = world
                     .get::<&Transform>(child)
                     .map(|t| t.local_matrix_zup())
-                    .unwrap_or_else(|_| glm::identity());
+                    .unwrap_or(Mat4::IDENTITY);
                 let child_world = parent_world * local;
                 self.world_cache.insert(child, child_world);
                 let render =
@@ -428,15 +428,15 @@ impl TransformCache {
                 self.world_cache
                     .get(&parent_entity)
                     .copied()
-                    .unwrap_or_else(glm::identity)
+                    .unwrap_or(Mat4::IDENTITY)
             } else {
-                glm::identity()
+                Mat4::IDENTITY
             };
 
             let local = world
                 .get::<&Transform>(root)
                 .map(|t| t.local_matrix_zup())
-                .unwrap_or_else(|_| glm::identity());
+                .unwrap_or(Mat4::IDENTITY);
             let root_world = parent_world * local;
             self.world_cache.insert(root, root_world);
             let render =
@@ -444,7 +444,7 @@ impl TransformCache {
             self.render_cache.insert(root, render);
 
             // BFS children
-            let mut queue: Vec<(Entity, glm::Mat4)> = vec![(root, root_world)];
+            let mut queue: Vec<(Entity, Mat4)> = vec![(root, root_world)];
             let mut head = 0;
             while head < queue.len() {
                 let (parent_entity, pw) = queue[head];
@@ -459,7 +459,7 @@ impl TransformCache {
                     let child_local = world
                         .get::<&Transform>(child)
                         .map(|t| t.local_matrix_zup())
-                        .unwrap_or_else(|_| glm::identity());
+                        .unwrap_or(Mat4::IDENTITY);
                     let child_world = pw * child_local;
                     self.world_cache.insert(child, child_world);
                     let child_render =
@@ -481,21 +481,21 @@ impl TransformCache {
     /// Get cached world transform in Z-up space.
     ///
     /// Returns identity if the entity was not seen during [`propagate`].
-    pub fn get_world(&self, entity: Entity) -> glm::Mat4 {
+    pub fn get_world(&self, entity: Entity) -> Mat4 {
         self.world_cache
             .get(&entity)
             .copied()
-            .unwrap_or_else(glm::identity)
+            .unwrap_or(Mat4::IDENTITY)
     }
 
     /// Get cached render transform in Y-up space.
     ///
     /// Returns identity if the entity was not seen during [`propagate`].
-    pub fn get_render(&self, entity: Entity) -> glm::Mat4 {
+    pub fn get_render(&self, entity: Entity) -> Mat4 {
         self.render_cache
             .get(&entity)
             .copied()
-            .unwrap_or_else(glm::identity)
+            .unwrap_or(Mat4::IDENTITY)
     }
 }
 
@@ -553,12 +553,12 @@ pub fn mark_transform_dirty(world: &mut World, entity: Entity) {
 mod tests {
     use super::*;
     use crate::engine::ecs::components::Transform;
-    use nalgebra_glm as glm;
+    use glam::{Mat4, Vec3, Vec4};
 
     /// Spawn a root entity with a transform at the given position.
     fn spawn_root(world: &mut World, x: f32, y: f32, z: f32) -> Entity {
         let t = Transform {
-            position: glm::vec3(x, y, z),
+            position: Vec3::new(x, y, z),
             ..Default::default()
         };
         world.spawn((t,))
@@ -567,7 +567,7 @@ mod tests {
     /// Spawn a child entity parented to `parent` with a local offset.
     fn spawn_child(world: &mut World, parent: Entity, x: f32, y: f32, z: f32) -> Entity {
         let t = Transform {
-            position: glm::vec3(x, y, z),
+            position: Vec3::new(x, y, z),
             ..Default::default()
         };
         let child = world.spawn((t,));
@@ -590,12 +590,12 @@ mod tests {
         let child_world = cache.get_world(child);
 
         // Root should be translated by (10, 0, 0)
-        let root_pos = glm::vec4_to_vec3(&(root_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let root_pos = (root_world * Vec4::W).truncate();
         assert!((root_pos.x - 10.0).abs() < 1e-5);
         assert!(root_pos.y.abs() < 1e-5);
 
         // Child should be at (10, 5, 0) in world space
-        let child_pos = glm::vec4_to_vec3(&(child_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let child_pos = (child_world * Vec4::W).truncate();
         assert!((child_pos.x - 10.0).abs() < 1e-5);
         assert!((child_pos.y - 5.0).abs() < 1e-5);
     }
@@ -615,13 +615,13 @@ mod tests {
 
         // Verify grandchild is at (0, 0, 5).
         let gc_world = cache.get_world(grandchild);
-        let gc_pos = glm::vec4_to_vec3(&(gc_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let gc_pos = (gc_world * Vec4::W).truncate();
         assert!((gc_pos.z - 5.0).abs() < 1e-5);
 
         // Move the child entity — mark it dirty.
         {
             let mut t = world.get::<&mut Transform>(child).unwrap();
-            t.position = glm::vec3(0.0, 10.0, 0.0);
+            t.position = Vec3::new(0.0, 10.0, 0.0);
         }
         mark_transform_dirty(&mut world, child);
 
@@ -630,13 +630,13 @@ mod tests {
 
         // Grandchild should now be at (0, 10, 5).
         let gc_world = cache.get_world(grandchild);
-        let gc_pos = glm::vec4_to_vec3(&(gc_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let gc_pos = (gc_world * Vec4::W).truncate();
         assert!((gc_pos.y - 10.0).abs() < 1e-5);
         assert!((gc_pos.z - 5.0).abs() < 1e-5);
 
         // Child should be at (0, 10, 0).
         let child_world = cache.get_world(child);
-        let child_pos = glm::vec4_to_vec3(&(child_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let child_pos = (child_world * Vec4::W).truncate();
         assert!((child_pos.y - 10.0).abs() < 1e-5);
     }
 
@@ -677,12 +677,12 @@ mod tests {
 
         // New entity should be in the cache.
         let new_world = cache.get_world(new_entity);
-        let new_pos = glm::vec4_to_vec3(&(new_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let new_pos = (new_world * Vec4::W).truncate();
         assert!((new_pos.x - 42.0).abs() < 1e-5);
 
         // Old entity should still be correct.
         let root_world = cache.get_world(root);
-        let root_pos = glm::vec4_to_vec3(&(root_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let root_pos = (root_world * Vec4::W).truncate();
         assert!(root_pos.x.abs() < 1e-5);
     }
 
@@ -704,12 +704,12 @@ mod tests {
 
         // Remaining entity should still be correct.
         let a_world = cache.get_world(a);
-        let a_pos = glm::vec4_to_vec3(&(a_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let a_pos = (a_world * Vec4::W).truncate();
         assert!((a_pos.x - 1.0).abs() < 1e-5);
 
         // Despawned entity should return identity.
         let b_world = cache.get_world(b);
-        assert_eq!(b_world, glm::identity::<f32, 4>());
+        assert_eq!(b_world, Mat4::IDENTITY);
     }
 
     // ── request_full_propagation forces full rebuild ───────────────
@@ -726,13 +726,13 @@ mod tests {
         // Mutate transform without marking dirty.
         {
             let mut t = world.get::<&mut Transform>(child).unwrap();
-            t.position = glm::vec3(99.0, 0.0, 0.0);
+            t.position = Vec3::new(99.0, 0.0, 0.0);
         }
 
         // Incremental propagation would miss this (no dirty flag).
         cache.propagate(&mut world);
         let child_world = cache.get_world(child);
-        let child_pos = glm::vec4_to_vec3(&(child_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let child_pos = (child_world * Vec4::W).truncate();
         // Still at the old position because no dirty flag was set.
         assert!((child_pos.x - 5.0).abs() < 1e-5);
 
@@ -740,7 +740,7 @@ mod tests {
         cache.request_full_propagation();
         cache.propagate(&mut world);
         let child_world = cache.get_world(child);
-        let child_pos = glm::vec4_to_vec3(&(child_world * glm::vec4(0.0, 0.0, 0.0, 1.0)));
+        let child_pos = (child_world * Vec4::W).truncate();
         assert!((child_pos.x - 99.0).abs() < 1e-5);
     }
 

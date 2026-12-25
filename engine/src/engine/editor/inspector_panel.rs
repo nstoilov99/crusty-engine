@@ -11,9 +11,10 @@ use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::ecs::{
     Camera, DirectionalLight, MeshRenderer, Name, ParticleEffect, PointLight, Transform,
 };
+use crate::engine::math::rotation;
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use nalgebra_glm as glm;
 use std::collections::{HashMap, HashSet};
 
 /// Bitflags for which inspectable components an entity has.
@@ -129,7 +130,7 @@ impl ComponentPresence {
 /// Inspector Panel state
 pub struct InspectorPanel {
     /// Cache for euler angles (quaternion -> euler conversion).
-    pub(crate) euler_cache: HashMap<u64, (glm::Quat, [f32; 3])>,
+    pub(crate) euler_cache: HashMap<u64, (Quat, [f32; 3])>,
     /// Last known entity for euler cache invalidation
     pub(crate) last_entity: Option<Entity>,
     _collapsed_components: HashSet<String>,
@@ -202,30 +203,19 @@ impl InspectorPanel {
     }
 }
 
-/// Convert quaternion to Euler angles (degrees, XYZ order).
+/// The angles about Z, Y and X, in that order, in degrees.
 ///
-/// Normalizes the quaternion first to prevent denormalization drift.
-pub(crate) fn quaternion_to_euler_degrees(q: &glm::Quat) -> [f32; 3] {
+/// [`euler_degrees_to_quaternion`] reads them as X, Y and Z, so it does not
+/// undo this one for a rotation about X or Z.
+pub(crate) fn quaternion_to_euler_degrees(q: &Quat) -> [f32; 3] {
     // Normalize quaternion to prevent NaN from denormalized quats
-    let q_norm = glm::quat_normalize(q);
-    let euler = glm::quat_euler_angles(&q_norm);
-    [
-        if euler.x.is_finite() {
-            clean_display_degrees(euler.x.to_degrees())
+    rotation::euler_angles_zyx(q.normalize()).map(|angle| {
+        if angle.is_finite() {
+            clean_display_degrees(angle.to_degrees())
         } else {
             0.0
-        },
-        if euler.y.is_finite() {
-            clean_display_degrees(euler.y.to_degrees())
-        } else {
-            0.0
-        },
-        if euler.z.is_finite() {
-            clean_display_degrees(euler.z.to_degrees())
-        } else {
-            0.0
-        },
-    ]
+        }
+    })
 }
 
 pub(crate) fn clean_display_degrees(value: f32) -> f32 {
@@ -237,28 +227,24 @@ pub(crate) fn clean_display_degrees(value: f32) -> f32 {
 }
 
 /// Convert Euler angles (degrees) to quaternion
-pub(crate) fn euler_degrees_to_quaternion(euler: &[f32; 3]) -> glm::Quat {
+pub(crate) fn euler_degrees_to_quaternion(euler: &[f32; 3]) -> Quat {
     let rad_x = euler[0].to_radians();
     let rad_y = euler[1].to_radians();
     let rad_z = euler[2].to_radians();
 
     // Build quaternion from euler angles (XYZ order)
-    let qx = glm::quat_angle_axis(rad_x, &glm::vec3(1.0, 0.0, 0.0));
-    let qy = glm::quat_angle_axis(rad_y, &glm::vec3(0.0, 1.0, 0.0));
-    let qz = glm::quat_angle_axis(rad_z, &glm::vec3(0.0, 0.0, 1.0));
+    let qx = Quat::from_axis_angle(Vec3::X, rad_x);
+    let qy = Quat::from_axis_angle(Vec3::Y, rad_y);
+    let qz = Quat::from_axis_angle(Vec3::Z, rad_z);
 
     // Normalize to prevent drift accumulation
-    glm::quat_normalize(&(qz * qy * qx))
+    rotation::quat_mul(rotation::quat_mul(qz, qy), qx).normalize()
 }
 
 /// Check if two quaternions represent approximately the same rotation.
 /// Accounts for q and -q representing the same rotation.
-pub(crate) fn quaternions_approximately_equal(a: &glm::Quat, b: &glm::Quat) -> bool {
-    let dot = (a.coords.x * b.coords.x
-        + a.coords.y * b.coords.y
-        + a.coords.z * b.coords.z
-        + a.coords.w * b.coords.w)
-        .abs();
+pub(crate) fn quaternions_approximately_equal(a: &Quat, b: &Quat) -> bool {
+    let dot = (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).abs();
     dot > 0.9999
 }
 
