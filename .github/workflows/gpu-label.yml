@@ -3,10 +3,11 @@
 # the next.
 name: GPU label
 
-# Not `pull_request`: GitHub skips that one while the PR has a conflict.
-# This one's token can write, so it must never check out or run the PR's code.
+# GitHub skips this while the PR has a conflict, and the label then stays.
+# `pull_request_target` would run, but GitHub blocks it by default in public
+# repositories.
 on:
-  pull_request_target:
+  pull_request:
     types: [synchronize]
 
 permissions:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   remove:
     name: Remove gpu-check
-    # gpu.yml ignores forks.
+    # A fork's token cannot edit labels, and gpu.yml ignores forks anyway.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'gpu-check')

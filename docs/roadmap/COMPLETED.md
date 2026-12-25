@@ -3618,6 +3618,10 @@ an independent review for part 2.
 
 - **The first run on a GitHub runner,** once the owner registers one: a
   merge to `main`, then a labelled PR with a slowdown.
+- **The label stays on a PR with a merge conflict.** #30 used
+  `pull_request_target` to avoid that. It never started, because GitHub
+  blocks that event by default in public repositories since 2026-12-02; #31
+  went back to `pull_request`.
 - **A git tool that refreshes the index makes `game_client` rebuild** before
   a bench, because its build script stamps the commit. It costs minutes and
   changes no result.
