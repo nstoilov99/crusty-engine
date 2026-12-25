@@ -44,12 +44,14 @@ fn needs_sidecar(mr: &MeshRenderer) -> bool {
 }
 
 /// Mesh and material paths that entities name and that are not loaded, and the
-/// meshes whose sidecar has yet to name an entity's materials.
+/// meshes whose sidecar has yet to name an entity's materials. Leaves out
+/// `known`, and allocates nothing if there is no other.
 #[cfg(not(feature = "editor"))]
 pub fn unloaded_paths<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
     store: &MaterialStore,
+    known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
     let mut unloaded = std::collections::HashSet::new();
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
@@ -60,7 +62,7 @@ pub fn unloaded_paths<T>(
         unloaded.extend(
             mesh.into_iter()
                 .chain(materials)
-                .filter(|p| !p.is_empty())
+                .filter(|p| !p.is_empty() && !known.contains(*p))
                 .cloned(),
         );
     }
@@ -411,6 +413,7 @@ mod tests {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
         let store = MaterialStore::default();
+        let none = Default::default();
         meshes.insert_streamed("__primitive__/cube", vec![1]);
         let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
             mesh_path: mesh.to_string(),
@@ -420,19 +423,20 @@ mod tests {
         // Neither an unset mesh nor an unset material is missing.
         world.spawn((renderer("__primitive__/cube", &[""]),));
         world.spawn((renderer("", &[]),));
-        assert!(unloaded_paths(&world, &meshes, &store).is_empty());
+        assert!(unloaded_paths(&world, &meshes, &store, &none).is_empty());
 
         world.spawn((renderer("hero.mesh", &["hero.material"]),));
-        let missing = unloaded_paths(&world, &meshes, &store);
+        let missing = unloaded_paths(&world, &meshes, &store, &none);
         assert_eq!(missing.len(), 2);
         assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
+        assert!(unloaded_paths(&world, &meshes, &store, &missing).is_empty());
 
         meshes.insert_streamed("hero.mesh", vec![2]);
-        let missing = unloaded_paths(&world, &meshes, &store);
+        let missing = unloaded_paths(&world, &meshes, &store, &none);
         assert!(!missing.contains("hero.mesh"));
 
         // Loaded, but its materials are still to be read from the sidecar.
         world.spawn((renderer("hero.mesh", &[]),));
-        assert!(unloaded_paths(&world, &meshes, &store).contains("hero.mesh"));
+        assert!(unloaded_paths(&world, &meshes, &store, &none).contains("hero.mesh"));
     }
 }

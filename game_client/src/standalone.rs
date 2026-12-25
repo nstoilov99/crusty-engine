@@ -538,9 +538,14 @@ impl StandaloneApp {
         Ok(())
     }
 
-    fn unloaded_paths(&self) -> HashSet<String> {
+    fn unloaded_paths(&self, known: &HashSet<String>) -> HashSet<String> {
         let meshes = self.asset_manager.meshes.read();
-        crate::asset_resolve::unloaded_paths(self.game_world.hecs(), &meshes, &self.materials)
+        crate::asset_resolve::unloaded_paths(
+            self.game_world.hecs(),
+            &meshes,
+            &self.materials,
+            known,
+        )
     }
 
     /// Load the meshes and materials that entities name and nobody loaded yet.
@@ -560,7 +565,7 @@ impl StandaloneApp {
             &gpu,
             &mut self.materials,
         );
-        self.failed_paths = self.unloaded_paths();
+        self.failed_paths = self.unloaded_paths(&HashSet::new());
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -675,7 +680,7 @@ impl StandaloneApp {
             self.poll_deferred_world();
         }
         // Net players and graph prefabs appear after the scene was loaded.
-        if self.world_ready && !self.unloaded_paths().is_subset(&self.failed_paths) {
+        if self.world_ready && !self.unloaded_paths(&self.failed_paths).is_empty() {
             self.resolve_assets();
         }
         self.update_world_streaming();
