@@ -1,0 +1,6 @@
+{
+  "database": "idc-sender",
+  "module-path": "./sender",
+  "dependencies": [{ "name": "receiver", "database": "idc-receiver" }],
+  "children": [{ "database": "idc-receiver", "module-path": "./receiver" }]
+}

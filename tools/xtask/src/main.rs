@@ -2,16 +2,19 @@
 //! Linux and Windows. Each command is a module.
 
 mod bench;
+mod host;
+mod idc;
 mod project;
 mod scenario;
 mod smoke;
+mod spacetime;
 mod verify;
 
 use std::fmt::Display;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask verify [--bless] [scenario…]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]";
+const USAGE: &str = "usage: cargo xtask verify [--bless] [scenario…]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]\n       cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]\n       cargo xtask idc-check";
 
 /// Puts the file's path in front of an error: `.map_err(at(path))`.
 fn at<E: Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
@@ -24,6 +27,8 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "verify" => verify::run(rest),
         Some((command, rest)) if command == "smoke" => smoke::run(rest),
         Some((command, rest)) if command == "bench" => bench::run(rest),
+        Some((command, rest)) if command == "host" => host::run(rest),
+        Some((command, rest)) if command == "idc-check" => idc::run(rest),
         _ => Err(USAGE.to_string()),
     };
     match result {

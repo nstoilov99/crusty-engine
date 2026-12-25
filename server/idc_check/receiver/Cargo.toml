@@ -1,0 +1,13 @@
+[package]
+name = "idc_receiver"
+version = "0.1.0"
+edition = "2021"
+
+# Its own workspace: built by the spacetime CLI, not with the engine.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+spacetimedb = "=2.16.3"
