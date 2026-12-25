@@ -469,20 +469,25 @@ pub fn init(ctx: &ReducerContext) {
     );
 }
 
+/// A database without an owner row predates M9 — the protocol v5 bump
+/// already forces those to wipe-publish (which reruns `init`).
+fn require_owner(ctx: &ReducerContext) -> Result<(), String> {
+    let Some(owner) = ctx.db.module_owner().id().find(0) else {
+        return Err("no owner recorded (pre-M9 database; wipe-publish)".into());
+    };
+    if ctx.sender() != owner.identity {
+        return Err(format!("only the owner may do this, not {}", ctx.sender()));
+    }
+    Ok(())
+}
+
 /// Copies the embedded build id into `Config` (M9 D4). Exists because
 /// `init` only runs on the first publish — `cargo xtask host` and
 /// `publish.ps1` call this after every publish so the stamp tracks the deployed WASM. Owner-only; errors
 /// so a failed stamp fails the `spacetime call` (visible there).
-/// A database without an owner row predates M9 — the protocol v5 bump
-/// already forces those to wipe-publish (which reruns `init`).
 #[reducer]
 pub fn set_build_id(ctx: &ReducerContext) -> Result<(), String> {
-    let Some(owner) = ctx.db.module_owner().id().find(0) else {
-        return Err("set_build_id: no owner recorded (pre-M9 database; wipe-publish)".into());
-    };
-    if ctx.sender() != owner.identity {
-        return Err(format!("set_build_id: rejected non-owner call from {}", ctx.sender()));
-    }
+    require_owner(ctx)?;
     if let Some(mut cfg) = ctx.db.config().id().find(0) {
         if cfg.build_id != BUILD_ID {
             log::info!("build id: {} -> {BUILD_ID}", cfg.build_id);
@@ -571,33 +576,72 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
                 now_micros(ctx),
             );
             ctx.db.player().insert(Player {
-                entity_id,
-                generation: 1,
-                owner_identity: ctx.sender(),
-                character_id: account.character_id,
                 session: Some(conn),
-                x: SPAWN_POINT[0],
-                y: SPAWN_POINT[1],
-                z: PLAYER_SPAWN_Z,
-                vx: 0.0,
-                vy: 0.0,
-                vz: 0.0,
-                yaw: 0.0,
-                grounded: false,
-                hp: PLAYER_HP_MAX,
-                hp_max: PLAYER_HP_MAX,
-                mana: PLAYER_MANA_MAX,
-                mana_max: PLAYER_MANA_MAX,
-                alive: true,
-                respawn_at_micros: 0,
-                gcd_until_micros: 0,
-                cell_id: cell_id_from_position(SPAWN_POINT[0], SPAWN_POINT[1]),
-                epoch: 1,
-                last_input_seq: 0,
-                last_applied_seq: 0,
-                last_update_micros: now_micros(ctx),
+                ..new_player(ctx, entity_id, ctx.sender(), account.character_id)
             });
         }
+    }
+    Ok(())
+}
+
+/// An offline player at the spawn point, as `enter_world` creates it.
+fn new_player(ctx: &ReducerContext, entity_id: u64, owner: Identity, character_id: u64) -> Player {
+    let [x, y, _] = SPAWN_POINT;
+    Player {
+        entity_id,
+        generation: 1,
+        owner_identity: owner,
+        character_id,
+        session: None,
+        x,
+        y,
+        z: PLAYER_SPAWN_Z,
+        vx: 0.0,
+        vy: 0.0,
+        vz: 0.0,
+        yaw: 0.0,
+        grounded: false,
+        hp: PLAYER_HP_MAX,
+        hp_max: PLAYER_HP_MAX,
+        mana: PLAYER_MANA_MAX,
+        mana_max: PLAYER_MANA_MAX,
+        alive: true,
+        respawn_at_micros: 0,
+        gcd_until_micros: 0,
+        cell_id: cell_id_from_position(x, y),
+        epoch: 1,
+        last_input_seq: 0,
+        last_applied_seq: 0,
+        last_update_micros: now_micros(ctx),
+    }
+}
+
+/// For `cargo xtask server-gate`, owner only: `count` players who have logged
+/// out, spread evenly over the square of `2 × extent` meters around the
+/// origin. Each leaves what a real one does, a player row and a coarse row.
+#[reducer]
+pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Result<(), String> {
+    require_owner(ctx)?;
+    // The plastic number's two powers: a sequence that fills a square evenly.
+    const STEP: [f64; 2] = [0.754_877_666_246_693, 0.569_840_290_998_053_2];
+    for _ in 0..count {
+        let entity_id = alloc_entity_id(ctx);
+        let character_id = alloc_character_id(ctx);
+        let [x, y] = STEP.map(|step| {
+            let unit = (entity_id as f64 * step).fract() as f32;
+            (2.0 * unit - 1.0) * extent
+        });
+        // Nobody logs in with it: a real identity starts with the bytes c200.
+        let mut owner = [0; 32];
+        owner[..8].copy_from_slice(&character_id.to_le_bytes());
+        let row = Player {
+            x,
+            y,
+            cell_id: cell_id_from_position(x, y),
+            ..new_player(ctx, entity_id, Identity::from_byte_array(owner), character_id)
+        };
+        write_coarse(ctx, entity_id, 1, COARSE_KIND_PLAYER, x, y, row.z, now_micros(ctx));
+        ctx.db.player().insert(row);
     }
     Ok(())
 }
@@ -1310,6 +1354,12 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     if ctx.sender() != ctx.database_identity() {
         return Err("move_tick may only be invoked by the scheduler".into());
     }
+    // The whole body, player scan included; `cargo xtask server-gate` reads the
+    // durations from the module log and counts them as the simulation rate. An
+    // idle server must not fill its log, and a stopwatch cannot be cancelled,
+    // so it is asked first whether anybody online has moved yet.
+    let _watch = (ctx.db.held_intent().count() > 0)
+        .then(|| spacetimedb::log_stopwatch::LogStopwatch::new("move_tick"));
     let Some(store) = collision_store() else {
         return Ok(()); // load failure already logged; never panic per tick
     };
@@ -1322,10 +1372,6 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         .iter()
         .filter(|p| p.session.is_some())
         .collect();
-    // Per-tick duration lands in the module log; p95/p99 are aggregated from
-    // there (no in-module clock). Only ticks that simulate someone are timed.
-    let _watch = (!players.is_empty())
-        .then(|| spacetimedb::log_stopwatch::LogStopwatch::new("move_tick"));
     let mut player_writes = 0u64;
     let mut projectile_writes = 0u64;
     let mut coarse_writes = 0u64;

@@ -41,6 +41,7 @@ pub mod player_type;
 pub mod projectile_table;
 pub mod projectile_type;
 pub mod run_parity_trace_reducer;
+pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
 pub mod submit_input_reducer;
 pub mod tick_timer_type;
@@ -82,6 +83,7 @@ pub use player_type::Player;
 pub use projectile_table::*;
 pub use projectile_type::Projectile;
 pub use run_parity_trace_reducer::run_parity_trace;
+pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
 pub use submit_input_reducer::submit_input;
 pub use tick_timer_type::TickTimer;
@@ -119,6 +121,10 @@ pub enum Reducer {
     RunParityTrace {
         trace_id: String,
     },
+    SeedOfflinePlayers {
+        count: u32,
+        extent: f32,
+    },
     SetBuildId,
     SubmitInput {
         epoch: u32,
@@ -145,6 +151,7 @@ impl __sdk::Reducer for Reducer {
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
             Reducer::RunParityTrace { .. } => "run_parity_trace",
+            Reducer::SeedOfflinePlayers { .. } => "seed_offline_players",
             Reducer::SetBuildId => "set_build_id",
             Reducer::SubmitInput { .. } => "submit_input",
             _ => unreachable!(),
@@ -185,6 +192,12 @@ impl __sdk::Reducer for Reducer {
             Reducer::RunParityTrace { trace_id } => {
                 __sats::bsatn::to_vec(&run_parity_trace_reducer::RunParityTraceArgs {
                     trace_id: trace_id.clone(),
+                })
+            }
+            Reducer::SeedOfflinePlayers { count, extent } => {
+                __sats::bsatn::to_vec(&seed_offline_players_reducer::SeedOfflinePlayersArgs {
+                    count: count.clone(),
+                    extent: extent.clone(),
                 })
             }
             Reducer::SetBuildId => __sats::bsatn::to_vec(&set_build_id_reducer::SetBuildIdArgs {}),

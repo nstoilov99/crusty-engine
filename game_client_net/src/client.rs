@@ -58,6 +58,15 @@ pub struct ProjectileView {
     pub server_time_us: u64,
 }
 
+/// See [`SpacetimeNetClient::online_players`].
+#[derive(Debug, Clone, Copy)]
+pub struct OnlinePlayer {
+    pub entity_id: u64,
+    pub alive: bool,
+    /// When the server last moved or changed this player.
+    pub server_time_us: u64,
+}
+
 /// Own combat state polled per frame by the HUD (M7 D6) — no events;
 /// the HUD re-reads everything each frame anyway. Times are server micros.
 #[derive(Debug, Clone, Default)]
@@ -194,6 +203,7 @@ pub struct SpacetimeNetClient {
     /// the caller). Drained in `poll`; cleared on epoch change so a rejoin
     /// can never send stale-seq inputs under the new epoch.
     pending_inputs: Vec<ClientInput>,
+    inputs_sent: u64,
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -236,6 +246,7 @@ impl SpacetimeNetClient {
             limiter: RateLimiter::new(),
             enter_world_sent: false,
             pending_inputs: Vec::new(),
+            inputs_sent: 0,
             input_epoch: 0,
             last_own_state: None,
             last_ping: None,
@@ -387,6 +398,36 @@ impl SpacetimeNetClient {
                 server_time_us: p.last_update_micros.max(0) as u64,
             })
             .collect()
+    }
+
+    /// The other players in full detail who are logged in, the dead included,
+    /// for the load harness.
+    pub fn online_players(&self) -> Vec<OnlinePlayer> {
+        let Some(conn) = &self.conn else {
+            return Vec::new();
+        };
+        let own = conn.try_identity();
+        conn.db
+            .player()
+            .iter()
+            .filter(|p| p.session.is_some() && Some(p.owner_identity) != own)
+            .map(|p| OnlinePlayer {
+                entity_id: p.entity_id,
+                alive: p.alive,
+                server_time_us: p.last_update_micros.max(0) as u64,
+            })
+            .collect()
+    }
+
+    /// Pings sent so far; a returned one arrives as `NetEvent::ClockSample`.
+    pub fn pings_sent(&self) -> u64 {
+        self.ping_nonce
+    }
+
+    /// Inputs handed to the connection so far, without those the rate limit
+    /// or a new epoch dropped.
+    pub fn inputs_sent(&self) -> u64 {
+        self.inputs_sent
     }
 
     /// Dev/test hook: replay the embedded parity trace inside the WASM
@@ -1039,7 +1080,7 @@ impl NetClient for SpacetimeNetClient {
                         if !self.limiter.allow() {
                             break;
                         }
-                        let _ = conn.reducers.submit_input(
+                        let sent = conn.reducers.submit_input(
                             self.input_epoch,
                             input.seq,
                             input.move_dir[0],
@@ -1048,6 +1089,7 @@ impl NetClient for SpacetimeNetClient {
                             input.sprint,
                             input.jump,
                         );
+                        self.inputs_sent += u64::from(sent.is_ok());
                     }
                 }
 
