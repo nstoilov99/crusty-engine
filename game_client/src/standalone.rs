@@ -29,6 +29,7 @@ use rust_engine::engine::rendering::rendering_3d::{
 };
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
+use std::collections::HashSet;
 use std::sync::Arc;
 use vulkano::descriptor_set::DescriptorSet;
 use winit::event::WindowEvent;
@@ -78,6 +79,8 @@ pub struct StandaloneApp {
     #[cfg(not(feature = "hud"))]
     net_title_status: String,
     materials: crate::asset_resolve::MaterialStore,
+    /// Paths that did not load, so that no frame tries them again.
+    unloadable: HashSet<String>,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
@@ -441,6 +444,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             geom_layout,
+            unloadable: HashSet::new(),
             world_ready: false,
             plane_mesh_index,
             cube_mesh_index,
@@ -533,6 +537,11 @@ impl StandaloneApp {
         Ok(())
     }
 
+    fn unloaded_paths(&self) -> HashSet<String> {
+        let meshes = self.asset_manager.meshes.read();
+        crate::asset_resolve::unloaded_paths(self.game_world.hecs(), &meshes, &self.materials)
+    }
+
     /// Load the meshes and materials that entities name and nobody loaded yet.
     fn resolve_assets(&mut self) {
         crate::asset_resolve::resolve_mesh_paths(self.game_world.hecs_mut(), &self.asset_manager);
@@ -550,6 +559,7 @@ impl StandaloneApp {
             &gpu,
             &mut self.materials,
         );
+        self.unloadable = self.unloaded_paths();
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -663,7 +673,8 @@ impl StandaloneApp {
         if !self.world_ready {
             self.poll_deferred_world();
         }
-        if self.net.as_mut().is_some_and(|net| net.take_spawned()) {
+        // Net players and graph prefabs appear after the scene was loaded.
+        if self.world_ready && !self.unloaded_paths().is_subset(&self.unloadable) {
             self.resolve_assets();
         }
         self.update_world_streaming();

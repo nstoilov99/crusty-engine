@@ -36,6 +36,29 @@ pub struct MaterialStore {
     pub matinst_ids: HashMap<String, MaterialInstanceId>,
 }
 
+/// Mesh and material paths that entities name and that are not loaded.
+#[cfg(not(feature = "editor"))]
+pub fn unloaded_paths<T>(
+    world: &World,
+    meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
+    store: &MaterialStore,
+) -> std::collections::HashSet<String> {
+    let mut unloaded = std::collections::HashSet::new();
+    for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
+        let mesh = meshes.first_index_for_path(&mr.mesh_path).is_none();
+        let mesh = mesh.then_some(&mr.mesh_path);
+        let materials = mr.material_paths.iter();
+        let materials = materials.filter(|p| !store.cache.contains_key(*p));
+        unloaded.extend(
+            mesh.into_iter()
+                .chain(materials)
+                .filter(|p| !p.is_empty())
+                .cloned(),
+        );
+    }
+    unloaded
+}
+
 /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
 ///
 /// Loads meshes via the AssetManager if they aren't already uploaded.
@@ -370,5 +393,37 @@ fn cache_material_instance(
         Err(e) => {
             log::warn!("Failed to create material instance '{}': {}", mat_path, e);
         }
+    }
+}
+
+#[cfg(all(test, not(feature = "editor")))]
+mod tests {
+    use super::*;
+    use rust_engine::engine::rendering::rendering_3d::MeshManager;
+
+    #[test]
+    fn what_is_spawned_later_is_missing_until_it_is_loaded() {
+        let mut world = World::new();
+        let mut meshes: MeshManager<u32> = MeshManager::new();
+        let store = MaterialStore::default();
+        meshes.insert_streamed("cube.mesh", vec![1]);
+        let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
+            mesh_path: mesh.to_string(),
+            material_paths: materials.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        };
+        // Neither an unset mesh nor an unset material is missing.
+        world.spawn((renderer("cube.mesh", &[""]),));
+        world.spawn((renderer("", &[]),));
+        assert!(unloaded_paths(&world, &meshes, &store).is_empty());
+
+        world.spawn((renderer("hero.mesh", &["hero.material"]),));
+        let missing = unloaded_paths(&world, &meshes, &store);
+        assert_eq!(missing.len(), 2);
+        assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
+
+        meshes.insert_streamed("hero.mesh", vec![2]);
+        let missing = unloaded_paths(&world, &meshes, &store);
+        assert!(!missing.contains("hero.mesh"));
     }
 }

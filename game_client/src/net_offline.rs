@@ -22,10 +22,6 @@ impl NetSession {
         match *self {}
     }
 
-    pub fn take_spawned(&mut self) -> bool {
-        match *self {}
-    }
-
     pub fn local_pos(&self) -> Option<glam::Vec3> {
         match *self {}
     }

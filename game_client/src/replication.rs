@@ -280,17 +280,9 @@ pub struct Replication {
     /// Far-tier proxies (M8 D3): disjoint from `buffers`, so coarse proxies
     /// are excluded from targeting and HUD for free.
     coarse: HashMap<(u64, u32), CoarseTrack>,
-    /// Something was spawned whose mesh and materials may not be loaded yet.
-    spawned: bool,
 }
 
 impl Replication {
-    /// True once after each spawn: the host then loads what the visuals name.
-    #[cfg(not(feature = "editor"))]
-    pub fn take_spawned(&mut self) -> bool {
-        std::mem::take(&mut self.spawned)
-    }
-
     pub fn record_tombstone(&mut self, entity_id: u64, generation: u32) {
         self.evidence.record(entity_id, generation, Instant::now());
     }
@@ -499,7 +491,6 @@ impl Replication {
                     .map
                     .insert((row.entity_id, row.generation), entity);
                 self.local_player = Some(entity);
-                self.spawned = true;
                 println!("net: local player bound to entity {own_id}");
             }
             Some(entity) => {
@@ -532,7 +523,6 @@ impl Replication {
             },
         ));
         attach_proxy_visual(world, entity, s.kind);
-        self.spawned = true;
         self.index.map.insert((s.entity_id, s.generation), entity);
         // Spawn pose is the first sample, so interpolation starts anchored.
         let mut buf = InterpBuffer::default();
@@ -559,7 +549,6 @@ impl Replication {
             },
         ));
         attach_proxy_visual(world, entity, c.kind);
-        self.spawned = true;
         self.index.map.insert((c.entity_id, c.generation), entity);
         self.coarse.insert(
             (c.entity_id, c.generation),
@@ -856,24 +845,6 @@ mod tests {
         let (pos, yaw) = t.eval(Instant::now() + Duration::from_secs(10));
         assert_eq!(pos, [10.0, 0.0, 0.0]); // clamped at the newest sample
         assert!(yaw.abs() < 1e-6); // facing +X
-    }
-
-    /// The standalone client loads the meshes of what was spawned when told so.
-    #[cfg(not(feature = "editor"))]
-    #[test]
-    fn every_kind_of_spawn_is_reported_once() {
-        let mut r = Replication::default();
-        let mut world = World::new();
-        assert!(!r.take_spawned());
-        for snapshot in [
-            snap(vec![state(1, 1)], Some(1)),
-            snap(vec![state(1, 1), state(2, 1)], Some(1)),
-            snap_tiers(vec![state(1, 1)], vec![coarse(3, 1)], Some(1)),
-        ] {
-            r.apply_snapshot(&mut world, &snapshot);
-            assert!(r.take_spawned());
-            assert!(!r.take_spawned());
-        }
     }
 
     #[test]
