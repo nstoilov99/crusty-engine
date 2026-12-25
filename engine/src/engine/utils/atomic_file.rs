@@ -1,4 +1,8 @@
-//! Atomic config writes (Task 39.8 P6, ruling §5.6).
+//! Atomic file writes (Task 39.8 P6, ruling §5.6): configs, scenes and the
+//! assets the editor saves.
+//!
+//! A write that fails halfway (a full disk) must not take the last good
+//! version of the file with it.
 //!
 //! The relaunch flow rewrites `project.ron`, `editor_prefs.ron` and
 //! `editor_layout_crusty.ron` and then immediately exits the process. A
@@ -25,7 +29,7 @@ use std::io;
 use std::path::Path;
 
 /// Write `contents` to `path`, replacing any existing file atomically.
-pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
+pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()
@@ -36,7 +40,7 @@ pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
     tmp.as_mut_os_string()
         .push(format!(".{}.tmp", std::process::id()));
 
-    write_and_sync(&tmp, contents).inspect_err(|_| {
+    write_and_sync(&tmp, contents.as_ref()).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
 
@@ -49,10 +53,10 @@ pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
     }
 }
 
-fn write_and_sync(tmp: &Path, contents: &str) -> io::Result<()> {
+fn write_and_sync(tmp: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let mut file = std::fs::File::create(tmp)?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents)?;
     file.flush()?;
     // Durability matters here specifically because the process is about to
     // exit: without this the bytes can still be in the page cache.
@@ -128,6 +132,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let dir = temp_dir("failed");
+        let path = dir.join("main.scene");
+        std::fs::write(&path, "old").unwrap();
+        // A folder in the way of the temp file.
+        std::fs::create_dir(dir.join(format!("main.scene.{}.tmp", std::process::id()))).unwrap();
+
+        let world = hecs::World::new();
+        let path_text = path.to_string_lossy();
+        assert!(crate::engine::scene::save_scene(&world, &path_text, "New", &[]).is_err());
+        assert!(atomic_write(&path, "new").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The case that matters: the destination already exists and must end up
     /// holding the new contents, with no temp file left behind.
     #[test]
@@ -156,7 +176,7 @@ mod tests {
         let dir = temp_dir("repeat");
         let path = dir.join("layout.ron");
         for i in 0..5 {
-            atomic_write(&path, &format!("pass {i}")).expect("write");
+            atomic_write(&path, format!("pass {i}")).expect("write");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("pass {i}"));
         }
         let _ = std::fs::remove_dir_all(&dir);

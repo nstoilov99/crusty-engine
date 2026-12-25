@@ -347,8 +347,7 @@ pub fn save_scene(
         fs::create_dir_all(parent)?;
     }
 
-    // Write to file
-    fs::write(path, ron_string)?;
+    crate::engine::utils::atomic_file::atomic_write(path.as_ref(), ron_string)?;
 
     println!(
         "Scene saved: {} ({} entities)",

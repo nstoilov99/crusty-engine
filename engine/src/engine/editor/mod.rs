@@ -32,7 +32,6 @@ pub mod anim_preview_crusty;
 pub mod asset_browser;
 #[cfg(feature = "editor")]
 pub mod asset_browser_crusty;
-pub mod atomic_file;
 /// Task 41.5 ticket 04: the `.blendspace` document editor — state + undo
 /// stack here, drawing in `blend_space_editor_crusty`.
 pub mod blend_space_editor;

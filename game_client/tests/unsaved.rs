@@ -444,6 +444,8 @@ fn exit_asks_about_unsaved_animation_markers() {
     let before = std::fs::read(&file).expect("the clip");
     assert!(exited(&run(&dir, &steps)));
     assert_ne!(std::fs::read(&file).expect("the clip"), before);
+}
+
 /// A scene that does not load opens no tab, so there is nothing to save
 /// over the file.
 #[test]

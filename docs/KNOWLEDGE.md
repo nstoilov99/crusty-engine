@@ -705,7 +705,7 @@ pub struct EntityRef {
   for both feature sets before estimating a lint fix.
 - **Linux cannot lint `cfg(windows)` code.** After fixing a lint, search for
   the same pattern in the Windows-gated files (`editor/desktop_sampler.rs`,
-  `editor/relaunch.rs`, `editor/atomic_file.rs`, the `powershell` blocks in
+  `editor/relaunch.rs`, `utils/atomic_file.rs`, the `powershell` blocks in
   the benchmark code). Only the Windows job proves them.
 - **The compiler version is in `rust-toolchain.toml` and nowhere else.** CI
   runs `rustup toolchain install`, which reads it. To upgrade, change

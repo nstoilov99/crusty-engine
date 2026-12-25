@@ -12,6 +12,7 @@ use super::model_loader::{
     RawAnimationClip, VertexBoneData,
 };
 use crate::engine::rendering::rendering_3d::Vertex3D;
+use crate::engine::utils::atomic_file::atomic_write;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -1072,7 +1073,7 @@ pub fn write_anim_binary(
         }
     }
 
-    std::fs::write(path, &buf)
+    atomic_write(path, &buf)
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -1341,7 +1342,7 @@ pub fn write_mesh_sidecar(mesh_path: &Path, meta: &MeshImportMeta) -> io::Result
     let sidecar_path = mesh_path.with_extension("mesh.ron");
     let ron_str = ron::ser::to_string_pretty(meta, ron::ser::PrettyConfig::default())
         .map_err(io::Error::other)?;
-    std::fs::write(sidecar_path, ron_str)
+    atomic_write(&sidecar_path, ron_str)
 }
 
 /// Read import metadata sidecar for a `.mesh` file.

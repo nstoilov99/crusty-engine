@@ -42,7 +42,7 @@ pub fn save_action_set(
         std::fs::create_dir_all(parent)?;
     }
     let ron_str = ron::ser::to_string_pretty(set, Default::default())?;
-    std::fs::write(path, ron_str)?;
+    crate::engine::utils::atomic_file::atomic_write(path, ron_str)?;
     log::info!("Saved enhanced input config to {}", path.display());
     Ok(())
 }
@@ -64,7 +64,7 @@ pub fn save_input_action(
         std::fs::create_dir_all(parent)?;
     }
     let ron_str = ron::ser::to_string_pretty(action, Default::default())?;
-    std::fs::write(path, ron_str)?;
+    crate::engine::utils::atomic_file::atomic_write(path, ron_str)?;
     Ok(())
 }
 
@@ -83,7 +83,7 @@ pub fn save_mapping_context(
         std::fs::create_dir_all(parent)?;
     }
     let ron_str = ron::ser::to_string_pretty(ctx, Default::default())?;
-    std::fs::write(path, ron_str)?;
+    crate::engine::utils::atomic_file::atomic_write(path, ron_str)?;
     Ok(())
 }
 

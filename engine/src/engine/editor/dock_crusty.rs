@@ -402,7 +402,7 @@ impl CrustyDockLayout {
     pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let ron_str = ron::ser::to_string_pretty(self, Default::default())?;
         // Atomic (39.8 §5.6) — the relaunch flow writes this then exits.
-        super::atomic_file::atomic_write(path, &ron_str)?;
+        crate::engine::utils::atomic_file::atomic_write(path, &ron_str)?;
         Ok(())
     }
 
