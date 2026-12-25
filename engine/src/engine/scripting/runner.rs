@@ -486,24 +486,21 @@ impl System for GraphScriptRunnerSystem {
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {
+        // No clock, no tick (see `run`), so nothing to arm either.
+        if resources.get::<Time>().is_none() {
+            return;
+        }
         let generation = resources
             .get::<GraphPlanCache>()
             .map(|c| c.generation())
             .unwrap_or(0);
 
-        // Two reasons to stop an instance: its plan went stale under it (hot
-        // reload), or its runner was switched off or re-pointed, so that the
-        // graph the component names and the one that runs disagree.
+        // An instance whose plan went stale under it (hot reload).
         // Edit-during-play is a stated non-goal (D9): the honest response is
         // to restart it, which re-fires BeginPlay. Dropping the component is
         // enough, the pass below arms it again on the next tick.
-        for (entity, (rt, runner)) in world
-            .query::<(&GraphRuntime, Option<&GraphRunner>)>()
-            .iter()
-        {
-            if rt.generation != generation
-                || runner.is_some_and(|r| !r.is_runnable() || r.graph != rt.graph)
-            {
+        for (entity, rt) in world.query::<&GraphRuntime>().iter() {
+            if rt.generation != generation {
                 commands.remove::<GraphRuntime>(entity);
             }
         }
@@ -528,6 +525,16 @@ impl System for GraphScriptRunnerSystem {
             commands.insert(entity, runtime);
         }
         flush_logs(resources, logs);
+
+        // A runner switched off or re-pointed mid-play: the graph the
+        // component names and the one that runs disagree. After the inserts,
+        // because the order of these edits decides the order in which hecs
+        // yields the instances, and with it the order of their effects.
+        for (entity, (rt, runner)) in world.query::<(&GraphRuntime, &GraphRunner)>().iter() {
+            if !runner.is_runnable() || runner.graph != rt.graph {
+                commands.remove::<GraphRuntime>(entity);
+            }
+        }
     }
 
     fn run(

@@ -159,7 +159,7 @@ pub struct TimedAnimGraph(pub rust_engine::engine::animation::graph::AnimGraphSy
 
 #[cfg(not(feature = "editor"))]
 impl rust_engine::engine::ecs::schedule::System for TimedAnimGraph {
-    /// Arming is part of the time.
+    /// Arming is part of the time, inserting what it armed is not.
     fn prepare(
         &mut self,
         world: &hecs::World,

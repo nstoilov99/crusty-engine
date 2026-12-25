@@ -45,7 +45,9 @@ pub struct RayHit {
 /// }
 ///
 /// // In game loop
-/// physics.step(delta_time, &world);
+/// for entity in physics.step(delta_time, &world) {
+///     mark_transform_dirty(&mut world, entity);
+/// }
 /// ```
 pub struct PhysicsWorld {
     // Rapier data structures

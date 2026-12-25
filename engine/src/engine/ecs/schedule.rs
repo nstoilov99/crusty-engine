@@ -337,6 +337,8 @@ impl Schedule {
         crate::profile_scope!("ecs_systems");
 
         self.ensure_sorted();
+        // What the caller queued before this run.
+        command_buffer.apply(hecs_world, resources);
 
         for registered in &mut self.systems {
             if registered.enabled && registered.run_criteria.should_run(resources) {
@@ -1008,37 +1010,52 @@ mod tests {
         );
     }
 
-    /// What a system queues is there for the next one of the same stage, and
-    /// what it queues in `prepare` for its own `run`.
+    /// Records the size of the world at each step, and adds to it after.
+    struct Spawner(Arc<Mutex<Vec<u32>>>);
+    impl Spawner {
+        fn step(&self, w: &hecs::World, c: &mut CommandBuffer) {
+            c.spawn(|w: &mut hecs::World| w.spawn(()));
+            self.0.lock().expect("lock").push(w.len());
+        }
+    }
+    impl System for Spawner {
+        fn prepare(&mut self, w: &hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
+            self.step(w, c);
+        }
+        fn run(&mut self, w: &mut hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
+            self.step(w, c);
+        }
+    }
+
+    /// Every step sees what all steps before it queued, and so does whoever
+    /// runs the schedule.
     #[test]
     fn commands_are_applied_after_prepare_and_after_run() {
-        struct Spawner(Arc<Mutex<Vec<u32>>>);
-        impl System for Spawner {
-            fn prepare(&mut self, _: &hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
-                c.spawn(|w: &mut hecs::World| w.spawn((1_i32,)));
-            }
-            fn run(&mut self, w: &mut hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
-                self.0.lock().expect("lock").push(w.len());
-                c.spawn(|w: &mut hecs::World| w.spawn((2_i32,)));
-                self.0.lock().expect("lock").push(w.len());
-            }
-        }
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut schedule = Schedule::new();
         schedule.add_system(Spawner(Arc::clone(&seen)), Stage::Update);
-        let s = Arc::clone(&seen);
-        schedule.add_fn_system("next", Stage::Update, move |w, _r, _c| {
-            s.lock().expect("lock").push(w.len());
-        });
+        schedule.add_system(Spawner(Arc::clone(&seen)), Stage::Update);
 
+        let mut world = hecs::World::new();
+        schedule.run_raw(&mut world, &mut Resources::new(), &mut CommandBuffer::new());
+        assert_eq!(*seen.lock().expect("lock"), [0, 1, 2, 3]);
+        assert_eq!(world.len(), 4);
+    }
+
+    #[test]
+    fn the_callers_commands_are_applied_first() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut world = hecs::World::new();
         let mut commands = CommandBuffer::new();
-        schedule.run_raw(
-            &mut hecs::World::new(),
-            &mut Resources::new(),
-            &mut commands,
-        );
-        assert_eq!(*seen.lock().expect("lock"), [1, 1, 2]);
-        assert!(commands.is_empty());
+        let mut schedule = Schedule::new();
+        commands.spawn(|w: &mut hecs::World| w.spawn(()));
+        schedule.run_raw(&mut world, &mut Resources::new(), &mut commands);
+        assert_eq!(world.len(), 1, "with no system too");
+
+        schedule.add_system(Spawner(Arc::clone(&seen)), Stage::Update);
+        commands.spawn(|w: &mut hecs::World| w.spawn(()));
+        schedule.run_raw(&mut world, &mut Resources::new(), &mut commands);
+        assert_eq!(*seen.lock().expect("lock"), [2, 3]);
     }
 
     #[test]

@@ -755,8 +755,8 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
     .unwrap();
     crate::engine::assets::asset_source::init_filesystem_if_unset(root.clone());
 
-    // BeginPlay spawns it; a Custom Event destroys it, so the two structural
-    // paths are exercised on the same entity.
+    // BeginPlay spawns it, and later a graph of its own destroys it, so the
+    // two structural paths are exercised on the same entity.
     let mut doc = GraphDoc::default();
     doc.nodes = vec![
         node(0, EVENT_BEGIN_PLAY_TYPE_ID),
@@ -768,7 +768,14 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
     ];
     doc.edges = vec![edge(0, EXEC_OUT_PIN, 1, EXEC_IN_PIN)];
 
-    let mut h = Harness::with_root(&[("graphs/spawn.graph", doc)], &root);
+    let mut kill = GraphDoc::default();
+    kill.nodes = vec![node(0, EVENT_TICK_TYPE_ID), node(1, ids::DESTROY_ENTITY)];
+    kill.edges = vec![edge(0, EXEC_OUT_PIN, 1, EXEC_IN_PIN)];
+
+    let mut h = Harness::with_root(
+        &[("graphs/spawn.graph", doc), ("graphs/kill.graph", kill)],
+        &root,
+    );
     h.resources.insert(PhysicsWorld::new());
     let owner = h.spawn_runner("Spawner", "graphs/spawn.graph");
 
@@ -795,25 +802,29 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
         1
     );
 
-    // Now take it back out through the same seam the graph would.
-    {
-        let (pw, world) = (
-            &mut *h.resources.get_mut::<PhysicsWorld>().unwrap(),
-            &mut h.world,
-        );
-        assert!(crate::engine::physics::deregister_entity(
-            pw, world, boulder
-        ));
-    }
+    // Destroying it takes its children along, and their bodies.
+    let child = h.world.spawn((
+        Transform::new(Vec3::ZERO),
+        RigidBody::dynamic(),
+        Collider::ball(0.5),
+    ));
+    crate::engine::ecs::hierarchy::set_parent(&mut h.world, child, boulder);
+    let physics = h.resources.get_mut::<PhysicsWorld>().unwrap();
+    crate::engine::physics::register_entity(physics, &mut h.world, child);
+    assert_eq!(physics.rigid_body_count(), 2);
+    h.world
+        .insert_one(boulder, GraphRunner::new("graphs/kill.graph"))
+        .unwrap();
+    h.tick(1.0 / 60.0);
+    assert!(!h.world.contains(boulder) && !h.world.contains(child));
     assert_eq!(
         h.resources
             .get::<PhysicsWorld>()
             .unwrap()
             .rigid_body_count(),
         0,
-        "the body left with the entity"
+        "the bodies left with the entities"
     );
-    assert!(h.world.get::<&RigidBody>(boulder).unwrap().handle.is_none());
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -844,6 +855,22 @@ fn a_disabled_runner_is_inert_until_enabled() {
     h.world.get::<&mut GraphRunner>(e).unwrap().enabled = true;
     h.ticks(2);
     assert_eq!(h.position(e).x, 1.0, "enabling arms it");
+}
+
+/// Without a clock nothing ticks, so nothing arms: a refusal would stick,
+/// although the host may only not be ready yet.
+#[test]
+fn nothing_arms_without_a_clock() {
+    let mut h = Harness::new(&[("graphs/t.graph", count_begin_play())]);
+    let e = h.spawn_runner("Early", "graphs/t.graph");
+    let time = h.resources.remove::<Time>().unwrap();
+    h.ticks(1);
+    assert!(h.world.get::<&GraphRuntime>(e).is_err());
+    assert!(h.resources.get::<GraphPlanCache>().unwrap().is_empty());
+
+    h.resources.insert(time);
+    h.ticks(1);
+    assert_eq!(h.position(e).x, 1.0);
 }
 
 /// Switched off or re-pointed mid-play, the old instance does not get one more
