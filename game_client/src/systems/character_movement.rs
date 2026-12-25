@@ -19,8 +19,8 @@
 use game_shared::components::{jump_velocity, CharacterMovement};
 use glam::{Quat, Vec2, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
+use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::{Transform, TransformDirty};
-use rust_engine::engine::ecs::hierarchy::mark_transform_dirty;
 use rust_engine::engine::ecs::resources::{Resources, Time};
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
@@ -57,7 +57,12 @@ const MIN_WALKABLE_NZ: f32 = 0.5;
 pub struct CharacterMovementSystem;
 
 impl System for CharacterMovementSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
         let dt = resources.get::<Time>().map_or(0.0, |t| t.delta);
         let Some(physics) = resources.get_mut::<PhysicsWorld>() else {
             return;
@@ -248,7 +253,7 @@ impl System for CharacterMovementSystem {
         }
 
         for entity in turned {
-            mark_transform_dirty(world, entity);
+            commands.mark_transform_dirty(entity);
         }
     }
 

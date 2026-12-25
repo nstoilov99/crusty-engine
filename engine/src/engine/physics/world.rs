@@ -45,7 +45,7 @@ pub struct RayHit {
 /// }
 ///
 /// // In game loop
-/// physics.step(delta_time, &mut world);
+/// physics.step(delta_time, &world);
 /// ```
 pub struct PhysicsWorld {
     // Rapier data structures
@@ -152,8 +152,12 @@ impl PhysicsWorld {
     ///
     /// This accumulates frame time and runs physics at a fixed rate
     /// to ensure deterministic simulation.
-    pub fn step(&mut self, delta_time: f32, ecs_world: &mut World) {
+    ///
+    /// Returns the entities whose `Transform` it wrote, for the caller to mark
+    /// dirty. One can be in there more than once.
+    pub fn step(&mut self, delta_time: f32, ecs_world: &World) -> Vec<Entity> {
         crate::profile_function!();
+        let mut moved = Vec::new();
 
         self.accumulator += delta_time;
 
@@ -188,7 +192,7 @@ impl PhysicsWorld {
             // Sync Physics -> ECS (dynamic bodies)
             {
                 crate::profile_scope!("physics_sync_from_rapier");
-                self.sync_physics_to_ecs(ecs_world);
+                self.sync_physics_to_ecs(ecs_world, &mut moved);
             }
 
             self.accumulator -= self.fixed_dt;
@@ -198,8 +202,9 @@ impl PhysicsWorld {
         // show the pose interpolated between their last two fixed steps.
         {
             crate::profile_scope!("physics_present");
-            self.present(ecs_world, self.accumulator / self.fixed_dt);
+            self.present(ecs_world, self.accumulator / self.fixed_dt, &mut moved);
         }
+        moved
     }
 
     /// Remember every dynamic body's pose before a fixed step.
@@ -212,13 +217,12 @@ impl PhysicsWorld {
     }
 
     /// Write `lerp(prev, curr, alpha)` into every dynamic body's
-    /// `Transform` (Z-up) and mark it dirty. Rotation is interpolated only
+    /// `Transform` (Z-up) and add it to `moved`. Rotation is interpolated only
     /// for bodies with an unlocked rotation axis; a fully rotation-locked
     /// body (the character capsule) copies Rapier's rotation as-is — a
     /// controller owns that yaw and writes it every frame.
-    pub fn present(&self, ecs_world: &mut World, alpha: f32) {
+    pub fn present(&self, ecs_world: &World, alpha: f32, moved: &mut Vec<Entity>) {
         let alpha = alpha.clamp(0.0, 1.0);
-        let mut dirty_entities: Vec<Entity> = Vec::new();
         for (entity, (transform, rigidbody)) in
             ecs_world.query::<(&mut Transform, &EcsRigidBody)>().iter()
         {
@@ -246,10 +250,7 @@ impl PhysicsWorld {
                     .unwrap_or(curr.rotation)
             };
             transform.rotation = rotation_from_physics(&rotation);
-            dirty_entities.push(entity);
-        }
-        for entity in dirty_entities {
-            crate::engine::ecs::hierarchy::mark_transform_dirty(ecs_world, entity);
+            moved.push(entity);
         }
     }
 
@@ -531,8 +532,7 @@ impl PhysicsWorld {
     /// Sync physics world to ECS transforms (for dynamic bodies)
     ///
     /// Uses physics_adapter for Y-up → Z-up conversion.
-    fn sync_physics_to_ecs(&self, ecs_world: &mut World) {
-        let mut dirty_entities: Vec<Entity> = Vec::new();
+    fn sync_physics_to_ecs(&self, ecs_world: &World, moved: &mut Vec<Entity>) {
         for (entity, (transform, rigidbody, velocity)) in ecs_world
             .query::<(&mut Transform, &EcsRigidBody, Option<&mut EcsVelocity>)>()
             .iter()
@@ -550,7 +550,7 @@ impl PhysicsWorld {
 
                     transform.rotation = rotation_from_physics(rb.rotation());
 
-                    dirty_entities.push(entity);
+                    moved.push(entity);
 
                     // Update velocity if component exists (convert via adapter)
                     if let Some(vel) = velocity {
@@ -559,9 +559,6 @@ impl PhysicsWorld {
                     }
                 }
             }
-        }
-        for entity in dirty_entities {
-            crate::engine::ecs::hierarchy::mark_transform_dirty(ecs_world, entity);
         }
     }
 }
@@ -575,7 +572,7 @@ impl Default for PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::components::{Transform, TransformDirty};
+    use crate::engine::ecs::components::Transform;
     use crate::engine::math::exact_rot;
     use glam::{Quat, Vec3};
     use hecs::World;
@@ -650,7 +647,7 @@ mod tests {
 
     #[test]
     fn the_integration_horizon_counts_the_steps_a_frame_releases() {
-        let mut world = World::new();
+        let world = World::new();
         let mut physics = PhysicsWorld::new();
         let dt = physics.fixed_dt();
         // Empty accumulator: a 60 Hz frame is one step, a 30 Hz frame two,
@@ -660,7 +657,7 @@ mod tests {
         assert!((physics.integration_horizon(0.25 * dt) - dt).abs() < 1e-6);
         // Half a step left over from the last frame tips a 60 Hz frame to
         // two steps.
-        physics.step(0.5 * dt, &mut world);
+        physics.step(0.5 * dt, &world);
         assert!((physics.integration_horizon(0.6 * dt) - dt).abs() < 1e-6);
         assert!((physics.integration_horizon(1.6 * dt) - 2.0 * dt).abs() < 1e-6);
     }
@@ -797,7 +794,7 @@ mod tests {
 
         // Step physics for several frames
         for _ in 0..10 {
-            physics.step(1.0 / 60.0, &mut world);
+            physics.step(1.0 / 60.0, &world);
         }
 
         let transform = world
@@ -824,7 +821,7 @@ mod tests {
         );
 
         for _ in 0..10 {
-            physics.step(1.0 / 60.0, &mut world);
+            physics.step(1.0 / 60.0, &world);
         }
 
         let transform = world
@@ -856,37 +853,35 @@ mod tests {
         let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
         physics.set_linear_velocity(handle, Vec3::new(6.0, 0.0, 0.0));
         // Exactly one fixed step: prev = spawn pose, curr = 0.1 m along +X.
-        physics.step(1.0 / 60.0, &mut world);
+        physics.step(1.0 / 60.0, &world);
         let curr = physics.body_position(handle).unwrap();
         assert!((curr.x - 0.1).abs() < 1e-4, "one step at 6 m/s: {curr:?}");
         let pos = |world: &World| world.get::<&Transform>(entity).unwrap().position;
 
-        physics.present(&mut world, 0.0);
+        physics.present(&world, 0.0, &mut Vec::new());
         assert!(
             (pos(&world).x - 0.0).abs() < 1e-4,
             "alpha 0 = previous pose: {:?}",
             pos(&world)
         );
-        physics.present(&mut world, 0.5);
+        physics.present(&world, 0.5, &mut Vec::new());
         assert!(
             (pos(&world).x - 0.05).abs() < 1e-4,
             "alpha 0.5 = half-way: {:?}",
             pos(&world)
         );
-        physics.present(&mut world, 1.0);
+        let mut moved = Vec::new();
+        physics.present(&world, 1.0, &mut moved);
         assert!(
             (pos(&world).x - 0.1).abs() < 1e-4,
             "alpha 1 = current pose: {:?}",
             pos(&world)
         );
-        assert!(
-            world.get::<&TransformDirty>(entity).is_ok(),
-            "presentation marks the transform dirty"
-        );
+        assert_eq!(moved, [entity], "presentation names what it moved");
 
         // A frame that steps twice and leaves half a step in the accumulator
         // presents half-way between step 2 and step 3.
-        physics.step(2.5 / 60.0, &mut world);
+        physics.step(2.5 / 60.0, &world);
         let curr = physics.body_position(handle).unwrap();
         assert!((curr.x - 0.3).abs() < 1e-4, "three steps: {curr:?}");
         assert!(
@@ -923,7 +918,7 @@ mod tests {
             let handle = world.get::<&EcsRigidBody>(e).unwrap().handle.unwrap();
             physics.set_rotation(handle, &yaw); // prev = identity, curr = yaw
         }
-        physics.present(&mut world, 0.5);
+        physics.present(&world, 0.5, &mut Vec::new());
         let yaw_of = |e: Entity| {
             let q = world.get::<&Transform>(e).unwrap().rotation;
             let fwd = exact_rot::rotate(q, Vec3::X);

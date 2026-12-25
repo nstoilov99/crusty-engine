@@ -846,6 +846,31 @@ fn a_disabled_runner_is_inert_until_enabled() {
     assert_eq!(h.position(e).x, 1.0, "enabling arms it");
 }
 
+/// Switched off or re-pointed mid-play, the old instance does not get one more
+/// tick: the graph the component names is the only one that may act.
+#[test]
+fn a_changed_runner_stops_its_old_instance_in_the_same_tick() {
+    let change: [fn(&mut GraphRunner); 2] = [
+        |runner| runner.enabled = false,
+        |runner| runner.graph = "graphs/other.graph".into(),
+    ];
+    for change in change {
+        let mut h = Harness::new(&[
+            ("graphs/t.graph", move_each_tick()),
+            ("graphs/other.graph", count_begin_play()),
+        ]);
+        let e = h.spawn_runner("Scripted", "graphs/t.graph");
+        h.ticks(3);
+        let before = h.position(e);
+        assert_ne!(before, Vec3::ZERO, "the graph moves it");
+
+        change(&mut h.world.get::<&mut GraphRunner>(e).unwrap());
+        h.ticks(1);
+        assert_eq!(h.position(e), before);
+        assert!(h.world.get::<&GraphRuntime>(e).is_err());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------

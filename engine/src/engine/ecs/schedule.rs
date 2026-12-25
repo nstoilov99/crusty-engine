@@ -5,6 +5,7 @@
 //! insertion ordering within each stage.
 
 use super::access::{AccessSet, SystemDescriptor, ValidationError};
+use super::commands::CommandBuffer;
 use super::resources::{EditorState, PlayMode, Resources, Time};
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -42,8 +43,24 @@ impl Stage {
 /// Systems may hold state (e.g., cached data), but should primarily be
 /// stateless logic operating on queries and resources.
 pub trait System: Send + Sync {
-    /// Execute the system.
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources);
+    /// Runs right before [`run`](Self::run), which sees the commands queued
+    /// here already applied. For a system that creates what it then works on.
+    fn prepare(
+        &mut self,
+        _world: &hecs::World,
+        _resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
+    }
+
+    /// Execute the system. What it adds to the world or removes goes through
+    /// `commands`, applied before the next system runs.
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    );
 
     /// System name for debugging and identification.
     fn name(&self) -> &str {
@@ -51,10 +68,24 @@ pub trait System: Send + Sync {
     }
 }
 
+/// One system's turn: prepare and run, each with its commands applied after
+/// it. Everything that runs a system goes through here.
+pub fn run_system(
+    system: &mut dyn System,
+    world: &mut hecs::World,
+    resources: &mut Resources,
+    commands: &mut CommandBuffer,
+) {
+    system.prepare(world, resources, commands);
+    commands.apply(world, resources);
+    system.run(world, resources, commands);
+    commands.apply(world, resources);
+}
+
 /// Wraps a closure as a System.
 pub struct FunctionSystem<F>
 where
-    F: FnMut(&mut hecs::World, &mut Resources) + Send + Sync,
+    F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
 {
     func: F,
     name: &'static str,
@@ -62,7 +93,7 @@ where
 
 impl<F> FunctionSystem<F>
 where
-    F: FnMut(&mut hecs::World, &mut Resources) + Send + Sync,
+    F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
 {
     pub fn new(name: &'static str, func: F) -> Self {
         Self { func, name }
@@ -71,10 +102,15 @@ where
 
 impl<F> System for FunctionSystem<F>
 where
-    F: FnMut(&mut hecs::World, &mut Resources) + Send + Sync,
+    F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
 {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
-        (self.func)(world, resources);
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
+        (self.func)(world, resources, commands);
     }
 
     fn name(&self) -> &str {
@@ -257,7 +293,7 @@ impl Schedule {
     /// Add a function system (convenience).
     pub fn add_fn_system<F>(&mut self, name: &'static str, stage: Stage, func: F) -> &mut Self
     where
-        F: FnMut(&mut hecs::World, &mut Resources) + Send + Sync + 'static,
+        F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync + 'static,
     {
         let sys = FunctionSystem::new(name, func);
         self.add_system(sys, stage)
@@ -288,7 +324,7 @@ impl Schedule {
         }
     }
 
-    /// Run all scheduled systems, applying commands between stages.
+    /// Run all scheduled systems in order, see [`run_system`].
     ///
     /// This is called from `GameWorld::run_schedule()` which decomposes
     /// itself into the required mutable references.
@@ -296,36 +332,22 @@ impl Schedule {
         &mut self,
         hecs_world: &mut hecs::World,
         resources: &mut Resources,
-        command_buffer: &mut super::commands::CommandBuffer,
+        command_buffer: &mut CommandBuffer,
     ) {
         crate::profile_scope!("ecs_systems");
 
         self.ensure_sorted();
 
-        let mut current_stage: Option<Stage> = None;
-
         for registered in &mut self.systems {
-            // Detect stage transition — apply commands at boundary
-            if current_stage != Some(registered.stage) {
-                if current_stage.is_some() {
-                    command_buffer.apply(hecs_world);
-                }
-                current_stage = Some(registered.stage);
+            if registered.enabled && registered.run_criteria.should_run(resources) {
+                run_system(
+                    registered.system.as_mut(),
+                    hecs_world,
+                    resources,
+                    command_buffer,
+                );
             }
-
-            if !registered.enabled {
-                continue;
-            }
-
-            if !registered.run_criteria.should_run(resources) {
-                continue;
-            }
-
-            registered.system.run(hecs_world, resources);
         }
-
-        // Apply remaining commands after last stage
-        command_buffer.apply(hecs_world);
     }
 
     /// Enable or disable a system by name.
@@ -807,6 +829,13 @@ mod tests {
     use crate::engine::ecs::commands::CommandBuffer;
     use std::sync::{Arc, Mutex};
 
+    fn noop(name: &'static str) -> impl System {
+        FunctionSystem::new(
+            name,
+            |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {},
+        )
+    }
+
     #[test]
     fn stages_execute_in_order() {
         let order = Arc::new(Mutex::new(Vec::new()));
@@ -814,17 +843,17 @@ mod tests {
         let mut schedule = Schedule::new();
 
         let o = Arc::clone(&order);
-        schedule.add_fn_system("last_sys", Stage::Last, move |_w, _r| {
+        schedule.add_fn_system("last_sys", Stage::Last, move |_w, _r, _c| {
             o.lock().expect("lock").push("Last");
         });
 
         let o = Arc::clone(&order);
-        schedule.add_fn_system("first_sys", Stage::First, move |_w, _r| {
+        schedule.add_fn_system("first_sys", Stage::First, move |_w, _r, _c| {
             o.lock().expect("lock").push("First");
         });
 
         let o = Arc::clone(&order);
-        schedule.add_fn_system("update_sys", Stage::Update, move |_w, _r| {
+        schedule.add_fn_system("update_sys", Stage::Update, move |_w, _r, _c| {
             o.lock().expect("lock").push("Update");
         });
 
@@ -847,15 +876,15 @@ mod tests {
         let mut schedule = Schedule::new();
 
         let o = Arc::clone(&order);
-        schedule.add_fn_system("sys_a", Stage::Update, move |_w, _r| {
+        schedule.add_fn_system("sys_a", Stage::Update, move |_w, _r, _c| {
             o.lock().expect("lock").push("A");
         });
         let o = Arc::clone(&order);
-        schedule.add_fn_system("sys_b", Stage::Update, move |_w, _r| {
+        schedule.add_fn_system("sys_b", Stage::Update, move |_w, _r, _c| {
             o.lock().expect("lock").push("B");
         });
         let o = Arc::clone(&order);
-        schedule.add_fn_system("sys_c", Stage::Update, move |_w, _r| {
+        schedule.add_fn_system("sys_c", Stage::Update, move |_w, _r, _c| {
             o.lock().expect("lock").push("C");
         });
 
@@ -880,7 +909,7 @@ mod tests {
         schedule.add_system_with_criteria(
             FunctionSystem::new(
                 "always_sys",
-                move |_w: &mut hecs::World, _r: &mut Resources| {
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     *r.lock().expect("lock") = true;
                 },
             ),
@@ -907,7 +936,7 @@ mod tests {
         schedule.add_system_with_criteria(
             FunctionSystem::new(
                 "play_sys",
-                move |_w: &mut hecs::World, _r: &mut Resources| {
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     *r.lock().expect("lock") = true;
                 },
             ),
@@ -934,7 +963,7 @@ mod tests {
         schedule.add_system_with_criteria(
             FunctionSystem::new(
                 "play_sys",
-                move |_w: &mut hecs::World, _r: &mut Resources| {
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     *r.lock().expect("lock") = true;
                 },
             ),
@@ -960,7 +989,7 @@ mod tests {
         let mut schedule = Schedule::new();
 
         let r = Arc::clone(&ran);
-        schedule.add_fn_system("toggle_sys", Stage::Update, move |_w, _r| {
+        schedule.add_fn_system("toggle_sys", Stage::Update, move |_w, _r, _c| {
             *r.lock().expect("lock") = true;
         });
 
@@ -979,18 +1008,37 @@ mod tests {
         );
     }
 
+    /// What a system queues is there for the next one of the same stage, and
+    /// what it queues in `prepare` for its own `run`.
     #[test]
-    fn commands_applied_between_stages() {
+    fn commands_are_applied_after_prepare_and_after_run() {
+        struct Spawner(Arc<Mutex<Vec<u32>>>);
+        impl System for Spawner {
+            fn prepare(&mut self, _: &hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
+                c.spawn(|w: &mut hecs::World| w.spawn((1_i32,)));
+            }
+            fn run(&mut self, w: &mut hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
+                self.0.lock().expect("lock").push(w.len());
+                c.spawn(|w: &mut hecs::World| w.spawn((2_i32,)));
+                self.0.lock().expect("lock").push(w.len());
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
         let mut schedule = Schedule::new();
-
-        // PreUpdate: spawn an entity via command buffer
-        schedule.add_fn_system("spawner", Stage::PreUpdate, |_w, _r| {
-            // We can't easily access the command buffer here since run_raw owns it,
-            // but we can verify stage boundary behavior by checking world state
+        schedule.add_system(Spawner(Arc::clone(&seen)), Stage::Update);
+        let s = Arc::clone(&seen);
+        schedule.add_fn_system("next", Stage::Update, move |w, _r, _c| {
+            s.lock().expect("lock").push(w.len());
         });
 
-        // Verify system_count
-        assert_eq!(schedule.system_count(), 1);
+        let mut commands = CommandBuffer::new();
+        schedule.run_raw(
+            &mut hecs::World::new(),
+            &mut Resources::new(),
+            &mut commands,
+        );
+        assert_eq!(*seen.lock().expect("lock"), [1, 1, 2]);
+        assert!(commands.is_empty());
     }
 
     #[test]
@@ -998,10 +1046,10 @@ mod tests {
         let mut schedule = Schedule::new();
         assert_eq!(schedule.system_count(), 0);
 
-        schedule.add_fn_system("sys1", Stage::Update, |_w, _r| {});
+        schedule.add_fn_system("sys1", Stage::Update, |_w, _r, _| {});
         assert_eq!(schedule.system_count(), 1);
 
-        schedule.add_fn_system("sys2", Stage::Update, |_w, _r| {});
+        schedule.add_fn_system("sys2", Stage::Update, |_w, _r, _| {});
         assert_eq!(schedule.system_count(), 2);
     }
 
@@ -1021,12 +1069,12 @@ mod tests {
     fn validate_no_conflicts() {
         let mut schedule = Schedule::new();
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_a"),
             Stage::Update,
             SystemDescriptor::new("sys_a").reads::<CompA>(),
         );
         schedule.add_system_described(
-            FunctionSystem::new("sys_b", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_b"),
             Stage::Update,
             SystemDescriptor::new("sys_b").reads::<CompA>(),
         );
@@ -1041,12 +1089,12 @@ mod tests {
     fn validate_detects_write_write_conflict() {
         let mut schedule = Schedule::new();
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_a"),
             Stage::Update,
             SystemDescriptor::new("sys_a").writes::<CompA>(),
         );
         schedule.add_system_described(
-            FunctionSystem::new("sys_b", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_b"),
             Stage::Update,
             SystemDescriptor::new("sys_b").writes::<CompA>(),
         );
@@ -1062,12 +1110,12 @@ mod tests {
     fn validate_conflict_resolved_by_ordering() {
         let mut schedule = Schedule::new();
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_a"),
             Stage::Update,
             SystemDescriptor::new("sys_a").writes::<CompA>(),
         );
         schedule.add_system_described(
-            FunctionSystem::new("sys_b", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_b"),
             Stage::Update,
             SystemDescriptor::new("sys_b")
                 .writes::<CompA>()
@@ -1083,16 +1131,8 @@ mod tests {
     #[test]
     fn validate_duplicate_name_error() {
         let mut schedule = Schedule::new();
-        schedule.add_system_described(
-            FunctionSystem::new("dup", |_w: &mut hecs::World, _r: &mut Resources| {}),
-            Stage::Update,
-            SystemDescriptor::new("dup"),
-        );
-        schedule.add_system_described(
-            FunctionSystem::new("dup", |_w: &mut hecs::World, _r: &mut Resources| {}),
-            Stage::Update,
-            SystemDescriptor::new("dup"),
-        );
+        schedule.add_system_described(noop("dup"), Stage::Update, SystemDescriptor::new("dup"));
+        schedule.add_system_described(noop("dup"), Stage::Update, SystemDescriptor::new("dup"));
         let errors = schedule.validate();
         assert_eq!(errors.len(), 1);
         assert!(matches!(&errors[0], ValidationError::DuplicateName { .. }));
@@ -1102,7 +1142,7 @@ mod tests {
     fn validate_dangling_reference_error() {
         let mut schedule = Schedule::new();
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_a"),
             Stage::Update,
             SystemDescriptor::new("sys_a").after("nonexistent"),
         );
@@ -1118,12 +1158,12 @@ mod tests {
     fn validate_circular_dependency_error() {
         let mut schedule = Schedule::new();
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_a"),
             Stage::Update,
             SystemDescriptor::new("sys_a").after("sys_b"),
         );
         schedule.add_system_described(
-            FunctionSystem::new("sys_b", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_b"),
             Stage::Update,
             SystemDescriptor::new("sys_b").after("sys_a"),
         );
@@ -1139,9 +1179,9 @@ mod tests {
     fn validate_undeclared_system_defaults_exclusive() {
         // An undeclared system conflicts with everything in the same stage.
         let mut schedule = Schedule::new();
-        schedule.add_fn_system("undeclared", Stage::Update, |_w, _r| {});
+        schedule.add_fn_system("undeclared", Stage::Update, |_w, _r, _| {});
         schedule.add_system_described(
-            FunctionSystem::new("declared", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("declared"),
             Stage::Update,
             SystemDescriptor::new("declared").reads::<CompA>(),
         );
@@ -1162,9 +1202,12 @@ mod tests {
         // Register B first, but A should run first because B.after("sys_a").
         let o = Arc::clone(&order);
         schedule.add_system_described(
-            FunctionSystem::new("sys_b", move |_w: &mut hecs::World, _r: &mut Resources| {
-                o.lock().expect("lock").push("B");
-            }),
+            FunctionSystem::new(
+                "sys_b",
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                    o.lock().expect("lock").push("B");
+                },
+            ),
             Stage::Update,
             SystemDescriptor::new("sys_b")
                 .reads::<CompA>()
@@ -1172,9 +1215,12 @@ mod tests {
         );
         let o = Arc::clone(&order);
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", move |_w: &mut hecs::World, _r: &mut Resources| {
-                o.lock().expect("lock").push("A");
-            }),
+            FunctionSystem::new(
+                "sys_a",
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                    o.lock().expect("lock").push("A");
+                },
+            ),
             Stage::Update,
             SystemDescriptor::new("sys_a").reads::<CompB>(),
         );
@@ -1202,17 +1248,23 @@ mod tests {
 
         let o = Arc::clone(&order);
         schedule.add_system_described(
-            FunctionSystem::new("sys_x", move |_w: &mut hecs::World, _r: &mut Resources| {
-                o.lock().expect("lock").push("X");
-            }),
+            FunctionSystem::new(
+                "sys_x",
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                    o.lock().expect("lock").push("X");
+                },
+            ),
             Stage::Update,
             SystemDescriptor::new("sys_x").reads::<CompA>(),
         );
         let o = Arc::clone(&order);
         schedule.add_system_described(
-            FunctionSystem::new("sys_y", move |_w: &mut hecs::World, _r: &mut Resources| {
-                o.lock().expect("lock").push("Y");
-            }),
+            FunctionSystem::new(
+                "sys_y",
+                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                    o.lock().expect("lock").push("Y");
+                },
+            ),
             Stage::Update,
             SystemDescriptor::new("sys_y").reads::<CompB>(),
         );
@@ -1237,12 +1289,12 @@ mod tests {
         // Systems in different stages never conflict.
         let mut schedule = Schedule::new();
         schedule.add_system_described(
-            FunctionSystem::new("sys_a", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_a"),
             Stage::PreUpdate,
             SystemDescriptor::new("sys_a").writes::<CompA>(),
         );
         schedule.add_system_described(
-            FunctionSystem::new("sys_b", |_w: &mut hecs::World, _r: &mut Resources| {}),
+            noop("sys_b"),
             Stage::PostUpdate,
             SystemDescriptor::new("sys_b").writes::<CompA>(),
         );

@@ -8,7 +8,7 @@ use rust_engine::engine::benchmark::{
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::hierarchy::{mark_transform_dirty, TransformCache};
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::common::gpu_context::{lock_queue_submit, present};
@@ -330,7 +330,9 @@ impl BenchmarkRunner {
                 .resources_mut()
                 .remove::<PhysicsWorld>()
                 .unwrap_or_default();
-            pw.step(delta_time, self.game_world.hecs_mut());
+            for entity in pw.step(delta_time, self.game_world.hecs()) {
+                mark_transform_dirty(self.game_world.hecs_mut(), entity);
+            }
             self.game_world.resources_mut().insert(pw);
         }
     }

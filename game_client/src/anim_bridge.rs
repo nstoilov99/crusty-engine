@@ -19,6 +19,7 @@ use std::collections::HashMap;
 
 use rust_engine::engine::animation::graph::{AnimGraphRunner, AnimGraphRuntime, AnimParams};
 use rust_engine::engine::ecs::access::SystemDescriptor;
+use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::hierarchy::Children;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
@@ -140,7 +141,12 @@ impl CharacterAnimBridgeSystem {
 }
 
 impl System for CharacterAnimBridgeSystem {
-    fn run(&mut self, world: &mut hecs::World, _resources: &mut Resources) {
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        _resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         self.scratch.clear();
         for (_, (cm, children)) in world.query::<(&CharacterMovement, &Children)>().iter() {
             if let Some(rig) = offline_rig(world, children) {

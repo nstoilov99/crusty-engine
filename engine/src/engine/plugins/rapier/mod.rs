@@ -122,6 +122,7 @@ impl EnginePlugin for RapierPhysicsPlugin {
 mod tests {
     use super::*;
     use crate::engine::debug_draw::DebugDrawBuffer;
+    use crate::engine::ecs::commands::CommandBuffer;
     use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
     use crate::engine::ecs::schedule::Schedule;
     use crate::engine::node_graph::NodeRegistry;
@@ -176,7 +177,13 @@ mod tests {
         fn with_core_systems(mut self) -> Self {
             struct Stub(&'static str);
             impl crate::engine::ecs::schedule::System for Stub {
-                fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources) {}
+                fn run(
+                    &mut self,
+                    _w: &mut hecs::World,
+                    _r: &mut Resources,
+                    _c: &mut CommandBuffer,
+                ) {
+                }
                 fn name(&self) -> &str {
                     self.0
                 }
@@ -295,7 +302,7 @@ mod tests {
     fn disabling_physics_cascades_to_dependents_and_leaves_no_dangling_edge() {
         struct Gameplay;
         impl crate::engine::ecs::schedule::System for Gameplay {
-            fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources) {}
+            fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
             fn name(&self) -> &str {
                 "PlayerInputSystem"
             }

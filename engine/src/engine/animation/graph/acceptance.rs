@@ -24,9 +24,10 @@ use crate::engine::animation::{AnimationPlayer, AnimationUpdateSystem};
 use crate::engine::assets::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, RawAnimationClip,
 };
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{MeshRenderer, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::schedule::{run_system, System};
 
 use super::machine::{
     collect_anim_events, evaluate_pose, AnimEventFire, AnimMachine, AnimParams, PlayOnceSlot,
@@ -46,6 +47,10 @@ use crate::engine::animation::blend_space::{
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
+
+fn tick(system: &mut dyn System, world: &mut hecs::World, resources: &mut Resources) {
+    run_system(system, world, resources, &mut CommandBuffer::new());
+}
 
 fn node(id: u64, type_id: &str, title: Option<&str>) -> NodeInst {
     NodeInst {
@@ -425,7 +430,7 @@ fn run_demo_rig(aim: f32, ticks: usize) -> (hecs::World, hecs::Entity, Vec<Local
         AnimGraphRunner::new("graphs/locomotion_demo.animgraph"),
     ));
     let bind = {
-        system.run(&mut world, &mut resources);
+        tick(&mut system, &mut world, &mut resources);
         let rt = world.get::<&AnimGraphRuntime>(rig).expect("armed");
         assert!(rt.disabled.is_none(), "{:?}", rt.disabled);
         world
@@ -438,7 +443,7 @@ fn run_demo_rig(aim: f32, ticks: usize) -> (hecs::World, hecs::Entity, Vec<Local
         let mut rt = world.get::<&mut AnimGraphRuntime>(rig).expect("armed");
         assert!(rt.params.set_float("aim", aim), "aim is a declared Float");
         drop(rt);
-        system.run(&mut world, &mut resources);
+        tick(&mut system, &mut world, &mut resources);
     }
     (world, rig, bind)
 }
@@ -2027,7 +2032,7 @@ impl Harness {
     }
 
     fn tick(&mut self) {
-        self.system.run(&mut self.world, &mut self.resources);
+        tick(&mut self.system, &mut self.world, &mut self.resources);
     }
 }
 
@@ -2107,6 +2112,38 @@ fn the_system_arms_ticks_and_restarts_on_invalidation() {
             "the edited document is what runs"
         );
     }
+}
+
+/// Drop, arm and first tick all happen in one run: waiting a frame would show
+/// the bind pose, or a stale plan's last one.
+#[test]
+fn a_stale_runtime_is_re_armed_and_ticked_in_the_same_tick() {
+    let assets = MapAssets::default();
+    assets
+        .graphs
+        .lock()
+        .unwrap()
+        .insert(GRAPH.into(), two_state_doc());
+    let mut h = Harness::new(assets);
+    let e = h.world.spawn((
+        AnimGraphRunner::new(GRAPH),
+        SkeletonInstance::from_bones(synthetic_bones()),
+    ));
+    h.tick();
+    h.tick();
+
+    let cache = h.resources.get_mut::<AnimGraphPlanCache>().unwrap();
+    cache.invalidate(GRAPH);
+    let generation = cache.generation();
+    h.tick();
+
+    let rt = h.world.get::<&AnimGraphRuntime>(e).expect("re-armed");
+    assert_eq!(rt.generation, generation);
+    assert!(
+        (rt.machine.time() - 0.1).abs() < 1e-6,
+        "restarted and ticked once: {}",
+        rt.machine.time()
+    );
 }
 
 #[test]
@@ -2256,7 +2293,7 @@ fn entities_without_a_graph_keep_the_single_clip_player() {
 
     h.tick(); // arm the graph entity
     let mut legacy = AnimationUpdateSystem;
-    legacy.run(&mut h.world, &mut h.resources);
+    tick(&mut legacy, &mut h.world, &mut h.resources);
 
     // The plain entity animated through the existing player…
     let sk = h.world.get::<&SkeletonInstance>(plain).unwrap();
@@ -6068,7 +6105,7 @@ fn run_demo(assets: Box<dyn AnimAssetLoader + Send + Sync>, legacy: bool) -> Vec
             assert!(rt.disabled.is_none(), "{:?}", rt.disabled);
             demo_script(t, &mut rt.params);
         }
-        system.run(&mut world, &mut resources);
+        tick(&mut system, &mut world, &mut resources);
         let rt = world.get::<&AnimGraphRuntime>(rig).expect("armed");
         let skel = world.get::<&SkeletonInstance>(rig).expect("skeleton");
         if legacy {

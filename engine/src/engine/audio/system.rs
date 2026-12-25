@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use super::components::{AudioBus, AudioEmitter, AudioListener};
 use super::engine::AudioEngine;
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{Camera, Transform};
 use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
 use crate::engine::ecs::schedule::System;
@@ -97,7 +98,12 @@ impl AudioSystem {
 }
 
 impl System for AudioSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         crate::profile_function!();
 
         // Early-return if no audio engine.

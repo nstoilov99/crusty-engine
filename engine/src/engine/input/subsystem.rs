@@ -12,6 +12,7 @@ use super::modifier::InputModifier;
 use super::pipeline;
 use super::trigger::{ActionPhase, InputTrigger, TriggerState};
 use super::value::{InputValue, InputValueType};
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::events::Events;
 
 /// Per-action runtime state tracked by the subsystem.
@@ -470,6 +471,7 @@ impl crate::engine::ecs::schedule::System for EnhancedInputSystem {
         &mut self,
         _world: &mut hecs::World,
         resources: &mut crate::engine::ecs::resources::Resources,
+        _commands: &mut CommandBuffer,
     ) {
         crate::profile_scope!("enhanced_input_system");
 

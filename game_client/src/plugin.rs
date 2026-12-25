@@ -109,6 +109,7 @@ pub fn client_plugin_set() -> PluginSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_engine::engine::ecs::commands::CommandBuffer;
     use rust_engine::engine::ecs::resources::{EditorState, Resources};
     use rust_engine::engine::ecs::schedule::{Schedule, Stage, System};
     use rust_engine::engine::ecs::system_names;
@@ -116,7 +117,7 @@ mod tests {
 
     struct Stub(&'static str);
     impl System for Stub {
-        fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources) {}
+        fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
         fn name(&self) -> &str {
             self.0
         }

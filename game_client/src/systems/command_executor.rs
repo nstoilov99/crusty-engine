@@ -1,13 +1,19 @@
 //! Drains and processes GameCommandBuffer each frame.
 
 use game_shared::commands::{GameCommand, GameCommandBuffer};
+use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 
 pub struct GameCommandExecutor;
 
 impl System for GameCommandExecutor {
-    fn run(&mut self, _world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        _world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         let Some(buffer) = resources.get_mut::<GameCommandBuffer>() else {
             return;
         };

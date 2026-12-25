@@ -3,6 +3,7 @@
 
 use crate::engine::animation::components::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::animation::sampling;
+use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::resources::Resources;
 use crate::engine::ecs::schedule::System;
 
@@ -18,7 +19,12 @@ use crate::engine::ecs::schedule::System;
 pub struct AnimationUpdateSystem;
 
 impl System for AnimationUpdateSystem {
-    fn run(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+    fn run(
+        &mut self,
+        world: &mut hecs::World,
+        resources: &mut Resources,
+        _commands: &mut CommandBuffer,
+    ) {
         crate::profile_function!();
 
         let dt = crate::engine::ecs::resources::Time::playing_delta(resources);
