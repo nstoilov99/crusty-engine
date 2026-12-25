@@ -28,7 +28,7 @@ or `bash scripts/ci_local.sh`; `-Quick` / `--quick` for check + clippy + fmt.
 
 Multiplayer: `cargo xtask host` starts a local server and prints how to join
 it. Packaged, on Windows: `scripts/export_windows.ps1` then `scripts/host_local.ps1`
-(another local server, on port 3000 with your own login, + exported client). See `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
+(the same server + the exported client). See `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 
 ## Workspace
 

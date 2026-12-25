@@ -102,12 +102,44 @@ pub struct ClockSample {
     pub rtt_us: u64,
 }
 
+/// The server that `cargo xtask host` runs. An xtask test compares the port.
+pub const LOCAL_HOST: &str = "http://127.0.0.1:3100";
+
+/// The port of a server on this machine; `None` for any other host.
+pub fn local_port(host: &str) -> Option<u16> {
+    let address = host.strip_prefix("http://")?.trim_end_matches('/');
+    let (name, port) = address.split_once(':').unwrap_or((address, "80"));
+    matches!(name, "127.0.0.1" | "localhost").then(|| port.parse().ok())?
+}
+
 /// Address of one module instance. Part of the seam so zone→module routing
 /// later is a lookup, not a client rewrite (spike binding requirement 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleAddr {
-    /// e.g. "http://127.0.0.1:3000"
+    /// e.g. [`LOCAL_HOST`]
     pub host: String,
     /// Database/module name, e.g. "rust-engine-dev"
     pub module: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_machine_has_a_local_port() {
+        assert_eq!(local_port(LOCAL_HOST), Some(3100));
+        assert_eq!(local_port("http://localhost:3000/"), Some(3000));
+        assert_eq!(local_port("http://127.0.0.1"), Some(80));
+        for other in [
+            "https://maincloud.spacetimedb.com",
+            "http://192.168.0.2:3100",
+            "http://localhost.example.com:3100",
+            "http://127.0.0.1:x",
+            "maincloud",
+            "",
+        ] {
+            assert_eq!(local_port(other), None, "{other}");
+        }
+    }
 }

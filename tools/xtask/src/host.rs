@@ -2,8 +2,9 @@
 //!
 //! Starts SpacetimeDB unless it is running, publishes the server module and
 //! ends; the server stays until `cargo xtask host --stop`. Its port is not
-//! SpacetimeDB's own 3000: a server there has the user's login, which
-//! `server/publish.ps1` and the editor's listen server count on.
+//! SpacetimeDB's own 3000, where the user may run a server with their login.
+//! `scripts/host_local.ps1` and the editor (Listen Server, and MP Server in
+//! the build dialog) host with it too.
 
 use std::fs;
 use std::path::Path;
@@ -126,12 +127,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     server.call(module, "set_build_id", &[])?;
     check(protocol()?)?;
     println!("'{module}' is published, protocol {spoken}.");
-    // Clients keep one login per module name, whatever the server. Without a
-    // name of its own this one would replace the login for another server.
-    println!(
-        "  join:  cargo run -p game_client -- --connect {url} {module} --net-id host-{}",
-        args.port
-    );
+    println!("  join:  cargo run -p game_client -- --connect {url} {module}");
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
         "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",
@@ -166,6 +162,14 @@ mod tests {
             ("rust-engine-dev", 3100)
         );
         assert!(!default.wipe && !default.stop);
+        let protocol = crate::project::root().join("game_shared/src/net/protocol.rs");
+        let clients = format!("LOCAL_HOST: &str = \"http://127.0.0.1:{}\"", default.port);
+        assert!(
+            fs::read_to_string(protocol)
+                .expect("readable")
+                .contains(&clients),
+            "clients look for the server on another port"
+        );
         let all = args("--module test --port 3200 --wipe").expect("valid");
         assert_eq!(
             (all.module.as_str(), all.port, all.wipe),

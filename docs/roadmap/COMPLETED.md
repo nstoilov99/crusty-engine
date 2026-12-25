@@ -3936,11 +3936,10 @@ server's pid file, which Windows locks.
 
 **Deferred ledger**
 
-- **Two ways to host locally.** `scripts/host_local.ps1`, the editor's listen
-  server (`game_client/src/listen_server.rs`, Windows only) and its publish
-  dialog still use `server/publish.ps1` with the user's own login, which the
-  server of `cargo xtask host` refuses. They share the script, so they move to
-  `cargo xtask host` together, in a PR of its own with a run on Windows.
+- **Two ways to host locally.** `scripts/host_local.ps1`, the editor's Listen
+  Server and its publish dialog used `server/publish.ps1` and a server with the
+  user's own login. *Fixed in a PR of its own before M13: all three run
+  `cargo xtask host`, and `publish.ps1` is for servers elsewhere.*
 - **`wasm-opt` is not installed on the agent machine**, so the module is
   published without that optimisation.
 

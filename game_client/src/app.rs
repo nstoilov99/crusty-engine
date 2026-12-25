@@ -8414,7 +8414,7 @@ impl App {
         {
             let ps = &self.editor.ui.settings.prefs.play;
             if ps.mode == rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer
-                && !crate::listen_server::is_local_host(&ps.host)
+                && game_shared::net::protocol::local_port(&ps.host).is_none()
             {
                 self.editor.console.messages.push(LogMessage::error(format!(
                     "Listen Server requires a local host (got '{}') — use Play As Client \
@@ -8516,10 +8516,8 @@ impl App {
                     "Listen Server: ensuring local SpacetimeDB + publishing '{}'…",
                     ps.module
                 )));
-                self.listen_server_rx = Some(crate::listen_server::spawn_launcher(
-                    ps.host.clone(),
-                    ps.module.clone(),
-                ));
+                self.listen_server_rx = game_shared::net::protocol::local_port(&ps.host)
+                    .map(|port| crate::listen_server::spawn_launcher(port, ps.module.clone()));
                 self.editor.play.net_scene_warned = false;
             }
             rust_engine::engine::editor::play_settings::NetPlayMode::Standalone => {}

@@ -1,8 +1,7 @@
 //! M5 Package 5 acceptance suite: bot-driven clients against a live local
 //! standalone. Ignored by default because they need infrastructure:
 //!
-//!   spacetime start                                  (separate terminal)
-//!   cd server && pwsh -NoProfile ./publish.ps1 -Wipe
+//!   cargo xtask host --wipe
 //!   cargo test -p game_client_net --test acceptance -- --ignored --test-threads=1
 //!
 //! Run serially (`--test-threads=1`): scenarios share the dev database.
@@ -51,7 +50,7 @@ impl Bot {
         let mut client = SpacetimeNetClient::new();
         client.set_net_id(net_id.to_string());
         client.connect(&ModuleAddr {
-            host: "http://127.0.0.1:3000".to_string(),
+            host: game_shared::net::protocol::LOCAL_HOST.to_string(),
             module: "rust-engine-dev".to_string(),
         });
         let mut bot = Self {
@@ -321,7 +320,7 @@ fn zone_swap_overlaps_without_gap() {
 ///
 /// Rows are deterministic upserts, so a stale row from a pre-divergence
 /// module could mask a fresh reducer failure — run after a fresh publish
-/// (the suite header's `publish.ps1 -Wipe`) for a strict result.
+/// (the suite header's `cargo xtask host --wipe`) for a strict result.
 #[test]
 #[ignore = "needs local spacetime standalone + published module"]
 fn wasm_parity_traces_match_native() {

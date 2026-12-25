@@ -53,7 +53,7 @@ fn parse_args() -> Args {
         prefix: "bot".to_string(),
         scenario: Scenario::Uniform,
         duration: 120.0,
-        host: "http://127.0.0.1:3000".to_string(),
+        host: game_shared::net::protocol::LOCAL_HOST.to_string(),
         module: "rust-engine-dev".to_string(),
         center: [32.0, 32.0],
         disperse: 0.0, // 0 → duration/2

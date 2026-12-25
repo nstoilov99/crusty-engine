@@ -23,7 +23,7 @@ impl NetPlayMode {
 
 /// Persisted inside the editor layout file (`#[serde(default)]`, so old
 /// layouts still parse). Defaults mirror `net_config.ron` defaults, so
-/// Play As Client against `scripts/host_local.ps1` works with zero config.
+/// Play As Client against `cargo xtask host` works with zero config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaySettings {
@@ -39,7 +39,7 @@ impl Default for PlaySettings {
     fn default() -> Self {
         Self {
             mode: NetPlayMode::Standalone,
-            host: "http://127.0.0.1:3000".to_string(),
+            host: game_shared::net::protocol::LOCAL_HOST.to_string(),
             module: "rust-engine-dev".to_string(),
             player_count: 1,
         }

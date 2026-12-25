@@ -1239,13 +1239,17 @@ pub struct EntityRef {
   the checkout; removing a worktree removes it.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
-- **Its server accepts no login of another one.** `server/publish.ps1`,
-  `scripts/host_local.ps1` and the editor's listen server use your normal
-  login and a server on port 3000; against this one they get a 401. Publish
-  again with `cargo xtask host`.
-- **A client keeps one login per module name, whatever the server**, and
-  deletes it when a server refuses it. Join with `--net-id`, as the printed
-  command does, or the login for another server's module of that name is gone.
+- **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
+  Listen Server, and MP Server in the build dialog when its address is this
+  machine. `server/publish.ps1` is for a server elsewhere.
+- **Its server accepts no login of another one.** A `spacetime` command with
+  your normal login gets a 401. An editor layout saved before this may still
+  name port 3000: that starts a second server there, or fails if one of yours
+  is on it. Set the port to 3100 in the play settings.
+- **A client keeps one login per module name and local port**, and one for all
+  servers elsewhere. It deletes a login that a server refuses, so the first
+  join after `.spacetime/<port>` is gone fails, and the next one works.
+  `--net-id <name>` keeps a separate one.
 - **On Windows a child inherits handles you never see.** cargo passes its own
   output on beside the copies xtask uses, so a server that is to stay must get
   none of them (`detach` in `spacetime.rs`), or whoever reads the output waits

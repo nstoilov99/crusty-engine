@@ -37,7 +37,7 @@ pub enum BuildTarget {
     Standalone,
     /// Exe + pak + `net_config.ron` (auto_connect) next to the exe.
     MpClient,
-    /// No exe at all: runs `server/publish.ps1` (WASM module publish).
+    /// No exe at all: publishes the server module, see [`run_publish`].
     MpServer,
 }
 
@@ -134,7 +134,7 @@ impl Default for BuildSettings {
             profile: BuildProfile::Release,
             output_dir: "build/export".to_string(),
             target: BuildTarget::Standalone,
-            server_uri: "http://127.0.0.1:3000".to_string(),
+            server_uri: game_shared::net::protocol::LOCAL_HOST.to_string(),
             module: "rust-engine-dev".to_string(),
             features: crate::engine::plugins::EXPORT_BASE_FEATURES
                 .iter()
@@ -480,33 +480,44 @@ fn run_cargo_build(
     Ok(binary_size)
 }
 
-/// MP Server target (M9 D6): no exe build — publish the WASM module via
-/// `server/publish.ps1` (which also stamps the build id, D4). The scripts
-/// stay the authority; this just streams them into the dialog. A missing
-/// `spacetime` CLI surfaces as a normal build-log error.
+/// `cargo xtask host`: starts the server on a port of this machine unless it
+/// is running, and publishes the module to it.
+pub fn host_command(port: u16, module: &str) -> Command {
+    let mut command = Command::new("cargo");
+    command.args(["--quiet", "xtask", "host", "--port", &port.to_string()]);
+    command.args(["--module", module]);
+    command
+}
+
+/// `server/publish.ps1`: publishes to a server elsewhere, with the user's login.
+fn publish_command(server_uri: &str, module: &str) -> Command {
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-ExecutionPolicy", "Bypass"]);
+    command.args(["-File", "server/publish.ps1"]);
+    command.args(["-Server", server_uri, "-Module", module]);
+    command
+}
+
+/// MP Server target (M9 D6): no exe build — publish the WASM module. Both
+/// commands also stamp the build id (D4). They stay the authority; this just
+/// streams them into the dialog. A missing `spacetime` CLI surfaces as a
+/// normal build-log error.
 fn run_publish(
     server_uri: String,
     module: String,
     build_log: Arc<Mutex<Vec<String>>>,
 ) -> Result<u64, String> {
-    let child = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            "server/publish.ps1",
-            "-Server",
-            &server_uri,
-            "-Module",
-            &module,
-        ])
+    let mut command = match game_shared::net::protocol::local_port(&server_uri) {
+        Some(port) => host_command(port, &module),
+        None => publish_command(&server_uri, &module),
+    };
+    let child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Failed to spawn powershell for publish.ps1: {e}"))?;
+        .map_err(|e| format!("Failed to start the publish: {e}"))?;
 
-    let status = stream_child(child, &build_log, "publish.ps1")?;
+    let status = stream_child(child, &build_log, "the publish")?;
     if !status.success() {
         return Err(format!(
             "publish failed (exit {:?}) — is the spacetime CLI on PATH and the server reachable?",
