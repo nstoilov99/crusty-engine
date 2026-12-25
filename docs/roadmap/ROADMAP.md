@@ -218,7 +218,8 @@ dependency upgrade. Leave it off everything else.
 
 - Add it last, once the review findings are fixed and the branch is up to
   date. It covers one commit: a new commit takes it off, and adding it again
-  runs CI again.
+  runs CI again. After a push, wait until the old label is gone (seconds):
+  GitHub ignores adding a label that is still there, so CI would not start.
 - Leave it on when merging. CI then also runs on `main`, which refreshes the
   build cache that later runs start from.
 
