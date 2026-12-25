@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::at;
-use crate::process::{own_group, stop, wait};
+use crate::process::{stop, wait};
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -107,28 +107,35 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        let file = self.dir.join(PID);
+        if let Err(e) = fs::write(&file, child.id().to_string()) {
+            stop(&mut child);
+            return Err(at(&file)(e));
+        }
         Ok(true)
     }
 
     /// `Ok(false)` when it was not running.
     pub fn stop(&self) -> Result<bool, String> {
-        // The server leaves its pid file behind, and the number may be
-        // another program's by now. While it answers, the file is its own.
+        // The file outlives the server, and the number may be another
+        // program's by now. While the server answers, it is the server's.
         if self.occupant() != Occupant::Ours {
             return Ok(false);
         }
-        let file = self.dir.join("data").join("spacetime.pid");
+        let file = self.dir.join(PID);
         let pid = fs::read_to_string(&file).map_err(at(&file))?;
         let pid: u32 = pid.trim().parse().map_err(at(&file))?;
+        // With what it started: on Windows `spacetime start` stays, as the
+        // parent of the server itself.
         let mut command = match cfg!(windows) {
             true => Command::new("taskkill"),
             false => Command::new("kill"),
         };
-        if cfg!(windows) {
-            command.args(["/F", "/PID"]);
-        }
+        match cfg!(windows) {
+            true => command.args(["/F", "/T", "/PID", &pid.to_string()]),
+            false => command.args(["-TERM", "--", &format!("-{pid}")]),
+        };
         let output = command
-            .arg(pid.to_string())
             .output()
             .map_err(|e| format!("stopping {pid}: {e}"))?;
         if !output.status.success() {
@@ -242,34 +249,36 @@ impl Server {
 /// In the server's directory; the server makes it on its first start.
 const PUBLIC_KEY: &str = "key.pub";
 
+/// The process we started. The server has a file like it among its data, but
+/// on Windows nobody can read that one while the server runs.
+const PID: &str = "server.pid";
+
 /// Keeps Ctrl-C and a closing terminal away from the server.
 #[cfg(unix)]
 fn detach(command: &mut Command) {
-    own_group(command);
+    crate::process::own_group(command);
 }
 
-/// The same, and keeps our own output from the server: whoever reads it
+/// The same, and keeps our caller's output from the server: whoever reads it
 /// through a pipe would wait until the server ends.
 #[cfg(windows)]
 fn detach(command: &mut Command) {
-    use std::os::windows::io::{AsRawHandle, RawHandle};
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const HANDLE_FLAG_INHERIT: u32 = 1;
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+        fn SetHandleInformation(handle: usize, mask: u32, flags: u32) -> i32;
     }
     command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    for handle in [
-        std::io::stdin().as_raw_handle(),
-        std::io::stdout().as_raw_handle(),
-        std::io::stderr().as_raw_handle(),
-    ] {
-        // SAFETY: the call only changes a flag of a handle that this process
-        // keeps open, and reports an invalid one by its result. A child that
-        // is to share the output gets an inheritable copy from `std`.
+    // Every handle, not only our three: cargo passes us its own output beside
+    // the copies we use, and `std` lets a child inherit all of them. There is
+    // no list to ask for, so this tries each number a handle can have.
+    for handle in (4..1 << 20).step_by(4) {
+        // SAFETY: the call only changes a flag, and reports a number that is
+        // no handle by its result. A child that is to share our output gets
+        // an inheritable copy from `std`.
         unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
     }
 }
@@ -345,8 +354,7 @@ mod tests {
     #[test]
     fn only_the_server_with_our_key_is_ours() {
         let dir = crate::project::scratch("server");
-        fs::create_dir_all(dir.join("data")).expect("a directory");
-        fs::write(dir.join("data/spacetime.pid"), "0").expect("writable");
+        fs::write(dir.join(PID), "0").expect("writable");
         fs::write(dir.join(PUBLIC_KEY), "OUR KEY\n").expect("writable");
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
         let port = listener.local_addr().expect("an address").port();
