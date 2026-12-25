@@ -343,7 +343,7 @@ cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
 - Bump `COOKER_VERSION_HASH` (`engine/src/engine/collision/cook.rs`) whenever
   cook output changes for identical input.
 
-### Precision: shape-casts run in f64
+### Precision: shape-casts and contacts run in f64
 
 parry's f32 GJK terminates at ~1e-3 relative error — too coarse for the
 1 mm / 0.1° battery tolerances and for stable face-vs-edge contact ordering
@@ -351,6 +351,10 @@ at triangle seams. Per-triangle shape-casts therefore widen to `parry3d-f64`
 (same `=0.20.2` pin). f64 add/mul/sqrt is IEEE-deterministic on both x86-64
 and wasm32, so client/server parity holds. Cooked chunks and raycasts stay
 f32. Never "simplify" the cast path back to f32.
+
+Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
+capsule's contact is measured from its core segment, less the radius, because
+the normal of an overlap is unreliable where triangles meet.
 
 ### Golden battery
 

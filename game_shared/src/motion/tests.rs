@@ -623,6 +623,25 @@ fn randomized_intent_fuzz() {
     }
 }
 
+/// Also where triangles meet: half of the places are on the floor's diagonal.
+#[test]
+fn a_sunk_player_comes_back_up() {
+    let store = flat_store();
+    let cfg = MotionConfig::default();
+    for sink in [0.02, 0.05, 0.08, 0.11, 0.14] {
+        for i in 0..20 {
+            for j in [i, 7] {
+                let at = Vec3::new(27.0 + i as f32 * 0.37, 27.0 + j as f32 * 0.37, 0.0);
+                let mut state = MotionState::standing_at(&cfg, at);
+                state.pos.z -= sink;
+                state = run(&cfg, state, &MoveIntent::IDLE, 20, &store);
+                let feet = feet(&cfg, &state);
+                assert!(feet >= 0.0, "sunk {sink} at {at}: feet {feet}");
+            }
+        }
+    }
+}
+
 /// Whether one second of walking leads away from here in some direction.
 fn can_leave(cfg: &MotionConfig, from: &MotionState, store: &ChunkStore) -> bool {
     (0..8).any(|i| {
@@ -652,6 +671,8 @@ fn a_player_who_touches_a_slope_can_walk() {
             ..MotionState::standing_at(&cfg, pos)
         };
         assert!(can_leave(&cfg, &state, &store), "stuck at {pos}");
+        let jumped = step(&cfg, &state, &walk([0.0; 2], false, true), &store);
+        assert!(jumped.vel.z > 0.0, "cannot jump at {pos}");
     }
 }
 
@@ -673,13 +694,17 @@ fn nobody_gets_stuck_by_walking() {
         let mut state = standing_on(&store, &cfg, x, y);
         let mut heading = random(0.0, std::f32::consts::TAU);
         for i in 0..1200 {
-            if i % 60 == 0 {
+            let home = Vec2::new(x, y) - state.pos.truncate();
+            if home.length() > 20.0 {
+                heading = home.y.atan2(home.x);
+            } else if i % 60 == 0 {
                 heading += random(-1.2, 1.2);
             }
             let (y, x) = heading.sin_cos();
             state = step(&cfg, &state, &walk([x, y], false, false), &store);
         }
         let pos = state.pos;
+        assert!(pos.z > -20.0, "{walker} fell out of the world at {pos}");
         assert!(
             can_leave(&cfg, &state, &store),
             "{walker} is stuck at {pos}"
