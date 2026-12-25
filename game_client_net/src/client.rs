@@ -19,7 +19,7 @@ use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, Net
 use game_shared::world_grid::{cell_key, chunk_coord, far_cells, near_cells, re_anchor};
 use glam::{IVec2, Vec2, Vec3};
 use spacetimedb_sdk::{
-    credentials, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
+    credentials, Compression, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
 };
 
 use crate::module_bindings::{
@@ -513,6 +513,12 @@ impl SpacetimeNetClient {
             .with_uri(addr.host.clone())
             .with_database_name(addr.module.clone())
             .with_token(token)
+            // The defaults compress every message for every client and hold it
+            // back until the transaction is on the server's disk. Both cost a
+            // moving crowd far more time than they are worth (KNOWLEDGE.md ▸
+            // SpacetimeDB Gotchas).
+            .with_compression(Compression::None)
+            .with_confirmed_reads(false)
             .on_connect(move |_conn, _identity, tok| {
                 if let Err(e) = credentials::File::new(stored).save(tok) {
                     log::warn!("failed to persist credentials: {e}");

@@ -228,20 +228,27 @@ them.
 
 ## 5. Input identity: epoch + sequence
 
-- The player row carries `epoch: u32` and `last_input_seq: u32`.
-- A non-idempotent `enter_world` (4.5) increments `epoch` and resets
-  `last_input_seq` to 0. The client learns its current `epoch` from its
+- Three rows make a player since M13.3, all under its `entity_id` and all
+  written in the same transaction when they change together: `player` (who it
+  is, `session`, `epoch`, hp, cell), `player_pos` (where it is, for everybody
+  near) and `own_player` (exact motion state and `last_applied_seq`, for its
+  owner). "Own player row" elsewhere in this contract is `player`.
+- The number seen last is that of the newest queued input, or
+  `last_applied_seq` when none is queued.
+- A non-idempotent `enter_world` (4.5) increments `epoch`, empties the queue
+  and resets `last_applied_seq` to 0. The client learns its current `epoch` from its
   own player row after the snapshot applies, and MUST NOT send input
   before then.
 - Client stamps each `ClientInput` with `(epoch, seq)`, `seq` starting at 1
   and strictly increasing within the session. The server accepts iff
-  `epoch` matches the row AND `seq > last_input_seq`; accepted input sets
-  `last_input_seq = seq`. Everything else (stale, duplicate, wrong-epoch)
-  is dropped silently — never an error, never a disconnect.
+  `epoch` matches the row AND `seq` is above the number seen last; an accepted
+  input is queued. Everything else (stale, duplicate, wrong-epoch)
+  is dropped silently — never an error, never a disconnect, and without
+  effect on the other inputs of the same call.
 - Gaps are legal (client coalesces). `u32` cannot wrap at ≤20 Hz within any
   plausible session; wrap is out of contract.
-- Replication of `(epoch, last_input_seq)` on the own-player row IS the
-  ack. M6's prediction buffer keys on it; M5 only displays it.
+- Replication of `player.epoch` and `own_player.last_applied_seq` IS the
+  ack, together with the motion state in `own_player`.
 - A failed reducer call client-side is dropped, not retried; the next
   input supersedes it.
 
