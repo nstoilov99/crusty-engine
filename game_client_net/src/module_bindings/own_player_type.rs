@@ -21,7 +21,6 @@ pub struct OwnPlayer {
     pub mana: f32,
     pub mana_max: f32,
     pub gcd_until_micros: i64,
-    pub last_update_micros: i64,
 }
 
 impl __sdk::InModule for OwnPlayer {
@@ -46,7 +45,6 @@ pub struct OwnPlayerCols {
     pub mana: __sdk::__query_builder::Col<OwnPlayer, f32>,
     pub mana_max: __sdk::__query_builder::Col<OwnPlayer, f32>,
     pub gcd_until_micros: __sdk::__query_builder::Col<OwnPlayer, i64>,
-    pub last_update_micros: __sdk::__query_builder::Col<OwnPlayer, i64>,
 }
 
 impl __sdk::__query_builder::HasCols for OwnPlayer {
@@ -67,7 +65,6 @@ impl __sdk::__query_builder::HasCols for OwnPlayer {
             mana: __sdk::__query_builder::Col::new(table_name, "mana"),
             mana_max: __sdk::__query_builder::Col::new(table_name, "mana_max"),
             gcd_until_micros: __sdk::__query_builder::Col::new(table_name, "gcd_until_micros"),
-            last_update_micros: __sdk::__query_builder::Col::new(table_name, "last_update_micros"),
         }
     }
 }

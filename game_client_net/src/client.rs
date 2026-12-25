@@ -527,7 +527,7 @@ impl SpacetimeNetClient {
             // The defaults compress every message for every client and hold it
             // back until the transaction is on the server's disk. Both cost a
             // moving crowd far more time than they are worth (KNOWLEDGE.md ▸
-            // SpacetimeDB Gotchas).
+            // Replication Cost Gotchas).
             .with_compression(Compression::None)
             .with_confirmed_reads(false)
             .on_connect(move |_conn, _identity, tok| {
@@ -848,7 +848,7 @@ impl SpacetimeNetClient {
             hp: p.hp,
             hp_max: p.hp_max,
             alive: p.alive,
-            server_time_us: own.last_update_micros.max(0) as u64,
+            server_time_us: 0, // the own player is predicted, not interpolated
         }
     }
 

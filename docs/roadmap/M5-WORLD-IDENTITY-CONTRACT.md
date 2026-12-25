@@ -199,7 +199,7 @@ same Identity keep acting. Sessions are therefore **logically revoked**:
 ### 4.4 Authorization: identity AND session
 
 Every client-callable, player-affecting reducer (`enter_world`,
-`submit_input`, future actions) MUST verify **both**:
+`submit_inputs`, future actions) MUST verify **both**:
 
 1. `ctx.sender == player.owner_identity` (ownership), and
 2. `ctx.connection_id == player.session` (active session)
@@ -234,7 +234,8 @@ them.
   near) and `own_player` (exact motion state and `last_applied_seq`, for its
   owner). "Own player row" elsewhere in this contract is `player`.
 - The number seen last is that of the newest queued input, or
-  `last_applied_seq` when none is queued.
+  `last_applied_seq` when none is queued. A teleport or a death empties the
+  queue, so the numbers dropped with it count as new again.
 - A non-idempotent `enter_world` (4.5) increments `epoch`, empties the queue
   and resets `last_applied_seq` to 0. The client learns its current `epoch` from its
   own player row after the snapshot applies, and MUST NOT send input
@@ -284,7 +285,7 @@ them.
 4. **Names**: auto-generated with optional claim in `enter_world` (§4.2);
    account polish deferred to M9.
 5. **Tables**: `player` and `npc` stay separate (player-only columns:
-   session, epoch, input seq, owner). The shared allocator (§1.2) already
+   session, epoch, owner). The shared allocator (§1.2) already
    guarantees one ID namespace across both.
 
 ## 8. Invariants summary (test targets)

@@ -12,7 +12,8 @@ const STEPS: f32 = 1024.0;
 const TURN: f32 = 65_536.0;
 
 /// Position in steps of 1/1024 m, x and y from the corner of the interest cell.
-/// Rounded down, so that a position never leaves its cell.
+/// Rounded down, so that a position never leaves its cell. This holds up to 8 km
+/// from the origin, where an `f32` has no half steps left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackedPose {
     pub cell_id: u64,

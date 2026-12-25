@@ -231,7 +231,6 @@ pub struct OwnPlayer {
     mana: f32,
     mana_max: f32,
     gcd_until_micros: i64,
-    last_update_micros: i64,
 }
 
 impl OwnPlayer {
@@ -384,6 +383,7 @@ pub struct Tombstone {
 pub struct Metrics {
     #[primary_key]
     id: u32, // always 0
+    /// Players stepped by the movement tick, each two or three rows.
     player_rows_written: u64,
     npc_rows_written: u64,
     projectile_rows_written: u64,
@@ -497,9 +497,8 @@ fn clear_input_queue(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
 }
 
 /// The rows of a player who was moved. `p` is written only if the cell changed.
-fn write_motion(ctx: &ReducerContext, mut p: Player, mut own: OwnPlayer, now: i64) {
+fn write_motion(ctx: &ReducerContext, mut p: Player, own: OwnPlayer, now: i64) {
     let pos = player_pos(&own, now);
-    own.last_update_micros = now;
     ctx.db.own_player().entity_id().update(own);
     if p.cell_id != pos.cell_id {
         p.cell_id = pos.cell_id;
@@ -523,7 +522,7 @@ fn player_pos(own: &OwnPlayer, now: i64) -> PlayerPos {
 
 fn insert_player(ctx: &ReducerContext, p: Player, own: OwnPlayer) {
     ctx.db.player().insert(p);
-    ctx.db.player_pos().insert(player_pos(&own, own.last_update_micros));
+    ctx.db.player_pos().insert(player_pos(&own, now_micros(ctx)));
     ctx.db.own_player().insert(own);
 }
 
@@ -712,7 +711,7 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
                 PLAYER_SPAWN_Z,
                 now_micros(ctx),
             );
-            let (mut p, own) = new_player(ctx, entity_id, ctx.sender(), account.character_id);
+            let (mut p, own) = new_player(entity_id, ctx.sender(), account.character_id);
             p.session = Some(conn);
             insert_player(ctx, p, own);
             go_online(ctx, entity_id, 0.0);
@@ -723,7 +722,6 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
 
 /// An offline player at the spawn point, as `enter_world` creates it.
 fn new_player(
-    ctx: &ReducerContext,
     entity_id: u64,
     owner_identity: Identity,
     character_id: u64,
@@ -757,7 +755,6 @@ fn new_player(
         mana: PLAYER_MANA_MAX,
         mana_max: PLAYER_MANA_MAX,
         gcd_until_micros: 0,
-        last_update_micros: now_micros(ctx),
     };
     (player, own)
 }
@@ -781,7 +778,7 @@ pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Re
         let mut owner = [0; 32];
         owner[..8].copy_from_slice(&character_id.to_le_bytes());
         let owner = Identity::from_byte_array(owner);
-        let (mut p, mut own) = new_player(ctx, entity_id, owner, character_id);
+        let (mut p, mut own) = new_player(entity_id, owner, character_id);
         (own.x, own.y) = (x, y);
         p.cell_id = cell_id_from_position(x, y);
         write_coarse(ctx, entity_id, 1, COARSE_KIND_PLAYER, x, y, own.z, now_micros(ctx));
@@ -877,8 +874,8 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     (own.x, own.y, own.z) = (x, y, z);
     (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
     // M6: stale queued intent must not walk the player away from the target;
-    // grounding is re-established by the next movement tick. Seq counters
-    // stay intact (the session did not restart).
+    // grounding is re-established by the next movement tick. The ack stays
+    // (the session did not restart), so the numbers dropped here count as new.
     own.grounded = false;
     let (now, yaw) = (now_micros(ctx), own.yaw);
     write_motion(ctx, p, own, now);

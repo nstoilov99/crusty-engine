@@ -719,9 +719,20 @@ fn several_inputs_in_one_call() {
     a.client.dev_submit_inputs_raw(epoch, &batch, [1.0, 0.0]);
     a.wait("both applied", |a| a.ack == Some((epoch, seq + 2)));
     a.settle_secs(1.0);
+
+    // Used up and no longer in the queue, they are still old.
+    let x2 = a.own_pos()[0];
+    a.client
+        .dev_submit_inputs_raw(epoch, &[seq + 1], [1.0, 0.0]);
+    a.client
+        .dev_submit_inputs_raw(epoch, &[seq + 2], [1.0, 0.0]);
+    a.settle_secs(1.0);
+    assert_eq!(a.ack, Some((epoch, seq + 2)));
+    let again = (a.own_pos()[0] - x2).abs();
+    assert!(again < 0.05, "used inputs moved the player {again} m");
     // Two steps, and then the 5 ticks the server repeats the last input for.
     let walked = a.own_pos()[0] - x;
-    assert!((0.5..1.6).contains(&walked), "walked {walked} m");
+    assert!((0.5..1.5).contains(&walked), "walked {walked} m");
 
     let x = a.own_pos()[0];
     let batch: Vec<u32> = (seq + 3..seq + 103).collect();

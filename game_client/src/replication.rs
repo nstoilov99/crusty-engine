@@ -301,7 +301,8 @@ impl Replication {
         }
     }
 
-    /// Latest-value overwrite; older samples never regress it.
+    /// Latest-value overwrite; older samples never regress it. Of two with the
+    /// same time the later delivery counts: hp changes without a step.
     fn push_combat(&mut self, s: &EntityState) {
         let next = CombatState {
             hp: s.hp,
@@ -762,6 +763,19 @@ mod tests {
         r.push_sample(&state(1, 1)); // reordered stale sample (t=42, hp 50)
         let c = *r.combat_state(1, 1).unwrap();
         assert_eq!((c.hp, c.alive), (0.0, false));
+    }
+
+    #[test]
+    fn a_hit_on_a_resting_player_counts() {
+        let mut r = Replication::default();
+        let mut world = World::new();
+        r.apply_snapshot(&mut world, &snap(vec![state(1, 1)], None));
+        let hit = EntityState {
+            hp: 25.0,
+            ..state(1, 1)
+        };
+        r.push_sample(&hit);
+        assert_eq!(r.combat_state(1, 1).unwrap().hp, 25.0);
     }
 
     #[test]
