@@ -77,7 +77,7 @@ only its own milestone's row and section.
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
-| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1) |
+| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 and M12.2 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
@@ -275,33 +275,10 @@ repository-wide mechanical change made while nothing else is in flight.
 harness still green, and the M8 load scenarios passing on SpacetimeDB 2.16.
 
 **Done:** M12.1 Remove unused dependencies and put networking behind a
-feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); see
-[COMPLETED.md](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature).
-
-### M12.2 Dev profile that does not fill the disk
-
-**Goal:** a debug build that stays debuggable in the workspace's own code
-and costs far less disk.
-
-**Scope:**
-- Workspace crates: `debug = "line-tables-only"`. Dependencies:
-  `debug = false`. Keep the current optimisation levels unless measurement
-  shows a better choice.
-- Measure a clean build of both feature sets before and after with `du`, on
-  Ubuntu, and put the numbers in the PR.
-- A short note in `docs/KNOWLEDGE.md` on what grows `target/` (incremental
-  data accumulates per session) and how to prune it.
-
-**Out of scope:** changing the release or shipping profiles.
-
-**Depends on:** M12.1.
-
-**Acceptance:**
-- A clean debug build of both feature sets is at least 40% smaller than the
-  baseline measured in the same PR.
-- A panic in workspace code still prints file and line.
-
-**Verify:** the two `du` measurements; a forced panic.
+feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); M12.2 Dev
+profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)). See
+COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature),
+[M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk).
 
 ### M12.3 One math library
 

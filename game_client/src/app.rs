@@ -1156,7 +1156,7 @@ impl App {
         }
         if let Some(addr) = headless
             .is_none()
-            .then(|| crate::net_config::connect_args(&args))
+            .then(|| crate::net_config::connect_addr(&args))
             .flatten()
         {
             let ps = &mut app.editor.ui.settings.prefs.play;

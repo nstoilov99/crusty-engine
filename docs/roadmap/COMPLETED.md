@@ -3673,7 +3673,7 @@ an independent review for part 2.
   as `graph_scripting`'s does, would let a project leave it out.
 - **D5 CI lints the offline client and checks its dependencies** on Linux,
   for the dependencies of every system (`scripts/lint_offline_deps.sh`).
-  Its feature set has one name, `base`, which is also part of `default`.
+  Its feature set has one name, `no-net-defaults`, which is also part of `default`.
 - **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
   HUD without networking was built and never drew.
 
@@ -3692,6 +3692,51 @@ an independent review for part 2.
   smaller file.
 - **An export with `net` was not run on Windows.** Tests hold the feature
   list; nothing was exported.
+
+### M12.2 Dev profile that does not fill the disk
+**Status:** ✅ **Complete** (2026-12-25), in
+[#32](https://github.com/nstoilov99/crusty-engine/pull/32).
+
+**Goal:** a debug build that stays debuggable in the workspace's own code and
+costs far less disk.
+
+Clean debug builds on Ubuntu, `du -sm` of an empty target directory:
+
+| | Before | After | |
+|---|---|---|---|
+| `cargo build --workspace` | 9,015 MB | 3,219 MB | 64% smaller |
+| and then `-p game_client --features editor` | 13,564 MB | 4,680 MB | 65% smaller |
+
+**What the roadmap said and what was true:** incremental sessions are not
+what fills `target/`. When the build machine's held 168 GB, 1,166 of its
+1,168 incremental directories had one session. What adds up is artifacts of
+configurations no longer built; see `docs/KNOWLEDGE.md` ▸ Build Directory
+Gotchas.
+
+**Decisions**
+
+- **D1 `line-tables-only` for the workspace, no debug info for the rest**
+  (`[profile.dev]` in the root `Cargo.toml`). The two patched crates in
+  `crates/` are not workspace members, so they count as the rest.
+- **D2 A debugger no longer shows variables.** Whoever needs them sets
+  `CARGO_PROFILE_DEV_DEBUG=full` for that build. Rejected: a second profile,
+  which would be one more set of artifacts for the same thing.
+- **D3 The optimisation levels are unchanged.** They were not measured.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| A clean debug build of both feature sets is at least 40% smaller | **Verified live**: 65% |
+| A panic in workspace code still prints file and line | **Verified live**: a panic put into `pack_directory` printed `engine/src/engine/assets/pak.rs:39:43`, and the backtrace had the line of its caller in `pak_tool` |
+
+**Review notes.** One independent review (GPT Sol) of the plan and the diff:
+nothing wrong with the profile, four corrections to these docs, all taken.
+
+**Deferred ledger**
+
+- **The saving on Windows was not measured.** Debug info is in separate PDB
+  files there.
 
 ---
 
