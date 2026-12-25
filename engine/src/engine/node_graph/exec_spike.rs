@@ -46,7 +46,7 @@ impl WorldRead for EntityView<'_> {
     fn transform(&self, entity: EntityRef) -> Option<TransformSnapshot> {
         match entity {
             EntityRef::SelfEntity => self.world.get::<Transform>(self.entity).ok().map(|t| {
-                // The seam is where engine types stop: `glam`/`nalgebra` on
+                // The seam is where engine types stop: `glam` on
                 // this side, plain Z-up arrays on the portable one.
                 TransformSnapshot {
                     position: [t.position.x, t.position.y, t.position.z],

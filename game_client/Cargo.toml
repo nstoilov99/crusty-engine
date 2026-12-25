@@ -41,7 +41,6 @@ game_client_net = { path = "../game_client_net", optional = true }
 # Workspace shared deps
 glam = { workspace = true }
 serde = { workspace = true }
-nalgebra-glm = { workspace = true }
 log = { workspace = true }
 uuid = { workspace = true }
 

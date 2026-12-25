@@ -77,7 +77,7 @@ only its own milestone's row and section.
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
-| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 and M12.2 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2) |
+| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 to M12.3 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
@@ -276,32 +276,11 @@ harness still green, and the M8 load scenarios passing on SpacetimeDB 2.16.
 
 **Done:** M12.1 Remove unused dependencies and put networking behind a
 feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); M12.2 Dev
-profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)). See
+profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)); M12.3 One math
+library ([#33](https://github.com/nstoilov99/crusty-engine/pull/33)). See
 COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature),
-[M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk).
-
-### M12.3 One math library
-
-**Goal:** `glam` only. `nalgebra-glm` pulls a second `nalgebra` (0.32 beside
-the 0.33 Rapier needs), so `nalgebra` and `simba` compile twice.
-
-**Scope:**
-- Replace `nalgebra-glm` with `glam` in the roughly 40 files that use it,
-  and remove the dependency.
-- Keep the Z-up conventions and the conversion functions in
-  `render_adapter` exactly as they behave now.
-
-**Out of scope:** changing any math, the `transform-gizmo` fork's own
-dependencies.
-
-**Depends on:** M12.2.
-
-**Acceptance:**
-- `nalgebra-glm` is gone from `Cargo.lock`, and `nalgebra` appears once.
-- Every golden image is unchanged, with no re-bless.
-- All tests pass, including the WASM parity suite.
-
-**Verify:** `cargo xtask verify` with no blessing; `cargo tree -d`.
+[M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk),
+[M12.3](COMPLETED.md#m123-one-math-library).
 
 ### M12.4 Vulkan device features
 
@@ -908,6 +887,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Follow-up | Home |
 |---|---|
 | Inspector edits bypass undo | M18.2 |
+| The Inspector shows a rotation as Z, Y, X in its X, Y, Z fields but reads the fields as X, Y, Z: editing one field of an entity turned about X or Z changes its whole rotation | A fix of its own, before M18.2 |
 | Plugin-staged resources reach only the startup world | M18.1 |
 | `event_input_action` has only a Pressed output | M19 |
 | `GraphScriptRunnerSystem` understates its writes | M12.6 |

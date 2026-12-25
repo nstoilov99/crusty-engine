@@ -270,7 +270,7 @@ Use **RON** (Rusty Object Notation) for scene files.
 
 - Less universal than JSON
 - Tooling support not as widespread
-- Need custom serde for nalgebra types
+- Vectors and quaternions need their own serde, to be written by field name
 
 ---
 

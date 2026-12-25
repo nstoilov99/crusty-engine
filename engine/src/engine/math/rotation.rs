@@ -58,16 +58,10 @@ pub fn euler_angles_zyx(q: Quat) -> [f32; 3] {
     }
 }
 
-/// The new functions against the library they replace, bit for bit.
 #[cfg(test)]
-mod against_nalgebra {
+mod tests {
     use super::*;
-    use crate::engine::adapters::render_adapter::world_matrix_to_render;
     use crate::engine::ecs::components::Transform;
-    use glam::Mat4;
-    use nalgebra_glm as glm;
-
-    const INPUTS: usize = 200_000;
 
     /// SplitMix64, as a number in -1..1.
     struct Random(u64);
@@ -83,124 +77,85 @@ mod against_nalgebra {
         fn vec3(&mut self, size: f32) -> Vec3 {
             Vec3::new(self.unit(), self.unit(), self.unit()) * size
         }
-        /// Unit length, nearly unit length, or a pitch near ±90°.
-        fn quat(&mut self, i: usize) -> Quat {
-            if i.is_multiple_of(5) {
-                let pitch = std::f32::consts::FRAC_PI_2 + self.unit() * 1e-3;
-                let pitch = if i.is_multiple_of(2) { pitch } else { -pitch };
-                return Quat::from_rotation_z(self.unit() * 3.0)
-                    * Quat::from_rotation_y(pitch)
-                    * Quat::from_rotation_x(self.unit() * 3.0);
-            }
-            let (a, b, c, d) = (self.unit(), self.unit(), self.unit(), self.unit());
-            let q = Quat::from_xyzw(a, b, c, d + 1e-3).normalize();
-            if i.is_multiple_of(3) {
-                q * (1.0 + self.unit() * 1e-2)
-            } else {
-                q
-            }
+        /// Length 1 to within 1%.
+        fn quat(&mut self) -> Quat {
+            let (x, y, z, w) = (self.unit(), self.unit(), self.unit(), self.unit());
+            Quat::from_xyzw(x, y, z, w).normalize() * (1.0 + self.unit() * 1e-2)
         }
     }
 
-    fn old_quat(q: Quat) -> glm::Quat {
-        glm::quat(q.x, q.y, q.z, q.w)
+    /// FNV-1a over the bits of every result.
+    fn checksum(mut result: impl FnMut(&mut Random) -> Vec<f32>) -> u64 {
+        let mut random = Random(1);
+        (0..100_000)
+            .flat_map(|_| result(&mut random))
+            .flat_map(|value| value.to_bits().to_le_bytes())
+            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
     }
-    fn old_vec3(v: Vec3) -> glm::Vec3 {
-        glm::vec3(v.x, v.y, v.z)
-    }
-    #[track_caller]
-    fn same(new: &[f32], old: &[f32]) {
-        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(new), bits(old), "{new:?} is not {old:?}");
+
+    /// The numbers are what nalgebra-glm 0.18 gave, which the goldens and the
+    /// cooked collision were made with. If one changes, so do they.
+    #[test]
+    fn results_are_the_same_to_the_last_bit() {
+        let matrix = checksum(|r| quat_to_mat3(r.quat()).to_cols_array().to_vec());
+        let rotated = checksum(|r| rotate(r.quat(), r.vec3(10.0)).to_array().to_vec());
+        let product = checksum(|r| quat_mul(r.quat(), r.quat()).to_array().to_vec());
+        let transform = checksum(|r| {
+            let transform = Transform {
+                position: r.vec3(100.0),
+                rotation: r.quat(),
+                scale: r.vec3(3.0),
+            };
+            transform.local_matrix_zup().to_cols_array().to_vec()
+        });
+        assert_eq!(matrix, 0xf35c_9faa_8b5d_475b, "quat_to_mat3");
+        assert_eq!(rotated, 0x7fe9_2385_1656_9fda, "rotate");
+        assert_eq!(product, 0xc704_1f75_9934_5302, "quat_mul");
+        assert_eq!(
+            transform, 0x8aee_3a08_ab50_f293,
+            "Transform::local_matrix_zup"
+        );
     }
 
     #[test]
-    fn rotations_are_the_same() {
-        let mut random = Random(1);
-        for i in 0..INPUTS {
-            let (a, b, v) = (random.quat(i), random.quat(i + 1), random.vec3(10.0));
-            let (old_a, old_b) = (old_quat(a), old_quat(b));
-            same(
-                &quat_to_mat3(a).to_cols_array(),
-                glm::quat_to_mat3(&old_a).as_slice(),
-            );
-            same(
-                &rotate(a, v).to_array(),
-                glm::quat_rotate_vec3(&old_a, &old_vec3(v)).as_slice(),
-            );
-            same(
-                &quat_mul(a, b).to_array(),
-                (old_a * old_b).coords.as_slice(),
-            );
-            same(
-                &euler_angles_zyx(a),
-                glm::quat_euler_angles(&old_a).as_slice(),
-            );
-            same(
-                &a.normalize().to_array(),
-                glm::quat_normalize(&old_a).coords.as_slice(),
-            );
-            let angle = random.unit() * 7.0;
-            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                same(
-                    &Quat::from_axis_angle(axis, angle).to_array(),
-                    glm::quat_angle_axis(angle, &old_vec3(axis))
-                        .coords
-                        .as_slice(),
+    fn a_longer_quaternion_scales() {
+        let q = Quat::from_axis_angle(Vec3::Z, 0.7) * 1.1;
+        let scaled = quat_to_mat3(q) * Vec3::X;
+        assert!((scaled.length() - 1.21).abs() < 1e-6, "{scaled}");
+        assert_eq!(
+            quat_to_mat3(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0)),
+            Mat3::ZERO
+        );
+    }
+
+    /// Not checksums: `asin` and `atan2` are the system's.
+    #[test]
+    fn euler_angles_away_from_and_at_the_pole() {
+        let turn = |z: f32, y: f32, x: f32| {
+            quat_mul(
+                quat_mul(
+                    Quat::from_axis_angle(Vec3::Z, z.to_radians()),
+                    Quat::from_axis_angle(Vec3::Y, y.to_radians()),
+                ),
+                Quat::from_axis_angle(Vec3::X, x.to_radians()),
+            )
+        };
+        for (q, expected) in [
+            (turn(20.0, 30.0, 40.0), [20.0, 30.0, 40.0]),
+            (turn(-120.0, -60.0, 170.0), [-120.0, -60.0, 170.0]),
+            // Exactly ±90° of pitch: these two have no rounding.
+            (Quat::from_xyzw(0.5, 0.5, -0.5, 0.5), [0.0, 90.0, 90.0]),
+            (Quat::from_xyzw(0.5, -0.5, 0.5, 0.5), [0.0, -90.0, 90.0]),
+        ] {
+            let angles = euler_angles_zyx(q).map(f32::to_degrees);
+            for (angle, expected) in angles.iter().zip(expected) {
+                assert!(
+                    (angle - expected).abs() < 0.01,
+                    "{angles:?}, not {expected}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn vectors_and_matrices_are_the_same() {
-        // `render_adapter`'s basis, by rows.
-        let old_basis = glm::mat4(
-            0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-        );
-        let mut random = Random(2);
-        let mut parent = (Mat4::IDENTITY, glm::identity::<f32, 4>());
-        for i in 0..INPUTS {
-            let (position, rotation) = (random.vec3(100.0), random.quat(i));
-            let scale = random.vec3(3.0);
-            let new = Transform {
-                position,
-                rotation,
-                scale,
-            }
-            .local_matrix_zup();
-            let old = glm::translation(&old_vec3(position))
-                * glm::quat_to_mat4(&old_quat(rotation))
-                * glm::scaling(&old_vec3(scale));
-            same(&new.to_cols_array(), old.as_slice());
-            same(
-                &world_matrix_to_render(&new).to_cols_array(),
-                (old_basis * old * glm::transpose(&old_basis)).as_slice(),
-            );
-            let world = (parent.0 * new, parent.1 * old);
-            same(&world.0.to_cols_array(), world.1.as_slice());
-            parent = (new, old);
-
-            let (a, b) = (random.vec3(10.0), random.vec3(10.0));
-            let (old_a, old_b) = (old_vec3(a), old_vec3(b));
-            same(
-                &(new * a.extend(1.0)).to_array(),
-                (old * glm::vec4(a.x, a.y, a.z, 1.0)).as_slice(),
-            );
-            same(
-                &(quat_to_mat3(rotation) * a).to_array(),
-                (glm::quat_to_mat3(&old_quat(rotation)) * old_a).as_slice(),
-            );
-            same(&[a.length()], &[glm::length(&old_a)]);
-            same(&[a.dot(b)], &[glm::dot(&old_a, &old_b)]);
-            same(
-                &(a / a.length()).to_array(),
-                glm::normalize(&old_a).as_slice(),
-            );
-            same(
-                &[a.truncate().length()],
-                &[glm::length(&glm::vec2(a.x, a.y))],
-            );
         }
     }
 }

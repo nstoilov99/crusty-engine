@@ -32,7 +32,6 @@ tracy = ["tracy-client"]
 glam = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
-nalgebra-glm = { workspace = true }
 log = { workspace = true }
 rayon = { workspace = true }
 

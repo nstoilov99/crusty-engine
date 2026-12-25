@@ -37,6 +37,21 @@ let world_zup = parent.local_matrix_zup() * child.local_matrix_zup();
 let render_matrix = world_matrix_to_render(&world_zup);
 ```
 
+### Rotate With `math::rotation` (M12.3)
+
+- **Use `rotation::{rotate, quat_mul, quat_to_mat3, euler_angles_zyx}`, not
+  `q * v`, `a * b`, `Mat4::from_quat` or `to_euler`,** for anything that ends
+  in a picture, cooked collision or a saved or shown number. glam's formulas
+  round differently, and the golden images have no tolerance. For a
+  quaternion that is not of unit length glam gives a sheared matrix, where
+  these give a scaled one; nothing normalizes what scenes, prefabs and graph
+  scripts hold.
+- **`v.normalize()` rounds differently from `v / v.length()`** (it multiplies
+  by the reciprocal). The light direction is computed the second way.
+- **Matrix products, `transpose`, `dot`, `cross`, `length` and
+  `Quat::from_axis_angle(Vec3::Z, a)` are safe.** `Quat::from_rotation_z(a)`
+  writes +0 where the other writes -0, which shows in a saved scene.
+
 ## ECS Patterns
 
 ### Components Are Data Only
@@ -149,8 +164,8 @@ let material_index = material_manager.add(material);
 ```rust
 // Direction points FROM light TO scene (like sun rays)
 let sun = DirectionalLight {
-    direction: glm::vec3(0.5, -0.5, -1.0).normalize(),  // Z-up space
-    color: glm::vec3(1.0, 0.98, 0.95),
+    direction: Vec3::new(0.5, -0.5, -1.0).normalize(),  // Z-up space
+    color: Vec3::new(1.0, 0.98, 0.95),
     intensity: 2.0,
 };
 ```
@@ -317,17 +332,17 @@ f32. Never "simplify" the cast path back to f32.
 
 ## Serialization Patterns
 
-### Custom Serde for nalgebra-glm
+### Serde for Vectors and Quaternions
 
 ```rust
-// nalgebra types need custom serialization
+// Written as (x: …, y: …, z: …): glam's own serde writes a tuple
 #[derive(Serialize, Deserialize)]
 pub struct Transform {
     #[serde(with = "vec3_serde")]
-    pub position: glm::Vec3,
+    pub position: Vec3,
 
     #[serde(with = "quat_serde")]
-    pub rotation: glm::Quat,
+    pub rotation: Quat,
 }
 ```
 
@@ -1298,10 +1313,10 @@ fn test_damage_system() {
 // Test coordinate conversion round-trip
 #[test]
 fn test_coordinate_conversion() {
-    let pos_zup = glm::vec3(1.0, 2.0, 3.0);
+    let pos_zup = Vec3::new(1.0, 2.0, 3.0);
     let pos_yup = position_to_render(&pos_zup);
     // Verify mapping: X→-Z, Y→X, Z→Y
-    assert_eq!(pos_yup, glm::vec3(2.0, 3.0, -1.0));
+    assert_eq!(pos_yup, Vec3::new(2.0, 3.0, -1.0));
 }
 ```
 
