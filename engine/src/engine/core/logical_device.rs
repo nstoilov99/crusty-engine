@@ -1,5 +1,6 @@
 // Logical device - interface to GPU for creating resources and submitting commands
 
+use super::device_caps::{DeviceCaps, REQUIRED};
 use std::sync::Arc;
 use vulkano::device::physical::PhysicalDevice;
 use vulkano::device::{
@@ -10,6 +11,7 @@ use vulkano::swapchain::Surface;
 pub struct LogicalDeviceContext {
     pub device: Arc<Device>, // For creating resources
     pub queue: Arc<Queue>,   // For submitting commands
+    pub caps: DeviceCaps,
 }
 
 /// The first queue family that supports graphics and, when there is a
@@ -35,7 +37,8 @@ pub(super) fn graphics_queue_family(
         .map(|index| index as u32)
 }
 
-/// Creates logical device with queue that supports graphics + present.
+/// Creates logical device with queue that supports graphics + present, and
+/// with the features in [`REQUIRED`].
 /// With no `surface` (headless) the queue only needs graphics, and
 /// `khr_swapchain` is not enabled.
 pub fn create_logical_device(
@@ -45,6 +48,7 @@ pub fn create_logical_device(
     let queue_family_index =
         graphics_queue_family(&physical_device, surface).ok_or("No suitable queue family found")?;
 
+    let caps = DeviceCaps::new(&physical_device);
     let (device, mut queues) = Device::new(
         physical_device,
         DeviceCreateInfo {
@@ -56,14 +60,18 @@ pub fn create_logical_device(
                 khr_swapchain: surface.is_some(), // Required for presenting to screen
                 ..DeviceExtensions::empty()
             },
+            enabled_features: REQUIRED,
             ..Default::default()
         },
     )?;
 
     let queue = queues.next().ok_or("No queue created")?;
 
-    println!("✓ Logical device created");
-    println!("  Queue family index: {}", queue_family_index);
+    println!("✓ Selected GPU: {caps}");
 
-    Ok(LogicalDeviceContext { device, queue })
+    Ok(LogicalDeviceContext {
+        device,
+        queue,
+        caps,
+    })
 }

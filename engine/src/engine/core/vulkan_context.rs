@@ -128,6 +128,7 @@ fn install_validation_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::core::device_caps::REQUIRED;
     use crate::engine::core::{create_logical_device, select_physical_device};
 
     /// `--validate` must notice a real mistake. Skips where the layer is not
@@ -142,13 +143,17 @@ mod tests {
             eprintln!("skipping: no Vulkan driver or no validation layer");
             return;
         };
-        let Ok(physical_device) = select_physical_device(vulkan.instance.clone(), None) else {
-            eprintln!("skipping: no Vulkan device");
-            return;
+        let physical_device = match select_physical_device(vulkan.instance.clone(), None) {
+            Ok(device) => device,
+            Err(e) => {
+                eprintln!("skipping: {e}");
+                return;
+            }
         };
         let device = create_logical_device(physical_device, None)
             .expect("device")
             .device;
+        assert!(device.enabled_features().contains(&REQUIRED));
 
         let before = validation_error_count();
         // A buffer with no usage is invalid. vulkano refuses to create one,

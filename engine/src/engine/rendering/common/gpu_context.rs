@@ -1,9 +1,10 @@
 //! Shared GPU context for cross-thread Vulkan resource access.
 //!
 //! `GpuContext` holds the core Vulkan objects that are needed by both
-//! the main thread and the render thread. All fields are already
-//! `Arc`-wrapped, making the struct `Send + Sync` automatically.
+//! the main thread and the render thread. The device, queue and allocators
+//! are `Arc`-wrapped and `caps` is plain data, so the struct is `Send + Sync`.
 
+use crate::engine::core::DeviceCaps;
 use crate::engine::rendering::common::GpuAllocator;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -53,6 +54,8 @@ pub fn present<F: GpuFuture>(
 }
 
 pub struct GpuContext {
+    /// What the device offers beyond what the engine requires.
+    pub caps: DeviceCaps,
     pub device: Arc<Device>,
     pub queue: Arc<Queue>,
     pub memory_allocator: Arc<GpuAllocator>,

@@ -77,7 +77,7 @@ only its own milestone's row and section.
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
-| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 to M12.3 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3) |
+| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 to M12.4 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
@@ -277,43 +277,12 @@ harness still green, and the M8 load scenarios passing on SpacetimeDB 2.16.
 **Done:** M12.1 Remove unused dependencies and put networking behind a
 feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); M12.2 Dev
 profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)); M12.3 One math
-library ([#33](https://github.com/nstoilov99/crusty-engine/pull/33)). See
+library ([#33](https://github.com/nstoilov99/crusty-engine/pull/33)); M12.4 Vulkan
+device features ([#34](https://github.com/nstoilov99/crusty-engine/pull/34)). See
 COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature),
 [M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk),
-[M12.3](COMPLETED.md#m123-one-math-library).
-
-### M12.4 Vulkan device features
-
-**Goal:** the device is created with the features the next milestones need,
-and the engine knows what the hardware offers.
-
-**Scope:**
-- Require Vulkan 1.2 or later. Vulkano already asks for the highest version
-  the driver offers; what is missing is the check.
-- Required features: multi-draw indirect, draw-indirect count,
-  `drawIndirectFirstInstance`, `shaderDrawParameters`, and descriptor
-  indexing (runtime arrays, non-uniform indexing of sampled images,
-  partially bound, update after bind, variable count). Starting on a device
-  without them fails with a message naming what is missing.
-- Before enforcing the list, confirm every feature and the limits M14 relies
-  on against the pinned lavapipe and a GTX 1060 capability report, and put
-  the comparison in the PR. A feature the floor card lacks goes to the owner
-  before it is required.
-- Optional features, detected and recorded: ray query, acceleration
-  structures, mesh shaders, sparse binding.
-- A `DeviceCaps` value available to the renderer and printed at start.
-
-**Out of scope:** using any of the features.
-
-**Depends on:** M12.3.
-
-**Acceptance:**
-- The engine starts on lavapipe and on the RTX 5080, printing its
-  capabilities.
-- A unit test covers the missing-feature error.
-- Every golden image is unchanged.
-
-**Verify:** `cargo xtask verify` and `cargo xtask smoke`.
+[M12.3](COMPLETED.md#m123-one-math-library),
+[M12.4](COMPLETED.md#m124-vulkan-device-features).
 
 ### M12.5 SpacetimeDB 2.6 to 2.16
 

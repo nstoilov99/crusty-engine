@@ -42,9 +42,11 @@ This is a 3D game engine built with Rust using Vulkano (Vulkan bindings), hecs E
 ```
 src/engine/
 ├── core/           # Vulkan initialization and management
-│   ├── context.rs      # VulkanContext - instance, surface, device selection
-│   ├── device.rs       # LogicalDeviceContext - queues, command pools
-│   └── swapchain.rs    # Swapchain management and recreation
+│   ├── vulkan_context.rs  # VulkanContext - instance, validation layer
+│   ├── device_caps.rs     # Required features, and DeviceCaps: what the device offers
+│   ├── physical_device.rs # Picks the GPU; the error says what each one lacks
+│   ├── logical_device.rs  # LogicalDeviceContext - device and queue
+│   └── swapchain.rs       # Swapchain management and recreation
 │
 ├── rendering/      # All rendering pipelines
 │   ├── common.rs       # Shared rendering utilities, Renderer trait

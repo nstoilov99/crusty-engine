@@ -134,6 +134,7 @@ impl Renderer {
         ));
 
         let gpu = Arc::new(super::gpu_context::GpuContext {
+            caps: device_context.caps,
             device: device_context.device,
             queue: device_context.queue,
             memory_allocator,

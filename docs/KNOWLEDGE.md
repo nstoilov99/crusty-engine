@@ -51,6 +51,8 @@ let render_matrix = world_matrix_to_render(&world_zup);
   made that way, so do not "fix" them.
 - **What notices a mistake:** the goldens, which have no tolerance, on what is
   drawn. Nothing does for cooked collision or a number that is saved or shown.
+- **"To the last bit" holds on x86-64.** On ARM, glam's matrix product rounds
+  differently, so goldens and cooked collision would too.
 - **`v.normalize()` rounds differently from `v / v.length()`** (it multiplies
   by the reciprocal). The light direction is computed the second way.
 - **Matrix products, `transpose`, `dot`, `cross`, `length` and
@@ -1207,6 +1209,26 @@ pub struct EntityRef {
   asked for too, which compiles every dependency again: `cargo build -p
   game_client --config 'profile.dev.debug="full"' --config
   'profile.dev.package."*".debug="full"'`.
+
+## Vulkan Device Gotchas (M12.4)
+
+- **To use a new device feature, add it to `device_caps::REQUIRED`** after
+  checking that a GTX 1060 has it (its report is in `COMPLETED.md`, M12.4); one
+  it lacks goes to the owner. For an optional feature, add a field to
+  `DeviceCaps`, and enable it in `create_logical_device` only where present.
+- **Some missing features are reported by nothing.** Indexing a texture array
+  by a push constant needs `shaderSampledImageArrayDynamicIndexing`, but the
+  compiled shader does not say so, and vulkano and the validation layer stay
+  silent.
+- **`PhysicalDevice::api_version()` can be lower than the driver's version**,
+  which is `properties().api_version`. `check_support` in `device_caps.rs`
+  says why.
+- **vulkano's `mesh_shader` feature is also set for NVIDIA's older extension.**
+  Check `ext_mesh_shader` too.
+- **One storage buffer descriptor covers at most 128 MiB on lavapipe, and a
+  GTX 1060 makes at most 4,000 samplers.** `renderer.gpu.caps` has both
+  limits. Its texture count is an upper bound: before sizing a bindless array,
+  ask `Device::descriptor_set_layout_support` about the real layout.
 
 ## Performance Gotchas
 
