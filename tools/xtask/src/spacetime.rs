@@ -125,18 +125,29 @@ impl Server {
         if self.occupant() != Occupant::Ours {
             return Ok(false);
         }
+        self.end(true)?;
+        Ok(true)
+    }
+
+    /// The same for one that this program has started, whether it answers or
+    /// is too busy to.
+    pub fn end(&self, gently: bool) -> Result<(), String> {
         // With what it started: on Windows `spacetime start` stays, as the
         // parent of the server itself.
         let pid = self.pid()?;
-        end_tree(pid, true)?;
+        end_tree(pid, gently)?;
         let started = Instant::now();
-        while self.occupant() == Occupant::Ours {
+        while !self.port_is_free() {
             if started.elapsed() > START_TIMEOUT {
                 return Err(format!("the server ({pid}) does not stop"));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        Ok(true)
+        Ok(())
+    }
+
+    pub fn port_is_free(&self) -> bool {
+        self.occupant() == Occupant::Free
     }
 
     fn pid(&self) -> Result<u32, String> {
@@ -152,15 +163,35 @@ impl Server {
         Ok(vec![self.pid()?])
     }
 
+    /// `spacetime start` picks the version and starts its CLI, and that starts
+    /// the server.
     #[cfg(windows)]
     pub fn processes(&self) -> Result<Vec<u32>, String> {
-        let pid = self.pid()?;
-        let children = crate::process::powershell(&format!(
-            "Get-CimInstance Win32_Process -Filter 'ParentProcessId = {pid}' | \
-             ForEach-Object {{ $_.ProcessId }}"
-        ))?;
-        let children = children.lines().filter_map(|line| line.trim().parse().ok());
-        Ok([pid].into_iter().chain(children).collect())
+        let all = crate::process::powershell(
+            "Get-CimInstance Win32_Process | \
+             ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name)\" }",
+        )?;
+        let mut tree = vec![self.pid()?];
+        let mut names = Vec::new();
+        let mut next = 0;
+        while let Some(parent) = tree.get(next).copied() {
+            next += 1;
+            for line in all.lines() {
+                let mut words = line.split_whitespace();
+                let mut number = || words.next()?.parse::<u32>().ok();
+                let (Some(id), Some(of)) = (number(), number()) else {
+                    continue;
+                };
+                if of == parent && !tree.contains(&id) {
+                    tree.push(id);
+                    names.extend(words.next());
+                }
+            }
+        }
+        match names.contains(&"spacetimedb-standalone.exe") {
+            true => Ok(tree),
+            false => Err(format!("spacetimedb-standalone is not in {names:?}")),
+        }
     }
 
     /// Who is on the port. Every SpacetimeDB hands out its public key; this

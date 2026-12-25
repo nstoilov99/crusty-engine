@@ -1303,10 +1303,10 @@ pub struct EntityRef {
 - **Build nothing beside it**, in no other checkout or session either: a
   compiler makes the ticks three to five times slower. A run is **void**, and
   says nothing about the server, when other programs used more than half a core
-  or the bots sent more than 1% of their inputs late.
+  in some minute or the bots sent more than 1% of their inputs late.
 - **One thread plays five bots.** 50 bots on one thread could not read what a
   crowd of 250 sends, and that looks like a slow server. For the same reason
-  they take no world events (`GameClient::without_world_events`) and read the
+  they take no world events (`SpacetimeNetClient::without_world_events`) and read the
   client's tables.
 - **A server that cannot send as fast as it must keeps the rest in memory**,
   without limit: about 13 GiB a minute with 250 players in one place. The

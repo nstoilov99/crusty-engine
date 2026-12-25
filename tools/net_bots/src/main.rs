@@ -46,9 +46,6 @@ const HOTSPOT_SPREAD: f32 = 10.0;
 const BORDER: f32 = 64.0;
 const PACE: f32 = 6.0;
 
-/// The second window of `hotspot`, counted from the order to disperse.
-const RECOVERED_AFTER: Duration = Duration::from_secs(20);
-const RECOVERY: Duration = Duration::from_secs(60);
 /// An answer to a ping counts until the client sends the next one.
 const LAST_ANSWERS: Duration = Duration::from_secs(3);
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
@@ -71,6 +68,8 @@ struct Args {
     /// The measured window.
     from: Instant,
     to: Instant,
+    /// A second one, after the hotspot was told to disperse at `to`.
+    recovery: Option<(Instant, Instant)>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -101,6 +100,10 @@ fn parse_args() -> Result<Args, String> {
         Ok::<_, String>(now + ahead)
     };
     let (from, to) = (moment("--from")?, moment("--to")?);
+    let recovery = match scenario {
+        Scenario::Hotspot => Some((moment("--recovery-from")?, moment("--recovery-to")?)),
+        _ => None,
+    };
     let args = Args {
         scenario,
         bots: number(take("--bots")?)?,
@@ -111,6 +114,7 @@ fn parse_args() -> Result<Args, String> {
         },
         from,
         to,
+        recovery,
     };
     match values.keys().next() {
         Some(unknown) => Err(format!("unknown argument '{unknown}'")),
@@ -132,13 +136,10 @@ struct Windows {
 
 impl Windows {
     fn new(args: &Args) -> Self {
-        let recovery = (args.scenario == Scenario::Hotspot).then(|| {
-            let from = args.to + RECOVERED_AFTER;
-            (from, from + RECOVERY, Window::default())
-        });
+        let recovery = args.recovery;
         Self {
             main: (args.from, args.to, Window::default()),
-            recovery,
+            recovery: recovery.map(|(from, to)| (from, to, Window::default())),
         }
     }
 
@@ -207,9 +208,9 @@ struct Bot {
     /// The ping without an answer.
     open_ping: Option<Instant>,
     pings_sent: u64,
-    /// The interest anchor's moves up to the current stretch of
-    /// [`report::SWAP_WINDOW`], and which stretch that is.
-    swaps: (u32, u64),
+    /// The interest anchor's moves until the last sample, those before the
+    /// current stretch of [`report::SWAP_WINDOW`], and which stretch that is.
+    swaps: (u32, u32, u64),
     unexpected_disconnects: u64,
 }
 
@@ -246,7 +247,7 @@ impl Bot {
             connected: true,
             open_ping: None,
             pings_sent: 0,
-            swaps: (0, 0),
+            swaps: (0, 0, 0),
             unexpected_disconnects: 0,
         }
     }
@@ -393,14 +394,16 @@ impl Bot {
         self.target = players.iter().find(|p| p.alive).map(|p| p.entity_id);
         let swaps = self.client.interest_swap_count();
         let Some(window) = windows.at(now) else {
-            self.swaps = (swaps, 0);
+            self.swaps = (swaps, swaps, 0);
             return;
         };
         let stretch = (now - args.from).as_secs() / report::SWAP_WINDOW.as_secs();
-        if stretch != self.swaps.1 {
-            self.swaps = (swaps, stretch);
+        let (last, mut before, of) = self.swaps;
+        if stretch != of {
+            before = last;
         }
-        window.most_swaps = window.most_swaps.max(swaps - self.swaps.0);
+        self.swaps = (swaps, before, stretch);
+        window.most_swaps = window.most_swaps.max(swaps - before);
         if !self.connected {
             return;
         }

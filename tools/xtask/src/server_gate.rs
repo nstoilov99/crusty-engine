@@ -32,8 +32,8 @@ const OFFLINE: u32 = 2000;
 const SOAK_MINUTES: u64 = 30;
 
 const WARM_UP: Duration = Duration::from_secs(60);
-/// `net_bots` measures a second window after a hotspot: one minute, from 20 s
-/// after the bots were told to disperse.
+/// A hotspot has a second window: one minute, from 20 s after the bots were
+/// told to disperse.
 const RECOVERY_AFTER: Duration = Duration::from_secs(20);
 const RECOVERY: Duration = Duration::from_secs(60);
 /// A server that cannot send as fast as it has to keeps the rest in memory, and
@@ -48,8 +48,7 @@ const EXTENT: &str = "200.0";
 const PORT: u16 = 3190;
 const DATABASE: &str = "server-gate";
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Uniform,
     Hotspot,
@@ -269,15 +268,49 @@ struct Usage {
     bytes: u64,
 }
 
-struct Machine {
-    server: (Usage, Usage),
-    bots: (Usage, Usage),
+/// At one moment of a run.
+#[derive(Clone, Copy)]
+struct Sample {
+    /// Since 1970.
+    at: Duration,
+    server: Usage,
+    bots: Usage,
     /// CPU seconds of the whole computer, see [`computer_cpu`].
-    computer: (f64, f64),
-    /// How long the window was.
-    seconds: f64,
+    computer: f64,
+}
+
+struct Machine {
+    /// Around the measured window.
+    window: (Sample, Sample),
+    /// Cores that other programs used, in their worst minute.
+    others: f64,
     /// By [`MEMORY_LIMIT`]: how long after the bots started, and at how much.
     stopped: Option<(Duration, u64)>,
+}
+
+impl Machine {
+    fn seconds(&self) -> f64 {
+        let (before, after) = &self.window;
+        (after.at - before.at).as_secs_f64().max(1.0)
+    }
+}
+
+/// The cores that neither server nor bots used, in the worst minute. Over a
+/// whole window a short burst would vanish, but it does lower a minute's ticks.
+fn others(samples: &[Sample]) -> f64 {
+    let cores = |from: &Sample, to: &Sample| {
+        let used = |s: &Sample| s.computer - s.server.cpu - s.bots.cpu;
+        (used(to) - used(from)) / (to.at - from.at).as_secs_f64().max(1.0)
+    };
+    let minute = Duration::from_secs(60);
+    let minutes = samples.iter().enumerate().filter_map(|(i, from)| {
+        let to = samples[i..].iter().find(|to| to.at - from.at >= minute)?;
+        Some(cores(from, to))
+    });
+    // A run that was stopped may have no whole minute.
+    let all = samples.first().zip(samples.last());
+    let all = all.map_or(0.0, |(from, to)| cores(from, to));
+    minutes.fold(all, f64::max)
 }
 
 /// One line of the table.
@@ -327,68 +360,64 @@ fn held(what: &str, value: Option<f64>, unit: &str, bar: Bar) -> Line {
     }
 }
 
-/// Of the gate's own table: for `move_tick`, p95 and maximum in ms; for the
-/// round trip, p50 and p95 in ms.
+/// For the ticks per second, `move_tick` and the round trip, both in ms. What
+/// has none is only shown.
 struct Bars {
-    tick: (f64, Option<f64>),
-    round_trip: (f64, f64),
+    rate: Option<f64>,
+    tick_p95: Option<f64>,
+    tick_max: Option<f64>,
+    trip_p50: Option<f64>,
+    trip_p95: Option<f64>,
 }
 
+const NO_BARS: Bars = Bars {
+    rate: None,
+    tick_p95: None,
+    tick_max: None,
+    trip_p50: None,
+    trip_p95: None,
+};
 const UNIFORM: Bars = Bars {
-    tick: (35.0, Some(50.0)),
-    round_trip: (40.0, 80.0),
+    rate: Some(19.5),
+    tick_p95: Some(35.0),
+    tick_max: Some(50.0),
+    trip_p50: Some(40.0),
+    trip_p95: Some(80.0),
 };
 const HOTSPOT: Bars = Bars {
-    tick: (40.0, None),
-    round_trip: (60.0, 150.0),
+    rate: Some(19.5),
+    tick_p95: Some(40.0),
+    tick_max: None,
+    trip_p50: Some(60.0),
+    trip_p95: Some(150.0),
+};
+const CHURN: Bars = Bars {
+    trip_p50: Some(43.0),
+    ..NO_BARS
 };
 
-/// Rate, tick time and round trip: against bars, or only shown.
-fn timing(ticks: &Ticks, window: &Window, bars: Option<Bars>) -> Vec<Line> {
-    let round_trip = |part| {
+fn timing(ticks: &Ticks, window: &Window, bars: Bars) -> Vec<Line> {
+    let trip = |part| {
         let tenths = window.round_trips.percentile(part);
         tenths.map(|tenths| tenths as f64 / 10.0)
     };
-    let rate = Some(ticks.worst_rate());
-    let (p95, max) = (ticks.percentile(0.95), ticks.percentile(1.0));
-    let mut lines = match bars {
-        Some(bars) => {
-            let (p50_bar, p95_bar) = bars.round_trip;
-            let mut lines = vec![
-                held("ticks, worst minute", rate, "/s", Bar::AtLeast(19.5)),
-                held("move_tick p95", p95, "ms", Bar::AtMost(bars.tick.0)),
-            ];
-            let what = "move_tick maximum";
-            lines.push(match bars.tick.1 {
-                Some(bar) => held(what, max, "ms", Bar::AtMost(bar)),
-                None => measured(what, max, "ms"),
-            });
-            lines.extend([
-                held(
-                    "round trip p50",
-                    round_trip(0.5),
-                    "ms",
-                    Bar::AtMost(p50_bar),
-                ),
-                held(
-                    "round trip p95",
-                    round_trip(0.95),
-                    "ms",
-                    Bar::AtMost(p95_bar),
-                ),
-            ]);
-            lines
-        }
-        None => vec![
-            measured("ticks, worst minute", rate, "/s"),
-            measured("move_tick p95", p95, "ms"),
-            measured("move_tick maximum", max, "ms"),
-            measured("round trip p50", round_trip(0.5), "ms"),
-            measured("round trip p95", round_trip(0.95), "ms"),
-        ],
+    let ms = |what, value, bar: Option<f64>| match bar {
+        Some(bar) => held(what, value, "ms", Bar::AtMost(bar)),
+        None => measured(what, value, "ms"),
     };
-    lines.push(pings(window));
-    lines
+    let rate = Some(ticks.worst_rate());
+    let what = "ticks, worst minute";
+    vec![
+        match bars.rate {
+            Some(bar) => held(what, rate, "/s", Bar::AtLeast(bar)),
+            None => measured(what, rate, "/s"),
+        },
+        ms("move_tick p95", ticks.percentile(0.95), bars.tick_p95),
+        ms("move_tick maximum", ticks.percentile(1.0), bars.tick_max),
+        ms("round trip p50", trip(0.5), bars.trip_p50),
+        ms("round trip p95", trip(0.95), bars.trip_p95),
+        pings(window),
+    ]
 }
 
 fn measured(what: &str, value: Option<f64>, unit: &str) -> Line {
@@ -423,19 +452,36 @@ fn on_schedule(window: &Window) -> Line {
 /// Nothing else took the processors: a compiler beside a run makes every tick
 /// several times slower.
 fn alone(machine: &Machine) -> Line {
-    let ours = |(before, after): &(Usage, Usage)| after.cpu - before.cpu;
-    let all = machine.computer.1 - machine.computer.0;
-    let others = all - ours(&machine.server) - ours(&machine.bots);
-    let cores = others.max(0.0) / machine.seconds.max(1.0);
-    let what = "CPU of other programs";
-    held(what, Some(cores), "cores", Bar::AtMost(0.5))
+    let cores = Some(machine.others.max(0.0));
+    held(
+        "CPU of other programs, worst minute",
+        cores,
+        "cores",
+        Bar::AtMost(0.5),
+    )
+}
+
+/// The inputs that all bots had due, of 20 a second each. A bot has none until
+/// the server let it in, or while it is dead: a server that is slow to admit
+/// players has less to do, and would pass for that.
+fn load(scenario: &Scenario, run: &Measured) -> Line {
+    let full = 20.0 * f64::from(scenario.bots) * run.machine.seconds();
+    let part = 100.0 * run.report.main.inputs_due as f64 / full;
+    // Churn is away for 1 to 3 s after every 10 to 20 s.
+    let least = match scenario.kind {
+        Kind::Churn => 75.0,
+        _ => 90.0,
+    };
+    let what = "inputs of all bots";
+    held(what, Some(part), "%", Bar::AtLeast(least))
 }
 
 /// Says nothing about the server, good or bad.
 fn void(run: &Measured) -> bool {
-    // One that was stopped before its window had no input due.
-    let late = |window: &Window| window.inputs_due > 0 && failed(&on_schedule(window));
-    late(&run.report.main) || run.report.recovery.iter().any(late) || failed(&alone(&run.machine))
+    let late = |window: &Window| failed(&on_schedule(window));
+    // A server that had to be stopped has failed, late bots or not.
+    let bots = late(&run.report.main) || run.report.recovery.iter().any(late);
+    failed(&alone(&run.machine)) || bots && run.machine.stopped.is_none()
 }
 
 fn failed(line: &Line) -> bool {
@@ -446,15 +492,13 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     let main = &run.report.main;
     let near = |part| main.players.percentile(part).map(|n| n as f64);
     let stale = main.staleness.percentile(0.95).map(|ms| ms as f64);
-    let mut lines = match scenario.kind {
-        Kind::Uniform => timing(&run.ticks, main, Some(UNIFORM)),
-        Kind::Hotspot => timing(&run.ticks, main, Some(HOTSPOT)),
-        Kind::Churn | Kind::Thrash => timing(&run.ticks, main, None),
+    let bars = match scenario.kind {
+        Kind::Uniform => UNIFORM,
+        Kind::Hotspot => HOTSPOT,
+        Kind::Churn => CHURN,
+        Kind::Thrash => NO_BARS,
     };
-    if scenario.kind == Kind::Churn {
-        let p50 = main.round_trips.percentile(0.5).map(|v| v as f64 / 10.0);
-        lines[3] = held("round trip p50", p50, "ms", Bar::AtMost(43.0));
-    }
+    let mut lines = timing(&run.ticks, main, bars);
     if scenario.kind == Kind::Hotspot {
         let others = f64::from(scenario.bots - 1).min(200.0);
         let what = "others each client has, least";
@@ -473,29 +517,28 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     let lost = Some(run.report.unexpected_disconnects as f64);
     lines.push(held("unexpected disconnects", lost, "", Bar::AtMost(0.0)));
 
-    let Machine {
-        server,
-        bots,
-        seconds,
-        stopped,
-        ..
-    } = &run.machine;
-    let cores = |(before, after): &(Usage, Usage)| {
-        format!("{:.1} cores", (after.cpu - before.cpu) / seconds.max(1.0))
-    };
-    lines.push(shown("server CPU", cores(server)));
-    lines.push(shown("bot CPU", cores(bots)));
+    lines.push(load(scenario, run));
+
+    let (before, after) = &run.machine.window;
+    let cores = |used: f64| format!("{:.1} cores", used / run.machine.seconds());
+    let cpu = after.server.cpu - before.server.cpu;
+    lines.push(shown("server CPU", cores(cpu)));
+    lines.push(shown("bot CPU", cores(after.bots.cpu - before.bots.cpu)));
     let mib = |usage: &Usage| usage.bytes >> 20;
-    let memory = format!("{} to {} MiB", mib(&server.0), mib(&server.1));
+    let memory = format!("{} to {} MiB", mib(&before.server), mib(&after.server));
     lines.push(shown("server memory", memory));
-    if let Some((after, bytes)) = stopped {
-        let gib = *bytes as f64 / f64::from(1 << 30);
-        let limit = (MEMORY_LIMIT >> 30) as f64;
-        let what = format!("stopped after {} s", after.as_secs());
-        lines.push(held(&what, Some(gib), "GiB", Bar::AtMost(limit)));
+    if let Some((after, bytes)) = &run.machine.stopped {
+        lines.push(Line {
+            bar: format!("≤ {} GiB", MEMORY_LIMIT >> 30),
+            passed: Some(false),
+            ..shown(
+                &format!("stopped after {} s, server memory", after.as_secs()),
+                format!("{} MiB", bytes >> 20),
+            )
+        });
     }
     if scenario.soak {
-        let (before, after) = (server.0.bytes as f64, server.1.bytes as f64);
+        let (before, after) = (before.server.bytes as f64, after.server.bytes as f64);
         let growth = 100.0 * (after - before) / before;
         let what = "server memory growth";
         lines.push(held(what, Some(growth), "%", Bar::AtMost(10.0)));
@@ -504,7 +547,7 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     lines.push(alone(&run.machine));
 
     if let (Some(window), Some(ticks)) = (&run.report.recovery, &run.recovery_ticks) {
-        let mut after = timing(ticks, window, Some(UNIFORM));
+        let mut after = timing(ticks, window, UNIFORM);
         let players = window.players.percentile(0.5).map(|n| n as f64);
         after.push(measured("others each client has, median", players, ""));
         after.push(on_schedule(window));
@@ -522,7 +565,7 @@ struct Table {
     scenario: String,
     run: u32,
     minutes: u64,
-    /// The bots were too slow: the numbers say nothing about the server.
+    /// See [`void`].
     void: bool,
     lines: Vec<Line>,
 }
@@ -593,29 +636,34 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let minutes: u64 = plan.iter().map(|(_, _, s)| s.minutes + 2).sum();
     println!("SpacetimeDB {version}, about {minutes} min");
 
+    let report = dir.join("report.json");
     let mut tables = Vec::new();
+    write_json(&report, &tables)?;
     for (name, run, scenario) in plan {
         println!("… {name}, run {run}");
-        let folder = dir.join("run");
-        let measured = measure(root, &folder, &bots, &scenario, args.offline).map_err(|e| {
-            format!(
-                "{name}, run {run}: {e}\n  (its files: {})",
-                folder.display()
-            )
-        })?;
+        let measured = measure(root, &dir.join("run"), &bots, &scenario, args.offline);
+        let (void, lines) = match &measured {
+            Ok(measured) => (void(measured), lines(&scenario, measured)),
+            // The others are still worth their time.
+            Err(e) => {
+                let mut line = shown("it broke off", e.trim());
+                line.passed = Some(false);
+                (false, vec![line])
+            }
+        };
         let table = Table {
             scenario: name,
             run,
             minutes: scenario.minutes,
-            void: void(&measured),
-            lines: lines(&scenario, &measured),
+            void,
+            lines,
         };
         table.print();
         tables.push(table);
         // Written as it goes: the whole gate takes hours.
-        write_json(&dir.join("report.json"), &tables)?;
+        write_json(&report, &tables)?;
     }
-    println!("\nThe tables are in {}", dir.join("report.json").display());
+    println!("\nThe tables are in {}", report.display());
     let passed = tables.iter().all(Table::passed);
     match (passed, args.is_the_gate()) {
         (true, true) => println!("THE GATE HOLDS"),
@@ -640,39 +688,64 @@ fn build_bots(root: &Path, target: &Path) -> Result<PathBuf, String> {
 struct Processes {
     server: Server,
     bots: Vec<Child>,
+    samples: Vec<Sample>,
 }
 
 impl Drop for Processes {
     fn drop(&mut self) {
         for bot in &mut self.bots {
-            stop(bot);
+            // The number of one that has ended may be another program's.
+            if let Ok(None) = bot.try_wait() {
+                stop(bot);
+            }
         }
-        if let Err(e) = self.server.stop() {
+        if let Err(e) = self.server.end(false) {
             eprintln!("{e}");
         }
     }
 }
 
 impl Processes {
-    fn bot_ids(&self) -> Vec<u32> {
-        self.bots.iter().map(Child::id).collect()
+    fn sample(&mut self, server: &[u32]) -> Result<Sample, String> {
+        let bots: Vec<u32> = self.bots.iter().map(Child::id).collect();
+        let all = usage(&[server, &bots].concat())?;
+        let sum = |ids: &[u32]| {
+            let zero = Usage { cpu: 0.0, bytes: 0 };
+            let ours = all.iter().filter(|(id, _)| ids.contains(id));
+            ours.fold(zero, |sum, (_, usage)| Usage {
+                cpu: sum.cpu + usage.cpu,
+                bytes: sum.bytes + usage.bytes,
+            })
+        };
+        let sample = Sample {
+            at: unix_time(),
+            server: sum(server),
+            bots: sum(&bots),
+            computer: computer_cpu()?,
+        };
+        self.samples.push(sample);
+        Ok(sample)
     }
 
-    /// Waits for a moment while all bots run. `Ok(false)` when the server
+    /// Takes samples until a moment while all bots run. `None` when the server
     /// reached [`MEMORY_LIMIT`] before.
-    fn sleep_until(&mut self, moment: Duration, server: &[u32]) -> Result<bool, String> {
-        while let Some(left) = moment.checked_sub(unix_time()) {
+    fn sample_until(&mut self, moment: Duration, server: &[u32]) -> Result<Option<Sample>, String> {
+        loop {
             for (number, bot) in self.bots.iter_mut().enumerate() {
                 if let Some(status) = bot.try_wait().map_err(|e| e.to_string())? {
                     return Err(format!("bots {number} ended early ({status})"));
                 }
             }
-            if usage(server)?.bytes > MEMORY_LIMIT {
-                return Ok(false);
+            let sample = self.sample(server)?;
+            if sample.server.bytes > MEMORY_LIMIT {
+                return Ok(None);
             }
+            if sample.at >= moment {
+                return Ok(Some(sample));
+            }
+            let left = moment.saturating_sub(unix_time());
             std::thread::sleep(left.min(Duration::from_secs(5)));
         }
-        Ok(true)
     }
 }
 
@@ -691,6 +764,13 @@ fn measure(
     let server = Server::new(dir.join("server"), PORT);
     // Of a run that was killed.
     server.stop()?;
+    if !server.port_is_free() {
+        // Its files say whose it is, so they stay.
+        return Err(format!(
+            "port {PORT} is in use, maybe by the server of a run that was killed and is too \
+             busy to answer: try again, or end it"
+        ));
+    }
     match fs::remove_dir_all(dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(at(dir)(e)),
         _ => {}
@@ -701,6 +781,7 @@ fn measure(
     let mut run = Processes {
         server,
         bots: Vec::new(),
+        samples: Vec::new(),
     };
     run.server
         .publish(&root.join("server/game_module"), DATABASE)?;
@@ -711,6 +792,7 @@ fn measure(
     let from = start + WARM_UP;
     let length = Duration::from_secs(scenario.minutes * 60);
     let to = from + length;
+    let recovery = (scenario.kind == Kind::Hotspot).then_some(to + RECOVERY_AFTER);
     for (process, first) in (0..scenario.bots)
         .step_by(BOTS_PER_PROCESS as usize)
         .enumerate()
@@ -727,6 +809,11 @@ fn measure(
         command.args(["--host", &run.server.url(), "--module", DATABASE]);
         command.args(["--from", &from.as_millis().to_string()]);
         command.args(["--to", &to.as_millis().to_string()]);
+        if let Some(from) = recovery {
+            let to = from + RECOVERY;
+            command.args(["--recovery-from", &from.as_millis().to_string()]);
+            command.args(["--recovery-to", &to.as_millis().to_string()]);
+        }
         // The SDK keeps each bot's login in the user's home.
         command.env("HOME", dir).env("USERPROFILE", dir);
         // They end when it closes, so also when this program is killed.
@@ -736,19 +823,24 @@ fn measure(
             .push(command.spawn().map_err(|e| format!("net_bots: {e}"))?);
     }
 
-    let hotspot = scenario.kind == Kind::Hotspot;
     let server = run.server.processes()?;
-    let mut in_time = run.sleep_until(from, &server)?;
-    let before = (usage(&server)?, usage(&run.bot_ids())?, computer_cpu()?);
-    in_time = in_time && run.sleep_until(to, &server)?;
-    let after = (usage(&server)?, usage(&run.bot_ids())?, computer_cpu()?);
-    let measured = unix_time().saturating_sub(from).min(length);
-    if hotspot {
-        in_time = in_time && run.sleep_until(to + RECOVERY_AFTER + RECOVERY, &server)?;
-    }
+    let warm = run.sample_until(from, &server)?;
+    // Of the warm-up only the last one counts.
+    run.samples.drain(..run.samples.len() - 1);
+    let main = match warm {
+        Some(_) => run.sample_until(to, &server)?,
+        None => None,
+    };
+    let last = run.samples.len() - 1;
+    let window = (run.samples[0], run.samples[last]);
+    let whole = match (main, recovery) {
+        (Some(_), Some(from)) => run.sample_until(from + RECOVERY, &server)?,
+        _ => main,
+    };
     let mut stopped = None;
-    if !in_time {
-        stopped = Some((unix_time().saturating_sub(start), usage(&server)?.bytes));
+    if whole.is_none() {
+        let sample = run.samples[run.samples.len() - 1];
+        stopped = Some((sample.at.saturating_sub(start), sample.server.bytes));
         for bot in &mut run.bots {
             drop(bot.stdin.take());
         }
@@ -772,23 +864,18 @@ fn measure(
     }
 
     let ticks = ticks(&dir.join("server/data"))?;
-    if !in_time {
+    if stopped.is_some() {
         // Not a whole one.
         report.recovery = None;
     }
-    let recovery_ticks = report
-        .recovery
-        .is_some()
-        .then(|| Ticks::of(&ticks, to + RECOVERY_AFTER, RECOVERY));
+    let recovery = recovery.filter(|_| stopped.is_none());
     Ok(Measured {
         report,
-        ticks: Ticks::of(&ticks, from, measured),
-        recovery_ticks,
+        ticks: Ticks::of(&ticks, from, length.min(window.1.at.saturating_sub(from))),
+        recovery_ticks: recovery.map(|from| Ticks::of(&ticks, from, RECOVERY)),
         machine: Machine {
-            server: (before.0, after.0),
-            bots: (before.1, after.1),
-            computer: (before.2, after.2),
-            seconds: measured.as_secs_f64(),
+            window,
+            others: others(&run.samples),
             stopped,
         },
     })
@@ -830,13 +917,10 @@ fn tick(line: &str) -> Option<Tick> {
     })
 }
 
-/// Of several processes together. One that is gone is an error: its share
-/// would be missing.
+/// Of each process. One that is gone is an error: its share would be missing.
 #[cfg(not(windows))]
-fn usage(processes: &[u32]) -> Result<Usage, String> {
-    /// `USER_HZ`, the same on every Linux that Rust supports.
-    const TICKS_PER_SECOND: f64 = 100.0;
-    let mut sum = Usage { cpu: 0.0, bytes: 0 };
+fn usage(processes: &[u32]) -> Result<Vec<(u32, Usage)>, String> {
+    let mut all = Vec::new();
     for id in processes {
         let read = |file: &str| {
             let path = PathBuf::from(format!("/proc/{id}/{file}"));
@@ -855,48 +939,58 @@ fn usage(processes: &[u32]) -> Result<Usage, String> {
         let ((user, system), kib) = user_and_system
             .zip(kib)
             .ok_or_else(|| format!("/proc/{id} is not as expected"))?;
-        sum.cpu += (user + system) / TICKS_PER_SECOND;
-        sum.bytes += kib * 1024;
+        let usage = Usage {
+            cpu: (user + system) / TICKS_PER_SECOND,
+            bytes: kib * 1024,
+        };
+        all.push((*id, usage));
     }
-    Ok(sum)
+    Ok(all)
 }
 
 #[cfg(windows)]
-fn usage(processes: &[u32]) -> Result<Usage, String> {
+fn usage(processes: &[u32]) -> Result<Vec<(u32, Usage)>, String> {
     let ids: Vec<String> = processes.iter().map(u32::to_string).collect();
     let script = format!(
         "$ErrorActionPreference = 'Stop'; Get-Process -Id {} | ForEach-Object \
-         {{ \"$($_.TotalProcessorTime.Ticks) $($_.WorkingSet64)\" }}",
+         {{ \"$($_.Id) $($_.TotalProcessorTime.Ticks) $($_.WorkingSet64)\" }}",
         ids.join(",")
     );
     let text = crate::process::powershell(&script)?;
-    let mut sum = Usage { cpu: 0.0, bytes: 0 };
+    let mut all = Vec::new();
     for line in text.lines() {
-        let numbers = line.trim().split_once(' ');
-        let numbers = numbers.and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse().ok()?)));
-        let (ticks, bytes): (u64, u64) =
-            numbers.ok_or_else(|| format!("Get-Process answered '{line}'"))?;
+        let numbers: Result<Vec<u64>, _> = line.split_whitespace().map(str::parse).collect();
+        let Ok(&[id, ticks, bytes]) = numbers.as_deref() else {
+            return Err(format!("Get-Process answered '{line}'"));
+        };
         // A tick is 100 ns.
-        sum.cpu += ticks as f64 / 1e7;
-        sum.bytes += bytes;
+        let cpu = ticks as f64 / 1e7;
+        all.push((id as u32, Usage { cpu, bytes }));
     }
-    Ok(sum)
+    Ok(all)
 }
 
-/// CPU seconds that all programs have used since the computer started. The
-/// kernel's own work for the network is left out: no program is charged for it.
+/// `USER_HZ`, the same on every Linux that Rust supports.
+#[cfg(not(windows))]
+const TICKS_PER_SECOND: f64 = 100.0;
+
+/// CPU seconds that the computer has used since it started, with the kernel's
+/// work for the network: most kernels charge that to the program it hits.
 #[cfg(not(windows))]
 fn computer_cpu() -> Result<f64, String> {
     let path = Path::new("/proc/stat");
     let stat = fs::read_to_string(path).map_err(at(path))?;
-    // cpu  user nice system idle …, in the ticks of `usage`.
-    let numbers = stat.split_whitespace().skip(1).take(3);
-    let sum = numbers.map(str::parse::<f64>).sum::<Result<f64, _>>();
-    let ticks = sum.map_err(|_| "/proc/stat is not as expected")?;
-    Ok(ticks / 100.0)
+    // cpu  user nice system idle iowait irq softirq …
+    let numbers = stat.split_whitespace().skip(1).take(7);
+    let numbers: Result<Vec<f64>, _> = numbers.map(str::parse).collect();
+    match numbers.as_deref() {
+        Ok(&[user, nice, system, _, _, irq, softirq]) => {
+            Ok((user + nice + system + irq + softirq) / TICKS_PER_SECOND)
+        }
+        _ => Err("/proc/stat is not as expected".into()),
+    }
 }
 
-/// The same on Windows, which has the kernel's work for the network in it.
 #[cfg(windows)]
 fn computer_cpu() -> Result<f64, String> {
     #[link(name = "kernel32")]
@@ -1016,12 +1110,17 @@ mod tests {
     /// A run in which every bar of every scenario holds, just.
     fn good() -> Measured {
         let from = Duration::from_secs(100);
-        let usage = |cpu, bytes| Usage { cpu, bytes };
+        let sample = |at, cpu, bytes, computer| Sample {
+            at: Duration::from_secs(at),
+            server: Usage { cpu, bytes },
+            bots: Usage { cpu, bytes },
+            computer,
+        };
         let window = Window {
             round_trips: Counts([(400, 990)].into()),
             pings_lost: 10,
-            inputs_due: 100,
-            inputs_missed: 1,
+            inputs_due: 270_000,
+            inputs_missed: 2_699,
             players: Counts([(200, 5)].into()),
             staleness: Counts([(250, 5)].into()),
             most_swaps: 3,
@@ -1042,10 +1141,8 @@ mod tests {
             ticks: ticks(),
             recovery_ticks: Some(ticks()),
             machine: Machine {
-                server: (usage(0.0, 100), usage(60.0, 110)),
-                bots: (usage(0.0, 100), usage(60.0, 100)),
-                computer: (0.0, 150.0),
-                seconds: 60.0,
+                window: (sample(0, 0.0, 100, 0.0), sample(60, 60.0, 110, 150.0)),
+                others: 0.5,
                 stopped: None,
             },
         }
@@ -1069,7 +1166,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 17] = [
+        let cases: [(&str, &str, Change); 18] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1107,16 +1204,23 @@ mod tests {
                 run.report.main.staleness = Counts([(1, 94), (251, 6)].into());
             }),
             ("uniform-250", "server memory growth", |run| {
-                run.machine.server.1.bytes = 111;
+                run.machine.window.1.server.bytes = 111;
             }),
-            ("hotspot-250", "stopped after 70 s", |run| {
+            ("hotspot-250", "stopped after 70 s, server memory", |run| {
                 run.machine.stopped = Some((Duration::from_secs(70), MEMORY_LIMIT + (1 << 28)));
             }),
             ("uniform-250", "bots' own late inputs", |run| {
-                run.report.main.inputs_missed = 2;
+                run.report.main.inputs_missed = 2_701;
             }),
-            ("uniform-250", "CPU of other programs", |run| {
-                run.machine.computer.1 = 151.0;
+            (
+                "uniform-250",
+                "CPU of other programs, worst minute",
+                |run| {
+                    run.machine.others = 0.51;
+                },
+            ),
+            ("uniform-250", "inputs of all bots", |run| {
+                run.report.main.inputs_due = 269_999;
             }),
             ("hotspot-250", "dispersed: move_tick p95", |run| {
                 let ticks = run.recovery_ticks.as_mut().expect("measured");
@@ -1134,14 +1238,12 @@ mod tests {
     fn a_busy_computer_makes_a_run_void() {
         assert!(!void(&good()));
         let mut run = good();
-        run.report.main.inputs_missed = 2;
+        run.report.main.inputs_missed = 2_701;
         assert!(void(&run), "late bots");
-        let mut run = good();
-        run.machine.computer.1 = 151.0;
+        run.machine.stopped = Some((WARM_UP, MEMORY_LIMIT));
+        assert!(!void(&run), "late bots of a server that was stopped");
+        run.machine.others = 0.51;
         assert!(void(&run), "other programs");
-        let mut run = good();
-        run.report.main = Window::default();
-        assert!(!void(&run), "stopped in the warm-up");
     }
 
     /// A server that answered nothing must not pass for want of bad numbers.
@@ -1165,17 +1267,39 @@ mod tests {
         }
     }
 
+    /// Ten minutes, one core each for server and bots, and a compiler on 16
+    /// for 5 s.
+    #[test]
+    fn a_short_burst_of_others_counts() {
+        let samples: Vec<Sample> = (0..=120u32)
+            .map(|i| {
+                let cpu = f64::from(i) * 5.0;
+                let usage = Usage { cpu, bytes: 0 };
+                Sample {
+                    at: Duration::from_secs(u64::from(i) * 5),
+                    server: usage,
+                    bots: usage,
+                    computer: 2.0 * cpu + if i > 50 { 80.0 } else { 0.0 },
+                }
+            })
+            .collect();
+        assert_eq!(others(&samples[..50]), 0.0);
+        assert!((others(&samples) - 80.0 / 60.0).abs() < 1e-9);
+        // Stopped before a minute was over.
+        assert!((others(&samples[49..53]) - 80.0 / 15.0).abs() < 1e-9);
+    }
+
     #[test]
     fn the_computer_has_used_more_than_this_process() {
         let ours = usage(&[std::process::id()]).expect("measured");
-        assert!(computer_cpu().expect("measured") > ours.cpu);
+        assert!(computer_cpu().expect("measured") > ours[0].1.cpu);
     }
 
     #[test]
     #[cfg(not(windows))]
     fn this_process_has_a_usage() {
         let usage = usage(&[std::process::id()]).expect("measured");
-        assert!(usage.bytes > 1 << 20, "{usage:?}");
+        assert!(usage[0].1.bytes > 1 << 20, "{usage:?}");
         assert!(super::usage(&[u32::MAX]).is_err());
     }
 }
