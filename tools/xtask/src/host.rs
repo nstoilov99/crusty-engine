@@ -167,12 +167,11 @@ mod tests {
     fn arguments() {
         let default = args("").expect("valid");
         assert!(!default.wipe && !default.stop);
-        // Everything that names the local server without asking for it here.
+        // Everything that names the local server without asking for it here. Not
+        // project.ron and the layout: the editor saves other choices to them.
         let (port, module) = (default.port.to_string(), default.module);
         for file in [
             "game_shared/src/net/local.rs",
-            "project.ron",
-            "editor_layout_crusty.ron",
             "scripts/export_windows.ps1",
             "scripts/export_windows.sh",
             "scripts/host_local.ps1",
