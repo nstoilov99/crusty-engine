@@ -679,10 +679,6 @@ impl StandaloneApp {
         if !self.world_ready {
             self.poll_deferred_world();
         }
-        // Net players and graph prefabs appear after the scene was loaded.
-        if self.world_ready && !self.unloaded_paths(&self.failed_paths).is_empty() {
-            self.resolve_assets();
-        }
         self.update_world_streaming();
         let delta_time = self.game_loop.tick();
 
@@ -704,6 +700,12 @@ impl StandaloneApp {
         }
 
         self.game_world.run_schedule(&mut self.schedule);
+
+        // Net players and graph prefabs appear after the scene was loaded. Last, so
+        // that what this frame spawned is loaded before it is drawn.
+        if self.world_ready && !self.unloaded_paths(&self.failed_paths).is_empty() {
+            self.resolve_assets();
+        }
     }
 
     /// Per-frame world streaming around the predicted local player (camera
