@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use game_shared::net::local::local_port;
+use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
     ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr, WorldSnapshot,
 };
@@ -25,9 +26,10 @@ use spacetimedb_sdk::{
 use crate::module_bindings::{
     cast_ability, despawn_npc, dev_damage, dev_teleport, enter_world, ping, run_parity_trace,
     submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, ConfigTableAccess,
-    DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
-    ParityResultTableAccess, PingResultTableAccess, Player, PlayerTableAccess,
-    ProjectileTableAccess, SubscriptionHandle, TombstoneTableAccess,
+    DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer,
+    OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos,
+    PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
+    SubscriptionHandle, TombstoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -63,7 +65,7 @@ pub struct ProjectileView {
 pub struct OnlinePlayer {
     pub entity_id: u64,
     pub alive: bool,
-    /// When the server last moved or changed this player.
+    /// When the server last moved this player.
     pub server_time_us: u64,
 }
 
@@ -333,8 +335,7 @@ impl SpacetimeNetClient {
     /// `None` until the own row is in the cache.
     pub fn own_combat(&self) -> Option<OwnCombat> {
         let conn = self.conn.as_ref()?;
-        let identity = conn.try_identity()?;
-        let p = conn.db.player().owner_identity().find(&identity)?;
+        let (p, own) = Self::own_rows(conn)?;
         let cooldowns = conn
             .db
             .ability_cooldown()
@@ -356,10 +357,10 @@ impl SpacetimeNetClient {
         Some(OwnCombat {
             hp: p.hp,
             hp_max: p.hp_max,
-            mana: p.mana,
-            mana_max: p.mana_max,
+            mana: own.mana,
+            mana_max: own.mana_max,
             alive: p.alive,
-            gcd_until_us: p.gcd_until_micros.max(0) as u64,
+            gcd_until_us: own.gcd_until_micros.max(0) as u64,
             respawn_at_us: p.respawn_at_micros.max(0) as u64,
             cooldowns,
             active_cast,
@@ -429,10 +430,13 @@ impl SpacetimeNetClient {
             .player()
             .iter()
             .filter(|p| p.session.is_some() && Some(p.owner_identity) != own)
-            .map(|p| OnlinePlayer {
-                entity_id: p.entity_id,
-                alive: p.alive,
-                server_time_us: p.last_update_micros.max(0) as u64,
+            .filter_map(|p| {
+                let pos = conn.db.player_pos().entity_id().find(&p.entity_id)?;
+                Some(OnlinePlayer {
+                    entity_id: p.entity_id,
+                    alive: p.alive,
+                    server_time_us: pos.at_micros.max(0) as u64,
+                })
             })
             .collect()
     }
@@ -607,6 +611,7 @@ impl SpacetimeNetClient {
             "SELECT * FROM tombstone".to_string(),
             format!("SELECT * FROM account WHERE identity = 0x{hex}"),
             format!("SELECT * FROM player WHERE owner_identity = 0x{hex}"),
+            format!("SELECT * FROM own_player WHERE owner_identity = 0x{hex}"),
             format!("SELECT * FROM ping_result WHERE identity = 0x{hex}"),
             // Dev/test only (≤10 tiny rows): WASM parity replay results.
             "SELECT * FROM parity_result".to_string(),
@@ -672,17 +677,18 @@ impl SpacetimeNetClient {
             .conn
             .as_ref()
             .expect("start_interest_sub requires a connection");
-        let mut queries = Vec::with_capacity(9 * 4 + 40 + 1);
+        let mut queries = Vec::with_capacity(9 * 5 + 40 + 1);
         for cell in near_cells(anchor) {
             let key = cell_key(cell);
             queries.push(format!("SELECT * FROM player WHERE cell_id = {key}"));
+            queries.push(format!("SELECT * FROM player_pos WHERE cell_id = {key}"));
             queries.push(format!("SELECT * FROM npc WHERE cell_id = {key}"));
             queries.push(format!("SELECT * FROM projectile WHERE cell_id = {key}"));
             // M7 D6: in-scope cast bars (rows carry the caster's cell).
             queries.push(format!("SELECT * FROM active_cast WHERE cell_id = {key}"));
         }
         // M8 D3: far ring gets coarse position rows only. The query-set size
-        // (~77) is the acknowledged risk the package-5 harness measures.
+        // (~86) is the acknowledged risk the package-5 harness measures.
         for cell in far_cells(anchor) {
             let key = cell_key(cell);
             queries.push(format!("SELECT * FROM entity_coarse WHERE cell_id = {key}"));
@@ -720,17 +726,26 @@ impl SpacetimeNetClient {
     /// Row callbacks mark dirty / record tombstone evidence / queue
     /// interpolation samples; all spawn/despawn decisions still belong to
     /// the cache-diff (plan D3).
+    ///
+    /// Two rows make a player's sample. They are joined here, where the cache
+    /// is as the row's own transaction left it: one poll may hold a player's
+    /// last step, death and respawn, and later the old position would get the
+    /// new generation.
     fn register_row_callbacks(conn: &DbConnection, flags: &Arc<Flags>, world_events: bool) {
         macro_rules! sample_on {
             ($table:expr, $to_state:expr) => {{
                 let f = flags.clone();
-                $table.on_insert(move |_, row| {
-                    f.push_sample($to_state(row));
+                $table.on_insert(move |ctx, row| {
+                    if let Some(state) = $to_state(&ctx.db, row) {
+                        f.push_sample(state);
+                    }
                     f.mark_dirty();
                 });
                 let f = flags.clone();
-                $table.on_update(move |_, _, row| {
-                    f.push_sample($to_state(row));
+                $table.on_update(move |ctx, _, row| {
+                    if let Some(state) = $to_state(&ctx.db, row) {
+                        f.push_sample(state);
+                    }
                     f.mark_dirty();
                 });
                 let f = flags.clone();
@@ -738,8 +753,26 @@ impl SpacetimeNetClient {
             }};
         }
         if world_events {
-            sample_on!(conn.db.player(), Self::player_state);
-            sample_on!(conn.db.npc(), Self::npc_state);
+            sample_on!(conn.db.player(), |db: &RemoteTables, p: &Player| {
+                let pos = db.player_pos().entity_id().find(&p.entity_id)?;
+                Some(Self::player_state(p, &pos))
+            });
+            sample_on!(
+                conn.db.player_pos(),
+                |db: &RemoteTables, pos: &PlayerPos| {
+                    let p = db.player().entity_id().find(&pos.entity_id)?;
+                    Some(Self::player_state(&p, pos))
+                }
+            );
+            sample_on!(conn.db.npc(), |_: &RemoteTables, n: &Npc| Some(
+                Self::npc_state(n)
+            ));
+            let f = flags.clone();
+            conn.db.own_player().on_insert(move |_, _| f.mark_dirty());
+            let f = flags.clone();
+            conn.db
+                .own_player()
+                .on_update(move |_, _, _| f.mark_dirty());
             // Coarse rows only dirty the snapshot — no interp samples (M8 D3).
             let f = flags.clone();
             conn.db
@@ -772,19 +805,50 @@ impl SpacetimeNetClient {
         });
     }
 
-    fn player_state(p: &Player) -> EntityState {
+    /// This client's player, once the server has let it in.
+    fn own_rows(conn: &DbConnection) -> Option<(Player, OwnPlayer)> {
+        let identity = conn.try_identity()?;
+        let p = conn.db.player().owner_identity().find(&identity)?;
+        let own = conn.db.own_player().owner_identity().find(&identity)?;
+        Some((p, own))
+    }
+
+    fn player_state(p: &Player, pos: &PlayerPos) -> EntityState {
+        let pose = PackedPose {
+            cell_id: pos.cell_id,
+            x: pos.x,
+            y: pos.y,
+            z: pos.z,
+            yaw: pos.yaw,
+        };
+        let (at, yaw) = pose.unpack();
         EntityState {
             entity_id: p.entity_id,
             generation: p.generation,
             kind: EntityKind::Player,
-            pos: [p.x, p.y, p.z],
-            vel: [p.vx, p.vy, p.vz],
-            yaw: p.yaw,
+            pos: at.to_array(),
+            yaw,
+            cell_id: pos.cell_id,
+            hp: p.hp,
+            hp_max: p.hp_max,
+            alive: p.alive,
+            server_time_us: pos.at_micros.max(0) as u64,
+        }
+    }
+
+    /// Exact, and there even while the area around the player is not.
+    fn own_state(p: &Player, own: &OwnPlayer) -> EntityState {
+        EntityState {
+            entity_id: p.entity_id,
+            generation: p.generation,
+            kind: EntityKind::Player,
+            pos: [own.x, own.y, own.z],
+            yaw: own.yaw,
             cell_id: p.cell_id,
             hp: p.hp,
             hp_max: p.hp_max,
             alive: p.alive,
-            server_time_us: p.last_update_micros.max(0) as u64,
+            server_time_us: own.last_update_micros.max(0) as u64,
         }
     }
 
@@ -794,7 +858,6 @@ impl SpacetimeNetClient {
             generation: n.generation,
             kind: EntityKind::Npc,
             pos: [n.x, n.y, n.z],
-            vel: [0.0; 3],
             yaw: n.yaw,
             cell_id: n.cell_id,
             hp: n.hp,
@@ -805,14 +868,15 @@ impl SpacetimeNetClient {
     }
 
     fn build_snapshot(conn: &DbConnection) -> WorldSnapshot {
-        let own_identity = conn.try_identity();
+        let own = Self::own_rows(conn);
+        let own_entity_id = own.as_ref().map(|(p, _)| p.entity_id);
         let mut entities = Vec::new();
-        let mut own_entity_id = None;
-        for p in conn.db.player().iter() {
-            if own_identity == Some(p.owner_identity) {
-                own_entity_id = Some(p.entity_id);
+        entities.extend(own.map(|(p, own)| Self::own_state(&p, &own)));
+        for pos in conn.db.player_pos().iter() {
+            if Some(pos.entity_id) != own_entity_id {
+                let p = conn.db.player().entity_id().find(&pos.entity_id);
+                entities.extend(p.map(|p| Self::player_state(&p, &pos)));
             }
-            entities.push(Self::player_state(&p));
         }
         for n in conn.db.npc().iter() {
             entities.push(Self::npc_state(&n));
@@ -1022,17 +1086,12 @@ impl NetClient for SpacetimeNetClient {
                 // stale row from a previous connection would otherwise trip
                 // the InWorld session-replaced check before our own
                 // `enter_world` round-trips.
-                let own = conn
-                    .try_identity()
-                    .and_then(|id| conn.db.player().owner_identity().find(&id));
-                let own_session_live = own
-                    .as_ref()
-                    .is_some_and(|p| p.session.is_some() && p.session == conn.try_connection_id());
-                if own_session_live {
+                let own = Self::own_rows(conn)
+                    .filter(|(p, _)| p.session.is_some() && p.session == conn.try_connection_id());
+                if let Some((_, own)) = own {
                     // The own row carries the authoritative position, so the
                     // first interest subscription can only start here.
-                    let p = own.expect("session live implies own row");
-                    self.pump_interest([p.x, p.y]);
+                    self.pump_interest([own.x, own.y]);
                     if self.repl_anchor.is_some() {
                         self.state = ConnectionState::InWorld;
                         self.handshake_deadline = None;
@@ -1045,11 +1104,9 @@ impl NetClient for SpacetimeNetClient {
                 // Session revocation (contract §4.3): our own row's session
                 // no longer names this connection → another connection of
                 // the same identity took over.
-                let own = conn
-                    .try_identity()
-                    .and_then(|id| conn.db.player().owner_identity().find(&id));
-                if let (Some(own), Some(my_conn)) = (&own, conn.try_connection_id()) {
-                    if own.session != Some(my_conn) {
+                let own = Self::own_rows(conn);
+                if let (Some((p, _)), Some(my_conn)) = (&own, conn.try_connection_id()) {
+                    if p.session != Some(my_conn) {
                         self.fail(out, DisconnectReason::SessionReplaced);
                         return;
                     }
@@ -1066,25 +1123,25 @@ impl NetClient for SpacetimeNetClient {
                     }
                 }
 
-                if let Some(own) = &own {
+                if let Some((p, own)) = &own {
                     // Row epoch change (rejoin) restarts the sequence space
                     // (contract §5). Drop queued inputs — their seqs belong
                     // to the old epoch.
-                    if own.epoch != self.input_epoch {
-                        self.input_epoch = own.epoch;
+                    if p.epoch != self.input_epoch {
+                        self.input_epoch = p.epoch;
                         self.pending_inputs.clear();
                     }
-                    // Replication of the own row IS the ack (M6 D4): emit
-                    // whenever its simulated state or counters change,
-                    // including the first time the row is seen.
+                    // Replication of the own rows IS the ack (M6 D4): emit
+                    // whenever their simulated state or counters change,
+                    // including the first time they are seen.
                     let state: OwnState = (
-                        own.epoch,
+                        p.epoch,
                         own.last_applied_seq,
                         [own.x, own.y, own.z],
                         [own.vx, own.vy, own.vz],
                         own.yaw,
                         own.grounded,
-                        own.alive,
+                        p.alive,
                     );
                     if self.last_own_state != Some(state) {
                         self.last_own_state = Some(state);
@@ -1154,7 +1211,7 @@ impl NetClient for SpacetimeNetClient {
 
                 // Interest anchored on the predicted position (hint) with
                 // the authoritative own row as fallback.
-                if let Some(pos) = own.map(|p| [p.x, p.y]) {
+                if let Some(pos) = own.map(|(_, own)| [own.x, own.y]) {
                     self.pump_interest(pos);
                 }
             }

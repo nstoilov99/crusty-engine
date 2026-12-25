@@ -29,7 +29,6 @@ pub struct EntityState {
     pub generation: u32,
     pub kind: EntityKind,
     pub pos: [f32; 3],
-    pub vel: [f32; 3],
     pub yaw: f32,
     pub cell_id: u64,
     /// M7: latest-value combat state — never interpolated (rides alongside

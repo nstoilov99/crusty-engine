@@ -31,12 +31,16 @@ pub mod module_owner_type;
 pub mod move_timer_type;
 pub mod npc_table;
 pub mod npc_type;
+pub mod own_player_table;
+pub mod own_player_type;
 pub mod parity_result_table;
 pub mod parity_result_type;
 pub mod pending_input_type;
 pub mod ping_reducer;
 pub mod ping_result_table;
 pub mod ping_result_type;
+pub mod player_pos_table;
+pub mod player_pos_type;
 pub mod player_table;
 pub mod player_type;
 pub mod projectile_table;
@@ -74,12 +78,16 @@ pub use module_owner_type::ModuleOwner;
 pub use move_timer_type::MoveTimer;
 pub use npc_table::*;
 pub use npc_type::Npc;
+pub use own_player_table::*;
+pub use own_player_type::OwnPlayer;
 pub use parity_result_table::*;
 pub use parity_result_type::ParityResult;
 pub use pending_input_type::PendingInput;
 pub use ping_reducer::ping;
 pub use ping_result_table::*;
 pub use ping_result_type::PingResult;
+pub use player_pos_table::*;
+pub use player_pos_type::PlayerPos;
 pub use player_table::*;
 pub use player_type::Player;
 pub use projectile_table::*;
@@ -220,9 +228,11 @@ pub struct DbUpdate {
     config: __sdk::TableUpdate<Config>,
     entity_coarse: __sdk::TableUpdate<EntityCoarse>,
     npc: __sdk::TableUpdate<Npc>,
+    own_player: __sdk::TableUpdate<OwnPlayer>,
     parity_result: __sdk::TableUpdate<ParityResult>,
     ping_result: __sdk::TableUpdate<PingResult>,
     player: __sdk::TableUpdate<Player>,
+    player_pos: __sdk::TableUpdate<PlayerPos>,
     projectile: __sdk::TableUpdate<Projectile>,
     tombstone: __sdk::TableUpdate<Tombstone>,
 }
@@ -254,6 +264,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "npc" => db_update
                     .npc
                     .append(npc_table::parse_table_update(table_update)?),
+                "own_player" => db_update
+                    .own_player
+                    .append(own_player_table::parse_table_update(table_update)?),
                 "parity_result" => db_update
                     .parity_result
                     .append(parity_result_table::parse_table_update(table_update)?),
@@ -263,6 +276,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "player" => db_update
                     .player
                     .append(player_table::parse_table_update(table_update)?),
+                "player_pos" => db_update
+                    .player_pos
+                    .append(player_pos_table::parse_table_update(table_update)?),
                 "projectile" => db_update
                     .projectile
                     .append(projectile_table::parse_table_update(table_update)?),
@@ -316,6 +332,9 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.npc = cache
             .apply_diff_to_table::<Npc>("npc", &self.npc)
             .with_updates_by_pk(|row| &row.entity_id);
+        diff.own_player = cache
+            .apply_diff_to_table::<OwnPlayer>("own_player", &self.own_player)
+            .with_updates_by_pk(|row| &row.entity_id);
         diff.parity_result = cache
             .apply_diff_to_table::<ParityResult>("parity_result", &self.parity_result)
             .with_updates_by_pk(|row| &row.trace_id);
@@ -324,6 +343,9 @@ impl __sdk::DbUpdate for DbUpdate {
             .with_updates_by_pk(|row| &row.identity);
         diff.player = cache
             .apply_diff_to_table::<Player>("player", &self.player)
+            .with_updates_by_pk(|row| &row.entity_id);
+        diff.player_pos = cache
+            .apply_diff_to_table::<PlayerPos>("player_pos", &self.player_pos)
             .with_updates_by_pk(|row| &row.entity_id);
         diff.projectile = cache
             .apply_diff_to_table::<Projectile>("projectile", &self.projectile)
@@ -359,6 +381,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "npc" => db_update
                     .npc
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "own_player" => db_update
+                    .own_player
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "parity_result" => db_update
                     .parity_result
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
@@ -367,6 +392,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "player" => db_update
                     .player
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "player_pos" => db_update
+                    .player_pos
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "projectile" => db_update
                     .projectile
@@ -408,6 +436,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "npc" => db_update
                     .npc
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "own_player" => db_update
+                    .own_player
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "parity_result" => db_update
                     .parity_result
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -416,6 +447,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "player" => db_update
                     .player
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "player_pos" => db_update
+                    .player_pos
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "projectile" => db_update
                     .projectile
@@ -445,9 +479,11 @@ pub struct AppliedDiff<'r> {
     config: __sdk::TableAppliedDiff<'r, Config>,
     entity_coarse: __sdk::TableAppliedDiff<'r, EntityCoarse>,
     npc: __sdk::TableAppliedDiff<'r, Npc>,
+    own_player: __sdk::TableAppliedDiff<'r, OwnPlayer>,
     parity_result: __sdk::TableAppliedDiff<'r, ParityResult>,
     ping_result: __sdk::TableAppliedDiff<'r, PingResult>,
     player: __sdk::TableAppliedDiff<'r, Player>,
+    player_pos: __sdk::TableAppliedDiff<'r, PlayerPos>,
     projectile: __sdk::TableAppliedDiff<'r, Projectile>,
     tombstone: __sdk::TableAppliedDiff<'r, Tombstone>,
     __unused: std::marker::PhantomData<&'r ()>,
@@ -478,6 +514,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
             event,
         );
         callbacks.invoke_table_row_callbacks::<Npc>("npc", &self.npc, event);
+        callbacks.invoke_table_row_callbacks::<OwnPlayer>("own_player", &self.own_player, event);
         callbacks.invoke_table_row_callbacks::<ParityResult>(
             "parity_result",
             &self.parity_result,
@@ -485,6 +522,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         );
         callbacks.invoke_table_row_callbacks::<PingResult>("ping_result", &self.ping_result, event);
         callbacks.invoke_table_row_callbacks::<Player>("player", &self.player, event);
+        callbacks.invoke_table_row_callbacks::<PlayerPos>("player_pos", &self.player_pos, event);
         callbacks.invoke_table_row_callbacks::<Projectile>("projectile", &self.projectile, event);
         callbacks.invoke_table_row_callbacks::<Tombstone>("tombstone", &self.tombstone, event);
     }
@@ -1154,9 +1192,11 @@ impl __sdk::SpacetimeModule for RemoteModule {
         config_table::register_table(client_cache);
         entity_coarse_table::register_table(client_cache);
         npc_table::register_table(client_cache);
+        own_player_table::register_table(client_cache);
         parity_result_table::register_table(client_cache);
         ping_result_table::register_table(client_cache);
         player_table::register_table(client_cache);
+        player_pos_table::register_table(client_cache);
         projectile_table::register_table(client_cache);
         tombstone_table::register_table(client_cache);
     }
@@ -1168,9 +1208,11 @@ impl __sdk::SpacetimeModule for RemoteModule {
         "config",
         "entity_coarse",
         "npc",
+        "own_player",
         "parity_result",
         "ping_result",
         "player",
+        "player_pos",
         "projectile",
         "tombstone",
     ];
