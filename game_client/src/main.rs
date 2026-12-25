@@ -29,8 +29,6 @@ mod net;
 mod net_anim_bridge;
 mod net_config;
 mod plugin;
-#[cfg(feature = "net")]
-mod prediction;
 mod render_loop;
 mod replay;
 #[cfg(feature = "net")]

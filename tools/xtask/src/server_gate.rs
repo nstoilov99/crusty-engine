@@ -180,6 +180,9 @@ struct Window {
     players: Counts,
     staleness: Counts,
     most_swaps: u32,
+    acks: u64,
+    corrections: Counts,
+    acks_off_record: u64,
 }
 
 impl Window {
@@ -191,6 +194,9 @@ impl Window {
         self.players.add(&other.players);
         self.staleness.add(&other.staleness);
         self.most_swaps = self.most_swaps.max(other.most_swaps);
+        self.acks += other.acks;
+        self.corrections.add(&other.corrections);
+        self.acks_off_record += other.acks_off_record;
     }
 }
 
@@ -434,6 +440,22 @@ fn pings(window: &Window) -> Line {
     held("pings returned", part, "%", Bar::AtLeast(99.0))
 }
 
+/// How well the clients foretold where the server would put their players.
+fn prediction(window: &Window) -> [Line; 3] {
+    let part = |of: u64, all: u64| (all > 0).then(|| 100.0 * of as f64 / all as f64);
+    let corrected = part(window.corrections.len(), window.acks);
+    let jump = window.corrections.percentile(0.95);
+    let off = window.acks_off_record;
+    [
+        measured("predictions corrected", corrected, "%"),
+        shown(
+            "corrected by, p95",
+            jump.map_or("nothing".into(), |mm| format!("{mm} mm")),
+        ),
+        measured("moves without an input", part(off, window.acks + off), "%"),
+    ]
+}
+
 /// Everything about one run of one scenario.
 struct Measured {
     report: Report,
@@ -519,6 +541,8 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     });
     let lost = Some(run.report.unexpected_disconnects as f64);
     lines.push(held("unexpected disconnects", lost, "", Bar::AtMost(0.0)));
+
+    lines.extend(prediction(main));
 
     lines.push(load(scenario, run));
 
@@ -1135,6 +1159,9 @@ mod tests {
             players: Counts([(200, 5)].into()),
             staleness: Counts([(250, 5)].into()),
             most_swaps: 3,
+            acks: 100,
+            corrections: Counts::default(),
+            acks_off_record: 0,
         };
         let report = Report {
             main: window.clone(),

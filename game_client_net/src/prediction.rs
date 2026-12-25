@@ -6,12 +6,12 @@
 //! record buffer; mispredictions reset to server state and replay unacked
 //! inputs, with the positional jump absorbed by a decaying visual offset.
 
-use game_shared::collision::format::CollisionManifest;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent, MOVE_DT};
 use game_shared::net::protocol::ClientInput;
 use glam::Vec3;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 /// Bounded record buffer: 40 steps = 2 s at 20 Hz, far beyond ack RTT.
 const MAX_RECORDS: usize = 40;
@@ -31,11 +31,22 @@ struct Record {
     state: MotionState,
 }
 
+/// How an acknowledgement compared with the prediction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AckCheck {
+    /// Whether the state predicted for this very input was at hand. Without it
+    /// the newest state is compared, which may be ahead of the server's.
+    pub on_record: bool,
+    /// How far the newest predicted position moved, if it was corrected.
+    pub jump: Option<f32>,
+}
+
 pub struct Prediction {
     cfg: MotionConfig,
     /// Prediction's own collision store (independent of the render/streaming
-    /// `CollisionWorld`), loaded once from the cooked greybox content.
-    store: Option<ChunkStore>,
+    /// `CollisionWorld`), with the cooked greybox content. Without one nothing
+    /// is predicted.
+    store: Option<Arc<ChunkStore>>,
     /// Sequence-space epoch from the server; `None` until the first ack.
     epoch: Option<u32>,
     next_seq: u32,
@@ -59,10 +70,10 @@ pub struct Prediction {
 }
 
 impl Prediction {
-    pub fn new() -> Self {
+    pub fn new(store: Option<Arc<ChunkStore>>) -> Self {
         Self {
             cfg: MotionConfig::default(),
-            store: load_store(),
+            store,
             epoch: None,
             next_seq: 1,
             state: None,
@@ -113,7 +124,9 @@ impl Prediction {
 
     /// Authoritative own-row state (replication IS the ack). An epoch change
     /// restarts the sequence space; otherwise trim acked records and check
-    /// the prediction made at `seq` against the server's result.
+    /// the prediction made at `seq` against the server's result. `None` when
+    /// there was nothing to compare: a new epoch, or a corpse.
+    #[allow(clippy::too_many_arguments)]
     pub fn on_ack(
         &mut self,
         epoch: u32,
@@ -123,7 +136,7 @@ impl Prediction {
         yaw: f32,
         grounded: bool,
         alive: bool,
-    ) {
+    ) -> Option<AckCheck> {
         let server = MotionState {
             pos: Vec3::from(pos),
             vel: Vec3::from(vel),
@@ -140,7 +153,7 @@ impl Prediction {
             self.error_offset = Vec3::ZERO;
             self.state = Some(server);
             self.prev_state = None;
-            return;
+            return None;
         }
         if !alive {
             // Death snap: the server row is inert until respawn — freeze on
@@ -152,18 +165,19 @@ impl Prediction {
             self.error_offset = Vec3::ZERO;
             self.state = Some(server);
             self.prev_state = None;
-            return;
+            return None;
         }
         let Some(state) = self.state else {
             self.state = Some(server);
             self.prev_state = None;
-            return;
+            return None;
         };
 
         // Drop records the server has consumed, keeping the prediction that
         // corresponds to this ack. If none matches (idle freeze: seq stays
         // put while the server may still simulate), compare the live state.
         let mut predicted = state;
+        let mut on_record = false;
         while let Some(front) = self.records.front() {
             if front.seq > seq {
                 break;
@@ -171,13 +185,17 @@ impl Prediction {
             let r = self.records.pop_front().expect("front checked");
             if r.seq == seq {
                 predicted = r.state;
+                on_record = true;
             }
         }
 
         let pos_err = (predicted.pos - server.pos).length();
         let yaw_err = angle_diff(predicted.yaw, server.yaw).abs();
         if pos_err <= POS_EPSILON && yaw_err <= YAW_EPSILON {
-            return;
+            return Some(AckCheck {
+                on_record,
+                jump: None,
+            });
         }
 
         // Mispredict: reset to the server state, replay unacked inputs, and
@@ -193,6 +211,10 @@ impl Prediction {
         self.error_offset = old_visual - new_state.pos;
         self.state = Some(new_state);
         self.prev_state = None;
+        Some(AckCheck {
+            on_record,
+            jump: Some((new_state.pos - state.pos).length()),
+        })
     }
 
     /// Fixed-step prediction: consume accumulated time, one input sample per
@@ -285,31 +307,60 @@ fn angle_diff(a: f32, b: f32) -> f32 {
     (a - b + PI).rem_euclid(TAU) - PI
 }
 
-/// Load the cooked greybox collision content prediction simulates against —
-/// the same chunk set whose manifest hash gated the connection (M6 D1).
-fn load_store() -> Option<ChunkStore> {
-    use rust_engine::assets::asset_source;
-    let manifest = asset_source::read_string("collision/greybox/manifest.ron")
-        .ok()
-        .and_then(|s| ron::from_str::<CollisionManifest>(&s).ok())?;
-    let mut store = ChunkStore::new();
-    for chunk in &manifest.chunks {
-        let rel = format!(
-            "collision/greybox/{}_{}.ccol",
-            chunk.coord[0], chunk.coord[1]
-        );
-        match asset_source::read_bytes(&rel) {
-            Ok(bytes) => {
-                if let Err(e) = store.insert_chunk(&bytes) {
-                    println!("net: prediction chunk {rel} failed to load: {e:?}");
-                }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn greybox() -> Arc<ChunkStore> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
+        let mut store = ChunkStore::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "ccol") {
+                store.insert_chunk(&std::fs::read(path).unwrap()).unwrap();
             }
-            Err(e) => println!("net: prediction chunk {rel} unreadable: {e}"),
         }
+        Arc::new(store)
     }
-    println!(
-        "net: prediction collision store ready ({} chunks)",
-        store.len()
-    );
-    Some(store)
+
+    /// Runs `steps` inputs and returns the state after each.
+    fn walk(prediction: &mut Prediction, steps: usize) -> Vec<MotionState> {
+        let mut inputs = Vec::new();
+        (0..steps)
+            .map(|_| {
+                prediction.update(MOVE_DT, [1.0, 0.0], 0.0, false, false, &mut inputs);
+                prediction.state.unwrap()
+            })
+            .collect()
+    }
+
+    fn ack(p: &mut Prediction, seq: u32, s: &MotionState, off: f32) -> Option<AckCheck> {
+        let pos = [s.pos.x + off, s.pos.y, s.pos.z];
+        p.on_ack(1, seq, pos, s.vel.to_array(), s.yaw, s.grounded, true)
+    }
+
+    #[test]
+    fn an_ack_is_compared_with_the_input_it_answers() {
+        let mut prediction = Prediction::new(Some(greybox()));
+        let start = MotionState {
+            pos: Vec3::new(10.0, 10.0, 30.0),
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            grounded: false,
+            ground_ref: None,
+        };
+        assert_eq!(ack(&mut prediction, 0, &start, 0.0), None, "a new epoch");
+        let states = walk(&mut prediction, 4);
+        let check = |on_record, jump| Some(AckCheck { on_record, jump });
+        assert_eq!(ack(&mut prediction, 1, &states[0], 0.0), check(true, None));
+
+        // Half a metre off at input 2: the two inputs after it run again.
+        let found = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
+        assert!(found.on_record);
+        assert!((found.jump.unwrap() - 0.5).abs() < 0.01, "{found:?}");
+
+        // The answer to input 2 once more, of which nothing is known by now.
+        let again = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
+        assert!(!again.on_record);
+    }
 }

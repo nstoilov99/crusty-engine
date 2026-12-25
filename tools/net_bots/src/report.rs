@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use game_client_net::prediction::AckCheck;
 use serde::Serialize;
 
 pub const INPUT_INTERVAL: Duration = Duration::from_millis(50); // 20 Hz
@@ -38,6 +39,14 @@ pub struct Window {
     pub staleness: Counts,
     /// Of one bot in one [`SWAP_WINDOW`].
     pub most_swaps: u32,
+    /// The server's answers to inputs that the client had predicted.
+    pub acks: u64,
+    /// How far each of them that did not match moved the newest predicted
+    /// position, in millimetres.
+    pub corrections: Counts,
+    /// Answers to an input the client had an answer to already, or no longer
+    /// knew: the server moved the player on without an input.
+    pub acks_off_record: u64,
 }
 
 impl Window {
@@ -49,6 +58,18 @@ impl Window {
     pub fn input(&mut self, late: Duration) {
         self.inputs_due += 1;
         self.inputs_missed += u64::from(late > INPUT_TOLERANCE);
+    }
+
+    pub fn ack(&mut self, check: AckCheck) {
+        if !check.on_record {
+            self.acks_off_record += 1;
+            return;
+        }
+        self.acks += 1;
+        if let Some(jump) = check.jump {
+            let millimetres = (jump * 1000.0).round() as u64;
+            *self.corrections.entry(millimetres).or_default() += 1;
+        }
     }
 
     pub fn players(&mut self, count: usize, ages_micros: impl Iterator<Item = u64>) {
@@ -98,6 +119,16 @@ mod tests {
         window.input(Duration::from_millis(26));
         window.input(Duration::MAX);
         assert_eq!((window.inputs_due, window.inputs_missed), (4, 2));
+    }
+
+    #[test]
+    fn a_repeated_ack_says_nothing_about_the_prediction() {
+        let mut window = Window::default();
+        for (on_record, jump) in [(true, None), (true, Some(0.25)), (false, Some(9.0))] {
+            window.ack(AckCheck { on_record, jump });
+        }
+        assert_eq!((window.acks, window.acks_off_record), (2, 1));
+        assert_eq!(window.corrections, Counts::from([(250, 1)]));
     }
 
     #[test]
