@@ -79,8 +79,9 @@ pub struct StandaloneApp {
     #[cfg(not(feature = "hud"))]
     net_title_status: String,
     materials: crate::asset_resolve::MaterialStore,
-    /// Paths that did not load, so that no frame tries them again.
-    unloadable: HashSet<String>,
+    /// What was still missing after the last [`Self::resolve_assets`], so that no
+    /// frame tries it again.
+    failed_paths: HashSet<String>,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
@@ -444,7 +445,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             geom_layout,
-            unloadable: HashSet::new(),
+            failed_paths: HashSet::new(),
             world_ready: false,
             plane_mesh_index,
             cube_mesh_index,
@@ -559,7 +560,7 @@ impl StandaloneApp {
             &gpu,
             &mut self.materials,
         );
-        self.unloadable = self.unloaded_paths();
+        self.failed_paths = self.unloaded_paths();
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -674,7 +675,7 @@ impl StandaloneApp {
             self.poll_deferred_world();
         }
         // Net players and graph prefabs appear after the scene was loaded.
-        if self.world_ready && !self.unloaded_paths().is_subset(&self.unloadable) {
+        if self.world_ready && !self.unloaded_paths().is_subset(&self.failed_paths) {
             self.resolve_assets();
         }
         self.update_world_streaming();
