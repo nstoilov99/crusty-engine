@@ -100,7 +100,7 @@ pub struct HierarchyPanel {
     /// Set by the context menu's Delete, taken by the host.
     delete_request: Option<Entity>,
     /// Whether the panel changed something a scene file holds.
-    edited_scene: bool,
+    pub(crate) edited_scene: bool,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
     /// One-shot flag: the rename editor should grab keyboard focus on its
@@ -357,8 +357,8 @@ impl HierarchyPanel {
         self.edited_scene |= world.insert_one(entity, name).is_ok();
     }
 
-    pub fn duplicate_entity(&mut self, world: &mut World, entity: Entity) {
-        self.edited_scene = true;
+    /// The caller marks the scene unsaved: the host's Duplicate does it itself.
+    pub fn duplicate_entity(&self, world: &mut World, entity: Entity) {
         let name = world
             .get::<&Name>(entity)
             .map(|n| format!("{} (Copy)", n.0))

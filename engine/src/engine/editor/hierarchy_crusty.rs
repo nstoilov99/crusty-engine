@@ -621,6 +621,7 @@ fn render_row(
             }
             if ui.menu_item("Duplicate") {
                 panel.duplicate_entity(world, entity);
+                panel.edited_scene = true;
             }
             ui.separator();
             if ui.menu_item("Delete") {
