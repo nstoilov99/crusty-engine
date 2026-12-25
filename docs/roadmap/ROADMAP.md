@@ -313,7 +313,7 @@ also half as much movement work again per second, so only a baseline taken on
 2.16 counts.
 
 **Done:** M13.1 One command measures the gate (the first numbers are in its
-close-out in [COMPLETED.md](COMPLETED.md)).
+[close-out](COMPLETED.md#m131-one-command-measures-the-gate)).
 
 ### M13.2 Tick cost
 
