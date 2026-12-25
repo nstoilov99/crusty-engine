@@ -1700,7 +1700,7 @@ impl App {
                         .scene
                         .hierarchy_panel
                         .sync_root_order(self.core.game_world.hecs());
-                    self.editor.scene.command_history.mark_dirty();
+                    self.mark_panel_edits_unsaved();
                 }
             }
             EditorAction::Delete => {
