@@ -26,6 +26,7 @@ use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;
+use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
@@ -64,9 +65,6 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
-
-/// Dock tab id of the asset browser.
-const ASSETS_TAB: &str = "assets";
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
@@ -3994,11 +3992,7 @@ impl App {
             // Edit-menu overrides follow the document that owns Edit actions
             // (same source as `active_graph_key`), so menu and shortcuts agree.
             let focused_document = self.edit_target_document();
-            let assets_have_keys = self.assets_have_keys();
-            let scene_has_keys = !assets_have_keys
-                && focused_document
-                    .as_deref()
-                    .is_none_or(rust_engine::engine::editor::dock_crusty::is_scene_id);
+            let key_owner = self.key_owner();
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
@@ -4383,7 +4377,7 @@ impl App {
                                         icons,
                                         registry: &icon_registry,
                                         world_object: world_object_info.as_ref(),
-                                        has_keys: scene_has_keys,
+                                        has_keys: key_owner == KeyOwner::Scene,
                                     },
                                 ),
                                 Some(EditorTab::Inspector) => inspector_panel(
@@ -4407,7 +4401,7 @@ impl App {
                                     AssetBrowserPanelCtx {
                                         panel: &mut *asset_browser,
                                         icons,
-                                        has_keys: assets_have_keys,
+                                        has_keys: key_owner == KeyOwner::Assets,
                                     },
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -5337,34 +5331,27 @@ impl App {
         }
     }
 
-    /// Whether the asset browser was the last panel clicked. Then keys such as
-    /// Delete are about its selected asset, and otherwise never.
-    fn assets_have_keys(&self) -> bool {
-        self.editor.ui.crusty_dock.state.focused_tab.as_deref() == Some(ASSETS_TAB)
+    /// Who gets the keys of the main window.
+    #[cfg(feature = "editor")]
+    fn key_owner(&self) -> KeyOwner {
+        let dock = &self.editor.ui.crusty_dock;
+        // Either can name a tab that closed this frame.
+        let docked = |tab: &&str| dock.tree.contains_tab(tab);
+        key_owner(
+            dock.state.focused_tab.as_deref().filter(docked),
+            self.focused_document.as_deref().filter(docked),
+        )
     }
 
-    /// The document that owns Edit actions and the Edit menu: the focused
-    /// document (`focused_document`, in the main dock) — except while a
-    /// scene-side panel (Hierarchy, Inspector, Assets, Console, …) holds the
-    /// dock focus, which keeps today's scene routing. The graph side panels
-    /// (Details, Variables, Preview) defer to the focused graph, so editing
-    /// in them undoes on the graph's stack.
+    /// The document that owns Edit actions and the Edit menu, `None` when that
+    /// is the scene. The asset browser has no Edit actions of its own, so the
+    /// scene keeps them (Undo) while it has the keys.
     #[cfg(feature = "editor")]
     fn edit_target_document(&self) -> Option<String> {
-        use rust_engine::engine::editor::dock_crusty::{is_document, parse_tab};
-        let dock = &self.editor.ui.crusty_dock;
-        if let Some(ft) = dock.state.focused_tab.as_deref().and_then(parse_tab) {
-            let graph_panel = matches!(
-                ft,
-                EditorTab::GraphDetails | EditorTab::GraphVariables | EditorTab::AnimPreview
-            );
-            if !is_document(&ft) && !graph_panel {
-                return None;
-            }
+        match self.key_owner() {
+            KeyOwner::Document(id) => Some(id),
+            KeyOwner::Scene | KeyOwner::Assets => None,
         }
-        self.focused_document
-            .clone()
-            .filter(|d| dock.tree.contains_tab(d))
     }
 
     /// Content-relative key of the graph the Details / Variables panels show:
@@ -6603,13 +6590,8 @@ impl App {
             let mut float_open_request: Option<
                 rust_engine::engine::editor::graph_editor::GraphOpenRequest,
             > = None;
-            // A window has the keyboard to itself; its panels share it by the
-            // last click, and before any click its only panel has it.
-            let assets_have_keys = fw
-                .state
-                .focused_tab
-                .as_deref()
-                .is_none_or(|tab| tab == ASSETS_TAB);
+            // A float window has the keyboard to itself and holds one panel, so
+            // that panel has the keys.
             let res = fw.frame(
                 device.clone(),
                 queue.clone(),
@@ -6641,7 +6623,7 @@ impl App {
                                 icons,
                                 registry: &icon_registry,
                                 world_object: world_object_info.as_ref(),
-                                has_keys: !assets_have_keys,
+                                has_keys: true,
                             },
                         ),
                         Some(EditorTab::Inspector) => inspector_panel(
@@ -6665,7 +6647,7 @@ impl App {
                             AssetBrowserPanelCtx {
                                 panel: &mut *asset_browser,
                                 icons,
-                                has_keys: assets_have_keys,
+                                has_keys: true,
                             },
                         ),
                         Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -8441,7 +8423,7 @@ impl App {
         // keyboard (Ctrl+C in a text edit must not copy entities).
         if self.play_mode() == PlayMode::Edit && !gui_result.wants_keyboard {
             // These act on a selection, and the asset browser has its own.
-            let on_scene = !self.assets_have_keys();
+            let assets = self.key_owner() == KeyOwner::Assets;
             if input_manager.is_winit_key_pressed(KeyCode::ControlLeft) {
                 let undo = [
                     (KeyCode::KeyZ, EditorAction::Undo),
@@ -8453,14 +8435,14 @@ impl App {
                     (KeyCode::KeyV, EditorAction::Paste),
                     (KeyCode::KeyD, EditorAction::Duplicate),
                 ];
-                let on_selection = on_selection.into_iter().filter(|_| on_scene);
+                let on_selection = on_selection.into_iter().filter(|_| !assets);
                 for (key, action) in undo.into_iter().chain(on_selection) {
                     if input_manager.is_winit_key_just_pressed(key) {
                         self.handle_editor_action(action);
                     }
                 }
             }
-            if on_scene && input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
+            if !assets && input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
                 self.handle_editor_action(EditorAction::Delete);
             }
         }

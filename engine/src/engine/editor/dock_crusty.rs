@@ -144,6 +144,36 @@ pub fn is_document_id(id: &str) -> bool {
     parse_tab(id).is_some_and(|t| is_document(&t))
 }
 
+/// Who gets the keys that act on a selection, such as Delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyOwner {
+    /// The scene, with the panels about it (Hierarchy, Inspector, ...).
+    Scene,
+    /// The asset browser.
+    Assets,
+    /// The asset document with this tab id.
+    Document(String),
+}
+
+/// The one rule for who gets the keys: the panel clicked last. The graph side
+/// panels (Details, Variables, Preview) are about the focused document, so the
+/// keys stay with it, as they do before any click.
+pub fn key_owner(focused_tab: Option<&str>, focused_document: Option<&str>) -> KeyOwner {
+    let document = || match focused_document {
+        Some(id) if !is_scene_id(id) => KeyOwner::Document(id.to_string()),
+        _ => KeyOwner::Scene,
+    };
+    match focused_tab.and_then(parse_tab) {
+        Some(EditorTab::AssetBrowser) => KeyOwner::Assets,
+        None
+        | Some(EditorTab::GraphDetails | EditorTab::GraphVariables | EditorTab::AnimPreview) => {
+            document()
+        }
+        Some(tab) if is_document(&tab) => document(),
+        Some(_) => KeyOwner::Scene,
+    }
+}
+
 /// Layout profile of a document tab; `None` for side panels. A graph's
 /// profile follows its loaded domain; unknown/unloaded → `ScriptGraph`.
 pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<LayoutProfile> {
@@ -917,6 +947,28 @@ mod tests {
         let mut layout = CrustyDockLayout::new();
         layout.open_tab(EditorTab::GraphEditor("graphs/a.animgraph".into()));
         layout
+    }
+
+    #[test]
+    fn keys_go_to_the_panel_clicked_last() {
+        const GRAPH: &str = "graph:graphs/a.animgraph";
+        const SCENE: &str = "viewport:0";
+        let graph = || KeyOwner::Document(GRAPH.to_string());
+        for (tab, document, owner) in [
+            (None, None, KeyOwner::Scene),
+            (None, Some(SCENE), KeyOwner::Scene),
+            (None, Some(GRAPH), graph()),
+            (Some(SCENE), Some(SCENE), KeyOwner::Scene),
+            (Some(GRAPH), Some(GRAPH), graph()),
+            (Some("assets"), Some(SCENE), KeyOwner::Assets),
+            (Some("assets"), Some(GRAPH), KeyOwner::Assets),
+            (Some("hierarchy"), Some(GRAPH), KeyOwner::Scene),
+            (Some("inspector"), Some(GRAPH), KeyOwner::Scene),
+            (Some("graph_details"), Some(GRAPH), graph()),
+            (Some("graph_details"), Some(SCENE), KeyOwner::Scene),
+        ] {
+            assert_eq!(key_owner(tab, document), owner, "{tab:?} on {document:?}");
+        }
     }
 
     #[test]
