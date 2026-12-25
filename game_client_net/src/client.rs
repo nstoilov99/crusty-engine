@@ -416,8 +416,8 @@ impl SpacetimeNetClient {
     }
 
     /// A server on this machine has logins of its own: it refuses the ones of
-    /// another server, and a refused one is deleted. No `--net-id` gives the
-    /// same key: that comes after a `-`, and the port after a `@`.
+    /// another server, and a refused one is deleted. The port comes after a `@`
+    /// and a `--net-id` after a `-`, so none can be mistaken for a port.
     fn credentials_key(&self, addr: &ModuleAddr) -> String {
         let mut key = format!("rust-engine-{}", addr.module);
         if let Some(port) = local_port(&addr.host) {
