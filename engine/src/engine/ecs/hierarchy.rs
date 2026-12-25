@@ -504,6 +504,10 @@ pub struct HierarchyChanged(pub bool);
 pub struct TransformPropagationSystem;
 
 impl TransformPropagationSystem {
+    pub fn stage() -> super::schedule::Stage {
+        super::schedule::Stage::PostUpdate
+    }
+
     pub fn descriptor() -> super::access::SystemDescriptor {
         super::access::SystemDescriptor::new(super::system_names::TRANSFORM_PROPAGATION)
             .structural()

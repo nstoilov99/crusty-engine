@@ -18,7 +18,7 @@ use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{Camera, Transform};
 use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 
 /// Per-entity runtime playback state (not serialized, not an ECS component).
@@ -68,6 +68,10 @@ impl AudioSystem {
             playback: HashMap::new(),
             auto_played: HashSet::new(),
         }
+    }
+
+    pub fn stage() -> Stage {
+        Stage::PostUpdate
     }
 
     pub fn descriptor() -> SystemDescriptor {

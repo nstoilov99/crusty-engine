@@ -3972,8 +3972,8 @@ the arming in `prepare`. How it works: `docs/ARCHITECTURE.md`, ECS section.
   system, and half of PreUpdate marks transforms, so a flag that conflicts
   with everything would only cost ordering edges. Debug builds stop when a
   system with a descriptor queues commands without it.
-- **D5 The descriptor of a system that the hosts register lives with the
-  system,** in `descriptor()`. Both hosts and the test that validates their
+- **D5 The stage and descriptor of a system that the hosts register live with
+  the system,** in `stage()` and `descriptor()`. Both hosts and the test that validates their
   schedule had copies, and the test's copy had fallen behind.
 - **D6 Scripts act in entity order.** They followed hecs' archetype order,
   which changes whenever a component comes or goes, so two graphs that write

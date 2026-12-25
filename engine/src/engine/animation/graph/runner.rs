@@ -22,7 +22,7 @@ use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{MeshRenderer, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 use crate::engine::math::Frustum;
 use crate::engine::scripting::normalize_graph_path;
@@ -890,6 +890,10 @@ fn sink_line(resources: &mut Resources, graph: &str, entity: &str, text: String,
 }
 
 impl AnimGraphSystem {
+    pub fn stage() -> Stage {
+        Stage::PreUpdate
+    }
+
     pub fn descriptor() -> SystemDescriptor {
         let d = SystemDescriptor::new(system_names::ANIM_GRAPH)
             .structural()

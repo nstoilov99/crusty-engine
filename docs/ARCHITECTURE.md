@@ -243,9 +243,9 @@ A system that queues commands says so with `SystemDescriptor::structural()`;
 debug builds stop when one with a descriptor does not. The flag is no
 conflict, since commands never run beside another system. What others can see
 of them is still declared as a write. A system that the hosts register keeps
-its descriptor in `descriptor()`, used by both hosts and by the test that
-validates their schedule; a plugin's system has it where the plugin registers
-it.
+its stage and its descriptor in `stage()` and `descriptor()`, used by both
+hosts and by the test that validates their schedule; a plugin's system has
+them where the plugin registers it.
 
 ### Core Components
 
@@ -934,7 +934,7 @@ shares data with (movement names `FOOT_PLACEMENT`, `ANIM_GRAPH` and
 `#[cfg]`-gated the same way (`GraphScriptRunnerSystem`). Cross-stage edges
 are legal (ignored by the per-stage pass; only the dangling-name check is
 global). `plugin.rs::gameplay_systems_validate_against_the_host_schedule`
-builds the real plugin set against stubs with the hosts' real descriptors and
+builds the real plugin set against stubs with the hosts' stages and descriptors and
 runs `validate()` — the stand-in for a launch.
 
 ### Velocity-set capsule controller

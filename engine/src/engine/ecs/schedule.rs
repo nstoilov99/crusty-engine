@@ -350,7 +350,7 @@ impl Schedule {
                 let declared = registered
                     .descriptor
                     .as_ref()
-                    .is_none_or(|d| d.access.structural || d.access.exclusive);
+                    .is_none_or(|d| d.structural || d.access.exclusive);
                 debug_assert!(
                     !queued || declared,
                     "'{}' queues commands: its SystemDescriptor needs .structural()",
@@ -812,7 +812,7 @@ impl Schedule {
                             before,
                             if desc.access.exclusive {
                                 " [EXCLUSIVE]"
-                            } else if desc.access.structural {
+                            } else if desc.structural {
                                 " [STRUCTURAL]"
                             } else {
                                 ""

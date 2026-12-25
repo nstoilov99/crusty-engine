@@ -6,7 +6,7 @@ use crate::engine::animation::sampling;
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 
 /// ECS system that drives skeletal animation each frame.
@@ -21,6 +21,10 @@ use crate::engine::ecs::system_names;
 pub struct AnimationUpdateSystem;
 
 impl AnimationUpdateSystem {
+    pub fn stage() -> Stage {
+        Stage::PreUpdate
+    }
+
     pub fn descriptor() -> SystemDescriptor {
         SystemDescriptor::new(system_names::ANIMATION_UPDATE)
             .reads_resource::<Time>()

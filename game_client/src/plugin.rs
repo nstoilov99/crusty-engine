@@ -111,23 +111,22 @@ mod tests {
     use super::*;
     use rust_engine::engine::ecs::commands::CommandBuffer;
     use rust_engine::engine::ecs::resources::{EditorState, Resources};
-    use rust_engine::engine::ecs::schedule::{Schedule, Stage, System};
-    use rust_engine::engine::ecs::system_names;
+    use rust_engine::engine::ecs::schedule::{Schedule, System};
     use rust_engine::engine::plugins::PluginTargets;
 
-    struct Stub(&'static str);
+    struct Stub(String);
     impl System for Stub {
         fn run(&mut self, _w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
         fn name(&self) -> &str {
-            self.0
+            &self.0
         }
     }
 
     /// Only a launch builds the runtime schedule, so this puts together what
-    /// `app.rs` and `standalone.rs` do, with the descriptors they use, and
-    /// runs the validator over the real plugin set: every overlapping access
-    /// must be declared and ordered, and every `.after`/`.before` name must
-    /// exist.
+    /// `app.rs` and `standalone.rs` do, with the stages and descriptors they
+    /// use, and runs the validator over the real plugin set: every
+    /// overlapping access must be declared and ordered, and every
+    /// `.after`/`.before` name must exist.
     #[test]
     fn gameplay_systems_validate_against_the_host_schedule() {
         use rust_engine::engine::animation::graph::AnimGraphSystem;
@@ -138,40 +137,28 @@ mod tests {
         use rust_engine::engine::physics::PhysicsWorld;
 
         let mut schedule = Schedule::new();
-        for (name, stage, descriptor) in [
+        for (stage, descriptor) in [
             (
-                system_names::ENHANCED_INPUT,
                 EnhancedInputSystem::stage(),
                 EnhancedInputSystem::descriptor(),
             ),
             (
-                system_names::ANIMATION_UPDATE,
-                Stage::PreUpdate,
+                AnimationUpdateSystem::stage(),
                 AnimationUpdateSystem::descriptor(),
             ),
             (
-                system_names::FOOT_PLACEMENT,
-                Stage::PreUpdate,
+                FootPlacementSystem::stage(),
                 FootPlacementSystem::descriptor(),
             ),
+            (AnimGraphSystem::stage(), AnimGraphSystem::descriptor()),
             (
-                system_names::ANIM_GRAPH,
-                Stage::PreUpdate,
-                AnimGraphSystem::descriptor(),
-            ),
-            (
-                system_names::TRANSFORM_PROPAGATION,
-                Stage::PostUpdate,
+                TransformPropagationSystem::stage(),
                 TransformPropagationSystem::descriptor(),
             ),
             // The editor only.
-            (
-                system_names::AUDIO,
-                Stage::PostUpdate,
-                AudioSystem::descriptor(),
-            ),
+            (AudioSystem::stage(), AudioSystem::descriptor()),
         ] {
-            schedule.add_system_described(Stub(name), stage, descriptor);
+            schedule.add_system_described(Stub(descriptor.name.clone()), stage, descriptor);
         }
 
         let mut resources = Resources::new();

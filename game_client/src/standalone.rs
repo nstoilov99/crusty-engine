@@ -11,7 +11,7 @@ use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
-use rust_engine::engine::ecs::schedule::{Schedule, Stage};
+use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -253,7 +253,7 @@ impl StandaloneApp {
         );
         schedule.add_system_described(
             AnimationUpdateSystem,
-            Stage::PreUpdate,
+            AnimationUpdateSystem::stage(),
             AnimationUpdateSystem::descriptor(),
         );
         // Task 41: `.animgraph` state machines — same registration as the
@@ -269,7 +269,7 @@ impl StandaloneApp {
             // raycasts — serial, immediately before the graph system.
             schedule.add_system_described(
                 rust_engine::engine::animation::FootPlacementSystem,
-                Stage::PreUpdate,
+                rust_engine::engine::animation::FootPlacementSystem::stage(),
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             let system = AnimGraphSystem::new(Box::new(DiskAnimAssets {
@@ -280,13 +280,13 @@ impl StandaloneApp {
             if bench_flags.bench_secs.is_some() {
                 schedule.add_system_described(
                     crate::bench::TimedAnimGraph(system),
-                    Stage::PreUpdate,
+                    AnimGraphSystem::stage(),
                     AnimGraphSystem::descriptor(),
                 );
             } else {
                 schedule.add_system_described(
                     system,
-                    Stage::PreUpdate,
+                    AnimGraphSystem::stage(),
                     AnimGraphSystem::descriptor(),
                 );
             }
@@ -333,7 +333,7 @@ impl StandaloneApp {
 
         schedule.add_system_described(
             TransformPropagationSystem,
-            Stage::PostUpdate,
+            TransformPropagationSystem::stage(),
             TransformPropagationSystem::descriptor(),
         );
 

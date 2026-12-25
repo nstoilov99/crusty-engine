@@ -26,7 +26,7 @@ use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{Parent, TransformCache};
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
-use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 use crate::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
 use crate::engine::utils::coords::{convert_position_yup_to_zup, convert_position_zup_to_yup};
@@ -265,6 +265,10 @@ pub fn exclude_handle(
 pub struct FootPlacementSystem;
 
 impl FootPlacementSystem {
+    pub fn stage() -> Stage {
+        Stage::PreUpdate
+    }
+
     pub fn descriptor() -> SystemDescriptor {
         SystemDescriptor::new(system_names::FOOT_PLACEMENT)
             .structural()

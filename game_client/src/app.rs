@@ -21,7 +21,7 @@ use rust_engine::engine::ecs::hierarchy::{
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
-use rust_engine::engine::ecs::schedule::{Schedule, Stage};
+use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::editor::commands::Command as _;
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
@@ -688,7 +688,7 @@ impl App {
         );
         schedule.add_system_described(
             AnimationUpdateSystem,
-            Stage::PreUpdate,
+            AnimationUpdateSystem::stage(),
             AnimationUpdateSystem::descriptor(),
         );
         // Task 41: `.animgraph` state machines. Ordered after the single-clip
@@ -701,14 +701,14 @@ impl App {
             // raycasts — serial, immediately before the graph system.
             schedule.add_system_described(
                 rust_engine::engine::animation::FootPlacementSystem,
-                Stage::PreUpdate,
+                rust_engine::engine::animation::FootPlacementSystem::stage(),
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
                 AnimGraphSystem::new(Box::new(DiskAnimAssets {
                     content_root: rust_engine::engine::assets::content_root::content_root(),
                 })),
-                Stage::PreUpdate,
+                AnimGraphSystem::stage(),
                 AnimGraphSystem::descriptor(),
             );
         }
@@ -768,12 +768,12 @@ impl App {
 
         schedule.add_system_described(
             TransformPropagationSystem,
-            Stage::PostUpdate,
+            TransformPropagationSystem::stage(),
             TransformPropagationSystem::descriptor(),
         );
         schedule.add_system_described(
             AudioSystem::new(),
-            Stage::PostUpdate,
+            AudioSystem::stage(),
             AudioSystem::descriptor(),
         );
 

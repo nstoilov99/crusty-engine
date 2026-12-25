@@ -21,10 +21,6 @@ pub struct AccessSet {
     pub resource_writes: HashSet<TypeId>,
     /// If true, system requires exclusive World access (no parallelism).
     pub exclusive: bool,
-    /// The system queues commands: they are applied when it is done, before
-    /// anything else touches the world. No conflict by itself, see
-    /// [`SystemDescriptor::structural`].
-    pub structural: bool,
 }
 
 impl AccessSet {
@@ -35,7 +31,6 @@ impl AccessSet {
             resource_reads: HashSet::new(),
             resource_writes: HashSet::new(),
             exclusive: false,
-            structural: false,
         }
     }
 
@@ -177,6 +172,9 @@ pub struct SystemDescriptor {
     pub name: String,
     /// The access set declaring reads/writes.
     pub access: AccessSet,
+    /// Set by [`structural`](Self::structural). Not part of `access`, because
+    /// it decides no conflict.
+    pub structural: bool,
     /// Systems that must run before this one (within the same stage).
     pub after: Vec<String>,
     /// Systems that must run after this one (within the same stage).
@@ -190,6 +188,7 @@ impl SystemDescriptor {
         Self {
             name: name.into(),
             access: AccessSet::new(),
+            structural: false,
             after: Vec::new(),
             before: Vec::new(),
             type_names: HashMap::new(),
@@ -250,7 +249,7 @@ impl SystemDescriptor {
     /// another system can see of them is declared as a write (`writes::<T>()`
     /// for a marker it sets); what a prefab contains cannot be.
     pub fn structural(mut self) -> Self {
-        self.access.structural = true;
+        self.structural = true;
         self
     }
 
