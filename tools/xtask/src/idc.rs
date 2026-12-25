@@ -22,16 +22,6 @@ const CALLS: [&str; 4] = ["one", "two", "three", "fail"];
 /// Delivery takes milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-const FILES: [&str; 7] = [
-    "spacetime.json",
-    "receiver/Cargo.lock",
-    "receiver/Cargo.toml",
-    "receiver/src/lib.rs",
-    "sender/Cargo.lock",
-    "sender/Cargo.toml",
-    "sender/src/lib.rs",
-];
-
 /// A folder of this run's own, so that two runs do not meet.
 struct Run {
     dir: PathBuf,
@@ -61,9 +51,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let server = Server::new(dir.join("server"), port);
     let run = Run { dir, server };
     let (dir, server) = (&run.dir, &run.server);
-    for file in FILES {
-        copy(&root().join("server/idc_check").join(file), &dir.join(file))?;
-    }
+    copy_dir(&root().join("server/idc_check"), dir)?;
     server.start(true)?;
 
     // Writes sender/src/remote_bindings, as spacetime.json says.
@@ -128,8 +116,17 @@ fn sorted(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
-    let dir = to.parent().unwrap_or(to);
-    fs::create_dir_all(dir).map_err(at(dir))?;
-    fs::copy(from, to).map(drop).map_err(at(from))
+/// Everything but what an editor's build of the modules leaves in them.
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(at(to))?;
+    for entry in fs::read_dir(from).map_err(at(from))? {
+        let name = entry.map_err(at(from))?.file_name();
+        let (from, to) = (from.join(&name), to.join(&name));
+        if !from.is_dir() {
+            fs::copy(&from, &to).map_err(at(&from))?;
+        } else if name != "target" && name != "remote_bindings" {
+            copy_dir(&from, &to)?;
+        }
+    }
+    Ok(())
 }

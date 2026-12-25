@@ -58,11 +58,9 @@ if (-not (Test-Path $Exe)) {
     exit 1
 }
 
-# An identity of its own, and a new one: the server's keys differ between
-# checkouts, and it refuses a login that another one gave out.
-$NetId = "smoke"
-Remove-Item -Force -ErrorAction SilentlyContinue `
-    (Join-Path $env:USERPROFILE ".spacetimedb_client_credentials/rust-engine-$Module-$NetId")
+# A new identity for every run: the server's keys differ between checkouts, and
+# it refuses a login that another one gave out.
+$NetId = "smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
 
 # Data rows of `select entity_id, session from player` (skips header/rule).
 function Get-PlayerRows {

@@ -155,12 +155,6 @@ jobs:
       - name: Build the SpacetimeDB module
         run: cargo build --locked --manifest-path server/game_module/Cargo.toml --target wasm32-unknown-unknown
 
-      - name: Check that the client bindings were regenerated
-        run: |
-          locked=$(grep -A1 '^name = "spacetimedb"$' server/game_module/Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
-          test -n "$locked"
-          grep -F "spacetimedb cli version $locked " game_client_net/src/module_bindings/mod.rs
-
       # Standalone first — a crate that only builds as part of the workspace's
       # feature unification is not actually portable — then for wasm32.
       - name: Check the graph crates standalone

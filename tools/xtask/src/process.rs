@@ -18,8 +18,8 @@ pub fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>, 
     }
 }
 
-/// Start the child in a process group of its own, so that [`end_tree`] can
-/// end the display server and the client with the wrapper that started them.
+/// Start the child in a process group of its own: Ctrl-C at the terminal no
+/// longer reaches it, and [`end_tree`] can end it with everything it started.
 #[cfg(unix)]
 pub fn own_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;

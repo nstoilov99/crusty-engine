@@ -207,7 +207,7 @@ impl Server {
         let [out, err] = &paths;
         command.stdout(fs::File::create(out).map_err(at(out))?);
         command.stderr(fs::File::create(err).map_err(at(err))?);
-        // In our own process group, so that Ctrl-C ends it too: a wipe that
+        // Left in xtask's process group, so that Ctrl-C ends it too: a wipe that
         // goes on after it was cancelled is worse than a compiler that does
         // after a timeout.
         let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
@@ -325,6 +325,19 @@ mod tests {
                       spacetimedb tool version 2.16.3; spacetimedb-lib version 2.16.3;\n";
         assert_eq!(cli_version(answer), Some("2.16.3"));
         assert_eq!(cli_version("command not found"), None);
+    }
+
+    /// Bindings from another CLI may not match what the server sends.
+    #[test]
+    fn the_bindings_come_from_the_locked_version() {
+        let read = |path: &str| fs::read_to_string(crate::project::root().join(path)).expect(path);
+        let lock = read("server/game_module/Cargo.lock");
+        let version = locked_version(&lock).expect("a spacetimedb package");
+        assert!(
+            read("game_client_net/src/module_bindings/mod.rs")
+                .contains(&format!("spacetimedb cli version {version} ")),
+            "regenerate the bindings with the spacetime CLI {version}"
+        );
     }
 
     #[test]

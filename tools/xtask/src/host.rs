@@ -42,8 +42,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             _ => return Err(format!("unknown argument '{arg}'\n{USAGE}")),
         }
     }
-    // SpacetimeDB's own rule. The name goes on a command line, where
-    // `--delete-data` would be an option.
+    // SpacetimeDB's own rule, checked here so that a wrong name fails before
+    // the build and not after it.
     let words = |name: &str| {
         name.split('-').all(|word| {
             !word.is_empty()
