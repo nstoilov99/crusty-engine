@@ -55,7 +55,7 @@ impl EnginePlugin for TestPlugin {
 
 struct NoopSystem(&'static str);
 impl crate::engine::ecs::schedule::System for NoopSystem {
-    fn run(&mut self, _w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
+    fn run(&mut self, _w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}
     fn name(&self) -> &str {
         self.0
     }

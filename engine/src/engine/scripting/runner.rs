@@ -539,7 +539,7 @@ impl System for GraphScriptRunnerSystem {
 
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {

@@ -21,6 +21,10 @@ pub struct AccessSet {
     pub resource_writes: HashSet<TypeId>,
     /// If true, system requires exclusive World access (no parallelism).
     pub exclusive: bool,
+    /// The system queues commands: they are applied when it is done, before
+    /// anything else touches the world. No conflict by itself, see
+    /// [`SystemDescriptor::structural`].
+    pub structural: bool,
 }
 
 impl AccessSet {
@@ -31,6 +35,7 @@ impl AccessSet {
             resource_reads: HashSet::new(),
             resource_writes: HashSet::new(),
             exclusive: false,
+            structural: false,
         }
     }
 
@@ -234,6 +239,18 @@ impl SystemDescriptor {
     /// Mark this system as requiring exclusive World access.
     pub fn exclusive(mut self) -> Self {
         self.access.exclusive = true;
+        self
+    }
+
+    /// Declare that this system adds or removes entities or components,
+    /// through its [`CommandBuffer`](super::commands::CommandBuffer). The
+    /// schedule checks it in debug builds.
+    ///
+    /// Not a conflict: the commands never run beside another system. What
+    /// another system can see of them is declared as a write (`writes::<T>()`
+    /// for a marker it sets); what a prefab contains cannot be.
+    pub fn structural(mut self) -> Self {
+        self.access.structural = true;
         self
     }
 

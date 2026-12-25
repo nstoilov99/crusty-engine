@@ -80,7 +80,7 @@ impl Health {
 
 ```rust
 // GOOD: System function
-pub fn damage_system(world: &mut World, delta: f32) {
+pub fn damage_system(world: &World, delta: f32) {
     for (id, (health, damage)) in world.query::<(&mut Health, &Damage)>().iter() {
         health.current -= damage.amount * delta;
     }
@@ -92,11 +92,16 @@ pub struct DamageSystem {
 }
 
 impl System for DamageSystem {
-    fn update(&mut self, world: &mut World, delta: f32) {
+    fn run(&mut self, world: &World, resources: &mut Resources, commands: &mut CommandBuffer) {
         // Use self.damage_multiplier
     }
 }
 ```
+
+`query()` checks its borrows at run time. Inside a loop over
+`query::<(&mut Transform, &Player)>()`, a `world.get::<&Transform>(other)`
+panics when `other` is a player too, and works when it is not. Read what you
+need before the loop, or take it into the query.
 
 ### Querying Patterns
 
@@ -1281,7 +1286,7 @@ crate::profile_scope!("expensive_operation");
 
 ```rust
 // BAD: Allocates every frame
-fn update(&mut self, world: &mut World) {
+fn update(&mut self, world: &World) {
     let entities: Vec<Entity> = world.query::<&Transform>()
         .iter()
         .map(|(e, _)| e)
@@ -1293,7 +1298,7 @@ struct MySystem {
     entity_buffer: Vec<Entity>,
 }
 
-fn update(&mut self, world: &mut World) {
+fn update(&mut self, world: &World) {
     self.entity_buffer.clear();
     self.entity_buffer.extend(
         world.query::<&Transform>().iter().map(|(e, _)| e)
@@ -1370,7 +1375,7 @@ fn test_damage_system() {
     let mut world = World::new();
     let entity = world.spawn((Health { current: 100.0, max: 100.0 }, Damage { amount: 10.0 }));
 
-    damage_system(&mut world, 1.0);
+    damage_system(&world, 1.0);
 
     let health = world.get::<&Health>(entity).unwrap();
     assert_eq!(health.current, 90.0);

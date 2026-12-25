@@ -21,7 +21,7 @@ pub struct PlayerInputSystem;
 impl System for PlayerInputSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {
@@ -30,7 +30,7 @@ impl System for PlayerInputSystem {
         };
 
         // Activate each player's mapping context once (play-mode start).
-        for (_, pi) in world.query_mut::<&mut PlayerInput>() {
+        for (_, pi) in world.query::<&mut PlayerInput>().iter() {
             if !pi.context_active {
                 if !input.has_context(&pi.mapping_context) {
                     input.add_context(&pi.mapping_context);
@@ -40,13 +40,14 @@ impl System for PlayerInputSystem {
         }
 
         let cams: Vec<(Option<Uuid>, f32)> = world
-            .query_mut::<&OrbitCamera>()
-            .into_iter()
+            .query::<&OrbitCamera>()
+            .iter()
             .map(|(_, c)| (c.target, c.yaw))
             .collect();
 
-        for (_, (pi, cm, guid)) in
-            world.query_mut::<(&PlayerInput, &mut CharacterMovement, Option<&EntityGuid>)>()
+        for (_, (pi, cm, guid)) in world
+            .query::<(&PlayerInput, &mut CharacterMovement, Option<&EntityGuid>)>()
+            .iter()
         {
             let yaw = camera_yaw(&cams, guid.map(|g| g.0));
             cm.desired_dir = camera_relative_dir(input.axis_2d(&pi.move_action), yaw);

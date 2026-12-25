@@ -830,7 +830,6 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | The Inspector shows a rotation as Z, Y, X in its X, Y, Z fields but reads the fields as X, Y, Z: editing one field of an entity turned about X or Z changes its whole rotation | A fix of its own, before M18.2 |
 | Plugin-staged resources reach only the startup world | M18.1 |
 | `event_input_action` has only a Pressed output | M19 |
-| `GraphScriptRunnerSystem` understates its writes | M12.6 |
 | Animation content: jump, fall, land and cast clips, strafing, FK/IK split, pelvis-drop cap, additive layers | M19 |
 | Server ceiling of about 150 movers | M13 |
 | Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |

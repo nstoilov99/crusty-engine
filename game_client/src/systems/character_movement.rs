@@ -59,7 +59,7 @@ pub struct CharacterMovementSystem;
 impl System for CharacterMovementSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {
@@ -72,14 +72,16 @@ impl System for CharacterMovementSystem {
         let fixed_dt = physics.integration_horizon(dt);
         let gravity_z = physics.gravity().z;
         let down = Vec3::NEG_Z;
-        let mut turned: Vec<hecs::Entity> = Vec::new();
 
-        for (entity, (transform, rb, cm, collider)) in world.query_mut::<(
-            &mut Transform,
-            &RigidBody,
-            &mut CharacterMovement,
-            Option<&Collider>,
-        )>() {
+        for (entity, (transform, rb, cm, collider)) in world
+            .query::<(
+                &mut Transform,
+                &RigidBody,
+                &mut CharacterMovement,
+                Option<&Collider>,
+            )>()
+            .iter()
+        {
             let Some(handle) = rb.physics_handle() else {
                 continue;
             };
@@ -244,16 +246,12 @@ impl System for CharacterMovementSystem {
                 // The step copies the body's rotation back into the
                 // transform, so the body must carry the new yaw too.
                 physics.set_rotation(handle, &rot);
-                turned.push(entity);
+                commands.mark_transform_dirty(entity);
             }
 
             cm.grounded = grounded;
             cm.horizontal_speed = speed;
             cm.velocity = [new_vel.x, new_vel.y, new_vel.z];
-        }
-
-        for entity in turned {
-            commands.mark_transform_dirty(entity);
         }
     }
 
@@ -265,6 +263,7 @@ impl System for CharacterMovementSystem {
 impl CharacterMovementSystem {
     pub fn descriptor() -> SystemDescriptor {
         SystemDescriptor::new(system_names::CHARACTER_MOVEMENT)
+            .structural()
             .reads_resource::<Time>()
             .writes_resource::<PhysicsWorld>()
             .writes::<Transform>()

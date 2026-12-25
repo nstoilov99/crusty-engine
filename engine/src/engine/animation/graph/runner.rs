@@ -17,11 +17,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
+use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{MeshRenderer, Transform};
+use crate::engine::ecs::components::{MeshRenderer, Name, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::system_names;
 use crate::engine::math::Frustum;
 use crate::engine::scripting::normalize_graph_path;
 
@@ -888,6 +890,28 @@ fn sink_line(resources: &mut Resources, graph: &str, entity: &str, text: String,
 }
 
 impl AnimGraphSystem {
+    pub fn descriptor() -> SystemDescriptor {
+        let d = SystemDescriptor::new(system_names::ANIM_GRAPH)
+            .structural()
+            .reads_resource::<Time>()
+            .reads_resource::<AnimViewInfo>()
+            .reads_resource::<TransformCache>()
+            .writes_resource::<AnimGraphPlanCache>()
+            .writes_resource::<AnimClipCache>()
+            .writes_resource::<BlendSpaceCache>()
+            .reads::<AnimGraphRunner>()
+            .reads::<IkTargets>()
+            .reads::<MeshRenderer>()
+            .reads::<Name>()
+            .reads::<Transform>()
+            .writes::<AnimGraphRuntime>()
+            .writes::<SkeletonInstance>()
+            .after(system_names::ANIMATION_UPDATE);
+        #[cfg(feature = "graph-scripting")]
+        let d = d.writes_resource::<crate::engine::scripting::GraphLogSink>();
+        d
+    }
+
     pub fn new(loader: Box<dyn AnimAssetLoader + Send + Sync>) -> Self {
         Self {
             loader,
@@ -1645,7 +1669,7 @@ impl System for AnimGraphSystem {
                 #[cfg(feature = "graph-scripting")]
                 {
                     let who = world
-                        .get::<&crate::engine::ecs::components::Name>(entity)
+                        .get::<&Name>(entity)
                         .map(|n| n.0.clone())
                         .unwrap_or_else(|_| format!("{entity:?}"));
                     sink_line(
@@ -1666,7 +1690,7 @@ impl System for AnimGraphSystem {
 
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {
@@ -1687,7 +1711,9 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
-        for (e, (rt, transform)) in world.query_mut::<(&mut AnimGraphRuntime, Option<&Transform>)>()
+        for (e, (rt, transform)) in world
+            .query::<(&mut AnimGraphRuntime, Option<&Transform>)>()
+            .iter()
         {
             if rt.disabled.is_some() {
                 continue;
@@ -1735,11 +1761,14 @@ impl System for AnimGraphSystem {
         //    here. `entity_render` is the previous frame's render matrix
         //    (the accepted render-path latency), with the entity's own
         //    `Transform` as the cache-less fallback (tests).
-        for (e, (rt, targets, transform)) in world.query_mut::<(
-            &mut AnimGraphRuntime,
-            Option<&IkTargets>,
-            Option<&Transform>,
-        )>() {
+        for (e, (rt, targets, transform)) in world
+            .query::<(
+                &mut AnimGraphRuntime,
+                Option<&IkTargets>,
+                Option<&Transform>,
+            )>()
+            .iter()
+        {
             if rt.disabled.is_some() || rt.ik.is_empty() {
                 continue;
             }
@@ -1800,8 +1829,8 @@ impl System for AnimGraphSystem {
         skipped.store(0, Ordering::Relaxed);
         self.evaluating.store(true, Ordering::Relaxed);
         world
-            .query_mut::<(&mut AnimGraphRuntime, &mut SkeletonInstance)>()
-            .into_iter_batched(EVAL_BATCH)
+            .query::<(&mut AnimGraphRuntime, &mut SkeletonInstance)>()
+            .iter_batched(EVAL_BATCH)
             .par_bridge()
             .for_each(|batch| {
                 EVAL_SCRATCH.with(|cell| {
@@ -1824,7 +1853,7 @@ impl System for AnimGraphSystem {
     }
 
     fn name(&self) -> &str {
-        crate::engine::ecs::system_names::ANIM_GRAPH
+        system_names::ANIM_GRAPH
     }
 }
 

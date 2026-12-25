@@ -13,12 +13,11 @@ use rust_engine::engine::benchmark::{
     load_or_create_benchmark_scene, BenchmarkConfig, BENCHMARK_SCENE_RELATIVE,
 };
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
-    despawn_recursive, HierarchyChanged, TransformCache, TransformPropagationSystem,
+    despawn_recursive, TransformCache, TransformPropagationSystem,
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -676,11 +675,6 @@ impl App {
         let mut profiler_panel = ProfilerPanel::new();
         profiler_panel.register_sink();
 
-        use rust_engine::engine::animation::{AnimationPlayer, SkeletonInstance};
-        use rust_engine::engine::audio::components::{AudioEmitter, AudioListener};
-        use rust_engine::engine::ecs::components::TransformDirty;
-        use rust_engine::engine::ecs::hierarchy::{Children, Parent};
-
         // Node type registry (Task 40) — starts empty and is filled entirely by
         // plugins in `build_all` below (39.8 D5: `dev_nodes` is a plugin now).
         // Moves into `SceneEditorState` further down.
@@ -695,54 +689,27 @@ impl App {
         schedule.add_system_described(
             AnimationUpdateSystem,
             Stage::PreUpdate,
-            SystemDescriptor::new("AnimationUpdateSystem")
-                .reads_resource::<Time>()
-                .writes::<AnimationPlayer>()
-                .writes::<SkeletonInstance>(),
+            AnimationUpdateSystem::descriptor(),
         );
         // Task 41: `.animgraph` state machines. Ordered after the single-clip
         // player because both write skeletons (the graph wins on entities
         // that carry both — the system skip lives engine-side).
         {
-            use rust_engine::engine::animation::graph::{
-                AnimClipCache, AnimGraphPlanCache, AnimGraphRunner, AnimGraphRuntime,
-                AnimGraphSystem, BlendSpaceCache, DiskAnimAssets, IkTargets,
-            };
+            use rust_engine::engine::animation::graph::{AnimGraphSystem, DiskAnimAssets};
             insert_anim_caches(&mut game_world);
             // Task 41.5 P6: foot placement feeds IK targets from ground
             // raycasts — serial, immediately before the graph system.
             schedule.add_system_described(
                 rust_engine::engine::animation::FootPlacementSystem,
                 Stage::PreUpdate,
-                SystemDescriptor::new(rust_engine::engine::ecs::system_names::FOOT_PLACEMENT)
-                    .reads_resource::<Time>()
-                    .reads_resource::<rust_engine::engine::physics::PhysicsWorld>()
-                    .reads_resource::<TransformCache>()
-                    .reads::<Transform>()
-                    .reads::<rust_engine::engine::physics::RigidBody>()
-                    .reads::<rust_engine::engine::ecs::hierarchy::Parent>()
-                    .writes::<AnimGraphRuntime>()
-                    .writes::<IkTargets>()
-                    .after(rust_engine::engine::ecs::system_names::ANIMATION_UPDATE)
-                    .before(rust_engine::engine::ecs::system_names::ANIM_GRAPH),
+                rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
                 AnimGraphSystem::new(Box::new(DiskAnimAssets {
                     content_root: rust_engine::engine::assets::content_root::content_root(),
                 })),
                 Stage::PreUpdate,
-                SystemDescriptor::new(rust_engine::engine::ecs::system_names::ANIM_GRAPH)
-                    .reads_resource::<Time>()
-                    .reads_resource::<rust_engine::engine::animation::graph::AnimViewInfo>()
-                    .reads_resource::<TransformCache>()
-                    .writes_resource::<AnimGraphPlanCache>()
-                    .writes_resource::<AnimClipCache>()
-                    .writes_resource::<BlendSpaceCache>()
-                    .reads::<AnimGraphRunner>()
-                    .reads::<Transform>()
-                    .writes::<AnimGraphRuntime>()
-                    .writes::<SkeletonInstance>()
-                    .after(rust_engine::engine::ecs::system_names::ANIMATION_UPDATE),
+                AnimGraphSystem::descriptor(),
             );
         }
         // `PhysicsStepSystem` is registered by `RapierPhysicsPlugin` inside
@@ -802,27 +769,12 @@ impl App {
         schedule.add_system_described(
             TransformPropagationSystem,
             Stage::PostUpdate,
-            SystemDescriptor::new("TransformPropagationSystem")
-                .writes_resource::<TransformCache>()
-                .writes_resource::<HierarchyChanged>()
-                .reads::<Transform>()
-                .reads::<Parent>()
-                .reads::<Children>()
-                .writes::<TransformDirty>(),
+            TransformPropagationSystem::descriptor(),
         );
         schedule.add_system_described(
             AudioSystem::new(),
             Stage::PostUpdate,
-            SystemDescriptor::new("AudioSystem")
-                .reads_resource::<Time>()
-                .reads_resource::<EditorState>()
-                .writes_resource::<AudioEngine>()
-                .writes_resource::<AudioReloadQueue>()
-                .reads::<Transform>()
-                .reads::<Camera>()
-                .reads::<AudioEmitter>()
-                .reads::<AudioListener>()
-                .after("TransformPropagationSystem"),
+            AudioSystem::descriptor(),
         );
 
         let validation_errors = schedule.validate();

@@ -469,7 +469,7 @@ pub struct EnhancedInputSystem;
 impl crate::engine::ecs::schedule::System for EnhancedInputSystem {
     fn run(
         &mut self,
-        _world: &mut hecs::World,
+        _world: &hecs::World,
         resources: &mut crate::engine::ecs::resources::Resources,
         _commands: &mut CommandBuffer,
     ) {

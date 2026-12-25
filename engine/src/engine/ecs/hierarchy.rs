@@ -503,10 +503,23 @@ pub struct HierarchyChanged(pub bool);
 /// Reads `HierarchyChanged` and clears it, then propagates via `TransformCache`.
 pub struct TransformPropagationSystem;
 
+impl TransformPropagationSystem {
+    pub fn descriptor() -> super::access::SystemDescriptor {
+        super::access::SystemDescriptor::new(super::system_names::TRANSFORM_PROPAGATION)
+            .structural()
+            .writes_resource::<TransformCache>()
+            .writes_resource::<HierarchyChanged>()
+            .reads::<Transform>()
+            .reads::<Parent>()
+            .reads::<Children>()
+            .writes::<TransformDirty>()
+    }
+}
+
 impl super::schedule::System for TransformPropagationSystem {
     fn run(
         &mut self,
-        world: &mut World,
+        world: &World,
         resources: &mut super::resources::Resources,
         commands: &mut super::commands::CommandBuffer,
     ) {

@@ -3,9 +3,11 @@
 
 use crate::engine::animation::components::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::animation::sampling;
+use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::resources::Resources;
+use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::system_names;
 
 /// ECS system that drives skeletal animation each frame.
 ///
@@ -18,22 +20,32 @@ use crate::engine::ecs::schedule::System;
 /// Register in `Stage::PreUpdate` (before transform propagation).
 pub struct AnimationUpdateSystem;
 
+impl AnimationUpdateSystem {
+    pub fn descriptor() -> SystemDescriptor {
+        SystemDescriptor::new(system_names::ANIMATION_UPDATE)
+            .reads_resource::<Time>()
+            .writes::<AnimationPlayer>()
+            .writes::<SkeletonInstance>()
+    }
+}
+
 impl System for AnimationUpdateSystem {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         _commands: &mut CommandBuffer,
     ) {
         crate::profile_function!();
 
-        let dt = crate::engine::ecs::resources::Time::playing_delta(resources);
+        let dt = Time::playing_delta(resources);
 
         // Graph-driven entities belong to `AnimGraphSystem`; two writers on
         // one skeleton would fight, so the graph wins where both exist.
         for (_entity, (player, skeleton)) in world
-            .query_mut::<(&mut AnimationPlayer, &mut SkeletonInstance)>()
+            .query::<(&mut AnimationPlayer, &mut SkeletonInstance)>()
             .without::<&crate::engine::animation::graph::AnimGraphRuntime>()
+            .iter()
         {
             if player.state != PlaybackState::Playing {
                 continue;

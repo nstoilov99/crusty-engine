@@ -55,12 +55,7 @@ pub trait System: Send + Sync {
 
     /// Execute the system. What it adds to the world or removes goes through
     /// `commands`, applied before the next system runs.
-    fn run(
-        &mut self,
-        world: &mut hecs::World,
-        resources: &mut Resources,
-        commands: &mut CommandBuffer,
-    );
+    fn run(&mut self, world: &hecs::World, resources: &mut Resources, commands: &mut CommandBuffer);
 
     /// System name for debugging and identification.
     fn name(&self) -> &str {
@@ -69,23 +64,27 @@ pub trait System: Send + Sync {
 }
 
 /// One system's turn: prepare and run, each with its commands applied after
-/// it. Everything that runs a system goes through here.
+/// it. Everything that runs a system goes through here. Whether the system
+/// queued any.
 pub fn run_system(
     system: &mut dyn System,
     world: &mut hecs::World,
     resources: &mut Resources,
     commands: &mut CommandBuffer,
-) {
+) -> bool {
     system.prepare(world, resources, commands);
+    let mut queued = !commands.is_empty();
     commands.apply(world, resources);
     system.run(world, resources, commands);
+    queued |= !commands.is_empty();
     commands.apply(world, resources);
+    queued
 }
 
 /// Wraps a closure as a System.
 pub struct FunctionSystem<F>
 where
-    F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
+    F: FnMut(&hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
 {
     func: F,
     name: &'static str,
@@ -93,7 +92,7 @@ where
 
 impl<F> FunctionSystem<F>
 where
-    F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
+    F: FnMut(&hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
 {
     pub fn new(name: &'static str, func: F) -> Self {
         Self { func, name }
@@ -102,11 +101,11 @@ where
 
 impl<F> System for FunctionSystem<F>
 where
-    F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
+    F: FnMut(&hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync,
 {
     fn run(
         &mut self,
-        world: &mut hecs::World,
+        world: &hecs::World,
         resources: &mut Resources,
         commands: &mut CommandBuffer,
     ) {
@@ -293,7 +292,7 @@ impl Schedule {
     /// Add a function system (convenience).
     pub fn add_fn_system<F>(&mut self, name: &'static str, stage: Stage, func: F) -> &mut Self
     where
-        F: FnMut(&mut hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync + 'static,
+        F: FnMut(&hecs::World, &mut Resources, &mut CommandBuffer) + Send + Sync + 'static,
     {
         let sys = FunctionSystem::new(name, func);
         self.add_system(sys, stage)
@@ -342,11 +341,20 @@ impl Schedule {
 
         for registered in &mut self.systems {
             if registered.enabled && registered.run_criteria.should_run(resources) {
-                run_system(
+                let queued = run_system(
                     registered.system.as_mut(),
                     hecs_world,
                     resources,
                     command_buffer,
+                );
+                let declared = registered
+                    .descriptor
+                    .as_ref()
+                    .is_none_or(|d| d.access.structural || d.access.exclusive);
+                debug_assert!(
+                    !queued || declared,
+                    "'{}' queues commands: its SystemDescriptor needs .structural()",
+                    registered.system.name()
                 );
             }
         }
@@ -804,6 +812,8 @@ impl Schedule {
                             before,
                             if desc.access.exclusive {
                                 " [EXCLUSIVE]"
+                            } else if desc.access.structural {
+                                " [STRUCTURAL]"
                             } else {
                                 ""
                             },
@@ -834,7 +844,7 @@ mod tests {
     fn noop(name: &'static str) -> impl System {
         FunctionSystem::new(
             name,
-            |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {},
+            |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {},
         )
     }
 
@@ -911,7 +921,7 @@ mod tests {
         schedule.add_system_with_criteria(
             FunctionSystem::new(
                 "always_sys",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     *r.lock().expect("lock") = true;
                 },
             ),
@@ -938,7 +948,7 @@ mod tests {
         schedule.add_system_with_criteria(
             FunctionSystem::new(
                 "play_sys",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     *r.lock().expect("lock") = true;
                 },
             ),
@@ -965,7 +975,7 @@ mod tests {
         schedule.add_system_with_criteria(
             FunctionSystem::new(
                 "play_sys",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     *r.lock().expect("lock") = true;
                 },
             ),
@@ -1010,6 +1020,27 @@ mod tests {
         );
     }
 
+    #[test]
+    #[should_panic(expected = "'sys' queues commands")]
+    fn queued_commands_have_to_be_declared() {
+        let mut schedule = Schedule::new();
+        schedule.add_system_described(
+            FunctionSystem::new(
+                "sys",
+                |_w: &hecs::World, _r: &mut Resources, c: &mut CommandBuffer| {
+                    c.spawn(|w: &mut hecs::World| w.spawn(()));
+                },
+            ),
+            Stage::Update,
+            SystemDescriptor::new("sys"),
+        );
+        schedule.run_raw(
+            &mut hecs::World::new(),
+            &mut Resources::new(),
+            &mut CommandBuffer::new(),
+        );
+    }
+
     /// Records the size of the world at each step, and adds to it after.
     struct Spawner(Arc<Mutex<Vec<u32>>>);
     impl Spawner {
@@ -1022,7 +1053,7 @@ mod tests {
         fn prepare(&mut self, w: &hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
             self.step(w, c);
         }
-        fn run(&mut self, w: &mut hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
+        fn run(&mut self, w: &hecs::World, _: &mut Resources, c: &mut CommandBuffer) {
             self.step(w, c);
         }
     }
@@ -1221,7 +1252,7 @@ mod tests {
         schedule.add_system_described(
             FunctionSystem::new(
                 "sys_b",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     o.lock().expect("lock").push("B");
                 },
             ),
@@ -1234,7 +1265,7 @@ mod tests {
         schedule.add_system_described(
             FunctionSystem::new(
                 "sys_a",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     o.lock().expect("lock").push("A");
                 },
             ),
@@ -1267,7 +1298,7 @@ mod tests {
         schedule.add_system_described(
             FunctionSystem::new(
                 "sys_x",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     o.lock().expect("lock").push("X");
                 },
             ),
@@ -1278,7 +1309,7 @@ mod tests {
         schedule.add_system_described(
             FunctionSystem::new(
                 "sys_y",
-                move |_w: &mut hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
+                move |_w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer| {
                     o.lock().expect("lock").push("Y");
                 },
             ),
