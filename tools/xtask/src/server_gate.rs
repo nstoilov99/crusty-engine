@@ -272,6 +272,8 @@ struct Usage {
 struct Machine {
     server: (Usage, Usage),
     bots: (Usage, Usage),
+    /// CPU seconds of the whole computer, see [`computer_cpu`].
+    computer: (f64, f64),
     /// How long the window was.
     seconds: f64,
     /// By [`MEMORY_LIMIT`]: how long after the bots started, and at how much.
@@ -418,6 +420,28 @@ fn on_schedule(window: &Window) -> Line {
     held("bots' own late inputs", part, "%", Bar::AtMost(1.0))
 }
 
+/// Nothing else took the processors: a compiler beside a run makes every tick
+/// several times slower.
+fn alone(machine: &Machine) -> Line {
+    let ours = |(before, after): &(Usage, Usage)| after.cpu - before.cpu;
+    let all = machine.computer.1 - machine.computer.0;
+    let others = all - ours(&machine.server) - ours(&machine.bots);
+    let cores = others.max(0.0) / machine.seconds.max(1.0);
+    let what = "CPU of other programs";
+    held(what, Some(cores), "cores", Bar::AtMost(0.5))
+}
+
+/// Says nothing about the server, good or bad.
+fn void(run: &Measured) -> bool {
+    // One that was stopped before its window had no input due.
+    let late = |window: &Window| window.inputs_due > 0 && failed(&on_schedule(window));
+    late(&run.report.main) || run.report.recovery.iter().any(late) || failed(&alone(&run.machine))
+}
+
+fn failed(line: &Line) -> bool {
+    line.passed == Some(false)
+}
+
 fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     let main = &run.report.main;
     let near = |part| main.players.percentile(part).map(|n| n as f64);
@@ -454,6 +478,7 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         bots,
         seconds,
         stopped,
+        ..
     } = &run.machine;
     let cores = |(before, after): &(Usage, Usage)| {
         format!("{:.1} cores", (after.cpu - before.cpu) / seconds.max(1.0))
@@ -476,6 +501,7 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         lines.push(held(what, Some(growth), "%", Bar::AtMost(10.0)));
     }
     lines.push(on_schedule(main));
+    lines.push(alone(&run.machine));
 
     if let (Some(window), Some(ticks)) = (&run.report.recovery, &run.recovery_ticks) {
         let mut after = timing(ticks, window, Some(UNIFORM));
@@ -503,12 +529,12 @@ struct Table {
 
 impl Table {
     fn passed(&self) -> bool {
-        !self.void && self.lines.iter().all(|line| line.passed != Some(false))
+        !self.void && !self.lines.iter().any(failed)
     }
 
     fn print(&self) {
         let verdict = match (self.void, self.passed()) {
-            (true, _) => "VOID, the bots were too slow",
+            (true, _) => "VOID, the computer was too busy",
             (_, true) => "passed",
             _ => "FAILED",
         };
@@ -577,14 +603,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 folder.display()
             )
         })?;
-        // One that was stopped before its window had no input due.
-        let late =
-            |window: &Window| window.inputs_due > 0 && on_schedule(window).passed == Some(false);
         let table = Table {
             scenario: name,
             run,
             minutes: scenario.minutes,
-            void: late(&measured.report.main) || measured.report.recovery.iter().any(late),
+            void: void(&measured),
             lines: lines(&scenario, &measured),
         };
         table.print();
@@ -716,9 +739,9 @@ fn measure(
     let hotspot = scenario.kind == Kind::Hotspot;
     let server = run.server.processes()?;
     let mut in_time = run.sleep_until(from, &server)?;
-    let before = (usage(&server)?, usage(&run.bot_ids())?);
+    let before = (usage(&server)?, usage(&run.bot_ids())?, computer_cpu()?);
     in_time = in_time && run.sleep_until(to, &server)?;
-    let after = (usage(&server)?, usage(&run.bot_ids())?);
+    let after = (usage(&server)?, usage(&run.bot_ids())?, computer_cpu()?);
     let measured = unix_time().saturating_sub(from).min(length);
     if hotspot {
         in_time = in_time && run.sleep_until(to + RECOVERY_AFTER + RECOVERY, &server)?;
@@ -764,6 +787,7 @@ fn measure(
         machine: Machine {
             server: (before.0, after.0),
             bots: (before.1, after.1),
+            computer: (before.2, after.2),
             seconds: measured.as_secs_f64(),
             stopped,
         },
@@ -857,6 +881,35 @@ fn usage(processes: &[u32]) -> Result<Usage, String> {
         sum.bytes += bytes;
     }
     Ok(sum)
+}
+
+/// CPU seconds that all programs have used since the computer started. The
+/// kernel's own work for the network is left out: no program is charged for it.
+#[cfg(not(windows))]
+fn computer_cpu() -> Result<f64, String> {
+    let path = Path::new("/proc/stat");
+    let stat = fs::read_to_string(path).map_err(at(path))?;
+    // cpu  user nice system idle …, in the ticks of `usage`.
+    let numbers = stat.split_whitespace().skip(1).take(3);
+    let sum = numbers.map(str::parse::<f64>).sum::<Result<f64, _>>();
+    let ticks = sum.map_err(|_| "/proc/stat is not as expected")?;
+    Ok(ticks / 100.0)
+}
+
+/// The same on Windows, which has the kernel's work for the network in it.
+#[cfg(windows)]
+fn computer_cpu() -> Result<f64, String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    let (mut idle, mut kernel, mut user) = (0, 0, 0);
+    // SAFETY: a FILETIME is 64 bits, low half first, and all three are ours.
+    if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+        return Err(format!("CPU times: {}", std::io::Error::last_os_error()));
+    }
+    // In 100 ns, and the idle time is part of the kernel's.
+    Ok((kernel + user - idle) as f64 / 1e7)
 }
 
 #[cfg(test)]
@@ -991,6 +1044,7 @@ mod tests {
             machine: Machine {
                 server: (usage(0.0, 100), usage(60.0, 110)),
                 bots: (usage(0.0, 100), usage(60.0, 100)),
+                computer: (0.0, 150.0),
                 seconds: 60.0,
                 stopped: None,
             },
@@ -1001,7 +1055,7 @@ mod tests {
         let mut scenario = scenario(name, 1).expect("a scenario");
         scenario.soak = scenario.kind == Kind::Uniform;
         let lines = lines(&scenario, run).into_iter();
-        let failed = lines.filter(|line| line.passed == Some(false));
+        let failed = lines.filter(failed);
         failed.map(|line| line.what).collect()
     }
 
@@ -1015,7 +1069,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 16] = [
+        let cases: [(&str, &str, Change); 17] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1061,6 +1115,9 @@ mod tests {
             ("uniform-250", "bots' own late inputs", |run| {
                 run.report.main.inputs_missed = 2;
             }),
+            ("uniform-250", "CPU of other programs", |run| {
+                run.machine.computer.1 = 151.0;
+            }),
             ("hotspot-250", "dispersed: move_tick p95", |run| {
                 let ticks = run.recovery_ticks.as_mut().expect("measured");
                 ticks.ms.fill(35.1);
@@ -1071,6 +1128,20 @@ mod tests {
             change(&mut run);
             assert_eq!(failures(scenario, &run), [what], "{scenario}");
         }
+    }
+
+    #[test]
+    fn a_busy_computer_makes_a_run_void() {
+        assert!(!void(&good()));
+        let mut run = good();
+        run.report.main.inputs_missed = 2;
+        assert!(void(&run), "late bots");
+        let mut run = good();
+        run.machine.computer.1 = 151.0;
+        assert!(void(&run), "other programs");
+        let mut run = good();
+        run.report.main = Window::default();
+        assert!(!void(&run), "stopped in the warm-up");
     }
 
     /// A server that answered nothing must not pass for want of bad numbers.
@@ -1092,6 +1163,12 @@ mod tests {
         ] {
             assert!(failed.iter().any(|line| line == what), "{what}: {failed:?}");
         }
+    }
+
+    #[test]
+    fn the_computer_has_used_more_than_this_process() {
+        let ours = usage(&[std::process::id()]).expect("measured");
+        assert!(computer_cpu().expect("measured") > ours.cpu);
     }
 
     #[test]
