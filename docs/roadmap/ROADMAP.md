@@ -78,7 +78,7 @@ only its own milestone's row and section.
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
-| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.2 | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
+| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.2 done | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
@@ -300,50 +300,16 @@ place.
 **Demo:** one command runs the gate and prints the table below with a pass
 or fail on each line.
 
-**Why the ceiling is 150 today** (`M8-LOAD-REPORT.md` and the 2026-11
-audit): `move_tick` iterates the whole `player` table, offline rows
-included; each input is its own reducer and rewrites the public `player`
-row to bump `last_input_seq`, so every input fans out to every subscriber;
-idle players are stepped every tick; the collision step allocates a
-`HashMap` per call and casts shapes against every candidate triangle; and the
-module is built with `opt-level = "z"`. One reason is gone since M12.5: on
-SpacetimeDB 2.6 the next tick was scheduled 50 ms after the previous one
-finished (about 13 Hz), and on 2.16 it runs on a fixed 20 Hz clock. That is
-also half as much movement work again per second, so only a baseline taken on
-2.16 counts.
+**What limits it now:** each input is its own reducer and rewrites the public
+`player` row to bump `last_input_seq`, so every input fans out to every
+subscriber. A crowd in one place gets more than the server can send, and it
+runs out of memory (M13.3). The cost of the tick itself, the other half of
+the 2026-11 audit, is gone since M13.2.
 
-**Done:** M13.1 One command measures the gate (the first numbers are in its
-[close-out](COMPLETED.md#m131-one-command-measures-the-gate)).
-
-### M13.2 Tick cost
-
-**Goal:** `move_tick` does work only for players who need it, on a fixed
-clock.
-
-**Scope:**
-- Build the module at `opt-level = 3`.
-- Iterate online movers only, through a table or index that holds them.
-- Skip players with no input and no motion.
-- Ticks on a fixed 20 Hz clock. SpacetimeDB 2.16 has one: M13.1 measured
-  20 ticks/s in every minute as long as the server keeps up, and a late tick is
-  skipped. Nothing to change unless that stops being true.
-- Remove the per-call allocation in `game_shared/src/collision/store.rs` and
-  reduce the candidate set before the shape cast.
-- The bots report prediction error, which M13.3 compares: they need the
-  client's prediction for it.
-
-**Out of scope:** changing what is replicated (M13.3); the f64 shape cast
-stays, because the collision regression tests depend on it.
-
-**Depends on:** M13.1.
-
-**Acceptance:**
-- The WASM parity suite and the collision battery pass unchanged.
-- With 2,000 offline rows seeded, the uniform-50 tick time is within 10% of
-  the time with none.
-- The PR shows the gate table before and after.
-
-**Verify:** `cargo xtask server-gate`; `cargo test -p game_shared`.
+**Done:** M13.1 One command measures the gate
+([close-out](COMPLETED.md#m131-one-command-measures-the-gate)); M13.2 Tick cost
+([close-out](COMPLETED.md#m132-tick-cost), with the numbers to compare M13.3
+with).
 
 ### M13.3 Replication writes
 

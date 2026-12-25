@@ -35,7 +35,8 @@ struct Record {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AckCheck {
     /// Whether it answered an input that was still open. Otherwise the server
-    /// moved the player on without one, and the newest state is compared.
+    /// moved the player on without one, or is more than `MAX_RECORDS` behind,
+    /// and the newest state is compared.
     pub on_record: bool,
     /// How far the newest predicted position moved, if it was corrected.
     pub jump: Option<f32>,

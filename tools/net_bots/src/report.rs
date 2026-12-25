@@ -45,7 +45,7 @@ pub struct Window {
     /// predicted position, in millimetres.
     pub corrections: Counts,
     /// Those of all `acks` that answered no open input: the server moved the
-    /// player on without one.
+    /// player on without one, or lags by more than the 2 s the client keeps.
     pub acks_off_record: u64,
 }
 
