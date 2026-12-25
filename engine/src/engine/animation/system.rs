@@ -5,7 +5,7 @@ use crate::engine::animation::components::{AnimationPlayer, PlaybackState, Skele
 use crate::engine::animation::sampling;
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::resources::{Resources, Time};
+use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::ecs::system_names;
 
@@ -24,6 +24,7 @@ impl AnimationUpdateSystem {
     pub fn descriptor() -> SystemDescriptor {
         SystemDescriptor::new(system_names::ANIMATION_UPDATE)
             .reads_resource::<Time>()
+            .reads_resource::<EditorState>()
             .writes::<AnimationPlayer>()
             .writes::<SkeletonInstance>()
     }

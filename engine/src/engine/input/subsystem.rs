@@ -548,6 +548,7 @@ impl EnhancedInputSystem {
             .reads_resource::<crate::engine::ecs::resources::Time>()
             .writes_resource::<InputSubsystem>()
             .writes_resource::<super::action_state::ActionState>()
+            .writes_resource::<Events<InputEvent>>()
     }
 
     pub fn stage() -> crate::engine::ecs::schedule::Stage {

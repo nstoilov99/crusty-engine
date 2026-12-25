@@ -1021,6 +1021,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)] // `run_raw` checks in debug builds only
     #[should_panic(expected = "'sys' queues commands")]
     fn queued_commands_have_to_be_declared() {
         let mut schedule = Schedule::new();

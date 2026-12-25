@@ -19,9 +19,9 @@ use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{MeshRenderer, Name, Transform};
+use crate::engine::ecs::components::{MeshRenderer, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
-use crate::engine::ecs::resources::{Resources, Time};
+use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::ecs::system_names;
 use crate::engine::math::Frustum;
@@ -894,6 +894,7 @@ impl AnimGraphSystem {
         let d = SystemDescriptor::new(system_names::ANIM_GRAPH)
             .structural()
             .reads_resource::<Time>()
+            .reads_resource::<EditorState>()
             .reads_resource::<AnimViewInfo>()
             .reads_resource::<TransformCache>()
             .writes_resource::<AnimGraphPlanCache>()
@@ -902,13 +903,14 @@ impl AnimGraphSystem {
             .reads::<AnimGraphRunner>()
             .reads::<IkTargets>()
             .reads::<MeshRenderer>()
-            .reads::<Name>()
             .reads::<Transform>()
             .writes::<AnimGraphRuntime>()
             .writes::<SkeletonInstance>()
             .after(system_names::ANIMATION_UPDATE);
         #[cfg(feature = "graph-scripting")]
-        let d = d.writes_resource::<crate::engine::scripting::GraphLogSink>();
+        let d = d
+            .reads::<crate::engine::ecs::components::Name>()
+            .writes_resource::<crate::engine::scripting::GraphLogSink>();
         d
     }
 
@@ -1669,7 +1671,7 @@ impl System for AnimGraphSystem {
                 #[cfg(feature = "graph-scripting")]
                 {
                     let who = world
-                        .get::<&Name>(entity)
+                        .get::<&crate::engine::ecs::components::Name>(entity)
                         .map(|n| n.0.clone())
                         .unwrap_or_else(|_| format!("{entity:?}"));
                     sink_line(

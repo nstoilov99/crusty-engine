@@ -100,8 +100,9 @@ impl System for DamageSystem {
 
 `query()` checks its borrows at run time. Inside a loop over
 `query::<(&mut Transform, &Player)>()`, a `world.get::<&Transform>(other)`
-panics when `other` is a player too, and works when it is not. Read what you
-need before the loop, or take it into the query.
+panics when `other` is in an archetype the loop visits (any entity with both
+components), and works when it is not. Read what you need before the loop, or
+take it into the query.
 
 ### Querying Patterns
 
@@ -118,11 +119,11 @@ for (id, (transform, mesh_opt)) in world.query::<(&Transform, Option<&MeshRender
 }
 
 // Mutable access
-for (id, transform) in world.query_mut::<&mut Transform>() { }
+for (id, transform) in world.query::<&mut Transform>().iter() { }
 
 // Exclude component
 for (id, transform) in world.query::<&Transform>()
-    .without::<Static>()
+    .without::<&Static>()
     .iter() { }
 ```
 
@@ -281,12 +282,10 @@ RigidBodyType::Static
 ### Sync Timing
 
 ```rust
-// Physics runs AFTER ECS systems, BEFORE rendering
-loop {
-    input.update();
-    systems.update(world, delta);  // Game logic first
-    physics.step(world, delta);    // Then physics
-    render(world);                 // Then render
+// `PhysicsStepSystem` runs in PreUpdate, after the animation systems, and
+// marks what moved, so that transform propagation (PostUpdate) picks it up.
+for entity in physics.step(delta, world) {
+    commands.mark_transform_dirty(entity);
 }
 ```
 
@@ -565,9 +564,8 @@ pub struct EntityRef {
   to feature-gated systems must be `#[cfg]`-gated (dangling names are
   rejected globally), and **only a launch builds the runtime schedule** —
   or the `plugin.rs` test `gameplay_systems_validate_against_the_host_
-  schedule`, which stubs the hosts' descriptors; extend it (and keep the
-  FOOT_PLACEMENT descriptor identical in `app.rs`, `standalone.rs` and
-  the stub) rather than waiting for a launch panic.
+  schedule`, which stubs the hosts' systems and uses their real
+  descriptors; extend it rather than waiting for a launch panic.
 - **Mixamo rigs face −X after import.** The controller faces +X, so the
   rig child's `Transform` carries a 180° yaw (`rotation: (0, 0, 1, 0)`); a
   character that runs backwards or sideways is a rig-yaw bug, not a

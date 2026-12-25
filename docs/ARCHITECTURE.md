@@ -208,19 +208,26 @@ fn movement_system(world: &hecs::World, resources: &mut Resources, commands: &mu
     let delta = resources.get::<Time>().map(|t| t.scaled_delta()).unwrap_or(0.0);
 
     for (id, (transform, velocity)) in world.query::<(&mut Transform, &Velocity)>().iter() {
-        transform.position += velocity.0 * delta;
+        transform.position += velocity.linear * delta;
         commands.mark_transform_dirty(id);
     }
 }
 
-// Systems registered to stages with run criteria
-schedule.add_system_with_criteria(
+// Registered to a stage, with what it touches and when it runs
+schedule.add_system_described_with_criteria(
     FunctionSystem::new("movement", movement_system),
     Stage::Update,
-    RunIfPlaying,  // Only runs during play mode
+    SystemDescriptor::new("movement")
+        .structural() // it queues commands
+        .reads_resource::<Time>()
+        .reads::<Velocity>()
+        .writes::<Transform>()
+        .writes::<TransformDirty>(),
+    RunIfPlaying, // Only runs during play mode
 );
-
 ```
+
+A system registered without a descriptor counts as touching everything.
 
 One system's turn (`run_system` in `ecs/schedule.rs`):
 
@@ -228,15 +235,17 @@ One system's turn (`run_system` in `ecs/schedule.rs`):
 2. `run(&World, …)`. Its commands are applied, so the next system sees them.
 
 `prepare` is for a system that creates what it works on in the same frame: the
-script runner, the animation graph and foot placement arm there. A command is
-a closure over `&mut World` and `&mut Resources`, because spawning a prefab
-also registers its physics body.
+script runner, the animation graph and foot placement arm there. A `custom`
+command is a closure over `&mut World` and `&mut Resources`, because spawning
+a prefab also registers its physics body.
 
 A system that queues commands says so with `SystemDescriptor::structural()`;
-debug builds stop when one does not. The flag is no conflict, since commands
-never run beside another system. What others can see of them is still declared
-as a write. Each engine system keeps its descriptor in `descriptor()`, used by
-both hosts and by the test that validates their schedule.
+debug builds stop when one with a descriptor does not. The flag is no
+conflict, since commands never run beside another system. What others can see
+of them is still declared as a write. A system that the hosts register keeps
+its descriptor in `descriptor()`, used by both hosts and by the test that
+validates their schedule; a plugin's system has it where the plugin registers
+it.
 
 ### Core Components
 
@@ -925,8 +934,8 @@ shares data with (movement names `FOOT_PLACEMENT`, `ANIM_GRAPH` and
 `#[cfg]`-gated the same way (`GraphScriptRunnerSystem`). Cross-stage edges
 are legal (ignored by the per-stage pass; only the dangling-name check is
 global). `plugin.rs::gameplay_systems_validate_against_the_host_schedule`
-builds the real plugin set against stubs of the hosts' descriptors and runs
-`validate()` — the stand-in for a launch.
+builds the real plugin set against stubs with the hosts' real descriptors and
+runs `validate()` — the stand-in for a launch.
 
 ### Velocity-set capsule controller
 

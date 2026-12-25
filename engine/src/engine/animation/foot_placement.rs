@@ -25,7 +25,7 @@ use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{Parent, TransformCache};
-use crate::engine::ecs::resources::{Resources, Time};
+use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::ecs::system_names;
 use crate::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
@@ -269,6 +269,7 @@ impl FootPlacementSystem {
         SystemDescriptor::new(system_names::FOOT_PLACEMENT)
             .structural()
             .reads_resource::<Time>()
+            .reads_resource::<EditorState>()
             .reads_resource::<PhysicsWorld>()
             .reads_resource::<TransformCache>()
             .reads::<Transform>()

@@ -2610,7 +2610,7 @@ home when the owning task is scheduled.
   executor; **a prerequisite for the parallel executor (Task 58)** is a
   structural-access bit on `SystemDescriptor`, since neither `exclusive()` nor
   the current per-type declarations can express it. Documented at the
-  descriptor.
+  descriptor. *Fixed in M12.6: `SystemDescriptor::structural()`.*
 - **Graph-spawned physics needs the Rapier plugin to actually move**
   (review finding 4 residual): the runner registers a spawned body with
   `PhysicsWorld` whenever that resource exists, but *stepping* is the Rapier
@@ -3971,10 +3971,13 @@ the arming in `prepare`. How it works: `docs/ARCHITECTURE.md`, ECS section.
 - **D4 `structural()` is no conflict.** Commands never run beside another
   system, and half of PreUpdate marks transforms, so a flag that conflicts
   with everything would only cost ordering edges. Debug builds stop when a
-  system queues commands without it.
-- **D5 A system's descriptor lives with the system,** in `descriptor()`. Both
-  hosts and the test that validates their schedule had copies, and the test's
-  copy had fallen behind.
+  system with a descriptor queues commands without it.
+- **D5 The descriptor of a system that the hosts register lives with the
+  system,** in `descriptor()`. Both hosts and the test that validates their
+  schedule had copies, and the test's copy had fallen behind.
+- **D6 Scripts act in entity order.** They followed hecs' archetype order,
+  which changes whenever a component comes or goes, so two graphs that write
+  the same entity could swap from one frame to the next.
 
 **Time** of `run_schedule` on the main thread, median per frame, headless on
 the agent machine, against the state before #36:
@@ -3992,17 +3995,19 @@ the agent machine, against the state before #36:
 | No system receives `&mut World` | **Proven by the compiler**: the trait's signature |
 | Golden images unchanged, all tests pass | **Verified live**: `cargo xtask verify` without a re-bless, `cargo xtask smoke` |
 | Schedule validation runs in CI | **Proven by tests**: `gameplay_systems_validate_against_the_host_schedule`; the smoke run starts both hosts, which validate too |
-| Schedule time within 5% with `--stress-anim 300` | **With 40 characters**, because the software renderer needs seconds per frame for 300. The run with 300 on a real GPU: **not run** |
+| Schedule time within 5% with `--stress-anim 300` | **With 40 characters**, because the software renderer needs seconds per frame for 300. The run with 300 on a real GPU: **pending**, an open follow-up in ROADMAP.md |
 
-**Review notes.** REVIEW
+**Review notes.** Reviewed by an independent agent (GPT Sol), once per PR; no
+blocker. It found descriptors that had been incomplete since before this task,
+now corrected: the physics step writes `Velocity`, the three animation systems
+read `EditorState`, input writes its events, audio reads the asset manager.
 
 **Deferred ledger**
 
 - **`&mut Resources` is still exclusive.** Running systems in parallel needs
-  access per resource first; the descriptors already list it.
-- **The order in which scripts of different entities act** follows hecs'
-  archetype order, which changes when components come and go. Two graphs that
-  write the same entity in one frame depend on it.
+  access per resource first. The descriptors list it, but nothing checks the
+  lists, and `EnhancedInputSystem` takes the resources it declares as read out
+  of `Resources` for the length of its run.
 
 ---
 
