@@ -48,7 +48,8 @@ pub struct OffscreenConfig {
     pub size: [u32; 2],
     /// Frames whose pixels are read back into `FrameFinished`.
     pub capture_frames: Vec<u64>,
-    /// Time every frame's passes and send them with `FrameFinished`.
+    /// Time every frame's passes and send them with `FrameFinished`. For the
+    /// game's frames: an editor frame's UI and previews are not in them.
     pub timings: bool,
 }
 

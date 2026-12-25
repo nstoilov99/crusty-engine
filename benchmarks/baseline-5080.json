@@ -4,6 +4,7 @@
     "driver": "621.47",
     "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor"
   },
+  "rule": "fastest 2 of 15 runs, without 60 frames of warm-up",
   "scenes": [
     {
       "scene": {
@@ -11,10 +12,9 @@
         "scene": "scenes/locomotion_demo.scene",
         "preset": "floor",
         "frames": 960,
-        "args": [
-          "--replay",
-          "benchmarks/locomotion.replay.ron"
-        ]
+        "replay": "benchmarks/locomotion.replay.ron",
+        "camera_path": null,
+        "args": []
       },
       "files": "9b64e30e09a623e7",
       "measured": [
@@ -71,10 +71,9 @@
         "scene": "scenes/greybox.scene",
         "preset": "floor",
         "frames": 960,
-        "args": [
-          "--camera-path",
-          "benchmarks/greybox.camera.ron"
-        ]
+        "replay": null,
+        "camera_path": "benchmarks/greybox.camera.ron",
+        "args": []
       },
       "files": "b8359bef383ecdf3",
       "measured": [
@@ -126,6 +125,8 @@
         "scene": "scenes/locomotion_demo.scene",
         "preset": "floor",
         "frames": 960,
+        "replay": null,
+        "camera_path": null,
         "args": [
           "--stress-anim",
           "100"
