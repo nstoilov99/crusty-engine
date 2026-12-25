@@ -48,8 +48,8 @@ pub struct OffscreenConfig {
     pub size: [u32; 2],
     /// Frames whose pixels are read back into `FrameFinished`.
     pub capture_frames: Vec<u64>,
-    /// Time every frame's passes and send them with `FrameFinished`. For the
-    /// game's frames: an editor frame's UI and previews are not in them.
+    /// Time every frame's passes and send them with `FrameFinished`. Only a
+    /// game frame can be timed; an editor frame then fails.
     pub timings: bool,
 }
 
@@ -569,6 +569,12 @@ impl RenderThread {
             #[cfg(not(feature = "editor"))]
             let is_editor = false;
 
+            // Its UI and previews have no marks: the times would look complete.
+            if is_editor && timer.is_some() {
+                ack.fail("an editor frame cannot be timed".into());
+                continue;
+            }
+
             let recording = std::time::Instant::now();
             // Submitted first, so recorded first: it empties the timer.
             let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
@@ -601,7 +607,7 @@ impl RenderThread {
                             &packet.post_processing,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
-                            timer.as_mut(),
+                            None,
                         ) {
                             Ok(cb) => Some(cb),
                             Err(e) => {
@@ -653,8 +659,7 @@ impl RenderThread {
                         ack.fail("the editor produced no UI pass".into());
                         None
                     } else {
-                        let mut cbs = Vec::from_iter(timer_start);
-                        cbs.extend(deferred_cb);
+                        let mut cbs = Vec::from_iter(deferred_cb);
                         // Mesh-editor preview passes must execute before the
                         // GUI pass that samples their render targets.
                         #[cfg(feature = "editor")]
@@ -680,7 +685,7 @@ impl RenderThread {
                                 future,
                                 &output,
                                 deferred_renderer.render_counters(),
-                                timer.as_ref(),
+                                None,
                                 recorded,
                             );
                             continue;
@@ -1439,5 +1444,28 @@ mod tests {
             assert_eq!(names, ["geometry", "lighting", "bloom", "composite"]);
             assert!(timings.passes.iter().map(|(_, ms)| ms).sum::<f64>() > 0.0);
         }
+    }
+
+    /// Its UI and previews are not timed, so it must not look as if they were.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn an_editor_frame_is_not_timed() {
+        let Some(gpu) = try_test_gpu() else {
+            eprintln!("skipping: no Vulkan driver available");
+            return;
+        };
+        let mut config = test_config(gpu, Vec::new());
+        if let RenderOutput::Offscreen(offscreen) = &mut config.output {
+            offscreen.timings = true;
+        }
+        let mut rt = RenderThread::spawn(config);
+        wait_ready(&rt);
+        let mut packet = empty_packet(0);
+        packet.render_mode = RenderMode::Editor;
+        rt.send(packet)
+            .unwrap_or_else(|_| panic!("render thread stopped"));
+        let error = rt.wait_frame_finished(0).err().expect("refused");
+        assert!(error.contains("cannot be timed"), "{error}");
+        rt.shutdown();
     }
 }
