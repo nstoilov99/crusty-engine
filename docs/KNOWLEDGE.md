@@ -255,9 +255,12 @@ Gotchas:
   last, side panels included. `App::focused_document` remembers the last focused *document* and
   only changes when another document takes focus or the current one closes. Profile swaps and the
   graph side panels (`focused_graph_key`) follow `focused_document`, so clicking Assets or Console
-  never swaps the layout or blanks Details/Variables/Preview. Edit-action routing
-  (`edit_target_document` → `active_graph_key`) is stricter: a scene-side panel holding the dock
-  focus keeps scene routing (Delete after clicking Hierarchy still deletes the entity).
+  never swaps the layout or blanks Details/Variables/Preview.
+- **`dock_crusty::key_owner` is the one rule for who gets the keys**: the scene, the asset browser
+  or a document, by the panel clicked last. Edit actions (`edit_target_document` →
+  `active_graph_key`) and the frame shortcuts ask it too. While the asset browser has the keys, the
+  scene's Cut, Copy, Paste, Duplicate and Delete do nothing; Undo and Redo still work. A new panel
+  that reads keys takes a `has_keys` from it. A float window holds one panel, which always has them.
 - **Layout file v1 → v2.** `editor_layout_crusty.ron` gained `version`, `active` and `profiles`
   (inactive profiles only — `profiles` never contains `active`). `tree`/`state` stay the active
   profile's live copy. A v1 file (no `version`) loads as the `Scene` profile verbatim and is
