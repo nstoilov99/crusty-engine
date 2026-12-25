@@ -17,8 +17,8 @@ use crusty_gui::widgets::{
     Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue, EyedropperState, Label,
     ScrollArea, SelectableValue, Slider, TextEdit,
 };
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use nalgebra_glm as glm;
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::inspector_panel::{
@@ -1582,8 +1582,8 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
             let reset_scale = vec3_row(ui, "Scale", &mut scale, 0.01, 0.001..=1000.0, None);
             ui.add_space(2.0);
 
-            transform.position = glm::vec3(position[0], position[1], position[2]);
-            transform.scale = glm::vec3(scale[0], scale[1], scale[2]);
+            transform.position = Vec3::new(position[0], position[1], position[2]);
+            transform.scale = Vec3::new(scale[0], scale[1], scale[2]);
 
             if euler != euler_before {
                 let new_quat = euler_degrees_to_quaternion(&euler);
@@ -1591,14 +1591,14 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
                 euler_cache.insert(entity_id, (new_quat, euler));
             }
             if reset_pos {
-                transform.position = glm::vec3(0.0, 0.0, 0.0);
+                transform.position = Vec3::ZERO;
             }
             if reset_rot {
-                transform.rotation = glm::quat_identity();
-                euler_cache.insert(entity_id, (glm::quat_identity(), [0.0, 0.0, 0.0]));
+                transform.rotation = Quat::IDENTITY;
+                euler_cache.insert(entity_id, (Quat::IDENTITY, [0.0, 0.0, 0.0]));
             }
             if reset_scale {
-                transform.scale = glm::vec3(1.0, 1.0, 1.0);
+                transform.scale = Vec3::ONE;
             }
         });
     }
@@ -1789,15 +1789,15 @@ fn edit_directional_light(
                 ui.add_space(4.0);
             }
         });
-        light.direction = glm::vec3(dir[0], dir[1], dir[2]);
-        let len = glm::length(&light.direction);
+        light.direction = Vec3::new(dir[0], dir[1], dir[2]);
+        let len = light.direction.length();
         if len > 0.001 {
             light.direction /= len;
         }
 
         let mut color = [light.color.x, light.color.y, light.color.z];
         if color_row(ui, "dir_light_color", "Color", &mut color, picker) {
-            light.color = glm::vec3(color[0], color[1], color[2]);
+            light.color = Vec3::new(color[0], color[1], color[2]);
         }
 
         slider_row(ui, "Intensity", &mut light.intensity, 0.0..=10.0, "");
@@ -1833,7 +1833,7 @@ fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut
 
         let mut color = [light.color.x, light.color.y, light.color.z];
         if color_row(ui, "point_light_color", "Color", &mut color, picker) {
-            light.color = glm::vec3(color[0], color[1], color[2]);
+            light.color = Vec3::new(color[0], color[1], color[2]);
         }
 
         slider_row(ui, "Intensity", &mut light.intensity, 0.0..=100.0, "");
@@ -2013,7 +2013,7 @@ fn edit_collider(ui: &mut Ui, world: &mut World, entity: Entity, physics_inactiv
         if kind != before {
             collider.shape = match kind {
                 Shape::Cuboid => ColliderShape::Cuboid {
-                    half_extents: glm::vec3(0.5, 0.5, 0.5),
+                    half_extents: Vec3::new(0.5, 0.5, 0.5),
                 },
                 Shape::Ball => ColliderShape::Ball { radius: 0.5 },
                 Shape::Capsule => ColliderShape::Capsule {
@@ -2036,7 +2036,7 @@ fn edit_collider(ui: &mut Ui, world: &mut World, entity: Entity, physics_inactiv
                 }
                 let mut he = [half_extents.x, half_extents.y, half_extents.z];
                 vec3_row(ui, "Extents", &mut he, 0.01, 0.001..=1000.0, None);
-                *half_extents = glm::vec3(he[0], he[1], he[2]);
+                *half_extents = Vec3::new(he[0], he[1], he[2]);
             }
             ColliderShape::Ball { radius } => {
                 if !radius.is_finite() {

@@ -1,33 +1,34 @@
 //! Core ECS components
-use nalgebra_glm as glm;
+use crate::engine::math::exact_rot;
+use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// 3D transform component
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Transform {
     #[serde(with = "vec3_serde")]
-    pub position: glm::Vec3,
+    pub position: Vec3,
     #[serde(with = "quat_serde")]
-    pub rotation: glm::Quat,
+    pub rotation: Quat,
     #[serde(with = "vec3_serde")]
-    pub scale: glm::Vec3,
+    pub scale: Vec3,
 }
 
 impl Transform {
-    pub fn new(position: glm::Vec3) -> Self {
+    pub fn new(position: Vec3) -> Self {
         Self {
             position,
-            rotation: glm::quat_identity(),
-            scale: glm::vec3(1.0, 1.0, 1.0),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
         }
     }
 
-    pub fn with_rotation(mut self, rotation: glm::Quat) -> Self {
+    pub fn with_rotation(mut self, rotation: Quat) -> Self {
         self.rotation = rotation;
         self
     }
 
-    pub fn with_scale(mut self, scale: glm::Vec3) -> Self {
+    pub fn with_scale(mut self, scale: Vec3) -> Self {
         self.scale = scale;
         self
     }
@@ -41,10 +42,10 @@ impl Transform {
     /// - Any game logic that needs world-space matrices
     ///
     /// For rendering, convert the result using `render_adapter::world_matrix_to_render()`.
-    pub fn local_matrix_zup(&self) -> glm::Mat4 {
-        let translation = glm::translation(&self.position);
-        let rotation = glm::quat_to_mat4(&self.rotation);
-        let scale = glm::scaling(&self.scale);
+    pub fn local_matrix_zup(&self) -> Mat4 {
+        let translation = Mat4::from_translation(self.position);
+        let rotation = Mat4::from_mat3(exact_rot::quat_to_mat3(self.rotation));
+        let scale = Mat4::from_scale(self.scale);
         translation * rotation * scale
     }
 
@@ -55,7 +56,7 @@ impl Transform {
     ///
     /// ECS uses Z-up coordinates. Vulkan uses Y-up for rendering.
     /// Delegates to render_adapter for centralized coordinate conversion.
-    pub fn model_matrix(&self) -> glm::Mat4 {
+    pub fn model_matrix(&self) -> Mat4 {
         crate::engine::adapters::render_adapter::transform_to_model_matrix(self)
     }
 }
@@ -63,9 +64,9 @@ impl Transform {
 impl Default for Transform {
     fn default() -> Self {
         Self {
-            position: glm::vec3(0.0, 0.0, 0.0),
-            rotation: glm::quat_identity(),
-            scale: glm::vec3(1.0, 1.0, 1.0),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
         }
     }
 }
@@ -208,9 +209,9 @@ impl Default for Camera {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct DirectionalLight {
     #[serde(with = "vec3_serde")]
-    pub direction: glm::Vec3,
+    pub direction: Vec3,
     #[serde(with = "vec3_serde")]
-    pub color: glm::Vec3,
+    pub color: Vec3,
     pub intensity: f32,
     /// Enable shadow mapping for this light
     #[serde(default)]
@@ -223,8 +224,8 @@ pub struct DirectionalLight {
 impl Default for DirectionalLight {
     fn default() -> Self {
         Self {
-            direction: glm::vec3(0.0, -1.0, 0.0),
-            color: glm::vec3(1.0, 1.0, 1.0),
+            direction: Vec3::NEG_Y,
+            color: Vec3::ONE,
             intensity: 1.0,
             shadow_enabled: false,
             shadow_bias: default_shadow_bias(),
@@ -248,7 +249,7 @@ pub enum LightFalloff {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PointLight {
     #[serde(with = "vec3_serde")]
-    pub color: glm::Vec3,
+    pub color: Vec3,
     pub intensity: f32,
     pub radius: f32,
     /// Enable shadow mapping for this light
@@ -262,7 +263,7 @@ pub struct PointLight {
 impl Default for PointLight {
     fn default() -> Self {
         Self {
-            color: glm::vec3(1.0, 1.0, 1.0),
+            color: Vec3::ONE,
             intensity: 1.0,
             radius: 10.0,
             shadow_enabled: false,
@@ -657,10 +658,10 @@ impl Default for EntityGuid {
     }
 }
 
-// ========== Custom Serde for nalgebra-glm types ==========
+// ========== Serde for vectors and quaternions, by field name ==========
 
 mod vec3_serde {
-    use nalgebra_glm as glm;
+    use glam::Vec3;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -670,7 +671,7 @@ mod vec3_serde {
         z: f32,
     }
 
-    pub fn serialize<S>(vec: &glm::Vec3, serializer: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S>(vec: &Vec3, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -682,17 +683,17 @@ mod vec3_serde {
         surrogate.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<glm::Vec3, D::Error>
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec3, D::Error>
     where
         D: Deserializer<'de>,
     {
         let surrogate = Vec3Surrogate::deserialize(deserializer)?;
-        Ok(glm::vec3(surrogate.x, surrogate.y, surrogate.z))
+        Ok(Vec3::new(surrogate.x, surrogate.y, surrogate.z))
     }
 }
 
 mod quat_serde {
-    use nalgebra_glm as glm;
+    use glam::Quat;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -703,26 +704,25 @@ mod quat_serde {
         w: f32,
     }
 
-    pub fn serialize<S>(quat: &glm::Quat, serializer: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S>(quat: &Quat, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         let surrogate = QuatSurrogate {
-            x: quat.coords.x,
-            y: quat.coords.y,
-            z: quat.coords.z,
-            w: quat.coords.w,
+            x: quat.x,
+            y: quat.y,
+            z: quat.z,
+            w: quat.w,
         };
         surrogate.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<glm::Quat, D::Error>
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Quat, D::Error>
     where
         D: Deserializer<'de>,
     {
         let surrogate = QuatSurrogate::deserialize(deserializer)?;
-        // glm::quat takes parameters in order (x, y, z, w), NOT (w, x, y, z)!
-        Ok(glm::quat(
+        Ok(Quat::from_xyzw(
             surrogate.x,
             surrogate.y,
             surrogate.z,
@@ -738,35 +738,35 @@ mod tests {
     #[test]
     fn transform_default_is_identity() {
         let t = Transform::default();
-        assert_eq!(t.position, glm::vec3(0.0, 0.0, 0.0));
-        assert!((t.rotation.coords.w - 1.0).abs() < 1e-6);
-        assert!(t.rotation.coords.x.abs() < 1e-6);
-        assert!(t.rotation.coords.y.abs() < 1e-6);
-        assert!(t.rotation.coords.z.abs() < 1e-6);
-        assert_eq!(t.scale, glm::vec3(1.0, 1.0, 1.0));
+        assert_eq!(t.position, Vec3::ZERO);
+        assert!((t.rotation.w - 1.0).abs() < 1e-6);
+        assert!(t.rotation.x.abs() < 1e-6);
+        assert!(t.rotation.y.abs() < 1e-6);
+        assert!(t.rotation.z.abs() < 1e-6);
+        assert_eq!(t.scale, Vec3::ONE);
     }
 
     #[test]
     fn transform_new_sets_position() {
-        let t = Transform::new(glm::vec3(1.0, 2.0, 3.0));
-        assert_eq!(t.position, glm::vec3(1.0, 2.0, 3.0));
+        let t = Transform::new(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(t.position, Vec3::new(1.0, 2.0, 3.0));
         // Default rotation and scale
-        assert!((t.rotation.coords.w - 1.0).abs() < 1e-6);
-        assert_eq!(t.scale, glm::vec3(1.0, 1.0, 1.0));
+        assert!((t.rotation.w - 1.0).abs() < 1e-6);
+        assert_eq!(t.scale, Vec3::ONE);
     }
 
     #[test]
     fn transform_builder_with_scale() {
-        let t = Transform::new(glm::vec3(0.0, 0.0, 0.0)).with_scale(glm::vec3(2.0, 3.0, 4.0));
-        assert_eq!(t.scale, glm::vec3(2.0, 3.0, 4.0));
+        let t = Transform::new(Vec3::ZERO).with_scale(Vec3::new(2.0, 3.0, 4.0));
+        assert_eq!(t.scale, Vec3::new(2.0, 3.0, 4.0));
     }
 
     #[test]
     fn transform_builder_with_rotation() {
-        let rot = glm::quat_angle_axis(std::f32::consts::FRAC_PI_2, &glm::vec3(0.0, 0.0, 1.0));
-        let t = Transform::new(glm::vec3(0.0, 0.0, 0.0)).with_rotation(rot);
+        let rot = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2);
+        let t = Transform::new(Vec3::ZERO).with_rotation(rot);
 
-        let diff = (t.rotation.coords - rot.coords).norm();
+        let diff = (t.rotation - rot).length();
         assert!(diff < 1e-6, "rotation should match");
     }
 
@@ -774,12 +774,12 @@ mod tests {
     fn transform_local_matrix_identity() {
         let t = Transform::default();
         let mat = t.local_matrix_zup();
-        let expected = glm::identity::<f32, 4>();
+        let expected = Mat4::IDENTITY;
 
         for i in 0..4 {
             for j in 0..4 {
                 assert!(
-                    (mat[(i, j)] - expected[(i, j)]).abs() < 1e-5,
+                    (mat.col(j)[i] - expected.col(j)[i]).abs() < 1e-5,
                     "matrix[{},{}] should be identity",
                     i,
                     j
@@ -790,20 +790,20 @@ mod tests {
 
     #[test]
     fn transform_local_matrix_translation() {
-        let t = Transform::new(glm::vec3(5.0, 10.0, 15.0));
+        let t = Transform::new(Vec3::new(5.0, 10.0, 15.0));
         let mat = t.local_matrix_zup();
 
         // Translation is in the last column
-        assert!((mat[(0, 3)] - 5.0).abs() < 1e-5);
-        assert!((mat[(1, 3)] - 10.0).abs() < 1e-5);
-        assert!((mat[(2, 3)] - 15.0).abs() < 1e-5);
+        assert!((mat.w_axis.x - 5.0).abs() < 1e-5);
+        assert!((mat.w_axis.y - 10.0).abs() < 1e-5);
+        assert!((mat.w_axis.z - 15.0).abs() < 1e-5);
     }
 
     #[test]
     fn transform_local_matrix_scale() {
-        let t = Transform::new(glm::vec3(0.0, 0.0, 0.0)).with_scale(glm::vec3(2.0, 3.0, 4.0));
+        let t = Transform::new(Vec3::ZERO).with_scale(Vec3::new(2.0, 3.0, 4.0));
         let mat = t.local_matrix_zup();
-        let det = glm::determinant(&mat);
+        let det = mat.determinant();
 
         assert!(
             (det - 24.0).abs() < 1e-3,
@@ -814,28 +814,20 @@ mod tests {
 
     #[test]
     fn transform_rotation_preserves_orthogonality() {
-        let rot = glm::quat_angle_axis(0.7, &glm::vec3(1.0, 1.0, 0.0));
-        let rot = glm::quat_normalize(&rot);
-        let t = Transform::new(glm::vec3(0.0, 0.0, 0.0)).with_rotation(rot);
+        let axis = Vec3::new(1.0, 1.0, 0.0);
+        let rot = Quat::from_axis_angle(axis / axis.length(), 0.7);
+        let rot = rot.normalize();
+        let t = Transform::new(Vec3::ZERO).with_rotation(rot);
         let mat = t.local_matrix_zup();
 
         // Extract 3x3 rotation part and check orthogonality
-        let col0 = glm::vec3(mat[(0, 0)], mat[(1, 0)], mat[(2, 0)]);
-        let col1 = glm::vec3(mat[(0, 1)], mat[(1, 1)], mat[(2, 1)]);
-        let col2 = glm::vec3(mat[(0, 2)], mat[(1, 2)], mat[(2, 2)]);
+        let col0 = mat.x_axis.truncate();
+        let col1 = mat.y_axis.truncate();
+        let col2 = mat.z_axis.truncate();
 
-        assert!(
-            glm::dot(&col0, &col1).abs() < 1e-5,
-            "columns should be orthogonal"
-        );
-        assert!(
-            glm::dot(&col0, &col2).abs() < 1e-5,
-            "columns should be orthogonal"
-        );
-        assert!(
-            glm::dot(&col1, &col2).abs() < 1e-5,
-            "columns should be orthogonal"
-        );
+        assert!(col0.dot(col1).abs() < 1e-5, "columns should be orthogonal");
+        assert!(col0.dot(col2).abs() < 1e-5, "columns should be orthogonal");
+        assert!(col1.dot(col2).abs() < 1e-5, "columns should be orthogonal");
     }
 
     #[test]
@@ -860,9 +852,9 @@ mod tests {
 
     #[test]
     fn transform_serde_roundtrip() {
-        let t = Transform::new(glm::vec3(1.0, 2.0, 3.0))
-            .with_scale(glm::vec3(0.5, 1.5, 2.5))
-            .with_rotation(glm::quat_angle_axis(1.0, &glm::vec3(0.0, 0.0, 1.0)));
+        let t = Transform::new(Vec3::new(1.0, 2.0, 3.0))
+            .with_scale(Vec3::new(0.5, 1.5, 2.5))
+            .with_rotation(Quat::from_axis_angle(Vec3::Z, 1.0));
 
         let serialized = ron::to_string(&t).expect("serialize");
         let deserialized: Transform = ron::from_str(&serialized).expect("deserialize");
@@ -871,6 +863,6 @@ mod tests {
         assert!((deserialized.position.y - t.position.y).abs() < 1e-5);
         assert!((deserialized.position.z - t.position.z).abs() < 1e-5);
         assert!((deserialized.scale.x - t.scale.x).abs() < 1e-5);
-        assert!((deserialized.rotation.coords.w - t.rotation.coords.w).abs() < 1e-5);
+        assert!((deserialized.rotation.w - t.rotation.w).abs() < 1e-5);
     }
 }

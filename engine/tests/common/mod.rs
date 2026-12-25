@@ -31,7 +31,7 @@ pub fn spawn_named_entity(
     world.spawn((
         Name::new(name),
         EntityGuid::new(),
-        Transform::new(nalgebra_glm::vec3(x, y, z)),
+        Transform::new(glam::Vec3::new(x, y, z)),
     ))
 }
 

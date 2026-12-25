@@ -10,8 +10,8 @@ use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
+use glam::{Quat, Vec3};
 use hecs::{Entity, EntityBuilder, World};
-use nalgebra_glm as glm;
 use serde::{Deserialize, Serialize};
 use std::fs;
 
@@ -27,9 +27,9 @@ pub struct Prefab {
 #[derive(Debug, Clone)]
 pub enum ComponentOverride {
     Transform(Transform),
-    Position(glm::Vec3),
-    Rotation(glm::Quat),
-    Scale(glm::Vec3),
+    Position(Vec3),
+    Rotation(Quat),
+    Scale(Vec3),
 }
 
 /// Prefab instance with overrides
@@ -84,12 +84,16 @@ impl Prefab {
                     rotation,
                     scale,
                 } => {
-                    // glm::quat takes parameters in order (x, y, z, w), NOT (w, x, y, z)!
                     // rotation array is [x, y, z, w]
                     let mut transform = Transform {
-                        position: glm::vec3(position[0], position[1], position[2]),
-                        rotation: glm::quat(rotation[0], rotation[1], rotation[2], rotation[3]),
-                        scale: glm::vec3(scale[0], scale[1], scale[2]),
+                        position: Vec3::new(position[0], position[1], position[2]),
+                        rotation: Quat::from_xyzw(
+                            rotation[0],
+                            rotation[1],
+                            rotation[2],
+                            rotation[3],
+                        ),
+                        scale: Vec3::new(scale[0], scale[1], scale[2]),
                     };
 
                     // Apply overrides
@@ -168,8 +172,8 @@ impl Prefab {
                     shadow_bias,
                 } => {
                     builder.add(DirectionalLight {
-                        direction: glm::vec3(direction[0], direction[1], direction[2]),
-                        color: glm::vec3(color[0], color[1], color[2]),
+                        direction: Vec3::new(direction[0], direction[1], direction[2]),
+                        color: Vec3::new(color[0], color[1], color[2]),
                         intensity: *intensity,
                         shadow_enabled: *shadow_enabled,
                         shadow_bias: *shadow_bias,
@@ -183,7 +187,7 @@ impl Prefab {
                     falloff,
                 } => {
                     builder.add(PointLight {
-                        color: glm::vec3(color[0], color[1], color[2]),
+                        color: Vec3::new(color[0], color[1], color[2]),
                         intensity: *intensity,
                         radius: *radius,
                         shadow_enabled: *shadow_enabled,
@@ -229,7 +233,7 @@ impl Prefab {
                     builder.add(PhysCollider {
                         shape: match shape {
                             ColliderShapeData::Cuboid { half_extents } => ColliderShape::Cuboid {
-                                half_extents: glm::vec3(
+                                half_extents: Vec3::new(
                                     half_extents[0],
                                     half_extents[1],
                                     half_extents[2],

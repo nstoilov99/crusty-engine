@@ -3,7 +3,7 @@
 //! These components mark entities for physics simulation.
 //! The PhysicsWorld handles synchronization with Rapier.
 
-use nalgebra_glm as glm;
+use glam::Vec3;
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 use serde::{Deserialize, Serialize};
 
@@ -145,7 +145,7 @@ impl Default for Collider {
     fn default() -> Self {
         Self {
             shape: ColliderShape::Cuboid {
-                half_extents: glm::vec3(0.5, 0.5, 0.5),
+                half_extents: Vec3::new(0.5, 0.5, 0.5),
             },
             friction: 0.5,
             restitution: 0.3,
@@ -161,7 +161,7 @@ impl Collider {
     pub fn cuboid(half_x: f32, half_y: f32, half_z: f32) -> Self {
         Self {
             shape: ColliderShape::Cuboid {
-                half_extents: glm::vec3(half_x, half_y, half_z),
+                half_extents: Vec3::new(half_x, half_y, half_z),
             },
             ..Default::default()
         }
@@ -211,7 +211,7 @@ pub enum ColliderShape {
     /// Box (half-extents from center)
     Cuboid {
         #[serde(with = "super::vec3_serde")]
-        half_extents: glm::Vec3,
+        half_extents: Vec3,
     },
     /// Sphere
     Ball { radius: f32 },
@@ -228,20 +228,20 @@ pub struct StaticCollision;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Velocity {
     #[serde(with = "super::vec3_serde")]
-    pub linear: glm::Vec3,
+    pub linear: Vec3,
     #[serde(with = "super::vec3_serde")]
-    pub angular: glm::Vec3,
+    pub angular: Vec3,
 }
 
 impl Velocity {
-    pub fn new(linear: glm::Vec3, angular: glm::Vec3) -> Self {
+    pub fn new(linear: Vec3, angular: Vec3) -> Self {
         Self { linear, angular }
     }
 
-    pub fn linear(linear: glm::Vec3) -> Self {
+    pub fn linear(linear: Vec3) -> Self {
         Self {
             linear,
-            angular: glm::vec3(0.0, 0.0, 0.0),
+            angular: Vec3::ZERO,
         }
     }
 }

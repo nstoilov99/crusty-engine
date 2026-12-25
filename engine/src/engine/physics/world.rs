@@ -12,8 +12,8 @@ use crate::engine::adapters::physics_adapter::{
     rotation_from_physics, rotation_to_physics, velocity_from_physics, velocity_to_physics,
 };
 use crate::engine::ecs::components::Transform;
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use nalgebra_glm as glm;
 use rapier3d::na::{Isometry3, Point3, Vector3};
 use rapier3d::prelude::{
     CCDSolver, ColliderBuilder, ColliderHandle, ColliderSet, DefaultBroadPhase, ImpulseJointSet,
@@ -28,9 +28,9 @@ pub struct RayHit {
     pub collider: ColliderHandle,
     /// Distance along the ray (assuming a unit-length direction).
     pub distance: f32,
-    pub point: glm::Vec3,
+    pub point: Vec3,
     /// Surface normal at the hit, unit length.
-    pub normal: glm::Vec3,
+    pub normal: Vec3,
 }
 
 /// Manages Rapier physics simulation
@@ -82,7 +82,7 @@ impl PhysicsWorld {
     pub fn new() -> Self {
         // Gravity in Z-up space: down is -Z
         // Convert to Y-up for Rapier via physics_adapter
-        let gravity_zup = glm::vec3(0.0, 0.0, -9.81);
+        let gravity_zup = Vec3::new(0.0, 0.0, -9.81);
         let gravity_yup = position_to_physics(&gravity_zup);
 
         Self {
@@ -105,12 +105,12 @@ impl PhysicsWorld {
     }
 
     /// Set gravity vector (in ECS Z-up coordinates)
-    pub fn set_gravity(&mut self, gravity: nalgebra_glm::Vec3) {
+    pub fn set_gravity(&mut self, gravity: Vec3) {
         self.gravity = crate::engine::adapters::physics_adapter::gravity_to_physics(&gravity);
     }
 
     /// Gravity vector in ECS Z-up coordinates (default `(0, 0, -9.81)`).
-    pub fn gravity(&self) -> glm::Vec3 {
+    pub fn gravity(&self) -> Vec3 {
         position_from_physics(&self.gravity)
     }
 
@@ -358,14 +358,14 @@ impl PhysicsWorld {
     /// A body's simulated position in Z-up game space — the authoritative
     /// pose, as opposed to the interpolated one on its `Transform`; `None`
     /// for a stale handle. Controllers probe from here (Task 41.6 P6, F3).
-    pub fn body_position(&self, handle: RigidBodyHandle) -> Option<glm::Vec3> {
+    pub fn body_position(&self, handle: RigidBodyHandle) -> Option<Vec3> {
         self.rigid_body_set
             .get(handle)
             .map(|rb| position_from_physics(rb.translation()))
     }
 
     /// Linear velocity of a body in Z-up game space; `None` for a stale handle.
-    pub fn linear_velocity(&self, handle: RigidBodyHandle) -> Option<glm::Vec3> {
+    pub fn linear_velocity(&self, handle: RigidBodyHandle) -> Option<Vec3> {
         self.rigid_body_set
             .get(handle)
             .map(|rb| velocity_from_physics(rb.linvel()))
@@ -373,7 +373,7 @@ impl PhysicsWorld {
 
     /// Set a body's linear velocity (Z-up game space) and wake it. The
     /// character controller drives its capsule this way (Task 41.6 D1).
-    pub fn set_linear_velocity(&mut self, handle: RigidBodyHandle, velocity: glm::Vec3) {
+    pub fn set_linear_velocity(&mut self, handle: RigidBodyHandle, velocity: Vec3) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
             rb.set_linvel(velocity_to_physics(&velocity), true);
         }
@@ -405,7 +405,7 @@ impl PhysicsWorld {
     /// system that writes `Transform.rotation` on a dynamic body must write
     /// it here too: every fixed step copies the body's rotation back into
     /// the transform.
-    pub fn set_rotation(&mut self, handle: RigidBodyHandle, rotation: &glm::Quat) {
+    pub fn set_rotation(&mut self, handle: RigidBodyHandle, rotation: &Quat) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
             rb.set_rotation(rotation_to_physics(rotation), true);
         }
@@ -416,10 +416,10 @@ impl PhysicsWorld {
     /// Returns (rigidbody handle, distance, hit point) if hit
     pub fn raycast(
         &self,
-        origin: nalgebra_glm::Vec3,
-        direction: nalgebra_glm::Vec3,
+        origin: Vec3,
+        direction: Vec3,
         max_distance: f32,
-    ) -> Option<(RigidBodyHandle, f32, nalgebra_glm::Vec3)> {
+    ) -> Option<(RigidBodyHandle, f32, Vec3)> {
         let physics_origin = position_to_physics(&origin);
         let physics_direction = position_to_physics(&direction);
         let ray = Ray::new(
@@ -460,8 +460,8 @@ impl PhysicsWorld {
     /// placement (Task 41.5 P6, I-D4).
     pub fn raycast_filtered(
         &self,
-        origin: nalgebra_glm::Vec3,
-        direction: nalgebra_glm::Vec3,
+        origin: Vec3,
+        direction: Vec3,
         max_distance: f32,
         exclude: Option<RigidBodyHandle>,
     ) -> Option<RayHit> {
@@ -576,14 +576,15 @@ impl Default for PhysicsWorld {
 mod tests {
     use super::*;
     use crate::engine::ecs::components::{Transform, TransformDirty};
+    use crate::engine::math::exact_rot;
+    use glam::{Quat, Vec3};
     use hecs::World;
-    use nalgebra_glm as glm;
 
     /// Helper: spawn a physics entity and register it.
     fn spawn_and_register(
         world: &mut World,
         physics: &mut PhysicsWorld,
-        pos: glm::Vec3,
+        pos: Vec3,
         rb: EcsRigidBody,
         col: EcsCollider,
     ) -> Entity {
@@ -607,7 +608,7 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 5.0),
+            Vec3::new(0.0, 0.0, 5.0),
             EcsRigidBody::dynamic(),
             EcsCollider::cuboid(0.5, 0.5, 0.5),
         );
@@ -629,21 +630,21 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 1.0),
+            Vec3::Z,
             EcsRigidBody::dynamic(),
             EcsCollider::capsule(0.5, 0.4),
         );
         let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
 
-        physics.set_linear_velocity(handle, glm::vec3(1.0, 2.0, 3.0));
+        physics.set_linear_velocity(handle, Vec3::new(1.0, 2.0, 3.0));
         let v = physics.linear_velocity(handle).expect("live handle");
-        assert!((v - glm::vec3(1.0, 2.0, 3.0)).norm() < 1e-5, "{v:?}");
+        assert!((v - Vec3::new(1.0, 2.0, 3.0)).length() < 1e-5, "{v:?}");
 
-        let yaw = glm::quat_angle_axis(0.7, &glm::vec3(0.0, 0.0, 1.0));
+        let yaw = Quat::from_axis_angle(Vec3::Z, 0.7);
         physics.set_rotation(handle, &yaw);
         let rb = &physics.rigid_body_set[handle];
         let back = rotation_from_physics(rb.rotation());
-        let fwd = glm::quat_rotate_vec3(&back, &glm::vec3(1.0, 0.0, 0.0));
+        let fwd = exact_rot::rotate(back, Vec3::X);
         assert!((fwd.y.atan2(fwd.x) - 0.7).abs() < 1e-5);
     }
 
@@ -672,14 +673,14 @@ mod tests {
         let slick = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 1.0),
+            Vec3::Z,
             EcsRigidBody::dynamic(),
             EcsCollider::capsule(0.5, 0.4).with_friction(0.0),
         );
         let rough = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(3.0, 0.0, 1.0),
+            Vec3::new(3.0, 0.0, 1.0),
             EcsRigidBody::dynamic(),
             EcsCollider::cuboid(0.5, 0.5, 0.5).with_friction(0.8),
         );
@@ -708,7 +709,7 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 1.0),
+            Vec3::Z,
             rb,
             EcsCollider::cuboid(0.5, 0.5, 0.5),
         );
@@ -728,7 +729,7 @@ mod tests {
         spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 0.0),
+            Vec3::ZERO,
             EcsRigidBody::fixed(),
             EcsCollider::cuboid(10.0, 10.0, 0.1),
         );
@@ -745,7 +746,7 @@ mod tests {
         spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(1.0, 2.0, 3.0),
+            Vec3::new(1.0, 2.0, 3.0),
             EcsRigidBody::kinematic(),
             EcsCollider::ball(1.0),
         );
@@ -762,7 +763,7 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 0.0),
+            Vec3::ZERO,
             EcsRigidBody::dynamic(),
             EcsCollider::cuboid(1.0, 1.0, 1.0),
         );
@@ -789,7 +790,7 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 10.0),
+            Vec3::new(0.0, 0.0, 10.0),
             EcsRigidBody::dynamic(),
             EcsCollider::ball(0.5),
         );
@@ -817,7 +818,7 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 0.0),
+            Vec3::ZERO,
             EcsRigidBody::fixed(),
             EcsCollider::cuboid(10.0, 10.0, 0.1),
         );
@@ -848,12 +849,12 @@ mod tests {
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 1.0),
+            Vec3::Z,
             rb,
             EcsCollider::ball(0.1),
         );
         let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
-        physics.set_linear_velocity(handle, glm::vec3(6.0, 0.0, 0.0));
+        physics.set_linear_velocity(handle, Vec3::new(6.0, 0.0, 0.0));
         // Exactly one fixed step: prev = spawn pose, curr = 0.1 m along +X.
         physics.step(1.0 / 60.0, &mut world);
         let curr = physics.body_position(handle).unwrap();
@@ -906,18 +907,18 @@ mod tests {
         let locked_e = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 1.0),
+            Vec3::Z,
             locked,
             EcsCollider::capsule(0.5, 0.4),
         );
         let free_e = spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(3.0, 0.0, 1.0),
+            Vec3::new(3.0, 0.0, 1.0),
             EcsRigidBody::dynamic(),
             EcsCollider::ball(0.4),
         );
-        let yaw = glm::quat_angle_axis(0.8, &glm::vec3(0.0, 0.0, 1.0));
+        let yaw = Quat::from_axis_angle(Vec3::Z, 0.8);
         for e in [locked_e, free_e] {
             let handle = world.get::<&EcsRigidBody>(e).unwrap().handle.unwrap();
             physics.set_rotation(handle, &yaw); // prev = identity, curr = yaw
@@ -925,7 +926,7 @@ mod tests {
         physics.present(&mut world, 0.5);
         let yaw_of = |e: Entity| {
             let q = world.get::<&Transform>(e).unwrap().rotation;
-            let fwd = glm::quat_rotate_vec3(&q, &glm::vec3(1.0, 0.0, 0.0));
+            let fwd = exact_rot::rotate(q, Vec3::X);
             fwd.y.atan2(fwd.x)
         };
         assert!(
@@ -956,7 +957,7 @@ mod tests {
         spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 0.0),
+            Vec3::ZERO,
             EcsRigidBody::dynamic(),
             EcsCollider::ball(2.5),
         );
@@ -974,7 +975,7 @@ mod tests {
         spawn_and_register(
             &mut world,
             &mut physics,
-            glm::vec3(0.0, 0.0, 0.0),
+            Vec3::ZERO,
             EcsRigidBody::dynamic(),
             EcsCollider::capsule(1.0, 0.5),
         );
@@ -1002,7 +1003,7 @@ mod tests {
             spawn_and_register(
                 &mut world,
                 &mut physics,
-                glm::vec3(i as f32 * 2.0, 0.0, 5.0),
+                Vec3::new(i as f32 * 2.0, 0.0, 5.0),
                 EcsRigidBody::dynamic(),
                 EcsCollider::cuboid(0.5, 0.5, 0.5),
             );

@@ -3,10 +3,11 @@ use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Transform,
 };
 use crate::engine::ecs::hierarchy::{get_root_entities, set_parent};
+use crate::engine::math::exact_rot;
 use crate::engine::physics::{Collider, PhysicsWorld, RigidBody};
 use crate::engine::scene::load_scene;
+use glam::{Quat, Vec3};
 use hecs::World;
-use nalgebra_glm as glm;
 
 pub const BENCHMARK_SCENE_RELATIVE: &str = "scenes/benchmark.scene";
 const BENCHMARK_SCENE_LEGACY: &str = "scenes/benchmark.scene.ron";
@@ -60,11 +61,12 @@ pub fn spawn_benchmark_scene(
     let reserved = 3 + point_light_count + hierarchy_entity_count + physics_count;
     let mesh_count = config.entity_count.saturating_sub(reserved);
 
-    let camera_rotation = glm::quat_angle_axis(0.37, &glm::vec3(0.0, 1.0, 0.0));
+    let sun = Vec3::new(1.0, -0.35, -1.0);
+    let camera_rotation = Quat::from_axis_angle(Vec3::Y, 0.37);
     spawn_with_guid(
         world,
         (
-            Transform::new(glm::vec3(-90.0, 0.0, 35.0)).with_rotation(camera_rotation),
+            Transform::new(Vec3::new(-90.0, 0.0, 35.0)).with_rotation(camera_rotation),
             Camera {
                 far: 500.0,
                 ..Default::default()
@@ -77,7 +79,7 @@ pub fn spawn_benchmark_scene(
         world,
         (
             DirectionalLight {
-                direction: glm::normalize(&glm::vec3(1.0, -0.35, -1.0)),
+                direction: sun / sun.length(),
                 intensity: 1.3,
                 ..Default::default()
             },
@@ -89,13 +91,13 @@ pub fn spawn_benchmark_scene(
         spawn_with_guid(
             world,
             (
-                Transform::new(glm::vec3(
+                Transform::new(Vec3::new(
                     rng.range_f32(-40.0, 40.0),
                     rng.range_f32(-40.0, 40.0),
                     rng.range_f32(8.0, 20.0),
                 )),
                 PointLight {
-                    color: glm::vec3(
+                    color: Vec3::new(
                         rng.range_f32(0.4, 1.0),
                         rng.range_f32(0.4, 1.0),
                         rng.range_f32(0.4, 1.0),
@@ -112,7 +114,7 @@ pub fn spawn_benchmark_scene(
     spawn_with_guid(
         world,
         (
-            Transform::new(glm::vec3(0.0, 0.0, -0.5)).with_scale(glm::vec3(120.0, 120.0, 1.0)),
+            Transform::new(Vec3::new(0.0, 0.0, -0.5)).with_scale(Vec3::new(120.0, 120.0, 1.0)),
             MeshRenderer {
                 mesh_index: cube_mesh_index,
                 material_index: 0,
@@ -125,22 +127,22 @@ pub fn spawn_benchmark_scene(
     );
 
     for index in 0..mesh_count {
-        let yaw = glm::quat_angle_axis(
+        let yaw = Quat::from_axis_angle(
+            Vec3::Z,
             rng.range_f32(-std::f32::consts::PI, std::f32::consts::PI),
-            &glm::vec3(0.0, 0.0, 1.0),
         );
-        let pitch = glm::quat_angle_axis(rng.range_f32(-0.5, 0.5), &glm::vec3(0.0, 1.0, 0.0));
+        let pitch = Quat::from_axis_angle(Vec3::Y, rng.range_f32(-0.5, 0.5));
         let scale = rng.range_f32(0.4, 1.6);
         spawn_with_guid(
             world,
             (
-                Transform::new(glm::vec3(
+                Transform::new(Vec3::new(
                     rng.range_f32(-55.0, 55.0),
                     rng.range_f32(-55.0, 55.0),
                     rng.range_f32(0.0, 12.0),
                 ))
-                .with_rotation(yaw * pitch)
-                .with_scale(glm::vec3(scale, scale, scale)),
+                .with_rotation(exact_rot::quat_mul(yaw, pitch))
+                .with_scale(Vec3::new(scale, scale, scale)),
                 MeshRenderer {
                     mesh_index: cube_mesh_index,
                     material_index: (index % 8) as usize,
@@ -155,7 +157,7 @@ pub fn spawn_benchmark_scene(
         let root = spawn_with_guid(
             world,
             (
-                Transform::new(glm::vec3(
+                Transform::new(Vec3::new(
                     -35.0 + chain_index as f32 * 2.8,
                     rng.range_f32(-20.0, 20.0),
                     1.5,
@@ -174,16 +176,13 @@ pub fn spawn_benchmark_scene(
             let child = spawn_with_guid(
                 world,
                 (
-                    Transform::new(glm::vec3(
+                    Transform::new(Vec3::new(
                         1.4 + rng.range_f32(-0.2, 0.2),
                         rng.range_f32(-0.3, 0.3),
                         0.9 + rng.range_f32(-0.2, 0.2),
                     ))
-                    .with_rotation(glm::quat_angle_axis(
-                        rng.range_f32(-0.35, 0.35),
-                        &glm::vec3(0.0, 1.0, 0.0),
-                    ))
-                    .with_scale(glm::vec3(0.75, 0.75, 0.75)),
+                    .with_rotation(Quat::from_axis_angle(Vec3::Y, rng.range_f32(-0.35, 0.35)))
+                    .with_scale(Vec3::new(0.75, 0.75, 0.75)),
                     MeshRenderer {
                         mesh_index: cube_mesh_index,
                         material_index: ((chain_index + depth) % 8) as usize,
@@ -202,12 +201,12 @@ pub fn spawn_benchmark_scene(
         spawn_with_guid(
             world,
             (
-                Transform::new(glm::vec3(
+                Transform::new(Vec3::new(
                     -8.0 + (index % 5) as f32 * 1.8,
                     -6.0 + ((index / 5) % 5) as f32 * 1.8,
                     height,
                 ))
-                .with_scale(glm::vec3(0.75, 0.75, 0.75)),
+                .with_scale(Vec3::new(0.75, 0.75, 0.75)),
                 MeshRenderer {
                     mesh_index: cube_mesh_index,
                     material_index: (index % 8) as usize,

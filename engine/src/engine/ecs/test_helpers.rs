@@ -4,8 +4,8 @@
 //! Integration tests in `tests/` cannot access this module — they use
 //! `tests/common/mod.rs` instead.
 
+use glam::{Quat, Vec3};
 use hecs::World;
-use nalgebra_glm as glm;
 
 use super::components::{EntityGuid, Name, Transform};
 use super::hierarchy::set_parent;
@@ -23,22 +23,16 @@ pub fn assert_approx_eq(a: f32, b: f32, epsilon: f32) {
 }
 
 /// Assert two Vec3 values are approximately equal.
-pub fn assert_vec3_approx_eq(a: &glm::Vec3, b: &glm::Vec3, epsilon: f32) {
+pub fn assert_vec3_approx_eq(a: &Vec3, b: &Vec3, epsilon: f32) {
     assert_approx_eq(a.x, b.x, epsilon);
     assert_approx_eq(a.y, b.y, epsilon);
     assert_approx_eq(a.z, b.z, epsilon);
 }
 
 /// Assert two quaternions represent the same rotation (accounting for sign flip).
-pub fn assert_quat_approx_eq(a: &glm::Quat, b: &glm::Quat, epsilon: f32) {
-    let direct = (a.coords.x - b.coords.x).abs()
-        + (a.coords.y - b.coords.y).abs()
-        + (a.coords.z - b.coords.z).abs()
-        + (a.coords.w - b.coords.w).abs();
-    let negated = (a.coords.x + b.coords.x).abs()
-        + (a.coords.y + b.coords.y).abs()
-        + (a.coords.z + b.coords.z).abs()
-        + (a.coords.w + b.coords.w).abs();
+pub fn assert_quat_approx_eq(a: &Quat, b: &Quat, epsilon: f32) {
+    let direct = (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() + (a.w - b.w).abs();
+    let negated = (a.x + b.x).abs() + (a.y + b.y).abs() + (a.z + b.z).abs() + (a.w + b.w).abs();
     assert!(
         direct < epsilon || negated < epsilon,
         "assert_quat_approx_eq failed: {:?} vs {:?}",
@@ -52,7 +46,7 @@ pub fn spawn_named_at(world: &mut World, name: &str, x: f32, y: f32, z: f32) -> 
     world.spawn((
         Name::new(name),
         EntityGuid::new(),
-        Transform::new(glm::vec3(x, y, z)),
+        Transform::new(Vec3::new(x, y, z)),
     ))
 }
 

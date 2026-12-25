@@ -3993,7 +3993,7 @@ fn view_looking_forward() -> AnimViewInfo {
 
 /// A Z-up transform `x` meters straight ahead of the test camera.
 fn ahead(x: f32) -> Transform {
-    Transform::new(nalgebra_glm::vec3(x, 0.0, 0.0))
+    Transform::new(glam::Vec3::new(x, 0.0, 0.0))
 }
 
 fn revision_of(h: &Harness, e: hecs::Entity) -> u64 {
@@ -4178,7 +4178,7 @@ fn bucket_boundaries_have_hysteresis() {
     // Straddle the boundary every frame — the bucket must not move.
     for i in 0..20 {
         let x = if i % 2 == 0 { 36.0 } else { 34.0 };
-        h.world.get::<&mut Transform>(e).unwrap().position = nalgebra_glm::vec3(x, 0.0, 0.0);
+        h.world.get::<&mut Transform>(e).unwrap().position = glam::Vec3::new(x, 0.0, 0.0);
         h.tick();
         assert_eq!(
             bucket_of(&h, e),
@@ -4188,10 +4188,10 @@ fn bucket_boundaries_have_hysteresis() {
     }
 
     // Decisive moves cross the hysteresis band (× / ÷ 1.15) and stick.
-    h.world.get::<&mut Transform>(e).unwrap().position = nalgebra_glm::vec3(50.0, 0.0, 0.0);
+    h.world.get::<&mut Transform>(e).unwrap().position = glam::Vec3::new(50.0, 0.0, 0.0);
     h.tick();
     assert_eq!(bucket_of(&h, e), 2, "50 m is past 35 × 1.15");
-    h.world.get::<&mut Transform>(e).unwrap().position = nalgebra_glm::vec3(20.0, 0.0, 0.0);
+    h.world.get::<&mut Transform>(e).unwrap().position = glam::Vec3::new(20.0, 0.0, 0.0);
     h.tick();
     assert_eq!(bucket_of(&h, e), 1, "20 m is inside 35 ÷ 1.15");
 }
@@ -4209,7 +4209,7 @@ fn entering_the_frustum_forces_an_immediate_evaluation() {
     for _ in 0..4 {
         h.tick();
     }
-    h.world.get::<&mut Transform>(e).unwrap().position = nalgebra_glm::vec3(30.0, 0.0, 0.0);
+    h.world.get::<&mut Transform>(e).unwrap().position = glam::Vec3::new(30.0, 0.0, 0.0);
     let r0 = revision_of(&h, e);
     h.tick();
     assert!(
@@ -4467,7 +4467,7 @@ fn ik_reaches_the_target_and_weight_zero_skips_entirely() {
     let mut targets = IkTargets::default();
     targets.set("arm", Vec3::new(2.0, 1.0, 1.0), Vec3::new(2.0, 1.0, 0.0));
     let e = h.world.spawn((
-        Transform::new(nalgebra_glm::vec3(2.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::new(2.0, 0.0, 0.0)),
         AnimGraphRunner::new(GRAPH),
         SkeletonInstance::from_bones(ik_bones()),
         targets,
@@ -4527,7 +4527,7 @@ fn ik_rewalks_descendants_below_the_chain() {
     // pole yup (1,0,0) → world zup (0,1,0).
     targets.set("arm", Vec3::new(0.0, 1.0, 1.0), Vec3::new(0.0, 1.0, 0.0));
     let e = h.world.spawn((
-        Transform::new(nalgebra_glm::vec3(0.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::ZERO),
         AnimGraphRunner::new(GRAPH),
         SkeletonInstance::from_bones(ik_bones()),
         targets,
@@ -4573,7 +4573,7 @@ fn look_at_runs_end_to_end() {
     // Model yup (5, 2, 0) at the origin entity → world zup (0, 5, 2).
     targets.set("arm", Vec3::new(0.0, 5.0, 2.0), Vec3::ZERO);
     let e = h.world.spawn((
-        Transform::new(nalgebra_glm::vec3(0.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::ZERO),
         AnimGraphRunner::new(GRAPH),
         SkeletonInstance::from_bones(ik_bones()),
         targets,
@@ -4678,7 +4678,7 @@ fn arming_refuses_a_missing_pelvis_bone() {
 /// animated tip at model (0, 2, 0)) and switch the chain fully on.
 fn armed_foot_entity(h: &mut Harness) -> hecs::Entity {
     let e = h.world.spawn((
-        Transform::new(nalgebra_glm::vec3(0.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::ZERO),
         AnimGraphRunner::new(GRAPH),
         SkeletonInstance::from_bones(ik_bones()),
         IkTargets::default(),
@@ -6222,7 +6222,7 @@ fn run_parity(graphs: &[(&str, GraphDoc)], legacy: bool) -> ParityRun {
     targets.set("host_ik", HOST_TARGET, HOST_POLE);
     targets.set("child_ik", CHILD_TARGET, CHILD_POLE);
     let e = h.world.spawn((
-        Transform::new(nalgebra_glm::vec3(0.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::ZERO),
         AnimGraphRunner::new(GRAPH),
         SkeletonInstance::from_bones(ik_bones()),
         targets,
@@ -6349,7 +6349,7 @@ fn locked_foot(bones: Option<&str>) -> (Harness, hecs::Entity) {
         .insert(GRAPH.into(), foot_cast_doc(bones));
     let mut h = Harness::new(assets);
     let e = h.world.spawn((
-        Transform::new(nalgebra_glm::vec3(0.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::ZERO),
         AnimGraphRunner::new(GRAPH),
         SkeletonInstance::from_bones(ik_bones()),
         IkTargets::default(),

@@ -3,9 +3,8 @@
 //! Uses a forked version of transform-gizmo that natively supports Z-up coordinates.
 //! No coordinate conversion is needed - transforms are passed directly.
 
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec3, Vec4};
 use hecs::{Entity, World};
-use nalgebra_glm as glm;
 use transform_gizmo::{
     mint::{Quaternion, RowMatrix4, Vector3, Vector4},
     EnumSet, Gizmo, GizmoConfig, GizmoMode as TGMode, GizmoOrientation as TGOrientation,
@@ -340,11 +339,11 @@ impl GizmoHandler {
             },
             rotation: Quaternion {
                 v: Vector3 {
-                    x: t.rotation.coords.x as f64,
-                    y: t.rotation.coords.y as f64,
-                    z: t.rotation.coords.z as f64,
+                    x: t.rotation.x as f64,
+                    y: t.rotation.y as f64,
+                    z: t.rotation.z as f64,
                 },
-                s: t.rotation.coords.w as f64,
+                s: t.rotation.w as f64,
             },
             scale: Vector3 {
                 x: t.scale.x as f64,
@@ -370,7 +369,7 @@ impl GizmoHandler {
             ToolMode::Translate => {
                 // Only update position, keep original rotation and scale
                 Transform {
-                    position: glm::vec3(
+                    position: Vec3::new(
                         gizmo_transform.translation.x as f32,
                         gizmo_transform.translation.y as f32,
                         gizmo_transform.translation.z as f32,
@@ -381,11 +380,10 @@ impl GizmoHandler {
             }
             ToolMode::Rotate => {
                 // Only update rotation, keep original position and scale
-                // Convert mint quaternion (v.xyz, s=w) to nalgebra_glm (x, y, z, w)
-                // glm::quat takes parameters in order (x, y, z, w), NOT (w, x, y, z)!
+                // A mint quaternion is (v.xyz, s = w).
                 Transform {
                     position: original.position,
-                    rotation: glm::quat(
+                    rotation: Quat::from_xyzw(
                         gizmo_transform.rotation.v.x as f32,
                         gizmo_transform.rotation.v.y as f32,
                         gizmo_transform.rotation.v.z as f32,
@@ -399,7 +397,7 @@ impl GizmoHandler {
                 Transform {
                     position: original.position,
                     rotation: original.rotation,
-                    scale: glm::vec3(
+                    scale: Vec3::new(
                         gizmo_transform.scale.x as f32,
                         gizmo_transform.scale.y as f32,
                         gizmo_transform.scale.z as f32,

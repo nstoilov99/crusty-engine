@@ -95,7 +95,8 @@ src/engine/
 │   └── mod.rs          # InputManager, key/mouse state
 │
 ├── math/           # Math utilities
-│   └── frustum.rs      # Frustum culling
+│   ├── frustum.rs      # Frustum culling
+│   └── exact_rot.rs    # Rotation formulas for `Transform`s (not glam's)
 │
 └── utils/          # General utilities
     ├── coords.rs       # Coordinate conversion helpers
@@ -194,9 +195,9 @@ Entity IDs use `hecs::Entity` directly (no custom allocator). Component storage 
 ```rust
 // Components are plain data structs
 pub struct Transform {
-    pub position: glm::Vec3,
-    pub rotation: glm::Quat,
-    pub scale: glm::Vec3,
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub scale: Vec3,
 }
 
 // Systems use Resources for global state
@@ -273,10 +274,10 @@ All game logic uses Z-up. The `render_adapter` module converts to Y-up at render
 
 ```rust
 // In render_adapter.rs
-pub fn world_matrix_to_render(world_matrix_zup: &glm::Mat4) -> glm::Mat4 {
+pub fn world_matrix_to_render(world_matrix_zup: &Mat4) -> Mat4 {
     let c = get_basis_change_matrix();
-    let c_inv = glm::transpose(&c);  // C is orthogonal
-    c * world_matrix_zup * c_inv
+    let c_inv = c.transpose();  // C is orthogonal
+    c * *world_matrix_zup * c_inv
 }
 ```
 

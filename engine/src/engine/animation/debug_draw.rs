@@ -38,8 +38,7 @@ pub fn submit_skeleton_debug_draws(
         if !skeleton.debug_draw_visible || skeleton.bones.is_empty() {
             continue;
         }
-        let entity_render = transform_cache.get_render(entity);
-        let entity_mat = glam::Mat4::from_cols_slice(entity_render.as_slice());
+        let entity_mat = transform_cache.get_render(entity);
         submit_one(skeleton, &joint_positions(skeleton, entity_mat), buffer);
     }
 }
@@ -65,7 +64,7 @@ pub fn submit_ik_debug_draws(
         if !skeleton.debug_draw_visible || rt.ik.is_empty() {
             continue;
         }
-        let entity_mat = glam::Mat4::from_cols_slice(transform_cache.get_render(entity).as_slice());
+        let entity_mat = transform_cache.get_render(entity);
         for chain in &rt.ik {
             let held = chain
                 .foot
@@ -176,9 +175,8 @@ mod tests {
     fn joints_come_out_in_zup_game_space_where_the_mesh_is_drawn() {
         let skeleton = two_bone_skeleton();
         // Entity sits at game (2, 3, 0) — forward 2, right 3, on the floor.
-        let world_zup = nalgebra_glm::translation(&nalgebra_glm::vec3(2.0, 3.0, 0.0));
-        let render = world_matrix_to_render(&world_zup);
-        let entity = Mat4::from_cols_slice(render.as_slice());
+        let world_zup = glam::Mat4::from_translation(glam::Vec3::new(2.0, 3.0, 0.0));
+        let entity = world_matrix_to_render(&world_zup);
 
         let pos = joint_positions(&skeleton, entity);
         assert_eq!(pos[0], [2.0, 3.0, 0.0]);

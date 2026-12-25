@@ -1698,10 +1698,7 @@ impl System for AnimGraphSystem {
             };
             let pos =
                 match cache {
-                    Some(c) => {
-                        let m = c.get_render(e);
-                        glam::Vec3::new(m[(0, 3)], m[(1, 3)], m[(2, 3)])
-                    }
+                    Some(c) => c.get_render(e).w_axis.truncate(),
                     None => transform
                         .map(|t| {
                             crate::engine::utils::coords::convert_position_zup_to_yup(
@@ -1745,9 +1742,9 @@ impl System for AnimGraphSystem {
                 continue;
             }
             let entity_render = match cache {
-                Some(c) => glam::Mat4::from_cols_slice(c.get_render(e).as_slice()),
+                Some(c) => c.get_render(e),
                 None => transform
-                    .map(|t| glam::Mat4::from_cols_slice(t.model_matrix().as_slice()))
+                    .map(|t| t.model_matrix())
                     .unwrap_or(glam::Mat4::IDENTITY),
             };
             let inv = entity_render.inverse();

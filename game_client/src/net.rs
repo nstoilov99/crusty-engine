@@ -12,7 +12,7 @@ use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::traits::{ConnectionState, NetClient, NetEvent};
-use nalgebra_glm as glm;
+use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::input::action::KeyCode;
@@ -268,7 +268,7 @@ impl NetSession {
             let dt = (server_now.unwrap_or(0).saturating_sub(v.server_time_us) as f32
                 / 1_000_000.0)
                 .min(MAX_EXTRAPOLATE_SECS);
-            let pos = glm::vec3(
+            let pos = Vec3::new(
                 v.pos[0] + v.vel[0] * dt,
                 v.pos[1] + v.vel[1] * dt,
                 v.pos[2] + v.vel[2] * dt - 0.5 * gravity * dt * dt,
@@ -282,7 +282,7 @@ impl NetSession {
                 }
                 None => {
                     let e = world.spawn((
-                        Transform::new(pos).with_scale(glm::vec3(0.25, 0.25, 0.25)),
+                        Transform::new(pos).with_scale(Vec3::new(0.25, 0.25, 0.25)),
                         MeshRenderer {
                             mesh_path: PRIMITIVE_SPHERE.to_string(),
                             ..Default::default()

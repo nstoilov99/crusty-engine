@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use nalgebra_glm as glm;
+use glam::Vec3;
 use node_graph_types::{
     Edge, GraphDoc, GraphRealm, NodeInst, PropValue, EVENT_BEGIN_PLAY_TYPE_ID, EVENT_TICK_TYPE_ID,
     EXEC_IN_PIN, EXEC_OUT_PIN,
@@ -373,12 +373,12 @@ impl Harness {
     fn spawn_runner(&mut self, name: &str, graph: &str) -> hecs::Entity {
         self.world.spawn((
             Name(name.to_string()),
-            Transform::new(glm::vec3(0.0, 0.0, 0.0)),
+            Transform::new(Vec3::ZERO),
             GraphRunner::new(graph),
         ))
     }
 
-    fn position(&self, e: hecs::Entity) -> glm::Vec3 {
+    fn position(&self, e: hecs::Entity) -> Vec3 {
         self.world.get::<&Transform>(e).unwrap().position
     }
 
@@ -398,7 +398,7 @@ impl Harness {
     /// clears the world and respawns from serialized data, so anything not
     /// serialized is gone. Reproduced here without the editor's file I/O.
     fn simulate_snapshot_restore(&mut self) {
-        let saved: Vec<(String, GraphRunner, glm::Vec3)> = self
+        let saved: Vec<(String, GraphRunner, Vec3)> = self
             .world
             .query::<(&Name, &GraphRunner, &Transform)>()
             .iter()
@@ -538,11 +538,7 @@ fn the_realm_gate_refuses_a_server_graph_on_a_client() {
     let why = rt.disabled.clone().expect("a refusal, with a reason");
     assert!(why.contains("Server"), "the reason names the realm: {why}");
     drop(rt);
-    assert_eq!(
-        h.position(refused),
-        glm::vec3(0.0, 0.0, 0.0),
-        "and nothing ran"
-    );
+    assert_eq!(h.position(refused), Vec3::ZERO, "and nothing ran");
 
     // A Shared/Client graph beside it is unaffected — the gate is per
     // instance, not per app.
@@ -832,7 +828,7 @@ fn nothing_runs_in_edit_mode() {
     let e = h.spawn_runner("Idle", "graphs/t.graph");
     h.ticks(10);
     assert!(h.world.get::<&GraphRuntime>(e).is_err(), "not even armed");
-    assert_eq!(h.position(e), glm::vec3(0.0, 0.0, 0.0));
+    assert_eq!(h.position(e), Vec3::ZERO);
 }
 
 /// A disabled runner is attached but inert — and re-enabling it arms it,
@@ -1068,7 +1064,7 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
     let owner = h.spawn_runner("Spawner", "graphs/spawn.graph");
 
     h.tick(1.0 / 60.0);
-    let spawned: Vec<glm::Vec3> = h
+    let spawned: Vec<Vec3> = h
         .world
         .query::<(&Name, &Transform)>()
         .iter()
@@ -1374,7 +1370,7 @@ fn the_committed_demo_shows_all_three_behaviours() {
         disabled.is_none(),
         "the demo compiles and runs: {disabled:?}"
     );
-    let mut cubes: Vec<(hecs::Entity, glm::Vec3)> = h
+    let mut cubes: Vec<(hecs::Entity, Vec3)> = h
         .world
         .query::<(&Name, &Transform)>()
         .iter()

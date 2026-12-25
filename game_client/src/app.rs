@@ -623,7 +623,7 @@ impl App {
         game_world.resources_mut().insert(asset_manager.clone());
 
         let mut physics_world = PhysicsWorld::new();
-        physics_world.set_gravity(nalgebra_glm::vec3(0.0, 0.0, project_config.gravity_z));
+        physics_world.set_gravity(glam::Vec3::new(0.0, 0.0, project_config.gravity_z));
         physics_world.set_timestep(1.0 / project_config.fixed_timestep_hz.max(1.0));
         // Bodies are registered by the world-population helper after the
         // scene loads, not here.
@@ -7535,7 +7535,7 @@ impl App {
     fn apply_project_settings(&mut self) {
         let pc = self.editor.ui.settings.project.clone();
         if let Some(physics) = self.core.game_world.resource_mut::<PhysicsWorld>() {
-            physics.set_gravity(nalgebra_glm::vec3(0.0, 0.0, pc.gravity_z));
+            physics.set_gravity(glam::Vec3::new(0.0, 0.0, pc.gravity_z));
             physics.set_timestep(1.0 / pc.fixed_timestep_hz.max(1.0));
         }
         let cfg = &mut self.core.world_streamer.config;
@@ -8725,11 +8725,11 @@ impl App {
             }
             let render_mat = cache.get_render(entity);
 
-            let pos = glam::Vec3::new(render_mat[(0, 3)], render_mat[(1, 3)], render_mat[(2, 3)]);
+            let pos = render_mat.w_axis.truncate();
             let forward = glam::Vec3::new(
-                -render_mat[(0, 2)],
-                -render_mat[(1, 2)],
-                -render_mat[(2, 2)],
+                -render_mat.z_axis.x,
+                -render_mat.z_axis.y,
+                -render_mat.z_axis.z,
             );
 
             self.editor.viewport.camera.position = pos;

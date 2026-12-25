@@ -3673,7 +3673,8 @@ an independent review for part 2.
   as `graph_scripting`'s does, would let a project leave it out.
 - **D5 CI lints the offline client and checks its dependencies** on Linux,
   for the dependencies of every system (`scripts/lint_offline_deps.sh`).
-  Its feature set has one name, `no-net-defaults`, which is also part of `default`.
+  Its feature set has one name, `base` (renamed in M12.2), which is also part
+  of `default`.
 - **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
   HUD without networking was built and never drew.
 
@@ -3718,10 +3719,14 @@ Gotchas.
 - **D1 `line-tables-only` for the workspace, no debug info for the rest**
   (`[profile.dev]` in the root `Cargo.toml`). The two patched crates in
   `crates/` are not workspace members, so they count as the rest.
-- **D2 A debugger no longer shows variables.** Whoever needs them sets
-  `CARGO_PROFILE_DEV_DEBUG=full` for that build. Rejected: a second profile,
-  which would be one more set of artifacts for the same thing.
+- **D2 A debugger no longer shows variables.** Whoever needs them in the
+  workspace's code sets
+  `CARGO_PROFILE_DEV_DEBUG=full` for that build. It leaves a second copy of
+  the workspace's crates. Rejected: a second profile, which would compile
+  every dependency again too.
 - **D3 The optimisation levels are unchanged.** They were not measured.
+- **D4 M12.1's feature `base` is now `no-net-defaults`**: the export code calls
+  other features its base.
 
 **Acceptance**
 
@@ -3737,6 +3742,56 @@ nothing wrong with the profile, four corrections to these docs, all taken.
 
 - **The saving on Windows was not measured.** Debug info is in separate PDB
   files there.
+
+### M12.3 One math library
+**Status:** ✅ **Complete** (2026-12-25), in
+[#33](https://github.com/nstoilov99/crusty-engine/pull/33).
+
+**Goal:** `glam` only. `nalgebra-glm` pulled a second `nalgebra` and `simba`.
+
+About 650 uses in 40 files moved to `glam`. `Cargo.lock` went from 700 to 697
+packages.
+
+**What the roadmap did not say:** the two libraries do not give the same
+numbers. On random inputs, quaternion to matrix differs in 96% of cases,
+rotating a vector in 97%, a quaternion product in 76% and normalizing a vector
+in 54%, mostly in the last bit. The golden images have no tolerance, so a
+plain translation would have needed a re-bless.
+
+**Decisions**
+
+- **D1 `math::exact_rot` holds the formulas for a `Transform`'s rotation**, which give
+  what nalgebra gave, bit for bit. Rejected: glam's operators and new goldens,
+  which changes math and needs the owner; a module with the old function
+  names, which would keep them alive.
+- **D2 Quaternions are still not normalized on load.** In a `Transform`, one
+  of another length scales the matrix by its square, as before.
+- **D3 Rapier keeps its own `nalgebra`**, behind `physics_adapter`.
+- **D4 The Inspector's rotation fields keep a bug** found on the way (see the
+  ledger): fixing it is not a change of library.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| `nalgebra-glm` is gone from `Cargo.lock`, and `nalgebra` appears once | **Verified live**; `simba` too |
+| Every golden image is unchanged, with no re-bless | **Verified live**: 8 of 8 scenarios, every counter too |
+| All tests pass, including the WASM parity suite | **Proven by tests**; the WASM parity test **verified live** against a local SpacetimeDB 2.16.3 (CI does not run it). It covers `game_shared`, which used `glam` before |
+| Old and new give the same bits | **Proven by tests** on 200,000 random inputs for every function that reaches a picture, a file or a saved number (in the first commit, while both were there); checksums of the old results stay as a test. One known difference: the determinant, of which the cooker uses the sign, is rounded differently, so the winding of a mesh scaled to nearly nothing (1e-8 on one axis) can change |
+| Cooked collision is the same | **Verified live**: `main`, `locomotion_demo` and `greybox` cooked with the old and the new build, 91 files byte-identical |
+| The editor shows the same | **Verified live**: `--dump-ui` of the five editor scenarios is byte-identical |
+
+**Review notes.** A plan challenge (Claude Opus) before any code found that a
+plain translation would change the goldens, and gave the formulas. An
+independent review of the diff (GPT Sol) had four findings: a test input, two
+statements in the docs and the missing parity run are fixed; the determinant's
+rounding is kept and recorded above.
+
+**Deferred ledger**
+
+- **The Inspector's rotation fields:** it shows the angles about Z, Y and X in
+  the fields X, Y and Z, and reads the fields as X, Y and Z. Editing one field
+  of an entity turned about X or Z changes its whole rotation.
 
 ---
 

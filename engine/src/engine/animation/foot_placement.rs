@@ -27,7 +27,7 @@ use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
 use crate::engine::utils::coords::{convert_position_yup_to_zup, convert_position_zup_to_yup};
-use nalgebra_glm as glm;
+use glam::Vec3;
 
 /// Tuning constants for I-D4, in one place. World units ≈ meters.
 /// Ray start height above the animated foot (covers a raised step).
@@ -326,9 +326,9 @@ impl System for FootPlacementSystem {
             // cache (the accepted render-path latency), the entity's own
             // `Transform` without one (tests).
             let entity_render = match cache {
-                Some(c) => glam::Mat4::from_cols_slice(c.get_render(e).as_slice()),
+                Some(c) => c.get_render(e),
                 None => transform
-                    .map(|t| glam::Mat4::from_cols_slice(t.model_matrix().as_slice()))
+                    .map(|t| t.model_matrix())
                     .unwrap_or(glam::Mat4::IDENTITY),
             };
             // No `RigidBody` on the rig or its parent ⇒ no exclusion
@@ -345,12 +345,7 @@ impl System for FootPlacementSystem {
             // but only when the entity is already far/small on screen.
             let active = physics.is_some() && rt.throttle.bucket == 0;
             let mut cast = |origin: glam::Vec3| {
-                let hit = physics?.raycast_filtered(
-                    glm::vec3(origin.x, origin.y, origin.z),
-                    glm::vec3(0.0, 0.0, -1.0),
-                    RAY_LENGTH,
-                    exclude,
-                )?;
+                let hit = physics?.raycast_filtered(origin, Vec3::NEG_Z, RAY_LENGTH, exclude)?;
                 Some((
                     glam::Vec3::new(hit.point.x, hit.point.y, hit.point.z),
                     glam::Vec3::new(hit.normal.x, hit.normal.y, hit.normal.z),

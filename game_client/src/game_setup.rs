@@ -2,9 +2,9 @@
 //!
 //! Extracts setup code from main.rs for better organization.
 
+use glam::{Quat, Vec3};
 use hecs::Entity;
 use hecs::World;
-use nalgebra_glm as glm;
 use rust_engine::assets::AssetManager;
 #[cfg(feature = "editor")]
 use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
@@ -74,17 +74,17 @@ pub fn load_assets(
 pub fn create_default_scene(world: &mut World, mesh_index: usize) {
     // Spawn Camera entity
     world.spawn((
-        Transform::new(glm::vec3(0.0, 5.0, 10.0)),
+        Transform::new(Vec3::new(0.0, 5.0, 10.0)),
         Camera::default(),
         Name::new("Main Camera"),
     ));
 
     // Spawn Duck entity with 180° rotation around X-axis to flip upside-down models
-    let flip_rotation = glm::quat_angle_axis(std::f32::consts::PI, &glm::vec3(1.0, 0.0, 0.0));
+    let flip_rotation = Quat::from_axis_angle(Vec3::X, std::f32::consts::PI);
     world.spawn((
-        Transform::new(glm::vec3(0.0, 0.0, 0.0))
+        Transform::new(Vec3::ZERO)
             .with_rotation(flip_rotation)
-            .with_scale(glm::vec3(0.01, 0.01, 0.01)),
+            .with_scale(Vec3::new(0.01, 0.01, 0.01)),
         MeshRenderer {
             mesh_index,
             material_index: 0,
@@ -96,8 +96,8 @@ pub fn create_default_scene(world: &mut World, mesh_index: usize) {
     // Spawn Directional Light
     world.spawn((
         EcsDirectionalLight {
-            direction: glm::vec3(0.0, -1.0, -1.0),
-            color: glm::vec3(1.0, 1.0, 1.0),
+            direction: Vec3::new(0.0, -1.0, -1.0),
+            color: Vec3::ONE,
             intensity: 1.0,
             ..Default::default()
         },
@@ -133,7 +133,7 @@ pub fn load_or_create_scene(
 
 /// Configuration for spawning a physics test object
 pub struct PhysicsObjectConfig {
-    pub position: glm::Vec3,
+    pub position: Vec3,
     pub scale: f32,
     pub mass: f32,
     pub restitution: f32,
@@ -152,7 +152,7 @@ fn spawn_physics_object(world: &mut World, config: PhysicsObjectConfig) {
     };
 
     world.spawn((
-        Transform::new(config.position).with_scale(glm::vec3(
+        Transform::new(config.position).with_scale(Vec3::new(
             config.scale,
             config.scale,
             config.scale,
@@ -175,7 +175,7 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
     // Ground plane (static - never moves)
     // In Z-up: ground is at Z = -0.5
     world.spawn((
-        Transform::new(glm::vec3(0.0, 0.0, -0.5)).with_scale(glm::vec3(10.0, 1.0, 10.0)),
+        Transform::new(Vec3::new(0.0, 0.0, -0.5)).with_scale(Vec3::new(10.0, 1.0, 10.0)),
         MeshRenderer {
             mesh_index: plane_mesh,
             material_index: 0,
@@ -190,7 +190,7 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
     // In Z-up: objects spawn at Z heights (3.0, 5.0, 7.0) and fall in -Z direction
     let cubes = [
         PhysicsObjectConfig {
-            position: glm::vec3(0.0, 0.0, 3.0), // Z-up: height is Z
+            position: Vec3::new(0.0, 0.0, 3.0), // Z-up: height is Z
             scale: 0.5,
             mass: 1.0,
             restitution: 0.7,
@@ -199,7 +199,7 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
             name: "FallingCube1",
         },
         PhysicsObjectConfig {
-            position: glm::vec3(1.0, 0.5, 5.0), // Z-up: height is Z
+            position: Vec3::new(1.0, 0.5, 5.0), // Z-up: height is Z
             scale: 0.4,
             mass: 0.5,
             restitution: 0.5,
@@ -208,7 +208,7 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
             name: "FallingCube2",
         },
         PhysicsObjectConfig {
-            position: glm::vec3(-1.0, 0.0, 7.0), // Z-up: height is Z
+            position: Vec3::new(-1.0, 0.0, 7.0), // Z-up: height is Z
             scale: 0.6,
             mass: 2.0,
             restitution: 0.9,

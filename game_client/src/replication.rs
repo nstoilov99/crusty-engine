@@ -13,8 +13,8 @@ use game_shared::components::NetProxy;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{CoarseState, EntityKind, EntityState, WorldSnapshot};
 use game_shared::net::schema::{derive_proxy_guid, REALM_ID, TOMBSTONE_TTL_SECS};
+use glam::{Quat, Vec3};
 use hecs::World;
-use nalgebra_glm as glm;
 use rust_engine::engine::animation::graph::AnimGraphRunner;
 use rust_engine::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform};
 use rust_engine::engine::ecs::hierarchy::{despawn_recursive, set_parent};
@@ -36,7 +36,7 @@ fn spawn_character_rig(world: &mut World, owner: hecs::Entity) {
     let cfg = MotionConfig::default();
     let foot_offset = cfg.capsule_half_seg + cfg.capsule_radius + cfg.skin;
     let rig = world.spawn((
-        Transform::new(glm::vec3(0.0, 0.0, -foot_offset)),
+        Transform::new(Vec3::new(0.0, 0.0, -foot_offset)),
         MeshRenderer {
             mesh_path: "Defeated.mesh".to_string(),
             material_paths: vec![
@@ -539,7 +539,7 @@ impl Replication {
     fn spawn_coarse_proxy(&mut self, world: &mut World, c: &CoarseState) {
         let label = proxy_label(c.kind);
         let entity = world.spawn((
-            Transform::new(glm::vec3(c.pos[0], c.pos[1], c.pos[2])),
+            Transform::new(Vec3::new(c.pos[0], c.pos[1], c.pos[2])),
             Name::new(format!("{label} {} (far)", c.entity_id)),
             EntityGuid(derive_proxy_guid(REALM_ID, c.entity_id, c.generation)),
             NetProxy {
@@ -587,8 +587,8 @@ fn attach_proxy_visual(world: &mut World, entity: hecs::Entity, kind: EntityKind
 }
 
 fn transform_from(s: &EntityState) -> Transform {
-    Transform::new(glm::vec3(s.pos[0], s.pos[1], s.pos[2]))
-        .with_rotation(glm::quat_angle_axis(s.yaw, &glm::vec3(0.0, 0.0, 1.0)))
+    Transform::new(Vec3::new(s.pos[0], s.pos[1], s.pos[2]))
+        .with_rotation(Quat::from_axis_angle(Vec3::Z, s.yaw))
 }
 
 fn write_transform(world: &mut World, entity: hecs::Entity, s: &EntityState) {
@@ -597,8 +597,8 @@ fn write_transform(world: &mut World, entity: hecs::Entity, s: &EntityState) {
 
 fn write_pose(world: &mut World, entity: hecs::Entity, pos: [f32; 3], yaw: f32) {
     if let Ok(mut t) = world.get::<&mut Transform>(entity) {
-        t.position = glm::vec3(pos[0], pos[1], pos[2]);
-        t.rotation = glm::quat_angle_axis(yaw, &glm::vec3(0.0, 0.0, 1.0));
+        t.position = Vec3::new(pos[0], pos[1], pos[2]);
+        t.rotation = Quat::from_axis_angle(Vec3::Z, yaw);
     } else {
         return;
     }

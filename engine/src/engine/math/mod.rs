@@ -1,6 +1,7 @@
 //! Math utilities for the engine
 
 pub mod aabb;
+pub mod exact_rot;
 pub mod frustum;
 
 pub use aabb::Aabb;

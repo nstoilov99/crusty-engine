@@ -37,6 +37,26 @@ let world_zup = parent.local_matrix_zup() * child.local_matrix_zup();
 let render_matrix = world_matrix_to_render(&world_zup);
 ```
 
+### Rotate a `Transform` With `math::exact_rot` (M12.3)
+
+- **For a `Transform`'s rotation use `exact_rot::{rotate, quat_mul,
+  quat_to_mat3, euler_angles_zyx}`, not `q * v`, `a * b`, `Mat4::from_quat`
+  or `to_euler`:** world matrices, the camera, a character's heading, cooked
+  collision and the Inspector. glam's formulas round differently. For a
+  quaternion that is not of unit length the results differ altogether:
+  `quat_to_mat3` scales by the squared length and glam's matrix does not.
+  Nothing normalizes what scenes, prefabs and graph scripts hold.
+- **Animation is the exception:** sampling, skinning and IK use glam's
+  formulas, and so does `convert_transform_zup_to_yup`. Their goldens were
+  made that way, so do not "fix" them.
+- **What notices a mistake:** the goldens, which have no tolerance, on what is
+  drawn. Nothing does for cooked collision or a number that is saved or shown.
+- **`v.normalize()` rounds differently from `v / v.length()`** (it multiplies
+  by the reciprocal). The light direction is computed the second way.
+- **Matrix products, `transpose`, `dot`, `cross`, `length` and
+  `Quat::from_axis_angle(Vec3::Z, a)` are safe.** `Quat::from_rotation_z(a)`
+  writes +0 where the other writes -0, which shows in a saved scene.
+
 ## ECS Patterns
 
 ### Components Are Data Only
@@ -149,8 +169,8 @@ let material_index = material_manager.add(material);
 ```rust
 // Direction points FROM light TO scene (like sun rays)
 let sun = DirectionalLight {
-    direction: glm::vec3(0.5, -0.5, -1.0).normalize(),  // Z-up space
-    color: glm::vec3(1.0, 0.98, 0.95),
+    direction: Vec3::new(0.5, -0.5, -1.0).normalize(),  // Z-up space
+    color: Vec3::new(1.0, 0.98, 0.95),
     intensity: 2.0,
 };
 ```
@@ -317,17 +337,17 @@ f32. Never "simplify" the cast path back to f32.
 
 ## Serialization Patterns
 
-### Custom Serde for nalgebra-glm
+### Serde for Vectors and Quaternions
 
 ```rust
-// nalgebra types need custom serialization
+// Written as (x: …, y: …, z: …): glam's own serde writes a tuple
 #[derive(Serialize, Deserialize)]
 pub struct Transform {
     #[serde(with = "vec3_serde")]
-    pub position: glm::Vec3,
+    pub position: Vec3,
 
     #[serde(with = "quat_serde")]
-    pub rotation: glm::Quat,
+    pub rotation: Quat,
 }
 ```
 
@@ -1178,10 +1198,15 @@ pub struct EntityRef {
   removes everything. All of them take `--dry-run`.
 - **Debug builds have line tables only**, and dependencies have no debug
   info. Backtraces show file and line in the workspace's code, but a debugger
-  shows no variables. For one build with them:
-  `CARGO_PROFILE_DEV_DEBUG=full cargo build -p game_client`. Build scripts
-  and proc macros have no debug info either way; they need
-  `CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG=full` as well.
+  shows no variables. For one build with them in the workspace's code:
+  `CARGO_PROFILE_DEV_DEBUG=full cargo build -p game_client`. That leaves a
+  full-debug copy of the workspace's crates beside the normal one;
+  `cargo clean --workspace` removes both. The workspace's own build scripts
+  and proc macros need `CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG=full` as well.
+- **To step into a dependency** (Rapier, vulkano), its debug info has to be
+  asked for too, which compiles every dependency again: `cargo build -p
+  game_client --config 'profile.dev.debug="full"' --config
+  'profile.dev.package."*".debug="full"'`.
 
 ## Performance Gotchas
 
@@ -1298,10 +1323,10 @@ fn test_damage_system() {
 // Test coordinate conversion round-trip
 #[test]
 fn test_coordinate_conversion() {
-    let pos_zup = glm::vec3(1.0, 2.0, 3.0);
+    let pos_zup = Vec3::new(1.0, 2.0, 3.0);
     let pos_yup = position_to_render(&pos_zup);
     // Verify mapping: X→-Z, Y→X, Z→Y
-    assert_eq!(pos_yup, glm::vec3(2.0, 3.0, -1.0));
+    assert_eq!(pos_yup, Vec3::new(2.0, 3.0, -1.0));
 }
 ```
 

@@ -19,7 +19,7 @@ fn smoke_test_50_entities_roundtrip() {
         let entity = world.spawn((
             Name::new(format!("Mesh_{}", i)),
             EntityGuid::new(),
-            Transform::new(nalgebra_glm::vec3(i as f32, 0.0, 0.0)),
+            Transform::new(glam::Vec3::new(i as f32, 0.0, 0.0)),
             MeshRenderer::default(),
         ));
         roots.push(entity);
@@ -30,7 +30,7 @@ fn smoke_test_50_entities_roundtrip() {
         let entity = world.spawn((
             Name::new(format!("Phys_{}", i)),
             EntityGuid::new(),
-            Transform::new(nalgebra_glm::vec3(0.0, i as f32, 5.0)),
+            Transform::new(glam::Vec3::new(0.0, i as f32, 5.0)),
             RigidBody::dynamic(),
             Collider::cuboid(0.5, 0.5, 0.5),
         ));
@@ -42,7 +42,7 @@ fn smoke_test_50_entities_roundtrip() {
         let entity = world.spawn((
             Name::new(format!("PointLight_{}", i)),
             EntityGuid::new(),
-            Transform::new(nalgebra_glm::vec3(0.0, 0.0, 10.0 + i as f32)),
+            Transform::new(glam::Vec3::new(0.0, 0.0, 10.0 + i as f32)),
             PointLight::default(),
         ));
         roots.push(entity);
@@ -71,14 +71,14 @@ fn smoke_test_50_entities_roundtrip() {
         let parent = world.spawn((
             Name::new(format!("HParent_{}", i)),
             EntityGuid::new(),
-            Transform::new(nalgebra_glm::vec3(i as f32 * 3.0, 0.0, 0.0)),
+            Transform::new(glam::Vec3::new(i as f32 * 3.0, 0.0, 0.0)),
         ));
         roots.push(parent);
 
         let child = world.spawn((
             Name::new(format!("HChild_{}", i)),
             EntityGuid::new(),
-            Transform::new(nalgebra_glm::vec3(0.0, 1.0, 0.0)),
+            Transform::new(glam::Vec3::Y),
         ));
         set_parent(&mut world, child, parent);
     }
@@ -87,7 +87,7 @@ fn smoke_test_50_entities_roundtrip() {
     let varied = world.spawn((
         Name::new("VarCapsule"),
         EntityGuid::new(),
-        Transform::new(nalgebra_glm::vec3(100.0, 0.0, 0.0)),
+        Transform::new(glam::Vec3::new(100.0, 0.0, 0.0)),
         RigidBody::kinematic(),
         Collider::capsule(1.0, 0.5),
     ));

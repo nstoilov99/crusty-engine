@@ -1669,7 +1669,6 @@ dependencies = [
  "glam 0.29.3",
  "hecs",
  "log",
- "nalgebra-glm",
  "parking_lot",
  "puffin",
  "ron",
@@ -2752,21 +2751,6 @@ dependencies = [
 
 [[package]]
 name = "nalgebra"
-version = "0.32.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5c17de023a86f59ed79891b2e5d5a94c705dbe904a5b5c9c952ea6221b03e4"
-dependencies = [
- "approx 0.5.1",
- "matrixmultiply",
- "num-complex",
- "num-rational",
- "num-traits",
- "simba 0.8.1",
- "typenum",
-]
-
-[[package]]
-name = "nalgebra"
 version = "0.33.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26aecdf64b707efd1310e3544d709c5c0ac61c13756046aaaba41be5c4f66a3b"
@@ -2777,20 +2761,8 @@ dependencies = [
  "num-complex",
  "num-rational",
  "num-traits",
- "simba 0.9.1",
+ "simba",
  "typenum",
-]
-
-[[package]]
-name = "nalgebra-glm"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e68879ff227a94627e63bbd518b4f82b8f0cc56bb01a498251507de6d1c412d6"
-dependencies = [
- "approx 0.5.1",
- "nalgebra 0.32.6",
- "num-traits",
- "simba 0.8.1",
 ]
 
 [[package]]
@@ -3535,12 +3507,12 @@ dependencies = [
  "ena",
  "hashbrown 0.15.5",
  "log",
- "nalgebra 0.33.2",
+ "nalgebra",
  "num-derive",
  "num-traits",
  "ordered-float",
  "rstar",
- "simba 0.9.1",
+ "simba",
  "slab",
  "spade",
  "thiserror 2.0.17",
@@ -3560,12 +3532,12 @@ dependencies = [
  "ena",
  "hashbrown 0.15.5",
  "log",
- "nalgebra 0.33.2",
+ "nalgebra",
  "num-derive",
  "num-traits",
  "ordered-float",
  "rstar",
- "simba 0.9.1",
+ "simba",
  "slab",
  "spade",
  "thiserror 2.0.17",
@@ -3938,14 +3910,14 @@ dependencies = [
  "crossbeam",
  "downcast-rs 2.0.2",
  "log",
- "nalgebra 0.33.2",
+ "nalgebra",
  "num-derive",
  "num-traits",
  "ordered-float",
  "parry3d",
  "profiling",
  "rustc-hash 2.1.1",
- "simba 0.9.1",
+ "simba",
  "thiserror 2.0.17",
 ]
 
@@ -4213,7 +4185,6 @@ dependencies = [
  "kira",
  "log",
  "mint",
- "nalgebra-glm",
  "node_graph_exec",
  "node_graph_macros",
  "node_graph_types",
@@ -4601,19 +4572,6 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
-]
-
-[[package]]
-name = "simba"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "061507c94fc6ab4ba1c9a0305018408e312e17c041eb63bef8aa726fa33aceae"
-dependencies = [
- "approx 0.5.1",
- "num-complex",
- "num-traits",
- "paste",
- "wide",
 ]
 
 [[package]]

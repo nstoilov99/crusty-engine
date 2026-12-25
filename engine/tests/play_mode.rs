@@ -21,18 +21,15 @@ fn setup_test_world() -> (GameWorld, Vec<hecs::Entity>) {
 
     let parent = game_world.spawn((
         Name::new("Parent"),
-        Transform::new(nalgebra_glm::vec3(1.0, 2.0, 3.0)),
+        Transform::new(glam::Vec3::new(1.0, 2.0, 3.0)),
     ));
 
-    let child = game_world.spawn((
-        Name::new("Child"),
-        Transform::new(nalgebra_glm::vec3(0.0, 1.0, 0.0)),
-    ));
+    let child = game_world.spawn((Name::new("Child"), Transform::new(glam::Vec3::Y)));
     set_parent(game_world.hecs_mut(), child, parent);
 
     let physics_entity = game_world.spawn((
         Name::new("PhysBox"),
-        Transform::new(nalgebra_glm::vec3(0.0, 0.0, 5.0)),
+        Transform::new(glam::Vec3::new(0.0, 0.0, 5.0)),
         RigidBody::dynamic(),
         Collider::cuboid(0.5, 0.5, 0.5),
     ));
