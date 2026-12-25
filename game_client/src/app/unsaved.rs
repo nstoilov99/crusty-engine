@@ -33,7 +33,7 @@ fn dirty_keys<T>(
 }
 
 fn exit_message(unsaved: &[String]) -> String {
-    let mut lines = vec!["Save changes before closing?".to_string(), String::new()];
+    let mut lines = vec!["Save changes before exiting?".to_string(), String::new()];
     lines.extend(unsaved.iter().take(LISTED).cloned());
     if unsaved.len() > LISTED {
         lines.push(format!("and {} more", unsaved.len() - LISTED));
@@ -54,58 +54,38 @@ pub(super) fn is_document(tab: &str) -> bool {
 
 /// The document a dock tab shows; `None` for scenes and side panels.
 fn document_of(tab: &str) -> Option<Document> {
-    use SecondaryWindowKind as K;
     dock_crusty::parse_tab(tab)?
         .to_window_kind()
-        .filter(|(kind, _)| {
-            matches!(
-                kind,
-                K::Mesh | K::Graph | K::Curve | K::BlendSpace | K::InputAction | K::InputContext
-            )
-        })
-}
-
-/// Title of the question before a document closes.
-fn close_title(kind: SecondaryWindowKind) -> &'static str {
-    use SecondaryWindowKind as K;
-    match kind {
-        K::Mesh => "Unsaved Mesh",
-        K::Graph => "Unsaved Graph",
-        K::Curve => "Unsaved Curve",
-        K::BlendSpace => "Unsaved Blend Space",
-        K::InputAction => "Unsaved Input Action",
-        K::InputContext => "Unsaved Mapping Context",
-        _ => "Unsaved Changes",
-    }
+        .filter(|(kind, _)| kind.document_name().is_some())
 }
 
 fn tab_of((kind, key): &Document) -> Option<String> {
-    use SecondaryWindowKind as K;
-    let key = key.clone();
-    let tab = match kind {
-        K::Mesh => EditorTab::MeshEditor(key),
-        K::Graph => EditorTab::GraphEditor(key),
-        K::Curve => EditorTab::CurveEditor(key),
-        K::BlendSpace => EditorTab::BlendSpace(key),
-        K::InputAction => EditorTab::InputActionEditor(key),
-        K::InputContext => EditorTab::InputContextEditor(key),
-        _ => return None,
-    };
+    let tab = EditorTab::from_window_kind(*kind, key.clone())?;
     Some(dock_crusty::tab_id(&tab))
 }
 
 impl App {
     /// Open documents with unsaved edits.
     fn dirty_documents(&self) -> Vec<Document> {
+        self.documents_to_save(false)
+    }
+
+    /// Open documents that would lose something: with `mid_edit` also those
+    /// in a drag or a field edit, which marks them dirty only when it ends.
+    fn documents_to_save(&self, mid_edit: bool) -> Vec<Document> {
         use SecondaryWindowKind as K;
         let scene = &self.editor.scene;
         let actions = &scene.input_action_editor.open_actions;
         let contexts = &scene.input_context_editor.open_contexts;
         dirty_keys(K::Mesh, &scene.mesh_editors, |d| d.dirty)
-            .chain(dirty_keys(K::Graph, &scene.graph_editors, |d| d.dirty))
-            .chain(dirty_keys(K::Curve, &scene.curve_editors, |d| d.dirty))
+            .chain(dirty_keys(K::Graph, &scene.graph_editors, |d| {
+                d.dirty || (mid_edit && d.gesture_in_flight())
+            }))
+            .chain(dirty_keys(K::Curve, &scene.curve_editors, |d| {
+                d.dirty || (mid_edit && d.gesture_in_flight())
+            }))
             .chain(dirty_keys(K::BlendSpace, &scene.blend_space_editors, |d| {
-                d.dirty
+                d.dirty || (mid_edit && d.gesture_in_flight())
             }))
             .chain(dirty_keys(K::InputAction, actions, |d| d.dirty))
             .chain(dirty_keys(K::InputContext, contexts, |d| d.dirty))
@@ -121,13 +101,16 @@ impl App {
         !self.dirty_documents().is_empty()
     }
 
-    /// Scene tabs with unsaved edits, the active one first. While the game
-    /// runs, the active scene's edits are the ones made before Play.
+    /// Scene tabs with unsaved edits, the active one first. A gizmo drag
+    /// counts before it ends. While the game runs, the active scene's edits
+    /// are the ones made before Play.
     fn dirty_scenes(&self) -> Vec<(SceneId, String)> {
         let scene = &self.editor.scene;
         let active_dirty = match &self.editor.play.snapshot {
             Some(snapshot) => snapshot.unsaved,
-            None => scene.command_history.is_dirty(),
+            None => {
+                scene.command_history.is_dirty() || self.editor.viewport.gizmo_handler.is_dragging()
+            }
         };
         let active =
             active_dirty.then(|| (scene.registry.active_id, scene.current_scene_name.clone()));
@@ -145,32 +128,19 @@ impl App {
             .into_iter()
             .map(|(_, name)| format!("Scene: {name}"))
             .collect();
-        unsaved.extend(self.dirty_documents().into_iter().map(|(_, key)| key));
+        unsaved.extend(self.documents_to_save(true).into_iter().map(|(kind, key)| {
+            let name = kind.document_name().unwrap_or("Document");
+            format!("{name}: {key}")
+        }));
         if self.editor.ui.settings.project_dirty() {
             unsaved.push("Project settings".to_string());
         }
         if let Some(dialog) = &self.editor.scene.anim_events_dialog {
             if dialog.is_dirty() {
-                unsaved.push(format!("Animation markers: {}", dialog.relative));
+                unsaved.push(format!("Anim Events: {}", dialog.relative));
             }
         }
-        if unsaved.is_empty() && self.edit_in_progress() {
-            unsaved.push("The edit you are making".to_string());
-        }
         unsaved
-    }
-
-    /// Whether a drag or a field edit has changed something but has not
-    /// marked it unsaved yet, which happens when it ends.
-    fn edit_in_progress(&self) -> bool {
-        let scene = &self.editor.scene;
-        self.editor.viewport.gizmo_handler.is_dragging()
-            || scene.graph_editors.values().any(|d| d.gesture_in_flight())
-            || scene.curve_editors.values().any(|d| d.gesture_in_flight())
-            || scene
-                .blend_space_editors
-                .values()
-                .any(|d| d.gesture_in_flight())
     }
 
     /// Whether the editor may exit now. With unsaved work it asks first and
@@ -184,15 +154,20 @@ impl App {
             "close_editor",
             "Unsaved Changes",
             exit_message(&unsaved),
-            EditorAction::SaveAndClose(CloseTarget::Editor),
-            EditorAction::DiscardAndClose(CloseTarget::Editor),
+            EditorAction::SaveAndClose(CloseTarget::App),
+            EditorAction::DiscardAndClose(CloseTarget::App),
         );
-        // A minimized window draws no frame, so nobody would see the question.
+        self.show_main_window();
+        false
+    }
+
+    /// Dialogs show in the main window only. It may be minimized, or behind
+    /// the float window that led to the dialog.
+    fn show_main_window(&self) {
         if let Some(window) = self.core.output.window() {
             window.set_minimized(false);
             window.focus_window();
         }
-        false
     }
 
     /// File ▸ Exit and the palette's Quit.
@@ -211,30 +186,41 @@ impl App {
     /// The dialog's Save: write what `target` would lose, then close it.
     /// Stops at the first thing that cannot be saved, with everything open.
     pub(super) fn save_and_close(&mut self, target: CloseTarget) {
+        if let CloseTarget::Document { kind, key } = &target {
+            match self.save_secondary_editor(*kind, key) {
+                Ok(()) => self.close_document(*kind, key),
+                Err(error) => self.report_save_failure(key, &error.to_string()),
+            }
+            return;
+        }
         // The running world is not the scene; stopping brings the scene back.
         if self.play_mode() != PlayMode::Edit {
             self.stop_play_mode();
         }
         let previous = self.editor.scene.registry.active_id;
         let mut scenes = self.dirty_scenes();
-        match target {
-            CloseTarget::Editor => {
-                for (kind, key) in self.dirty_documents() {
+        match &target {
+            CloseTarget::App => {
+                for (kind, key) in self.documents_to_save(true) {
                     if let Err(error) = self.save_secondary_editor(kind, &key) {
                         self.report_save_failure(&key, &error.to_string());
                         return;
                     }
                 }
-                if let Err(error) = self.save_anim_events() {
-                    self.report_save_failure("Animation markers", &error.to_string());
-                    return;
+                let dialog = self.editor.scene.anim_events_dialog.as_ref();
+                if dialog.is_some_and(|dialog| dialog.is_dirty()) {
+                    if let Err(error) = self.save_anim_events() {
+                        self.report_save_failure("Anim Events", &error.to_string());
+                        return;
+                    }
                 }
                 if let Err(error) = self.save_project_settings() {
                     self.report_save_failure("Project settings", &error.to_string());
                     return;
                 }
             }
-            CloseTarget::Scene(id) => scenes.retain(|(scene, _)| *scene == id),
+            CloseTarget::Scene(id) => scenes.retain(|(scene, _)| scene == id),
+            CloseTarget::Document { .. } => {}
         }
         for (id, name) in scenes {
             self.switch_to_scene(id);
@@ -258,16 +244,28 @@ impl App {
     /// The dialog's Discard, and the last step of its Save.
     pub(super) fn discard_and_close(&mut self, target: CloseTarget) {
         match target {
-            CloseTarget::Editor => self.exit_now(),
+            CloseTarget::App => self.exit_now(),
             CloseTarget::Scene(id) => self.close_scene(id),
+            CloseTarget::Document { kind, key } => self.close_document(kind, &key),
         }
+    }
+
+    /// The open tab of the scene file at `relative`.
+    pub(super) fn open_scene_on_file(&self, relative: &str) -> Option<SceneId> {
+        let scene = &self.editor.scene;
+        if is_same_file(&scene.current_scene_relative, relative) {
+            return Some(scene.registry.active_id);
+        }
+        let mut dormant = scene.registry.dormant.iter();
+        dormant
+            .find(|d| is_same_file(&d.relative_path, relative))
+            .map(|d| d.id)
     }
 
     /// Act on a commit of the Save As dialog: write the scene, unless the
     /// name is taken, and carry on with the close that waited for it.
     pub(super) fn poll_save_as_dialog(&mut self) {
-        let scene = &mut self.editor.scene;
-        let Some(dialog) = scene.save_as_dialog.as_mut() else {
+        let Some(dialog) = self.editor.scene.save_as_dialog.as_mut() else {
             return;
         };
         if !std::mem::take(&mut dialog.commit) {
@@ -276,23 +274,24 @@ impl App {
         let Some(relative) = dialog.relative_path() else {
             return;
         };
-        let open_in_another_tab = scene
-            .registry
-            .dormant
-            .iter()
-            .any(|d| is_same_file(&d.relative_path, &relative));
-        let own = is_same_file(&scene.current_scene_relative, &relative);
-        let conflict = if open_in_another_tab {
-            Some(SaveAsConflict::OpenInAnotherTab)
-        } else if !own && asset_source::resolve(&relative).exists() {
-            Some(SaveAsConflict::Exists)
-        } else {
+        let open = self.open_scene_on_file(&relative);
+        let scene = &mut self.editor.scene;
+        let own = open == Some(scene.registry.active_id);
+        let conflict = if own {
             None
+        } else if open.is_some() {
+            Some(SaveAsConflict::OpenInAnotherTab)
+        } else {
+            let taken = asset_source::resolve(&relative).exists();
+            taken.then_some(SaveAsConflict::Exists)
         };
-        if !dialog.may_write(conflict) {
+        let Some(dialog) = scene.save_as_dialog.as_mut() else {
+            return;
+        };
+        if !dialog.try_commit(conflict) {
             return;
         }
-        // One spelling per file: tabs are matched by path.
+        // The scene keeps its spelling of its own file.
         let relative = if own {
             scene.current_scene_relative.clone()
         } else {
@@ -316,6 +315,7 @@ impl App {
     /// scene tab stays.
     pub(super) fn request_close_scene(&mut self, id: SceneId) {
         if self.is_last_scene_tab() {
+            self.warn_last_scene_tab();
             return;
         }
         let dirty = self.dirty_scenes().into_iter().find(|(d, _)| *d == id);
@@ -332,21 +332,24 @@ impl App {
         );
     }
 
-    fn is_last_scene_tab(&mut self) -> bool {
+    fn is_last_scene_tab(&self) -> bool {
         let mut tabs = Vec::new();
         self.editor.ui.crusty_dock.tree.collect_tabs(&mut tabs);
-        let last = tabs.iter().filter(|t| t.starts_with("viewport:")).count() <= 1;
-        if last {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Cannot close the last scene tab".to_string(),
-            ));
-        }
-        last
+        let scenes = tabs.iter().filter(|tab| dock_crusty::is_scene_id(tab));
+        scenes.count() <= 1
+    }
+
+    fn warn_last_scene_tab(&mut self) {
+        self.editor.console.messages.push(LogMessage::warning(
+            "Cannot close the last scene tab".to_string(),
+        ));
     }
 
     fn close_scene(&mut self, id: SceneId) {
-        // Asked again: several questions can be open, one for each tab.
+        // Asked again: several questions can be open, one for each tab, and
+        // the answers can add up to closing them all.
         if self.is_last_scene_tab() {
+            self.warn_last_scene_tab();
             return;
         }
         let dock = &mut self.editor.ui.crusty_dock;
@@ -391,20 +394,22 @@ impl App {
         let Some((kind, key)) = document_of(tab) else {
             return;
         };
-        if !self.dirty_documents().contains(&(kind, key.clone())) {
+        if !self.documents_to_save(true).contains(&(kind, key.clone())) {
             self.close_document(kind, &key);
             return;
         }
+        let target = CloseTarget::Document {
+            kind,
+            key: key.clone(),
+        };
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
-            close_title(kind),
+            format!("Unsaved {}", kind.document_name().unwrap_or("Changes")),
             format!("Save changes to '{key}' before closing?"),
-            EditorAction::SaveAndCloseEditor {
-                kind,
-                key: key.clone(),
-            },
-            EditorAction::DiscardAndCloseEditor { kind, key },
+            EditorAction::SaveAndClose(target.clone()),
+            EditorAction::DiscardAndClose(target),
         );
+        self.show_main_window();
     }
 
     /// Save an open document where it is.
@@ -414,16 +419,9 @@ impl App {
         }
     }
 
-    pub(super) fn save_and_close_document(&mut self, kind: SecondaryWindowKind, key: &str) {
-        match self.save_secondary_editor(kind, key) {
-            Ok(()) => self.close_document(kind, key),
-            Err(error) => self.report_save_failure(key, &error.to_string()),
-        }
-    }
-
     /// Close a document's tab in the main dock and in any float window, and
     /// drop its state.
-    pub(super) fn close_document(&mut self, kind: SecondaryWindowKind, key: &str) {
+    fn close_document(&mut self, kind: SecondaryWindowKind, key: &str) {
         let Some(tab) = tab_of(&(kind, key.to_string())) else {
             return;
         };
@@ -482,8 +480,9 @@ impl App {
             window.close_requested = false;
             let mut tabs = Vec::new();
             window.tree.collect_tabs(&mut tabs);
-            let dirty = self.dirty_document_tabs();
-            if let Some(tab) = tabs.iter().find(|tab| dirty.contains(*tab)) {
+            let unsaved = self.documents_to_save(true);
+            let is_unsaved = |tab: &&String| document_of(tab).is_some_and(|d| unsaved.contains(&d));
+            if let Some(tab) = tabs.iter().find(is_unsaved) {
                 self.request_close_document(tab);
                 continue;
             }
@@ -521,6 +520,7 @@ impl App {
             "Could Not Save",
             format!("{what}\n\n{error}\n\nIt is still open, with your changes."),
         );
+        self.show_main_window();
     }
 }
 
@@ -546,7 +546,7 @@ mod tests {
         let few = vec!["Scene: a".to_string(), "b.graph".to_string()];
         assert_eq!(
             exit_message(&few),
-            "Save changes before closing?\n\nScene: a\nb.graph"
+            "Save changes before exiting?\n\nScene: a\nb.graph"
         );
         let many: Vec<String> = (0..LISTED + 3).map(|n| n.to_string()).collect();
         let message = exit_message(&many);

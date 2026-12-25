@@ -1845,10 +1845,6 @@ impl App {
                     .crusty_dock
                     .open_tab(EditorTab::InputSettings);
             }
-            EditorAction::SaveAndCloseEditor { kind, key } => {
-                self.save_and_close_document(kind, &key);
-            }
-            EditorAction::DiscardAndCloseEditor { kind, key } => self.close_document(kind, &key),
             EditorAction::SaveAndClose(target) => self.save_and_close(target),
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
@@ -3153,15 +3149,11 @@ impl App {
                             let relative =
                                 asset_source::to_content_relative(&meta_path.to_string_lossy());
 
-                            // If this scene is already the active tab, nothing to do.
-                            if relative == self.editor.scene.current_scene_relative {
-                                continue;
-                            }
-                            // If it's open in another tab, just focus that tab.
-                            if let Some(existing_id) =
-                                self.editor.scene.registry.find_dormant_by_path(&relative)
-                            {
-                                self.switch_to_scene(existing_id);
+                            // A scene that is already open gets no second tab, its own comes to
+                            // the front.
+                            if let Some(open) = self.open_scene_on_file(&relative) {
+                                self.editor.ui.crusty_dock.open_viewport_tab(open);
+                                self.switch_to_scene(open);
                                 continue;
                             }
 
@@ -4684,7 +4676,7 @@ impl App {
                 if let Some(slot) = resp
                     .tab_bar_slots
                     .iter()
-                    .find(|s| s.anchor.starts_with("viewport:"))
+                    .find(|s| dock_crusty::is_scene_id(&s.anchor))
                 {
                     if dock_crusty::new_tab_button(ui, slot) {
                         crusty_menu_action = MenuAction::NewScene;
@@ -4719,7 +4711,7 @@ impl App {
                     *dock_drag = None;
                 } else if drag_released {
                     if let Some(tab) = dock_drag.take() {
-                        if tab.starts_with("viewport:") {
+                        if dock_crusty::is_scene_id(&tab) {
                             // Viewports render only in the main window.
                             crusty_dock.tree.add_tab(tab);
                         } else if headless {
@@ -7966,7 +7958,7 @@ impl App {
             self.core.game_world.hecs(),
             &mut self.editor.scene.hierarchy_panel,
             &self.editor.scene.selection,
-            &self.editor.scene.command_history,
+            self.editor.scene.command_history.is_dirty(),
         ) {
             Ok(snapshot) => {
                 self.editor.play.snapshot = Some(snapshot);

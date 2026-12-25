@@ -44,13 +44,8 @@ fn snapshot_preserves_entity_count() {
     hierarchy.set_root_order(roots);
 
     let selection = Selection::new();
-    let snapshot = create_snapshot(
-        game_world.hecs(),
-        &mut hierarchy,
-        &selection,
-        &CommandHistory::new(100),
-    )
-    .expect("snapshot should succeed");
+    let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, false)
+        .expect("snapshot should succeed");
 
     // Snapshot data should not be empty
     assert!(!snapshot.scene_data.is_empty());
@@ -84,13 +79,8 @@ fn snapshot_preserves_transforms() {
     hierarchy.set_root_order(roots);
 
     let selection = Selection::new();
-    let snapshot = create_snapshot(
-        game_world.hecs(),
-        &mut hierarchy,
-        &selection,
-        &CommandHistory::new(100),
-    )
-    .expect("snapshot should succeed");
+    let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, false)
+        .expect("snapshot should succeed");
 
     let mut cmd_history = CommandHistory::new(100);
     let mut sel = Selection::new();
@@ -124,13 +114,8 @@ fn snapshot_preserves_hierarchy() {
     hierarchy.set_root_order(roots);
 
     let selection = Selection::new();
-    let snapshot = create_snapshot(
-        game_world.hecs(),
-        &mut hierarchy,
-        &selection,
-        &CommandHistory::new(100),
-    )
-    .expect("snapshot should succeed");
+    let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, false)
+        .expect("snapshot should succeed");
 
     let mut cmd_history = CommandHistory::new(100);
     let mut sel = Selection::new();
@@ -171,13 +156,8 @@ fn restore_then_rebuild_registers_bodies_exactly_once() {
     hierarchy.set_root_order(roots);
 
     let selection = Selection::new();
-    let snapshot = create_snapshot(
-        game_world.hecs(),
-        &mut hierarchy,
-        &selection,
-        &CommandHistory::new(100),
-    )
-    .expect("snapshot should succeed");
+    let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, false)
+        .expect("snapshot should succeed");
 
     let mut cmd_history = CommandHistory::new(100);
     let mut sel = Selection::new();
@@ -237,13 +217,8 @@ fn snapshot_preserves_selection() {
     let mut selection = Selection::new();
     selection.select(roots[0]);
 
-    let snapshot = create_snapshot(
-        game_world.hecs(),
-        &mut hierarchy,
-        &selection,
-        &CommandHistory::new(100),
-    )
-    .expect("snapshot should succeed");
+    let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, false)
+        .expect("snapshot should succeed");
 
     assert!(
         snapshot.selected_guid.is_some(),
@@ -275,13 +250,8 @@ fn snapshot_preserves_root_order() {
     hierarchy.set_root_order(roots);
 
     let selection = Selection::new();
-    let snapshot = create_snapshot(
-        game_world.hecs(),
-        &mut hierarchy,
-        &selection,
-        &CommandHistory::new(100),
-    )
-    .expect("snapshot should succeed");
+    let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, false)
+        .expect("snapshot should succeed");
 
     assert!(
         !snapshot.root_order_guids.is_empty(),
@@ -317,7 +287,7 @@ fn unsaved_edits_are_still_unsaved_after_play() {
         if unsaved {
             history.mark_dirty();
         }
-        let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, &history)
+        let snapshot = create_snapshot(game_world.hecs(), &mut hierarchy, &selection, unsaved)
             .expect("snapshot should succeed");
 
         // What happens to the scene while playing is thrown away.

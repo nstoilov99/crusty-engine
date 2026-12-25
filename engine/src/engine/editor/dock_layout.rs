@@ -170,4 +170,28 @@ impl EditorTab {
             EditorTab::Plugin(id) => Some((K::Plugin, id.clone())),
         }
     }
+
+    /// The tab of a kind and key: the inverse of [`to_window_kind`].
+    ///
+    /// [`to_window_kind`]: Self::to_window_kind
+    pub fn from_window_kind(kind: super::SecondaryWindowKind, key: String) -> Option<Self> {
+        use super::SecondaryWindowKind as K;
+        Some(match kind {
+            K::Hierarchy => EditorTab::Hierarchy,
+            K::Inspector => EditorTab::Inspector,
+            K::AssetBrowser => EditorTab::AssetBrowser,
+            K::Console => EditorTab::Console,
+            K::Profiler => EditorTab::Profiler,
+            K::InputSettings => EditorTab::InputSettings,
+            K::Mesh => EditorTab::MeshEditor(key),
+            K::Graph => EditorTab::GraphEditor(key),
+            K::Curve => EditorTab::CurveEditor(key),
+            K::BlendSpace => EditorTab::BlendSpace(key),
+            K::InputAction => EditorTab::InputActionEditor(key),
+            K::InputContext => EditorTab::InputContextEditor(key),
+            K::Plugin => EditorTab::Plugin(key),
+            #[cfg(feature = "editor-debug")]
+            K::IconInspector => return None,
+        })
+    }
 }

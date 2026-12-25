@@ -78,12 +78,13 @@ impl SaveAsDialog {
             .map(|(conflict, _)| *conflict)
     }
 
-    /// Whether a commit may write, given the `found` conflict. When it may
-    /// not, the dialog shows why. Committing again under an [`Exists`]
-    /// conflict it already shows is the consent to replace the file.
+    /// Records the conflict `found` for a commit, and returns whether the
+    /// commit may write. When it may not, the dialog shows why. A second
+    /// commit under an [`Exists`] conflict the dialog already shows is the
+    /// consent to replace the file, so call this once for each commit.
     ///
     /// [`Exists`]: SaveAsConflict::Exists
-    pub fn may_write(&mut self, found: Option<SaveAsConflict>) -> bool {
+    pub fn try_commit(&mut self, found: Option<SaveAsConflict>) -> bool {
         let agreed = found == Some(SaveAsConflict::Exists) && self.conflict() == found;
         self.conflict = found.map(|conflict| (conflict, self.filename.clone()));
         found.is_none() || agreed
@@ -125,17 +126,6 @@ impl SceneRegistry {
         id
     }
 
-    /// Find a dormant scene by its file path. Used to focus an already-open tab.
-    pub fn find_dormant_by_path(&self, relative_path: &str) -> Option<SceneId> {
-        if relative_path.is_empty() {
-            return None;
-        }
-        self.dormant
-            .iter()
-            .find(|d| d.relative_path == relative_path)
-            .map(|d| d.id)
-    }
-
     /// Take a dormant scene out of the registry by id.
     pub fn take_dormant(&mut self, id: SceneId) -> Option<DormantScene> {
         let pos = self.dormant.iter().position(|d| d.id == id)?;
@@ -168,22 +158,22 @@ mod tests {
         let exists = Some(SaveAsConflict::Exists);
         let mut dialog = SaveAsDialog::new("Main");
         assert_eq!(dialog.relative_path().as_deref(), Some("scenes/main.scene"));
-        assert!(!dialog.may_write(exists));
+        assert!(!dialog.try_commit(exists));
         assert_eq!(dialog.conflict(), exists);
 
         dialog.filename = "other".to_string();
         assert_eq!(dialog.conflict(), None);
-        assert!(!dialog.may_write(exists), "each name is asked about");
-        assert!(dialog.may_write(exists));
+        assert!(!dialog.try_commit(exists), "each name is asked about");
+        assert!(dialog.try_commit(exists));
     }
 
     #[test]
     fn a_scene_open_in_another_tab_is_never_replaced() {
         let open = Some(SaveAsConflict::OpenInAnotherTab);
         let mut dialog = SaveAsDialog::new("main");
-        assert!(!dialog.may_write(open));
-        assert!(!dialog.may_write(open));
-        assert!(dialog.may_write(None));
+        assert!(!dialog.try_commit(open));
+        assert!(!dialog.try_commit(open));
+        assert!(dialog.try_commit(None));
     }
 
     #[test]

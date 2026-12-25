@@ -227,9 +227,10 @@ if let Some(selected) = editor_state.selected_entity {
   Quit in the palette, scene tabs, document tabs and float windows. It asks Save / Discard /
   Cancel when something would be lost, and a save that fails keeps the thing open. Do not call
   `process::exit` or drop an editor's state anywhere else.
-- **A new kind of document editor** is added there in `dirty_documents`, `document_of` and
-  `tab_of`, and to `save_secondary_editor` in `app.rs`. That gives it the dot on its tab, the
-  question on close and its line in the exit dialog.
+- **A new kind of document editor** gets a name in `SecondaryWindowKind::document_name` (the
+  compiler asks for it), its state in `dirty_documents` there, and a save in
+  `save_secondary_editor` in `app.rs`. That gives it the dot on its tab, the question on close
+  and its line in the exit dialog.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 

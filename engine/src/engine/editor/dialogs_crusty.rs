@@ -120,9 +120,9 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         if let (Some(conflict), Some(path)) = (conflict, &path) {
             let warning = super::theme::Palette::invariant_status().warning;
             let text = match conflict {
-                SaveAsConflict::Exists => format!("{path} already exists. Replace it?"),
+                SaveAsConflict::Exists => format!("content/{path} already exists. Replace it?"),
                 SaveAsConflict::OpenInAnotherTab => {
-                    format!("{path} is open in another tab. Choose another name.")
+                    format!("content/{path} is open in another tab. Choose another name.")
                 }
             };
             ui.add_space(4.0);

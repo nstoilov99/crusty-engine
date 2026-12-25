@@ -41,11 +41,12 @@ pub fn selection_guid(world: &hecs::World, selection: &Selection) -> Option<Uuid
 
 /// Create a snapshot of the current scene state.
 /// Syncs hierarchy root order with ECS before serializing to ensure no entities are missed.
+/// `unsaved` says whether the scene has edits its file does not have.
 pub fn create_snapshot(
     world: &hecs::World,
     hierarchy_panel: &mut HierarchyPanel,
     selection: &Selection,
-    command_history: &CommandHistory,
+    unsaved: bool,
 ) -> Result<PlayModeSnapshot, Box<dyn std::error::Error>> {
     hierarchy_panel.sync_root_order(world);
 
@@ -64,7 +65,7 @@ pub fn create_snapshot(
         scene_data,
         root_order_guids,
         selected_guid,
-        unsaved: command_history.is_dirty(),
+        unsaved,
     })
 }
 

@@ -222,6 +222,35 @@ fn a_curve_that_cannot_be_saved_stays_open() {
     assert_eq!(content(&dir, "curves/duck_hop.curve"), before);
 }
 
+/// A drag marks its document unsaved only when it ends, and an exit can come
+/// before that.
+#[test]
+fn exit_in_the_middle_of_a_drag_saves_it() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-mid-drag", &["curves/duck_hop.curve"]);
+    let before = content(&dir, "curves/duck_hop.curve");
+    let steps = [
+        &OPEN_THE_CURVE[..],
+        &[
+            r#"MoveTo(Widget("dock/curve:curves|duck_hop.curve/keys/2"))"#,
+            "MouseDown(Left)",
+            "MoveTo(At(640, 280))",
+            "MoveTo(At(640, 300))",
+            OPEN_THE_PALETTE,
+            r#"Type("quit")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "Unsaved Changes/Save")"#,
+            "MouseUp(Left)",
+            r#"Click(widget: "Unsaved Changes/Save")"#,
+        ],
+    ]
+    .concat();
+    assert!(exited(&run(&dir, &steps)));
+    assert_ne!(content(&dir, "curves/duck_hop.curve"), before);
+}
+
 #[test]
 fn save_as_replaces_another_scene_only_on_request() {
     if vulkan_support().is_none() {
@@ -263,6 +292,7 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
             r#"MoveTo(At(640, 300))"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
             OPEN_THE_PALETTE,
+            r#"AssertWidget(widget: "command palette/search")"#,
             r#"Type("save scene as")"#,
             r#"Tap(key: Enter)"#,
             r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
@@ -297,6 +327,33 @@ fn save_as_refuses_a_scene_that_is_open_in_another_tab() {
         ],
     );
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
+}
+
+/// The Asset Browser spells a path in its own way, and still finds the tab.
+#[test]
+fn a_scene_saved_under_another_spelling_opens_in_its_own_tab() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-spelling", &["scenes/main.scene"]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("./main")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Click(widget: "Save Scene As/Replace")"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            r#"Click(widget: "status/Assets")"#,
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("main")"#,
+            r#"DoubleClick(widget: "dock/assets/items/scenes|main.scene")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:2", exists: false)"#,
+        ],
+    );
 }
 
 /// Save As belongs to the scene it was opened for, and the question about
@@ -341,7 +398,7 @@ fn a_command_under_the_save_as_dialog_does_not_mix_up_scenes() {
 
 /// The tab the dock shows next is the scene that keys and saves act on.
 #[test]
-fn closing_a_scene_between_two_others_activates_the_one_shown() {
+fn the_scene_shown_after_a_close_is_the_active_one() {
     if vulkan_support().is_none() {
         return;
     }
@@ -351,11 +408,18 @@ fn closing_a_scene_between_two_others_activates_the_one_shown() {
         &[
             r#"Click(widget: "dock/new tab")"#,
             r#"Click(widget: "dock/new tab")"#,
-            r#"Click(widget: "dock/tabs/viewport:1")"#,
+            r#"Click(widget: "dock/new tab")"#,
+            // Left of the scene in front: that one stays in front.
+            r#"Click(widget: "dock/tabs/viewport:2")"#,
             r#"Click(widget: "dock/tabs/viewport:1/close")"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:2", checked: true)"#,
+            // The one in front: its right neighbour takes over.
+            r#"Click(widget: "dock/tabs/viewport:2/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:3", checked: true)"#,
+            r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:3", checked: true)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            // Only that scene has no file yet.
+            // It has no file yet, so this asks for a name.
             r#"AssertWidget(widget: "Save Scene As/Save")"#,
         ],
     );

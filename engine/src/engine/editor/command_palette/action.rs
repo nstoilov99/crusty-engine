@@ -71,24 +71,21 @@ pub enum EditorAction {
     GraphSaveGraph,
 
     // --- Editor window lifecycle ---
-    SaveAndCloseEditor {
-        kind: SecondaryWindowKind,
-        key: String,
-    },
-    DiscardAndCloseEditor {
-        kind: SecondaryWindowKind,
-        key: String,
-    },
     SaveAndClose(CloseTarget),
     DiscardAndClose(CloseTarget),
 }
 
-/// What a "save changes?" dialog is about to close, besides asset editors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a "save changes?" dialog is about to close.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseTarget {
-    /// The whole editor.
-    Editor,
+    /// The whole application.
+    App,
     Scene(SceneId),
+    /// An asset document: the editor that holds it, and its key there.
+    Document {
+        kind: SecondaryWindowKind,
+        key: String,
+    },
 }
 
 /// Central dispatcher. Single big match; handlers have full mutable access

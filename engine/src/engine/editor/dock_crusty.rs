@@ -139,6 +139,11 @@ pub fn is_document(tab: &EditorTab) -> bool {
     )
 }
 
+/// True for the id of a scene tab.
+pub fn is_scene_id(id: &str) -> bool {
+    matches!(parse_tab(id), Some(EditorTab::Viewport(_)))
+}
+
 /// [`is_document`] on a tab id.
 pub fn is_document_id(id: &str) -> bool {
     parse_tab(id).is_some_and(|t| is_document(&t))
@@ -885,9 +890,7 @@ pub fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) 
     }
     fn smallest_non_viewport(node: &mut DockNode) -> Option<&mut Leaf> {
         match node {
-            DockNode::Leaf(leaf) => {
-                (!leaf.tabs.iter().any(|t| t.starts_with("viewport:"))).then_some(leaf)
-            }
+            DockNode::Leaf(leaf) => (!leaf.tabs.iter().any(|t| is_scene_id(t))).then_some(leaf),
             DockNode::Split(s) => match (
                 smallest_non_viewport(&mut s.first),
                 smallest_non_viewport(&mut s.second),
