@@ -36,7 +36,15 @@ pub struct MaterialStore {
     pub matinst_ids: HashMap<String, MaterialInstanceId>,
 }
 
-/// Mesh and material paths that entities name and that are not loaded.
+/// Whether the mesh's sidecar names the materials, because the entity does not.
+fn needs_sidecar(mr: &MeshRenderer) -> bool {
+    !mr.mesh_path.is_empty()
+        && !mr.mesh_path.starts_with("__primitive__/")
+        && mr.material_paths.iter().all(|p| p.is_empty())
+}
+
+/// Mesh and material paths that entities name and that are not loaded, and the
+/// meshes whose sidecar has yet to name an entity's materials.
 #[cfg(not(feature = "editor"))]
 pub fn unloaded_paths<T>(
     world: &World,
@@ -45,8 +53,8 @@ pub fn unloaded_paths<T>(
 ) -> std::collections::HashSet<String> {
     let mut unloaded = std::collections::HashSet::new();
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
-        let mesh = meshes.first_index_for_path(&mr.mesh_path).is_none();
-        let mesh = mesh.then_some(&mr.mesh_path);
+        let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
+        let mesh = (!loaded || needs_sidecar(mr)).then_some(&mr.mesh_path);
         let materials = mr.material_paths.iter();
         let materials = materials.filter(|p| !store.cache.contains_key(*p));
         unloaded.extend(
@@ -88,22 +96,19 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     // Collect mesh paths that need material slot sync from sidecar.
     // This includes newly loaded paths AND any resolved meshes whose
     // material_paths are still empty (e.g. after re-import).
-    let mut needs_sidecar: Vec<String> = paths_to_load.clone();
+    let mut sidecars: Vec<String> = paths_to_load.clone();
     for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
-        if !mr.mesh_path.is_empty()
-            && !mr.mesh_path.starts_with("__primitive__/")
-            && mr.material_paths.iter().all(|p| p.is_empty())
-        {
-            needs_sidecar.push(mr.mesh_path.clone());
+        if needs_sidecar(mr) {
+            sidecars.push(mr.mesh_path.clone());
         }
     }
-    needs_sidecar.sort();
-    needs_sidecar.dedup();
+    sidecars.sort();
+    sidecars.dedup();
 
     // Load sidecar material slot info
     let mut sidecar_slots: HashMap<String, Vec<String>> = HashMap::new();
     if let Some(content_root) = rust_engine::engine::assets::asset_source::content_root_path() {
-        for path in &needs_sidecar {
+        for path in &sidecars {
             let mesh_fs_path = content_root.join(path);
             if let Ok(meta) =
                 rust_engine::engine::assets::mesh_import::load_mesh_sidecar(&mesh_fs_path)
@@ -406,14 +411,14 @@ mod tests {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
         let store = MaterialStore::default();
-        meshes.insert_streamed("cube.mesh", vec![1]);
+        meshes.insert_streamed("__primitive__/cube", vec![1]);
         let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
             mesh_path: mesh.to_string(),
             material_paths: materials.iter().map(|m| m.to_string()).collect(),
             ..Default::default()
         };
         // Neither an unset mesh nor an unset material is missing.
-        world.spawn((renderer("cube.mesh", &[""]),));
+        world.spawn((renderer("__primitive__/cube", &[""]),));
         world.spawn((renderer("", &[]),));
         assert!(unloaded_paths(&world, &meshes, &store).is_empty());
 
@@ -425,5 +430,9 @@ mod tests {
         meshes.insert_streamed("hero.mesh", vec![2]);
         let missing = unloaded_paths(&world, &meshes, &store);
         assert!(!missing.contains("hero.mesh"));
+
+        // Loaded, but its materials are still to be read from the sidecar.
+        world.spawn((renderer("hero.mesh", &[]),));
+        assert!(unloaded_paths(&world, &meshes, &store).contains("hero.mesh"));
     }
 }
