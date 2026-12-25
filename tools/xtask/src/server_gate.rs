@@ -445,14 +445,17 @@ fn prediction(window: &Window) -> [Line; 3] {
     let part = |of: u64, all: u64| (all > 0).then(|| 100.0 * of as f64 / all as f64);
     let corrected = part(window.corrections.len(), window.acks);
     let jump = window.corrections.percentile(0.95);
-    let off = window.acks_off_record;
     [
         measured("predictions corrected", corrected, "%"),
         shown(
             "corrected by, p95",
             jump.map_or("nothing".into(), |mm| format!("{mm} mm")),
         ),
-        measured("moves without an input", part(off, window.acks + off), "%"),
+        measured(
+            "moves without an input",
+            part(window.acks_off_record, window.acks),
+            "%",
+        ),
     ]
 }
 

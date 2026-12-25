@@ -74,6 +74,10 @@ const MAX_QUEUE_DEPTH: usize = 8;
 /// (250 ms) before zeroing — bridges ordinary packet gaps without rubber-
 /// banding. Gravity integrates regardless.
 const HELD_INTENT_GRACE_TICKS: u32 = 5;
+/// A player who comes online or is put somewhere is stepped for this many ticks
+/// (1 s) even at rest: the ground may be another one than the player's row
+/// says, and a body inside it is pushed out by 4 cm per step at most.
+const SETTLE_TICKS: u32 = 20;
 
 /// Dev spawn point (Z-up, meters). The world manifest is runtime-loaded RON
 /// the WASM module cannot read; a manifest-driven spawn is deferred.
@@ -426,21 +430,21 @@ fn short_name(identity: &Identity) -> String {
 }
 
 /// Before anything was pressed, or after it no longer counts.
-fn no_intent(entity_id: u64) -> HeldIntent {
+fn no_intent(entity_id: u64, yaw: f32) -> HeldIntent {
     HeldIntent {
         entity_id,
         move_x: 0.0,
         move_y: 0.0,
-        yaw: 0.0,
+        yaw,
         sprint: false,
-        grace_ticks: 0,
+        grace_ticks: SETTLE_TICKS,
     }
 }
 
 /// A session starts: nothing queued, and the player is listed as online.
-fn go_online(ctx: &ReducerContext, entity_id: u64) {
+fn go_online(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
     go_offline(ctx, entity_id);
-    ctx.db.held_intent().insert(no_intent(entity_id));
+    ctx.db.held_intent().insert(no_intent(entity_id, yaw));
 }
 
 fn go_offline(ctx: &ReducerContext, entity_id: u64) {
@@ -450,10 +454,10 @@ fn go_offline(ctx: &ReducerContext, entity_id: u64) {
 
 /// Drop all queued/held input for a player (teleport, death, respawn), who may
 /// be offline and must not get on the list by it.
-fn clear_input_queue(ctx: &ReducerContext, entity_id: u64) {
+fn clear_input_queue(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
     ctx.db.pending_input().entity_id().delete(entity_id);
     if ctx.db.held_intent().entity_id().find(entity_id).is_some() {
-        ctx.db.held_intent().entity_id().update(no_intent(entity_id));
+        ctx.db.held_intent().entity_id().update(no_intent(entity_id, yaw));
     }
 }
 
@@ -462,17 +466,17 @@ fn online_players(ctx: &ReducerContext) -> Vec<Player> {
     ctx.db.held_intent().iter().filter_map(find).collect()
 }
 
-/// Once per start of the module. An update keeps the connections, and older
-/// versions listed a player only after the first input.
+/// Once per start of the module. An update keeps the connections, but it may
+/// bring other ground, and older versions listed a player only after the first
+/// input.
 fn check_online_list(ctx: &ReducerContext) {
     static CHECKED: OnceLock<()> = OnceLock::new();
     CHECKED.get_or_init(|| {
         for p in ctx.db.player().iter() {
-            let listed = ctx.db.held_intent().entity_id().find(p.entity_id).is_some();
-            match (p.session.is_some(), listed) {
-                (true, false) => go_online(ctx, p.entity_id),
-                (false, true) => go_offline(ctx, p.entity_id),
-                _ => {}
+            if p.session.is_some() {
+                go_online(ctx, p.entity_id, p.yaw);
+            } else if ctx.db.held_intent().entity_id().find(p.entity_id).is_some() {
+                go_offline(ctx, p.entity_id);
             }
         }
     });
@@ -609,9 +613,9 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
             p.last_input_seq = 0;
             p.last_applied_seq = 0;
             p.last_update_micros = now_micros(ctx);
-            let entity_id = p.entity_id;
+            let (entity_id, yaw) = (p.entity_id, p.yaw);
             ctx.db.player().entity_id().update(p);
-            go_online(ctx, entity_id);
+            go_online(ctx, entity_id, yaw);
         }
         None => {
             let entity_id = alloc_entity_id(ctx);
@@ -629,7 +633,7 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
                 session: Some(conn),
                 ..new_player(ctx, entity_id, ctx.sender(), account.character_id)
             });
-            go_online(ctx, entity_id);
+            go_online(ctx, entity_id, 0.0);
         }
     }
     Ok(())
@@ -782,10 +786,10 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     p.grounded = false;
     p.cell_id = cell_id_from_position(x, y);
     p.last_update_micros = now_micros(ctx);
-    let (entity_id, generation) = (p.entity_id, p.generation);
+    let (entity_id, generation, yaw) = (p.entity_id, p.generation, p.yaw);
     ctx.db.player().entity_id().update(p);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now_micros(ctx));
-    clear_input_queue(ctx, entity_id);
+    clear_input_queue(ctx, entity_id, yaw);
     Ok(())
 }
 
@@ -1013,7 +1017,7 @@ fn damage_entity(ctx: &ReducerContext, entity_id: u64, amount: f32, now: i64) {
             p.respawn_at_micros = now + combat::micros(combat::RESPAWN_SECS) as i64;
             (p.vx, p.vy, p.vz) = (0.0, 0.0, 0.0);
             upsert_tombstone(ctx, entity_id, p.generation, now);
-            clear_input_queue(ctx, entity_id);
+            clear_input_queue(ctx, entity_id, p.yaw);
             ctx.db.active_cast().entity_id().delete(entity_id);
             // M8 D3: far observers see the corpse vanish.
             ctx.db.entity_coarse().entity_id().delete(entity_id);
@@ -1057,10 +1061,10 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     p.cell_id = cell_id_from_position(p.x, p.y);
     p.last_update_micros = now;
     let (entity_id, generation) = (p.entity_id, p.generation);
-    let (x, y, z) = (p.x, p.y, p.z);
+    let (x, y, z, yaw) = (p.x, p.y, p.z, p.yaw);
     ctx.db.player().entity_id().update(p);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
-    clear_input_queue(ctx, entity_id);
+    clear_input_queue(ctx, entity_id, yaw);
 }
 
 fn cast_err(e: combat::CastError) -> String {
@@ -1448,7 +1452,8 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         let consumed = queued.take_while(|i| i.entity_id == p.entity_id).count();
         let queued = &inputs[first..first + consumed];
         // Standing still, by the rule of the client's prediction. The world
-        // does not move either, so there is nothing to step.
+        // does not move either, so there is nothing to step. Whoever just came
+        // online or was put here has ticks to settle first.
         if queued.is_empty() && held.grace_ticks == 0 && p.grounded && state.vel == Vec3::ZERO {
             continue;
         }

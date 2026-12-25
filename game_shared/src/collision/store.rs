@@ -712,7 +712,7 @@ mod tests {
             &Cuboid::new(Vector::new(0.3, 0.6, 0.9)),
         ];
         let prediction = 0.1;
-        let (mut dropped, mut kept) = (0, 0);
+        let (mut swept_past, mut out_of_reach, mut kept) = (0, 0, 0);
         for n in 0..6000 {
             let shape = shapes[n % 3];
             // Every other pose straddles a chunk border.
@@ -746,7 +746,7 @@ mod tests {
                         kept += 1;
                         return;
                     }
-                    dropped += 1;
+                    swept_past += 1;
                     let hit =
                         cast_triangle_f64(wide.as_dyn(), local_position, rotation, delta, tri);
                     assert!(hit.is_none(), "cast {n}: triangle {i} of {coord}: {hit:?}");
@@ -754,7 +754,7 @@ mod tests {
                 let near = start.loosened(prediction + AABB_MARGIN);
                 chunk.for_each_candidate(&near, |i, tri| {
                     if beside(tri, &near) {
-                        dropped += 1;
+                        out_of_reach += 1;
                         let hit = contact(&pose, shape, &Isometry::identity(), tri, prediction);
                         assert!(
                             matches!(hit, Ok(None)),
@@ -764,11 +764,9 @@ mod tests {
                 });
             }
         }
-        println!("{dropped} dropped, {kept} kept");
-        assert!(
-            dropped > 1000 && kept > 1000,
-            "{dropped} dropped, {kept} kept"
-        );
+        for count in [swept_past, out_of_reach, kept] {
+            assert!(count > 1000, "{swept_past}, {out_of_reach}, {kept}");
+        }
     }
 
     #[test]

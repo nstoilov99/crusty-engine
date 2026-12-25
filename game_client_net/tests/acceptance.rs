@@ -777,7 +777,10 @@ fn a_resting_player_is_not_forgotten() {
     let mut a = Bot::enter("acc-rest-a");
     let own = a.own_id();
     let rest = |b: &mut Bot| {
-        b.teleport_and_settle([-250.0, -200.0, 30.0]);
+        b.client.dev_teleport([-250.0, -200.0, 60.0]);
+        b.wait("own row in the air", |b| {
+            b.entity(own).is_some_and(|e| e.pos[2] > 30.0)
+        });
         b.wait("own row grounded", |b| {
             b.entity(own)
                 .is_some_and(|e| e.vel == [0.0; 3] && e.pos[2] < 25.0)
@@ -787,6 +790,13 @@ fn a_resting_player_is_not_forgotten() {
     // Lifted while it rests, it falls again.
     rest(&mut a);
     rest(&mut a);
+
+    // Put into the ground, it is pushed out bit by bit, though it stands still
+    // from the first step on.
+    let [x, y, z] = a.own_pos();
+    a.client.dev_teleport([x, y, z - 0.3]);
+    a.wait("in the ground", |a| a.own_pos()[2] < z - 0.1);
+    a.wait("out of the ground", |a| a.own_pos()[2] > z - 0.03);
 
     // Killed while it rests, it comes back.
     let generation = a.entity(own).expect("own row").generation;

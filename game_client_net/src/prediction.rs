@@ -34,8 +34,8 @@ struct Record {
 /// How an acknowledgement compared with the prediction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AckCheck {
-    /// Whether the state predicted for this very input was at hand. Without it
-    /// the newest state is compared, which may be ahead of the server's.
+    /// Whether it answered an input that was still open. Otherwise the server
+    /// moved the player on without one, and the newest state is compared.
     pub on_record: bool,
     /// How far the newest predicted position moved, if it was corrected.
     pub jump: Option<f32>,

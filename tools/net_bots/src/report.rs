@@ -39,13 +39,13 @@ pub struct Window {
     pub staleness: Counts,
     /// Of one bot in one [`SWAP_WINDOW`].
     pub most_swaps: u32,
-    /// The server's answers to inputs that the client had predicted.
+    /// States the server sent for a client's own player.
     pub acks: u64,
-    /// How far each of them that did not match moved the newest predicted
-    /// position, in millimetres.
+    /// How far each of them that did not match the prediction moved the newest
+    /// predicted position, in millimetres.
     pub corrections: Counts,
-    /// Answers to an input the client had an answer to already, or no longer
-    /// knew: the server moved the player on without an input.
+    /// Those of all `acks` that answered no open input: the server moved the
+    /// player on without one.
     pub acks_off_record: u64,
 }
 
@@ -61,11 +61,8 @@ impl Window {
     }
 
     pub fn ack(&mut self, check: AckCheck) {
-        if !check.on_record {
-            self.acks_off_record += 1;
-            return;
-        }
         self.acks += 1;
+        self.acks_off_record += u64::from(!check.on_record);
         if let Some(jump) = check.jump {
             let millimetres = (jump * 1000.0).round() as u64;
             *self.corrections.entry(millimetres).or_default() += 1;
@@ -122,13 +119,13 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_ack_says_nothing_about_the_prediction() {
+    fn every_correction_counts() {
         let mut window = Window::default();
         for (on_record, jump) in [(true, None), (true, Some(0.25)), (false, Some(9.0))] {
             window.ack(AckCheck { on_record, jump });
         }
-        assert_eq!((window.acks, window.acks_off_record), (2, 1));
-        assert_eq!(window.corrections, Counts::from([(250, 1)]));
+        assert_eq!((window.acks, window.acks_off_record), (3, 1));
+        assert_eq!(window.corrections, Counts::from([(250, 1), (9000, 1)]));
     }
 
     #[test]
