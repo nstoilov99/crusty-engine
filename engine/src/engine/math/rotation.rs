@@ -25,7 +25,8 @@ pub fn quat_to_mat3(q: Quat) -> Mat3 {
     )
 }
 
-/// `v` turned by `q`.
+/// `v` turned by `q`, which should be of unit length: this one does not scale
+/// as [`quat_to_mat3`] does.
 pub fn rotate(q: Quat, v: Vec3) -> Vec3 {
     let axis = Vec3::new(q.x, q.y, q.z);
     let t = axis.cross(v) * 2.0;

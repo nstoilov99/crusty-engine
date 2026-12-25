@@ -3759,8 +3759,8 @@ plain translation would have needed a re-bless.
   what nalgebra gave, bit for bit. Rejected: glam's operators and new goldens,
   which changes math and needs the owner; a module with the old function
   names, which would keep them alive.
-- **D2 Quaternions are still not normalized on load.** One of another length
-  scales what it rotates, as before.
+- **D2 Quaternions are still not normalized on load.** In a `Transform`, one
+  of another length scales the matrix by its square, as before.
 - **D3 Rapier keeps its own `nalgebra`**, behind `physics_adapter`.
 - **D4 The Inspector's rotation fields keep a bug** found on the way (see the
   ledger): fixing it is not a change of library.
@@ -3771,14 +3771,16 @@ plain translation would have needed a re-bless.
 |---|---|
 | `nalgebra-glm` is gone from `Cargo.lock`, and `nalgebra` appears once | **Verified live**; `simba` too |
 | Every golden image is unchanged, with no re-bless | **Verified live**: 8 of 8 scenarios, every counter too |
-| All tests pass, including the WASM parity suite | **Proven by tests**. The parity suite runs `game_shared`, which used `glam` before, so it says nothing about this change |
-| Old and new give the same bits | **Proven by tests** on 200,000 random inputs for every function in use (in the first commit, while both were there); checksums of the old results stay as a test |
+| All tests pass, including the WASM parity suite | **Proven by tests**; the WASM parity test **verified live** against a local SpacetimeDB 2.16.3 (CI does not run it). It covers `game_shared`, which used `glam` before |
+| Old and new give the same bits | **Proven by tests** on 200,000 random inputs for every function that reaches a picture, a file or a saved number (in the first commit, while both were there); checksums of the old results stay as a test. One known difference: the determinant, of which the cooker uses the sign, is rounded differently, so the winding of a mesh scaled to nearly nothing (1e-8 on one axis) can change |
 | Cooked collision is the same | **Verified live**: `main`, `locomotion_demo` and `greybox` cooked with the old and the new build, 91 files byte-identical |
 | The editor shows the same | **Verified live**: `--dump-ui` of the five editor scenarios is byte-identical |
 
 **Review notes.** A plan challenge (Claude Opus) before any code found that a
-plain translation would change the goldens, and gave the formulas. The
-independent review of the diff is in the PR.
+plain translation would change the goldens, and gave the formulas. An
+independent review of the diff (GPT Sol) had four findings: a test input, two
+statements in the docs and the missing parity run are fixed; the determinant's
+rounding is kept and recorded above.
 
 **Deferred ledger**
 

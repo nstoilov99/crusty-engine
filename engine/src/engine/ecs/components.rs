@@ -814,7 +814,8 @@ mod tests {
 
     #[test]
     fn transform_rotation_preserves_orthogonality() {
-        let rot = Quat::from_axis_angle(Vec3::new(1.0, 1.0, 0.0), 0.7);
+        let axis = Vec3::new(1.0, 1.0, 0.0);
+        let rot = Quat::from_axis_angle(axis / axis.length(), 0.7);
         let rot = rot.normalize();
         let t = Transform::new(Vec3::ZERO).with_rotation(rot);
         let mat = t.local_matrix_zup();

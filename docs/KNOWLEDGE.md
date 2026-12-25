@@ -43,9 +43,9 @@ let render_matrix = world_matrix_to_render(&world_zup);
   `q * v`, `a * b`, `Mat4::from_quat` or `to_euler`,** for anything that ends
   in a picture, cooked collision or a saved or shown number. glam's formulas
   round differently, and the golden images have no tolerance. For a
-  quaternion that is not of unit length glam gives a sheared matrix, where
-  these give a scaled one; nothing normalizes what scenes, prefabs and graph
-  scripts hold.
+  quaternion that is not of unit length the results differ altogether:
+  `quat_to_mat3` scales by the squared length and glam's matrix does not.
+  Nothing normalizes what scenes, prefabs and graph scripts hold.
 - **`v.normalize()` rounds differently from `v / v.length()`** (it multiplies
   by the reciprocal). The light direction is computed the second way.
 - **Matrix products, `transpose`, `dot`, `cross`, `length` and
