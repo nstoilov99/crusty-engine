@@ -34,8 +34,9 @@ pub fn check(device: &PhysicalDevice) -> Result<(), String> {
     )
 }
 
-/// `usable` is the version vulkano can use: the driver's, unless the Vulkan
-/// loader is too old for it.
+/// `usable` is [`PhysicalDevice::api_version`]: the driver's version, but at
+/// most the newest one vulkano knows (1.3.281 for vulkano 0.35.2), and at most
+/// 1.0 when the Vulkan loader is a 1.0 one.
 fn check_support(
     usable: Version,
     driver: Version,
@@ -66,7 +67,7 @@ fn check_support(
 pub struct DeviceCaps {
     pub name: String,
     pub driver: String,
-    /// The driver's own version. vulkano uses at most the one it knows.
+    /// The driver's own version, not the usable one that `check` looks at.
     pub vulkan: Version,
     pub ray_query: bool,
     pub acceleration_structure: bool,

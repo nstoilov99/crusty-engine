@@ -1220,8 +1220,9 @@ pub struct EntityRef {
   by a push constant needs `shaderSampledImageArrayDynamicIndexing`, but the
   compiled shader does not say so, and vulkano and the validation layer stay
   silent.
-- **`PhysicalDevice::api_version()` is capped** at the version vulkano knows
-  (1.3.281 for vulkano 0.35.2). The driver's is `properties().api_version`.
+- **`PhysicalDevice::api_version()` can be lower than the driver's version**,
+  which is `properties().api_version`. `check_support` in `device_caps.rs`
+  says why.
 - **vulkano's `mesh_shader` feature is also set for NVIDIA's older extension.**
   Check `ext_mesh_shader` too.
 - **One storage buffer descriptor covers at most 128 MiB on lavapipe, and a
