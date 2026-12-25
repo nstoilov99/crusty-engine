@@ -432,7 +432,7 @@ impl HierarchyPanel {
         target: Entity,
         drop_mode: DropMode,
     ) {
-        self.edited_scene = true;
+        let old_place = self.place_of(world, source);
         match drop_mode {
             DropMode::MakeChild => {
                 set_parent(world, source, target);
@@ -443,6 +443,18 @@ impl HierarchyPanel {
                 self.perform_sibling_drop(world, source, target, drop_above);
             }
         }
+        // A drop next to where the entity already is moves nothing.
+        self.edited_scene |= self.place_of(world, source) != old_place;
+    }
+
+    /// The parent of `entity`, and its position among its siblings.
+    fn place_of(&self, world: &World, entity: Entity) -> (Option<Entity>, Option<usize>) {
+        let Ok(parent) = world.get::<&Parent>(entity).map(|parent| parent.0) else {
+            return (None, self.root_order.iter().position(|&e| e == entity));
+        };
+        let children = world.get::<&Children>(parent);
+        let index = children.ok().and_then(|c| c.index_of(entity));
+        (Some(parent), index)
     }
 
     pub(crate) fn perform_sibling_drop(
@@ -512,6 +524,37 @@ impl HierarchyPanel {
                 };
                 self.move_root(source, insert_idx);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_drop_that_moves_something_is_an_edit() {
+        let mut world = World::new();
+        let [a, b, first, second] =
+            ["a", "b", "first", "second"].map(|name| world.spawn((Name::new(name),)));
+        set_parent(&mut world, first, b);
+        set_parent(&mut world, second, b);
+        let mut panel = HierarchyPanel::new();
+        panel.sync_root_order(&world);
+        panel.root_order = vec![a, b];
+
+        for (source, target, mode, edits) in [
+            (a, b, DropMode::InsertAbove, false),
+            (b, a, DropMode::InsertBelow, false),
+            (first, second, DropMode::InsertAbove, false),
+            (second, b, DropMode::MakeChild, false),
+            (a, b, DropMode::InsertBelow, true),
+            (first, second, DropMode::InsertBelow, true),
+            (first, a, DropMode::MakeChild, true),
+            (second, a, DropMode::InsertAbove, true),
+        ] {
+            panel.perform_drop(&mut world, source, target, mode);
+            assert_eq!(panel.take_edited_scene(), edits, "{source:?} on {target:?}");
         }
     }
 }

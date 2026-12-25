@@ -518,3 +518,26 @@ fn an_edit_that_the_close_button_ends_is_unsaved_work() {
         );
     }
 }
+
+/// The field shows fewer decimals than the file has.
+#[test]
+fn a_look_into_a_number_field_does_not_round_the_value() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-look", &[]);
+    let scene = content(&dir, "scenes/demo.scene");
+    let precise = scene.replacen(
+        "position: (0.0, 0.0, 0.0)",
+        "position: (1.23456, 0.0, 0.0)",
+        1,
+    );
+    assert_ne!(precise, scene);
+    std::fs::write(dir.join("content/scenes/demo.scene"), precise).expect("writable");
+    let look = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+    ];
+    assert!(exited(&run(&dir, &[&look[..], &EXIT].concat())));
+}
