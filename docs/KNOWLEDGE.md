@@ -1248,7 +1248,8 @@ pub struct EntityRef {
   is on it. Set the port to 3100 in the play settings.
 - **A client keeps one login per module name and local port**, and one for all
   servers elsewhere (`credentials_key` in `game_client_net`); `--net-id <name>`
-  keeps a separate one. When a server refuses it, the client takes a new one
+  keeps a separate one. Two clients with one login put each other out of the
+  world, the editor included: give a second one a `--net-id`. When a server refuses it, the client takes a new one
   and is a new player there. So two checkouts that take turns on one port lose
   each other's players: give one of them another `--port`.
 - **On Windows a child inherits handles you never see.** cargo passes its own

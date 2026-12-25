@@ -39,8 +39,8 @@ impl Default for PlaySettings {
     fn default() -> Self {
         Self {
             mode: NetPlayMode::Standalone,
-            host: game_shared::net::protocol::LOCAL_HOST.to_string(),
-            module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
+            host: game_shared::net::local::LOCAL_HOST.to_string(),
+            module: game_shared::net::local::LOCAL_MODULE.to_string(),
             player_count: 1,
         }
     }

@@ -134,7 +134,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     server.call(module, "set_build_id", &[])?;
     check(protocol()?)?;
     println!("'{module}' is published, protocol {spoken}.");
-    println!("  join:  cargo run -p game_client -- --connect {url} {module}");
+    // As somebody else than the editor, which may be playing here too: the
+    // later one of two clients with one login puts the other out.
+    println!("  join:  cargo run -p game_client -- --connect {url} {module} --net-id player2");
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
         "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",
@@ -165,13 +167,22 @@ mod tests {
     fn arguments() {
         let default = args("").expect("valid");
         assert!(!default.wipe && !default.stop);
-        let protocol = crate::project::root().join("game_shared/src/net/protocol.rs");
-        let protocol = fs::read_to_string(protocol).expect("readable");
-        for clients in [
-            format!("LOCAL_HOST: &str = \"http://127.0.0.1:{}\"", default.port),
-            format!("LOCAL_MODULE: &str = \"{}\"", default.module),
+        // Everything that names the local server without asking for it here.
+        let (port, module) = (default.port.to_string(), default.module);
+        for file in [
+            "game_shared/src/net/local.rs",
+            "project.ron",
+            "editor_layout_crusty.ron",
+            "scripts/export_windows.ps1",
+            "scripts/export_windows.sh",
+            "scripts/host_local.ps1",
+            "tools/net_bots/run_scenarios.ps1",
+            "tools/net_bots/tick_stats.ps1",
         ] {
-            assert!(protocol.contains(&clients), "clients look for another one");
+            let text = fs::read_to_string(crate::project::root().join(file)).expect(file);
+            assert!(text.contains(&port), "{file}: another port");
+            let module = format!("\"{module}\"");
+            assert!(text.contains(&module), "{file}: another database");
         }
         let all = args("--module test --port 3200 --wipe").expect("valid");
         assert_eq!(

@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
-    local_port, ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr,
-    WorldSnapshot,
+    ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr, WorldSnapshot,
 };
 use game_shared::net::schema::{version_compatible, PROTOCOL_VERSION};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
@@ -92,8 +92,6 @@ struct Flags {
     /// Replicated rows changed since the last snapshot (plan D3: callbacks
     /// only mark dirty; the cache-diff is the sole spawn/despawn authority).
     cache_dirty: AtomicBool,
-    /// The presented stored token was rejected (contract §4.1: delete it).
-    auth_rejected: AtomicBool,
     /// Tombstone evidence observed by row callbacks (contract §3.2).
     tombstones: Mutex<Vec<(u64, u32)>>,
     /// Interpolation samples queued by player/NPC row callbacks (plan D6);
@@ -206,8 +204,6 @@ pub struct SpacetimeNetClient {
     /// In-flight ping: (nonce, send_local_us). One at a time; a new ping
     /// abandons an unanswered one (stale pongs are nonce-rejected).
     pending_ping: Option<(u64, u64)>,
-    /// Credentials file key of the current connection (token cleanup).
-    credentials_key: Option<String>,
     /// Extra key suffix so multiple local instances get distinct identities.
     net_id: Option<String>,
     /// Overridable for acceptance tests (version-mismatch path).
@@ -245,7 +241,6 @@ impl SpacetimeNetClient {
             last_ping: None,
             ping_nonce: 0,
             pending_ping: None,
-            credentials_key: None,
             net_id: None,
             client_version: PROTOCOL_VERSION,
             expected_collision_hash: None,
@@ -448,10 +443,13 @@ impl SpacetimeNetClient {
 
     /// Connects with a stored login, or as somebody new without one. The login
     /// the server hands out is stored under `key`.
+    ///
+    /// The server refuses a login in the handshake, so a refusal is an error of
+    /// `build()` and never reaches `on_connect_error`. The login is deleted
+    /// then, and somebody new connects.
     fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
         self.flags = Arc::new(Flags::default());
         self.pending.clear();
-        self.credentials_key = Some(key.clone());
         let presented_token = token.is_some();
         let stored = key.clone();
 
@@ -469,14 +467,7 @@ impl SpacetimeNetClient {
                 on_connect.connected.store(true, Ordering::Release);
             })
             .on_connect_error(move |_ctx, err| {
-                let msg = format!("connect failed: {err}");
-                // Contract §4.1: a rejected stored token is deleted so the
-                // next attempt connects fresh.
-                let lower = msg.to_lowercase();
-                if presented_token && (lower.contains("token") || lower.contains("auth")) {
-                    on_conn_err.auth_rejected.store(true, Ordering::Release);
-                }
-                on_conn_err.set_error(msg);
+                on_conn_err.set_error(format!("connect failed: {err}"));
                 on_conn_err.disconnected.store(true, Ordering::Release);
             })
             .on_disconnect(move |_ctx, err| {
@@ -494,10 +485,8 @@ impl SpacetimeNetClient {
                 self.state = ConnectionState::Connecting;
                 self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
             }
-            // Contract §4.1, for the usual case: the server answers the
-            // handshake with a 401, which arrives here and in no callback.
-            // The second attempt has no token, so there is no third, even when
-            // the file cannot be deleted.
+            // Contract §4.1. The second attempt has no token, so there is no
+            // third, even when the file cannot be deleted.
             Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
                 Self::delete_credentials(&key);
@@ -847,12 +836,6 @@ impl NetClient for SpacetimeNetClient {
         }
 
         if self.flags.disconnected.load(Ordering::Acquire) {
-            if self.flags.auth_rejected.load(Ordering::Acquire) {
-                if let Some(key) = &self.credentials_key {
-                    log::warn!("stored auth token rejected; deleting credentials '{key}'");
-                    Self::delete_credentials(key);
-                }
-            }
             let msg = self
                 .flags
                 .take_error()

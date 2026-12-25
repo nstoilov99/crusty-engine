@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use game_shared::net::protocol::local_port;
+use game_shared::net::local::local_port;
 
 /// `cargo xtask host`: starts the server on a port of this machine unless it
 /// is running, and publishes the module to it.

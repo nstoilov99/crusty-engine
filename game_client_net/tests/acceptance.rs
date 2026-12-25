@@ -17,6 +17,7 @@
 use std::time::{Duration, Instant};
 
 use game_client_net::{OwnCombat, SpacetimeNetClient};
+use game_shared::net::local::{local_port, LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::{EntityKind, EntityState, ModuleAddr, WorldSnapshot};
 use game_shared::net::traits::{NetClient, NetEvent};
 
@@ -50,8 +51,8 @@ impl Bot {
         let mut client = SpacetimeNetClient::new();
         client.set_net_id(net_id.to_string());
         client.connect(&ModuleAddr {
-            host: game_shared::net::protocol::LOCAL_HOST.to_string(),
-            module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
+            host: LOCAL_HOST.to_string(),
+            module: LOCAL_MODULE.to_string(),
         });
         let mut bot = Self {
             client,
@@ -880,11 +881,14 @@ fn cell_border_wiggle_does_not_thrash_interest() {
 #[test]
 #[ignore = "needs local spacetime standalone + published module"]
 fn a_refused_login_is_replaced() {
-    let stored =
-        || spacetimedb_sdk::credentials::File::new("rust-engine-rust-engine-dev-host-3100-acc-old");
-    stored().save("no login of this server").expect("writable");
+    let port = local_port(LOCAL_HOST).expect("a local server");
+    let key = format!("rust-engine-{LOCAL_MODULE}-host-{port}-acc-old");
+    let stored = || spacetimedb_sdk::credentials::File::new(key.clone());
+    let refused = "no login of this server";
+    stored().save(refused).expect("writable");
     Bot::enter("acc-old").leave();
     let token = stored().load().expect("readable").expect("a new login");
+    assert_ne!(token, refused, "the client reads another file");
     Bot::enter("acc-old").leave();
     assert_eq!(stored().load().expect("readable"), Some(token), "kept");
 }

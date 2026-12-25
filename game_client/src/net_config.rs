@@ -1,7 +1,8 @@
 //! Which server to connect to: `--connect` and `net_config.ron`. Compiled in
 //! every build, so that one without the `net` feature can say what it ignores.
 
-use game_shared::net::protocol::{ModuleAddr, LOCAL_HOST, LOCAL_MODULE};
+use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
+use game_shared::net::protocol::ModuleAddr;
 
 /// Optional `net_config.ron` beside the exe (M9 D1): lets a shipped client
 /// be repointed at another server with a text editor, no recompile.

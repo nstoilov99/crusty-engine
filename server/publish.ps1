@@ -8,7 +8,12 @@ param(
     [string]$Module = "rust-engine-dev"
 )
 
-$ErrorActionPreference = "Stop" # also when the spacetime CLI is not found
+# Not `$ErrorActionPreference = "Stop"`: to Windows PowerShell each line that
+# cargo writes to a piped stderr is an error.
+if (-not (Get-Command spacetime -ErrorAction SilentlyContinue)) {
+    Write-Error "the spacetime CLI is not found (install it: https://spacetimedb.com/install)"
+    exit 1
+}
 
 if ($Module -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') {
     Write-Error "invalid module name '$Module' (must match ^[a-z0-9]+(-[a-z0-9]+)*$)"

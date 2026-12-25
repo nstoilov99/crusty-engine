@@ -135,8 +135,8 @@ impl Default for BuildSettings {
             profile: BuildProfile::Release,
             output_dir: "build/export".to_string(),
             target: BuildTarget::Standalone,
-            server_uri: game_shared::net::protocol::LOCAL_HOST.to_string(),
-            module: game_shared::net::protocol::LOCAL_MODULE.to_string(),
+            server_uri: game_shared::net::local::LOCAL_HOST.to_string(),
+            module: game_shared::net::local::LOCAL_MODULE.to_string(),
             features: crate::engine::plugins::EXPORT_BASE_FEATURES
                 .iter()
                 .map(|s| (*s).to_string())
