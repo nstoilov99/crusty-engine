@@ -175,7 +175,13 @@ pub fn step(
     }
     let max_push = 2.0 * cfg.skin;
     if push.length() > max_push {
-        push = push.normalize() * max_push;
+        // Still inside: a cast from here can hit from any side, so only rise.
+        return MotionState {
+            pos: pos + push.normalize() * max_push,
+            vel: Vec3::ZERO,
+            yaw: wrap_yaw(intent.yaw, state.yaw),
+            ..*state
+        };
     }
     pos += push;
 

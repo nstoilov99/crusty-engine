@@ -628,15 +628,24 @@ fn randomized_intent_fuzz() {
 fn a_sunk_player_comes_back_up() {
     let store = flat_store();
     let cfg = MotionConfig::default();
-    for sink in [0.02, 0.05, 0.08, 0.11, 0.14] {
-        for i in 0..20 {
-            for j in [i, 7] {
-                let at = Vec3::new(27.0 + i as f32 * 0.37, 27.0 + j as f32 * 0.37, 0.0);
+    for sink in [0.02, 0.05, 0.08, 0.14, 0.3] {
+        for i in 0..200 {
+            for j in [i, 70] {
+                let at = Vec3::new(20.0 + i as f32 * 0.037, 20.0 + j as f32 * 0.037, 0.0);
                 let mut state = MotionState::standing_at(&cfg, at);
                 state.pos.z -= sink;
-                state = run(&cfg, state, &MoveIntent::IDLE, 20, &store);
+                for _ in 0..20 {
+                    let next = step(&cfg, &state, &MoveIntent::IDLE, &store);
+                    assert!(
+                        next.pos.z >= state.pos.z - 1e-4,
+                        "sunk {sink} at {at}: sinks"
+                    );
+                    state = next;
+                }
                 let feet = feet(&cfg, &state);
                 assert!(feet >= 0.0, "sunk {sink} at {at}: feet {feet}");
+                let aside = (state.pos - at).truncate().length();
+                assert!(aside < 0.01, "sunk {sink} at {at}: {aside} m aside");
             }
         }
     }
