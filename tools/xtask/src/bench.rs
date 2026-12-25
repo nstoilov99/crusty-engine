@@ -55,7 +55,13 @@ struct Scene {
     scene: String,
     preset: String,
     frames: usize,
-    /// More arguments for the client.
+    /// Files, relative to the repository: `--replay` and `--camera-path`.
+    #[serde(default)]
+    replay: Option<String>,
+    #[serde(default)]
+    camera_path: Option<String>,
+    /// More arguments for the client. A file named here is not part of the
+    /// scene's [`fingerprint`]; give it a field.
     #[serde(default)]
     args: Vec<String>,
 }
@@ -293,6 +299,12 @@ fn run_client(root: &Path, client: &Path, scene: &Scene, file: &Path) -> Result<
     command.current_dir(root).arg("--headless");
     command.args(["--scene", &scene.scene, "--preset", &scene.preset]);
     command.args(["--frames", &scene.frames.to_string()]);
+    if let Some(replay) = &scene.replay {
+        command.args(["--replay", replay]);
+    }
+    if let Some(path) = &scene.camera_path {
+        command.args(["--camera-path", path]);
+    }
     command.arg("--timings").arg(file).args(&scene.args);
     let output = command.output().map_err(at(client))?;
     if !output.status.success() {
@@ -342,17 +354,19 @@ fn summarize(scene: &Scene, files: String, runs: &[Run]) -> Result<SceneReport, 
     })
 }
 
-/// A number for the preset and the files named in `args` (a replay, a camera
-/// path). The scene itself and what it draws are the engine's business: a
-/// faster way to draw it must still compare.
+/// A number for the scene's preset, replay and camera path. The scene itself
+/// and what it draws are the engine's business: a faster way to draw it must
+/// still compare.
 fn fingerprint(root: &Path, scene: &Scene) -> Result<String, String> {
-    let preset = root.join(format!("presets/{}.ron", scene.preset));
-    // `--replay file` or `--replay=file`.
-    let value = |arg: &str| root.join(arg.split_once('=').map_or(arg, |(_, value)| value));
-    let named = scene.args.iter().map(|arg| value(arg));
+    let preset = format!("presets/{}.ron", scene.preset);
+    let files = [
+        Some(&preset),
+        scene.replay.as_ref(),
+        scene.camera_path.as_ref(),
+    ];
     // FNV-1a: std's hasher may change with the toolchain.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for file in std::iter::once(preset).chain(named.filter(|path| path.is_file())) {
+    for file in files.into_iter().flatten().map(|file| root.join(file)) {
         let bytes = fs::read(&file).map_err(at(&file))?;
         // Git may check the file out with other line ends on Windows.
         for byte in bytes.into_iter().filter(|byte| *byte != b'\r') {
@@ -532,6 +546,8 @@ mod tests {
             scene: "scenes/demo.scene".into(),
             preset: "floor".into(),
             frames,
+            replay: None,
+            camera_path: None,
             args: Vec::new(),
         }
     }
@@ -568,17 +584,17 @@ mod tests {
         fs::create_dir_all(root.join("presets")).expect("a directory");
         let write = |name: &str, text: &str| fs::write(root.join(name), text).expect("writable");
         let mut scene = scene(100);
-        scene.args = vec!["--camera-path".into(), "fly.ron".into()];
+        scene.camera_path = Some("fly.ron".into());
         write("presets/floor.ron", "(a)");
         write("fly.ron", "(\n)\n");
         let of = |scene: &Scene| fingerprint(&root, scene).expect("readable");
         let before = of(&scene);
         write("fly.ron", "(\r\n)\r\n");
         assert_eq!(of(&scene), before);
-        scene.args = vec!["--camera-path=fly.ron".into()];
-        assert_eq!(of(&scene), before);
         write("fly.ron", "(b)");
         assert_ne!(of(&scene), before);
+        scene.replay = Some("missing.ron".into());
+        assert!(fingerprint(&root, &scene).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

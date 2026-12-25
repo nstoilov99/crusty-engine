@@ -42,12 +42,11 @@ pub use crusty_gui::shell::winit_cursor;
 use vulkano::command_buffer::allocator::{
     StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
 };
-use vulkano::command_buffer::PrimaryAutoCommandBuffer;
+use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use vulkano::query::QueryPool;
 use winit::event::WindowEvent;
 
 /// Glyph shaper/atlas shared between the main-thread layout pass and the
@@ -393,21 +392,28 @@ impl CrustyRenderer {
         backdrop: Option<Arc<ImageView>>,
         clear: Option<[f32; 4]>,
     ) -> Result<Option<Arc<PrimaryAutoCommandBuffer>>, Box<dyn std::error::Error>> {
+        let builder = self.record(target, paint, backdrop, clear)?;
+        Ok(builder.map(|builder| builder.build()).transpose()?)
+    }
+
+    /// [`render`](Self::render), with the command buffer left open for a
+    /// last command of the caller's.
+    #[allow(clippy::type_complexity)]
+    pub fn record(
+        &mut self,
+        target: Arc<Image>,
+        paint: &[PaintCmd],
+        backdrop: Option<Arc<ImageView>>,
+        clear: Option<[f32; 4]>,
+    ) -> Result<
+        Option<AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>>,
+        Box<dyn std::error::Error>,
+    > {
         let view = ImageView::new_default(target)?;
         let mut text = self.text.lock();
         Ok(self
             .renderer
-            .render(&mut text, view, paint, backdrop, clear))
-    }
-
-    /// Write a timestamp after the last command of the next frame.
-    ///
-    /// # Safety
-    ///
-    /// As for [`TargetRenderer::timestamp_next_frame`].
-    pub unsafe fn timestamp_next_frame(&mut self, pool: Arc<QueryPool>, query: u32) {
-        // SAFETY: the caller answers for the query.
-        unsafe { self.renderer.timestamp_next_frame(pool, query) }
+            .record(&mut text, view, paint, backdrop, clear))
     }
 
     /// Register an engine image view (viewport render target, thumbnail) so

@@ -1,6 +1,6 @@
 //! GPU time per render pass, from timestamp queries.
 //!
-//! One chain of marks: [`GpuTimer::begin`] writes the first, and each pass
+//! One chain of marks: [`GpuTimer::start`] writes the first, and each pass
 //! is followed by a [`GpuTimer::mark`]. A mark is written once all earlier
 //! commands have finished, so a pass's time is the distance to the mark
 //! before it, passes never overlap, and together they are the frame.
@@ -18,9 +18,12 @@
 //! (`OffscreenConfig::timings`): the queries of a frame are read back after
 //! its fence, and only an offscreen frame waits for that.
 
+use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::error::RenderError;
 use std::sync::Arc;
-use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
+use vulkano::command_buffer::{
+    AutoCommandBufferBuilder, CommandBufferUsage, PrimaryAutoCommandBuffer,
+};
 use vulkano::device::Queue;
 use vulkano::query::{QueryPool, QueryPoolCreateInfo, QueryResultFlags, QueryType};
 use vulkano::sync::PipelineStage;
@@ -37,7 +40,7 @@ pub struct FrameTimings {
     pub passes: Vec<(String, f64)>,
 }
 
-/// The render thread's: it submits [`Self::begin`]'s command buffer first, in
+/// The render thread's: it submits [`Self::start`]'s command buffer first, in
 /// every timed frame, and reads after the frame's fence. The unsafe blocks
 /// here rest on that, so nothing outside the crate can call this.
 pub struct GpuTimer {
@@ -74,50 +77,46 @@ impl GpuTimer {
         })
     }
 
-    /// The start of a frame. The frame before must have finished on the GPU.
-    pub(crate) fn begin(&mut self, builder: &mut Builder) -> Result<(), RenderError> {
+    /// The command buffer to submit before a frame's others. The frame before
+    /// must have finished on the GPU.
+    ///
+    /// It is one of its own because vulkano moves barriers to the front of
+    /// the command buffer they are in: a first mark in the frame's own
+    /// buffer would come after them, and nothing would count them.
+    pub(crate) fn start(
+        &mut self,
+        gpu: &GpuContext,
+    ) -> Result<Arc<PrimaryAutoCommandBuffer>, RenderError> {
         self.passes.clear();
+        let mut builder = AutoCommandBufferBuilder::primary(
+            gpu.command_buffer_allocator.clone(),
+            gpu.queue.queue_family_index(),
+            CommandBufferUsage::OneTimeSubmit,
+        )?;
         // SAFETY: the pool belongs to this timer, and the frame that used
         // it last has finished, so no command buffer has a query active.
         unsafe { builder.reset_query_pool(self.pool.clone(), 0..MAX_MARKS) }
             .map_err(|e| e.to_string())?;
-        self.write(builder, self.pool.clone(), 0)
+        self.write(&mut builder, 0)?;
+        Ok(builder.build()?)
     }
 
     /// The end of `pass`: everything recorded since the mark before is it.
     pub(crate) fn mark(&mut self, builder: &mut Builder, pass: &str) -> Result<(), RenderError> {
-        let (pool, query) = self.next_query()?;
-        self.write(builder, pool, query)?;
-        self.written(pass);
-        Ok(())
-    }
-
-    /// The query that ends the next pass, for a pass whose command buffer is
-    /// recorded elsewhere. Call [`Self::written`] once it is recorded.
-    pub(crate) fn next_query(&self) -> Result<(Arc<QueryPool>, u32), RenderError> {
-        // Mark 0 is the start, so the next pass ends at the count so far
-        // plus one.
+        // Mark 0 is the start, so this pass ends at the count so far plus one.
         let query = self.passes.len() as u32 + 1;
         if query >= MAX_MARKS {
             return Err("more passes than GpuTimer::MAX_MARKS".into());
         }
-        Ok((self.pool.clone(), query))
-    }
-
-    /// `pass` was recorded with the mark [`Self::next_query`] gave.
-    pub(crate) fn written(&mut self, pass: &str) {
+        self.write(builder, query)?;
         self.passes.push(pass.to_string());
+        Ok(())
     }
 
-    fn write(
-        &self,
-        builder: &mut Builder,
-        pool: Arc<QueryPool>,
-        query: u32,
-    ) -> Result<(), RenderError> {
-        // SAFETY: `begin` reset every query of the pool, and each index is
+    fn write(&self, builder: &mut Builder, query: u32) -> Result<(), RenderError> {
+        // SAFETY: `start` reset every query of the pool, and each index is
         // written once per frame.
-        unsafe { builder.write_timestamp(pool, query, PipelineStage::AllCommands) }
+        unsafe { builder.write_timestamp(self.pool.clone(), query, PipelineStage::AllCommands) }
             .map_err(|e| e.to_string())?;
         Ok(())
     }

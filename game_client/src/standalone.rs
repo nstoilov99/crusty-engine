@@ -4,6 +4,7 @@
 
 use super::{game_setup, render_loop};
 use rust_engine::assets::AssetManager;
+use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::{AnimationPlayer, AnimationUpdateSystem, SkeletonInstance};
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::access::SystemDescriptor;
@@ -29,7 +30,6 @@ use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{
     DeferredRenderer, MeshRenderData, SkinningBackend,
 };
-use rust_engine::engine::utils::coords::convert_position_zup_to_yup;
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::Arc;
@@ -853,8 +853,12 @@ impl StandaloneApp {
         }
         if let Some((path, dt)) = &self.camera_path {
             let (from, to) = path.at(self.frame_number as f32 * dt);
-            self.renderer.camera_3d.position = convert_position_zup_to_yup(from);
-            self.renderer.camera_3d.target = convert_position_zup_to_yup(to);
+            let to_render = |p: glam::Vec3| {
+                let p = render_adapter::position_to_render(&nalgebra_glm::vec3(p.x, p.y, p.z));
+                glam::Vec3::new(p.x, p.y, p.z)
+            };
+            self.renderer.camera_3d.position = to_render(from);
+            self.renderer.camera_3d.target = to_render(to);
         }
 
         let tc = self

@@ -62,8 +62,6 @@ pub struct DeferredRenderer {
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     debug_view: DebugView,
     render_counters: RenderCounters,
-    /// Only in a run that measures ([`Self::enable_timing`]).
-    timer: Option<GpuTimer>,
     ssao_sampler: Arc<Sampler>,
     ssao_fallback: Arc<ImageView>,
     default_material_set: Arc<DescriptorSet>,
@@ -658,7 +656,6 @@ impl DeferredRenderer {
             descriptor_set_allocator,
             debug_view: DebugView::None,
             render_counters: RenderCounters::default(),
-            timer: None,
             ssao_sampler,
             ssao_fallback,
             default_material_set,
@@ -921,6 +918,7 @@ impl DeferredRenderer {
         settings: &PostProcessingSettings,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
+        mut timer: Option<&mut GpuTimer>,
     ) -> Result<Arc<PrimaryAutoCommandBuffer>, RenderError> {
         crate::profile_function!();
 
@@ -950,9 +948,6 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        // Out of `self` while the graph's closures borrow it.
-        let mut timer = self.timer.take();
-
         // Run plankton compute passes (init/emit/simulate) before graph execution.
         // Skip expensive camera-vector math when no emitters are active this frame —
         // update_frame still runs so pool eviction/absence counters keep progressing.
@@ -974,7 +969,7 @@ impl DeferredRenderer {
                 camera_near,
                 camera_far,
             )?;
-            if let Some(timer) = &mut timer {
+            if let Some(timer) = timer.as_deref_mut() {
                 timer.mark(&mut builder, "plankton_simulate")?;
             }
         } else {
@@ -1244,9 +1239,8 @@ impl DeferredRenderer {
             graph.compile()?;
         }
 
-        graph.execute(&mut builder, timer.as_mut())?;
+        graph.execute(&mut builder, timer)?;
         drop(graph);
-        self.timer = timer;
         self.render_counters = counters.into_inner();
         self.render_counters.gpu_memory_bytes = self.allocator.live_bytes();
 
@@ -1256,42 +1250,6 @@ impl DeferredRenderer {
         };
 
         Ok(command_buffer)
-    }
-
-    /// Time every pass from the next frame on. Each frame must then have
-    /// finished on the GPU before the next is recorded.
-    pub(crate) fn enable_timing(&mut self) -> Result<(), RenderError> {
-        self.timer = Some(GpuTimer::new(&self.queue)?);
-        Ok(())
-    }
-
-    /// The command buffer to submit before a timed frame's others; `None`
-    /// when nothing is timed.
-    ///
-    /// It is one of its own because vulkano moves barriers to the front of
-    /// the command buffer they are in: a first mark in the frame's own
-    /// buffer would come after them, and nothing would count them.
-    pub(crate) fn record_timer_start(
-        &mut self,
-    ) -> Result<Option<Arc<PrimaryAutoCommandBuffer>>, RenderError> {
-        let Some(timer) = &mut self.timer else {
-            return Ok(None);
-        };
-        let mut builder = AutoCommandBufferBuilder::primary(
-            self.command_buffer_allocator.clone(),
-            self.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )?;
-        timer.begin(&mut builder)?;
-        Ok(Some(builder.build()?))
-    }
-
-    pub(crate) fn timer(&self) -> Option<&GpuTimer> {
-        self.timer.as_ref()
-    }
-
-    pub(crate) fn timer_mut(&mut self) -> Option<&mut GpuTimer> {
-        self.timer.as_mut()
     }
 
     pub fn set_debug_view(&mut self, view: DebugView) {

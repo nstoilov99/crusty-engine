@@ -10,7 +10,7 @@ use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
 };
-use crate::engine::rendering::gpu_timer::FrameTimings;
+use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{DeferredRenderer, PaletteRingSync};
 use crossbeam_channel::{bounded, Receiver, Sender};
@@ -192,15 +192,19 @@ impl RenderThread {
             }
         };
 
-        if matches!(&config.output, RenderOutput::Offscreen(off) if off.timings) {
-            if let Err(e) = deferred_renderer.enable_timing() {
-                fault!(health, "render_thread: no GPU timings: {e}");
-                let _ = response.send(RenderEvent::RenderError {
-                    message: format!("no GPU timings: {e}"),
-                });
-                return;
-            }
-        }
+        let mut timer = match &config.output {
+            RenderOutput::Offscreen(off) if off.timings => match GpuTimer::new(&gpu.queue) {
+                Ok(timer) => Some(timer),
+                Err(e) => {
+                    fault!(health, "render_thread: no GPU timings: {e}");
+                    let _ = response.send(RenderEvent::RenderError {
+                        message: format!("no GPU timings: {e}"),
+                    });
+                    return;
+                }
+            },
+            _ => None,
+        };
 
         let mut output = match config.output {
             RenderOutput::Swapchain(transfer) => Target::Swapchain(transfer),
@@ -566,7 +570,7 @@ impl RenderThread {
 
             let recording = std::time::Instant::now();
             // Submitted first, so recorded first: it empties the timer.
-            let timer_start = match deferred_renderer.record_timer_start() {
+            let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
                 Ok(start) => start,
                 Err(e) => {
                     // Not drawn: reading the marks back would wait for one
@@ -596,6 +600,7 @@ impl RenderThread {
                             &packet.post_processing,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
+                            timer.as_mut(),
                         ) {
                             Ok(cb) => Some(cb),
                             Err(e) => {
@@ -673,7 +678,8 @@ impl RenderThread {
                                 gpu,
                                 future,
                                 &output,
-                                &deferred_renderer,
+                                deferred_renderer.render_counters(),
+                                timer.as_ref(),
                                 recorded,
                             );
                             continue;
@@ -753,6 +759,7 @@ impl RenderThread {
                         &packet.post_processing,
                         &packet.plankton_emitters,
                         packet.palette.as_ref(),
+                        timer.as_mut(),
                     ) {
                         Ok(cb) => cb,
                         Err(e) => {
@@ -774,19 +781,19 @@ impl RenderThread {
                     (&mut crusty_renderer, packet.crusty_paint.as_deref())
                 {
                     crate::profile_scope!("record_crusty");
-                    match deferred_renderer.timer().map(|timer| timer.next_query()) {
-                        // SAFETY: `GpuTimer::begin` reset the query in this
-                        // frame's first command buffer, on the same queue.
-                        Some(Ok((pool, query))) => unsafe {
-                            crusty_r.timestamp_next_frame(pool, query)
-                        },
-                        Some(Err(e)) => {
-                            ack.fail(format!("timing the UI failed: {e}"));
-                            continue;
+                    let ui = crusty_r.record(target_image.clone(), paint, None, None);
+                    let ui = ui.and_then(|builder| {
+                        let Some(mut builder) = builder else {
+                            return Ok(None);
+                        };
+                        // In the UI's own command buffer: vulkano does not
+                        // track images through a later one that uses none.
+                        if let Some(timer) = timer.as_mut() {
+                            timer.mark(&mut builder, "ui")?;
                         }
-                        None => {}
-                    }
-                    match crusty_r.render(target_image.clone(), paint, None, None) {
+                        Ok(Some(builder.build()?))
+                    });
+                    match ui {
                         Ok(cb) => cb,
                         Err(e) => {
                             fault!(health, "render_thread: crusty render error: {}", e);
@@ -803,9 +810,6 @@ impl RenderThread {
                 #[cfg(any(feature = "editor", feature = "hud"))]
                 if let Some(cb) = crusty_cb {
                     cbs.push(cb);
-                    if let Some(timer) = deferred_renderer.timer_mut() {
-                        timer.written("ui");
-                    }
                 }
                 let recorded = recording.elapsed();
 
@@ -822,7 +826,14 @@ impl RenderThread {
                 }
 
                 let Some((swapchain, image_index)) = present_to else {
-                    ack.finish_offscreen(gpu, future, &output, &deferred_renderer, recorded);
+                    ack.finish_offscreen(
+                        gpu,
+                        future,
+                        &output,
+                        deferred_renderer.render_counters(),
+                        timer.as_ref(),
+                        recorded,
+                    );
                     continue;
                 };
 
@@ -1016,7 +1027,8 @@ impl FrameAck<'_> {
         gpu: &GpuContext,
         future: Option<Box<dyn GpuFuture>>,
         output: &Target,
-        renderer: &DeferredRenderer,
+        counters: &RenderCounters,
+        timer: Option<&GpuTimer>,
         record: std::time::Duration,
     ) {
         let (
@@ -1029,7 +1041,7 @@ impl FrameAck<'_> {
         else {
             return;
         };
-        self.counters = renderer.render_counters().clone();
+        self.counters = counters.clone();
         let fence = {
             let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
             future.then_signal_fence_and_flush()
@@ -1041,7 +1053,7 @@ impl FrameAck<'_> {
             self.fail(e);
             return;
         }
-        if let Some(timer) = renderer.timer() {
+        if let Some(timer) = timer {
             match timer.read() {
                 Ok(passes) => {
                     self.timings = Some(FrameTimings {

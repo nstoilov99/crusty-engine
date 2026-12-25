@@ -11,7 +11,7 @@
         scene: "scenes/locomotion_demo.scene",
         preset: "floor",
         frames: 960,
-        args: ["--replay", "benchmarks/locomotion.replay.ron"],
+        replay: Some("benchmarks/locomotion.replay.ron"),
     ),
     // The streamed world, seen from a camera that flies through it.
     (
@@ -19,7 +19,7 @@
         scene: "scenes/greybox.scene",
         preset: "floor",
         frames: 960,
-        args: ["--camera-path", "benchmarks/greybox.camera.ron"],
+        camera_path: Some("benchmarks/greybox.camera.ron"),
     ),
     // Skinned characters, for a frame with real work on the GPU.
     (

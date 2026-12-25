@@ -28,9 +28,7 @@ use vulkano::command_buffer::{
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
-use vulkano::query::QueryPool;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
-use vulkano::sync::PipelineStage;
 
 use crate::paint::{Mesh, PaintCmd, Tessellator};
 use crate::text::TextRenderer;
@@ -68,8 +66,6 @@ pub struct TargetRenderer {
     ui_paint_hash: Option<u64>,
     ui_buffers: Option<UiBuffers>,
     tess_us: f32,
-    /// Set by [`Self::timestamp_next_frame`], taken by the next frame.
-    end_timestamp: Option<(Arc<QueryPool>, u32)>,
 }
 
 impl TargetRenderer {
@@ -163,7 +159,6 @@ impl TargetRenderer {
             ui_paint_hash: None,
             ui_buffers: None,
             tess_us: 0.0,
-            end_timestamp: None,
         }
     }
 
@@ -177,19 +172,6 @@ impl TargetRenderer {
     /// Smoothed tessellation time of the last frame, in microseconds.
     pub fn tess_us(&self) -> f32 {
         self.tess_us
-    }
-
-    /// Write a timestamp to `query` of `pool` after the last command of the
-    /// next frame, for a host that times its passes. The host gets it in the
-    /// frame's own command buffer, because vulkano does not track images
-    /// through one more that uses none.
-    ///
-    /// # Safety
-    ///
-    /// `query` must be a timestamp query that was reset and not written
-    /// since, on the queue the next frame is submitted to.
-    pub unsafe fn timestamp_next_frame(&mut self, pool: Arc<QueryPool>, query: u32) {
-        self.end_timestamp = Some((pool, query));
     }
 
     /// Drop cached framebuffers. Call when the host recreates the images it
@@ -222,7 +204,20 @@ impl TargetRenderer {
         backdrop: Option<Arc<ImageView>>,
         clear: Option<[f32; 4]>,
     ) -> Option<Arc<PrimaryAutoCommandBuffer>> {
-        let end_timestamp = self.end_timestamp.take();
+        let builder = self.record(text, target, ui_paint, backdrop, clear)?;
+        Some(builder.build().expect("failed to build command buffer"))
+    }
+
+    /// [`render`](Self::render), with the command buffer left open for a
+    /// host that ends it with a command of its own, such as a timestamp.
+    pub fn record(
+        &mut self,
+        text: &mut TextRenderer,
+        target: Arc<ImageView>,
+        ui_paint: &[PaintCmd],
+        backdrop: Option<Arc<ImageView>>,
+        clear: Option<[f32; 4]>,
+    ) -> Option<AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>> {
         let extent3 = target.image().extent();
         let extent = [extent3[0], extent3[1]];
         if extent[0] == 0 || extent[1] == 0 {
@@ -332,13 +327,8 @@ impl TargetRenderer {
         builder
             .end_render_pass(Default::default())
             .expect("end target render pass failed");
-        if let Some((pool, query)) = end_timestamp {
-            // SAFETY: the caller of `timestamp_next_frame` answers for it.
-            unsafe { builder.write_timestamp(pool, query, PipelineStage::AllCommands) }
-                .expect("failed to write the frame's end timestamp");
-        }
 
-        Some(builder.build().expect("failed to build command buffer"))
+        Some(builder)
     }
 
     fn target_framebuffer(&mut self, target: &Arc<ImageView>, clear: bool) -> Arc<Framebuffer> {

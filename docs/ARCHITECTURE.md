@@ -1644,9 +1644,9 @@ cargo xtask bench ──► one release build of the standalone client
 | Piece | Where | What it does |
 |---|---|---|
 | GPU timer | `rendering/gpu_timer.rs` | One query pool and a chain of timestamps: a pass's time is the distance to the mark before it. `RenderGraph::execute` marks every pass that ran, so a new pass is timed without being asked. |
-| Who has one | `OffscreenConfig::timings` | Only a headless run with `--timings`. Every other run records the commands it always did. The queries are read after the frame's fence, and `FrameFinished` carries them as `FrameTimings`. |
-| The first mark | `DeferredRenderer::record_timer_start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
-| The UI's mark | `TargetRenderer::timestamp_next_frame` in `crusty-gui` | Written at the end of the UI's own command buffer. |
+| Who has one | The render thread, from `OffscreenConfig::timings` | Only a headless run with `--timings`. Every other run records the commands it always did. The queries are read after the frame's fence, and `FrameFinished` carries them as `FrameTimings`. |
+| The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
+| The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
 | Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
