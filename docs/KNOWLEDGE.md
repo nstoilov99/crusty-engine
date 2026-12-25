@@ -1235,12 +1235,13 @@ pub struct EntityRef {
 - **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3000 unless it
   is running, publishes the module and ends; `--stop` stops it, `--port` runs
   another beside it, `--wipe` deletes the database. It prints the command to
-  join and the one that shows the log.
+  join and the one that shows the log. The data is in `.spacetime/<port>` in
+  the checkout; removing a worktree removes it.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3000`). The CLI's default may be Maincloud, which is public.
-- **After a protocol bump every old database must be wiped.** `init` does not
-  run again, so the database keeps its old number and all new clients refuse
-  it.
+- **A protocol bump leaves every old database behind.** `init` does not run
+  again, so the database keeps its old number and all new clients refuse it.
+  Publish under a new name, or wipe it and lose its players.
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
   game_client_net/src/module_bindings`.

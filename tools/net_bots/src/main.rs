@@ -300,6 +300,9 @@ impl Bot {
     }
 
     fn step(&mut self, now: Instant, args: &Args, elapsed: f32) {
+        // Before the bot disconnects itself, or a connection lost just now
+        // would count as its own doing.
+        self.pump(now);
         // Churn lifecycle first: a disconnected bot only waits for its
         // reconnect slot.
         if args.scenario == Scenario::Churn {
@@ -324,7 +327,6 @@ impl Bot {
             }
         }
 
-        self.pump(now);
         if !self.connected || !self.in_world {
             return;
         }

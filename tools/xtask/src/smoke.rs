@@ -175,7 +175,7 @@ fn windowed(
 
 /// The child's exit status, or `None` when it is still running after
 /// `timeout`.
-fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>, String> {
+pub fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>, String> {
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -191,16 +191,16 @@ fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>, Stri
 /// Start the child in a process group of its own, so that [`stop`] can end
 /// the display server and the client with the wrapper that started them.
 #[cfg(unix)]
-fn own_group(command: &mut Command) {
+pub fn own_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
 }
 
 #[cfg(not(unix))]
-fn own_group(_: &mut Command) {}
+pub fn own_group(_: &mut Command) {}
 
 /// End the child and everything it started.
-fn stop(child: &mut Child) {
+pub fn stop(child: &mut Child) {
     let id = child.id().to_string();
     // Best effort either way: the run has failed already.
     // `--`: without it procps reads the negative id as an option, kills

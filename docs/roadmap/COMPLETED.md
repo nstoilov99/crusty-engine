@@ -3867,10 +3867,11 @@ The module, the client SDK and the generated bindings are on 2.16.3, and
 `cargo xtask host` starts a local server, publishes the module and ends;
 `cargo xtask idc-check` proves a call between two databases.
 
-**An existing database must be wiped once.** Publishing over it keeps protocol
-6 in it, because `init` runs on the first publish only, and every client of
-protocol 7 refuses it. This holds for local databases, the editor's Play As
-Listen Server and Maincloud. `cargo xtask host` reports it and names `--wipe`.
+**An existing database cannot be upgraded in place.** Publishing over it keeps
+protocol 6 in it, because `init` runs on the first publish only, and every
+client of protocol 7 refuses it. Publish under a new name, or wipe it, which
+deletes its players. This holds for local databases, the editor's Play As
+Listen Server and Maincloud. `cargo xtask host` reports it and names both ways.
 
 **Decisions**
 
@@ -3880,9 +3881,12 @@ Listen Server and Maincloud. `cargo xtask host` reports it and names `--wipe`.
 - **D2 `host` ends and the server stays.** Rejected: a server in the
   foreground. It holds an agent's shell, and on Windows ending the CLI would
   leave the real server process behind.
-- **D3 xtask's server has a directory of its own** under the target directory:
-  data, log and CLI config. The CLI's default server can be Maincloud, and a
-  later login would lose the identity that owns a local database.
+- **D3 xtask's server has a directory of its own**, `.spacetime/<port>` in the
+  checkout: data, signing keys, log and CLI config. The CLI's default server
+  can be Maincloud, and a later login would lose the identity that owns a local
+  database. Not under the target directory, where `cargo clean` would delete
+  the players. The keys also say whether the server on the port is this one:
+  `host` publishes to no other and stops no other.
 - **D4 `host` never wipes by itself.** Player rows are the saved game.
 - **D5 `net_bots` counts disconnects the bots did not ask for** apart from the
   rest; churn disconnects on purpose.
@@ -3906,12 +3910,17 @@ client, not the server.
 | An asynchronous call between two databases works | **Verified live**: `cargo xtask idc-check`, three calls delivered, one refused, all four results back at the sender |
 | `net_bots` stays within the bars | **Verified live**, see the table |
 | `scripts/smoke_packaged.ps1` on Windows | **Not run**; `server/publish.ps1`, which it uses, was changed and not run either |
-| `cargo xtask host` on Ubuntu and Windows | Ubuntu **verified live**: start, reuse, an old database, a wipe, a foreign server on the port, a wrong CLI version, stop. Windows: builds and unit tests in CI, **not run** |
+| `cargo xtask host` on Ubuntu and Windows | Ubuntu **verified live**: start, reuse, an old database, a wipe, a foreign server on the port beside a leftover pid file, a wrong CLI version, stop. Windows: builds and unit tests in CI, **not run** |
 
 **Review notes.** A plan challenge (Claude Opus) before any code tried the
 upgrade and the two-database call in a copy, and found that an old database
 keeps its protocol, that the CLI's default server can be Maincloud, and that a
-server in the foreground is fragile. @@SOL@@
+server in the foreground is fragile. An independent review of the
+diff (GPT Sol) had 13 findings, all fixed, the two about Windows without a run
+there. The worst three: a module name could
+be read as `--delete-data`, a leftover pid file could make `host` publish to
+another server or stop another program, and `cargo clean` deleted the
+players.
 
 **What M17 inherits**
 

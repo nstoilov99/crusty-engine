@@ -7,7 +7,6 @@ use std::fs;
 use std::path::Path;
 
 use crate::at;
-use crate::project::target_dir;
 use crate::spacetime::{Server, check_cli};
 
 const USAGE: &str = "usage: cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]";
@@ -41,6 +40,22 @@ fn parse(args: &[String]) -> Result<Args, String> {
             _ => return Err(format!("unknown argument '{arg}'\n{USAGE}")),
         }
     }
+    // SpacetimeDB's own rule. The name goes on a command line, where
+    // `--delete-data` would be an option.
+    let words = |name: &str| {
+        name.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+    };
+    if !words(&parsed.module) {
+        return Err(format!(
+            "'{}' is no database name: lowercase letters, digits and single dashes",
+            parsed.module
+        ));
+    }
     if parsed.wipe && parsed.stop {
         return Err(USAGE.into());
     }
@@ -59,8 +74,9 @@ fn client_protocol(root: &Path) -> Result<u32, String> {
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     let args = parse(args)?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = target_dir(&root)?.join(format!("spacetime-{}", args.port));
+    let root = crate::project::root();
+    // Not under the target directory: `cargo clean` must not delete players.
+    let dir = root.join(".spacetime").join(args.port.to_string());
     let server = Server::new(dir, args.port);
     if args.stop {
         println!(
@@ -73,7 +89,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Ok(true);
     }
 
-    let version = check_cli(&root)?;
+    let version = check_cli(root)?;
     let url = server.url();
     let state = match server.start(false)? {
         true => "started",
@@ -85,19 +101,24 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     // `init` runs on the first publish only: the build id has a reducer of
     // its own, and the protocol of an older database stays what it was.
     server.call(module, "set_build_id", &[])?;
-    let protocol = server.number(module, "SELECT protocol_version FROM config")?;
-    let spoken = client_protocol(&root)?;
-    if protocol != spoken {
+    let rows = server.rows(module, "SELECT protocol_version FROM config")?;
+    let spoken = client_protocol(root)?;
+    let protocol = rows.first().map(|row| row[0].to_string());
+    let protocol = protocol.unwrap_or_else(|| "unknown".into());
+    if protocol != spoken.to_string() {
         return Err(format!(
             "the database '{module}' is of protocol {protocol} and clients of this checkout \
-             speak {spoken}.\n  The same command with --wipe makes a new one; its \
-             players are lost"
+             speak {spoken}.\n  To keep its players, publish under another --module name; \
+             to delete them, add --wipe"
         ));
     }
-    println!("'{module}' is published, protocol {protocol}.");
+    println!("'{module}' is published, protocol {spoken}.");
     println!("  join:  cargo run -p game_client -- --connect {url} {module}");
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
-    println!("  logs:  {:?} logs --server {url} {module}", server.cli());
+    println!(
+        "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",
+        server.config().display()
+    );
     Ok(true)
 }
 
@@ -116,8 +137,7 @@ mod tests {
 
     #[test]
     fn the_protocol_is_found_in_the_source() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        assert!(client_protocol(&root).expect("found") >= 7);
+        assert!(client_protocol(crate::project::root()).expect("found") >= 7);
     }
 
     #[test]
@@ -133,7 +153,15 @@ mod tests {
             (all.module.as_str(), all.port, all.wipe),
             ("test", 3100, true)
         );
-        for wrong in ["--port", "--port x", "--wipe --stop", "extra"] {
+        for wrong in [
+            "--port",
+            "--port x",
+            "--wipe --stop",
+            "extra",
+            "--module --delete-data=always",
+            "--module Name",
+            "--module a--b",
+        ] {
             assert!(args(wrong).is_err(), "{wrong}");
         }
     }

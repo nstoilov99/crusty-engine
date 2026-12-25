@@ -11,9 +11,13 @@ spacetimedb::outbox!(receiver::receive);
 
 #[table(accessor = result_log, public)]
 pub struct ResultLog {
+    // Not `msg_id`: a result that comes twice must show as two rows.
     #[primary_key]
-    msg_id: u64,
-    ok: bool,
+    #[auto_inc]
+    id: u64,
+    text: String,
+    /// Empty for a call that was accepted.
+    error: String,
 }
 
 #[reducer]
@@ -28,7 +32,8 @@ pub fn send(ctx: &ReducerContext, target: Identity, text: String) {
 #[reducer(on_result(receive_outbox))]
 pub fn on_receive_result(ctx: &ReducerContext, row: ReceiveOutbox, result: Result<(), String>) {
     ctx.db.result_log().insert(ResultLog {
-        msg_id: row.msg_id,
-        ok: result.is_ok(),
+        id: 0,
+        text: row.text,
+        error: result.err().unwrap_or_default(),
     });
 }

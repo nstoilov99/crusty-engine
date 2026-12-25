@@ -2,17 +2,19 @@
 //!
 //! M17 (many server shards) rests on this feature of SpacetimeDB. The check
 //! publishes two small modules (`server/idc_check`) to a throwaway server,
-//! queues calls in the sender and waits until the receiver has them and the
-//! sender has every result, a refused call's error among them.
+//! queues calls in the sender, and compares what the receiver got and what
+//! came back to the sender, a refused call's error included.
 
 use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 use crate::at;
-use crate::project::target_dir;
-use crate::spacetime::{Server, check_cli, run as run_cli};
+use crate::project::{root, target_dir};
+use crate::spacetime::{BUILD_TIMEOUT, Server, check_cli, identity};
 
 /// The receiver refuses the last one.
 const CALLS: [&str; 4] = ["one", "two", "three", "fail"];
@@ -20,14 +22,29 @@ const CALLS: [&str; 4] = ["one", "two", "three", "fail"];
 /// Delivery takes milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Stops the server however the check ends.
-struct Running(Server);
+const FILES: [&str; 7] = [
+    "spacetime.json",
+    "receiver/Cargo.lock",
+    "receiver/Cargo.toml",
+    "receiver/src/lib.rs",
+    "sender/Cargo.lock",
+    "sender/Cargo.toml",
+    "sender/src/lib.rs",
+];
 
-impl Drop for Running {
+/// A folder of this run's own, so that two runs do not meet.
+struct Run {
+    dir: PathBuf,
+    server: Server,
+}
+
+/// However the check ends. A run that passes has stopped the server itself.
+impl Drop for Run {
     fn drop(&mut self) {
-        if let Err(e) = self.0.stop() {
+        if let Err(e) = self.server.stop() {
             eprintln!("{e}");
         }
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -35,58 +52,84 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     if let Some(unknown) = args.first() {
         return Err(format!("idc-check takes no argument, got '{unknown}'"));
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let version = check_cli(&root)?;
-    let modules = root.join("server/idc_check");
-    let dir = target_dir(&root)?.join("idc-check");
-    if dir.exists() {
-        fs::remove_dir_all(&dir).map_err(at(&dir))?;
-    }
+    let version = check_cli(root())?;
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .and_then(|listener| listener.local_addr())
         .map_err(|e| format!("no free port: {e}"))?
         .port();
-    let server = Running(Server::new(dir, port));
-    let server = &server.0;
+    let dir = target_dir(root())?.join(format!("idc-check-{}", std::process::id()));
+    let server = Server::new(dir.join("server"), port);
+    let run = Run { dir, server };
+    let (dir, server) = (&run.dir, &run.server);
+    for file in FILES {
+        copy(&root().join("server/idc_check").join(file), &dir.join(file))?;
+    }
     server.start(true)?;
 
     // Writes sender/src/remote_bindings, as spacetime.json says.
     let mut generate = server.cli();
-    generate.current_dir(&modules);
-    run_cli(generate.args(["generate", "idc-sender", "--yes"]))?;
-    let receiver = server.publish(&modules.join("receiver"), "idc-receiver", false)?;
-    server.publish(&modules.join("sender"), "idc-sender", false)?;
+    generate.current_dir(dir);
+    generate.args(["generate", "idc-sender", "--yes"]);
+    server.run(generate, BUILD_TIMEOUT)?;
+    let published = server.publish(&dir.join("receiver"), "idc-receiver", false)?;
+    let receiver =
+        identity(&published).ok_or_else(|| format!("publish named no identity:\n{published}"))?;
+    server.publish(&dir.join("sender"), "idc-sender", false)?;
     for text in CALLS {
         let args = [format!("\"0x{receiver}\""), format!("\"{text}\"")];
         server.call("idc-sender", "send", &args)?;
     }
 
-    let count = |database: &str, rows: &str| {
-        server.number(database, &format!("SELECT COUNT(*) AS n FROM {rows}"))
-    };
+    let results = || server.rows("idc-sender", "SELECT text, error FROM result_log");
     let started = Instant::now();
-    while (count("idc-sender", "result_log")? as usize) < CALLS.len() {
-        if started.elapsed() > TIMEOUT {
-            break;
-        }
+    while results()?.len() < CALLS.len() && started.elapsed() < TIMEOUT {
         std::thread::sleep(Duration::from_millis(100));
     }
-    let received = count("idc-receiver", "received")?;
-    let accepted = count("idc-sender", "result_log WHERE ok = true")?;
-    let refused = count("idc-sender", "result_log WHERE ok = false")?;
-    println!(
-        "SpacetimeDB {version}: {} calls sent, {received} received, {accepted} results ok, \
-         {refused} refused.",
-        CALLS.len()
-    );
-    let passed = (received, accepted, refused) == (3, 3, 1);
-    println!(
-        "{}",
-        if passed {
-            "ok"
-        } else {
-            "FAILED: expected 3, 3 and 1"
+    // Long enough for a call that is delivered twice to show.
+    std::thread::sleep(Duration::from_millis(500));
+    let results = sorted(results()?);
+    let received = sorted(server.rows("idc-receiver", "SELECT text FROM received")?);
+    server.stop()?;
+
+    let mut passed = true;
+    for (what, got, expected) in [
+        (
+            "the receiver got",
+            received,
+            vec![json!(["one"]), json!(["three"]), json!(["two"])],
+        ),
+        (
+            "the sender heard",
+            results,
+            vec![
+                json!(["fail", "refused"]),
+                json!(["one", ""]),
+                json!(["three", ""]),
+                json!(["two", ""]),
+            ],
+        ),
+    ] {
+        let as_expected = got == expected;
+        passed &= as_expected;
+        println!("{what} {}", Value::from(got));
+        if !as_expected {
+            println!("  FAILED  expected {}", Value::from(expected));
         }
+    }
+    println!(
+        "SpacetimeDB {version}: {}",
+        if passed { "ok" } else { "FAILED" }
     );
     Ok(passed)
+}
+
+fn sorted(mut rows: Vec<Value>) -> Vec<Value> {
+    rows.sort_by_key(Value::to_string);
+    rows
+}
+
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let dir = to.parent().unwrap_or(to);
+    fs::create_dir_all(dir).map_err(at(dir))?;
+    fs::copy(from, to).map(drop).map_err(at(from))
 }

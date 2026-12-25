@@ -1,9 +1,10 @@
 //! A local SpacetimeDB that xtask starts, publishes to and stops.
 //!
-//! Each server has one directory with its data, its log and its own CLI
+//! Each server has one directory with its data, signing keys, log and CLI
 //! config. The databases and the identity that owns them so stay together,
 //! and the user's login, default server (which may be the public Maincloud)
-//! and default data are never used.
+//! and default data are never used. The keys also tell this server from any
+//! other one on the port: see [`Server::port`].
 
 use std::fs;
 use std::io::{Read, Write};
@@ -13,13 +14,29 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::at;
+use crate::smoke::{stop, wait};
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// For a command that compiles a module, from nothing on a slow machine.
+pub const BUILD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// For a command that only talks to the server.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub struct Server {
     dir: PathBuf,
     port: u16,
+}
+
+#[derive(Debug, PartialEq)]
+enum Port {
+    Free,
+    /// This server answers.
+    Ours,
+    /// Something else does.
+    Taken,
 }
 
 impl Server {
@@ -31,11 +48,15 @@ impl Server {
         format!("http://127.0.0.1:{}", self.port)
     }
 
+    pub fn config(&self) -> PathBuf {
+        self.dir.join("cli.toml")
+    }
+
     /// `spacetime` with this server's config. `--server` is still needed:
     /// the config's default is not this server.
     pub fn cli(&self) -> Command {
         let mut command = Command::new("spacetime");
-        command.arg("--config-path").arg(self.dir.join("cli.toml"));
+        command.arg("--config-path").arg(self.config());
         command.stdin(Stdio::null());
         command
     }
@@ -43,15 +64,16 @@ impl Server {
     /// Starts the server unless it is running. `Ok(true)` when it was
     /// started. It outlives this program; [`Server::stop`] ends it.
     pub fn start(&self, in_memory: bool) -> Result<bool, String> {
-        if self.answers() {
-            return match self.pid() {
-                Some(_) => Ok(false),
-                None => Err(format!(
-                    "a server that xtask did not start is on port {}, and its version is \
-                     unknown: stop it, or give another --port",
+        match self.port() {
+            Port::Free => {}
+            Port::Ours => return Ok(false),
+            Port::Taken => {
+                return Err(format!(
+                    "port {} is in use by something `cargo xtask host` did not start here: \
+                     stop it, or give another --port",
                     self.port
-                )),
-            };
+                ));
+            }
         }
         fs::create_dir_all(&self.dir).map_err(at(&self.dir))?;
         let log = self.dir.join("server.log");
@@ -59,9 +81,14 @@ impl Server {
         let mut command = self.cli();
         command
             .args(["start", "--non-interactive", "--listen-addr"])
-            .arg(format!("127.0.0.1:{}", self.port))
-            .arg("--data-dir")
-            .arg(self.dir.join("data"));
+            .arg(format!("127.0.0.1:{}", self.port));
+        for (option, name) in [
+            ("--data-dir", "data"),
+            ("--jwt-pub-key-path", PUBLIC_KEY),
+            ("--jwt-priv-key-path", "key"),
+        ] {
+            command.arg(option).arg(self.dir.join(name));
+        }
         if in_memory {
             command.arg("--in-memory");
         }
@@ -71,10 +98,10 @@ impl Server {
         let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
 
         let started = Instant::now();
-        while !self.answers() {
+        while self.port() != Port::Ours {
             let ended = child.try_wait().map_err(|e| e.to_string())?.is_some();
             if ended || started.elapsed() > START_TIMEOUT {
-                let _ = child.kill();
+                stop(&mut child);
                 let text = fs::read_to_string(&log).unwrap_or_default();
                 return Err(format!("the server did not start:\n{text}"));
             }
@@ -85,11 +112,14 @@ impl Server {
 
     /// `Ok(false)` when it was not running.
     pub fn stop(&self) -> Result<bool, String> {
-        // A pid file can be left over, and its number in use by something
-        // else, so the port must answer as well.
-        let Some(pid) = self.pid().filter(|_| self.answers()) else {
+        // The server leaves its pid file behind, and the number may be
+        // another program's by now. While it answers, the file is its own.
+        if self.port() != Port::Ours {
             return Ok(false);
-        };
+        }
+        let file = self.dir.join("data").join("spacetime.pid");
+        let pid = fs::read_to_string(&file).map_err(at(&file))?;
+        let pid: u32 = pid.trim().parse().map_err(at(&file))?;
         let mut command = match cfg!(windows) {
             true => Command::new("taskkill"),
             false => Command::new("kill"),
@@ -98,7 +128,7 @@ impl Server {
             command.args(["/F", "/PID"]);
         }
         let output = command
-            .arg(&pid)
+            .arg(pid.to_string())
             .output()
             .map_err(|e| format!("stopping {pid}: {e}"))?;
         if !output.status.success() {
@@ -106,7 +136,7 @@ impl Server {
             return Err(format!("stopping {pid}: {}", stderr.trim()));
         }
         let started = Instant::now();
-        while self.answers() {
+        while self.port() == Port::Ours {
             if started.elapsed() > START_TIMEOUT {
                 return Err(format!("the server ({pid}) does not stop"));
             }
@@ -115,86 +145,130 @@ impl Server {
         Ok(true)
     }
 
-    /// The process id that the running server wrote into its data directory.
-    fn pid(&self) -> Option<String> {
-        let text = fs::read_to_string(self.dir.join("data").join("spacetime.pid")).ok()?;
-        let pid = text.trim();
-        (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then(|| pid.to_string())
-    }
-
-    /// Whether a SpacetimeDB answers on the port. Another program may hold
-    /// it, so an open port alone says nothing.
-    fn answers(&self) -> bool {
-        let ping = || -> std::io::Result<String> {
-            let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
-            let timeout = Duration::from_secs(2);
-            let mut stream = TcpStream::connect_timeout(&address, timeout)?;
-            stream.set_read_timeout(Some(timeout))?;
-            stream.write_all(b"GET /v1/ping HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
-            let mut status = [0; 12];
-            stream.read_exact(&mut status)?;
-            Ok(String::from_utf8_lossy(&status).into_owned())
+    /// Who is on the port. Every SpacetimeDB hands out its public key; this
+    /// one's was made in its own directory, so no other server has it.
+    fn port(&self) -> Port {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let timeout = Duration::from_secs(2);
+        let Ok(mut stream) = TcpStream::connect_timeout(&address, timeout) else {
+            return Port::Free;
         };
-        ping().is_ok_and(|status| status.starts_with("HTTP/1") && status.ends_with(" 200"))
+        let mut ask = || -> std::io::Result<String> {
+            stream.set_read_timeout(Some(timeout))?;
+            stream.write_all(b"GET /v1/identity/public-key HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+            let mut answer = String::new();
+            (&mut stream).take(4096).read_to_string(&mut answer)?;
+            Ok(answer)
+        };
+        let answer = ask().unwrap_or_default();
+        let served = answer.split_once("\r\n\r\n").map(|(_, body)| body.trim());
+        let own = fs::read_to_string(self.dir.join(PUBLIC_KEY)).unwrap_or_default();
+        match !own.is_empty() && served == Some(own.trim()) {
+            true => Port::Ours,
+            false => Port::Taken,
+        }
     }
 
-    /// Builds the module and publishes it. Returns the database's identity.
+    /// Builds the module and publishes it. Returns what the CLI said.
     pub fn publish(&self, module: &Path, database: &str, wipe: bool) -> Result<String, String> {
-        let mut command = self.cli();
-        command
-            .args(["publish", "--server", &self.url(), "--module-path"])
-            .arg(module)
-            .args([database, "--yes"]);
+        let mut command = self.on_server("publish");
+        command.arg("--module-path").arg(module);
         if wipe {
             command.arg("--delete-data=always");
         }
-        let text = run(&mut command)?;
-        identity(&text).ok_or_else(|| format!("publish named no identity:\n{text}"))
+        command.args(["--yes", "--", database]);
+        self.run(command, BUILD_TIMEOUT)
     }
 
     pub fn call(&self, database: &str, reducer: &str, args: &[String]) -> Result<(), String> {
-        let mut command = self.cli();
-        command.args(["call", "--server", &self.url(), database, reducer]);
-        run(command.args(args)).map(drop)
+        let mut command = self.on_server("call");
+        command.args(["--", database, reducer]).args(args);
+        self.run(command, CALL_TIMEOUT).map(drop)
     }
 
-    /// The answer to a query for one number.
-    pub fn number(&self, database: &str, query: &str) -> Result<u32, String> {
+    /// The rows that a query returns, each a list of its columns.
+    pub fn rows(&self, database: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
+        let mut command = self.on_server("sql");
+        command.args(["--format", "json", "--", database, query]);
+        let text = self.run(command, CALL_TIMEOUT)?;
+        let answer: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("'{query}': {e}:\n{text}"))?;
+        let rows = answer[0]["rows"].as_array();
+        rows.cloned()
+            .ok_or_else(|| format!("'{query}' answered:\n{text}"))
+    }
+
+    /// A subcommand that goes to this server and nowhere else, whatever a
+    /// `spacetime.json` says.
+    fn on_server(&self, subcommand: &str) -> Command {
         let mut command = self.cli();
-        command.args(["sql", "--server", &self.url(), database, query]);
-        let text = run(&mut command)?;
-        single_number(&text).ok_or_else(|| format!("'{query}' answered:\n{text}"))
+        command.args([subcommand, "--no-config", "--server", &self.url()]);
+        command
+    }
+
+    /// Runs a command to its end, or stops it after `timeout`. Its output,
+    /// or an error that contains it.
+    pub fn run(&self, mut command: Command, timeout: Duration) -> Result<String, String> {
+        // Into files: nobody has to empty a pipe while waiting.
+        let paths = [self.dir.join("cli.out"), self.dir.join("cli.err")];
+        let [out, err] = &paths;
+        command.stdout(fs::File::create(out).map_err(at(out))?);
+        command.stderr(fs::File::create(err).map_err(at(err))?);
+        let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
+        let status = wait(&mut child, timeout)?;
+        if status.is_none() {
+            stop(&mut child);
+        }
+        let [stdout, stderr] = paths.map(|path| {
+            let text = fs::read(path).unwrap_or_default();
+            String::from_utf8_lossy(&text).into_owned()
+        });
+        let outcome = match status {
+            Some(status) if status.success() => return Ok(stdout),
+            Some(status) => status.to_string(),
+            None => format!("stopped after {} s", timeout.as_secs()),
+        };
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        Err(format!(
+            "spacetime {}: {outcome}\n{stdout}{stderr}",
+            args.join(" ")
+        ))
     }
 }
 
-/// Runs a command to its end. Its output, or an error that contains it.
-pub fn run(command: &mut Command) -> Result<String, String> {
-    let output = command.output().map_err(|e| format!("spacetime: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if output.status.success() {
-        return Ok(stdout.into_owned());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
-    Err(format!(
-        "spacetime {} failed:\n{stdout}{stderr}",
-        args.join(" ")
-    ))
-}
+/// In the server's directory; the server makes it on its first start.
+const PUBLIC_KEY: &str = "key.pub";
 
 /// Keeps Ctrl-C and a closing terminal away from the server.
 #[cfg(unix)]
 fn detach(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
+    crate::smoke::own_group(command);
 }
 
+/// The same, and keeps our own output from the server: whoever reads it
+/// through a pipe would wait until the server ends.
 #[cfg(windows)]
 fn detach(command: &mut Command) {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
     command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: the call only changes a flag of a handle that this process
+        // keeps open, and reports an invalid one by its result. A child that
+        // is to share the output gets an inheritable copy from `std`.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// Fails unless the `spacetime` on the path has the version the module is
@@ -234,17 +308,10 @@ fn cli_version(answer: &str) -> Option<&str> {
 }
 
 /// `… database with name: x, identity: <64 hex digits>` from `publish`.
-fn identity(text: &str) -> Option<String> {
+pub fn identity(text: &str) -> Option<String> {
     let (_, rest) = text.rsplit_once("identity: ")?;
     let id: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
     (id.len() == 64).then_some(id)
-}
-
-/// The value in the table of one row and one column that `sql` prints.
-fn single_number(table: &str) -> Option<u32> {
-    let mut lines = table.lines().filter(|line| !line.trim().is_empty());
-    let value = lines.nth(2)?.trim().parse().ok()?;
-    lines.next().is_none().then_some(value)
 }
 
 #[cfg(test)]
@@ -270,31 +337,36 @@ mod tests {
         assert_eq!(identity("Updated database"), None);
     }
 
+    /// Another server on the port must not be published to or stopped, even
+    /// when this one left its pid file behind.
     #[test]
-    fn a_number_is_read_from_a_table_of_one_value() {
-        let table = " protocol_version \n------------------\n 7                \n\n";
-        assert_eq!(single_number(table), Some(7));
-        assert_eq!(single_number(" n \n---\n"), None);
-        assert_eq!(single_number(" n \n---\n 1 \n 2 \n"), None);
-    }
-
-    /// Something else on the port must not be taken for the server.
-    #[test]
-    fn only_a_spacetimedb_answers() {
+    fn only_the_server_with_our_key_is_ours() {
+        let dir = crate::project::scratch("server");
+        fs::create_dir_all(dir.join("data")).expect("a directory");
+        fs::write(dir.join("data/spacetime.pid"), "0").expect("writable");
+        fs::write(dir.join(PUBLIC_KEY), "OUR KEY\n").expect("writable");
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
         let port = listener.local_addr().expect("an address").port();
-        let server = Server::new(PathBuf::from("unused"), port);
+        let server = Server::new(dir.clone(), port);
         let other = std::thread::spawn(move || {
-            for reply in ["HTTP/1.1 404 Not Found\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n"] {
+            for body in ["OUR KEY", "OTHER KEY", "", "OTHER KEY", "OTHER KEY"] {
                 let (mut stream, _) = listener.accept().expect("a connection");
-                let mut request = [0; 64];
+                let mut request = [0; 256];
                 let _ = stream.read(&mut request);
-                stream.write_all(reply.as_bytes()).expect("sent");
+                let answer = format!("HTTP/1.1 200 OK\r\n\r\n{body}\n");
+                stream.write_all(answer.as_bytes()).expect("sent");
             }
         });
-        assert!(!server.answers(), "404");
-        assert!(server.answers(), "200");
+        assert_eq!(server.port(), Port::Ours);
+        assert_eq!(server.port(), Port::Taken, "another key");
+        assert_eq!(server.port(), Port::Taken, "no key");
+        assert!(
+            server.start(false).is_err(),
+            "it would publish to the other"
+        );
+        assert_eq!(server.stop(), Ok(false), "it would stop another process");
         other.join().expect("no panic");
-        assert!(!server.answers(), "nobody there");
+        assert_eq!(server.port(), Port::Free);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

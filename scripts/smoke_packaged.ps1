@@ -57,7 +57,7 @@ if (Test-Server) {
 $Publish = Join-Path $RepoRoot "server/publish.ps1"
 $waited = 0
 while ($true) {
-    & $Publish -Module $Module -Wipe
+    & $Publish -Server $ServerUri -Module $Module -Wipe
     if ($LASTEXITCODE -eq 0) { break }
     if ($waited -ge 30) {
         Write-Host "ERROR: publish kept failing for ${waited}s of retries - is SpacetimeDB healthy?" -ForegroundColor Red
@@ -70,7 +70,7 @@ while ($true) {
 
 # Data rows of `select entity_id, session from player` (skips header/rule).
 function Get-PlayerRows {
-    $out = spacetime sql $Module "select entity_id, session from player" 2>$null | Out-String
+    $out = spacetime sql --server $ServerUri $Module "select entity_id, session from player" 2>$null | Out-String
     @($out -split "`r?`n" | Where-Object { $_ -match '^\s*\d+\s*\|' })
 }
 
@@ -161,7 +161,7 @@ if (-not $proc.HasExited) {
 
 # --- Report ---------------------------------------------------------------
 # Post-mortem snapshot next to the client log.
-spacetime sql $Module "select entity_id, session from player" 2>$null |
+spacetime sql --server $ServerUri $Module "select entity_id, session from player" 2>$null |
     Out-File (Join-Path $SmokeDir "player_rows.txt")
 
 Write-Host ""
