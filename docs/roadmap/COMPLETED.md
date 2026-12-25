@@ -3793,6 +3793,68 @@ rounding is kept and recorded above.
   the fields X, Y and Z, and reads the fields as X, Y and Z. Editing one field
   of an entity turned about X or Z changes its whole rotation.
 
+### M12.4 Vulkan device features
+**Status:** ✅ **Complete** (2026-12-25), in
+[#34](https://github.com/nstoilov99/crusty-engine/pull/34).
+
+**Goal:** the device is created with the features the next milestones need,
+and the engine knows what the hardware offers.
+
+The engine needs Vulkan 1.2 and ten device features, listed in
+`core::device_caps::REQUIRED`. The floor card has all of them, so nothing went
+to the owner.
+
+| | lavapipe, Mesa 25.2.8 (Ubuntu) | GTX 1060 6 GB, driver 495.44 |
+|---|---|---|
+| Vulkan | 1.4.318 | 1.2.186 |
+| `multiDrawIndirect`, `drawIndirectCount`, `drawIndirectFirstInstance`, `shaderDrawParameters` | yes | yes |
+| `runtimeDescriptorArray`, `shaderSampledImageArrayDynamicIndexing`, `shaderSampledImageArrayNonUniformIndexing` | yes | yes |
+| `descriptorBindingPartiallyBound`, `descriptorBindingSampledImageUpdateAfterBind`, `descriptorBindingVariableDescriptorCount` | yes | yes |
+| Textures in update-after-bind sets, at most | 1,000,000 | 1,048,576 |
+| `maxDrawIndirectCount` | 4,294,967,295 | 4,294,967,295 |
+| `maxStorageBufferRange` (one descriptor) | 134,217,728 bytes | 4,294,967,295 bytes |
+| `maxSamplerAllocationCount` | 32,768 | 4,000 |
+| `maxPushConstantsSize` / `maxBoundDescriptorSets` | 256 / 8 | 256 / 32 |
+| Optional: ray query, mesh shader, sparse binding | yes, yes, yes | no, no, yes |
+
+The 1060's column is the `vulkaninfo` log of a real machine
+(https://linux-hardware.org/?log=vulkaninfo&probe=021525201e).
+
+**Decisions**
+
+- **D1 One feature more than the roadmap's list:**
+  `shaderSampledImageArrayDynamicIndexing`. The specification asks for it when
+  a texture array is indexed by a push constant or a draw id. Not required:
+  `descriptorBindingUpdateUnusedWhilePending`, because update-after-bind
+  already allows writing a slot that no pending draw reads.
+- **D2 A device that fails the check gives way to another GPU, never to a CPU
+  device.** Many Linux desktops have lavapipe installed; an old GPU ends in an
+  error that lists every device and what it lacks. Rejected: checking only the
+  device picked by type, which fails on a laptop whose old discrete GPU sits
+  beside a capable integrated one. A device whose type is only "other" does
+  not keep a CPU device out.
+- **D3 Optional features are recorded in `DeviceCaps` and not enabled.**
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| Starts on lavapipe, printing its capabilities | **Verified live** |
+| Starts on the RTX 5080, printing its capabilities | **Not run yet**: it needs the owner's PC |
+| A unit test covers the missing-feature error | **Proven by tests**; also **verified live** with a feature lavapipe lacks: headless and windowed print it and exit with 1 |
+| Every golden image is unchanged | **Verified live**: 8 of 8 scenarios, with no re-bless |
+
+**Review notes.** A plan challenge (Claude Opus) before any code found the tenth
+feature, that a failing GPU would have given way to lavapipe, and vulkano's two
+traps now in `KNOWLEDGE.md`. An independent review of the diff (GPT Sol) had
+six findings, all fixed: a device of type "other" kept a CPU device out, the
+texture count is only an upper bound, and four about tests and wording.
+
+**Deferred ledger**
+
+- **`--benchmark` exits with 0 when it cannot start**, as it did before. Every
+  other way of starting exits with 1.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice
