@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use game_client_net::SpacetimeNetClient;
 use game_shared::net::protocol::{ClientInput, ModuleAddr, WorldSnapshot};
-use game_shared::net::traits::{NetClient, NetEvent};
+use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};
 
 const STRIKE: u16 = 1;
 const NOVA: u16 = 3;
@@ -150,6 +150,8 @@ struct Bot {
     coarse_seen: std::collections::HashMap<u64, u64>,
     rtts_us: Vec<u64>,
     disconnects: u64,
+    /// Those the bot did not ask for itself.
+    unexpected_disconnects: u64,
     reconnects: u64,
 }
 
@@ -195,6 +197,7 @@ impl Bot {
             coarse_seen: std::collections::HashMap::new(),
             rtts_us: Vec::new(),
             disconnects: 0,
+            unexpected_disconnects: 0,
             reconnects: 0,
         }
     }
@@ -236,8 +239,12 @@ impl Bot {
                 }
                 NetEvent::StateUpdate(_) => self.state_updates += 1,
                 NetEvent::ClockSample(c) => self.rtts_us.push(c.rtt_us),
-                NetEvent::Disconnected(_) => {
+                NetEvent::Disconnected(reason) => {
                     self.disconnects += 1;
+                    if !matches!(reason, DisconnectReason::UserRequested) {
+                        self.unexpected_disconnects += 1;
+                        eprintln!("unexpected disconnect: {reason:?}");
+                    }
                     self.in_world = false;
                     self.teleported = false;
                 }
@@ -410,6 +417,7 @@ fn main() {
     let updates: u64 = bots.iter().map(|b| b.state_updates).sum();
     let coarse: u64 = bots.iter().map(|b| b.coarse_updates).sum();
     let disconnects: u64 = bots.iter().map(|b| b.disconnects).sum();
+    let unexpected: u64 = bots.iter().map(|b| b.unexpected_disconnects).sum();
     let reconnects: u64 = bots.iter().map(|b| b.reconnects).sum();
     let swaps: Vec<u32> = bots
         .iter()
@@ -435,7 +443,7 @@ fn main() {
         swaps.iter().max().copied().unwrap_or(0),
         swaps.iter().map(|&s| s as f64).sum::<f64>() / n
     );
-    println!("disconnects={disconnects} reconnects={reconnects}");
+    println!("disconnects={disconnects} unexpected={unexpected} reconnects={reconnects}");
     for mut bot in bots {
         bot.client.disconnect();
     }
