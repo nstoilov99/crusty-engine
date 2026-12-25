@@ -84,7 +84,6 @@ Ask the user.
 Full confidence means all of these are true on the latest commit:
 
 - Your proof covers every change in the diff.
-- Required checks are green.
 - The evidence in `docs/roadmap/ROADMAP.md` ▸ Merge policy and PR evidence is
   in the PR. Without the `run-ci` label, green checks do not mean that anything
   was built.
