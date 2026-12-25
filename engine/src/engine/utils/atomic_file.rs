@@ -30,8 +30,8 @@ use std::io;
 use std::path::Path;
 
 /// Write `contents` to `path`, replacing any existing file atomically. Like a
-/// plain write it refuses a file the user may not write, keeps the file's permissions and
-/// writes to the file behind a symbolic link. Another hard link to the file
+/// plain write it refuses a file the user may not write, keeps the file's
+/// permissions and writes to the file behind a symbolic link. Another hard link to the file
 /// keeps the old contents, which a replace cannot avoid.
 pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let target = path.is_symlink().then(|| std::fs::canonicalize(path));
@@ -53,6 +53,10 @@ pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
+    // Root can open a read-only file; it is refused all the same.
+    if old.as_ref().is_some_and(|old| old.readonly()) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
 
     write_and_sync(&tmp, contents.as_ref())
         .and_then(|()| old.map_or(Ok(()), |old| std::fs::set_permissions(&tmp, old)))
