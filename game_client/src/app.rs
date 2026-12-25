@@ -5273,7 +5273,7 @@ impl App {
         use rust_engine::engine::editor::dock_crusty;
         match dock_crusty::parse_tab(tab) {
             Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
-            _ if unsaved::is_document(tab) => self.request_close_document(tab),
+            _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
             _ => {
                 self.editor.ui.crusty_dock.tree.close_tab(tab);
             }
