@@ -1,0 +1,25 @@
+# Takes the `gpu-check` label off a PR when it gets a new commit. The label
+# asks for one commit to be measured (gpu.yml), so it must not seem to cover
+# the next.
+name: GPU label
+
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  remove:
+    name: Remove gpu-check
+    # A fork's token cannot edit labels, and gpu.yml ignores forks anyway.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'gpu-check')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/gpu-check"

@@ -1,0 +1,82 @@
+# Frame timings on the owner's RTX 5080 (docs/gpu-runner-setup.md): after each
+# merge to main, and on a PR for the one commit its `gpu-check` label was
+# added to.
+#
+# The runner is a real computer and this repository is public, so:
+#   - no job exists until the repository variable GPU_RUNNER is `true`. A job
+#     whose runner is missing is not skipped: it queues for a day and fails.
+#   - a fork's code never runs here.
+name: GPU
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  bench:
+    name: RTX 5080
+    if: >-
+      vars.GPU_RUNNER == 'true' &&
+      (github.event_name == 'push' ||
+      (github.event.label.name == 'gpu-check' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: [self-hosted, gpu-5080]
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The commit that was labelled, not what the branch has become since.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # Outside the checkout, which is cleaned before every job: only the
+      # first job builds everything.
+      - name: Keep the build between jobs
+        run: |
+          $target = Join-Path $env:RUNNER_TOOL_CACHE 'crusty-target'
+          "CARGO_TARGET_DIR=$target" | Add-Content $env:GITHUB_ENV
+
+      - name: Install Rust toolchain (version from rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+
+      # Counters only: images are compared on Linux.
+      - name: Visual verification
+        run: cargo xtask verify
+
+      - name: Windowed smoke test
+        if: '!cancelled()'
+        timeout-minutes: 15
+        run: cargo xtask smoke
+
+      # Exits 1 when something got slower, 2 when it could not compare: no
+      # baseline for this machine and driver, or a game is running.
+      - name: Benchmark against the baseline
+        if: '!cancelled()'
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'bench.txt'
+          cargo xtask bench --check | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          '```', (Get-Content $log), '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          exit $code
+
+      # report.json has the form of the baseline: to accept new times, commit
+      # it as benchmarks/baseline-5080.json.
+      - name: Upload the timings
+        if: '!cancelled()'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: ${{ env.CARGO_TARGET_DIR }}/bench/report.json
+          if-no-files-found: ignore
