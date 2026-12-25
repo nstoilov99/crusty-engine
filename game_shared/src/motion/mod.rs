@@ -26,8 +26,8 @@ pub const MOVE_DT: f32 = 1.0 / 20.0;
 /// Movements shorter than this are noise; casts are skipped.
 const MIN_MOVE: f32 = 1e-5;
 const MAX_SLIDE_ITERATIONS: usize = 3;
-/// A step starts at least this far (m) from every surface. Standing leaves
-/// more, `skin` times the cosine of the slope, so nobody creeps by it.
+/// Each step first pushes the capsule out to this gap (m). It is far below
+/// `skin`, so a character who stands on a walkable slope is not pushed.
 const MIN_GAP: f32 = 1e-3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -46,7 +46,8 @@ pub struct MotionConfig {
     pub step_height: f32,
     /// Max downward snap that keeps a walking character grounded over dips.
     pub snap_dist: f32,
-    /// Contact offset: casts stop this far short of surfaces.
+    /// Contact offset: casts stop this far short of surfaces. Must stay well
+    /// above `MIN_GAP` (1 mm), or standing characters jitter.
     pub skin: f32,
 }
 
@@ -175,7 +176,8 @@ pub fn step(
     }
     let max_push = 2.0 * cfg.skin;
     if push.length() > max_push {
-        // Still inside: a cast from here can hit from any side, so only rise.
+        // Still inside: a cast from here can hit from any side. So this step
+        // only pushes out, without input or gravity.
         return MotionState {
             pos: pos + push.normalize() * max_push,
             vel: Vec3::ZERO,
