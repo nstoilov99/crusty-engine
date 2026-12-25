@@ -12,7 +12,7 @@
 //! A run must also leave the project as it found it: a windowed editor
 //! saves its layout and window on exit, which `--smoke` is to prevent.
 
-use crate::project::{build, changed_files, project_files, target_dir};
+use crate::project::{Profile, build, changed_files, project_files, target_dir};
 use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -63,7 +63,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     for run in &RUNS {
         println!("\n{}", run.name);
         let features: Vec<String> = run.features.iter().map(|f| f.to_string()).collect();
-        let client = build(&root, &features)?;
+        let client = build(&root, &features, Profile::Dev)?;
         let log = out.join(format!("{}.log", run.name));
         let before = project_files(&root)?;
         let started = Instant::now();

@@ -4,6 +4,7 @@
 
 use super::{game_setup, render_loop};
 use rust_engine::assets::AssetManager;
+use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::{AnimationPlayer, AnimationUpdateSystem, SkeletonInstance};
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::access::SystemDescriptor;
@@ -41,6 +42,10 @@ use winit::window::CursorGrabMode;
 pub struct StandaloneApp {
     /// The window, or the headless target and capture.
     output: crate::headless::Output,
+    /// `--preset`'s settings, or the defaults.
+    post_processing: rust_engine::engine::rendering::rendering_3d::PostProcessingSettings,
+    /// `--camera-path`, and the seconds one frame advances it by.
+    camera_path: Option<(crate::camera_path::CameraPath, f32)>,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub game_world: GameWorld,
@@ -430,9 +435,19 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
+        let preset = headless.and_then(|options| options.preset.as_ref());
+        let post_processing = preset
+            .map(|(_, preset)| preset.post_processing.clone())
+            .unwrap_or_default();
+        let camera_path = match headless.and_then(|o| Some((o.camera_path.as_ref()?, o.dt))) {
+            Some((file, dt)) => Some((crate::camera_path::CameraPath::load(file)?, dt)),
+            None => None,
+        };
 
         let mut app = Self {
             output: start.into_output(&renderer),
+            post_processing,
+            camera_path,
             renderer,
             asset_manager,
             game_world,
@@ -645,6 +660,7 @@ impl StandaloneApp {
     }
 
     pub fn begin_frame(&mut self) {
+        self.output.begin_frame();
         puffin::GlobalProfiler::lock().new_frame();
         #[cfg(feature = "tracy")]
         tracy_client::Client::running().map(|c| c.frame_mark());
@@ -835,6 +851,15 @@ impl StandaloneApp {
                 size.height as f32,
             );
         }
+        if let Some((path, dt)) = &self.camera_path {
+            let (from, to) = path.at(self.frame_number as f32 * dt);
+            let to_render = |p: glam::Vec3| {
+                let p = render_adapter::position_to_render(&nalgebra_glm::vec3(p.x, p.y, p.z));
+                glam::Vec3::new(p.x, p.y, p.z)
+            };
+            self.renderer.camera_3d.position = to_render(from);
+            self.renderer.camera_3d.target = to_render(to);
+        }
 
         let tc = self
             .game_world
@@ -887,6 +912,7 @@ impl StandaloneApp {
             std::mem::take(&mut self.plankton_emitter_buffer),
         );
         packet.palette = Some(palette_frame);
+        packet.post_processing = self.post_processing.clone();
         self.frame_number += 1;
 
         #[cfg(feature = "hud")]

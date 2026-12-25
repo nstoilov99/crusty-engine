@@ -425,6 +425,7 @@ impl BenchmarkRunner {
             &rust_engine::engine::rendering::rendering_3d::PostProcessingSettings::default(),
             &self.plankton_emitter_buffer,
             Some(&palette_frame),
+            None,
         )?;
 
         let future = {

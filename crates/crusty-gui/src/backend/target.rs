@@ -204,6 +204,20 @@ impl TargetRenderer {
         backdrop: Option<Arc<ImageView>>,
         clear: Option<[f32; 4]>,
     ) -> Option<Arc<PrimaryAutoCommandBuffer>> {
+        let builder = self.record(text, target, ui_paint, backdrop, clear)?;
+        Some(builder.build().expect("failed to build command buffer"))
+    }
+
+    /// [`render`](Self::render), with the command buffer left open for a
+    /// host that ends it with a command of its own, such as a timestamp.
+    pub fn record(
+        &mut self,
+        text: &mut TextRenderer,
+        target: Arc<ImageView>,
+        ui_paint: &[PaintCmd],
+        backdrop: Option<Arc<ImageView>>,
+        clear: Option<[f32; 4]>,
+    ) -> Option<AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>> {
         let extent3 = target.image().extent();
         let extent = [extent3[0], extent3[1]];
         if extent[0] == 0 || extent[1] == 0 {
@@ -314,7 +328,7 @@ impl TargetRenderer {
             .end_render_pass(Default::default())
             .expect("end target render pass failed");
 
-        Some(builder.build().expect("failed to build command buffer"))
+        Some(builder)
     }
 
     fn target_framebuffer(&mut self, target: &Arc<ImageView>, clear: bool) -> Arc<Framebuffer> {

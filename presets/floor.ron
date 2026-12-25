@@ -1,0 +1,18 @@
+// The floor preset: what the engine must run on its minimum hardware.
+// Today it is the default settings at 1080p (docs/roadmap/ROADMAP.md).
+(
+    size: (1920, 1080),
+    post_processing: (
+        bloom_enabled: true,
+        bloom_intensity: 0.04,
+        bloom_threshold: 1.0,
+        bloom_mip_count: 6,
+        ssao_enabled: false,
+        ssao_radius: 0.5,
+        ssao_bias: 0.025,
+        ssao_intensity: 1.0,
+        exposure_mode: Manual(1.0),
+        vignette_intensity: 0.0,
+        tone_map_mode: Reinhard,
+    ),
+)

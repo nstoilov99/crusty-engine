@@ -1618,6 +1618,42 @@ swapchain if the two really differ (`outgrown` in `render_thread.rs`).
 | `smoke` window | a virtual display (`xvfb-run`) | the runner's desktop |
 | Device tests | required for `game_client` (`CRUSTY_REQUIRE_GPU_TESTS`) | the same, and the install step fails without a device |
 
+## Frame Timings and the Benchmark (M11.6)
+
+`verify` says whether a frame is still right, and runs on a software
+renderer. `cargo xtask bench` says whether it got slower, and its numbers
+count only on the machine that measured the baseline.
+
+```text
+cargo xtask bench ──► one release build of the standalone client
+        │
+        ▼  15 rounds, every scene of benchmarks/scenes.ron in each
+  game --headless --scene … --preset floor --timings <target>/bench/<scene>_<round>.json
+        │                            │
+        │        main thread:  begin_frame … packet sent      = cpu_ms
+        │        render thread: recording the command buffers = record_ms
+        │        GPU: [start] [plankton + graph passes, a mark each] [UI, mark]
+        ▼                            ▼
+  frame N = mean of the fastest 2 of its 15 times,
+            then p50 and p99 over the frames
+        │
+        ▼
+  <target>/bench/report.json ──► benchmarks/baseline-5080.json: +5% p50, +10% p99
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| GPU timer | `rendering/gpu_timer.rs` | One query pool and a chain of timestamps: a pass's time is the distance to the mark before it. `RenderGraph::execute` marks every pass that ran, so a new pass is timed without being asked. |
+| Who has one | The render thread, from `OffscreenConfig::timings` | Only a headless run with `--timings`. Every other run records the commands it always did. The queries are read after the frame's fence, and `FrameFinished` carries them as `FrameTimings`. |
+| The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
+| The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
+| Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
+| Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
+| The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
+
+`--timings`, `--preset` and `--camera-path` work in the standalone build and
+with `--headless` only.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:

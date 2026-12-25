@@ -3,22 +3,35 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use serde::{Deserialize, Serialize};
+
 use crate::at;
+
+/// What to build: the client with its debug assertions, or as it ships.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Profile {
+    Dev,
+    Release,
+}
 
 /// Builds the client and returns the binary. It uses the two commands CI
 /// and `ci_local` already run, so nothing is compiled a second time:
 /// `-p game_client` alone resolves other dependency features than
 /// `--workspace` does.
-pub fn build(root: &Path, features: &[String]) -> Result<PathBuf, String> {
+pub fn build(root: &Path, features: &[String], profile: Profile) -> Result<PathBuf, String> {
     let mut command = cargo();
     command.current_dir(root).arg("build");
     match features {
         [] => command.arg("--workspace"),
         _ => command.args(["-p", "game_client", "--features", &features.join(",")]),
     };
+    if profile == Profile::Release {
+        command.arg("--release");
+    }
     // cargo says on stdout where the binary is; progress and compiler
     // messages still go to the terminal.
     command.args(["--bin", "game", "--message-format=json-render-diagnostics"]);
@@ -129,6 +142,39 @@ pub fn changed_files(before: &Files, after: &Files) -> Vec<String> {
     changed.sort();
     changed.dedup();
     changed
+}
+
+/// The CPU, for telling machines apart: lavapipe compiles for it, and a
+/// frame's CPU time is its.
+pub fn cpu_model() -> String {
+    let info = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let model = info
+        .lines()
+        .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1))
+        .map(str::to_string);
+    // Windows has no such file, and keeps the name in the registry.
+    let model = model.or_else(|| {
+        let key = r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+        let query = ["query", key, "/v", "ProcessorNameString"];
+        let output = Command::new("reg").args(query).output().ok()?;
+        let answer = String::from_utf8_lossy(&output.stdout).into_owned();
+        Some(answer.split("REG_SZ").nth(1)?.trim().to_string())
+    });
+    model.as_deref().unwrap_or("unknown CPU").trim().to_string()
+}
+
+/// `None` when the file does not exist.
+pub fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(at(path)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(at(path)(e)),
+    }
+}
+
+pub fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    fs::write(path, text + "\n").map_err(at(path))
 }
 
 /// An empty folder for one test.

@@ -159,6 +159,8 @@ pub struct CrustyTextureUpload {
 /// What one finished headless frame produced (see `RenderOutput::Offscreen`).
 pub struct FrameOutput {
     pub counters: crate::engine::rendering::counters::RenderCounters,
+    /// What the frame cost, in a run that asked for it.
+    pub timings: Option<crate::engine::rendering::gpu_timer::FrameTimings>,
     /// The frame's pixels, when it was one of the frames to capture.
     pub capture: Option<CapturedFrame>,
 }

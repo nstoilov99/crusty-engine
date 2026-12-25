@@ -1120,6 +1120,50 @@ pub struct EntityRef {
   machine's own GPU. `smoke` needs the validation layer (the LunarG SDK)
   and opens two windows on the desktop for a few seconds each.
 
+## Benchmark Gotchas (M11.6)
+
+- **Run it.** `cargo xtask bench` builds the release client (minutes the
+  first time) and runs every scene of `benchmarks/scenes.ron` 15 times. It
+  exits 0 when nothing is over a limit or nothing could be compared, 1 when
+  something got slower, 2 when it could not measure. `--check` turns "not
+  compared" into 2. The raw runs and `report.json` are in `target/bench/`.
+- **The GPU must be free.** With a game running, one build differed from
+  itself by up to 16%. On NVIDIA the bench asks `nvidia-smi` first and warns;
+  `--check` and `--bless` refuse. It cannot see a game that starts later.
+- **Why 15 runs and the fastest 2.** Measured on a quiet RTX 5080 with 7
+  benches of one build (42 comparisons). On its fastest 2 of 15 times per
+  frame no comparison fails; the widest spread is 3.2% at p50 and 4.7% at
+  p99, both of recording. On the faster half 16 fail, all of them on the
+  composite pass: each run of the client gets it at either 8.8 or 10.9
+  microseconds, like a coin toss, and keeps it. One job in several hundred
+  can still see fewer than two fast runs; run it again.
+- **What it does not see.** A stall that comes at random, or a slowdown that
+  leaves two runs of 15 alone, because only the fastest count. Contention
+  between the main and the render thread, because a headless frame waits for
+  the one before it: these times are lower than the game's.
+- **The GPU does not lower its clock.** In lock step it is idle most of the
+  time (0% load at the median), and still stayed in P0 at 2655 MHz or more.
+- **A pass's time can hold a neighbour's layout change.** vulkano writes a
+  barrier at the last place that had to wait, not at the pass that needs it.
+  When a pass gets slower and its code did not change, look at the images the
+  passes after it use. The frame's sum does not have this problem.
+- **No command buffer that only writes a timestamp may come last.** vulkano
+  asks the buffer before the last one about every image and does not look
+  further back, so the frame fails with "unexpected image layout". A mark
+  goes at the end of the buffer whose work it closes; one before all others
+  is fine.
+- **A scene must not stream while it is measured.** Headless streaming reads
+  the disk inside the frame. The world loads around the camera, so a camera
+  path stays inside the cell it starts in.
+- **"The runs differ in frame N"** means two runs drew different things:
+  something in the scene does not follow the fixed time step or the seed.
+- **A baseline is one machine's, and one set of scenes'.** Device, driver and
+  CPU must all match, and so must a scene's entry, its preset, its replay and
+  its camera path. After a driver update or a changed scene, `--bless` again,
+  in a commit that says so. Only an RTX 5080 can.
+- **A timed run records no UI tree**, so a bench replay can send keys but
+  cannot name a widget.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

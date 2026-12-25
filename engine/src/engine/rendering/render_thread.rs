@@ -10,6 +10,7 @@ use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
 };
+use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{DeferredRenderer, PaletteRingSync};
 use crossbeam_channel::{bounded, Receiver, Sender};
@@ -47,6 +48,8 @@ pub struct OffscreenConfig {
     pub size: [u32; 2],
     /// Frames whose pixels are read back into `FrameFinished`.
     pub capture_frames: Vec<u64>,
+    /// Time every frame's passes and send them with `FrameFinished`.
+    pub timings: bool,
 }
 
 /// Where finished frames go.
@@ -187,6 +190,20 @@ impl RenderThread {
                 });
                 return;
             }
+        };
+
+        let mut timer = match &config.output {
+            RenderOutput::Offscreen(off) if off.timings => match GpuTimer::new(&gpu.queue) {
+                Ok(timer) => Some(timer),
+                Err(e) => {
+                    fault!(health, "render_thread: no GPU timings: {e}");
+                    let _ = response.send(RenderEvent::RenderError {
+                        message: format!("no GPU timings: {e}"),
+                    });
+                    return;
+                }
+            },
+            _ => None,
         };
 
         let mut output = match config.output {
@@ -332,6 +349,7 @@ impl RenderThread {
                 response: None,
                 frame_number: 0,
                 counters: Default::default(),
+                timings: None,
                 capture: None,
                 error: None,
             };
@@ -550,6 +568,17 @@ impl RenderThread {
             #[cfg(not(feature = "editor"))]
             let is_editor = false;
 
+            let recording = std::time::Instant::now();
+            // Submitted first, so recorded first: it empties the timer.
+            let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
+                Ok(start) => start,
+                Err(e) => {
+                    // Not drawn: reading the marks back would wait for one
+                    // that was never written.
+                    ack.fail(format!("timing the frame failed: {e}"));
+                    continue;
+                }
+            };
             if is_editor {
                 #[cfg(feature = "editor")]
                 {
@@ -571,6 +600,7 @@ impl RenderThread {
                             &packet.post_processing,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
+                            timer.as_mut(),
                         ) {
                             Ok(cb) => Some(cb),
                             Err(e) => {
@@ -622,12 +652,14 @@ impl RenderThread {
                         ack.fail("the editor produced no UI pass".into());
                         None
                     } else {
-                        let mut cbs = deferred_cb.into_iter().collect::<Vec<_>>();
+                        let mut cbs = Vec::from_iter(timer_start);
+                        cbs.extend(deferred_cb);
                         // Mesh-editor preview passes must execute before the
                         // GUI pass that samples their render targets.
                         #[cfg(feature = "editor")]
                         cbs.extend(packet.crusty_preview_cbs.iter().cloned());
                         cbs.extend(ui_cbs);
+                        let recorded = recording.elapsed();
 
                         let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future);
                         for cb in cbs {
@@ -647,6 +679,8 @@ impl RenderThread {
                                 future,
                                 &output,
                                 deferred_renderer.render_counters(),
+                                timer.as_ref(),
+                                recorded,
                             );
                             continue;
                         };
@@ -725,6 +759,7 @@ impl RenderThread {
                         &packet.post_processing,
                         &packet.plankton_emitters,
                         packet.palette.as_ref(),
+                        timer.as_mut(),
                     ) {
                         Ok(cb) => cb,
                         Err(e) => {
@@ -746,7 +781,19 @@ impl RenderThread {
                     (&mut crusty_renderer, packet.crusty_paint.as_deref())
                 {
                     crate::profile_scope!("record_crusty");
-                    match crusty_r.render(target_image.clone(), paint, None, None) {
+                    let ui = crusty_r.record(target_image.clone(), paint, None, None);
+                    let ui = ui.and_then(|builder| {
+                        let Some(mut builder) = builder else {
+                            return Ok(None);
+                        };
+                        // In the UI's own command buffer: vulkano does not
+                        // track images through a later one that uses none.
+                        if let Some(timer) = timer.as_mut() {
+                            timer.mark(&mut builder, "ui")?;
+                        }
+                        Ok(Some(builder.build()?))
+                    });
+                    match ui {
                         Ok(cb) => cb,
                         Err(e) => {
                             fault!(health, "render_thread: crusty render error: {}", e);
@@ -758,10 +805,13 @@ impl RenderThread {
                     None
                 };
 
-                #[cfg_attr(not(any(feature = "editor", feature = "hud")), allow(unused_mut))]
-                let mut cbs = vec![deferred_cb];
+                let mut cbs = Vec::from_iter(timer_start);
+                cbs.push(deferred_cb);
                 #[cfg(any(feature = "editor", feature = "hud"))]
-                cbs.extend(crusty_cb);
+                if let Some(cb) = crusty_cb {
+                    cbs.push(cb);
+                }
+                let recorded = recording.elapsed();
 
                 let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future);
                 for cb in cbs {
@@ -776,7 +826,14 @@ impl RenderThread {
                 }
 
                 let Some((swapchain, image_index)) = present_to else {
-                    ack.finish_offscreen(gpu, future, &output, deferred_renderer.render_counters());
+                    ack.finish_offscreen(
+                        gpu,
+                        future,
+                        &output,
+                        deferred_renderer.render_counters(),
+                        timer.as_ref(),
+                        recorded,
+                    );
                     continue;
                 };
 
@@ -950,6 +1007,7 @@ struct FrameAck<'a> {
     response: Option<&'a Sender<RenderEvent>>,
     frame_number: u64,
     counters: RenderCounters,
+    timings: Option<FrameTimings>,
     capture: Option<CapturedFrame>,
     error: Option<String>,
 }
@@ -970,6 +1028,8 @@ impl FrameAck<'_> {
         future: Option<Box<dyn GpuFuture>>,
         output: &Target,
         counters: &RenderCounters,
+        timer: Option<&GpuTimer>,
+        record: std::time::Duration,
     ) {
         let (
             Some(future),
@@ -993,6 +1053,17 @@ impl FrameAck<'_> {
             self.fail(e);
             return;
         }
+        if let Some(timer) = timer {
+            match timer.read() {
+                Ok(passes) => {
+                    self.timings = Some(FrameTimings {
+                        record_ms: record.as_secs_f64() * 1e3,
+                        passes,
+                    });
+                }
+                Err(e) => self.fail(format!("reading the timestamps failed: {e}")),
+            }
+        }
         if capture_frames.contains(&self.frame_number) {
             match read_back_rgba(gpu, target) {
                 Ok(capture) => self.capture = Some(capture),
@@ -1012,6 +1083,7 @@ impl Drop for FrameAck<'_> {
                 Some(error) => Err(error),
                 None => Ok(FrameOutput {
                     counters: std::mem::take(&mut self.counters),
+                    timings: self.timings.take(),
                     capture: self.capture.take(),
                 }),
             };
@@ -1226,6 +1298,7 @@ mod tests {
             output: RenderOutput::Offscreen(OffscreenConfig {
                 size: [64, 48],
                 capture_frames,
+                timings: false,
             }),
             palette_sync: Arc::new(PaletteRingSync::new()),
             #[cfg(feature = "editor")]
@@ -1328,5 +1401,42 @@ mod tests {
         );
         assert!(rt.poll_events().is_empty(), "only FrameFinished was sent");
         rt.shutdown();
+    }
+
+    /// Every pass of the frame has a time, once and in the order it ran,
+    /// and a run that did not ask gets none.
+    #[test]
+    fn a_timed_run_gets_a_time_for_every_pass() {
+        let Some(gpu) = try_test_gpu() else {
+            eprintln!("skipping: no Vulkan driver available");
+            return;
+        };
+        let timed_passes = |timings: bool| {
+            let mut config = test_config(gpu.clone(), Vec::new());
+            if let RenderOutput::Offscreen(offscreen) = &mut config.output {
+                offscreen.timings = timings;
+            }
+            let mut rt = RenderThread::spawn(config);
+            wait_ready(&rt);
+            let mut frames = Vec::new();
+            for frame_number in 0..2 {
+                rt.send(empty_packet(frame_number))
+                    .unwrap_or_else(|_| panic!("render thread stopped"));
+                let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
+                frames.push(frame.timings);
+            }
+            rt.shutdown();
+            frames
+        };
+
+        assert_eq!(timed_passes(false), [None, None]);
+        for timings in timed_passes(true) {
+            let timings = timings.expect("the frame was timed");
+            assert!(timings.record_ms > 0.0);
+            let names: Vec<&str> = timings.passes.iter().map(|(name, _)| &**name).collect();
+            // An empty scene has no light, so no shadow pass runs.
+            assert_eq!(names, ["geometry", "lighting", "bloom", "composite"]);
+            assert!(timings.passes.iter().map(|(_, ms)| ms).sum::<f64>() > 0.0);
+        }
     }
 }

@@ -9,12 +9,16 @@ fn git(args: &[&str]) -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    // Workspace-root .git — package-relative paths would never exist here.
     // logs/HEAD changes on every commit — plain HEAD doesn't while the
-    // branch stays the same.
-    println!("cargo:rerun-if-changed=../.git/HEAD");
-    println!("cargo:rerun-if-changed=../.git/index");
-    println!("cargo:rerun-if-changed=../.git/logs/HEAD");
+    // branch stays the same. Git is asked where they are: in a worktree
+    // `.git` is a file, and a path that does not exist reruns every build.
+    for file in ["HEAD", "index", "logs/HEAD"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", file])
+            .filter(|path| std::path::Path::new(path).exists())
+        {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
 
     // M9 D4: same format as the server module stamps (short hash + `-dirty`),
     // so the connect-time build-id comparison is meaningful.

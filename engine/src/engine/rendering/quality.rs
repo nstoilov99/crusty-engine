@@ -1,0 +1,49 @@
+//! Quality presets: a frame size and the post-processing settings, as a
+//! named file in `presets/`.
+
+use crate::engine::rendering::rendering_3d::PostProcessingSettings;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QualityPreset {
+    /// Size of the rendered frame in pixels.
+    pub size: [u32; 2],
+    pub post_processing: PostProcessingSettings,
+}
+
+impl QualityPreset {
+    /// Read `presets/<name>.ron` from the project folder.
+    pub fn load(name: &str) -> Result<Self, String> {
+        Self::read(&Path::new("presets").join(format!("{name}.ron")))
+    }
+
+    fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let preset: Self = ron::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if preset.size.contains(&0) {
+            return Err(format!("{}: the size must not be 0", path.display()));
+        }
+        Ok(preset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The floor preset is what the game does today, at 1080p. A change to
+    /// either has to be made in both, on purpose.
+    #[test]
+    fn the_floor_preset_is_the_default_at_1080p() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../presets/floor.ron");
+        assert_eq!(
+            QualityPreset::read(&path),
+            Ok(QualityPreset {
+                size: [1920, 1080],
+                post_processing: PostProcessingSettings::default(),
+            })
+        );
+    }
+}

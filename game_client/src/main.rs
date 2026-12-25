@@ -9,6 +9,8 @@ mod app;
 mod asset_resolve;
 mod bench;
 mod benchmark_runner;
+#[cfg(not(feature = "editor"))]
+mod camera_path;
 mod game_setup;
 mod headless;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
@@ -688,7 +690,8 @@ fn run_headless(
     #[cfg(not(feature = "editor"))]
     let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
     let scripted = replay.is_some() || options.dump_ui.is_some();
-    if scripted {
+    // A timed run must not pay for the UI tree, which the game never records.
+    if scripted && options.timings.is_none() {
         app.record_ui();
     }
     for frame in 0..options.frames {
@@ -701,14 +704,14 @@ fn run_headless(
             // The last finished frame's tree: for an input step, the one
             // it was looked up in.
             if let (Some(path), Some(json)) = (options.failure_dump(), app.ui_json()) {
-                headless::write_ui_dump(&path, &json)?;
+                headless::write_text(&path, &json)?;
             }
             return Err(replay::ScriptFailed(why).into());
         }
     }
     if let Some(path) = &options.dump_ui {
         let json = app.ui_json().ok_or("--dump-ui: this build has no UI")?;
-        headless::write_ui_dump(path, &json)?;
+        headless::write_text(path, &json)?;
     }
     app.finish_headless()
 }

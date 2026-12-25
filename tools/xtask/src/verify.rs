@@ -15,7 +15,9 @@ use golden_image::{Image, compare, read_png, write_png};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
-use crate::project::{build, changed_files, project_files, target_dir};
+use crate::project::{
+    Profile, build, changed_files, cpu_model, project_files, read_json, target_dir, write_json,
+};
 use crate::scenario::{self, Scenario};
 
 const NO_GOLDEN: &str = "no golden yet; look at the capture, then run with --bless";
@@ -134,7 +136,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut new_reference: Option<Reference> = None;
     let (mut failed, mut total) = (0, 0);
     for (features, scenarios) in &groups {
-        let client = build(&root, features)?;
+        let client = build(&root, features, Profile::Dev)?;
         for scenario in scenarios {
             total += 1;
             println!("\n{}", scenario.name);
@@ -439,33 +441,6 @@ fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Resul
     }
     let file = out.join("counters.json");
     read_json(&file)?.ok_or_else(|| format!("the client wrote no {}", file.display()))
-}
-
-/// Worth a line when two machines disagree: lavapipe compiles for the host
-/// CPU, and [`capture`] only removes the differences that are known.
-fn cpu_model() -> String {
-    let info = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-    let model = info
-        .lines()
-        .find_map(|line| line.strip_prefix("model name")?.split(':').nth(1))
-        .map(str::to_string);
-    // Windows has no such file, and names the CPU in its environment.
-    let model = model.or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok());
-    model.as_deref().unwrap_or("unknown CPU").trim().to_string()
-}
-
-/// `None` when the file does not exist.
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, String> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(at(path)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(at(path)(e)),
-    }
-}
-
-fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    fs::write(path, text + "\n").map_err(at(path))
 }
 
 #[cfg(test)]

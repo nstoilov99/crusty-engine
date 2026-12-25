@@ -13,6 +13,7 @@ use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConst
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
+use crate::engine::rendering::gpu_timer::GpuTimer;
 use crate::engine::rendering::graph::RenderGraph;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::render_target::RenderTarget;
@@ -917,6 +918,7 @@ impl DeferredRenderer {
         settings: &PostProcessingSettings,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
+        mut timer: Option<&mut GpuTimer>,
     ) -> Result<Arc<PrimaryAutoCommandBuffer>, RenderError> {
         crate::profile_function!();
 
@@ -967,6 +969,9 @@ impl DeferredRenderer {
                 camera_near,
                 camera_far,
             )?;
+            if let Some(timer) = timer.as_deref_mut() {
+                timer.mark(&mut builder, "plankton_simulate")?;
+            }
         } else {
             self.plankton_system.update_frame(
                 &mut builder,
@@ -1234,7 +1239,7 @@ impl DeferredRenderer {
             graph.compile()?;
         }
 
-        graph.execute(&mut builder)?;
+        graph.execute(&mut builder, timer)?;
         drop(graph);
         self.render_counters = counters.into_inner();
         self.render_counters.gpu_memory_bytes = self.allocator.live_bytes();
@@ -2125,13 +2130,13 @@ pub struct LightUniformData {
 unsafe impl bytemuck::Pod for LightUniformData {}
 unsafe impl bytemuck::Zeroable for LightUniformData {}
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ExposureMode {
     Auto,
     Manual(f32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ToneMapMode {
     Reinhard,
     AcesFilmic,
@@ -2139,10 +2144,12 @@ pub enum ToneMapMode {
 
 /// Post-processing knobs consumed by the deferred renderer each frame.
 ///
-/// Reaches the render thread as `FramePacket::post_processing` — today the
-/// packet builders always use `Default`, so a future settings page (Editor
-/// Preferences / Project Settings) plugs in by writing these fields on the
-/// packet before send.
+/// Reaches the render thread as `FramePacket::post_processing`. The packet
+/// builders use `Default`, and a quality preset replaces it
+/// (`rendering::quality`). A future settings page (Editor Preferences /
+/// Project Settings) plugs in the same way, before the packet is sent.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PostProcessingSettings {
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,
