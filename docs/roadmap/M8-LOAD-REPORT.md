@@ -2,7 +2,7 @@
 
 Date: 2026-07-20. Box: same dev machine as M0 (server + bots local).
 Harness: `tools/net_bots` (headless SDK bots, 50/process per D5 ruling),
-runner `tools/net_bots/run_scenarios.ps1`. Server: SpacetimeDB standalone,
+runner `tools/net_bots/run_scenarios.ps1` (since M13.1 `cargo xtask server-gate`). Server: SpacetimeDB standalone,
 module `rust-engine-dev`, 20 Hz `move_tick`, `MAX_STEPS_PER_TICK = 4`.
 
 Bots send 20 Hz input + `set_interest_hint`, cast every 3-6 s, ping every 2 s

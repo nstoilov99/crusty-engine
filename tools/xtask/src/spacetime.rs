@@ -6,9 +6,8 @@
 //! and default data are never used. The keys also tell this server from any
 //! other one on the port: see [`Server::occupant`].
 //!
-//! `scripts/smoke_packaged.ps1` and `tools/net_bots/tick_stats.ps1` read the
-//! CLI config of `cargo xtask host`, `.spacetime/<port>/cli.toml`: change that
-//! path in all three.
+//! `scripts/smoke_packaged.ps1` reads the CLI config of `cargo xtask host`,
+//! `.spacetime/<port>/cli.toml`: change that path in both.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -126,11 +125,9 @@ impl Server {
         if self.occupant() != Occupant::Ours {
             return Ok(false);
         }
-        let file = self.dir.join(PID);
-        let pid = fs::read_to_string(&file).map_err(at(&file))?;
-        let pid: u32 = pid.trim().parse().map_err(at(&file))?;
         // With what it started: on Windows `spacetime start` stays, as the
         // parent of the server itself.
+        let pid = self.pid()?;
         end_tree(pid, true)?;
         let started = Instant::now();
         while self.occupant() == Occupant::Ours {
@@ -140,6 +137,30 @@ impl Server {
             std::thread::sleep(Duration::from_millis(100));
         }
         Ok(true)
+    }
+
+    fn pid(&self) -> Result<u32, String> {
+        let file = self.dir.join(PID);
+        let pid = fs::read_to_string(&file).map_err(at(&file))?;
+        pid.trim().parse().map_err(at(&file))
+    }
+
+    /// The processes that are this server, for measuring them.
+    #[cfg(not(windows))]
+    pub fn processes(&self) -> Result<Vec<u32>, String> {
+        // `spacetime start` has become the server.
+        Ok(vec![self.pid()?])
+    }
+
+    #[cfg(windows)]
+    pub fn processes(&self) -> Result<Vec<u32>, String> {
+        let pid = self.pid()?;
+        let children = crate::process::powershell(&format!(
+            "Get-CimInstance Win32_Process -Filter 'ParentProcessId = {pid}' | \
+             ForEach-Object {{ $_.ProcessId }}"
+        ))?;
+        let children = children.lines().filter_map(|line| line.trim().parse().ok());
+        Ok([pid].into_iter().chain(children).collect())
     }
 
     /// Who is on the port. Every SpacetimeDB hands out its public key; this

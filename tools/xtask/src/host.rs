@@ -182,11 +182,6 @@ mod tests {
             ("scripts/export_windows.ps1", format!("127.0.0.1:{port}\"")),
             ("scripts/export_windows.sh", format!("127.0.0.1:{port}\"")),
             ("scripts/host_local.ps1", format!("$Port = {port}\n")),
-            (
-                "tools/net_bots/run_scenarios.ps1",
-                format!("127.0.0.1:{port}\""),
-            ),
-            ("tools/net_bots/tick_stats.ps1", format!("$Port = {port}\n")),
         ] {
             let text = fs::read_to_string(crate::project::root().join(file)).expect(file);
             let text = text.replace('\r', "");

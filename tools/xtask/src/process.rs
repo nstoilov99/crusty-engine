@@ -58,6 +58,19 @@ pub fn end_tree(pid: u32, gently: bool) -> Result<(), String> {
     }
 }
 
+/// What a PowerShell script prints.
+#[cfg(windows)]
+pub fn powershell(script: &str) -> Result<String, String> {
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .map_err(|e| format!("powershell: {e}"))?;
+    match output.status.success() {
+        true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+        false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
+    }
+}
+
 /// End the child and everything it started.
 pub fn stop(child: &mut Child) {
     // Best effort: the run has failed already.
