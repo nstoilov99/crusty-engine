@@ -3719,7 +3719,8 @@ Gotchas.
 - **D1 `line-tables-only` for the workspace, no debug info for the rest**
   (`[profile.dev]` in the root `Cargo.toml`). The two patched crates in
   `crates/` are not workspace members, so they count as the rest.
-- **D2 A debugger no longer shows variables.** Whoever needs them sets
+- **D2 A debugger no longer shows variables.** Whoever needs them in the
+  workspace's code sets
   `CARGO_PROFILE_DEV_DEBUG=full` for that build. It leaves a second copy of
   the workspace's crates. Rejected: a second profile, which would compile
   every dependency again too.

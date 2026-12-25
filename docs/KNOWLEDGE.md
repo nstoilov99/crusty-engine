@@ -1193,12 +1193,15 @@ pub struct EntityRef {
   removes everything. All of them take `--dry-run`.
 - **Debug builds have line tables only**, and dependencies have no debug
   info. Backtraces show file and line in the workspace's code, but a debugger
-  shows no variables. For one build with them:
+  shows no variables. For one build with them in the workspace's code:
   `CARGO_PROFILE_DEV_DEBUG=full cargo build -p game_client`. That leaves a
   full-debug copy of the workspace's crates beside the normal one;
-  `cargo clean --workspace` removes both. Build scripts
-  and proc macros have no debug info either way; they need
-  `CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG=full` as well.
+  `cargo clean --workspace` removes both. The workspace's own build scripts
+  and proc macros need `CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG=full` as well.
+- **To step into a dependency** (Rapier, vulkano), its debug info has to be
+  asked for too, which compiles every dependency again: `cargo build -p
+  game_client --config 'profile.dev.debug="full"' --config
+  'profile.dev.package."*".debug="full"'`.
 
 ## Performance Gotchas
 
