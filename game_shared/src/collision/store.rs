@@ -21,14 +21,16 @@
 //! f64 arithmetic (add/mul/sqrt only) is IEEE-deterministic on both x86-64
 //! and wasm32, so client/server parity holds. Chunk storage stays f32.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use glam::{IVec2, Quat, Vec3};
 use parry3d::bounding_volume::{Aabb, BoundingVolume};
 use parry3d::math::{Isometry, Point, Vector};
 use parry3d::na;
+use parry3d::query::visitors::BoundingVolumeIntersectionsVisitor;
 use parry3d::query::{cast_shapes, contact, Ray, RayCast, ShapeCastOptions};
-use parry3d::shape::{Shape, TriMesh, TriMeshBuilderError};
+use parry3d::shape::{Shape, TriMesh, TriMeshBuilderError, Triangle};
 use parry3d_f64::math::{Isometry as IsometryF64, Vector as VectorF64};
 use parry3d_f64::na as na64;
 use parry3d_f64::query::{cast_shapes as cast_shapes_f64, ShapeCastOptions as ShapeCastOptionsF64};
@@ -81,6 +83,40 @@ impl LoadedChunk {
         let aabb = self.trimesh.local_aabb();
         (vec_from_na(aabb.mins), vec_from_na(aabb.maxs))
     }
+
+    /// Call `f` with each triangle whose own box overlaps `aabb`
+    /// (chunk-local). Does not allocate once the thread's stack has grown.
+    fn for_each_candidate(&self, aabb: &Aabb, mut f: impl FnMut(u32, &Triangle)) {
+        thread_local! {
+            static STACK: Cell<Vec<u32>> = const { Cell::new(Vec::new()) };
+        }
+        let mut stack = STACK.take();
+        let mut visitor = BoundingVolumeIntersectionsVisitor::new(aabb, |&i: &u32| {
+            f(i, &self.trimesh.triangle(i));
+            true
+        });
+        self.trimesh
+            .qbvh()
+            .traverse_depth_first_with_stack(&mut visitor, &mut stack);
+        STACK.set(stack);
+    }
+}
+
+/// Whether, seen from above, one of the triangle's edges separates it from
+/// `aabb`. A slanted triangle's own box covers ground beside the triangle, so
+/// the BVH hands over neighbours that a sweep inside `aabb` cannot touch. The
+/// whole triangle is projected on each edge normal, and `aabb` must already
+/// hold the margin for rounding.
+fn beside(tri: &Triangle, aabb: &Aabb) -> bool {
+    let (center, half) = (aabb.center(), aabb.half_extents());
+    let v = [tri.a, tri.b, tri.c].map(|p| (p.x - center.x, p.y - center.y));
+    (0..3).any(|i| {
+        let ((ax, ay), (bx, by)) = (v[i], v[(i + 1) % 3]);
+        let (nx, ny) = (by - ay, ax - bx);
+        let reach = nx.abs() * half.x + ny.abs() * half.y;
+        let d = v.map(|(x, y)| nx * x + ny * y);
+        d.iter().all(|&d| d > reach) || d.iter().all(|&d| d < -reach)
+    })
 }
 
 /// A ray intersection, world Z-up.
@@ -184,12 +220,9 @@ impl ChunkStore {
     }
 
     /// Loaded chunks overlapping a world AABB, in deterministic (y, x) order.
-    fn chunks_for_aabb(&self, min: Vec3, max: Vec3) -> Vec<(IVec2, &LoadedChunk)> {
-        let mut out: Vec<(IVec2, &LoadedChunk)> = world_grid::chunks_overlapping(min, max)
+    fn chunks_for_aabb(&self, min: Vec3, max: Vec3) -> impl Iterator<Item = (IVec2, &LoadedChunk)> {
+        world_grid::chunks_overlapping(min, max)
             .filter_map(|c| self.chunks.get(&c).map(|chunk| (c, chunk)))
-            .collect();
-        out.sort_by_key(|(c, _)| (c.y, c.x));
-        out
     }
 
     /// Cast a ray; `toi` is in units of `dir`'s length, capped at `max_toi`.
@@ -208,14 +241,10 @@ impl ChunkStore {
             )
             .loosened(AABB_MARGIN);
 
-            let mut candidates: Vec<u32> = Vec::new();
-            chunk.trimesh.qbvh().intersect_aabb(&aabb, &mut candidates);
-
             let ray = Ray::new(Point::from(vec_na(local_origin)), vec_na(dir));
-            for i in candidates {
-                let tri = chunk.trimesh.triangle(i);
+            chunk.for_each_candidate(&aabb, |i, tri| {
                 let Some(hit) = tri.cast_local_ray_and_get_normal(&ray, max_toi, true) else {
-                    continue;
+                    return;
                 };
                 let id = chunk.triangle_ids[i as usize];
                 if better(
@@ -231,7 +260,7 @@ impl ChunkStore {
                         flags: chunk.triangle_flags[i as usize],
                     });
                 }
-            }
+            });
         }
         best
     }
@@ -271,17 +300,13 @@ impl ChunkStore {
                 .merged(&local_aabb.translated(&vec_na(delta)))
                 .loosened(AABB_MARGIN);
 
-            let mut candidates: Vec<u32> = Vec::new();
-            chunk
-                .trimesh
-                .qbvh()
-                .intersect_aabb(&local_swept, &mut candidates);
-
-            for i in candidates {
-                let tri = chunk.trimesh.triangle(i);
+            chunk.for_each_candidate(&local_swept, |i, tri| {
+                if beside(tri, &local_swept) {
+                    return;
+                }
                 let hit = match &shape_f64 {
                     Some(s64) => {
-                        cast_triangle_f64(s64.as_ref(), local_position, rotation, delta, &tri)
+                        cast_triangle_f64(s64.as_dyn(), local_position, rotation, delta, tri)
                     }
                     None => cast_shapes(
                         &local_pose,
@@ -289,7 +314,7 @@ impl ChunkStore {
                         shape,
                         &Isometry::identity(),
                         &Vector::zeros(),
-                        &tri,
+                        tri,
                         options,
                     )
                     .ok()
@@ -303,7 +328,7 @@ impl ChunkStore {
                     }),
                 };
                 let Some((toi, witness_local, normal)) = hit else {
-                    continue;
+                    return;
                 };
                 let id = chunk.triangle_ids[i as usize];
                 if better(toi, id, &best.map(|b| (b.toi, b.triangle_id))) {
@@ -315,7 +340,7 @@ impl ChunkStore {
                         flags: chunk.triangle_flags[i as usize],
                     });
                 }
-            }
+            });
         }
         best
     }
@@ -336,25 +361,21 @@ impl ChunkStore {
             .compute_aabb(&world_pose)
             .loosened(prediction + AABB_MARGIN);
 
-        let mut by_id: HashMap<TriangleId, ContactHit> = HashMap::new();
+        let mut out: Vec<ContactHit> = Vec::new();
         for (coord, chunk) in self.chunks_for_aabb(vec_from_na(aabb.mins), vec_from_na(aabb.maxs)) {
             let local_pose = isometry(world_grid::world_to_local(coord, position), rotation);
             let local_aabb = shape
                 .compute_aabb(&local_pose)
                 .loosened(prediction + AABB_MARGIN);
 
-            let mut candidates: Vec<u32> = Vec::new();
-            chunk
-                .trimesh
-                .qbvh()
-                .intersect_aabb(&local_aabb, &mut candidates);
-
-            for i in candidates {
-                let tri = chunk.trimesh.triangle(i);
+            chunk.for_each_candidate(&local_aabb, |i, tri| {
+                if beside(tri, &local_aabb) {
+                    return;
+                }
                 let Ok(Some(c)) =
-                    contact(&local_pose, shape, &Isometry::identity(), &tri, prediction)
+                    contact(&local_pose, shape, &Isometry::identity(), tri, prediction)
                 else {
-                    continue;
+                    return;
                 };
                 let id = chunk.triangle_ids[i as usize];
                 let hit = ContactHit {
@@ -364,17 +385,14 @@ impl ChunkStore {
                     triangle_id: id,
                     flags: chunk.triangle_flags[i as usize],
                 };
-                by_id
-                    .entry(id)
-                    .and_modify(|existing| {
-                        if hit.distance < existing.distance {
-                            *existing = hit;
-                        }
-                    })
-                    .or_insert(hit);
-            }
+                // A probe touches a handful of triangles: no map needed.
+                match out.iter_mut().find(|h| h.triangle_id == id) {
+                    Some(existing) if hit.distance < existing.distance => *existing = hit,
+                    Some(_) => {}
+                    None => out.push(hit),
+                }
+            });
         }
-        let mut out: Vec<ContactHit> = by_id.into_values().collect();
         out.sort_by(|a, b| {
             (a.distance, a.triangle_id)
                 .partial_cmp(&(b.distance, b.triangle_id))
@@ -384,17 +402,33 @@ impl ChunkStore {
     }
 }
 
-/// Widen a swept query shape to f64 for the precise cast path. Shapes the
-/// game doesn't sweep fall back to the f32 cast (`None`).
-fn widen_shape(shape: &dyn Shape) -> Option<Box<dyn ShapeF64>> {
+/// A swept query shape widened to f64 for the precise cast path.
+enum WideShape {
+    Ball(BallF64),
+    Capsule(CapsuleF64),
+    Cuboid(CuboidF64),
+}
+
+impl WideShape {
+    fn as_dyn(&self) -> &dyn ShapeF64 {
+        match self {
+            Self::Ball(s) => s,
+            Self::Capsule(s) => s,
+            Self::Cuboid(s) => s,
+        }
+    }
+}
+
+/// Shapes the game doesn't sweep fall back to the f32 cast (`None`).
+fn widen_shape(shape: &dyn Shape) -> Option<WideShape> {
     use parry3d::shape::TypedShape;
     match shape.as_typed_shape() {
-        TypedShape::Ball(b) => Some(Box::new(BallF64::new(b.radius as f64))),
-        TypedShape::Capsule(c) => Some(Box::new(CapsuleF64 {
+        TypedShape::Ball(b) => Some(WideShape::Ball(BallF64::new(b.radius as f64))),
+        TypedShape::Capsule(c) => Some(WideShape::Capsule(CapsuleF64 {
             segment: SegmentF64::new(point_widen(c.segment.a), point_widen(c.segment.b)),
             radius: c.radius as f64,
         })),
-        TypedShape::Cuboid(c) => Some(Box::new(CuboidF64::new(VectorF64::new(
+        TypedShape::Cuboid(c) => Some(WideShape::Cuboid(CuboidF64::new(VectorF64::new(
             c.half_extents.x as f64,
             c.half_extents.y as f64,
             c.half_extents.z as f64,
@@ -409,7 +443,7 @@ fn cast_triangle_f64(
     position: Vec3,
     rotation: Quat,
     delta: Vec3,
-    tri: &parry3d::shape::Triangle,
+    tri: &Triangle,
 ) -> Option<(f32, Vec3, Vec3)> {
     let pose = IsometryF64::from_parts(
         na64::Translation3::new(position.x as f64, position.y as f64, position.z as f64),
@@ -491,7 +525,7 @@ mod tests {
     use super::*;
     use crate::collision::format::{write_chunk, ChunkData, TriMeshSection};
     use crate::world_grid::CHUNK_SIZE;
-    use parry3d::shape::Ball;
+    use parry3d::shape::{Ball, Capsule, Cuboid};
 
     /// A chunk at `coord` with a full-chunk ground quad at world z = 0
     /// (two triangles, ids `base_id` / `base_id + 1`, flags 7).
@@ -651,6 +685,90 @@ mod tests {
             .unwrap();
         assert!(sweep.toi > 0.0 && sweep.toi <= 1.0);
         assert!(sweep.triangle_id == 500 || sweep.triangle_id == 501);
+    }
+
+    /// Dropping a triangle must never change a result: each one `beside` drops
+    /// is cast in full here and must not be hit.
+    #[test]
+    fn a_triangle_beside_the_sweep_is_never_hit() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
+        let mut store = ChunkStore::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "ccol") {
+                store.insert_chunk(&std::fs::read(path).unwrap()).unwrap();
+            }
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut random = |lo: f32, hi: f32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            lo + (hi - lo) * ((seed >> 40) as f32 / (1u64 << 24) as f32)
+        };
+        let shapes: [&dyn Shape; 3] = [
+            &Ball::new(0.5),
+            &Capsule::new(Point::new(0.0, 0.0, -0.5), Point::new(0.0, 0.0, 0.5), 0.4),
+            &Cuboid::new(Vector::new(0.3, 0.6, 0.9)),
+        ];
+        let prediction = 0.1;
+        let (mut dropped, mut kept) = (0, 0);
+        for n in 0..6000 {
+            let shape = shapes[n % 3];
+            // Every other pose straddles a chunk border.
+            let x = if n % 2 == 0 {
+                (random(-2.0, 2.0) as i32) as f32 * CHUNK_SIZE + random(-0.5, 0.5)
+            } else {
+                random(-200.0, 200.0)
+            };
+            let y = random(-200.0, 200.0);
+            let Some(ground) = store.raycast(Vec3::new(x, y, 200.0), Vec3::NEG_Z, 400.0) else {
+                continue;
+            };
+            let position = ground.position + Vec3::Z * random(-0.5, 2.0);
+            let rotation = Quat::from_euler(
+                glam::EulerRot::XYZ,
+                random(-3.0, 3.0),
+                random(-3.0, 3.0),
+                random(-3.0, 3.0),
+            );
+            let delta = Vec3::new(random(-1.0, 1.0), random(-1.0, 1.0), random(-1.0, 1.0));
+            let wide = widen_shape(shape).unwrap();
+            for (coord, chunk) in store.chunks() {
+                let local_position = world_grid::world_to_local(coord, position);
+                let pose = isometry(local_position, rotation);
+                let start = shape.compute_aabb(&pose);
+                let swept = start
+                    .merged(&start.translated(&vec_na(delta)))
+                    .loosened(AABB_MARGIN);
+                chunk.for_each_candidate(&swept, |i, tri| {
+                    if !beside(tri, &swept) {
+                        kept += 1;
+                        return;
+                    }
+                    dropped += 1;
+                    let hit =
+                        cast_triangle_f64(wide.as_dyn(), local_position, rotation, delta, tri);
+                    assert!(hit.is_none(), "cast {n}: triangle {i} of {coord}: {hit:?}");
+                });
+                let near = start.loosened(prediction + AABB_MARGIN);
+                chunk.for_each_candidate(&near, |i, tri| {
+                    if beside(tri, &near) {
+                        dropped += 1;
+                        let hit = contact(&pose, shape, &Isometry::identity(), tri, prediction);
+                        assert!(
+                            matches!(hit, Ok(None)),
+                            "contact {n}: triangle {i} of {coord}: {hit:?}"
+                        );
+                    }
+                });
+            }
+        }
+        println!("{dropped} dropped, {kept} kept");
+        assert!(
+            dropped > 1000 && kept > 1000,
+            "{dropped} dropped, {kept} kept"
+        );
     }
 
     #[test]
