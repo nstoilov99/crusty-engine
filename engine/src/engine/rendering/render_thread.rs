@@ -1261,8 +1261,12 @@ mod tests {
     }
 
     /// A device with no surface and no swapchain, as a headless run has.
-    /// `None` when the host has no Vulkan driver (hosted Windows runners).
+    /// `None`, with the reason printed, on a host that cannot make one.
     fn try_test_gpu() -> Option<Arc<GpuContext>> {
+        test_gpu().inspect_err(|e| eprintln!("skipping: {e}")).ok()
+    }
+
+    fn test_gpu() -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
         use crate::engine::core::{
             create_logical_device, select_physical_device, DeviceCaps, InstanceOptions,
             VulkanContext,
@@ -1277,14 +1281,11 @@ mod tests {
                 headless: true,
                 validate: false,
             },
-        )
-        .ok()?;
-        let physical_device = select_physical_device(vulkan.instance.clone(), None)
-            .inspect_err(|e| eprintln!("{e}"))
-            .ok()?;
-        let context = create_logical_device(physical_device, None).ok()?;
+        )?;
+        let physical_device = select_physical_device(vulkan.instance.clone(), None)?;
+        let context = create_logical_device(physical_device, None)?;
         let device = context.device;
-        Some(Arc::new(GpuContext {
+        Ok(Arc::new(GpuContext {
             caps: DeviceCaps::new(device.physical_device()),
             device: device.clone(),
             queue: context.queue,
@@ -1356,7 +1357,6 @@ mod tests {
     #[test]
     fn test_render_thread_spawn_shutdown() {
         let Some(gpu) = try_test_gpu() else {
-            eprintln!("skipping: no Vulkan driver available");
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
@@ -1366,7 +1366,6 @@ mod tests {
     #[test]
     fn test_render_thread_ready_handshake() {
         let Some(gpu) = try_test_gpu() else {
-            eprintln!("skipping: no Vulkan driver available");
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
@@ -1380,7 +1379,6 @@ mod tests {
     #[test]
     fn offscreen_frames_are_answered_and_read_back() {
         let Some(gpu) = try_test_gpu() else {
-            eprintln!("skipping: no Vulkan driver available");
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
@@ -1418,7 +1416,6 @@ mod tests {
     #[test]
     fn a_timed_run_gets_a_time_for_every_pass() {
         let Some(gpu) = try_test_gpu() else {
-            eprintln!("skipping: no Vulkan driver available");
             return;
         };
         let timed_passes = |timings: bool| {
@@ -1455,7 +1452,6 @@ mod tests {
     #[test]
     fn an_editor_frame_is_not_timed() {
         let Some(gpu) = try_test_gpu() else {
-            eprintln!("skipping: no Vulkan driver available");
             return;
         };
         let mut config = test_config(gpu, Vec::new());

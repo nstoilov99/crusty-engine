@@ -25,14 +25,32 @@ pub const REQUIRED: DeviceFeatures = DeviceFeatures {
     ..DeviceFeatures::empty()
 };
 
-/// Whether the engine can run on a device, or why not. `version` is
-/// [`PhysicalDevice::api_version`]: what the driver and the loader both offer.
-pub fn check(version: Version, supported: &DeviceFeatures) -> Result<(), String> {
+/// Whether the engine can run on a device, or why not.
+pub fn check(device: &PhysicalDevice) -> Result<(), String> {
+    check_support(
+        device.api_version(),
+        device.properties().api_version,
+        device.supported_features(),
+    )
+}
+
+/// `usable` is the version vulkano can use: the driver's, unless the Vulkan
+/// loader is too old for it.
+fn check_support(
+    usable: Version,
+    driver: Version,
+    supported: &DeviceFeatures,
+) -> Result<(), String> {
     // Below 1.2 vulkano reads only some of the features, so do not list them.
-    if version < MIN_VULKAN {
+    if usable < MIN_VULKAN {
         return Err(format!(
-            "needs Vulkan {}.{}, and the driver and the Vulkan loader offer {}.{}",
-            MIN_VULKAN.major, MIN_VULKAN.minor, version.major, version.minor
+            "needs Vulkan {}.{}, usable is {}.{} (the driver offers {}.{})",
+            MIN_VULKAN.major,
+            MIN_VULKAN.minor,
+            usable.major,
+            usable.minor,
+            driver.major,
+            driver.minor
         ));
     }
     if supported.contains(&REQUIRED) {
@@ -54,10 +72,13 @@ pub struct DeviceCaps {
     pub acceleration_structure: bool,
     pub mesh_shader: bool,
     pub sparse_binding: bool,
-    /// Combined image samplers in one update-after-bind descriptor set.
+    /// Upper bound for the combined image samplers of an update-after-bind
+    /// set. The other sets of the pipeline layout count too, so ask
+    /// `Device::descriptor_set_layout_support` about the real layout.
     pub max_bindless_textures: u32,
     pub max_samplers: u32,
     pub max_draw_indirect_count: u32,
+    /// Bytes one descriptor can cover. The buffer itself may be larger.
     pub max_storage_buffer_range: u32,
 }
 
@@ -73,6 +94,7 @@ impl DeviceCaps {
             properties.max_per_stage_descriptor_update_after_bind_samplers,
             properties.max_descriptor_set_update_after_bind_samplers,
             properties.max_per_stage_update_after_bind_resources,
+            properties.max_update_after_bind_descriptors_in_all_pools,
         ]
         .into_iter()
         .map(|limit| limit.unwrap_or(0))
@@ -114,11 +136,11 @@ impl fmt::Display for DeviceCaps {
         )?;
         write!(
             f,
-            "  Limits: {} bindless textures, {} samplers, {} indirect draws per call, {} MiB per storage buffer",
+            "  Limits: at most {} bindless textures, {} samplers, {} indirect draws per call, {} bytes per storage buffer descriptor",
             self.max_bindless_textures,
             self.max_samplers,
             self.max_draw_indirect_count,
-            self.max_storage_buffer_range >> 20
+            self.max_storage_buffer_range
         )
     }
 }
@@ -127,34 +149,44 @@ impl fmt::Display for DeviceCaps {
 mod tests {
     use super::*;
 
+    const V1_0: Version = Version::V1_0;
+    const V1_2: Version = Version::V1_2;
+
     #[test]
     fn a_device_with_the_required_features_passes() {
-        assert_eq!(check(Version::V1_2, &REQUIRED), Ok(()));
         let more = DeviceFeatures {
             ray_query: true,
             ..REQUIRED
         };
-        assert_eq!(check(Version::V1_3, &more), Ok(()));
+        assert_eq!(check_support(V1_2, V1_2, &more), Ok(()));
     }
 
     #[test]
     fn missing_features_are_named() {
+        assert_eq!(
+            check_support(V1_2, V1_2, &DeviceFeatures::empty()).unwrap_err(),
+            "lacks [descriptorBindingPartiallyBound, \
+             descriptorBindingSampledImageUpdateAfterBind, \
+             descriptorBindingVariableDescriptorCount, drawIndirectCount, \
+             drawIndirectFirstInstance, multiDrawIndirect, runtimeDescriptorArray, \
+             shaderDrawParameters, shaderSampledImageArrayDynamicIndexing, \
+             shaderSampledImageArrayNonUniformIndexing]"
+        );
         let supported = DeviceFeatures {
             draw_indirect_count: false,
-            descriptor_binding_partially_bound: false,
             ..REQUIRED
         };
         assert_eq!(
-            check(Version::V1_3, &supported).unwrap_err(),
-            "lacks [descriptorBindingPartiallyBound, drawIndirectCount]"
+            check_support(V1_2, V1_2, &supported).unwrap_err(),
+            "lacks [drawIndirectCount]"
         );
     }
 
     #[test]
     fn an_old_version_is_the_only_thing_reported() {
         assert_eq!(
-            check(Version::V1_1, &DeviceFeatures::empty()).unwrap_err(),
-            "needs Vulkan 1.2, and the driver and the Vulkan loader offer 1.1"
+            check_support(V1_0, V1_2, &DeviceFeatures::empty()).unwrap_err(),
+            "needs Vulkan 1.2, usable is 1.0 (the driver offers 1.2)"
         );
     }
 }

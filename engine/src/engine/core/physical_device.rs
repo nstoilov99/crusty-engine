@@ -25,7 +25,7 @@ pub fn select_physical_device(
         let can_draw = super::logical_device::graphics_queue_family(&device, surface).is_some()
             && (surface.is_none() || device.supported_extensions().khr_swapchain);
         let verdict = if can_draw {
-            device_caps::check(device.api_version(), device.supported_features())
+            device_caps::check(&device)
         } else if surface.is_some() {
             Err("cannot present to the window".to_string())
         } else {
@@ -58,9 +58,15 @@ pub fn select_physical_device(
 /// Linux desktops have one installed, and a GPU that is too old should be an
 /// error, not a few frames per second.
 fn choose(devices: &[(PhysicalDeviceType, bool)]) -> Option<usize> {
-    let has_gpu = devices
-        .iter()
-        .any(|(kind, _)| *kind != PhysicalDeviceType::Cpu);
+    // `Other` says nothing about what the device is, so it does not count.
+    let has_gpu = devices.iter().any(|(kind, _)| {
+        matches!(
+            kind,
+            PhysicalDeviceType::DiscreteGpu
+                | PhysicalDeviceType::IntegratedGpu
+                | PhysicalDeviceType::VirtualGpu
+        )
+    });
     devices
         .iter()
         .enumerate()
@@ -76,7 +82,9 @@ fn choose(devices: &[(PhysicalDeviceType, bool)]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::choose;
-    use vulkano::device::physical::PhysicalDeviceType::{Cpu, DiscreteGpu, IntegratedGpu};
+    use vulkano::device::physical::PhysicalDeviceType::{
+        Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu,
+    };
 
     #[test]
     fn a_discrete_gpu_comes_first() {
@@ -93,6 +101,9 @@ mod tests {
     #[test]
     fn a_cpu_device_is_used_only_without_a_gpu() {
         assert_eq!(choose(&[(Cpu, true)]), Some(0));
-        assert_eq!(choose(&[(DiscreteGpu, false), (Cpu, true)]), None);
+        assert_eq!(choose(&[(Other, false), (Cpu, true)]), Some(1));
+        for gpu in [DiscreteGpu, IntegratedGpu, VirtualGpu] {
+            assert_eq!(choose(&[(gpu, false), (Cpu, true)]), None);
+        }
     }
 }
