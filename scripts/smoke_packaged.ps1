@@ -24,10 +24,29 @@ $SmokeDir = Join-Path $RepoRoot "build/smoke"
 $ClientLog = Join-Path $SmokeDir "client.log"
 $ClientErr = Join-Path $SmokeDir "client.err"
 
+New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
+Remove-Item $ClientLog, $ClientErr -Force -ErrorAction SilentlyContinue
+
+function Invoke-Host {
+    Push-Location $RepoRoot
+    cargo xtask host --port $Port @args
+    Pop-Location
+}
+
+Invoke-Host --module $Module --wipe
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ERROR: the server did not start or publish" -ForegroundColor Red
+    Invoke-Host --stop
+    exit 1
+}
+
+# After the publish: the export writes over tracked files, and the build stamp
+# of a module built from then on would say "-dirty" where the client's does not.
 if ($Export) {
     & (Join-Path $RepoRoot "scripts/export_windows.ps1") -OutputDir $ExportDir -Target standalone
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERROR: export failed" -ForegroundColor Red
+        Invoke-Host --stop
         exit 1
     }
 }
@@ -35,21 +54,6 @@ if ($Export) {
 $Exe = Join-Path (Join-Path $RepoRoot $ExportDir) "game.exe"
 if (-not (Test-Path $Exe)) {
     Write-Host "ERROR: no exported client at $Exe - run scripts/export_windows.ps1 (or pass -Export)" -ForegroundColor Red
-    exit 1
-}
-
-New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
-Remove-Item $ClientLog, $ClientErr -Force -ErrorAction SilentlyContinue
-
-function Invoke-Host {
-    Push-Location $RepoRoot
-    cargo xtask host --port $Port @args | Out-Host
-    Pop-Location
-}
-
-Invoke-Host --module $Module --wipe
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "ERROR: the server did not start or publish" -ForegroundColor Red
     Invoke-Host --stop
     exit 1
 }
