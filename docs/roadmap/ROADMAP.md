@@ -77,7 +77,7 @@ only its own milestone's row and section.
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
-| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 to M12.4 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4) |
+| M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 🚧 M12.1 to M12.5 done | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
@@ -278,45 +278,13 @@ harness still green, and the M8 load scenarios passing on SpacetimeDB 2.16.
 feature ([#31](https://github.com/nstoilov99/crusty-engine/pull/31)); M12.2 Dev
 profile that does not fill the disk ([#32](https://github.com/nstoilov99/crusty-engine/pull/32)); M12.3 One math
 library ([#33](https://github.com/nstoilov99/crusty-engine/pull/33)); M12.4 Vulkan
-device features ([#34](https://github.com/nstoilov99/crusty-engine/pull/34)). See
+device features ([#34](https://github.com/nstoilov99/crusty-engine/pull/34)); M12.5
+SpacetimeDB 2.6 to 2.16 ([#35](https://github.com/nstoilov99/crusty-engine/pull/35)). See
 COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-networking-behind-a-feature),
 [M12.2](COMPLETED.md#m122-dev-profile-that-does-not-fill-the-disk),
 [M12.3](COMPLETED.md#m123-one-math-library),
-[M12.4](COMPLETED.md#m124-vulkan-device-features).
-
-### M12.5 SpacetimeDB 2.6 to 2.16
-
-**Goal:** the server stack on the current release, which has the
-asynchronous calls between databases that M17 needs.
-
-**Scope:**
-- `spacetimedb` in `server/game_module` and `spacetimedb-sdk` in
-  `game_client_net` to 2.16; regenerate the client bindings; update the CLI
-  version the scripts expect.
-- Bump the protocol version and fix what the upgrade breaks.
-- `cargo xtask host`: start a local database, publish the module and print
-  the address, on Ubuntu and Windows (what `scripts/host_local.ps1` does on
-  Windows today).
-
-**Out of scope:** using inter-database calls, any optimisation (M13).
-
-**Depends on:** M12.4.
-
-**Acceptance:**
-- The WASM parity suite passes.
-- A minimal two-database test confirms that an asynchronous inter-database
-  call works on 2.16. M17 depends on it; if it does not work, tell the owner
-  now.
-- On the agent machine, `tools/net_bots` stays within these bars: uniform-50
-  round trip p50 at most 39 ms and p95 at most 75 ms; churn-100 p50 at most
-  43 ms; thrash-50 at most 3 swaps per bot in 120 s; zero unexpected
-  disconnects. (The M8 report's numbers came from a 16-core Windows desktop;
-  these bars are restated for the agent machine.)
-- The packaged smoke test (`scripts/smoke_packaged.ps1`) passes on Windows,
-  or is listed as not run.
-
-**Verify:** `cargo xtask host`, then `net_bots` for each scenario; the
-numbers go in the PR.
+[M12.4](COMPLETED.md#m124-vulkan-device-features),
+[M12.5](COMPLETED.md#m125-spacetimedb-26-to-216).
 
 ### M12.6 Systems take `&World`
 
@@ -366,9 +334,12 @@ audit): `move_tick` iterates the whole `player` table, offline rows
 included; each input is its own reducer and rewrites the public `player`
 row to bump `last_input_seq`, so every input fans out to every subscriber;
 idle players are stepped every tick; the collision step allocates a
-`HashMap` per call and casts shapes against every candidate triangle; the
-module is built with `opt-level = "z"`; and on SpacetimeDB 2.6 the next tick
-was scheduled 50 ms after the previous one finished, not on a fixed clock.
+`HashMap` per call and casts shapes against every candidate triangle; and the
+module is built with `opt-level = "z"`. One reason is gone since M12.5: on
+SpacetimeDB 2.6 the next tick was scheduled 50 ms after the previous one
+finished (about 13 Hz), and on 2.16 it runs on a fixed 20 Hz clock. That is
+also half as much movement work again per second, so only a baseline taken on
+2.16 counts.
 
 ### M13.1 One command measures the gate
 
@@ -388,8 +359,8 @@ anything is optimised.
   them into p95 and the maximum by itself.
 - Server and bot CPU are reported separately. A run is void when the bots
   miss more than 1% of their own 20 Hz send deadlines, so that a starved bot
-  process is never read as a slow server. The agent machine has 8 cores, and
-  M8's hotspot-150 used 12.
+  process is never read as a slow server. The agent machine has 16 cores,
+  and M8's hotspot-150 used 12.
 - The `server-gate` subcommand is the Server track's module in `tools/xtask`.
 - A baseline run on the agent machine, recorded in the PR.
 

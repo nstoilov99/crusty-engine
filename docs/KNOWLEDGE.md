@@ -1230,6 +1230,29 @@ pub struct EntityRef {
   limits. Its texture count is an upper bound: before sizing a bindless array,
   ask `Device::descriptor_set_layout_support` about the real layout.
 
+## Local Server Gotchas (M12.5)
+
+- **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3000 unless it
+  is running, publishes the module and ends; `--stop` stops it, `--port` runs
+  another beside it, `--wipe` deletes the database. It prints the command to
+  join and the one that shows the log.
+- **Name the server in every `spacetime` command** (`--server
+  http://127.0.0.1:3000`). The CLI's default may be Maincloud, which is public.
+- **After a protocol bump every old database must be wiped.** `init` does not
+  run again, so the database keeps its old number and all new clients refuse
+  it.
+- **The bindings follow the module.** After a change to a table or a reducer:
+  `spacetime generate --lang rust --module-path server/game_module --out-dir
+  game_client_net/src/module_bindings`.
+- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module` and
+  `game_client_net`, run `cargo update -p spacetimedb --precise <version>` in
+  the first and `-p spacetimedb-sdk` in the root, install that CLI, regenerate
+  the bindings, and run the live tests in
+  `game_client_net/tests/acceptance.rs`.
+- **`spacetime start --in-memory` still writes database names to disk.** A
+  throwaway server needs `--data-dir` and `--config-path` too, or the next one
+  refuses the same names with a 403.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

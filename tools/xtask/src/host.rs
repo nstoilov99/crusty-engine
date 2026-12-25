@@ -3,10 +3,10 @@
 //! Starts SpacetimeDB unless it is running, publishes the server module and
 //! ends; the server stays until `cargo xtask host --stop`.
 
+use std::fs;
 use std::path::Path;
 
-use game_shared::net::schema::PROTOCOL_VERSION;
-
+use crate::at;
 use crate::project::target_dir;
 use crate::spacetime::{Server, check_cli};
 
@@ -47,6 +47,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(parsed)
 }
 
+/// The protocol that clients of this checkout speak. Read from the source:
+/// depending on `game_shared` would make xtask build the physics library.
+fn client_protocol(root: &Path) -> Result<u32, String> {
+    let schema = root.join("game_shared/src/net/schema.rs");
+    let text = fs::read_to_string(&schema).map_err(at(&schema))?;
+    text.split_once("pub const PROTOCOL_VERSION: u32 = ")
+        .and_then(|(_, rest)| rest.split(';').next()?.parse().ok())
+        .ok_or_else(|| format!("{}: no PROTOCOL_VERSION", schema.display()))
+}
+
 pub fn run(args: &[String]) -> Result<bool, String> {
     let args = parse(args)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -76,10 +86,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     // its own, and the protocol of an older database stays what it was.
     server.call(module, "set_build_id", &[])?;
     let protocol = server.number(module, "SELECT protocol_version FROM config")?;
-    if protocol != PROTOCOL_VERSION {
+    let spoken = client_protocol(&root)?;
+    if protocol != spoken {
         return Err(format!(
             "the database '{module}' is of protocol {protocol} and clients of this checkout \
-             speak {PROTOCOL_VERSION}.\n  The same command with --wipe makes a new one; its \
+             speak {spoken}.\n  The same command with --wipe makes a new one; its \
              players are lost"
         ));
     }
@@ -101,6 +112,12 @@ mod tests {
                 .map(String::from)
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn the_protocol_is_found_in_the_source() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(client_protocol(&root).expect("found") >= 7);
     }
 
     #[test]

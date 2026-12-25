@@ -6,7 +6,6 @@ description = "The repository's automation: `cargo xtask <command>`"
 publish = false
 
 [dependencies]
-game_shared = { path = "../../game_shared" }
 golden_image = { path = "../../crates/golden_image", features = ["serde"] }
 ron = "0.8"
 serde = { workspace = true }

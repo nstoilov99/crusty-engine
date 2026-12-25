@@ -1506,6 +1506,7 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 | Piece | Where | What it does |
 |---|---|---|
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
+| Local server | `xtask::spacetime`; `cargo xtask host`, `cargo xtask idc-check` | Starts SpacetimeDB with a data directory and CLI config of its own under the target directory, publishes, calls, queries, stops. `host` leaves the server running for clients; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port and stops it. |
 | Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size`, optional `tolerance`. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
