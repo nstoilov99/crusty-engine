@@ -29,7 +29,8 @@
 use std::io;
 use std::path::Path;
 
-/// Write `contents` to `path`, replacing any existing file atomically.
+/// Write `contents` to `path`, replacing any existing file atomically. Like a
+/// plain write it refuses a read-only file and keeps the file's permissions.
 pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
@@ -41,17 +42,24 @@ pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     tmp.as_mut_os_string()
         .push(format!(".{}.tmp", std::process::id()));
 
-    write_and_sync(&tmp, contents.as_ref()).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })?;
-
-    match replace_file(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
+    let old = match std::fs::metadata(path) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if old.as_ref().is_some_and(|old| old.readonly()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
     }
+
+    write_and_sync(&tmp, contents.as_ref())
+        .and_then(|()| old.map_or(Ok(()), |old| std::fs::set_permissions(&tmp, old)))
+        .and_then(|()| replace_file(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 fn write_and_sync(tmp: &Path, contents: &[u8]) -> io::Result<()> {
@@ -143,6 +151,39 @@ mod tests {
 
         assert!(atomic_write(&path, "new").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_only_file_is_refused_and_stays() {
+        let dir = temp_dir("read_only");
+        let path = dir.join("main.scene");
+        std::fs::write(&path, "old").unwrap();
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).unwrap();
+
+        let error = atomic_write(&path, "new").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        std::fs::set_permissions(&path, writable).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_replaced_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("permissions");
+        let path = dir.join("main.scene");
+        std::fs::write(&path, "old").unwrap();
+        for mode in [0o664, 0o600] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            atomic_write(&path, "new").expect("write");
+            let after = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(after & 0o777, mode);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
