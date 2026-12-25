@@ -650,8 +650,9 @@ Exports resolve activation at *build time* — a shipped game has no runtime
 manifest and needs none. Builds pass
 `--no-default-features --features <base + enabled runtime plugin features>`;
 `--no-default-features` is mandatory because `default` contains the non-plugin
-`hud`, which the base list carries back in
-(`plugins::EXPORT_BASE_FEATURES`).
+`hud` and `net`, which the base list carries back in
+(`plugins::EXPORT_BASE_FEATURES`). A new default feature that no plugin owns
+belongs in that list, or exports silently lose it.
 
 The feature list is recomputed each frame from the *edited* project config, so
 a build is refused while `project.ron` is dirty ("Save project settings
@@ -855,7 +856,7 @@ A playable third-person character on an offline scene:
 foot_r → Output Pose`), real Mixamo clips in `content/anims/`. Close-out and rulings:
 [COMPLETED.md ▸ Task 41.6](roadmap/COMPLETED.md). Gameplay code:
 `game_client/src/systems/{player_input,character_movement,orbit_camera}.rs`
-and `game_client/src/anim_bridge.rs`; components in
+and `game_client/src/anim_bridge.rs` (`net_anim_bridge.rs` for net characters); components in
 `game_shared/src/components.rs` (`CharacterMovement`, `PlayerInput`,
 `OrbitCamera` — `#[serde(default)]` config is the schema, `#[serde(skip)]`
 runtime state never hits the file; the scene's `ComponentData` variants are

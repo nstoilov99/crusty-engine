@@ -20,6 +20,7 @@ function Step($Name, [scriptblock]$Body) {
 Step "fmt --check" { cargo fmt --all -- --check }
 Step "clippy (default)" { cargo clippy --workspace --lib --bins --tests -- -D warnings }
 Step "clippy (editor)"  { cargo clippy --workspace --lib --bins --tests --features editor -- -D warnings }
+Step "clippy (offline)" { cargo clippy -p game_client --bins --tests --no-default-features --features hud,graph-scripting -- -D warnings }
 
 if ($Quick) { Write-Host "`nQuick gate passed." -ForegroundColor Green; exit 0 }
 
@@ -38,8 +39,9 @@ if ((rustup target list --installed) -contains "wasm32-unknown-unknown") {
 
 if (Get-Command bash -ErrorAction SilentlyContinue) {
     Step "design lint" { bash scripts/lint_design.sh }
+    Step "offline dependencies" { bash scripts/lint_offline_deps.sh }
 } else {
-    Write-Host "`n(skipping design lint: bash not found)" -ForegroundColor Yellow
+    Write-Host "`n(skipping design lint and offline dependencies: bash not found)" -ForegroundColor Yellow
 }
 
 # On this machine's own GPU. Here `verify` compares counters and checks that

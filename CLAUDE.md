@@ -96,7 +96,8 @@ cargo run -p game_client -- --import-anim <src.fbx> <out.anim> --import-scale 0.
 
 `editor` pulls the workspace crate `crates/crusty-gui`. `crusty` is a deprecated alias for `editor`. `hud` (default)
 is crusty-gui without editor machinery; `graph-scripting` (default) gates the
-interpreter; `dev_nodes` registers the demo node set.
+interpreter; `net` (default, and part of `editor`) is multiplayer, without which
+the SpacetimeDB SDK is not compiled; `dev_nodes` registers the demo node set.
 
 ## Threading model (rendering)
 
