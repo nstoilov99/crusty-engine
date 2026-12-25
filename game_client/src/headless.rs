@@ -89,6 +89,20 @@ pub fn validate_requested(args: &[String]) -> bool {
     args.iter().any(|a| a == "--validate")
 }
 
+/// The size `--size` gives, or the preset, or neither.
+fn frame_size(size: Option<String>, preset: Option<&QualityPreset>) -> Result<[u32; 2], String> {
+    match (size, preset) {
+        (Some(_), Some(_)) => Err("--size: the preset sets the size".into()),
+        (Some(v), None) => v
+            .split_once('x')
+            .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
+            .filter(|[w, h]: &[u32; 2]| *w > 0 && *h > 0)
+            .ok_or(format!("--size: expected WxH, got '{v}'")),
+        (None, Some(preset)) => Ok(preset.size),
+        (None, None) => Ok([1280, 720]),
+    }
+}
+
 impl HeadlessOptions {
     /// `Ok(None)` without `--headless`; an error names the bad argument.
     pub fn from_args(args: &[String]) -> Result<Option<Self>, String> {
@@ -127,16 +141,7 @@ impl HeadlessOptions {
             }
             None => None,
         };
-        let size = match (arg_value(args, "--size"), &preset) {
-            (Some(_), Some(_)) => return Err("--size: the preset sets the size".into()),
-            (Some(v), None) => v
-                .split_once('x')
-                .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
-                .filter(|[w, h]: &[u32; 2]| *w > 0 && *h > 0)
-                .ok_or(format!("--size: expected WxH, got '{v}'"))?,
-            (None, Some((_, preset))) => preset.size,
-            (None, None) => [1280, 720],
-        };
+        let size = frame_size(arg_value(args, "--size"), preset.as_ref().map(|(_, p)| p))?;
         let frames: u64 = parsed(args, "--frames", 1)?;
         let dt: f32 = parsed(args, "--dt", 1.0 / 60.0)?;
         if !(dt > 0.0 && dt.is_finite()) {
@@ -727,6 +732,14 @@ mod tests {
         assert_eq!(options.timings, Some(PathBuf::from("out.json")));
         assert_eq!(options.camera_path, Some(PathBuf::from("fly.ron")));
         assert!(options.offscreen().timings);
+
+        let preset = QualityPreset {
+            size: [1920, 1080],
+            post_processing: Default::default(),
+        };
+        assert_eq!(frame_size(None, Some(&preset)), Ok([1920, 1080]));
+        let both = frame_size(Some("320x200".into()), Some(&preset));
+        assert!(both.expect_err("rejected").contains("--size"));
 
         let list = ["game", "--headless", "--preset", "no_such"];
         let error = HeadlessOptions::from_args(&args(&list)).expect_err("rejected");

@@ -346,7 +346,9 @@ fn summarize(scene: &Scene, files: String, runs: &[Run]) -> Result<SceneReport, 
 /// faster way to draw it must still compare.
 fn fingerprint(root: &Path, scene: &Scene) -> Result<String, String> {
     let preset = root.join(format!("presets/{}.ron", scene.preset));
-    let named = scene.args.iter().map(|arg| root.join(arg));
+    // `--replay file` or `--replay=file`.
+    let value = |arg: &str| root.join(arg.split_once('=').map_or(arg, |(_, value)| value));
+    let named = scene.args.iter().map(|arg| value(arg));
     // FNV-1a: std's hasher may change with the toolchain.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for file in std::iter::once(preset).chain(named.filter(|path| path.is_file())) {
@@ -366,19 +368,20 @@ fn faster_half(mut times: Vec<f64>) -> f64 {
     times.iter().sum::<f64>() / times.len() as f64
 }
 
-/// How busy the NVIDIA GPU is in percent; `None` where that cannot be told.
+/// How busy the NVIDIA GPU is in percent, the busiest of several; `None`
+/// where that cannot be told.
 fn gpu_load() -> Option<u32> {
     let query = [
         "--query-gpu=utilization.gpu",
         "--format=csv,noheader,nounits",
     ];
     let output = Command::new("nvidia-smi").args(query).output().ok()?;
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()?
-        .trim()
-        .parse()
-        .ok()
+    busiest(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The highest of the loads `nvidia-smi` lists, one GPU a line.
+fn busiest(loads: &str) -> Option<u32> {
+    loads.lines().filter_map(|l| l.trim().parse().ok()).max()
 }
 
 /// The smallest sample that at least `share` of them do not exceed.
@@ -413,6 +416,13 @@ fn comparable(report: &Report, baseline: Option<&Report>, all: bool) -> Result<(
         };
         if was.scene != now.scene || was.files != now.files {
             return Err(format!("{name} is not the scene {BASELINE} measured"));
+        }
+        // What every frame has. Without it nothing would be compared.
+        if ["cpu frame", "record", GPU]
+            .iter()
+            .any(|m| was.get(m).is_none())
+        {
+            return Err(format!("{BASELINE} has no times for {name}"));
         }
     }
     let gone = |was: &&SceneReport| report.scene(&was.scene.name).is_none();
@@ -564,6 +574,8 @@ mod tests {
         let before = of(&scene);
         write("fly.ron", "(\r\n)\r\n");
         assert_eq!(of(&scene), before);
+        scene.args = vec!["--camera-path=fly.ron".into()];
+        assert_eq!(of(&scene), before);
         write("fly.ron", "(b)");
         assert_ne!(of(&scene), before);
         let _ = fs::remove_dir_all(&root);
@@ -584,13 +596,20 @@ mod tests {
         assert_eq!(faster_half(vec![7.0]), 7.0);
     }
 
-    /// Frame 2 is slow in every run and stays; a stall that only one run
-    /// had, in the warm-up or after it, does not count.
+    #[test]
+    fn the_busiest_gpu_counts() {
+        assert_eq!(busiest("3\n 90\r\n"), Some(90));
+        assert_eq!(busiest("[N/A]\n"), None);
+        assert_eq!(busiest(""), None);
+    }
+
+    /// Frame 2 is slow in every run and stays. A stall that only some runs
+    /// had does not count, and neither does anything of the warm-up.
     #[test]
     fn runs_combine_frame_by_frame() {
         let frames = |stalled: usize| {
             let cost = |index: usize| match index {
-                _ if index == stalled => 90.0,
+                _ if index == stalled || index == WARM_UP - 1 => 90.0,
                 i if i == WARM_UP + 2 => 9.0,
                 _ => 1.0,
             };
@@ -654,7 +673,12 @@ mod tests {
             scenes: scenes
                 .iter()
                 .map(|name| {
-                    let mut report = scene_report(&[]);
+                    let always = [
+                        ("cpu frame", 1.0, 1.0),
+                        ("record", 1.0, 1.0),
+                        (GPU, 1.0, 1.0),
+                    ];
+                    let mut report = scene_report(&always);
                     report.scene.name = name.to_string();
                     report
                 })
@@ -675,6 +699,14 @@ mod tests {
         let mut other_files = baseline.clone();
         other_files.scenes[1].files = "g".into();
         assert!(why(other_files).contains("b is not the scene"));
+        let mut emptied = baseline.clone();
+        emptied.scenes[0].measured.clear();
+        let error = comparable(&baseline, Some(&emptied), true);
+        assert!(
+            error
+                .expect_err("not comparable")
+                .contains("no times for a")
+        );
         let none = comparable(&baseline, None, true).expect_err("not comparable");
         assert!(none.contains("--bless"));
     }

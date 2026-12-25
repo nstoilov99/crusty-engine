@@ -1260,7 +1260,7 @@ impl DeferredRenderer {
 
     /// Time every pass from the next frame on. Each frame must then have
     /// finished on the GPU before the next is recorded.
-    pub fn enable_timing(&mut self) -> Result<(), RenderError> {
+    pub(crate) fn enable_timing(&mut self) -> Result<(), RenderError> {
         self.timer = Some(GpuTimer::new(&self.queue)?);
         Ok(())
     }
@@ -1271,7 +1271,7 @@ impl DeferredRenderer {
     /// It is one of its own because vulkano moves barriers to the front of
     /// the command buffer they are in: a first mark in the frame's own
     /// buffer would come after them, and nothing would count them.
-    pub fn record_timer_start(
+    pub(crate) fn record_timer_start(
         &mut self,
     ) -> Result<Option<Arc<PrimaryAutoCommandBuffer>>, RenderError> {
         let Some(timer) = &mut self.timer else {
@@ -1286,11 +1286,11 @@ impl DeferredRenderer {
         Ok(Some(builder.build()?))
     }
 
-    pub fn timer(&self) -> Option<&GpuTimer> {
+    pub(crate) fn timer(&self) -> Option<&GpuTimer> {
         self.timer.as_ref()
     }
 
-    pub fn timer_mut(&mut self) -> Option<&mut GpuTimer> {
+    pub(crate) fn timer_mut(&mut self) -> Option<&mut GpuTimer> {
         self.timer.as_mut()
     }
 

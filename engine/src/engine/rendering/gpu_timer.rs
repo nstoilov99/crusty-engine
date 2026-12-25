@@ -10,6 +10,10 @@
 //! towards a pass before it; the frame's sum has them all, except for the
 //! changes back to each image's resting layout at the very end.
 //!
+//! A mark holds nothing back. What follows the first one waits for it all the
+//! same, because vulkano starts a command buffer with a barrier for the
+//! images it uses.
+//!
 //! Only a headless run that asks for timings has one
 //! (`OffscreenConfig::timings`): the queries of a frame are read back after
 //! its fence, and only an offscreen frame waits for that.
@@ -33,6 +37,9 @@ pub struct FrameTimings {
     pub passes: Vec<(String, f64)>,
 }
 
+/// The render thread's: it submits [`Self::begin`]'s command buffer first, in
+/// every timed frame, and reads after the frame's fence. The unsafe blocks
+/// here rest on that, so nothing outside the crate can call this.
 pub struct GpuTimer {
     pool: Arc<QueryPool>,
     /// Nanoseconds in one timestamp tick.
@@ -45,7 +52,7 @@ pub struct GpuTimer {
 type Builder = AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>;
 
 impl GpuTimer {
-    pub fn new(queue: &Queue) -> Result<Self, RenderError> {
+    pub(crate) fn new(queue: &Queue) -> Result<Self, RenderError> {
         let device = queue.device();
         let physical = device.physical_device();
         let family = &physical.queue_family_properties()[queue.queue_family_index() as usize];
@@ -68,7 +75,7 @@ impl GpuTimer {
     }
 
     /// The start of a frame. The frame before must have finished on the GPU.
-    pub fn begin(&mut self, builder: &mut Builder) -> Result<(), RenderError> {
+    pub(crate) fn begin(&mut self, builder: &mut Builder) -> Result<(), RenderError> {
         self.passes.clear();
         // SAFETY: the pool belongs to this timer, and the frame that used
         // it last has finished, so no command buffer has a query active.
@@ -78,7 +85,7 @@ impl GpuTimer {
     }
 
     /// The end of `pass`: everything recorded since the mark before is it.
-    pub fn mark(&mut self, builder: &mut Builder, pass: &str) -> Result<(), RenderError> {
+    pub(crate) fn mark(&mut self, builder: &mut Builder, pass: &str) -> Result<(), RenderError> {
         let (pool, query) = self.next_query()?;
         self.write(builder, pool, query)?;
         self.written(pass);
@@ -87,7 +94,7 @@ impl GpuTimer {
 
     /// The query that ends the next pass, for a pass whose command buffer is
     /// recorded elsewhere. Call [`Self::written`] once it is recorded.
-    pub fn next_query(&self) -> Result<(Arc<QueryPool>, u32), RenderError> {
+    pub(crate) fn next_query(&self) -> Result<(Arc<QueryPool>, u32), RenderError> {
         // Mark 0 is the start, so the next pass ends at the count so far
         // plus one.
         let query = self.passes.len() as u32 + 1;
@@ -98,7 +105,7 @@ impl GpuTimer {
     }
 
     /// `pass` was recorded with the mark [`Self::next_query`] gave.
-    pub fn written(&mut self, pass: &str) {
+    pub(crate) fn written(&mut self, pass: &str) {
         self.passes.push(pass.to_string());
     }
 
@@ -116,10 +123,16 @@ impl GpuTimer {
     }
 
     /// Milliseconds per pass of the last frame, which must have finished.
-    pub fn read(&self) -> Result<Vec<(String, f64)>, RenderError> {
+    pub(crate) fn read(&self) -> Result<Vec<(String, f64)>, RenderError> {
         let mut ticks = vec![0u64; self.passes.len() + 1];
-        self.pool
-            .get_results(0..ticks.len() as u32, &mut ticks, QueryResultFlags::WAIT)?;
+        // Not waiting: after the fence, a mark that is not there never comes.
+        let flags = QueryResultFlags::empty();
+        if !self
+            .pool
+            .get_results(0..ticks.len() as u32, &mut ticks, flags)?
+        {
+            return Err("a pass of the frame was not marked".into());
+        }
         let times = durations_ms(&ticks, self.valid_bits, self.period_ns);
         Ok(self.passes.iter().cloned().zip(times).collect())
     }

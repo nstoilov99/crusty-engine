@@ -41,8 +41,12 @@ impl CameraPath {
         if path.keys.is_empty() {
             return Err("a camera path needs a key".into());
         }
-        // Written so that a NaN fails too.
-        if !path.keys.windows(2).all(|pair| pair[0].at < pair[1].at) {
+        // RON reads `NaN` and `inf` as numbers.
+        let finite = |k: &Key| k.at.is_finite() && k.from.is_finite() && k.to.is_finite();
+        if !path.keys.iter().all(finite) {
+            return Err("a key has a number that is not finite".into());
+        }
+        if path.keys.windows(2).any(|pair| pair[0].at >= pair[1].at) {
             return Err("the keys must be in order of time".into());
         }
         // Looking nowhere, or straight up or down, has no view matrix.
@@ -112,6 +116,9 @@ mod tests {
     fn a_path_that_cannot_be_flown_is_refused() {
         let error = |text: &str| CameraPath::parse(text).expect_err("refused");
         assert!(error("(keys: [])").contains("needs a key"));
+        for (good, bad) in [("at: 1.0", "at: NaN"), ("0.0, 2.0", "0.0, inf")] {
+            assert!(error(&PATH.replacen(good, bad, 1)).contains("not finite"));
+        }
         let unordered = PATH.replace("at: 3.0", "at: 1.0");
         assert!(error(&unordered).contains("order of time"));
         let straight_down = PATH.replace("to: (10.0, 0.0, 0.0)", "to: (0.0, 0.0, 0.0)");

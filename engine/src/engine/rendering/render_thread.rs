@@ -647,7 +647,8 @@ impl RenderThread {
                         ack.fail("the editor produced no UI pass".into());
                         None
                     } else {
-                        let mut cbs = deferred_cb.into_iter().collect::<Vec<_>>();
+                        let mut cbs = Vec::from_iter(timer_start);
+                        cbs.extend(deferred_cb);
                         // Mesh-editor preview passes must execute before the
                         // GUI pass that samples their render targets.
                         #[cfg(feature = "editor")]
