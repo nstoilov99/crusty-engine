@@ -119,10 +119,26 @@ struct Machine {
     cpu: String,
 }
 
+/// How a frame's time is made from the runs. Times made by another rule do not
+/// compare: more of the slow runs in them would hide that something got slower.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct Rule {
+    runs: usize,
+    fastest: usize,
+    warm_up: usize,
+}
+
+const RULE: Rule = Rule {
+    runs: RUNS,
+    fastest: FASTEST,
+    warm_up: WARM_UP,
+};
+
 /// The baseline file, and the report of a run.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Report {
     machine: Machine,
+    rule: Rule,
     scenes: Vec<SceneReport>,
 }
 
@@ -219,6 +235,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             driver: first.driver.clone(),
             cpu: cpu_model(),
         },
+        rule: RULE,
         scenes: scenes
             .iter()
             .zip(&runs)
@@ -424,6 +441,17 @@ fn comparable(report: &Report, baseline: Option<&Report>, all: bool) -> Result<(
             "{BASELINE} was measured on {device}, {driver}, {cpu}"
         ));
     }
+    if baseline.rule != report.rule {
+        let Rule {
+            runs,
+            fastest,
+            warm_up,
+        } = baseline.rule;
+        return Err(format!(
+            "{BASELINE} holds the fastest {fastest} of {runs} runs, \
+             without {warm_up} frames of warm-up"
+        ));
+    }
     for now in &report.scenes {
         let name = &now.scene.name;
         let Some(was) = baseline.scene(name) else {
@@ -579,6 +607,16 @@ mod tests {
     }
 
     #[test]
+    fn the_baseline_in_the_repository_is_good() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let baseline = read_json::<Report>(&root.join(BASELINE));
+        let baseline = baseline.expect("readable").expect("committed");
+        assert!(baseline.machine.device.contains(BASELINE_GPU));
+        assert_eq!(baseline.rule, RULE);
+        assert_eq!(comparable(&baseline, Some(&baseline), true), Ok(()));
+    }
+
+    #[test]
     fn an_edited_camera_path_is_another_scene() {
         let root = crate::project::scratch("fingerprint");
         fs::create_dir_all(root.join("presets")).expect("a directory");
@@ -686,6 +724,7 @@ mod tests {
                 driver: driver.into(),
                 cpu: "CPU".into(),
             },
+            rule: RULE,
             scenes: scenes
                 .iter()
                 .map(|name| {
@@ -715,6 +754,9 @@ mod tests {
         let mut other_files = baseline.clone();
         other_files.scenes[1].files = "g".into();
         assert!(why(other_files).contains("b is not the scene"));
+        let mut other_rule = baseline.clone();
+        other_rule.rule.fastest = 8;
+        assert!(why(other_rule).contains("fastest 2 of 15"));
         let mut emptied = baseline.clone();
         emptied.scenes[0].measured.clear();
         let error = comparable(&baseline, Some(&emptied), true);

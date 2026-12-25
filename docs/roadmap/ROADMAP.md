@@ -76,7 +76,7 @@ only its own milestone's row and section.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
-| M11 | Green `main` and the verification harness | Infra | none | 🚧 M11.1 to M11.5 done; M11.6 part 1 in progress | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) (M11.6) |
+| M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | 📋 | |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 📋 | |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
@@ -226,13 +226,13 @@ Only the owner can do these. Agents work around them until they are done.
 |---|---|
 | Make these four checks required on `main`, once #17 has merged: `Windows`, `Linux`, `wasm32 (game_shared, graph interpreter)`, `Design lint` | now |
 | Install the Claude GitHub App (https://github.com/apps/claude), or leave the AI-review jobs skipping | any time |
-| Register the Windows desktop (RTX 5080) as a self-hosted runner under a dedicated non-administrator account, then set the repository variable `GPU_RUNNER` to `true` | M11.6 |
+| Decide whether the Windows desktop (RTX 5080) becomes a self-hosted runner; the repository is public, so read [gpu-runner-setup.md](../gpu-runner-setup.md) first. Until then `cargo xtask bench --check` is run there by hand | any time |
 | Choose production server hosting | end of M17 |
 
-The GPU runner runs on `main` after each merge. On a PR it runs for one
-commit only, when whoever holds merge authority adds the `gpu-check` label:
-the job checks out the head commit recorded in that label event, and the
-label is removed automatically on every new push. It never runs for forks.
+If the owner registers the runner, `gpu.yml` measures each merge to `main`
+and any PR commit that whoever holds merge authority labels `gpu-check` (see
+its header). Until then nothing is measured by itself: a change that may cost
+frame time needs `cargo xtask bench --check` run by hand on the desktop.
 
 ---
 
@@ -255,53 +255,14 @@ Golden images and counter checks
 ([#22](https://github.com/nstoilov99/crusty-engine/pull/22)), M11.4
 Input replay and UI automation
 ([#24](https://github.com/nstoilov99/crusty-engine/pull/24),
-[#25](https://github.com/nstoilov99/crusty-engine/pull/25)) and M11.5
+[#25](https://github.com/nstoilov99/crusty-engine/pull/25)), M11.5
 Windowed smoke test and the agent entry point
 ([#26](https://github.com/nstoilov99/crusty-engine/pull/26),
-[#27](https://github.com/nstoilov99/crusty-engine/pull/27)); see
+[#27](https://github.com/nstoilov99/crusty-engine/pull/27)) and M11.6
+GPU runner workflow and baselines
+([#29](https://github.com/nstoilov99/crusty-engine/pull/29),
+[#30](https://github.com/nstoilov99/crusty-engine/pull/30)); see
 [COMPLETED.md](COMPLETED.md#m111-green-main-and-required-checks).
-
-### M11.6 GPU runner workflow and baselines
-
-**Goal:** frame timings are measured on real hardware without the owner
-doing anything by hand.
-
-**Scope:**
-- `.github/workflows/gpu.yml` for a self-hosted runner labelled `gpu-5080`.
-  It runs on `main` after each merge, and on a PR when the `gpu-check` label
-  is added. The job checks out the head commit recorded in the label event,
-  not the branch tip. A second small workflow removes the label on every new
-  push. It never runs for forks.
-- The job runs only when the repository variable `GPU_RUNNER` is `true`. A
-  job whose runner does not exist is not skipped by GitHub: it queues for a
-  day and then fails.
-- Quality presets as named settings files. `floor` starts as today's
-  defaults at 1080p.
-- GPU timestamp queries around each render pass. The engine has none today.
-- `cargo xtask bench`: fixed benchmark scenes and camera paths at fixed
-  settings; per-pass GPU timings, CPU frame time and record time; p50 and
-  p99 written as JSON.
-- A committed baseline (`benchmarks/baseline-5080.json`, with the driver
-  version). The job fails at +5% p50 or +10% p99 and prints the comparison.
-  It also runs the floor preset at 1080p and records the result against
-  4.2 ms without failing.
-- A runner setup page in `docs/` for the owner: dedicated non-administrator
-  account, labels, driver pinning.
-
-**Out of scope:** registering the runner (an owner action), new benchmark
-scenes for later milestones.
-
-**Depends on:** M11.3.
-
-**Acceptance:**
-- With the runner registered, a merge to `main` produces a timing report.
-- A deliberate 10% slowdown on a PR with the label fails the job.
-- While `GPU_RUNNER` is unset, no GPU job is queued.
-- `verify` and `smoke` pass on this runner. Both have passed on the same
-  machine when run by hand (driver 621.47).
-
-**Verify:** the deliberate-slowdown check, once the owner has registered the
-runner. Until then this task is test-proven only, and its PR says so.
 
 ---
 
@@ -1012,7 +973,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Ctrl+D in the editor makes two copies (the hierarchy and the frame shortcuts both act on it), and no Duplicate has an undo entry | M18.2 |
 | A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
-| `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | M11.6, on the RTX 5080 runner |
+| `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
 | Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
