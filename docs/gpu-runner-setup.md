@@ -6,19 +6,22 @@ after each merge to `main`, and on a PR that gets the `gpu-check` label
 
 ## Decide first: is it worth it?
 
-**This repository is public, and GitHub advises against self-hosted runners
-for public repositories.** Anyone may open a pull request, and a pull request
-can carry a workflow of its own that asks for this runner. The settings below
-stop such a workflow from starting without your approval, but approving one
-without reading it would run a stranger's code on your PC.
+**Not on a PC you use yourself, while this repository is public.** GitHub
+advises against self-hosted runners for public repositories. The checks in
+`gpu.yml` protect that one workflow only: anyone may open a pull request that
+brings a workflow of its own and asks for this runner, and so may anyone who
+can push a branch. The settings below stop a stranger's workflow until you
+approve it, but one approval by mistake runs their code on your PC.
 
-The alternatives:
+What to do instead:
 
-- **Do nothing.** `cargo xtask bench` works by hand on the desktop, and an
-  agent with access to it can run it for a PR. You lose only the automatic
-  run after a merge.
+- **Measure by hand (recommended).** `cargo xtask bench --check` works on the
+  desktop, and an agent with access to it can run it for a PR. You lose only
+  the automatic run after a merge.
 - **Make the repository private.** Then only people you invite can open pull
-  requests.
+  requests, and the steps below are reasonable.
+- **Use a PC with nothing of yours on it.** The baseline then has to be
+  measured there.
 
 ## 1. Close the door to strangers
 
@@ -47,9 +50,9 @@ folders in the root of a second drive. Check yours: `icacls E:\`.
 
 ## 3. Tools
 
-Installed for all users: Git, PowerShell 7, CMake, Visual Studio Build Tools
-with the C++ workload, and the Vulkan SDK (the smoke test uses its validation
-layer). Rust belongs to an account, so open a terminal as the new one and run
+Installed for all users and on the `PATH`: Git, PowerShell 7, CMake, Ninja,
+Python 3, Visual Studio Build Tools with the C++ workload, and the Vulkan SDK
+(the smoke test uses its validation layer). Rust belongs to an account, so open a terminal as the new one and run
 [rustup](https://rustup.rs) there:
 
 ```powershell

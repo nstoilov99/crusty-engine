@@ -42,29 +42,41 @@ jobs:
           persist-credentials: false
 
       # Outside the checkout, which is cleaned before every job: only the
-      # first job builds everything.
+      # first job builds everything. The report of an earlier job must not
+      # pass for this one's.
       - name: Keep the build between jobs
         run: |
           $target = Join-Path $env:RUNNER_TOOL_CACHE 'crusty-target'
           "CARGO_TARGET_DIR=$target" | Add-Content $env:GITHUB_ENV
+          if (Test-Path "$target/bench") { Remove-Item "$target/bench" -Recurse }
 
       - name: Install Rust toolchain (version from rust-toolchain.toml)
+        id: ready
         run: rustup toolchain install --no-self-update
+
+      # The steps from here on drop VULKAN_SDK, which the SDK's installer
+      # sets: the build would link another shader compiler (docs/KNOWLEDGE.md).
+      # Each runs even when the one before it failed.
 
       # Counters only: images are compared on Linux.
       - name: Visual verification
-        run: cargo xtask verify
+        run: |
+          Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
+          cargo xtask verify
 
       - name: Windowed smoke test
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 15
-        run: cargo xtask smoke
+        run: |
+          Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
+          cargo xtask smoke
 
       # Exits 1 when something got slower, 2 when it could not compare: no
       # baseline for this machine and driver, or a game is running.
       - name: Benchmark against the baseline
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
+          Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
           $log = Join-Path $env:RUNNER_TEMP 'bench.txt'
           cargo xtask bench --check | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
@@ -74,7 +86,7 @@ jobs:
       # report.json has the form of the baseline: to accept new times, commit
       # it as benchmarks/baseline-5080.json.
       - name: Upload the timings
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: bench

@@ -3563,11 +3563,11 @@ doing anything by hand.
 - **"A deliberate 10% slowdown … fails the job"** needs a bench that passes
   against itself first. The first rule (the faster half of 15 runs) failed
   16 of 42 comparisons of one build, all on the composite pass, which takes
-  8.8 or 10.9 microseconds for a whole run of the client. The fastest 2 of
-  15 fail none.
+  8.8 or 10.9 microseconds a frame, the same in every frame of a client run.
+  With the fastest 2 of 15, none of those 42 failed.
 - **"Without the owner doing anything by hand."** The repository is public,
   and GitHub advises against self-hosted runners there. The setup page says
-  so first and names the alternatives. Until the owner decides, an agent
+  so first, and recommends measuring by hand. Until the owner decides, an agent
   with access to the desktop runs the bench by hand, when the owner is not
   using the GPU.
 
