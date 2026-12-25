@@ -110,7 +110,10 @@ user, and ask before closing the PR unless closure was explicitly authorized.
 
 If nothing has changed, stay quiet rather than posting filler comments. Stop
 when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the latest
-head. Merge only when the user explicitly requested it;
+head. In this repo green checks are not enough to call a PR ready: it also needs
+the evidence in `docs/roadmap/ROADMAP.md` ▸ Merge policy and PR evidence, because
+nothing is built without the `run-ci` label.
+Merge only when the user explicitly requested it;
 otherwise report that the PR is ready. Right before a merge, run `git fetch` and
 check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits
 that landed after the last green run touch this PR's files. Rebase, push, and

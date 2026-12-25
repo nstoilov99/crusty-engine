@@ -231,10 +231,9 @@ commit, and the PR gives the result of each:
   it while a game is running: wait and look again later. If the desktop
   cannot be reached, say so in the PR and leave the merge to the owner.
 
-GitHub shows a PR without the label as green although nothing built it, and
-so do `babysit-pr` and `full-send`. That is not evidence for item 1: before a
-merge, the PR description must name the head commit and its result on each
-system.
+GitHub shows a PR without the label as green although nothing built it. That
+is not evidence for item 1: before a merge, the PR description must name the
+head commit and its result on each system.
 
 ### Closing a task
 
