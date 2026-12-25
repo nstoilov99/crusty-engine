@@ -65,6 +65,9 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
 
+/// Dock tab id of the asset browser.
+const ASSETS_TAB: &str = "assets";
+
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
 
@@ -3991,6 +3994,11 @@ impl App {
             // Edit-menu overrides follow the document that owns Edit actions
             // (same source as `active_graph_key`), so menu and shortcuts agree.
             let focused_document = self.edit_target_document();
+            let assets_have_keys = self.assets_have_keys();
+            let scene_has_keys = !assets_have_keys
+                && focused_document
+                    .as_deref()
+                    .is_none_or(rust_engine::engine::editor::dock_crusty::is_scene_id);
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
@@ -4375,6 +4383,7 @@ impl App {
                                         icons,
                                         registry: &icon_registry,
                                         world_object: world_object_info.as_ref(),
+                                        has_keys: scene_has_keys,
                                     },
                                 ),
                                 Some(EditorTab::Inspector) => inspector_panel(
@@ -4398,6 +4407,7 @@ impl App {
                                     AssetBrowserPanelCtx {
                                         panel: &mut *asset_browser,
                                         icons,
+                                        has_keys: assets_have_keys,
                                     },
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -5325,6 +5335,12 @@ impl App {
                 self.editor.ui.crusty_dock.swap_profile(profile, &doc);
             }
         }
+    }
+
+    /// Whether the asset browser was the last panel clicked. Then keys such as
+    /// Delete are about its selected asset, and otherwise never.
+    fn assets_have_keys(&self) -> bool {
+        self.editor.ui.crusty_dock.state.focused_tab.as_deref() == Some(ASSETS_TAB)
     }
 
     /// The document that owns Edit actions and the Edit menu: the focused
@@ -6587,6 +6603,13 @@ impl App {
             let mut float_open_request: Option<
                 rust_engine::engine::editor::graph_editor::GraphOpenRequest,
             > = None;
+            // A window has the keyboard to itself; its panels share it by the
+            // last click, and before any click its only panel has it.
+            let assets_have_keys = fw
+                .state
+                .focused_tab
+                .as_deref()
+                .is_none_or(|tab| tab == ASSETS_TAB);
             let res = fw.frame(
                 device.clone(),
                 queue.clone(),
@@ -6618,6 +6641,7 @@ impl App {
                                 icons,
                                 registry: &icon_registry,
                                 world_object: world_object_info.as_ref(),
+                                has_keys: !assets_have_keys,
                             },
                         ),
                         Some(EditorTab::Inspector) => inspector_panel(
@@ -6641,6 +6665,7 @@ impl App {
                             AssetBrowserPanelCtx {
                                 panel: &mut *asset_browser,
                                 icons,
+                                has_keys: assets_have_keys,
                             },
                         ),
                         Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -8415,22 +8440,27 @@ impl App {
         // Editor shortcuts — suppressed while a crusty text field owns the
         // keyboard (Ctrl+C in a text edit must not copy entities).
         if self.play_mode() == PlayMode::Edit && !gui_result.wants_keyboard {
+            // These act on a selection, and the asset browser has its own.
+            let on_scene = !self.assets_have_keys();
             if input_manager.is_winit_key_pressed(KeyCode::ControlLeft) {
-                let shortcuts = [
+                let undo = [
                     (KeyCode::KeyZ, EditorAction::Undo),
                     (KeyCode::KeyY, EditorAction::Redo),
+                ];
+                let on_selection = [
                     (KeyCode::KeyX, EditorAction::Cut),
                     (KeyCode::KeyC, EditorAction::Copy),
                     (KeyCode::KeyV, EditorAction::Paste),
                     (KeyCode::KeyD, EditorAction::Duplicate),
                 ];
-                for (key, action) in shortcuts {
+                let on_selection = on_selection.into_iter().filter(|_| on_scene);
+                for (key, action) in undo.into_iter().chain(on_selection) {
                     if input_manager.is_winit_key_just_pressed(key) {
                         self.handle_editor_action(action);
                     }
                 }
             }
-            if input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
+            if on_scene && input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
                 self.handle_editor_action(EditorAction::Delete);
             }
         }
