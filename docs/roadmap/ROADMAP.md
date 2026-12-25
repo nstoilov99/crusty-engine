@@ -719,7 +719,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |
-| Ctrl+D in the editor makes two copies (the hierarchy and the frame shortcuts both act on it), and no Duplicate has an undo entry | M18.2 |
+| No Duplicate in the editor has an undo entry | M18.2 |
 | A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |

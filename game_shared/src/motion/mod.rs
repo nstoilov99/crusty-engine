@@ -26,6 +26,9 @@ pub const MOVE_DT: f32 = 1.0 / 20.0;
 /// Movements shorter than this are noise; casts are skipped.
 const MIN_MOVE: f32 = 1e-5;
 const MAX_SLIDE_ITERATIONS: usize = 3;
+/// A step starts at least this far (m) from every surface. Standing leaves
+/// more, `skin` times the cosine of the slope, so nobody creeps by it.
+const MIN_GAP: f32 = 1e-3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionConfig {
@@ -159,16 +162,26 @@ pub fn step(
     let mut vel = state.vel;
     let was_grounded = state.grounded;
 
-    // 1. Depenetrate (bounded, so a bad spawn can't explode).
+    // 1. Restore the contact offset (bounded, so a bad spawn can't explode).
+    // Casts keep `skin` along the path, which is less across it: on a slope the
+    // gap wears down. A cast that starts in touch is blocked in all directions.
     let mut push = Vec3::ZERO;
-    for c in store.contacts(&cap, pos, rot, 0.0) {
-        if c.distance < 0.0 {
-            push += c.normal * (-c.distance);
+    for c in store.contacts(&cap, pos, rot, MIN_GAP) {
+        // What the push so far has already done for this one counts.
+        let missing = MIN_GAP - c.distance - push.dot(c.normal);
+        if missing > 0.0 {
+            push += c.normal * missing;
         }
     }
     let max_push = 2.0 * cfg.skin;
     if push.length() > max_push {
-        push = push.normalize() * max_push;
+        // Still inside: a cast from here can hit from any side, so only rise.
+        return MotionState {
+            pos: pos + push.normalize() * max_push,
+            vel: Vec3::ZERO,
+            yaw: wrap_yaw(intent.yaw, state.yaw),
+            ..*state
+        };
     }
     pos += push;
 

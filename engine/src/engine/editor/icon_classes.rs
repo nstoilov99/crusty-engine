@@ -228,7 +228,7 @@ impl IconPalette {
     pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let file = PaletteFile::from(self);
         let ron_str = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())?;
-        std::fs::write(path, ron_str)?;
+        crate::engine::utils::atomic_file::atomic_write(path, ron_str)?;
         Ok(())
     }
 

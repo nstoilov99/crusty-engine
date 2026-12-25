@@ -675,7 +675,7 @@ impl CurveEditorState {
         self.rename = None;
         self.doc.canonicalize();
         let text = serialize_curve(&self.doc).map_err(|e| e.to_string())?;
-        super::atomic_file::atomic_write(abs_path, &text)
+        crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         self.stack.mark_saved();
         self.dirty = false;

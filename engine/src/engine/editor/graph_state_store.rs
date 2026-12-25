@@ -133,7 +133,7 @@ impl GraphStateStore {
             return Ok(());
         }
         let text = ron::ser::to_string_pretty(self, Default::default())?;
-        std::fs::write(Self::path(), text)?;
+        crate::engine::utils::atomic_file::atomic_write(&Self::path(), text)?;
         Ok(())
     }
 

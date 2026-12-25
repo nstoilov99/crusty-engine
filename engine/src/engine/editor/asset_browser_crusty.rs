@@ -58,6 +58,8 @@ pub struct AssetBrowserPanelCtx<'a> {
     /// GPU-uploaded editor icon set keyed by file stem
     /// (`RenderEvent::RenderThreadReady::crusty_icons`).
     pub icons: &'a HashMap<String, TextureId>,
+    /// Whether the keyboard is this panel's: it was the last one clicked.
+    pub has_keys: bool,
 }
 
 /// Owned per-frame snapshot of one visible asset so rendering can mutate
@@ -179,7 +181,11 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
         Id::new("engine_asset_browser_panel"),
         opts,
         |ui| {
-            let AssetBrowserPanelCtx { panel, icons } = ctx;
+            let AssetBrowserPanelCtx {
+                panel,
+                icons,
+                has_keys,
+            } = ctx;
             panel.process_rescan();
 
             // ── snapshot the visible assets ─────────────────────────────
@@ -227,7 +233,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             let visible_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
             let asset_count = rows.len();
 
-            handle_keyboard(ui, panel, &visible_ids);
+            handle_keyboard(ui, panel, &visible_ids, has_keys);
 
             // ── chrome ──────────────────────────────────────────────────
             ui.add_space((panel_top + 6.0 - ui.cursor().y).max(0.0));
@@ -297,7 +303,12 @@ fn sort_rows(rows: &mut [AssetRow], sort: ListSortState) {
 
 // ─── keyboard ───────────────────────────────────────────────────────────
 
-fn handle_keyboard(ui: &mut Ui, panel: &mut AssetBrowserPanel, visible: &[AssetId]) {
+fn handle_keyboard(
+    ui: &mut Ui,
+    panel: &mut AssetBrowserPanel,
+    visible: &[AssetId],
+    has_keys: bool,
+) {
     // The rename TextEdit handles Enter/Escape itself.
     if panel.renaming.is_some() {
         if ui.ctx().input.key_pressed(Key::Escape) {
@@ -319,6 +330,10 @@ fn handle_keyboard(ui: &mut Ui, panel: &mut AssetBrowserPanel, visible: &[AssetI
         } else if ui.ctx().input.key_pressed(Key::Escape) {
             panel.delete_confirmation = None;
         }
+        return;
+    }
+
+    if !has_keys {
         return;
     }
 
