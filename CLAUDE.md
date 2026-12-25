@@ -141,7 +141,7 @@ board (nothing here repeats it); finished tasks (with deferred ledgers) in
 - **Tracks:** stay inside your track's paths (`ROADMAP.md` ▸ Tracks); shared
   code changes through a small PR that merges first.
 - **Repo-specific recipes** (model-invoked skills in `.claude/skills/`, mirrored
-  for Codex in `.agents/skills/`): `add-node`, `add-component`,
+  for Codex in `.agents/skills/`): `add-node`, `add-component`, `add-icon`,
   `add-render-pass`, `add-editor-panel`, `editor-ux`, `run-app`. Process skills (`tdd`,
   `code-review`, `diagnosing-bugs`, …) are the installed Matt Pocock set.
 - **Working area:** `.scratch/` (gitignored) for tickets, review transcripts,

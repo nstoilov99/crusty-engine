@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 
 use super::dock_crusty::CrustyDockLayout;
@@ -149,7 +149,7 @@ fn panel_chip(
     let style = ui.style();
     let font = style.fonts.body;
     let icon_tex = ctx.icons.get(icon).copied();
-    let icon_w = if icon_tex.is_some() { 17.0 } else { 0.0 };
+    let icon_w = if icon_tex.is_some() { 21.0 } else { 0.0 };
     let label_w = ui.text_mut().measure(label, font, None).x;
 
     // Error pill (mono count on a translucent error fill).
@@ -184,16 +184,8 @@ fn panel_chip(
         style.palette.text_secondary
     };
     if let Some(tex) = icon_tex {
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: Rect::from_center_size(
-                Pos2::new(chip.min.x + 9.0 + 5.5, chip.center().y),
-                Vec2::splat(11.0),
-            ),
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint: text_col,
-            texture: tex,
-        });
+        let center = Pos2::new(chip.min.x + 9.0 + 8.0, chip.center().y);
+        super::icons::paint_icon(ui, tex, center, 16.0, text_col);
     }
     ui.painter().text(
         Pos2::new(

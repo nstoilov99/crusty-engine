@@ -14,6 +14,7 @@ use crusty_gui::widgets::{
 use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
+use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
@@ -61,17 +62,6 @@ pub struct MenuBarCtx<'a> {
     /// The project's gameplay systems are not running because their plugin
     /// did not build (39.8 D7 cascade). Shows a hint beside the transport.
     pub gameplay_disabled: bool,
-}
-
-/// Brighten a status color for the hovered play-control state.
-fn hover_tint(c: Color) -> Color {
-    let t = 0.35;
-    Color::rgba(
-        c.r + (1.0 - c.r) * t,
-        c.g + (1.0 - c.g) * t,
-        c.b + (1.0 - c.b) * t,
-        c.a,
-    )
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
@@ -353,16 +343,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 );
             }
 
-            render_play_controls(
-                ui,
-                rect,
-                s,
-                play_mode,
-                icons,
-                theme,
-                play_settings,
-                &mut action,
-            );
+            render_play_controls(ui, rect, s, play_mode, icons, play_settings, &mut action);
         },
     );
 
@@ -553,7 +534,6 @@ fn render_play_controls(
     s: f32,
     play_mode: PlayMode,
     icons: &HashMap<String, TextureId>,
-    theme: &EditorTheme,
     settings: &mut PlaySettings,
     action: &mut MenuAction,
 ) {
@@ -567,85 +547,72 @@ fn render_play_controls(
         Rect::from_min_size(Pos2::new(x0 + i as f32 * (bw + gap), y0), Vec2::new(w, bh))
     };
 
-    let dis = ui.style().palette.text_disabled;
-    let play = theme.palette.status.success;
-    let pause = theme.palette.status.warning;
-    let stop = theme.palette.status.error;
     let buttons: [PlayButton; 3] = match play_mode {
         PlayMode::Edit => [
             PlayButton {
-                icon: "play-fill",
+                icon: "play",
                 fallback: "\u{25B6}",
-                tint: play,
-                hover: hover_tint(play),
+                tint: own_colors(false),
                 tooltip: "Play (F5)",
                 action: MenuAction::Play,
             },
             PlayButton {
-                icon: "pause-fill",
+                icon: "pause",
                 fallback: "\u{23F8}",
-                tint: dis,
-                hover: dis,
+                tint: own_colors(true),
                 tooltip: "Pause (F6) - not playing",
                 action: MenuAction::None,
             },
             PlayButton {
-                icon: "stop-fill",
+                icon: "stop",
                 fallback: "\u{23F9}",
-                tint: dis,
-                hover: dis,
+                tint: own_colors(true),
                 tooltip: "Stop (F5) - not playing",
                 action: MenuAction::None,
             },
         ],
         PlayMode::Playing => [
             PlayButton {
-                icon: "play-fill",
+                icon: "play",
                 fallback: "\u{25B6}",
-                tint: dis,
-                hover: dis,
+                tint: own_colors(true),
                 tooltip: "Already playing",
                 action: MenuAction::None,
             },
             PlayButton {
-                icon: "pause-fill",
+                icon: "pause",
                 fallback: "\u{23F8}",
-                tint: pause,
-                hover: hover_tint(pause),
+                tint: own_colors(false),
                 tooltip: "Pause (F6)",
                 action: MenuAction::Pause,
             },
             PlayButton {
-                icon: "stop-fill",
+                icon: "stop",
                 fallback: "\u{23F9}",
-                tint: stop,
-                hover: hover_tint(stop),
+                tint: own_colors(false),
                 tooltip: "Stop (F5)",
                 action: MenuAction::Stop,
             },
         ],
         PlayMode::Paused => [
             PlayButton {
-                icon: "skip-forward-fill",
-                fallback: "\u{23ED}",
-                tint: play,
-                hover: hover_tint(play),
+                icon: "play",
+                fallback: "\u{25B6}",
+                tint: own_colors(false),
                 tooltip: "Resume (F6)",
                 action: MenuAction::Resume,
             },
             PlayButton {
-                icon: "pause-fill",
+                icon: "pause",
                 fallback: "\u{23F8}",
-                tint: dis,
-                hover: dis,
+                tint: own_colors(true),
                 tooltip: "Already paused",
                 action: MenuAction::None,
             },
             PlayButton {
-                icon: "stop-fill",
+                icon: "stop",
                 fallback: "\u{23F9}",
-                tint: stop,
-                hover: hover_tint(stop),
+                tint: own_colors(false),
                 tooltip: "Stop (F5)",
                 action: MenuAction::Stop,
             },
@@ -678,7 +645,6 @@ fn render_play_settings_dropdown(
         icon: "caret-down",
         fallback: "\u{25BE}",
         tint: ui.style().palette.text_secondary,
-        hover: ui.style().palette.text,
         tooltip: "Play settings",
         action: MenuAction::None,
     };
@@ -754,7 +720,6 @@ struct PlayButton<'a> {
     icon: &'a str,
     fallback: &'a str,
     tint: Color,
-    hover: Color,
     tooltip: &'a str,
     action: MenuAction,
 }
@@ -763,18 +728,14 @@ fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayBu
     let id = ui.alloc_id(("menu_play_btn", b.tooltip));
     let resp = ui.interact(id, rect);
     ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, b.tooltip, rect);
-    let tint = if resp.hovered { b.hover } else { b.tint };
+    if resp.hovered && b.tint.a == 1.0 {
+        let style = ui.style();
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
+    }
 
     if let Some(texture) = icon {
-        // 11px glyph centered in the slot, per the mockup transport.
-        let img = Rect::from_center_size(rect.center(), Vec2::splat(11.0));
-        ui.painter().paint_mut().push(PaintCmd::Image {
-            rect: img,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture,
-        });
+        paint_icon(ui, texture, rect.center(), 16.0, b.tint);
     } else {
         let size = 12.0;
         let text_size = ui.text_mut().measure(b.fallback, size, None);
@@ -785,7 +746,7 @@ fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayBu
             ),
             b.fallback,
             size,
-            tint,
+            b.tint,
             None,
         );
     }

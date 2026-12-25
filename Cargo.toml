@@ -6,6 +6,7 @@ members = [
     "game_client_net",
     "tools/pak_tool",
     "tools/collision_cooker",
+    "tools/icon_sheet",
     "tools/greybox_gen",
     "tools/migrate_asset_extensions",
     "tools/net_bots",

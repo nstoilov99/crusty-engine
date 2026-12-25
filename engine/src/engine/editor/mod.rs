@@ -9,8 +9,7 @@
 pub mod command_palette;
 pub mod dialogs;
 pub mod dirty_state;
-pub mod hierarchy_icons;
-pub mod icon_classes;
+pub mod icons;
 pub mod layout;
 pub mod services;
 pub mod theme;
