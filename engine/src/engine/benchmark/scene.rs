@@ -3,7 +3,7 @@ use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Transform,
 };
 use crate::engine::ecs::hierarchy::{get_root_entities, set_parent};
-use crate::engine::math::rotation;
+use crate::engine::math::exact_rot;
 use crate::engine::physics::{Collider, PhysicsWorld, RigidBody};
 use crate::engine::scene::load_scene;
 use glam::{Quat, Vec3};
@@ -141,7 +141,7 @@ pub fn spawn_benchmark_scene(
                     rng.range_f32(-55.0, 55.0),
                     rng.range_f32(0.0, 12.0),
                 ))
-                .with_rotation(rotation::quat_mul(yaw, pitch))
+                .with_rotation(exact_rot::quat_mul(yaw, pitch))
                 .with_scale(Vec3::new(scale, scale, scale)),
                 MeshRenderer {
                     mesh_index: cube_mesh_index,

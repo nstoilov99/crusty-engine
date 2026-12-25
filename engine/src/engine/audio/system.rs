@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::engine::math::rotation;
+use crate::engine::math::exact_rot;
 use glam::Vec3;
 use kira::sound::static_sound::StaticSoundHandle;
 use kira::sound::PlaybackState;
@@ -77,7 +77,7 @@ impl AudioSystem {
             transform.position.y,
             transform.position.z,
         ];
-        let rot_mat = rotation::quat_to_mat3(transform.rotation);
+        let rot_mat = exact_rot::quat_to_mat3(transform.rotation);
         // In Z-up: forward = +Y, up = +Z (engine convention)
         let f = rot_mat * Vec3::Y;
         let u = rot_mat * Vec3::Z;

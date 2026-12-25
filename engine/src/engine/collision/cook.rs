@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::engine::math::rotation;
+use crate::engine::math::exact_rot;
 use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
 
@@ -246,7 +246,7 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
         };
         for (tri_index, tri) in local.into_iter().enumerate() {
             let v = tri.map(|p| {
-                let r = rotation::rotate(t.rotation, Vec3::new(p.x, p.y, p.z));
+                let r = exact_rot::rotate(t.rotation, Vec3::new(p.x, p.y, p.z));
                 Vec3::new(r.x + t.position.x, r.y + t.position.y, r.z + t.position.z)
             });
             out.push(SourceTri {

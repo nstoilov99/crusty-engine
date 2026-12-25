@@ -37,15 +37,20 @@ let world_zup = parent.local_matrix_zup() * child.local_matrix_zup();
 let render_matrix = world_matrix_to_render(&world_zup);
 ```
 
-### Rotate With `math::rotation` (M12.3)
+### Rotate a `Transform` With `math::exact_rot` (M12.3)
 
-- **Use `rotation::{rotate, quat_mul, quat_to_mat3, euler_angles_zyx}`, not
-  `q * v`, `a * b`, `Mat4::from_quat` or `to_euler`,** for anything that ends
-  in a picture, cooked collision or a saved or shown number. glam's formulas
-  round differently, and the golden images have no tolerance. For a
+- **For a `Transform`'s rotation use `exact_rot::{rotate, quat_mul,
+  quat_to_mat3, euler_angles_zyx}`, not `q * v`, `a * b`, `Mat4::from_quat`
+  or `to_euler`:** world matrices, the camera, a character's heading, cooked
+  collision and the Inspector. glam's formulas round differently. For a
   quaternion that is not of unit length the results differ altogether:
   `quat_to_mat3` scales by the squared length and glam's matrix does not.
   Nothing normalizes what scenes, prefabs and graph scripts hold.
+- **Animation is the exception:** sampling, skinning and IK use glam's
+  formulas, and so does `convert_transform_zup_to_yup`. Their goldens were
+  made that way, so do not "fix" them.
+- **What notices a mistake:** the goldens, which have no tolerance, on what is
+  drawn. Nothing does for cooked collision or a number that is saved or shown.
 - **`v.normalize()` rounds differently from `v / v.length()`** (it multiplies
   by the reciprocal). The light direction is computed the second way.
 - **Matrix products, `transpose`, `dot`, `cross`, `length` and

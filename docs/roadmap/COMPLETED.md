@@ -3760,7 +3760,7 @@ plain translation would have needed a re-bless.
 
 **Decisions**
 
-- **D1 `math::rotation` holds the engine's own rotation formulas**, which give
+- **D1 `math::exact_rot` holds the formulas for a `Transform`'s rotation**, which give
   what nalgebra gave, bit for bit. Rejected: glam's operators and new goldens,
   which changes math and needs the owner; a module with the old function
   names, which would keep them alive.

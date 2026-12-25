@@ -1,10 +1,11 @@
-//! Rotations, computed in one fixed way.
+//! Rotations of `Transform`s, computed in one fixed way.
 //!
 //! glam has all of these, but with other formulas: the last bits differ, and
 //! for a quaternion that is not of unit length so does the result. The golden
-//! images, the cooked collision and the angles in the Inspector are exact, and
-//! scenes, prefabs and graph scripts may hold such quaternions, so the engine
-//! rotates with these functions.
+//! images, the cooked collision and the angles in the Inspector were made with
+//! these, and scenes, prefabs and graph scripts may hold such quaternions.
+//!
+//! Not for the pose math in `animation`: that has always used glam's.
 
 use glam::{Mat3, Quat, Vec3};
 

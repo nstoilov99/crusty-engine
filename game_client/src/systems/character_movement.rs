@@ -24,7 +24,7 @@ use rust_engine::engine::ecs::hierarchy::mark_transform_dirty;
 use rust_engine::engine::ecs::resources::{Resources, Time};
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
-use rust_engine::engine::math::rotation;
+use rust_engine::engine::math::exact_rot;
 use rust_engine::engine::physics::{Collider, ColliderShape, PhysicsWorld, RigidBody};
 use std::f32::consts::{PI, TAU};
 
@@ -390,7 +390,7 @@ pub fn turn_toward(yaw: f32, target: f32, max_delta: f32) -> f32 {
 
 /// Heading of a Z-up rotation: the angle of its rotated +X in the XY plane.
 pub fn yaw_of(rotation: &Quat) -> f32 {
-    let fwd = rotation::rotate(*rotation, Vec3::X);
+    let fwd = exact_rot::rotate(*rotation, Vec3::X);
     fwd.y.atan2(fwd.x)
 }
 

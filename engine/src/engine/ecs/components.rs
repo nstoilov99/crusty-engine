@@ -1,5 +1,5 @@
 //! Core ECS components
-use crate::engine::math::rotation;
+use crate::engine::math::exact_rot;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -44,7 +44,7 @@ impl Transform {
     /// For rendering, convert the result using `render_adapter::world_matrix_to_render()`.
     pub fn local_matrix_zup(&self) -> Mat4 {
         let translation = Mat4::from_translation(self.position);
-        let rotation = Mat4::from_mat3(rotation::quat_to_mat3(self.rotation));
+        let rotation = Mat4::from_mat3(exact_rot::quat_to_mat3(self.rotation));
         let scale = Mat4::from_scale(self.scale);
         translation * rotation * scale
     }

@@ -11,7 +11,7 @@ use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::ecs::{
     Camera, DirectionalLight, MeshRenderer, Name, ParticleEffect, PointLight, Transform,
 };
-use crate::engine::math::rotation;
+use crate::engine::math::exact_rot;
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
@@ -209,7 +209,7 @@ impl InspectorPanel {
 /// undo this one for a rotation about X or Z.
 pub(crate) fn quaternion_to_euler_degrees(q: &Quat) -> [f32; 3] {
     // Normalize quaternion to prevent NaN from denormalized quats
-    rotation::euler_angles_zyx(q.normalize()).map(|angle| {
+    exact_rot::euler_angles_zyx(q.normalize()).map(|angle| {
         if angle.is_finite() {
             clean_display_degrees(angle.to_degrees())
         } else {
@@ -238,7 +238,7 @@ pub(crate) fn euler_degrees_to_quaternion(euler: &[f32; 3]) -> Quat {
     let qz = Quat::from_axis_angle(Vec3::Z, rad_z);
 
     // Normalize to prevent drift accumulation
-    rotation::quat_mul(rotation::quat_mul(qz, qy), qx).normalize()
+    exact_rot::quat_mul(exact_rot::quat_mul(qz, qy), qx).normalize()
 }
 
 /// Check if two quaternions represent approximately the same rotation.

@@ -24,7 +24,7 @@ use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
 use rust_engine::engine::input::subsystem::InputSubsystem;
-use rust_engine::engine::math::rotation;
+use rust_engine::engine::math::exact_rot;
 use rust_engine::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
 use rust_engine::InputManager;
 use uuid::Uuid;
@@ -212,7 +212,7 @@ pub fn boom_length(distance: f32, hit_distance: Option<f32>) -> f32 {
 pub fn look_rotation(yaw: f32, pitch: f32) -> Quat {
     // Pitch about local Y first (positive pitch = nose up = rotate X toward
     // +Z, which is a negative rotation about +Y), then yaw about world Z.
-    rotation::quat_mul(
+    exact_rot::quat_mul(
         Quat::from_axis_angle(Vec3::Z, yaw),
         Quat::from_axis_angle(Vec3::Y, -pitch),
     )
@@ -274,14 +274,14 @@ mod tests {
     fn look_rotation_aims_local_x_at_forward_and_stays_level() {
         for (yaw, pitch) in [(0.0, 0.0), (0.7, 0.3), (-2.0, -0.9), (3.0, 1.1)] {
             let q = look_rotation(yaw, pitch);
-            let fwd = rotation::rotate(q, Vec3::X);
+            let fwd = exact_rot::rotate(q, Vec3::X);
             assert!(
                 close(fwd, forward(yaw, pitch)),
                 "yaw {yaw} pitch {pitch}: {fwd:?}"
             );
-            let rgt = rotation::rotate(q, Vec3::Y);
+            let rgt = exact_rot::rotate(q, Vec3::Y);
             assert!(close(rgt, right(yaw)), "right stays horizontal: {rgt:?}");
-            let up = rotation::rotate(q, Vec3::Z);
+            let up = exact_rot::rotate(q, Vec3::Z);
             assert!(up.z > 0.0, "never upside down");
         }
     }

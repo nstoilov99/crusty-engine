@@ -576,7 +576,7 @@ impl Default for PhysicsWorld {
 mod tests {
     use super::*;
     use crate::engine::ecs::components::{Transform, TransformDirty};
-    use crate::engine::math::rotation;
+    use crate::engine::math::exact_rot;
     use glam::{Quat, Vec3};
     use hecs::World;
 
@@ -644,7 +644,7 @@ mod tests {
         physics.set_rotation(handle, &yaw);
         let rb = &physics.rigid_body_set[handle];
         let back = rotation_from_physics(rb.rotation());
-        let fwd = rotation::rotate(back, Vec3::X);
+        let fwd = exact_rot::rotate(back, Vec3::X);
         assert!((fwd.y.atan2(fwd.x) - 0.7).abs() < 1e-5);
     }
 
@@ -926,7 +926,7 @@ mod tests {
         physics.present(&mut world, 0.5);
         let yaw_of = |e: Entity| {
             let q = world.get::<&Transform>(e).unwrap().rotation;
-            let fwd = rotation::rotate(q, Vec3::X);
+            let fwd = exact_rot::rotate(q, Vec3::X);
             fwd.y.atan2(fwd.x)
         };
         assert!(

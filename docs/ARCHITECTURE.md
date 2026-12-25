@@ -96,7 +96,7 @@ src/engine/
 │
 ├── math/           # Math utilities
 │   ├── frustum.rs      # Frustum culling
-│   └── rotation.rs     # The engine's rotation formulas (not glam's)
+│   └── exact_rot.rs    # Rotation formulas for `Transform`s (not glam's)
 │
 └── utils/          # General utilities
     ├── coords.rs       # Coordinate conversion helpers
