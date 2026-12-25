@@ -113,7 +113,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         ));
     }
     println!("'{module}' is published, protocol {spoken}.");
-    println!("  join:  cargo run -p game_client -- --connect {url} {module}");
+    // Clients keep one login per module name, whatever the server. Without a
+    // name of its own this one would replace the login for another server.
+    println!(
+        "  join:  cargo run -p game_client -- --connect {url} {module} --net-id host-{}",
+        args.port
+    );
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
         "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",
