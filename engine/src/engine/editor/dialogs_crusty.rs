@@ -139,6 +139,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
             };
             if save.min_size(BUTTON_SIZE).show(ui).clicked {
                 dlg.commit = true;
+                dlg.replace = conflict == Some(SaveAsConflict::Exists);
             }
             ui.add_space(8.0);
             if Button::new("Cancel")

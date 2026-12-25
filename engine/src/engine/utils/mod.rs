@@ -1,3 +1,4 @@
+pub mod atomic_file;
 pub mod clock;
 pub mod coords;
 pub mod game_loop;

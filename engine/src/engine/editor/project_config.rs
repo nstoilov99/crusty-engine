@@ -101,7 +101,7 @@ impl ProjectConfig {
         let ron_str = ron::ser::to_string_pretty(self, Default::default())?;
         // Atomic (39.8 §5.6): the relaunch flow saves and then exits, so this
         // file is read by the next process moments later.
-        super::atomic_file::atomic_write(&Self::path(), &ron_str)?;
+        crate::engine::utils::atomic_file::atomic_write(&Self::path(), &ron_str)?;
 
         let net = NetConfigOut {
             host: &self.net_host,

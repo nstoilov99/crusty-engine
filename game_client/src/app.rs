@@ -2021,63 +2021,68 @@ impl App {
         self.core.debug_draw_buffer.update(delta_time);
     }
 
-    /// Park the active scene and open `relative` in a fresh tab.
+    /// Park the active scene and open `relative` in a fresh tab. A scene that
+    /// does not load opens no tab: an empty one with its path would write
+    /// nothing over the file on the next save.
     ///
     /// Extracted from the asset-browser double-click arm in 39.8 P2 so the
     /// content moment it contains has a name and can be exercised directly.
     fn open_scene_in_new_tab(&mut self, relative: &str, display_name: &str) {
+        let mut world = self.fresh_scene_world();
+        let (scene_name, root_entities) = match load_scene(world.hecs_mut(), relative) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                eprintln!("Failed to load scene: {error}");
+                self.editor.console.messages.push(LogMessage::error(format!(
+                    "Failed to load scene '{relative}': {error}"
+                )));
+                self.editor
+                    .services
+                    .dialogs
+                    .info("Could Not Open", format!("{relative}\n\n{error}"));
+                return;
+            }
+        };
+
         let new_id = self.editor.scene.registry.allocate_id();
         let parked = self.park_active_scene();
         self.editor.scene.registry.park(parked);
 
-        self.core.game_world = self.fresh_scene_world();
+        self.core.game_world = world;
         self.editor.scene.registry.active_id = new_id;
         self.editor.scene.current_scene_relative = relative.to_string();
-        self.editor.scene.current_scene_name = String::new();
+        self.editor.scene.current_scene_name = scene_name.clone();
         self.editor.scene.active_dirty = false;
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
-        self.editor.scene.hierarchy_panel.set_root_order(Vec::new());
+        self.editor
+            .scene
+            .hierarchy_panel
+            .set_root_order(root_entities);
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
-        match load_scene(self.core.game_world.hecs_mut(), relative) {
-            Ok((scene_name, root_entities)) => {
-                self.editor
-                    .scene
-                    .hierarchy_panel
-                    .set_root_order(root_entities);
-                self.editor.scene.current_scene_name = scene_name.clone();
-                // Content moment. Before P2 this path registered no physics
-                // bodies at all, so a scene opened in a new tab had an empty
-                // Rapier world until play mode happened to rebuild it.
-                self.run_world_population_hooks();
-                {
-                    self.core
-                        .game_world
-                        .resources_mut()
-                        .remove::<TransformCache>();
-                    let mut tc = TransformCache::new();
-                    tc.propagate(self.core.game_world.hecs_mut());
-                    self.core.game_world.resources_mut().insert(tc);
-                }
-                // Resolve mesh_path → mesh_index for loaded entities
-                self.resolve_mesh_paths();
-                self.init_streaming_for_scene(relative);
-
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("Loaded scene: {}", scene_name)));
-                println!("Scene loaded: {}", display_name);
-            }
-            Err(e) => {
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::error(format!("Failed to load scene: {}", e)));
-                eprintln!("Failed to load scene: {}", e);
-            }
+        // Content moment. Before P2 this path registered no physics
+        // bodies at all, so a scene opened in a new tab had an empty
+        // Rapier world until play mode happened to rebuild it.
+        self.run_world_population_hooks();
+        {
+            self.core
+                .game_world
+                .resources_mut()
+                .remove::<TransformCache>();
+            let mut tc = TransformCache::new();
+            tc.propagate(self.core.game_world.hecs_mut());
+            self.core.game_world.resources_mut().insert(tc);
         }
+        // Resolve mesh_path → mesh_index for loaded entities
+        self.resolve_mesh_paths();
+        self.init_streaming_for_scene(relative);
+
+        self.editor
+            .console
+            .messages
+            .push(LogMessage::info(format!("Loaded scene: {}", scene_name)));
+        println!("Scene loaded: {}", display_name);
     }
 
     /// Post-population hooks for every editor content moment (39.8 ruling
@@ -5268,7 +5273,7 @@ impl App {
         use rust_engine::engine::editor::dock_crusty;
         match dock_crusty::parse_tab(tab) {
             Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
-            _ if unsaved::is_document(tab) => self.request_close_document(tab),
+            _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
             _ => {
                 self.editor.ui.crusty_dock.tree.close_tab(tab);
             }

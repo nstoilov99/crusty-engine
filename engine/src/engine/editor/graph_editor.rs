@@ -15,12 +15,19 @@ use crusty_gui::widgets::CanvasView;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::node_graph::{
-    endpoint_type, load_graph, migrate_doc, save_graph, validate_doc, CommentBox, DocDescriptors,
-    Edge, GraphDoc, GraphError, GraphRegion, GraphResolver, GroupBox, IfacePin, NodeInst,
-    NodeRegistry, PinType, PropValue, VarDecl, EVENT_CUSTOM_TYPE_ID, EVENT_NAME_PROP,
+    endpoint_type, load_graph, migrate_doc, serialize_graph, validate_doc, CommentBox,
+    DocDescriptors, Edge, GraphDoc, GraphError, GraphRegion, GraphResolver, GroupBox, IfacePin,
+    NodeInst, NodeRegistry, PinType, PropValue, VarDecl, EVENT_CUSTOM_TYPE_ID, EVENT_NAME_PROP,
     EVENT_PAYLOAD_PREFIX, GRAPH_INPUT_TYPE_ID, GRAPH_OUTPUT_TYPE_ID, REROUTE_IN, REROUTE_OUT,
     REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID,
 };
+
+/// Write a graph asset; a failed write keeps the old file.
+fn write_graph(path: &std::path::Path, doc: &GraphDoc) -> Result<(), String> {
+    let text = serialize_graph(doc).map_err(|e| e.to_string())?;
+    crate::engine::utils::atomic_file::atomic_write(path, text)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
 
 /// The type a freshly added payload field takes (GS-1): the commonest one, and
 /// the row's own dropdown changes it in a click.
@@ -3338,7 +3345,7 @@ impl GraphEditorState {
         // addresses nodes and edges by index, and `canonical_form`'s sort is
         // a serialization concern that must not reach the live document.
         snap_positions(&mut self.doc);
-        save_graph(abs_path, &self.doc).map_err(|e| e.to_string())?;
+        write_graph(abs_path, &self.doc)?;
         self.stack.mark_saved();
         self.migrated = false;
         self.dirty = false;
@@ -5140,7 +5147,7 @@ impl GraphEditorState {
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        save_graph(&abs, &sub).map_err(|e| e.to_string())?;
+        write_graph(&abs, &sub)?;
 
         // Host side, one transaction: the selection and its edges go, a
         // subgraph node arrives, and the boundary edges reattach to it.
@@ -8765,7 +8772,6 @@ mod tests {
 
     #[test]
     fn resolver_prefers_open_and_loads_disk_closure() {
-        use crate::engine::node_graph::save_graph;
         use crate::engine::node_graph::{GraphResolver, IfacePin, PinType};
 
         // Disk: leaf.subgraph (float iface), mid.subgraph → references leaf.
@@ -8792,8 +8798,8 @@ mod tests {
             tint: None,
             title: None,
         });
-        save_graph(&dir.join("lib/leaf.subgraph"), &leaf).unwrap();
-        save_graph(&dir.join("lib/mid.subgraph"), &mid).unwrap();
+        write_graph(&dir.join("lib/leaf.subgraph"), &leaf).unwrap();
+        write_graph(&dir.join("lib/mid.subgraph"), &mid).unwrap();
 
         // Open host references mid; its own open copy has an extra node so we
         // can prove the open doc wins over any disk copy.

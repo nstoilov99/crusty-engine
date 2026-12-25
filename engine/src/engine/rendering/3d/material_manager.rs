@@ -265,7 +265,7 @@ impl MaterialInstanceDef {
             .depth_limit(3)
             .struct_names(true);
         let contents = ron::ser::to_string_pretty(self, pretty)?;
-        std::fs::write(path, contents)?;
+        crate::engine::utils::atomic_file::atomic_write(path, contents)?;
         Ok(())
     }
 }
