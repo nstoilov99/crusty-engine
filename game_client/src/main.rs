@@ -690,7 +690,8 @@ fn run_headless(
     #[cfg(not(feature = "editor"))]
     let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
     let scripted = replay.is_some() || options.dump_ui.is_some();
-    if scripted {
+    // A timed run must not pay for the UI tree, which the game never records.
+    if scripted && options.timings.is_none() {
         app.record_ui();
     }
     for frame in 0..options.frames {

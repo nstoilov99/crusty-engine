@@ -46,12 +46,13 @@ impl CameraPath {
             return Err("the keys must be in order of time".into());
         }
         // Looking nowhere, or straight up or down, has no view matrix.
-        if let Some(key) = path
-            .keys
-            .iter()
-            .find(|key| (key.to - key.from).truncate().length() < 1e-3)
-        {
-            return Err(format!("the key at {} looks at no direction", key.at));
+        let last = path.keys.len() - 1;
+        let blind = |i: &usize| least_level(path.keys[*i], path.keys[last.min(i + 1)]) < 1e-3;
+        if let Some(i) = (0..=last).find(blind) {
+            return Err(format!(
+                "from the key at {} on, the camera looks straight up, down or nowhere",
+                path.keys[i].at
+            ));
         }
         Ok(path)
     }
@@ -72,6 +73,15 @@ impl CameraPath {
         };
         (before.from.lerp(after.from, t), before.to.lerp(after.to, t))
     }
+}
+
+/// How far apart position and target come at least, seen from above, on the
+/// way from one key to the next.
+fn least_level(a: Key, b: Key) -> f32 {
+    let start = (a.to - a.from).truncate();
+    let change = (b.to - b.from).truncate() - start;
+    let t = -start.dot(change) / change.length_squared().max(f32::MIN_POSITIVE);
+    (start + change * t.clamp(0.0, 1.0)).length()
 }
 
 #[cfg(test)]
@@ -105,6 +115,12 @@ mod tests {
         let unordered = PATH.replace("at: 3.0", "at: 1.0");
         assert!(error(&unordered).contains("order of time"));
         let straight_down = PATH.replace("to: (10.0, 0.0, 0.0)", "to: (0.0, 0.0, 0.0)");
-        assert!(error(&straight_down).contains("no direction"));
+        assert!(error(&straight_down).contains("the key at 1 on"));
+        // Good at both keys, and through the camera itself between them.
+        let turn = "(keys: [
+            (at: 0.0, from: (0.0, 0.0, 2.0), to: (10.0, 0.0, 2.0)),
+            (at: 1.0, from: (0.0, 0.0, 2.0), to: (-10.0, 0.0, 2.0)),
+        ])";
+        assert!(error(turn).contains("the key at 0 on"));
     }
 }

@@ -159,6 +159,10 @@ impl HeadlessOptions {
                 "--capture-frames: frame {late} is never run (--frames {frames})"
             ));
         }
+        let timings = arg_value(args, "--timings").map(PathBuf::from);
+        if timings.is_some() && arg_value(args, "--dump-ui").is_some() {
+            return Err("--timings: a timed run records no UI for --dump-ui".into());
+        }
         Ok(Some(Self {
             size,
             frames,
@@ -170,7 +174,7 @@ impl HeadlessOptions {
             replay: arg_value(args, "--replay").map(PathBuf::from),
             dump_ui: arg_value(args, "--dump-ui").map(PathBuf::from),
             capture_names: BTreeMap::new(),
-            timings: arg_value(args, "--timings").map(PathBuf::from),
+            timings,
             preset,
             camera_path: arg_value(args, "--camera-path").map(PathBuf::from),
         }))
