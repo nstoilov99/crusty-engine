@@ -1634,7 +1634,7 @@ cargo xtask bench ──► one release build of the standalone client
         │        render thread: recording the command buffers = record_ms
         │        GPU: [start] [plankton + graph passes, a mark each] [UI, mark]
         ▼                            ▼
-  frame N = mean of the faster half of its 15 times,
+  frame N = mean of the fastest 2 of its 15 times,
             then p50 and p99 over the frames
         │
         ▼

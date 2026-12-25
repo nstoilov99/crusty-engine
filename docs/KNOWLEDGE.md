@@ -1130,15 +1130,19 @@ pub struct EntityRef {
 - **The GPU must be free.** With a game running, one build differed from
   itself by up to 16%. On NVIDIA the bench asks `nvidia-smi` first and warns;
   `--check` and `--bless` refuse. It cannot see a game that starts later.
-- **Why 15 runs and the faster half.** Measured on the RTX 5080: with the
-  median of 5 runs, 23 of 30 comparisons of a build with itself failed.
-  Recording time comes in clusters 20% apart from process to process, and the
-  composite pass is either 9 or 11 microseconds long. A median jumps between
-  two clusters; the mean of the faster half does not.
-- **What it does not see.** A stall that comes at random, because the slower
-  half is dropped. Contention between the main and the render thread, because
-  a headless frame waits for the one before it: these times are lower than
-  the game's.
+- **Why 15 runs and the fastest 2.** Measured on a quiet RTX 5080 with 7
+  benches of one build (42 comparisons). On its fastest 2 of 15 times per
+  frame no comparison fails; the widest spread is 3.2% at p50 and 4.7% at
+  p99, both of recording. On the faster half 16 fail, all of them on the
+  composite pass: each run of the client gets it at either 8.8 or 10.9
+  microseconds, like a coin toss, and keeps it. One job in several hundred
+  can still see fewer than two fast runs; run it again.
+- **What it does not see.** A stall that comes at random, or a slowdown that
+  leaves two runs of 15 alone, because only the fastest count. Contention
+  between the main and the render thread, because a headless frame waits for
+  the one before it: these times are lower than the game's.
+- **The GPU does not lower its clock.** In lock step it is idle most of the
+  time (0% load at the median), and still stayed in P0 at 2655 MHz or more.
 - **A pass's time can hold a neighbour's layout change.** vulkano writes a
   barrier at the last place that had to wait, not at the pass that needs it.
   When a pass gets slower and its code did not change, look at the images the

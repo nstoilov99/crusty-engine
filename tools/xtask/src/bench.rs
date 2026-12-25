@@ -6,10 +6,10 @@
 //! them with the committed baseline.
 //!
 //! The runs draw the same frames, so they are combined frame by frame: the
-//! time of frame N is the mean of the faster half of its times over the
-//! runs. What the machine did in some of them drops out, and a frame that
-//! is slow in all of them stays, which is what p99 is to show. A stall that
-//! comes at random is not seen.
+//! time of frame N is the mean of its fastest times over the runs. What the
+//! machine did in some of them drops out, and a frame that is slow in all of
+//! them stays, which is what p99 is to show. A stall that comes at random is
+//! not seen.
 //!
 //! Times mean nothing on another machine. The baseline names the one it was
 //! measured on, and anywhere else the numbers are only printed.
@@ -29,9 +29,10 @@ const BASELINE: &str = "benchmarks/baseline-5080.json";
 /// The GPU the baseline and the floor budget are for.
 const BASELINE_GPU: &str = "RTX 5080";
 
-/// Runs of each scene. On the RTX 5080 one build measured against itself is
-/// over a limit now and then with 5 or 10 (docs/KNOWLEDGE.md).
+/// Runs of each scene, and how many of a frame's times count. Chosen on the
+/// RTX 5080, where one build has to pass against itself (docs/KNOWLEDGE.md).
 const RUNS: usize = 15;
+const FASTEST: usize = 2;
 /// Frames left out at the start of a run: pipelines are built, the first
 /// uploads happen, and the GPU raises its clock.
 const WARM_UP: usize = 60;
@@ -322,7 +323,7 @@ fn summarize(scene: &Scene, files: String, runs: &[Run]) -> Result<SceneReport, 
         let measured: Vec<_> = frames.iter().map(|frame| frame.values()).collect();
         for (index, (name, _)) in measured[0].iter().enumerate() {
             let times = measured.iter().map(|run| run[index].1).collect();
-            let time = faster_half(times);
+            let time = fastest(times);
             match samples.iter_mut().find(|(n, _)| n == name) {
                 Some((_, samples)) => samples.push(time),
                 None => samples.push((name.clone(), vec![time])),
@@ -361,10 +362,10 @@ fn fingerprint(root: &Path, scene: &Scene) -> Result<String, String> {
     Ok(format!("{hash:016x}"))
 }
 
-/// The mean of the faster half, the middle one included.
-fn faster_half(mut times: Vec<f64>) -> f64 {
+/// The mean of the [`FASTEST`] times.
+fn fastest(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
-    times.truncate(times.len().div_ceil(2));
+    times.truncate(FASTEST);
     times.iter().sum::<f64>() / times.len() as f64
 }
 
@@ -590,10 +591,9 @@ mod tests {
     }
 
     #[test]
-    fn the_slower_half_of_the_runs_does_not_count() {
-        assert_eq!(faster_half(vec![9.0, 1.0, 3.0, 2.0, 50.0]), 2.0);
-        assert_eq!(faster_half(vec![4.0, 2.0]), 2.0);
-        assert_eq!(faster_half(vec![7.0]), 7.0);
+    fn only_the_fastest_times_of_a_frame_count() {
+        assert_eq!(fastest(vec![9.0, 1.0, 5.0, 3.0, 50.0]), 2.0);
+        assert_eq!(fastest(vec![7.0]), 7.0);
     }
 
     #[test]
