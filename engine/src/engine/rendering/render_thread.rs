@@ -1264,7 +1264,8 @@ mod tests {
     /// `None` when the host has no Vulkan driver (hosted Windows runners).
     fn try_test_gpu() -> Option<Arc<GpuContext>> {
         use crate::engine::core::{
-            create_logical_device, select_physical_device, InstanceOptions, VulkanContext,
+            create_logical_device, select_physical_device, DeviceCaps, InstanceOptions,
+            VulkanContext,
         };
         use crate::engine::rendering::common::GpuAllocator;
         use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -1278,10 +1279,13 @@ mod tests {
             },
         )
         .ok()?;
-        let physical_device = select_physical_device(vulkan.instance.clone(), None).ok()?;
+        let physical_device = select_physical_device(vulkan.instance.clone(), None)
+            .inspect_err(|e| eprintln!("{e}"))
+            .ok()?;
         let context = create_logical_device(physical_device, None).ok()?;
         let device = context.device;
         Some(Arc::new(GpuContext {
+            caps: DeviceCaps::new(device.physical_device()),
             device: device.clone(),
             queue: context.queue,
             memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),

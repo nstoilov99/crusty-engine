@@ -35,7 +35,8 @@ pub(super) fn graphics_queue_family(
         .map(|index| index as u32)
 }
 
-/// Creates logical device with queue that supports graphics + present.
+/// Creates logical device with queue that supports graphics + present, and
+/// with the features in [`REQUIRED`](super::device_caps::REQUIRED).
 /// With no `surface` (headless) the queue only needs graphics, and
 /// `khr_swapchain` is not enabled.
 pub fn create_logical_device(
@@ -56,14 +57,12 @@ pub fn create_logical_device(
                 khr_swapchain: surface.is_some(), // Required for presenting to screen
                 ..DeviceExtensions::empty()
             },
+            enabled_features: super::device_caps::REQUIRED,
             ..Default::default()
         },
     )?;
 
     let queue = queues.next().ok_or("No queue created")?;
-
-    println!("✓ Logical device created");
-    println!("  Queue family index: {}", queue_family_index);
 
     Ok(LogicalDeviceContext { device, queue })
 }

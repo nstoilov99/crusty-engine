@@ -4,6 +4,7 @@
 //! the main thread and the render thread. All fields are already
 //! `Arc`-wrapped, making the struct `Send + Sync` automatically.
 
+use crate::engine::core::DeviceCaps;
 use crate::engine::rendering::common::GpuAllocator;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -53,6 +54,8 @@ pub fn present<F: GpuFuture>(
 }
 
 pub struct GpuContext {
+    /// What the device offers beyond what the engine requires.
+    pub caps: DeviceCaps,
     pub device: Arc<Device>,
     pub queue: Arc<Queue>,
     pub memory_allocator: Arc<GpuAllocator>,
