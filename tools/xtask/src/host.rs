@@ -1,7 +1,9 @@
 //! `cargo xtask host`: a local game server to join, on Linux and Windows.
 //!
 //! Starts SpacetimeDB unless it is running, publishes the server module and
-//! ends; the server stays until `cargo xtask host --stop`.
+//! ends; the server stays until `cargo xtask host --stop`. Its port is not
+//! SpacetimeDB's own 3000: a server there has the user's login, which
+//! `server/publish.ps1` and the editor's listen server count on.
 
 use std::fs;
 use std::path::Path;
@@ -22,7 +24,7 @@ struct Args {
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args {
         module: "rust-engine-dev".into(),
-        port: 3000,
+        port: 3100,
         wipe: false,
         stop: false,
     };
@@ -150,13 +152,13 @@ mod tests {
         let default = args("").expect("valid");
         assert_eq!(
             (default.module.as_str(), default.port),
-            ("rust-engine-dev", 3000)
+            ("rust-engine-dev", 3100)
         );
         assert!(!default.wipe && !default.stop);
-        let all = args("--module test --port 3100 --wipe").expect("valid");
+        let all = args("--module test --port 3200 --wipe").expect("valid");
         assert_eq!(
             (all.module.as_str(), all.port, all.wipe),
-            ("test", 3100, true)
+            ("test", 3200, true)
         );
         for wrong in [
             "--port",

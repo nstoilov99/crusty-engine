@@ -1232,15 +1232,16 @@ pub struct EntityRef {
 
 ## Local Server Gotchas (M12.5)
 
-- **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3000 unless it
+- **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3100 unless it
   is running, publishes the module and ends; `--stop` stops it, `--port` runs
   another beside it, `--wipe` deletes the database. It prints the command to
   join and the one that shows the log. The data is in `.spacetime/<port>` in
   the checkout; removing a worktree removes it.
 - **Name the server in every `spacetime` command** (`--server
-  http://127.0.0.1:3000`). The CLI's default may be Maincloud, which is public.
-- **Its server accepts no login of another one.** `server/publish.ps1` and
-  `scripts/host_local.ps1` use your normal login and get a 401 from it: publish
+  http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
+- **Its server accepts no login of another one.** `server/publish.ps1`,
+  `scripts/host_local.ps1` and the editor's listen server use your normal
+  login and a server on port 3000; against this one they get a 401. Publish
   again with `cargo xtask host`.
 - **A client keeps one login per module name, whatever the server**, and
   deletes it when a server refuses it. Join with `--net-id`, as the printed

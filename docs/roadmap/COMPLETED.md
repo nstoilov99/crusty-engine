@@ -3886,7 +3886,8 @@ Listen Server and Maincloud. `cargo xtask host` reports it and names both ways.
   can be Maincloud, and a later login would lose the identity that owns a local
   database. Not under the target directory, where `cargo clean` would delete
   the players. The keys also say whether the server on the port is this one:
-  `host` publishes to no other and stops no other.
+  `host` publishes to no other and stops no other. Its default port is 3100,
+  so that it runs beside a server on SpacetimeDB's own 3000.
 - **D4 `host` never wipes by itself.** Player rows are the saved game.
 - **D5 `net_bots` counts disconnects the bots did not ask for** apart from the
   rest; churn disconnects on purpose.
