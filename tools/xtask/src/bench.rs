@@ -579,6 +579,15 @@ mod tests {
     }
 
     #[test]
+    fn the_baseline_in_the_repository_is_good() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let baseline = read_json::<Report>(&root.join(BASELINE));
+        let baseline = baseline.expect("readable").expect("committed");
+        assert!(baseline.machine.device.contains(BASELINE_GPU));
+        assert_eq!(comparable(&baseline, Some(&baseline), true), Ok(()));
+    }
+
+    #[test]
     fn an_edited_camera_path_is_another_scene() {
         let root = crate::project::scratch("fingerprint");
         fs::create_dir_all(root.join("presets")).expect("a directory");

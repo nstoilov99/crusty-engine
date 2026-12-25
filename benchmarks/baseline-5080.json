@@ -1,0 +1,184 @@
+{
+  "machine": {
+    "device": "NVIDIA GeForce RTX 5080",
+    "driver": "621.47",
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor"
+  },
+  "scenes": [
+    {
+      "scene": {
+        "name": "locomotion",
+        "scene": "scenes/locomotion_demo.scene",
+        "preset": "floor",
+        "frames": 960,
+        "args": [
+          "--replay",
+          "benchmarks/locomotion.replay.ron"
+        ]
+      },
+      "files": "9b64e30e09a623e7",
+      "measured": [
+        {
+          "name": "cpu frame",
+          "p50": 0.19340000000000002,
+          "p99": 0.22015
+        },
+        {
+          "name": "record",
+          "p50": 0.13745000000000002,
+          "p99": 0.1532
+        },
+        {
+          "name": "gpu",
+          "p50": 0.182832,
+          "p99": 0.19551999999999997
+        },
+        {
+          "name": "gpu geometry",
+          "p50": 0.050544000000000006,
+          "p99": 0.06342400000000001
+        },
+        {
+          "name": "gpu shadow",
+          "p50": 0.0036,
+          "p99": 0.003904
+        },
+        {
+          "name": "gpu lighting",
+          "p50": 0.066608,
+          "p99": 0.0668
+        },
+        {
+          "name": "gpu bloom",
+          "p50": 0.046976000000000004,
+          "p99": 0.047264
+        },
+        {
+          "name": "gpu composite",
+          "p50": 0.00872,
+          "p99": 0.008768
+        },
+        {
+          "name": "gpu ui",
+          "p50": 0.00536,
+          "p99": 0.005408
+        }
+      ]
+    },
+    {
+      "scene": {
+        "name": "greybox",
+        "scene": "scenes/greybox.scene",
+        "preset": "floor",
+        "frames": 960,
+        "args": [
+          "--camera-path",
+          "benchmarks/greybox.camera.ron"
+        ]
+      },
+      "files": "b8359bef383ecdf3",
+      "measured": [
+        {
+          "name": "cpu frame",
+          "p50": 0.21565,
+          "p99": 0.23765
+        },
+        {
+          "name": "record",
+          "p50": 0.14479999999999998,
+          "p99": 0.1659
+        },
+        {
+          "name": "gpu",
+          "p50": 0.146208,
+          "p99": 0.172896
+        },
+        {
+          "name": "gpu geometry",
+          "p50": 0.067184,
+          "p99": 0.093728
+        },
+        {
+          "name": "gpu lighting",
+          "p50": 0.019088,
+          "p99": 0.019168
+        },
+        {
+          "name": "gpu bloom",
+          "p50": 0.046528,
+          "p99": 0.046736
+        },
+        {
+          "name": "gpu composite",
+          "p50": 0.0088,
+          "p99": 0.008864
+        },
+        {
+          "name": "gpu ui",
+          "p50": 0.004128,
+          "p99": 0.004192
+        }
+      ]
+    },
+    {
+      "scene": {
+        "name": "crowd",
+        "scene": "scenes/locomotion_demo.scene",
+        "preset": "floor",
+        "frames": 960,
+        "args": [
+          "--stress-anim",
+          "100"
+        ]
+      },
+      "files": "8c521d440cff74c2",
+      "measured": [
+        {
+          "name": "cpu frame",
+          "p50": 0.47045000000000003,
+          "p99": 0.52875
+        },
+        {
+          "name": "record",
+          "p50": 0.1472,
+          "p99": 0.16914999999999997
+        },
+        {
+          "name": "gpu",
+          "p50": 1.2536640000000001,
+          "p99": 1.2582560000000003
+        },
+        {
+          "name": "gpu geometry",
+          "p50": 0.655888,
+          "p99": 0.659872
+        },
+        {
+          "name": "gpu shadow",
+          "p50": 0.46806400000000004,
+          "p99": 0.46887999999999996
+        },
+        {
+          "name": "gpu lighting",
+          "p50": 0.066576,
+          "p99": 0.06678400000000001
+        },
+        {
+          "name": "gpu bloom",
+          "p50": 0.046672,
+          "p99": 0.046864
+        },
+        {
+          "name": "gpu composite",
+          "p50": 0.008736,
+          "p99": 0.008768
+        },
+        {
+          "name": "gpu ui",
+          "p50": 0.005376,
+          "p99": 0.005424
+        }
+      ]
+    }
+  ]
+}
