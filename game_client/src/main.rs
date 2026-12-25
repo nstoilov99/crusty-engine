@@ -13,7 +13,7 @@ mod benchmark_runner;
 mod camera_path;
 mod game_setup;
 mod headless;
-#[cfg(all(not(feature = "editor"), feature = "hud", feature = "net"))]
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
 mod hud;
 mod input_handler;
 #[cfg(feature = "net")]

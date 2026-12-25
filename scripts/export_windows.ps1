@@ -47,7 +47,8 @@ if ($Target -eq "mp-client") {
         Write-Host "ERROR: invalid server URI '$ServerUri'" -ForegroundColor Red
         exit 1
     }
-    if (($Features -split ',').Trim() -notcontains 'net') {
+    # `hud` includes `net`.
+    if ($Features -notmatch '\b(hud|net)\b') {
         Write-Host "ERROR: -Target mp-client needs the feature 'net'; -Features is '$Features'" -ForegroundColor Red
         exit 1
     }

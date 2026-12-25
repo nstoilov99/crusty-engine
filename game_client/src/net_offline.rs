@@ -38,7 +38,6 @@ impl NetSession {
         match *self {}
     }
 
-    #[cfg(not(feature = "hud"))]
     pub fn status_line(&self) -> String {
         match *self {}
     }

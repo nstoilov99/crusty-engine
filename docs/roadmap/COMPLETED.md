@@ -3647,7 +3647,7 @@ an independent review for part 2.
 | Packages in `Cargo.lock` | 710 | 700 |
 | Packages in the default client (`cargo tree -e normal`, every system) | 562 | 558 |
 | In the editor | 609 | 599 |
-| In the client without `net` | not possible | 422 |
+| In the client without `net` | not possible | 377 |
 
 **What the roadmap said and what was true:**
 
@@ -3668,11 +3668,14 @@ an independent review for part 2.
   Rejected: a `cfg` at every use.
 - **D3 An offline client that is told to connect says that it cannot** and
   plays offline, for `--connect` and for `auto_connect` in `net_config.ron`.
-- **D4 Every export keeps `net`** (`EXPORT_BASE_FEATURES`), as before. A
-  single-player export could leave it out; that would be a choice in the
-  build dialog.
+- **D4 Every export keeps `net`** (`EXPORT_BASE_FEATURES`), as before. This is
+  not the end state: a `multiplayer` plugin whose manifest names the feature,
+  as `graph_scripting`'s does, would let a project leave it out.
 - **D5 CI lints the offline client and checks its dependencies** on Linux,
   for the dependencies of every system (`scripts/lint_offline_deps.sh`).
+  Its feature set has one name, `offline`, which is also part of `default`.
+- **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
+  HUD without networking was built and never drew.
 
 **Acceptance**
 
