@@ -4,7 +4,7 @@
 //! config. The databases and the identity that owns them so stay together,
 //! and the user's login, default server (which may be the public Maincloud)
 //! and default data are never used. The keys also tell this server from any
-//! other one on the port: see [`Server::port`].
+//! other one on the port: see [`Server::occupant`].
 
 use std::fs;
 use std::io::{Read, Write};
@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::at;
-use crate::smoke::{stop, wait};
+use crate::process::{own_group, stop, wait};
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,7 +31,7 @@ pub struct Server {
 }
 
 #[derive(Debug, PartialEq)]
-enum Port {
+enum Occupant {
     Free,
     /// This server answers.
     Ours,
@@ -64,10 +64,10 @@ impl Server {
     /// Starts the server unless it is running. `Ok(true)` when it was
     /// started. It outlives this program; [`Server::stop`] ends it.
     pub fn start(&self, in_memory: bool) -> Result<bool, String> {
-        match self.port() {
-            Port::Free => {}
-            Port::Ours => return Ok(false),
-            Port::Taken => {
+        match self.occupant() {
+            Occupant::Free => {}
+            Occupant::Ours => return Ok(false),
+            Occupant::Taken => {
                 return Err(format!(
                     "port {} is in use by something `cargo xtask host` did not start here: \
                      stop it, or give another --port",
@@ -98,7 +98,7 @@ impl Server {
         let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
 
         let started = Instant::now();
-        while self.port() != Port::Ours {
+        while self.occupant() != Occupant::Ours {
             let ended = child.try_wait().map_err(|e| e.to_string())?.is_some();
             if ended || started.elapsed() > START_TIMEOUT {
                 stop(&mut child);
@@ -114,7 +114,7 @@ impl Server {
     pub fn stop(&self) -> Result<bool, String> {
         // The server leaves its pid file behind, and the number may be
         // another program's by now. While it answers, the file is its own.
-        if self.port() != Port::Ours {
+        if self.occupant() != Occupant::Ours {
             return Ok(false);
         }
         let file = self.dir.join("data").join("spacetime.pid");
@@ -136,7 +136,7 @@ impl Server {
             return Err(format!("stopping {pid}: {}", stderr.trim()));
         }
         let started = Instant::now();
-        while self.port() == Port::Ours {
+        while self.occupant() == Occupant::Ours {
             if started.elapsed() > START_TIMEOUT {
                 return Err(format!("the server ({pid}) does not stop"));
             }
@@ -147,11 +147,11 @@ impl Server {
 
     /// Who is on the port. Every SpacetimeDB hands out its public key; this
     /// one's was made in its own directory, so no other server has it.
-    fn port(&self) -> Port {
+    fn occupant(&self) -> Occupant {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
         let timeout = Duration::from_secs(2);
         let Ok(mut stream) = TcpStream::connect_timeout(&address, timeout) else {
-            return Port::Free;
+            return Occupant::Free;
         };
         let mut ask = || -> std::io::Result<String> {
             stream.set_read_timeout(Some(timeout))?;
@@ -164,8 +164,8 @@ impl Server {
         let served = answer.split_once("\r\n\r\n").map(|(_, body)| body.trim());
         let own = fs::read_to_string(self.dir.join(PUBLIC_KEY)).unwrap_or_default();
         match !own.is_empty() && served == Some(own.trim()) {
-            true => Port::Ours,
-            false => Port::Taken,
+            true => Occupant::Ours,
+            false => Occupant::Taken,
         }
     }
 
@@ -214,6 +214,9 @@ impl Server {
         let [out, err] = &paths;
         command.stdout(fs::File::create(out).map_err(at(out))?);
         command.stderr(fs::File::create(err).map_err(at(err))?);
+        // In our own process group, so that Ctrl-C ends it too: a wipe that
+        // goes on after it was cancelled is worse than a compiler that does
+        // after a timeout.
         let mut child = command.spawn().map_err(|e| format!("spacetime: {e}"))?;
         let status = wait(&mut child, timeout)?;
         if status.is_none() {
@@ -242,7 +245,7 @@ const PUBLIC_KEY: &str = "key.pub";
 /// Keeps Ctrl-C and a closing terminal away from the server.
 #[cfg(unix)]
 fn detach(command: &mut Command) {
-    crate::smoke::own_group(command);
+    own_group(command);
 }
 
 /// The same, and keeps our own output from the server: whoever reads it
@@ -357,16 +360,16 @@ mod tests {
                 stream.write_all(answer.as_bytes()).expect("sent");
             }
         });
-        assert_eq!(server.port(), Port::Ours);
-        assert_eq!(server.port(), Port::Taken, "another key");
-        assert_eq!(server.port(), Port::Taken, "no key");
+        assert_eq!(server.occupant(), Occupant::Ours);
+        assert_eq!(server.occupant(), Occupant::Taken, "another key");
+        assert_eq!(server.occupant(), Occupant::Taken, "no key");
         assert!(
             server.start(false).is_err(),
             "it would publish to the other"
         );
         assert_eq!(server.stop(), Ok(false), "it would stop another process");
         other.join().expect("no panic");
-        assert_eq!(server.port(), Port::Free);
+        assert_eq!(server.occupant(), Occupant::Free);
         let _ = fs::remove_dir_all(&dir);
     }
 }

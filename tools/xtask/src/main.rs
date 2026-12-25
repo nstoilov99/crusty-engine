@@ -4,6 +4,7 @@
 mod bench;
 mod host;
 mod idc;
+mod process;
 mod project;
 mod scenario;
 mod smoke;

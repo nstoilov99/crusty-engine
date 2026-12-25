@@ -22,7 +22,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::at;
-use crate::project::{Profile, build, cpu_model, read_json, target_dir, write_json};
+use crate::project::{Profile, build, cpu_model, read_json, root, target_dir, write_json};
 
 const SCENES: &str = "benchmarks/scenes.ron";
 const BASELINE: &str = "benchmarks/baseline-5080.json";
@@ -192,7 +192,7 @@ impl Options {
 /// `Ok(false)` when something got slower; `Err` when nothing was measured.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args)?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = root();
     let scenes = select(load_scenes(&root.join(SCENES))?, &options.names)?;
     let baseline_file = root.join(BASELINE);
     // A bless replaces it, so it need not be readable then.
@@ -200,8 +200,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         true => None,
         false => read_json(&baseline_file)?,
     };
-    let out = target_dir(&root)?.join("bench");
-    let client = build(&root, &[], Profile::Release)?;
+    let out = target_dir(root)?.join("bench");
+    let client = build(root, &[], Profile::Release)?;
     if let Some(load) = gpu_load().filter(|load| *load > BUSY) {
         let why = format!("something else keeps the GPU {load}% busy");
         if options.check || options.bless {
@@ -217,7 +217,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         println!("round {round} of {RUNS}");
         for (scene, runs) in scenes.iter().zip(&mut runs) {
             let file = out.join(format!("{}_{round}.json", scene.name));
-            let run = run_client(&root, &client, scene, &file)?;
+            let run = run_client(root, &client, scene, &file)?;
             if options.bless && !run.device.contains(BASELINE_GPU) {
                 return Err(format!(
                     "{BASELINE} is for the {BASELINE_GPU}, this is {}",
@@ -239,7 +239,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         scenes: scenes
             .iter()
             .zip(&runs)
-            .map(|(scene, runs)| summarize(scene, fingerprint(&root, scene)?, runs))
+            .map(|(scene, runs)| summarize(scene, fingerprint(root, scene)?, runs))
             .collect::<Result<_, _>>()?,
     };
     let report_file = out.join("report.json");
@@ -595,10 +595,7 @@ mod tests {
 
     #[test]
     fn the_scenes_in_the_repository_are_good() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(SCENES);
-        let scenes = load_scenes(&file).expect("readable");
+        let scenes = load_scenes(&root().join(SCENES)).expect("readable");
         assert!(scenes.iter().all(|scene| scene.preset == "floor"));
         let one = select(scenes.clone(), &["crowd".to_string()]).expect("known");
         assert_eq!(one.len(), 1);
@@ -608,8 +605,7 @@ mod tests {
 
     #[test]
     fn the_baseline_in_the_repository_is_good() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let baseline = read_json::<Report>(&root.join(BASELINE));
+        let baseline = read_json::<Report>(&root().join(BASELINE));
         let baseline = baseline.expect("readable").expect("committed");
         assert!(baseline.machine.device.contains(BASELINE_GPU));
         assert_eq!(baseline.rule, RULE);

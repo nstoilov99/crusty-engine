@@ -12,10 +12,11 @@
 //! A run must also leave the project as it found it: a windowed editor
 //! saves its layout and window on exit, which `--smoke` is to prevent.
 
-use crate::project::{Profile, build, changed_files, project_files, target_dir};
+use crate::process::{own_group, stop, wait};
+use crate::project::{Profile, build, changed_files, project_files, root, target_dir};
 use std::fs;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Under a virtual display, with lavapipe: Linux, where agents and CI run.
@@ -55,21 +56,21 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     if let Some(unknown) = args.first() {
         return Err(format!("smoke takes no argument, got '{unknown}'"));
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let out = target_dir(&root)?.join("smoke");
+    let root = root();
+    let out = target_dir(root)?.join("smoke");
     fs::create_dir_all(&out).map_err(crate::at(&out))?;
 
     let mut failed = 0;
     for run in &RUNS {
         println!("\n{}", run.name);
         let features: Vec<String> = run.features.iter().map(|f| f.to_string()).collect();
-        let client = build(&root, &features, Profile::Dev)?;
+        let client = build(root, &features, Profile::Dev)?;
         let log = out.join(format!("{}.log", run.name));
-        let before = project_files(&root)?;
+        let before = project_files(root)?;
         let started = Instant::now();
-        let mut outcome = windowed(&root, &client, run, &log, TIMEOUT)?;
+        let mut outcome = windowed(root, &client, run, &log, TIMEOUT)?;
         let seconds = started.elapsed().as_secs_f32();
-        let changed = changed_files(&before, &project_files(&root)?);
+        let changed = changed_files(&before, &project_files(root)?);
         if outcome.passed() && !changed.is_empty() {
             outcome = Outcome::Wrote(changed);
         }
@@ -171,50 +172,6 @@ fn windowed(
             Ok(Outcome::Hung)
         }
     }
-}
-
-/// The child's exit status, or `None` when it is still running after
-/// `timeout`.
-pub fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>, String> {
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            return Ok(Some(status));
-        }
-        if started.elapsed() >= timeout {
-            return Ok(None);
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
-/// Start the child in a process group of its own, so that [`stop`] can end
-/// the display server and the client with the wrapper that started them.
-#[cfg(unix)]
-pub fn own_group(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-}
-
-#[cfg(not(unix))]
-pub fn own_group(_: &mut Command) {}
-
-/// End the child and everything it started.
-pub fn stop(child: &mut Child) {
-    let id = child.id().to_string();
-    // Best effort either way: the run has failed already.
-    // `--`: without it procps reads the negative id as an option, kills
-    // nothing and reports success.
-    #[cfg(unix)]
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{id}")])
-        .status();
-    #[cfg(not(unix))]
-    let _ = Command::new("taskkill")
-        .args(["/PID", &id, "/T", "/F"])
-        .status();
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// The last `count` lines of the log that say something, indented.
