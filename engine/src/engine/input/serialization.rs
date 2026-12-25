@@ -32,7 +32,7 @@ pub fn save_action_map(map: &ActionMap, path: &Path) -> Result<(), Box<dyn std::
         std::fs::create_dir_all(parent)?;
     }
     let ron_str = ron::ser::to_string_pretty(map, Default::default())?;
-    std::fs::write(path, ron_str)?;
+    crate::engine::utils::atomic_file::atomic_write(path, ron_str)?;
     log::info!("Saved input bindings to {}", path.display());
     Ok(())
 }

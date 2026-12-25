@@ -82,7 +82,7 @@ impl WindowConfig {
     /// Save config to file
     pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let ron_str = ron::ser::to_string_pretty(self, Default::default())?;
-        fs::write(path, ron_str)?;
+        super::atomic_file::atomic_write(path, ron_str)?;
         Ok(())
     }
 

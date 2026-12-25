@@ -797,7 +797,7 @@ impl Keymap {
             return Ok(());
         }
         let s = ron::ser::to_string_pretty(&self.to_file(), Default::default())?;
-        std::fs::write(Self::path(), s)?;
+        crate::engine::utils::atomic_file::atomic_write(&Self::path(), s)?;
         Ok(())
     }
 }

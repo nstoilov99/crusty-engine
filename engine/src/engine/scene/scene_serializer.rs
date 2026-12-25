@@ -899,6 +899,21 @@ mod tests {
         ))
     }
 
+    #[test]
+    fn a_failed_save_keeps_the_old_scene() {
+        let dir = std::env::temp_dir().join("rust_engine_scene_failed_save");
+        let _ = fs::remove_dir_all(&dir);
+        // A folder in the way of the temp file.
+        let in_the_way = format!("main.scene.{}.tmp", std::process::id());
+        fs::create_dir_all(dir.join(in_the_way)).unwrap();
+        let path = dir.join("main.scene");
+        fs::write(&path, "old").unwrap();
+
+        assert!(save_scene(&World::new(), &path.to_string_lossy(), "New", &[]).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn guid_of(world: &World, entity: Entity) -> String {
         world.get::<&EntityGuid>(entity).unwrap().0.to_string()
     }

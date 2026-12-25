@@ -1,5 +1,6 @@
-//! Atomic file writes (Task 39.8 P6, ruling §5.6): configs, scenes and the
-//! assets the editor saves.
+//! Atomic file writes (Task 39.8 P6, ruling §5.6): the assets and settings
+//! the engine saves. Files that are only ever new or can be made again
+//! (templates, cooked collision, reports) do not need it.
 //!
 //! A write that fails halfway (a full disk) must not take the last good
 //! version of the file with it.
@@ -140,9 +141,6 @@ mod tests {
         // A folder in the way of the temp file.
         std::fs::create_dir(dir.join(format!("main.scene.{}.tmp", std::process::id()))).unwrap();
 
-        let world = hecs::World::new();
-        let path_text = path.to_string_lossy();
-        assert!(crate::engine::scene::save_scene(&world, &path_text, "New", &[]).is_err());
         assert!(atomic_write(&path, "new").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
         let _ = std::fs::remove_dir_all(&dir);

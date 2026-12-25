@@ -233,6 +233,8 @@ if let Some(selected) = editor_state.selected_entity {
   `close_document` there, its save to `save_secondary_editor` in `app.rs`, and its tab to
   `dock_crusty::is_document`. That gives it the dot on its tab, the question on close and its
   line in the exit dialog.
+- **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
+  keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 

@@ -407,7 +407,7 @@ pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
 
 /// Write a `Model` to a `.mesh` binary file (v2 format).
 pub fn write_mesh_binary(path: &Path, model: &Model) -> io::Result<()> {
-    std::fs::write(path, mesh_binary_bytes(model))
+    crate::engine::utils::atomic_file::atomic_write(path, mesh_binary_bytes(model))
 }
 
 /// Serialize a `Model` to `.mesh` (RMSH v2) bytes without touching disk.
@@ -1128,7 +1128,7 @@ fn export_materials(
 
         let ron_path = parent.join(format!("{}.material", prefix));
         let ron_text = ron::ser::to_string_pretty(&def, ron::ser::PrettyConfig::default())?;
-        std::fs::write(&ron_path, ron_text)?;
+        crate::engine::utils::atomic_file::atomic_write(&ron_path, ron_text)?;
         count += 1;
     }
 
