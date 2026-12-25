@@ -1194,7 +1194,9 @@ pub struct EntityRef {
 - **Debug builds have line tables only**, and dependencies have no debug
   info. Backtraces show file and line in the workspace's code, but a debugger
   shows no variables. For one build with them:
-  `CARGO_PROFILE_DEV_DEBUG=full cargo build -p game_client`. Build scripts
+  `CARGO_PROFILE_DEV_DEBUG=full cargo build -p game_client`. That leaves a
+  full-debug copy of the workspace's crates beside the normal one;
+  `cargo clean --workspace` removes both. Build scripts
   and proc macros have no debug info either way; they need
   `CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG=full` as well.
 

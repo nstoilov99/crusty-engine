@@ -3673,7 +3673,8 @@ an independent review for part 2.
   as `graph_scripting`'s does, would let a project leave it out.
 - **D5 CI lints the offline client and checks its dependencies** on Linux,
   for the dependencies of every system (`scripts/lint_offline_deps.sh`).
-  Its feature set has one name, `no-net-defaults`, which is also part of `default`.
+  Its feature set has one name, `base` (renamed in M12.2), which is also part
+  of `default`.
 - **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
   HUD without networking was built and never drew.
 
@@ -3719,9 +3720,12 @@ Gotchas.
   (`[profile.dev]` in the root `Cargo.toml`). The two patched crates in
   `crates/` are not workspace members, so they count as the rest.
 - **D2 A debugger no longer shows variables.** Whoever needs them sets
-  `CARGO_PROFILE_DEV_DEBUG=full` for that build. Rejected: a second profile,
-  which would be one more set of artifacts for the same thing.
+  `CARGO_PROFILE_DEV_DEBUG=full` for that build. It leaves a second copy of
+  the workspace's crates. Rejected: a second profile, which would compile
+  every dependency again too.
 - **D3 The optimisation levels are unchanged.** They were not measured.
+- **D4 M12.1's feature `base` is now `no-net-defaults`**: the export code calls
+  other features its base.
 
 **Acceptance**
 
