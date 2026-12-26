@@ -1388,8 +1388,10 @@ pub struct EntityRef {
   they stand before looking for a leak: when half of them were stuck on slopes, a
   tick took 9 ms instead of 6, because a blocked step costs twice as much.
 - **To split a tick into our code and the database**, profile the server
-  (`perf record -g -p <pid>`) and take the samples of the thread `wasm-…` that fall into the
-  6 ms after each 50 ms. Over the whole thread, the players' input calls count too.
+  (`sudo perf record -g -p <pid>`) and take the samples of the thread `wasm-…`. Fold
+  their times over the tick's 50 ms and keep the densest 6 ms: that is the tick, the
+  rest is mostly the players' input calls. Our code is the frames in
+  `perf-<pid>.map`; libc shows as `[unknown]` as well, so go by the file.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 

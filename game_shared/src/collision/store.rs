@@ -178,7 +178,8 @@ impl ChunkStore {
         for entry in std::fs::read_dir(dir).map_err(fail)? {
             let path = entry.map_err(fail)?.path();
             if path.extension().is_some_and(|e| e == "ccol") {
-                let inserted = store.insert_chunk(&std::fs::read(&path).map_err(fail)?);
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let inserted = store.insert_chunk(&bytes);
                 inserted.map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }

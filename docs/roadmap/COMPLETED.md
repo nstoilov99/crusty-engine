@@ -4234,11 +4234,12 @@ them to each other in one place. Every bar holds in every run. So:
 - **An area holds 250 players.** No crowd has to be split by layering, the far
   tier stays as it is, and M17 keeps its place after M13.
 - **No native movement worker.** The roadmap asks for one only if a bar fails.
-  Our code in WASM, most of it movement, is still the largest part of a tick, 60
-  to 68% of it in two profiles. But a tick takes 6 of its 50 ms, so there is
-  little to gain now.
-- **250 is what was decided on, not where it ends.** With 500 players every bar
-  held too, in one run of 3 minutes for each scenario. That is a look and no gate.
+  Our code in WASM is still the largest part of a tick, 57 and 63% of it in two
+  profiles of uniform-250. But a tick takes 6 of its 50 ms, so there is little
+  to gain now.
+- **250 is what was decided on, not where it ends.** With 500 players
+  uniform and hotspot held their bars too, in one run of 3 minutes each. That is
+  a look and no gate.
 
 **The bars** stand in `tools/xtask/src/server_gate.rs` too; change both.
 
@@ -4254,7 +4255,7 @@ to warm up. Every bar must hold in all three; nothing is averaged.
 | `move_tick` maximum | 50 ms | 7.5 ms | 7.1 ms | 7.0 ms | 7.2 ms |
 | Round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms | 4.1 ms |
 | Round trip p95 | 80 ms | 10.5 ms | 10.5 ms | 10.5 ms | 10.5 ms |
-| Memory growth | 10% (soak) | | | | 7.1% |
+| Memory growth | 10% (soak only) | 8.9% | 3.1% | 10.9% | 7.1% |
 
 | hotspot-250 | Bar | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|---|
@@ -4262,9 +4263,12 @@ to warm up. Every bar must hold in all three; nothing is averaged.
 | `move_tick` p95 | 40 ms | 5.7 ms | 5.7 ms | 5.8 ms |
 | Round trip p50 | 60 ms | 4.1 ms | 4.1 ms | 4.1 ms |
 | Round trip p95 | 150 ms | 10.3 ms | 10.4 ms | 10.4 ms |
-| Others each client has, least | 200 | 249 | 249 | 249 |
+| Others each client has, least | min(N − 1, 200) | 249 | 249 | 249 |
 | Their age p95 | 250 ms | 55 ms | 55 ms | 55 ms |
+| 20 s after dispersing: ticks per second | 19.5 | 20.0 | 20.0 | 20.0 |
 | 20 s after dispersing: `move_tick` p95 | 35 ms | 6.3 ms | 6.8 ms | 6.5 ms |
+| 20 s after dispersing: `move_tick` maximum | 50 ms | 6.8 ms | 7.2 ms | 6.9 ms |
+| 20 s after dispersing: round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms |
 | 20 s after dispersing: round trip p95 | 80 ms | 10.0 ms | 10.6 ms | 10.5 ms |
 
 | Others | Bar | Run 1 | Run 2 | Run 3 |
@@ -4274,12 +4278,16 @@ to warm up. Every bar must hold in all three; nothing is averaged.
 | Unexpected disconnects, all scenarios | 0 | 0 | 0 | 0 |
 | Pings returned, all scenarios | 99% | 100% | 100% | 100% |
 
-- Run 3 of churn-100 and thrash-50 was taken again: another session compiled on
-  the machine, and the command declared both void. No other run was repeated.
-- **Memory grows little after the start.** In a run of an hour it goes from 444
-  to 494 MiB in the first five minutes. After that the mean of every ten minutes
-  is between 467 and 481 MiB, a little higher at the end than in the middle. The
-  ticks stay the same from the first minute to the last (median 5.7 to 6.0 ms).
+- Run 3 of churn-100 and thrash-50 was taken again. Another session compiled on
+  the machine, so the command declared both void and ended with `FAILED`, though
+  both had held their bars. No other run of this gate was repeated.
+- **Memory: no steady leak, and what grows is not known.** The figure compares
+  two single samples of a value that jumps by 25 MiB within 30 s, so a short run
+  can read above 10%, as run 3 does. An hour of uniform-250 says more: from 444 to 494
+  MiB in the first five minutes, and after that the mean of every ten minutes is
+  between 467 and 481 MiB, a little higher at the end than in the middle. No 30
+  minutes of that part grew by more than 5%. The ticks stay the same from the first minute
+  to the last (median 5.7 to 6.0 ms).
 - With 500 players: `move_tick` p95 13.4 ms spread out and 12.1 ms in one
   place, round trip p95 24.6 and 31.2 ms, 499 others visible.
 
@@ -4296,18 +4304,27 @@ tables above are from the gate that was run again after it.
 |---|---|
 | The three-run tables, the soak result and the decision | **Verified live**, above |
 
-The tables were measured before two last changes: a restart of the module now
-keeps the inputs of walking players (#46), and the gate passes the bots the size of their
-square. Neither runs in a tick. Both were checked with the live tests and
-short runs.
+The tables were measured at commit `0f50fd2`. What came later does no extra work
+in a normal tick: the check of who is online keeps the inputs of walking players
+and runs once, in the first tick after a start (#46); the push that frees a
+sunk player ends earlier (#50); the bots stop on a panic and are passed the size
+of their square. The final tree passed the 23 live tests, and short runs of uniform-50 and
+hotspot-50 passed after the last change to the bots.
 
-**Review notes.** REVIEW
+**Review notes.** An independent agent (Opus) compared every number with the raw
+output, found the tables right and the decision to follow, and found these, all
+fixed: the WASM share was given as 60 to 68%, because frames of libc, which have
+no symbols, were counted as ours; the memory of the single runs was left out;
+some bars after dispersing were missing here, where they now stand; and
+ARCHITECTURE.md still named the roadmap section that this task removed.
 
 **Deferred ledger**
 
 - **Server and bots share one machine, so the network is not in these numbers.**
   Round trips of real players add their own way to the server. Hosting is
   chosen at the end of M17.
+- **What makes the server's memory rise in its first minutes** is not known. It
+  matters again when a server runs for days (M17).
 - **The gate runs on the Ubuntu machine only.** The owner's PC has background
   programs that use 1.3 cores, and the command allows 0.5.
 

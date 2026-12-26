@@ -431,8 +431,7 @@ the harness.
 
 ## M17: Server scale II
 
-**Track:** Server. **Depends on:** M13. If the M13 gate caps an area below
-250, this moves ahead of M15.
+**Track:** Server. **Depends on:** M13.
 
 **Goal:** thousands of players in one world, across databases, without the
 player noticing a border.
@@ -448,8 +447,8 @@ of this milestone. Hosting is chosen by the owner at the end.
 the middle of a fight, among bots, and nothing is lost.
 
 **Gate, on the agent machine:**
-- Four zone databases and 500 bots, with one zone held at the per-area
-  population M13 supports and the rest spread over the others. Each bot
+- Four zone databases and 500 bots, with one zone held at the 250 players
+  M13 supports per area and the rest spread over the others. Each bot
   crosses a seam at least 10 times in 10 minutes.
 - Every handoff carries a transfer id and ends as exactly one of committed
   or rolled back. No identity is active in two zones for longer than 1 s,
