@@ -5,7 +5,7 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
-use crate::engine::rendering::common::gpu_context::{present, GpuContext, InFlight};
+use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
@@ -261,6 +261,7 @@ impl RenderThread {
         // region over the fence ring because this reclaim is lazy: frame
         // N-3's fence is taken here, at the start of frame N).
         let mut fence_slots: [Option<InFlight<FramePacket>>; 3] = [None, None, None];
+        let mut presents = Presents::default();
         let mut needs_recreate = false;
         let palette_sync = config.palette_sync.clone();
 
@@ -717,7 +718,7 @@ impl RenderThread {
                             } else {
                                 palette_guard.set_gpu_flushed();
                                 unsafe { future.signal_finished() };
-                                match present(
+                                match presents.present(
                                     &submit_guard,
                                     future,
                                     gpu.queue.clone(),
@@ -872,7 +873,7 @@ impl RenderThread {
                     } else {
                         palette_guard.set_gpu_flushed();
                         unsafe { future.signal_finished() };
-                        match present(
+                        match presents.present(
                             &submit_guard,
                             future,
                             gpu.queue.clone(),

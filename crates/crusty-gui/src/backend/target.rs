@@ -28,12 +28,16 @@ use vulkano::command_buffer::{
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
-use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
+use vulkano::render_pass::{
+    AttachmentLoadOp, Framebuffer, FramebufferCreateInfo, RenderPass, Subpass,
+};
 
 use crate::paint::{Mesh, PaintCmd, Tessellator};
 use crate::text::TextRenderer;
 
-use super::vulkano::{BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer};
+use super::vulkano::{
+    BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer, ui_render_pass,
+};
 
 /// Renders UI paint lists into caller-owned images, one command buffer per
 /// frame. Owns per-target GPU resources (texture registry, blur targets,
@@ -89,39 +93,9 @@ impl TargetRenderer {
         cmd_alloc: Arc<StandardCommandBufferAllocator>,
         format: Format,
     ) -> Self {
-        let render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: format,
-                    samples: 1,
-                    load_op: Load,
-                    store_op: Store,
-                },
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {},
-            },
-        )
-        .expect("failed to create target render pass");
+        let render_pass = ui_render_pass(&device, format, AttachmentLoadOp::Load);
 
-        let clear_render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: format,
-                    samples: 1,
-                    load_op: Clear,
-                    store_op: Store,
-                },
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {},
-            },
-        )
-        .expect("failed to create clearing target render pass");
+        let clear_render_pass = ui_render_pass(&device, format, AttachmentLoadOp::Clear);
 
         // Starts at 1×1; the first `render` resizes it to the real target.
         let offscreen = OffscreenTargets::with_allocator(

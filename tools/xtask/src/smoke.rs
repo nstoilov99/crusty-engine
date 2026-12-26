@@ -4,7 +4,8 @@
 //! `verify` draws without a window, so it cannot see a broken swapchain, a
 //! resize that the renderer does not follow, or a window that will not
 //! open. This runs the client with `--smoke --validate` (see
-//! `game_client/src/smoke.rs`): 120 frames, one resize, and an exit code.
+//! `game_client/src/smoke.rs`): 120 frames, one resize, and an exit code. The
+//! validation layer checks synchronisation too (`LAYER_SETTINGS`).
 //!
 //! On Linux the window is on a virtual display (`xvfb-run`) and the loader
 //! is pinned to Mesa's lavapipe, as it is for `verify`, so it needs no
@@ -26,6 +27,13 @@ const VIRTUAL_DISPLAY: bool = cfg!(target_os = "linux");
 /// A healthy run takes a few seconds. One that is still going after this
 /// long is waiting for something that will not come.
 const TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Settings of the validation layer: it also looks for a command that does not
+/// wait for the one whose result it uses. lavapipe runs one after the other, so
+/// nothing else here would notice. In a window, because a headless run waits
+/// for each frame, which hides what is missing between two of them.
+const LAYER_SETTINGS: &str = "khronos_validation.validate_sync = true\n\
+                              khronos_validation.sync_queue_submit = true\n";
 
 /// The virtual screen, in `Xvfb`'s own words.
 const SCREEN: &str = "-screen 0 1920x1080x24";
@@ -68,6 +76,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let root = root();
     let out = target_dir(root)?.join("smoke");
     fs::create_dir_all(&out).map_err(crate::at(&out))?;
+    let layer_settings = out.join("vk_layer_settings.txt");
+    fs::write(&layer_settings, LAYER_SETTINGS).map_err(crate::at(&layer_settings))?;
 
     let mut failed = 0;
     for run in &RUNS {
@@ -77,7 +87,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         let log = out.join(format!("{}.log", run.name));
         let before = project_files(root)?;
         let started = Instant::now();
-        let mut outcome = windowed(root, &client, run, &log, TIMEOUT)?;
+        let mut outcome = windowed(root, &client, run, &log, &layer_settings, TIMEOUT)?;
         let seconds = started.elapsed().as_secs_f32();
         let changed = changed_files(&before, &project_files(root)?);
         if outcome.passed() && !changed.is_empty() {
@@ -144,6 +154,7 @@ fn windowed(
     client: &Path,
     run: &Run,
     log: &Path,
+    layer_settings: &Path,
     timeout: Duration,
 ) -> Result<Outcome, String> {
     let line = command_line(client, run, VIRTUAL_DISPLAY);
@@ -151,6 +162,7 @@ fn windowed(
     let mut command = Command::new(&line[0]);
     // The client finds `content/` from the working directory.
     command.current_dir(root).args(&line[1..]);
+    command.env("VK_LAYER_SETTINGS_PATH", layer_settings);
     command.stdin(Stdio::null());
     command.stdout(file.try_clone().map_err(crate::at(log))?);
     command.stderr(file);

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::backend::vulkano::{
-    BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer,
+    BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer, ui_render_pass,
 };
 use crate::paint::{Mesh, PaintCmd, Tessellator};
 use crate::text::TextRenderer;
@@ -35,7 +35,9 @@ use vulkano::device::{
 use vulkano::image::ImageUsage;
 use vulkano::image::view::ImageView;
 use vulkano::instance::{Instance, InstanceCreateFlags, InstanceCreateInfo};
-use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
+use vulkano::render_pass::{
+    AttachmentLoadOp, Framebuffer, FramebufferCreateInfo, RenderPass, Subpass,
+};
 use vulkano::swapchain::{
     CompositeAlpha, PresentMode, Surface, Swapchain, SwapchainCreateInfo, SwapchainPresentInfo,
     acquire_next_image,
@@ -290,22 +292,8 @@ impl WindowRenderer {
             .expect("failed to create swapchain")
         };
 
-        let render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: swapchain.image_format(),
-                    samples: 1,
-                    load_op: Clear,
-                    store_op: Store,
-                },
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {},
-            },
-        )
-        .expect("failed to create render pass");
+        let render_pass =
+            ui_render_pass(&device, swapchain.image_format(), AttachmentLoadOp::Clear);
 
         let framebuffers = build_framebuffers(&images, &render_pass);
 

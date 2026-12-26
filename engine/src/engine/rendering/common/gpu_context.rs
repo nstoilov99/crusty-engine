@@ -7,13 +7,14 @@
 use crate::engine::core::{DeviceCaps, LogicalDeviceContext};
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::GeometryStore;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::swapchain::{PresentFuture, SwapchainPresentInfo};
-use vulkano::sync::future::FenceSignalFuture;
+use vulkano::sync::future::{FenceSignalFuture, SemaphoreSignalFuture, SubmitAnyBuilder};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
 
@@ -35,38 +36,58 @@ pub fn lock_queue_submit() -> MutexGuard<'static, ()> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Presents after `future` and returns the fence to wait on. `_submit` is the
-/// guard from [`lock_queue_submit`]: this submits to the queue twice.
-///
-/// The present is flushed before the fence is attached. With
-/// `then_swapchain_present(..).then_signal_fence_and_flush()`, vulkano 0.35
-/// does not record that a present was sent when the driver rejects it, and
-/// sends it again from each of the two futures it then drops. The image is no
-/// longer acquired by then, which is a validation error. `crusty-gui`, which
-/// does not depend on the engine, does the same in its `WindowRenderer`.
-pub fn present<F: GpuFuture>(
-    _submit: &MutexGuard<'static, ()>,
-    future: F,
-    queue: Arc<Queue>,
-    info: SwapchainPresentInfo,
-) -> Result<FenceSignalFuture<PresentFuture<F>>, Validated<VulkanError>> {
-    let present = future.then_swapchain_present(queue, info);
-    present.flush()?;
-    present.then_signal_fence_and_flush()
+/// The semaphores of a window's presents, by the swapchain image presented. One
+/// may signal again only once its present is over, and nothing says that before
+/// its image is acquired once more: it is kept until the image's next present.
+#[derive(Default)]
+pub struct Presents(HashMap<u32, SubmitAnyBuilder>);
+
+impl Presents {
+    /// Presents after `future` and returns the fence to wait on. `_submit` is the
+    /// guard from [`lock_queue_submit`]: this submits to the queue three times.
+    ///
+    /// The present waits for a semaphore, which signals once all that was
+    /// submitted before it is done. Without one, which is what vulkano 0.35 does
+    /// if not told, the screen may read an image that is still being drawn.
+    ///
+    /// The present is flushed before the fence is attached. With
+    /// `then_swapchain_present(..).then_signal_fence_and_flush()`, vulkano 0.35
+    /// does not record that a present was sent when the driver rejects it, and
+    /// sends it again from each of the two futures it then drops. The image is no
+    /// longer acquired by then, which is a validation error. `crusty-gui`, which
+    /// does not depend on the engine, does the same in its `WindowRenderer`.
+    pub fn present(
+        &mut self,
+        _submit: &MutexGuard<'static, ()>,
+        future: Box<dyn GpuFuture>,
+        queue: Arc<Queue>,
+        info: SwapchainPresentInfo,
+    ) -> Result<PresentFence, Validated<VulkanError>> {
+        let future = future.then_signal_semaphore_and_flush()?;
+        // SAFETY: flushed, so this submits nothing and gives the semaphore.
+        let semaphore = unsafe { future.build_submission() }?;
+        self.0.insert(info.image_index, semaphore);
+        let present = future.then_swapchain_present(queue, info);
+        present.flush()?;
+        present.then_signal_fence_and_flush()
+    }
 }
+
+/// Signals when a frame is drawn and its present was carried out.
+pub type PresentFence = FenceSignalFuture<PresentFuture<SemaphoreSignalFuture<Box<dyn GpuFuture>>>>;
 
 /// A presented frame the GPU may still be drawing, and what must stay alive
 /// until then: vulkano keeps the buffers of a command buffer alive, but it does
 /// not know our meshes. Dropped without a wait, the fence goes first and waits
 /// itself.
 pub struct InFlight<T> {
-    fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
+    fence: PresentFence,
     held: T,
 }
 
 impl<T> InFlight<T> {
-    /// `fence` is what [`present`] returned.
-    pub fn new(fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>, held: T) -> Self {
+    /// `fence` is what [`Presents::present`] returned.
+    pub fn new(fence: PresentFence, held: T) -> Self {
         Self { fence, held }
     }
 
