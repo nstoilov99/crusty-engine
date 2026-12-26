@@ -1304,8 +1304,12 @@ pub struct EntityRef {
   ask `Device::descriptor_set_layout_support` about the real layout.
 - **Memory the CPU writes is not written again while a queued packet or a
   frame on the GPU can still read it:** uniforms, instances, staging memory,
-  material parameters. Give each frame in flight its own region, like the
-  palette ring, or make a new buffer. Nothing reports a mistake. The render
+  material parameters. Make a new buffer, or a ring of regions. How many depends
+  on who writes. The render thread needs one for each of its 3 fence slots,
+  because it frees a slot before it records into it. The main thread needs one
+  more, like the palette ring's 4: a slot is freed only when the next packet
+  arrives, and with 3 regions the main thread would wait for a packet it has
+  not sent yet. Nothing reports a mistake. The render
   thread signals a frame finished right after the flush, so vulkano sees no
   conflict although the GPU still reads, and a headless run waits for each
   frame, so `verify` cannot show it. It shows on a real GPU, as a late camera

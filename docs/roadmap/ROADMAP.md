@@ -465,8 +465,8 @@ anything is replaced.
   shadow map, the editor's previews and thumbnails keep theirs.
 - **Position from depth.** The position target goes. Lighting and SSAO rebuild
   the position relative to the camera, with matrices from a uniform buffer that
-  has a region for each frame in flight: one more does not fit in the guaranteed
-  128 bytes of push constants.
+  the render thread writes, a region for each of its fence slots: one more
+  matrix does not fit in the guaranteed 128 bytes of push constants.
   Background pixels are found by their depth and get a rule of their own; today
   they read the world origin.
 - The vertex shaders subtract the camera's position from the instance's and
@@ -480,8 +480,8 @@ origin, and the 16 km gate (M16).
 
 **Depends on:** M14.1.
 
-**Risk:** the old renderer's position is off by up to 4 mm in the reference
-scene, which moves its soft shadow edges. The right image may therefore leave
+**Risk:** the old renderer's position is off by up to 8 mm in the reference
+scene (4 mm within 16 m of the origin), which moves its soft shadow edges. The right image may therefore leave
 the tolerance of its pre-M14 golden. The old error is not reproduced to stay
 within it: the PR shows the difference, and the owner decides. The owner also
 decides when a single pass gets slower than `bench --check` allows while the
