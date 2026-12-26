@@ -50,15 +50,10 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
     let mut x = rect.min.x + 8.0;
 
-    // ── panel toggle chips (icon + label, per the mockup). The last flag
-    // says whether the icon has colours of its own (`docs/editor-ui-style.md`
-    // ▸ Drawing an icon in a panel); the others take the text colour.
+    // ── panel toggle chips (icon + label, per the mockup)
     for tab in BOTTOM_PANELS {
-        let (label, icon, own_colors) = match tab {
-            EditorTab::AssetBrowser => ("Assets", "grid-view", false),
-            EditorTab::Console => ("Console", "list-view", false),
-            EditorTab::Profiler => ("Profiler", "profiler", true),
-            _ => unreachable!("a bottom panel without a chip"),
+        let Some((label, icon, own_colors)) = chip_look(&tab) else {
+            continue;
         };
         let errors = if tab == EditorTab::Console {
             ctx.error_count
@@ -144,6 +139,18 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     );
 
     field_resp.clicked
+}
+
+/// Label and icon of a bottom panel's chip. The flag says whether the icon has
+/// colours of its own (`docs/editor-ui-style.md` ▸ Drawing an icon in a panel);
+/// the others take the text colour.
+fn chip_look(tab: &EditorTab) -> Option<(&'static str, &'static str, bool)> {
+    match tab {
+        EditorTab::AssetBrowser => Some(("Assets", "grid-view", false)),
+        EditorTab::Console => Some(("Console", "list-view", false)),
+        EditorTab::Profiler => Some(("Profiler", "profiler", true)),
+        _ => None,
+    }
 }
 
 /// What one panel toggle chip shows.
@@ -289,4 +296,16 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
     ui.painter()
         .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
         .x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bottom_panel_has_a_chip() {
+        for tab in BOTTOM_PANELS {
+            assert!(chip_look(&tab).is_some(), "{tab:?}");
+        }
+    }
 }
