@@ -1137,12 +1137,13 @@ pub struct EntityRef {
 ## Smoke Test Gotchas (M11.5)
 
 - **Run it.** `cargo xtask smoke` builds the game and the editor and runs
-  each in a window with `--smoke --validate`. It exits 0 when both passed, 1
+  the game, the game with a streamed world, and the editor in a window with
+  `--smoke --validate`. It exits 0 when both passed, 1
   when a run failed and 2 when it could not run at all (a failed build, no
   `xvfb-run`). On Linux it needs `xvfb` and `libxkbcommon-x11-0`; winit
   loads the second at run time, so the build does not ask for it.
 - **Read a failure.** The last 15 lines of the client's output are printed
-  and the whole log is `target/smoke/<game|editor>.log` (in CI, the `smoke`
+  and the whole log is `target/smoke/<game|world|editor>.log` (in CI, the `smoke`
   artifact). The client's last line is `Error: smoke: …` and says which
   check failed: the window "stayed" its size, "no swapchain was made for
   it", "no frame was presented to it", "the render thread stopped", or the
@@ -1346,8 +1347,8 @@ pub struct EntityRef {
   frame on the GPU can still read it:** uniforms, instances, staging memory,
   material parameters. Make a new buffer, or a ring of regions,
   or give the memory an owner that a packet or a `PreviewPass` holds by `Arc`,
-  as `MeshGeometry` has: the render thread drops a packet only after its fence. How many depends
-  on who writes. The render thread needs one for each of its 3 fence slots,
+  as `MeshGeometry` has: the render thread drops a packet only after its fence.
+  How many depends on who writes. The render thread needs one for each of its 3 fence slots,
   because it frees a slot before it records into it. The main thread needs one
   more, like the palette ring's 4: a slot is freed only when the next packet
   arrives, and with 3 regions the main thread would wait for a packet it has
@@ -1356,6 +1357,15 @@ pub struct EntityRef {
   conflict although the GPU still reads, and a headless run waits for each
   frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
   or a broken mesh. Test the code that hands out the regions.
+
+- **Whoever draws a mesh holds its `Arc<MeshGeometry>` until the GPU is done.**
+  Its range of the shared block goes to the next mesh as soon as the last one is
+  dropped. vulkano keeps the block alive, not the range, so a holder that lets go
+  early draws another mesh's triangles and nothing reports it.
+- **Upload with a barrier of your own.** vulkano's builder orders a copy only
+  before the commands after it in the same command buffer. Between two
+  submissions it relies on the futures, which the render thread ends right after
+  each flush. `geometry_store.rs` shows how.
 
 ## Local Server Gotchas (M12.5)
 

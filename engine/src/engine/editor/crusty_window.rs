@@ -19,8 +19,7 @@ use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use vulkano::swapchain::{self, PresentFuture, Surface, Swapchain, SwapchainPresentInfo};
-use vulkano::sync::future::FenceSignalFuture;
+use vulkano::swapchain::{self, Surface, Swapchain, SwapchainPresentInfo};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
 use winit::dpi::PhysicalPosition;
@@ -31,7 +30,7 @@ use super::dock_crusty::{self, DockArea};
 use super::dock_layout::EditorTab;
 use crate::engine::core::swapchain::{create_swapchain, recreate_swapchain};
 use crate::engine::gui::crusty::{CrustyGui, CrustyRenderer};
-use crate::engine::rendering::common::gpu_context::present;
+use crate::engine::rendering::common::gpu_context::{present, InFlight};
 use crate::engine::rendering::frame_packet::PreviewPass;
 
 /// Request to spawn a float window for a torn-off tab, produced by the main
@@ -58,10 +57,8 @@ pub struct CrustyFloatWindow {
     swapchain: Arc<Swapchain>,
     images: Vec<Arc<Image>>,
     recreate_swapchain: bool,
-    previous_frame_end: Option<FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>>,
-    /// The previews that frame draws. After it, so that a window that closes
-    /// waits for the frame before it lets go of their meshes.
-    previous_previews: Vec<PreviewPass>,
+    /// The last frame, with the previews it draws.
+    previous_frame: Option<InFlight<Vec<PreviewPass>>>,
     pub gui: CrustyGui,
     renderer: CrustyRenderer,
     /// This window's own icon uploads (TextureIds are registry-local).
@@ -145,8 +142,7 @@ impl CrustyFloatWindow {
             swapchain,
             images,
             recreate_swapchain: false,
-            previous_frame_end: None,
-            previous_previews: Vec::new(),
+            previous_frame: None,
             gui,
             renderer,
             icons,
@@ -269,26 +265,26 @@ impl CrustyFloatWindow {
     /// Register or re-point a mesh-preview render target with this window's
     /// private texture registry. Returns the registry-local id.
     ///
-    /// `has_cb` = this window executes the key's preview render CB this
-    /// frame. A view is only (re)bound when that CB is chained in the same
+    /// `has_preview` = this window submits the key's preview this frame. A
+    /// view is only (re)bound when that preview is chained in the same
     /// submission — a freshly created/resized target is still in Undefined
-    /// layout, and sampling it without its render CB is a validation panic.
-    /// Without the CB we keep sampling the previous view (valid layout).
+    /// layout, and sampling it before it is drawn is a validation panic.
+    /// Without the preview we keep sampling the previous view (valid layout).
     pub fn ensure_mesh_texture(
         &mut self,
         key: &str,
         view: Arc<ImageView>,
-        has_cb: bool,
+        has_preview: bool,
     ) -> Option<TextureId> {
         match self.mesh_textures.get_mut(key) {
             Some((id, stored)) => {
-                if !Arc::ptr_eq(stored, &view) && has_cb {
+                if !Arc::ptr_eq(stored, &view) && has_preview {
                     self.renderer.update_native_texture(*id, view.clone());
                     *stored = view;
                 }
                 Some(*id)
             }
-            None if has_cb => {
+            None if has_preview => {
                 let id = self.renderer.register_native_texture(view.clone());
                 self.mesh_textures.insert(key.to_string(), (id, view));
                 Some(id)
@@ -444,12 +440,11 @@ impl CrustyFloatWindow {
         // At most one float frame in flight: frames here are pumped from
         // OS modal move/resize loops, where an unbounded backlog of pending
         // presents on the shared queue can wedge a later flush for good.
-        if let Some(prev) = self.previous_frame_end.take() {
-            if prev.wait(Some(Duration::from_secs(1))).is_err() {
-                self.previous_frame_end = Some(prev);
+        if let Some(previous) = &self.previous_frame {
+            if !previous.done_within(Duration::from_secs(1)) {
                 return Ok(());
             }
-            self.previous_previews.clear();
+            self.previous_frame = None;
         }
         if self.recreate_swapchain {
             match recreate_swapchain(device.clone(), self.surface.clone(), self.swapchain.clone()) {
@@ -518,7 +513,7 @@ impl CrustyFloatWindow {
             queue.with(|mut q| q.wait_idle()).ok();
             return Ok(());
         }
-        // SAFETY: flush succeeded — all CBs submitted.
+        // SAFETY: flush succeeded — all command buffers submitted.
         unsafe { future.signal_finished() };
 
         match present(
@@ -528,8 +523,7 @@ impl CrustyFloatWindow {
             SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
         ) {
             Ok(f) => {
-                self.previous_frame_end = Some(f);
-                self.previous_previews = previews;
+                self.previous_frame = Some(InFlight::new(f, previews));
             }
             Err(e) => {
                 log::warn!("crusty float window present failed: {e:?}");

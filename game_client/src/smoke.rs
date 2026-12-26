@@ -4,7 +4,8 @@
 //! unattended could tell whether the window path still works. With
 //! `--smoke` the client draws [`FRAMES`] frames in a real window, asks the
 //! window for another size on the way, and leaves. The exit code is the
-//! verdict: `cargo xtask smoke` runs it for the game and for the editor.
+//! verdict: `cargo xtask smoke` runs it for the game, for a streamed
+//! world and for the editor.
 //!
 //! It passes when all of this holds at the end:
 //!
@@ -12,7 +13,9 @@
 //! - the render thread is alive and reported no failure
 //!   (`RenderHealth`: most of its failures reach nobody otherwise);
 //! - the window took another size, a swapchain of that size was made for
-//!   it, and frames were presented to that swapchain.
+//!   it, and frames were presented to that swapchain;
+//! - when the game shows a streamed world, cells of it were unloaded. The
+//!   run moves the point the world is streamed around, not the camera.
 //!
 //! With `--validate`, a validation error fails the run as any other run
 //! (`main`).
@@ -373,6 +376,23 @@ mod tests {
         }
     }
 
+    /// A run whose world has `cells(frame)` loaded.
+    fn run_through(cells: fn(u64) -> HashSet<IVec2>) -> Result<String, String> {
+        let mut smoke = Smoke::default();
+        let mut window = START;
+        loop {
+            smoke.streamed(cells(smoke.frame));
+            match smoke.after_frame(window, &rendered(smoke.frame)) {
+                Next::Continue => {}
+                Next::Resize(asked) => {
+                    window = asked;
+                    smoke.swapchain_recreated(asked);
+                }
+                Next::Leave => return smoke.verdict(window, &rendered(FRAMES)),
+            }
+        }
+    }
+
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| arg.to_string()).collect()
     }
@@ -411,6 +431,38 @@ mod tests {
         let done = run(true, Some(SMALLER), true).expect("passes");
         assert!(done.contains("from 1280x720 to 1120x630"), "{done}");
         assert!(done.contains("frames were presented to it"), "{done}");
+    }
+
+    #[test]
+    fn a_world_has_to_lose_a_cell() {
+        // One cell stays, another comes at frame 10 and goes at frame 20.
+        let done = run_through(|frame| {
+            let mut cells = HashSet::from([IVec2::ZERO]);
+            cells.extend((10..20).contains(&frame).then_some(IVec2::X));
+            cells
+        })
+        .expect("passes");
+        assert!(
+            done.ends_with("; 2 cells were streamed in and 1 out"),
+            "{done}"
+        );
+        let error = run_through(|_| HashSet::from([IVec2::ZERO])).expect_err("nothing goes");
+        assert!(error.contains("no cell"), "{error}");
+    }
+
+    /// Far enough that the cells around the start go, and back again.
+    #[test]
+    fn the_travel_goes_out_and_comes_back() {
+        let at = |frame| {
+            Smoke {
+                frame,
+                ..Default::default()
+            }
+            .travel()
+        };
+        assert_eq!(at(0), Vec3::ZERO);
+        assert_eq!(at(FRAMES / 2), Vec3::X * TRAVEL);
+        assert_eq!(at(FRAMES), Vec3::ZERO);
     }
 
     #[test]

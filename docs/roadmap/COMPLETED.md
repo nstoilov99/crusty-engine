@@ -4499,6 +4499,70 @@ merged, and the PRs had the usual three reviewers.
 - **SSAO that samples beyond the screen's edge reads the opposite edge.** As it
   was; for M15, with the lighting.
 
+### M14.3 Shared geometry
+**Status:** ✅ **Complete** (2026-12-26), in [#60](https://github.com/nstoilov99/crusty-engine/pull/60) (whoever reads a mesh holds
+it) and [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (shared blocks).
+
+**Goal:** all meshes live in a few large buffers, so one draw can reach many
+of them.
+
+**What changed**
+
+- **Blocks:** 262,144 vertices (20 MiB) and 1,048,576 indices (4 MiB) each, in
+  device memory only. A full pool gets another block, a mesh larger than a block
+  gets one of its own, and an emptied block is freed.
+- **A mesh's memory belongs to its `Arc<MeshGeometry>`.** The mesh's slot, every
+  packet and every preview pass that draws it hold one, and a packet is dropped
+  only when its frame is done on the GPU. The range is free when the last one
+  goes. No frame counter, no time-out.
+- **Uploads** wait in the `GeometryStore`, not in a packet, so a dropped packet
+  loses none. They hold their mesh weakly: one that is unloaded before its copy
+  is not copied. Staging memory is one buffer per mesh, freed once the copy's
+  fence has signalled.
+- **`cargo xtask smoke` has a third run,** `world`: the game with the greybox
+  scene, whose cells are streamed out and in again while it draws.
+
+**Memory.** `verify` counts 12 to 25 MB more per scene: a block is 25 MB, and none
+of the scenes fills one. The space is there for the next meshes.
+
+**On the RTX 5080** (p50 in ms, against the renderer of M14.2 in the same session)
+
+@@PC@@
+
+**Decisions**
+
+- **The copy is a submission of its own,** just before the frame's, and not a part
+  of the frame's command buffer as planned. vulkano makes a copied range visible
+  only to draws in the same command buffer. A mesh that is culled in the frame
+  that uploads it is drawn first by a later one, and nothing would connect the
+  two. The copy now ends with a barrier that covers all later vertex and index
+  reads.
+- **`ash` is a direct dependency now.** vulkano submits only command buffers of
+  its own builder, which cannot record that barrier. `ash` was in the tree
+  already, under vulkano, in the same version.
+- **A preview leaves out a mesh whose copy is not done.** It may be submitted
+  before the frame that makes the copy. The mesh appears a frame or two later.
+
+| Acceptance | |
+|---|---|
+| Images unchanged, byte for byte | ✅ All scenarios; only the memory counter moved |
+| No reuse while a packet, a preview or a frame holds the range | ✅ Test: a range is free only after its last holder |
+| A range given to another mesh while its upload waits ends with the second mesh | ✅ Test on a device, read back |
+| Staging memory is not reused early | ✅ It is never reused: freed after its fence |
+| No overlap in a long random run; an emptied block is given back | ✅ Tests, 20,000 steps |
+| The greybox world loaded, drawn and unloaded twice gives its bytes back | ✅ `streaming_acceptance` |
+| A smoke run that streams cells, with the validation layer | ✅ 47 cells in and 18 out, no message |
+
+**Review:** independent agents read both branches before they were merged, and the
+PRs had the usual three reviewers.
+
+**Deferred ledger**
+
+- **A minimised window keeps the meshes of its last three frames** until it draws
+  again, because their packets wait in the fence slots.
+- **Gaps are not closed.** A block with one small mesh left in it stays. Out of
+  scope for M14; `verify`'s memory counter would show it.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

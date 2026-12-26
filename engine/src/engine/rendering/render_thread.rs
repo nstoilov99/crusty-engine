@@ -5,7 +5,7 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
-use crate::engine::rendering::common::gpu_context::{present, GpuContext};
+use crate::engine::rendering::common::gpu_context::{present, GpuContext, InFlight};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
@@ -19,10 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::AllocationCreateInfo;
-use vulkano::swapchain::{
-    acquire_next_image, PresentFuture, Surface, Swapchain, SwapchainPresentInfo,
-};
-use vulkano::sync::future::FenceSignalFuture;
+use vulkano::swapchain::{acquire_next_image, Surface, Swapchain, SwapchainPresentInfo};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
 
@@ -259,7 +256,7 @@ impl RenderThread {
         // palette ring region (regions rotate `frame_number % 4` — one slack
         // region over the fence ring because this reclaim is lazy: frame
         // N-3's fence is taken here, at the start of frame N).
-        let mut fence_slots: [Option<InFlight>; 3] = [None, None, None];
+        let mut fence_slots: [Option<InFlight<FramePacket>>; 3] = [None, None, None];
         let mut needs_recreate = false;
         let palette_sync = config.palette_sync.clone();
 
@@ -744,7 +741,7 @@ impl RenderThread {
                     };
 
                     if let Some(fence) = submit_result {
-                        fence_slots[slot] = Some(InFlight { fence, packet });
+                        fence_slots[slot] = Some(InFlight::new(fence, packet));
                         palette_guard.disarm();
                     }
                 }
@@ -872,7 +869,7 @@ impl RenderThread {
                         ) {
                             Ok(f) => {
                                 health.count_presented();
-                                fence_slots[slot] = Some(InFlight { fence: f, packet });
+                                fence_slots[slot] = Some(InFlight::new(f, packet));
                                 palette_guard.disarm();
                             }
                             Err(Validated::Error(VulkanError::OutOfDate)) => {
@@ -1012,25 +1009,6 @@ enum Target {
         image: Arc<Image>,
         capture_frames: Vec<u64>,
     },
-}
-
-/// A presented frame the GPU may still be drawing. Its packet stays alive until
-/// then, and with it every `Arc<MeshGeometry>` the frame reads: vulkano keeps
-/// the buffers of a command buffer alive, but it does not know our meshes.
-struct InFlight {
-    fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
-    packet: FramePacket,
-}
-
-impl InFlight {
-    /// Blocks until the GPU is done, and hands the packet back.
-    fn wait(self) -> FramePacket {
-        if let Err(e) = self.fence.wait(None) {
-            // In practice a lost device, on which nothing runs any more.
-            log::error!("render_thread: waiting for a frame failed: {e:?}");
-        }
-        self.packet
-    }
 }
 
 /// Sends `FrameFinished` for one packet when dropped (headless only:

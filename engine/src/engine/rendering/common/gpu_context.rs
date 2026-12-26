@@ -8,6 +8,7 @@ use crate::engine::core::DeviceCaps;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::GeometryStore;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::{Device, Queue};
@@ -52,6 +53,36 @@ pub fn present<F: GpuFuture>(
     let present = future.then_swapchain_present(queue, info);
     present.flush()?;
     present.then_signal_fence_and_flush()
+}
+
+/// A presented frame the GPU may still be drawing, and what must stay alive
+/// until then: vulkano keeps the buffers of a command buffer alive, but it does
+/// not know our meshes. Dropped without a wait, the fence goes first and waits
+/// itself.
+pub struct InFlight<T> {
+    fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
+    held: T,
+}
+
+impl<T> InFlight<T> {
+    /// `fence` is what [`present`] returned.
+    pub fn new(fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>, held: T) -> Self {
+        Self { fence, held }
+    }
+
+    /// Blocks until the GPU is done, and hands back what was held.
+    pub fn wait(self) -> T {
+        if let Err(e) = self.fence.wait(None) {
+            // In practice a lost device, on which nothing runs any more.
+            log::error!("waiting for a frame failed: {e:?}");
+        }
+        self.held
+    }
+
+    /// Blocks for `timeout` at most. True when the GPU is done.
+    pub fn done_within(&self, timeout: Duration) -> bool {
+        self.fence.wait(Some(timeout)).is_ok()
+    }
 }
 
 pub struct GpuContext {

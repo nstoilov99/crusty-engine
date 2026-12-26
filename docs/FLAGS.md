@@ -13,7 +13,7 @@ cargo run --features editor
 ## Smoke run
 
 ```bash
-cargo xtask smoke                              # both builds, the usual way
+cargo xtask smoke                              # all three runs, the usual way
 cargo run -p game_client -- --smoke --validate # one run by hand
 ```
 

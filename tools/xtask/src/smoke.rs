@@ -1,4 +1,5 @@
-//! `cargo xtask smoke`: the game and the editor, each in a real window.
+//! `cargo xtask smoke`: the game, a streamed world and the editor, each in a
+//! real window.
 //!
 //! `verify` draws without a window, so it cannot see a broken swapchain, a
 //! resize that the renderer does not follow, or a window that will not

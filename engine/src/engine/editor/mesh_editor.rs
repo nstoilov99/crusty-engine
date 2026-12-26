@@ -77,7 +77,7 @@ impl MeshPreviewRenderer {
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         // Use the single_pass_renderpass! macro which defaults final_layout
-        // to ColorAttachmentOptimal. The preview CB and the UI CB are chained
+        // to ColorAttachmentOptimal. The preview and the UI are chained
         // in the same submission, so vulkano's AutoCommandBufferBuilder
         // detects the layout mismatch (ColorAttachmentOptimal →
         // ShaderReadOnlyOptimal) and inserts a pipeline barrier with
