@@ -1277,13 +1277,19 @@ pub struct EntityRef {
   the checkout; removing a worktree removes it.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
-- **Its server accepts no login of another one.** `server/publish.ps1`,
-  `scripts/host_local.ps1` and the editor's listen server use your normal
-  login and a server on port 3000; against this one they get a 401. Publish
-  again with `cargo xtask host`.
-- **A client keeps one login per module name, whatever the server**, and
-  deletes it when a server refuses it. Join with `--net-id`, as the printed
-  command does, or the login for another server's module of that name is gone.
+- **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
+  Listen Server, and MP Server in the build dialog when its address is this
+  machine. `server/publish.ps1` is for a server elsewhere.
+- **Its server accepts no login of another one.** A `spacetime` command with
+  your normal login gets a 401. An editor layout saved before this may still
+  name port 3000: that starts a second server there, or fails if one of yours
+  is on it. Set the port to 3100 in the play settings.
+- **A client keeps one login per module name and local port**, and one for all
+  servers elsewhere (`credentials_key` in `game_client_net`); `--net-id <name>`
+  keeps a separate one. Two clients with one login put each other out of the
+  world, the editor included: give a second one a `--net-id`. When a server refuses it, the client takes a new one
+  and is a new player there. So two checkouts that take turns on one port lose
+  each other's players: give one of them another `--port`.
 - **On Windows a child inherits handles you never see.** cargo passes its own
   output on beside the copies xtask uses, so a server that is to stay must get
   none of them (`detach` in `spacetime.rs`), or whoever reads the output waits
@@ -1297,11 +1303,12 @@ pub struct EntityRef {
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
   game_client_net/src/module_bindings`.
-- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module` and
-  `game_client_net`, run `cargo update -p spacetimedb --precise <version>` in
-  the first and `-p spacetimedb-sdk` in the root, install that CLI, regenerate
-  the bindings, and run the live tests in
-  `game_client_net/tests/acceptance.rs`.
+- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module`, both
+  modules of `server/idc_check` and `game_client_net`. Run
+  `cargo update -p spacetimedb --precise <version>` in the first three and
+  `-p spacetimedb-sdk` in the root. Install that CLI, regenerate the bindings,
+  and run `cargo xtask idc-check` and the live tests in
+  `game_client_net/tests/acceptance.rs`. An xtask test finds a missed version.
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.

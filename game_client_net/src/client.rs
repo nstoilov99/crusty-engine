@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
     ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr, WorldSnapshot,
 };
@@ -91,8 +92,6 @@ struct Flags {
     /// Replicated rows changed since the last snapshot (plan D3: callbacks
     /// only mark dirty; the cache-diff is the sole spawn/despawn authority).
     cache_dirty: AtomicBool,
-    /// The presented stored token was rejected (contract §4.1: delete it).
-    auth_rejected: AtomicBool,
     /// Tombstone evidence observed by row callbacks (contract §3.2).
     tombstones: Mutex<Vec<(u64, u32)>>,
     /// Interpolation samples queued by player/NPC row callbacks (plan D6);
@@ -205,8 +204,6 @@ pub struct SpacetimeNetClient {
     /// In-flight ping: (nonce, send_local_us). One at a time; a new ping
     /// abandons an unanswered one (stale pongs are nonce-rejected).
     pending_ping: Option<(u64, u64)>,
-    /// Credentials file key of the current connection (token cleanup).
-    credentials_key: Option<String>,
     /// Extra key suffix so multiple local instances get distinct identities.
     net_id: Option<String>,
     /// Overridable for acceptance tests (version-mismatch path).
@@ -244,7 +241,6 @@ impl SpacetimeNetClient {
             last_ping: None,
             ping_nonce: 0,
             pending_ping: None,
-            credentials_key: None,
             net_id: None,
             client_version: PROTOCOL_VERSION,
             expected_collision_hash: None,
@@ -419,11 +415,18 @@ impl SpacetimeNetClient {
             .map(|id| id.to_hex().to_string())
     }
 
-    fn credentials_key(&self, module: &str) -> String {
-        match &self.net_id {
-            Some(id) => format!("rust-engine-{module}-{id}"),
-            None => format!("rust-engine-{module}"),
+    /// A server on this machine has logins of its own: it refuses the ones of
+    /// another server, and a refused one is deleted. The port comes after a `@`
+    /// and a `--net-id` after a `-`, so none can be mistaken for a port.
+    fn credentials_key(&self, addr: &ModuleAddr) -> String {
+        let mut key = format!("rust-engine-{}", addr.module);
+        if let Some(port) = local_port(&addr.host) {
+            key += &format!("@{port}");
         }
+        if let Some(id) = &self.net_id {
+            key += &format!("-{id}");
+        }
+        key
     }
 
     /// The SDK has no delete API; remove the token file it writes under
@@ -436,6 +439,67 @@ impl SpacetimeNetClient {
                 .join(".spacetimedb_client_credentials")
                 .join(key);
             let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Connects with a stored login, or as somebody new without one. The login
+    /// the server hands out is stored under `key`.
+    ///
+    /// The server refuses a login in the handshake, so a refusal is an error of
+    /// `build()` and never reaches `on_connect_error`. The login is deleted
+    /// then, and somebody new connects.
+    fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
+        self.flags = Arc::new(Flags::default());
+        self.pending.clear();
+        let presented_token = token.is_some();
+        let stored = key.clone();
+
+        let on_connect = self.flags.clone();
+        let on_conn_err = self.flags.clone();
+        let on_disc = self.flags.clone();
+        let result = DbConnection::builder()
+            .with_uri(addr.host.clone())
+            .with_database_name(addr.module.clone())
+            .with_token(token)
+            .on_connect(move |_conn, _identity, tok| {
+                if let Err(e) = credentials::File::new(stored).save(tok) {
+                    log::warn!("failed to persist credentials: {e}");
+                }
+                on_connect.connected.store(true, Ordering::Release);
+            })
+            .on_connect_error(move |_ctx, err| {
+                on_conn_err.set_error(format!("connect failed: {err}"));
+                on_conn_err.disconnected.store(true, Ordering::Release);
+            })
+            .on_disconnect(move |_ctx, err| {
+                if let Some(err) = err {
+                    on_disc.set_error(err.to_string());
+                }
+                on_disc.disconnected.store(true, Ordering::Release);
+            })
+            .build();
+
+        match result {
+            Ok(conn) => {
+                Self::register_row_callbacks(&conn, &self.flags);
+                self.conn = Some(conn);
+                self.state = ConnectionState::Connecting;
+                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+            }
+            // Contract §4.1. The second attempt has no token, so there is no
+            // third, even when the file cannot be deleted.
+            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
+                log::warn!("stored login refused; connecting with a new one");
+                Self::delete_credentials(&key);
+                self.connect_as(addr, key, None);
+            }
+            Err(e) => {
+                self.state = ConnectionState::Disconnected;
+                self.pending
+                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
+                        format!("connect failed: {e}"),
+                    )));
+            }
         }
     }
 
@@ -721,11 +785,7 @@ impl NetClient for SpacetimeNetClient {
         if self.conn.is_some() {
             return;
         }
-        self.flags = Arc::new(Flags::default());
-        self.pending.clear();
-
-        let key = self.credentials_key(&addr.module);
-        self.credentials_key = Some(key.clone());
+        let key = self.credentials_key(addr);
         let token = match credentials::File::new(key.clone()).load() {
             Ok(t) => t,
             Err(e) => {
@@ -733,55 +793,7 @@ impl NetClient for SpacetimeNetClient {
                 None
             }
         };
-        let presented_token = token.is_some();
-
-        let on_connect = self.flags.clone();
-        let on_conn_err = self.flags.clone();
-        let on_disc = self.flags.clone();
-        let result = DbConnection::builder()
-            .with_uri(addr.host.clone())
-            .with_database_name(addr.module.clone())
-            .with_token(token)
-            .on_connect(move |_conn, _identity, tok| {
-                if let Err(e) = credentials::File::new(key).save(tok) {
-                    log::warn!("failed to persist credentials: {e}");
-                }
-                on_connect.connected.store(true, Ordering::Release);
-            })
-            .on_connect_error(move |_ctx, err| {
-                let msg = format!("connect failed: {err}");
-                // Contract §4.1: a rejected stored token is deleted so the
-                // next attempt connects fresh.
-                let lower = msg.to_lowercase();
-                if presented_token && (lower.contains("token") || lower.contains("auth")) {
-                    on_conn_err.auth_rejected.store(true, Ordering::Release);
-                }
-                on_conn_err.set_error(msg);
-                on_conn_err.disconnected.store(true, Ordering::Release);
-            })
-            .on_disconnect(move |_ctx, err| {
-                if let Some(err) = err {
-                    on_disc.set_error(err.to_string());
-                }
-                on_disc.disconnected.store(true, Ordering::Release);
-            })
-            .build();
-
-        match result {
-            Ok(conn) => {
-                Self::register_row_callbacks(&conn, &self.flags);
-                self.conn = Some(conn);
-                self.state = ConnectionState::Connecting;
-                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
-            }
-            Err(e) => {
-                self.state = ConnectionState::Disconnected;
-                self.pending
-                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
-                        format!("connect failed: {e}"),
-                    )));
-            }
-        }
+        self.connect_as(addr, key, token);
     }
 
     fn disconnect(&mut self) {
@@ -825,12 +837,6 @@ impl NetClient for SpacetimeNetClient {
         }
 
         if self.flags.disconnected.load(Ordering::Acquire) {
-            if self.flags.auth_rejected.load(Ordering::Acquire) {
-                if let Some(key) = &self.credentials_key {
-                    log::warn!("stored auth token rejected; deleting credentials '{key}'");
-                    Self::delete_credentials(key);
-                }
-            }
             let msg = self
                 .flags
                 .take_error()
@@ -1085,5 +1091,31 @@ impl NetClient for SpacetimeNetClient {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two local servers must not take each other's logins, for a named
+    /// player either.
+    #[test]
+    fn each_local_port_has_logins_of_its_own() {
+        let key = |host: &str, id: Option<&str>| {
+            let mut client = SpacetimeNetClient::new();
+            client.net_id = id.map(String::from);
+            client.credentials_key(&ModuleAddr {
+                host: host.into(),
+                module: "m".into(),
+            })
+        };
+        let (one, two) = ("http://127.0.0.1:3100", "http://127.0.0.1:3101");
+        assert_eq!(key(one, None), "rust-engine-m@3100");
+        assert_eq!(key(one, Some("p1")), "rust-engine-m@3100-p1");
+        assert_eq!(key(two, Some("p1")), "rust-engine-m@3101-p1");
+        let elsewhere = "https://maincloud.spacetimedb.com";
+        assert_eq!(key(elsewhere, None), "rust-engine-m");
+        assert_eq!(key(elsewhere, Some("p1")), "rust-engine-m-p1");
     }
 }

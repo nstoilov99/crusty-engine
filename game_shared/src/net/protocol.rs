@@ -106,8 +106,8 @@ pub struct ClockSample {
 /// later is a lookup, not a client rewrite (spike binding requirement 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleAddr {
-    /// e.g. "http://127.0.0.1:3000"
+    /// e.g. [`LOCAL_HOST`](super::local::LOCAL_HOST)
     pub host: String,
-    /// Database/module name, e.g. "rust-engine-dev"
+    /// Database/module name, e.g. [`LOCAL_MODULE`](super::local::LOCAL_MODULE)
     pub module: String,
 }

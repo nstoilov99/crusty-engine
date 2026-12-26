@@ -17,7 +17,7 @@ param(
     [double]$Area = 200,
     # M9.5 P2: target a non-default instance/module (e.g. the smoke or a
     # packaged-published database). Defaults match the exe's own defaults.
-    [string]$TargetHost = "http://127.0.0.1:3000",
+    [string]$TargetHost = "http://127.0.0.1:3100",
     [string]$Module = "rust-engine-dev"
 )
 $exe = Join-Path $PSScriptRoot "..\..\target\release\net_bots.exe"

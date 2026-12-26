@@ -1,10 +1,8 @@
 //! Which server to connect to: `--connect` and `net_config.ron`. Compiled in
 //! every build, so that one without the `net` feature can say what it ignores.
 
+use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
-
-const DEFAULT_HOST: &str = "http://127.0.0.1:3000";
-const DEFAULT_MODULE: &str = "rust-engine-dev";
 
 /// Optional `net_config.ron` beside the exe (M9 D1): lets a shipped client
 /// be repointed at another server with a text editor, no recompile.
@@ -20,8 +18,8 @@ struct NetConfig {
 impl Default for NetConfig {
     fn default() -> Self {
         Self {
-            host: DEFAULT_HOST.to_string(),
-            module: DEFAULT_MODULE.to_string(),
+            host: LOCAL_HOST.to_string(),
+            module: LOCAL_MODULE.to_string(),
             auto_connect: false,
         }
     }
@@ -118,7 +116,7 @@ mod tests {
     #[test]
     fn parse_partial_config_keeps_defaults() {
         let c = NetConfig::parse(r#"NetConfig(module: "my-game")"#).unwrap();
-        assert_eq!(c.host, DEFAULT_HOST);
+        assert_eq!(c.host, LOCAL_HOST);
         assert_eq!(c.module, "my-game");
         assert!(!c.auto_connect);
     }
@@ -167,7 +165,7 @@ mod tests {
         let a = resolve_addr(&[], &NetConfig::default());
         assert_eq!(
             (a.host.as_str(), a.module.as_str()),
-            (DEFAULT_HOST, DEFAULT_MODULE)
+            (LOCAL_HOST, LOCAL_MODULE)
         );
     }
 }

@@ -804,7 +804,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Server ceiling of about 150 movers | M13 |
 | Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
 | `physics_rapier` cannot be stripped from exports | M18.2 |
-| M12.6 was measured with 40 animated characters (+0.8%), not with `--stress-anim 300`, which needs a real GPU: three headless runs before #36 and after #37, schedule time within 5% | The owner's PC, when it is free |
+| Play As Listen Server shows nothing in the console while the module builds, up to minutes the first time; the build dialog streams the same command | M18 |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |
@@ -814,8 +814,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
 | Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
-| A client keeps one login per module name, not per server, and deletes it when a server refuses it: joining another server with the same module name loses the first one's player | M17, before players have accounts on more than one server |
-| `scripts/host_local.ps1`, the editor's listen server and its publish dialog host locally in another way than `cargo xtask host`, and the two refuse each other's login | A PR of its own with a run on Windows, before M13 |
+| A client keeps one login per module name for all servers that are not on this machine, and deletes it when a server refuses it: joining a second one with the same module name loses the first one's player | M17, before players have accounts on more than one server |
 | `scripts/export_windows.ps1` rewrites tracked files (`build/export/`, a collision manifest), so an export leaves the checkout changed | The next change to the export |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
 | The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |

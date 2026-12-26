@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::at;
 use crate::project::{root, target_dir};
-use crate::spacetime::{BUILD_TIMEOUT, Server, check_cli, identity};
+use crate::spacetime::{Server, check_cli, identity};
 
 /// The receiver refuses the last one.
 const CALLS: [&str; 4] = ["one", "two", "three", "fail"];
@@ -55,14 +55,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     server.start(true)?;
 
     // Writes sender/src/remote_bindings, as spacetime.json says.
-    let mut generate = server.cli();
-    generate.current_dir(dir);
-    generate.args(["generate", "idc-sender", "--yes"]);
-    server.run(generate, BUILD_TIMEOUT)?;
-    let published = server.publish(&dir.join("receiver"), "idc-receiver", false)?;
+    server.generate(dir, "idc-sender")?;
+    let published = server.publish(&dir.join("receiver"), "idc-receiver")?;
     let receiver =
         identity(&published).ok_or_else(|| format!("publish named no identity:\n{published}"))?;
-    server.publish(&dir.join("sender"), "idc-sender", false)?;
+    server.publish(&dir.join("sender"), "idc-sender")?;
     for text in CALLS {
         let args = [format!("\"0x{receiver}\""), format!("\"{text}\"")];
         server.call("idc-sender", "send", &args)?;

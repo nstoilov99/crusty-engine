@@ -1,8 +1,7 @@
 //! M5 Package 5 acceptance suite: bot-driven clients against a live local
 //! standalone. Ignored by default because they need infrastructure:
 //!
-//!   spacetime start                                  (separate terminal)
-//!   cd server && pwsh -NoProfile ./publish.ps1 -Wipe
+//!   cargo xtask host --wipe
 //!   cargo test -p game_client_net --test acceptance -- --ignored --test-threads=1
 //!
 //! Run serially (`--test-threads=1`): scenarios share the dev database.
@@ -18,6 +17,7 @@
 use std::time::{Duration, Instant};
 
 use game_client_net::{OwnCombat, SpacetimeNetClient};
+use game_shared::net::local::{local_port, LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::{EntityKind, EntityState, ModuleAddr, WorldSnapshot};
 use game_shared::net::traits::{NetClient, NetEvent};
 
@@ -51,8 +51,8 @@ impl Bot {
         let mut client = SpacetimeNetClient::new();
         client.set_net_id(net_id.to_string());
         client.connect(&ModuleAddr {
-            host: "http://127.0.0.1:3000".to_string(),
-            module: "rust-engine-dev".to_string(),
+            host: LOCAL_HOST.to_string(),
+            module: LOCAL_MODULE.to_string(),
         });
         let mut bot = Self {
             client,
@@ -321,7 +321,7 @@ fn zone_swap_overlaps_without_gap() {
 ///
 /// Rows are deterministic upserts, so a stale row from a pre-divergence
 /// module could mask a fresh reducer failure — run after a fresh publish
-/// (the suite header's `publish.ps1 -Wipe`) for a strict result.
+/// (the suite header's `cargo xtask host --wipe`) for a strict result.
 #[test]
 #[ignore = "needs local spacetime standalone + published module"]
 fn wasm_parity_traces_match_native() {
@@ -874,4 +874,21 @@ fn cell_border_wiggle_does_not_thrash_interest() {
         "neighbor-cell entity popped during wiggle or swap"
     );
     m.leave();
+}
+
+/// Every local server has keys of its own, so after another checkout's server
+/// took the port, or a new one was made, the stored login is worth nothing.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn a_refused_login_is_replaced() {
+    let port = local_port(LOCAL_HOST).expect("a local server");
+    let key = format!("rust-engine-{LOCAL_MODULE}@{port}-acc-old");
+    let stored = || spacetimedb_sdk::credentials::File::new(key.clone());
+    let refused = "no login of this server";
+    stored().save(refused).expect("writable");
+    Bot::enter("acc-old").leave();
+    let token = stored().load().expect("readable").expect("a new login");
+    assert_ne!(token, refused, "the client reads another file");
+    Bot::enter("acc-old").leave();
+    assert_eq!(stored().load().expect("readable"), Some(token), "kept");
 }

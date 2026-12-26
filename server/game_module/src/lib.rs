@@ -470,9 +470,9 @@ pub fn init(ctx: &ReducerContext) {
 }
 
 /// Copies the embedded build id into `Config` (M9 D4). Exists because
-/// `init` only runs on the first publish — `publish.ps1` calls this after
-/// every publish so the stamp tracks the deployed WASM. Owner-only; errors
-/// so a failed stamp fails the `spacetime call` (visible in publish.ps1).
+/// `init` only runs on the first publish — `cargo xtask host` and
+/// `publish.ps1` call this after every publish so the stamp tracks the deployed WASM. Owner-only; errors
+/// so a failed stamp fails the `spacetime call` (visible there).
 /// A database without an owner row predates M9 — the protocol v5 bump
 /// already forces those to wipe-publish (which reruns `init`).
 #[reducer]

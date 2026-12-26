@@ -25,7 +25,7 @@ param(
     [string]$Profile = "release",
     [ValidateSet("standalone", "mp-client")]
     [string]$Target = "standalone",
-    [string]$ServerUri = "http://127.0.0.1:3000",
+    [string]$ServerUri = "http://127.0.0.1:3100",
     [string]$Module = "rust-engine-dev",
     # Base = the non-plugin defaults (keep in step with
     # `plugins::EXPORT_BASE_FEATURES`). Append enabled runtime plugin

@@ -88,7 +88,8 @@ impl NetSession {
         println!("net: connecting to {} / {}", addr.host, addr.module);
         let mut client = SpacetimeNetClient::new();
         // `--net-id <name>`: distinct identity per name for local multi-
-        // instance testing (default: one shared identity per module).
+        // instance testing (default: one shared identity per module, and
+        // one more per port of this machine).
         if let Some(i) = args.iter().position(|a| a == "--net-id") {
             if let Some(id) = args.get(i + 1).filter(|a| !a.starts_with("--")) {
                 println!("net: using identity slot '{id}'");

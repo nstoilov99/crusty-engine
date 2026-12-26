@@ -1,10 +1,13 @@
 # Prints move_tick duration percentiles from recent module logs.
-# Usage: ./tick_stats.ps1 [-Lines 20000] [-Module rust-engine-dev]
+# Usage: ./tick_stats.ps1 [-Lines 20000] [-Module rust-engine-dev] [-Port 3100]
+# The server is `cargo xtask host`'s: only its own login may read its logs.
 param(
     [int]$Lines = 20000,
-    [string]$Module = "rust-engine-dev"
+    [string]$Module = "rust-engine-dev",
+    [int]$Port = 3100
 )
-$v = spacetime logs $Module -n $Lines 2>$null |
+$config = Join-Path $PSScriptRoot "../../.spacetime/$Port/cli.toml"
+$v = spacetime --config-path $config logs --server "http://127.0.0.1:$Port" $Module -n $Lines 2>$null |
     Select-String 'Timing span "move_tick"' | ForEach-Object {
         $t = ($_ -split ' ')[-1]
         if ($t -match 'µs') { [double]($t -replace 'µs', '') / 1000 }

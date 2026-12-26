@@ -100,6 +100,7 @@ mod input_settings_panel;
 pub mod inspector_crusty;
 mod inspector_panel;
 pub mod keymap;
+pub mod local_server;
 mod menu_bar;
 #[cfg(feature = "editor")]
 pub mod menu_bar_crusty;

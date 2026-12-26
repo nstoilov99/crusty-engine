@@ -5,7 +5,7 @@
     editor_startup_scene: "",
     gravity_z: -9.81,
     fixed_timestep_hz: 60.0,
-    net_host: "http://127.0.0.1:3000",
+    net_host: "http://127.0.0.1:3100",
     net_module: "rust-engine-dev",
     net_auto_connect: true,
     stream_r_load: 2,

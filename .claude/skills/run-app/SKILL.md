@@ -18,7 +18,7 @@ releases the mouse. Flags: `docs/FLAGS.md`.
 
 Local server (needs the `spacetime` CLI): `cargo xtask host`, which prints the
 command that joins it. Packaged multiplayer loop on Windows:
-`scripts/export_windows.ps1` then `scripts/host_local.ps1` (publishes the module to a local SpacetimeDB
+`scripts/export_windows.ps1` then `scripts/host_local.ps1` (the same server,
 and launches the exported client); `scripts/smoke_packaged.ps1` is the
 deterministic packaged smoke test. Runbook: `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 
