@@ -4,6 +4,9 @@
 //! Counters are compared exactly on every system. Images are compared on
 //! Linux only, with Mesa's lavapipe: that is the reference platform, and its
 //! version is recorded in `reference.json` beside the goldens.
+//!
+//! What stands in `tests/visual/pre-m14/` is compared in addition, and
+//! `--bless` never writes there.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,7 +14,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use golden_image::{Image, compare, read_png, write_png};
+use golden_image::{Image, Tolerance, compare, read_png, write_png};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
@@ -54,7 +57,29 @@ struct Capture {
 /// Where one scenario's captures and goldens are.
 struct Dirs {
     out: PathBuf,
+    /// Another scenario's, for one that is compared with that.
     golden: PathBuf,
+    /// What the renderer drew before M14. Most scenarios have none.
+    pre_m14: PathBuf,
+}
+
+/// How far M14 may move an image: what `crusty-gui`'s snapshots allow. A
+/// wider one is the owner's decision.
+const PRE_M14_TOLERANCE: Tolerance = Tolerance {
+    channel: 2,
+    fraction: 0.0005,
+};
+
+/// The images a capture is compared with.
+struct Images<'a> {
+    dir: &'a Path,
+    tolerance: Tolerance,
+    /// Whatever differs replaces them instead of failing.
+    bless: bool,
+    /// What the log puts behind a frame's name.
+    label: &'static str,
+    /// Names the files that a difference leaves beside the capture.
+    suffix: &'static str,
 }
 
 /// What [`check`] does with a run.
@@ -121,8 +146,11 @@ type Groups = BTreeMap<Vec<String>, Vec<Scenario>>;
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args, REFERENCE_PLATFORM)?;
     let root = root();
-    let groups = options.select(scenario::load_all(&root.join("tests/visual"))?)?;
+    let scenarios = scenario::load_all(&root.join("tests/visual"))?;
     let golden_root = root.join("tests/visual/golden");
+    let pre_m14_root = root.join("tests/visual/pre-m14");
+    check_pre_m14_names(&pre_m14_root, &scenarios)?;
+    let groups = options.select(scenarios)?;
     let reference_file = golden_root.join("reference.json");
     let mut recorded: Option<Reference> = read_json(&reference_file)?;
     let blessing_all = options.bless && options.names.is_empty();
@@ -143,7 +171,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             println!("\n{}", scenario.name);
             let dirs = Dirs {
                 out: out_root.join(&scenario.name),
-                golden: golden_root.join(&scenario.name),
+                golden: golden_root.join(scenario.golden.as_ref().unwrap_or(&scenario.name)),
+                pre_m14: pre_m14_root.join(&scenario.name),
             };
             // A replay can reach a Save: it must leave the project alone.
             let before = match &scenario.replay {
@@ -220,10 +249,64 @@ fn check(
     Mode { bless, images }: Mode,
 ) -> Result<bool, String> {
     let mut passed = true;
+    let mut fail = |lines: Vec<String>| {
+        passed &= lines.is_empty();
+        for line in lines {
+            println!("  counters  FAILED  {line}");
+        }
+    };
+    fail(over_the_limit(scenario, actual));
+    let pre_m14: Option<Vec<FrameCounters>> = read_json(&dirs.pre_m14.join("counters.json"))?;
+    fail(pre_m14_differences(&pre_m14.unwrap_or_default(), actual));
+
+    let own_golden = scenario.golden.is_none();
+    let bless = bless && own_golden;
+    if own_golden {
+        passed &= check_counters(actual, dirs, bless)?;
+    }
+
+    if !images {
+        for frame in actual {
+            passed &= check_drawn(&frame.image, scenario, dirs)?;
+        }
+        return Ok(passed);
+    }
+    let golden = Images {
+        dir: &dirs.golden,
+        tolerance: scenario.tolerance,
+        bless,
+        label: "",
+        suffix: "",
+    };
+    for frame in actual {
+        passed &= check_frame(&frame.image, &dirs.out, &golden)?;
+    }
+    let pre_m14 = Images {
+        dir: &dirs.pre_m14,
+        tolerance: PRE_M14_TOLERANCE,
+        bless: false,
+        label: " (pre-M14)",
+        suffix: "pre-m14.",
+    };
+    for name in frame_images(&dirs.pre_m14)? {
+        if actual.iter().any(|frame| frame.image == name) {
+            passed &= check_frame(&name, &dirs.out, &pre_m14)?;
+        } else {
+            println!("  {name} (pre-M14)  FAILED  is no longer captured");
+            passed = false;
+        }
+    }
+    if bless {
+        remove_stale_frames(actual, &dirs.golden)?;
+    }
+    Ok(passed)
+}
+
+/// Compares the counters with the scenario's own golden.
+fn check_counters(actual: &[FrameCounters], dirs: &Dirs, bless: bool) -> Result<bool, String> {
     if bless {
         fs::create_dir_all(&dirs.golden).map_err(at(&dirs.golden))?;
     }
-
     let counters_file = dirs.golden.join("counters.json");
     let expected: Option<Vec<FrameCounters>> = read_json(&counters_file)?;
     let differences = match &expected {
@@ -236,25 +319,89 @@ fn check(
         write_json(&counters_file, &actual)?;
         println!("  counters  BLESSED");
     } else {
-        passed = false;
-        differences
-            .iter()
-            .for_each(|line| println!("  counters  FAILED  {line}"));
-    }
-
-    if !images {
-        for frame in actual {
-            passed &= check_drawn(&frame.image, scenario, dirs)?;
+        for line in differences {
+            println!("  counters  FAILED  {line}");
         }
-        return Ok(passed);
+        return Ok(false);
     }
-    for frame in actual {
-        passed &= check_frame(&frame.image, scenario, dirs, bless)?;
+    Ok(true)
+}
+
+/// One line per counter above the scenario's limit for it.
+fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (name, limit) in &scenario.limits {
+        if actual.is_empty() {
+            lines.push(format!("{name} has a limit, and no frame was captured"));
+        }
+        for FrameCounters {
+            frame, counters, ..
+        } in actual
+        {
+            match counters.get(name).and_then(serde_json::Value::as_u64) {
+                Some(value) if value <= *limit => {}
+                Some(value) => lines.push(format!(
+                    "frame {frame}: {name} is {value}, the limit is {limit}"
+                )),
+                None => lines.push(format!("frame {frame}: {name} has a limit and is missing")),
+            }
+        }
     }
-    if bless {
-        remove_stale_frames(actual, &dirs.golden)?;
+    lines
+}
+
+/// One line per counter that is not what it was before M14. The file holds
+/// only frames and counters that M14 must not change.
+fn pre_m14_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> Vec<String> {
+    let mut held = Vec::new();
+    for before in expected {
+        if let Some(mut now) = actual.iter().find(|a| a.frame == before.frame).cloned() {
+            now.counters
+                .retain(|name, _| before.counters.contains_key(name));
+            held.push(now);
+        }
     }
-    Ok(passed)
+    let mut lines = counter_differences(expected, &held);
+    lines
+        .iter_mut()
+        .for_each(|line| line.push_str(" (pre-M14)"));
+    lines
+}
+
+/// Without its scenario a folder there would hold nothing to anything.
+fn check_pre_m14_names(dir: &Path, scenarios: &[Scenario]) -> Result<(), String> {
+    match entries(dir)?
+        .iter()
+        .find(|name| scenarios.iter().all(|s| s.name != **name))
+    {
+        Some(name) => Err(format!(
+            "{}: no scenario is called {name}",
+            dir.join(name).display()
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The names in `dir`, sorted; none when there is no such folder.
+fn entries(dir: &Path) -> Result<Vec<String>, String> {
+    let list = match fs::read_dir(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        list => list.map_err(at(dir))?,
+    };
+    let mut names = Vec::new();
+    for entry in list {
+        let name = entry.map_err(at(dir))?.file_name();
+        names.push(name.to_string_lossy().into_owned());
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The captured frames that `dir` has an image of.
+fn frame_images(dir: &Path) -> Result<Vec<String>, String> {
+    let mut names = entries(dir)?;
+    names.retain(|name| name.starts_with("frame_"));
+    Ok(names)
 }
 
 /// What can be said of a capture where there is no golden to compare it
@@ -262,9 +409,10 @@ fn check(
 fn check_drawn(name: &str, scenario: &Scenario, dirs: &Dirs) -> Result<bool, String> {
     let path = dirs.out.join(name);
     let image = read_png(&path).map_err(at(&path))?;
-    let asked = [scenario.size.0, scenario.size.1];
+    // A preset's size is not known here.
+    let asked = scenario.size.map(|(width, height)| [width, height]);
     let (pixels, _) = image.rgba().as_chunks::<4>();
-    let verdict = if image.size() != asked {
+    let verdict = if let Some(asked) = asked.filter(|asked| *asked != image.size()) {
         format!("is {:?}, the scenario asks for {asked:?}", image.size())
     } else if pixels.iter().all(|pixel| Some(pixel) == pixels.first()) {
         "is one colour: nothing was drawn".to_string()
@@ -276,32 +424,39 @@ fn check_drawn(name: &str, scenario: &Scenario, dirs: &Dirs) -> Result<bool, Str
     Ok(false)
 }
 
-/// Compares one captured frame with its golden of the same name. A frame
-/// that differs gets `.expected.png` and `.diff.png` written beside it (no
-/// difference image when the two are not the same size).
-fn check_frame(name: &str, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Result<bool, String> {
-    let (actual_path, golden_path) = (dirs.out.join(name), dirs.golden.join(name));
+/// Compares one captured frame in `out` with its golden of the same name. A
+/// frame that differs gets `.expected.png` and `.diff.png` written beside it
+/// (no difference image when the two are not the same size).
+fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> {
+    let Images {
+        dir,
+        tolerance,
+        bless,
+        label,
+        suffix,
+    } = *golden;
+    let (actual_path, golden_path) = (out.join(name), dir.join(name));
     let actual = read_png(&actual_path).map_err(at(&actual_path))?;
     let golden = match read_png(&golden_path) {
         Ok(golden) => Some(golden),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(at(&golden_path)(e)),
     };
-    let beside = |suffix: &str, image: &Image| {
-        let path = actual_path.with_extension(format!("{suffix}.png"));
+    let beside = |what: &str, image: &Image| {
+        let path = actual_path.with_extension(format!("{suffix}{what}.png"));
         write_png(&path, image).map_err(at(&path))
     };
 
     let (verdict, passed) = match &golden {
         None => (NO_GOLDEN.to_string(), false),
-        Some(golden) => match compare(&actual, golden, scenario.tolerance) {
+        Some(golden) => match compare(&actual, golden, tolerance) {
             Err(sizes) => {
                 beside("expected", golden)?;
                 let verdict = format!("is {:?}, the golden is {:?}", sizes.actual, sizes.golden);
                 (verdict, false)
             }
             Ok(result) if result.max_delta == 0 => {
-                println!("  {name}  identical");
+                println!("  {name}{label}  identical");
                 return Ok(true);
             }
             Ok(result) => {
@@ -321,9 +476,9 @@ fn check_frame(name: &str, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Res
         return Ok(true);
     }
     match passed {
-        true => println!("  {name}  within tolerance  {verdict}"),
+        true => println!("  {name}{label}  within tolerance  {verdict}"),
         false => println!(
-            "  {name}  FAILED  {verdict}\n    see {}",
+            "  {name}{label}  FAILED  {verdict}\n    see {}",
             actual_path.display()
         ),
     }
@@ -332,10 +487,9 @@ fn check_frame(name: &str, scenario: &Scenario, dirs: &Dirs, bless: bool) -> Res
 
 /// Golden frames the scenario no longer captures would never be compared again.
 fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), String> {
-    for entry in fs::read_dir(golden).map_err(at(golden))? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with("frame_") && !captured.iter().any(|f| f.image == name) {
+    for name in frame_images(golden)? {
+        if !captured.iter().any(|f| f.image == name) {
+            let path = golden.join(&name);
             fs::remove_file(&path).map_err(at(&path))?;
             println!("  {name}  removed, no longer captured");
         }
@@ -465,8 +619,12 @@ mod tests {
             frames: 120,
             capture: capture.to_vec(),
             replay: None,
-            size: (4, 2),
+            size: Some((4, 2)),
+            preset: None,
+            args: Vec::new(),
             tolerance: Default::default(),
+            limits: Default::default(),
+            golden: None,
         }
     }
 
@@ -492,6 +650,7 @@ mod tests {
         let dirs = Dirs {
             out: base.join("out"),
             golden: base.join("golden"),
+            pre_m14: base.join("pre-m14"),
         };
         fs::create_dir_all(&dirs.out).expect("out");
         fs::create_dir_all(&dirs.golden).expect("golden");
@@ -716,6 +875,100 @@ mod tests {
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
+    #[test]
+    fn a_counter_above_its_limit_fails_with_and_without_bless() {
+        let dirs = dirs("limit");
+        let mut scenario = scenario("demo", &[], &[0]);
+        scenario.limits = BTreeMap::from([("gpu_memory_bytes".into(), 100)]);
+        write_png(&dirs.out.join("frame_00000.png"), &grey(50)).expect("capture");
+        let bless = Mode {
+            bless: true,
+            ..VERIFY
+        };
+        let run = |counters: &[FrameCounters], mode| check(&scenario, counters, &dirs, mode);
+
+        let at_the_limit = [frame(0, &[("gpu_memory_bytes", 100)])];
+        assert_eq!(run(&at_the_limit, bless), Ok(true));
+        assert_eq!(run(&at_the_limit, VERIFY), Ok(true));
+
+        let above = [frame(0, &[("gpu_memory_bytes", 101)])];
+        assert_eq!(run(&above, bless), Ok(false));
+        // Its golden says 101 now, so only the limit is left to fail.
+        assert_eq!(run(&above, VERIFY), Ok(false));
+
+        // A counter that got another name must not lose its limit.
+        assert_eq!(run(&[frame(0, &[("memory", 1)])], bless), Ok(false));
+        assert_eq!(run(&[], bless), Ok(false));
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    #[test]
+    fn another_scenarios_golden_is_compared_and_never_written() {
+        let dirs = dirs("other");
+        let mut scenario = scenario("far", &[], &[0]);
+        scenario.golden = Some("near".into());
+        let golden = dirs.golden.join("frame_00000.png");
+        write_png(&golden, &grey(50)).expect("golden");
+        write_png(&dirs.golden.join("frame_00009.png"), &grey(50)).expect("another frame");
+        let bless = Mode {
+            bless: true,
+            ..VERIFY
+        };
+        // Counters of its own, and no counters.json to hold them to.
+        let counters = [frame(0, &[("draw_calls", 6)])];
+
+        for (level, passes) in [(50, true), (51, false)] {
+            write_png(&dirs.out.join("frame_00000.png"), &grey(level)).expect("capture");
+            for mode in [VERIFY, bless] {
+                assert_eq!(check(&scenario, &counters, &dirs, mode), Ok(passes));
+            }
+        }
+        assert_eq!(read_png(&golden).ok(), Some(grey(50)));
+        let left = entries(&dirs.golden).expect("a folder");
+        assert_eq!(left, ["frame_00000.png", "frame_00009.png"]);
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    #[test]
+    fn what_was_drawn_before_m14_holds_through_a_bless() {
+        let dirs = dirs("pre_m14");
+        let scenario = scenario("demo", &[], &[0]);
+        let old = dirs.pre_m14.join("frame_00000.png");
+        fs::create_dir_all(&dirs.pre_m14).expect("pre-m14");
+        write_png(&old, &grey(50)).expect("old image");
+        let held = [frame(0, &[("instances", 9)])];
+        write_json(&dirs.pre_m14.join("counters.json"), &held).expect("old counters");
+        let bless = Mode {
+            bless: true,
+            ..VERIFY
+        };
+        let run = |level: u8, instances: u64, draws: u64| {
+            write_png(&dirs.out.join("frame_00000.png"), &grey(level)).expect("capture");
+            let counters = [frame(0, &[("instances", instances), ("draws", draws)])];
+            // Blessed first, so that the scenario's own golden always matches.
+            let blessed = check(&scenario, &counters, &dirs, bless);
+            assert_eq!(check(&scenario, &counters, &dirs, VERIFY), blessed);
+            blessed
+        };
+
+        // Two levels are inside the tolerance; other counters may change.
+        assert_eq!(run(50, 9, 1), Ok(true));
+        assert_eq!(run(52, 9, 2), Ok(true));
+        assert_eq!(run(53, 9, 2), Ok(false));
+        assert_eq!(run(50, 8, 2), Ok(false));
+        assert_eq!(read_png(&old).ok(), Some(grey(50)));
+
+        // A frame that is no longer captured is not a frame that passes.
+        write_png(&dirs.pre_m14.join("frame_00060.png"), &grey(50)).expect("old image");
+        assert_eq!(run(50, 9, 1), Ok(false));
+
+        let root = dirs.pre_m14.parent().expect("base");
+        let unknown = check_pre_m14_names(root, &[scenario]).expect_err("folders without one");
+        assert!(unknown.contains("no scenario is called"), "{unknown}");
+        assert_eq!(check_pre_m14_names(&root.join("none"), &[]), Ok(()));
+        let _ = fs::remove_dir_all(root);
+    }
+
     /// Off the reference platform the counters decide, and a capture only
     /// has to be a picture of the size the scenario asks for.
     #[test]
@@ -740,8 +993,10 @@ mod tests {
         assert_eq!(check(&scenario, &counters, &dirs, counters_only), Ok(true));
 
         let mut wider = scenario.clone();
-        wider.size = (8, 2);
+        wider.size = Some((8, 2));
         assert_eq!(check(&wider, &counters, &dirs, counters_only), Ok(false));
+        (wider.size, wider.preset) = (None, Some("floor".into()));
+        assert_eq!(check(&wider, &counters, &dirs, counters_only), Ok(true));
 
         fs::remove_file(&capture).expect("removable");
         assert!(check(&scenario, &counters, &dirs, counters_only).is_err());
