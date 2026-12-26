@@ -183,6 +183,21 @@ let sun = DirectionalLight {
 };
 ```
 
+### The Scene's Depth Is Reversed (M14.2)
+
+- **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass
+  that tests against it takes `SCENE_DEPTH_NEARER` or
+  `SCENE_DEPTH_NEARER_OR_EQUAL` (`rendering/common`), never `CompareOp::Less`;
+  `DepthState::simple()` is `Less`. A depth bias that pushes away is negative.
+- **Every camera that draws the scene uses `camera::scene_projection`.** With
+  the default planes (0.1 and 1,000 m), a step of the old depth was 15 cm at 500 m, and
+  far boxes were drawn over nearer ones.
+- **In a shader** greater is nearer, and the distance along the view is
+  `near * far / (near + (far - near) * depth)`.
+- **Not reversed,** because nothing else reads their depth: the shadow map, the
+  thumbnails and the mesh, animation and blend-space previews. The transform
+  gizmo has no depth buffer and its library wants a usual projection.
+
 ## Editor Patterns
 
 ### Panel State

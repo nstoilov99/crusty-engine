@@ -142,7 +142,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
 2. Build Render Graph
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
-   │   ├── geometry: writes gbuffer (position, normal, albedo, material, depth)
+   │   ├── geometry: writes gbuffer (position, normal, albedo, material, reversed depth)
    │   ├── lighting: reads gbuffer, writes target
    │   ├── grid (optional): reads depth, modifies target
    │   └── debug_draw (optional): reads depth, modifies target
