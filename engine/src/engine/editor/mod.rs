@@ -32,7 +32,6 @@ pub mod anim_preview_crusty;
 pub mod asset_browser;
 #[cfg(feature = "editor")]
 pub mod asset_browser_crusty;
-pub mod atomic_file;
 /// Task 41.5 ticket 04: the `.blendspace` document editor — state + undo
 /// stack here, drawing in `blend_space_editor_crusty`.
 pub mod blend_space_editor;
@@ -156,7 +155,9 @@ pub use input_settings_panel::InputSettingsPanel;
 pub use inspector_panel::*;
 pub use menu_bar::*;
 pub use profiler::ProfilerPanel;
-pub use scene_tab::{DormantScene, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry};
+pub use scene_tab::{
+    DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,
+};
 pub use secondary_kind::SecondaryWindowKind;
 pub use selection::*;
 pub use services::EditorServices;

@@ -147,6 +147,8 @@ pub struct InspectorPanel {
     /// The same, for the `graph_scripting` plugin: a `GraphRunner` whose
     /// runtime is disabled says so rather than looking functional.
     pub(crate) scripting_inactive: bool,
+    /// Whether the panel changed something a scene file holds.
+    pub(crate) edited_scene: bool,
     /// Unreal-style saved color swatches shared by all inspector color pickers.
     #[cfg(feature = "editor")]
     pub(crate) crusty_swatches: Vec<crusty_gui::math::Color>,
@@ -175,6 +177,7 @@ impl InspectorPanel {
             presence_entity: None,
             physics_inactive: false,
             scripting_inactive: false,
+            edited_scene: false,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),
             #[cfg(feature = "editor")]
@@ -182,6 +185,12 @@ impl InspectorPanel {
             #[cfg(all(feature = "editor", windows))]
             desktop_sampler: Default::default(),
         }
+    }
+
+    /// Whether the panel changed the scene since the last call. The host then
+    /// marks it unsaved.
+    pub fn take_edited_scene(&mut self) -> bool {
+        std::mem::take(&mut self.edited_scene)
     }
 
     /// Drive the desktop eyedropper while armed: sample the pixels around

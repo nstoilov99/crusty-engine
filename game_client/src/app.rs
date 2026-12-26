@@ -26,6 +26,7 @@ use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;
+use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
@@ -36,8 +37,8 @@ use rust_engine::engine::editor::{
     EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, ImportDialogAction,
     ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InputSettingsPanel,
     InspectorPanel, LogFilter, LogMessage, MenuAction, PasteCommand, ProfilerPanel, RenameTarget,
-    SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, ViewportSettings,
-    ViewportTexture, WindowConfig,
+    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection,
+    ViewportSettings, ViewportTexture, WindowConfig,
 };
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
@@ -1627,7 +1628,7 @@ impl App {
                 let name = path.as_deref().and_then(|p| p.file_stem()?.to_str());
                 if let (Some(name), Some(dialog)) = (name, &mut self.editor.scene.save_as_dialog) {
                     dialog.filename = name.to_string();
-                    dialog.commit = true;
+                    dialog.commit = Some(SaveAsCommit::Save);
                 }
             }
             EditorAction::Quit => self.exit_if_allowed(),
@@ -1699,7 +1700,7 @@ impl App {
                         .scene
                         .hierarchy_panel
                         .sync_root_order(self.core.game_world.hecs());
-                    self.editor.scene.command_history.mark_dirty();
+                    self.mark_panel_edits_unsaved();
                 }
             }
             EditorAction::Delete => {
@@ -2021,63 +2022,68 @@ impl App {
         self.core.debug_draw_buffer.update(delta_time);
     }
 
-    /// Park the active scene and open `relative` in a fresh tab.
+    /// Park the active scene and open `relative` in a fresh tab. A scene that
+    /// does not load opens no tab: an empty one with its path would write
+    /// nothing over the file on the next save.
     ///
     /// Extracted from the asset-browser double-click arm in 39.8 P2 so the
     /// content moment it contains has a name and can be exercised directly.
     fn open_scene_in_new_tab(&mut self, relative: &str, display_name: &str) {
+        let mut world = self.fresh_scene_world();
+        let (scene_name, root_entities) = match load_scene(world.hecs_mut(), relative) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                eprintln!("Failed to load scene: {error}");
+                self.editor.console.messages.push(LogMessage::error(format!(
+                    "Failed to load scene '{relative}': {error}"
+                )));
+                self.editor
+                    .services
+                    .dialogs
+                    .info("Could Not Open", format!("{relative}\n\n{error}"));
+                return;
+            }
+        };
+
         let new_id = self.editor.scene.registry.allocate_id();
         let parked = self.park_active_scene();
         self.editor.scene.registry.park(parked);
 
-        self.core.game_world = self.fresh_scene_world();
+        self.core.game_world = world;
         self.editor.scene.registry.active_id = new_id;
         self.editor.scene.current_scene_relative = relative.to_string();
-        self.editor.scene.current_scene_name = String::new();
+        self.editor.scene.current_scene_name = scene_name.clone();
         self.editor.scene.active_dirty = false;
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
-        self.editor.scene.hierarchy_panel.set_root_order(Vec::new());
+        self.editor
+            .scene
+            .hierarchy_panel
+            .set_root_order(root_entities);
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
-        match load_scene(self.core.game_world.hecs_mut(), relative) {
-            Ok((scene_name, root_entities)) => {
-                self.editor
-                    .scene
-                    .hierarchy_panel
-                    .set_root_order(root_entities);
-                self.editor.scene.current_scene_name = scene_name.clone();
-                // Content moment. Before P2 this path registered no physics
-                // bodies at all, so a scene opened in a new tab had an empty
-                // Rapier world until play mode happened to rebuild it.
-                self.run_world_population_hooks();
-                {
-                    self.core
-                        .game_world
-                        .resources_mut()
-                        .remove::<TransformCache>();
-                    let mut tc = TransformCache::new();
-                    tc.propagate(self.core.game_world.hecs_mut());
-                    self.core.game_world.resources_mut().insert(tc);
-                }
-                // Resolve mesh_path → mesh_index for loaded entities
-                self.resolve_mesh_paths();
-                self.init_streaming_for_scene(relative);
-
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("Loaded scene: {}", scene_name)));
-                println!("Scene loaded: {}", display_name);
-            }
-            Err(e) => {
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::error(format!("Failed to load scene: {}", e)));
-                eprintln!("Failed to load scene: {}", e);
-            }
+        // Content moment. Before P2 this path registered no physics
+        // bodies at all, so a scene opened in a new tab had an empty
+        // Rapier world until play mode happened to rebuild it.
+        self.run_world_population_hooks();
+        {
+            self.core
+                .game_world
+                .resources_mut()
+                .remove::<TransformCache>();
+            let mut tc = TransformCache::new();
+            tc.propagate(self.core.game_world.hecs_mut());
+            self.core.game_world.resources_mut().insert(tc);
         }
+        // Resolve mesh_path → mesh_index for loaded entities
+        self.resolve_mesh_paths();
+        self.init_streaming_for_scene(relative);
+
+        self.editor
+            .console
+            .messages
+            .push(LogMessage::info(format!("Loaded scene: {}", scene_name)));
+        println!("Scene loaded: {}", display_name);
     }
 
     /// Post-population hooks for every editor content moment (39.8 ruling
@@ -3986,6 +3992,7 @@ impl App {
             // Edit-menu overrides follow the document that owns Edit actions
             // (same source as `active_graph_key`), so menu and shortcuts agree.
             let focused_document = self.edit_target_document();
+            let key_owner = self.key_owner();
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
@@ -4370,6 +4377,7 @@ impl App {
                                         icons,
                                         registry: &icon_registry,
                                         world_object: world_object_info.as_ref(),
+                                        has_keys: key_owner == KeyOwner::Scene,
                                     },
                                 ),
                                 Some(EditorTab::Inspector) => inspector_panel(
@@ -4393,6 +4401,7 @@ impl App {
                                     AssetBrowserPanelCtx {
                                         panel: &mut *asset_browser,
                                         icons,
+                                        has_keys: key_owner == KeyOwner::Assets,
                                     },
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -4793,6 +4802,8 @@ impl App {
             self.crusty_menu_action = crusty_menu_action;
             crusty_result
         };
+
+        self.mark_panel_edits_unsaved();
 
         // Subgraph node double-clicked in a docked graph → open its doc (P6).
         if let Some(style) = graph_style_request {
@@ -5268,7 +5279,7 @@ impl App {
         use rust_engine::engine::editor::dock_crusty;
         match dock_crusty::parse_tab(tab) {
             Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
-            _ if unsaved::is_document(tab) => self.request_close_document(tab),
+            _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
             _ => {
                 self.editor.ui.crusty_dock.tree.close_tab(tab);
             }
@@ -5322,28 +5333,40 @@ impl App {
         }
     }
 
-    /// The document that owns Edit actions and the Edit menu: the focused
-    /// document (`focused_document`, in the main dock) — except while a
-    /// scene-side panel (Hierarchy, Inspector, Assets, Console, …) holds the
-    /// dock focus, which keeps today's scene routing. The graph side panels
-    /// (Details, Variables, Preview) defer to the focused graph, so editing
-    /// in them undoes on the graph's stack.
+    /// The Hierarchy and the Inspector write to the world directly, with no undo
+    /// entry yet. Call this right after they are drawn, in the main window or a
+    /// float window, before anything closes or switches scenes: a click on a
+    /// tab ends a field edit in the same frame.
+    #[cfg(feature = "editor")]
+    fn mark_panel_edits_unsaved(&mut self) {
+        let scene = &mut self.editor.scene;
+        let hierarchy_edit = scene.hierarchy_panel.take_edited_scene();
+        if scene.inspector_panel.take_edited_scene() || hierarchy_edit {
+            scene.command_history.mark_dirty();
+        }
+    }
+
+    /// Who gets the keys of the main window.
+    #[cfg(feature = "editor")]
+    fn key_owner(&self) -> KeyOwner {
+        let dock = &self.editor.ui.crusty_dock;
+        // Either can name a tab that closed this frame.
+        let docked = |tab: &&str| dock.tree.contains_tab(tab);
+        key_owner(
+            dock.state.focused_tab.as_deref().filter(docked),
+            self.focused_document.as_deref().filter(docked),
+        )
+    }
+
+    /// The document that owns Edit actions and the Edit menu, `None` when that
+    /// is the scene. The asset browser has no Edit actions of its own, so the
+    /// scene keeps them (Undo) while it has the keys.
     #[cfg(feature = "editor")]
     fn edit_target_document(&self) -> Option<String> {
-        use rust_engine::engine::editor::dock_crusty::{is_document, parse_tab};
-        let dock = &self.editor.ui.crusty_dock;
-        if let Some(ft) = dock.state.focused_tab.as_deref().and_then(parse_tab) {
-            let graph_panel = matches!(
-                ft,
-                EditorTab::GraphDetails | EditorTab::GraphVariables | EditorTab::AnimPreview
-            );
-            if !is_document(&ft) && !graph_panel {
-                return None;
-            }
+        match self.key_owner() {
+            KeyOwner::Document(id) => Some(id),
+            KeyOwner::Scene | KeyOwner::Assets => None,
         }
-        self.focused_document
-            .clone()
-            .filter(|d| dock.tree.contains_tab(d))
     }
 
     /// Content-relative key of the graph the Details / Variables panels show:
@@ -6582,6 +6605,8 @@ impl App {
             let mut float_open_request: Option<
                 rust_engine::engine::editor::graph_editor::GraphOpenRequest,
             > = None;
+            // A float window has the keyboard to itself and holds one panel, so
+            // that panel has the keys.
             let res = fw.frame(
                 device.clone(),
                 queue.clone(),
@@ -6613,6 +6638,7 @@ impl App {
                                 icons,
                                 registry: &icon_registry,
                                 world_object: world_object_info.as_ref(),
+                                has_keys: true,
                             },
                         ),
                         Some(EditorTab::Inspector) => inspector_panel(
@@ -6636,6 +6662,7 @@ impl App {
                             AssetBrowserPanelCtx {
                                 panel: &mut *asset_browser,
                                 icons,
+                                has_keys: true,
                             },
                         ),
                         Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -6937,6 +6964,8 @@ impl App {
                 tab.request,
             );
         }
+
+        self.mark_panel_edits_unsaved();
 
         // The destructured borrows above are done; blend spaces descended
         // into from a float `.animgraph` open as main-dock tabs now.
@@ -8408,22 +8437,27 @@ impl App {
         // Editor shortcuts — suppressed while a crusty text field owns the
         // keyboard (Ctrl+C in a text edit must not copy entities).
         if self.play_mode() == PlayMode::Edit && !gui_result.wants_keyboard {
+            // These act on a selection, and the asset browser has its own.
+            let assets = self.key_owner() == KeyOwner::Assets;
             if input_manager.is_winit_key_pressed(KeyCode::ControlLeft) {
-                let shortcuts = [
+                let undo = [
                     (KeyCode::KeyZ, EditorAction::Undo),
                     (KeyCode::KeyY, EditorAction::Redo),
+                ];
+                let on_selection = [
                     (KeyCode::KeyX, EditorAction::Cut),
                     (KeyCode::KeyC, EditorAction::Copy),
                     (KeyCode::KeyV, EditorAction::Paste),
                     (KeyCode::KeyD, EditorAction::Duplicate),
                 ];
-                for (key, action) in shortcuts {
+                let on_selection = on_selection.into_iter().filter(|_| !assets);
+                for (key, action) in undo.into_iter().chain(on_selection) {
                     if input_manager.is_winit_key_just_pressed(key) {
                         self.handle_editor_action(action);
                     }
                 }
             }
-            if input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
+            if !assets && input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
                 self.handle_editor_action(EditorAction::Delete);
             }
         }

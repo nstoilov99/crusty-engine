@@ -14,8 +14,8 @@
 //! per-triangle cast → earliest TOI, tie-broken on the lowest stable triangle
 //! id. Border-duplicated triangles therefore resolve to one consistent hit.
 //!
-//! Precision: per-triangle shape-casts run in **f64** (`parry3d-f64`, same
-//! pin). f32 GJK terminates at ~1e-3 relative error, which misses the golden
+//! Precision: per-triangle shape-casts and contacts run in **f64**
+//! (`parry3d-f64`, same pin). f32 GJK terminates at ~1e-3 relative error, which misses the golden
 //! battery's 1 mm / 0.1° tolerances and — worse — mis-orders face-vs-edge
 //! contacts near triangle seams, producing tilted normals on flat ground.
 //! f64 arithmetic (add/mul/sqrt only) is IEEE-deterministic on both x86-64
@@ -33,7 +33,9 @@ use parry3d::query::{cast_shapes, contact, Ray, RayCast, ShapeCastOptions};
 use parry3d::shape::{Shape, TriMesh, TriMeshBuilderError, Triangle};
 use parry3d_f64::math::{Isometry as IsometryF64, Vector as VectorF64};
 use parry3d_f64::na as na64;
-use parry3d_f64::query::{cast_shapes as cast_shapes_f64, ShapeCastOptions as ShapeCastOptionsF64};
+use parry3d_f64::query::{
+    cast_shapes as cast_shapes_f64, contact as contact_f64, ShapeCastOptions as ShapeCastOptionsF64,
+};
 use parry3d_f64::shape::{
     Ball as BallF64, Capsule as CapsuleF64, Cuboid as CuboidF64, Segment as SegmentF64,
     Shape as ShapeF64, Triangle as TriangleF64,
@@ -348,7 +350,8 @@ impl ChunkStore {
     /// Contact/overlap probe: all triangles within `prediction` distance of
     /// `shape` (negative `distance` = penetration). Border-duplicated
     /// triangles are deduplicated by stable id, keeping the deepest contact.
-    /// Results are sorted by (distance, triangle id) — deepest first.
+    /// Results are sorted by (distance, triangle id) — deepest first. A capsule
+    /// is measured from its core segment, less the radius.
     pub fn contacts(
         &self,
         shape: &dyn Shape,
@@ -361,9 +364,11 @@ impl ChunkStore {
             .compute_aabb(&world_pose)
             .loosened(prediction + AABB_MARGIN);
 
+        let shape_f64 = widen_shape(shape);
         let mut out: Vec<ContactHit> = Vec::new();
         for (coord, chunk) in self.chunks_for_aabb(vec_from_na(aabb.mins), vec_from_na(aabb.maxs)) {
-            let local_pose = isometry(world_grid::world_to_local(coord, position), rotation);
+            let local_position = world_grid::world_to_local(coord, position);
+            let local_pose = isometry(local_position, rotation);
             let local_aabb = shape
                 .compute_aabb(&local_pose)
                 .loosened(prediction + AABB_MARGIN);
@@ -372,16 +377,27 @@ impl ChunkStore {
                 if beside(tri, &local_aabb) {
                     return;
                 }
-                let Ok(Some(c)) =
-                    contact(&local_pose, shape, &Isometry::identity(), tri, prediction)
-                else {
+                let found = match &shape_f64 {
+                    Some(s64) => contact_triangle_f64(
+                        s64.as_dyn(),
+                        local_position,
+                        rotation,
+                        tri,
+                        prediction,
+                    ),
+                    None => contact(&local_pose, shape, &Isometry::identity(), tri, prediction)
+                        .ok()
+                        .flatten()
+                        .map(|c| (c.dist, vec_from_na(c.point2), vec_glam(*c.normal2))),
+                };
+                let Some((distance, point_local, normal)) = found else {
                     return;
                 };
                 let id = chunk.triangle_ids[i as usize];
                 let hit = ContactHit {
-                    distance: c.dist,
-                    position: world_grid::local_to_world(coord, vec_from_na(c.point2)),
-                    normal: vec_glam(*c.normal2),
+                    distance,
+                    position: world_grid::local_to_world(coord, point_local),
+                    normal,
                     triangle_id: id,
                     flags: chunk.triangle_flags[i as usize],
                 };
@@ -402,7 +418,7 @@ impl ChunkStore {
     }
 }
 
-/// A swept query shape widened to f64 for the precise cast path.
+/// A query shape widened to f64 for the precise cast and contact paths.
 enum WideShape {
     Ball(BallF64),
     Capsule(CapsuleF64),
@@ -419,7 +435,7 @@ impl WideShape {
     }
 }
 
-/// Shapes the game doesn't sweep fall back to the f32 cast (`None`).
+/// Shapes the game doesn't use fall back to the f32 query (`None`).
 fn widen_shape(shape: &dyn Shape) -> Option<WideShape> {
     use parry3d::shape::TypedShape;
     match shape.as_typed_shape() {
@@ -445,17 +461,7 @@ fn cast_triangle_f64(
     delta: Vec3,
     tri: &Triangle,
 ) -> Option<(f32, Vec3, Vec3)> {
-    let pose = IsometryF64::from_parts(
-        na64::Translation3::new(position.x as f64, position.y as f64, position.z as f64),
-        na64::UnitQuaternion::from_quaternion(na64::Quaternion::new(
-            rotation.w as f64,
-            rotation.x as f64,
-            rotation.y as f64,
-            rotation.z as f64,
-        )),
-    );
     let vel = VectorF64::new(delta.x as f64, delta.y as f64, delta.z as f64);
-    let tri = TriangleF64::new(point_widen(tri.a), point_widen(tri.b), point_widen(tri.c));
     let options = ShapeCastOptionsF64 {
         max_time_of_impact: 1.0,
         target_distance: 0.0,
@@ -463,28 +469,70 @@ fn cast_triangle_f64(
         compute_impact_geometry_on_penetration: true,
     };
     let hit = cast_shapes_f64(
-        &pose,
+        &pose_widen(position, rotation),
         &vel,
         shape,
         &IsometryF64::identity(),
         &VectorF64::zeros(),
-        &tri,
+        &triangle_widen(tri),
         options,
     )
     .ok()??;
     Some((
         hit.time_of_impact as f32,
-        Vec3::new(
-            hit.witness2.x as f32,
-            hit.witness2.y as f32,
-            hit.witness2.z as f32,
-        ),
-        Vec3::new(
-            hit.normal2.x as f32,
-            hit.normal2.y as f32,
-            hit.normal2.z as f32,
-        ),
+        vec_narrow(&hit.witness2.coords),
+        vec_narrow(&hit.normal2),
     ))
+}
+
+/// Per-triangle contact in f64: in f32 one contact in 75 is off by more than
+/// 0.1 mm, some by 7 mm. A capsule is measured from its core segment, which
+/// stays clear of the triangle when the capsule sinks in: the normal of an
+/// overlap is unreliable where triangles meet.
+fn contact_triangle_f64(
+    shape: &dyn ShapeF64,
+    position: Vec3,
+    rotation: Quat,
+    tri: &Triangle,
+    prediction: f32,
+) -> Option<(f32, Vec3, Vec3)> {
+    let (core, radius): (&dyn ShapeF64, f64) = match shape.as_capsule() {
+        Some(capsule) => (&capsule.segment, capsule.radius),
+        None => (shape, 0.0),
+    };
+    let c = contact_f64(
+        &pose_widen(position, rotation),
+        core,
+        &IsometryF64::identity(),
+        &triangle_widen(tri),
+        prediction as f64 + radius,
+    )
+    .ok()??;
+    Some((
+        (c.dist - radius) as f32,
+        vec_narrow(&c.point2.coords),
+        vec_narrow(&c.normal2),
+    ))
+}
+
+fn pose_widen(position: Vec3, rotation: Quat) -> IsometryF64<f64> {
+    IsometryF64::from_parts(
+        na64::Translation3::new(position.x as f64, position.y as f64, position.z as f64),
+        na64::UnitQuaternion::from_quaternion(na64::Quaternion::new(
+            rotation.w as f64,
+            rotation.x as f64,
+            rotation.y as f64,
+            rotation.z as f64,
+        )),
+    )
+}
+
+fn triangle_widen(tri: &Triangle) -> TriangleF64 {
+    TriangleF64::new(point_widen(tri.a), point_widen(tri.b), point_widen(tri.c))
+}
+
+fn vec_narrow(v: &VectorF64<f64>) -> Vec3 {
+    Vec3::new(v.x as f32, v.y as f32, v.z as f32)
 }
 
 fn point_widen(p: Point<f32>) -> parry3d_f64::math::Point<f64> {

@@ -26,6 +26,9 @@ pub const MOVE_DT: f32 = 1.0 / 20.0;
 /// Movements shorter than this are noise; casts are skipped.
 const MIN_MOVE: f32 = 1e-5;
 const MAX_SLIDE_ITERATIONS: usize = 3;
+/// Each step first pushes the capsule out to this gap (m). It is far below
+/// `skin`, so a character who stands on a walkable slope is not pushed.
+const MIN_GAP: f32 = 1e-3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionConfig {
@@ -43,7 +46,8 @@ pub struct MotionConfig {
     pub step_height: f32,
     /// Max downward snap that keeps a walking character grounded over dips.
     pub snap_dist: f32,
-    /// Contact offset: casts stop this far short of surfaces.
+    /// Contact offset: casts stop this far short of surfaces. At least 4 times
+    /// `MIN_GAP` (1 mm), or standing characters jitter.
     pub skin: f32,
 }
 
@@ -153,22 +157,35 @@ pub fn step(
     intent: &MoveIntent,
     store: &ChunkStore,
 ) -> MotionState {
+    debug_assert!(cfg.skin >= 4.0 * MIN_GAP, "skin {}", cfg.skin);
     let cap = capsule(cfg);
     let rot = Quat::IDENTITY;
     let mut pos = state.pos;
     let mut vel = state.vel;
     let was_grounded = state.grounded;
 
-    // 1. Depenetrate (bounded, so a bad spawn can't explode).
+    // 1. Restore a gap of `MIN_GAP` (bounded, so a bad spawn can't explode).
+    // Casts keep `skin` along the path, which is less across it: on a slope the
+    // gap wears down. A cast that starts in touch is blocked in all directions.
     let mut push = Vec3::ZERO;
-    for c in store.contacts(&cap, pos, rot, 0.0) {
-        if c.distance < 0.0 {
-            push += c.normal * (-c.distance);
+    for c in store.contacts(&cap, pos, rot, MIN_GAP) {
+        // What the push so far has already done for this one counts.
+        let missing = MIN_GAP - c.distance - push.dot(c.normal);
+        if missing > 0.0 {
+            push += c.normal * missing;
         }
     }
     let max_push = 2.0 * cfg.skin;
     if push.length() > max_push {
-        push = push.normalize() * max_push;
+        // Still inside: a cast from here can hit from any side. So this step
+        // only pushes out, without input or gravity.
+        return MotionState {
+            pos: pos + push.normalize() * max_push,
+            vel: Vec3::ZERO,
+            yaw: wrap_yaw(intent.yaw, state.yaw),
+            grounded: was_grounded, // no probe this step: don't start a fall
+            ground_ref: None,
+        };
     }
     pos += push;
 

@@ -17,7 +17,20 @@ struct DragState {
 /// Persisted while the field is in click-to-type edit mode.
 struct EditState {
     text: String,
+    /// The text at the start. It can be a rounded value, so it is not written
+    /// back unless the user changes it.
+    opened: String,
     just_opened: bool,
+}
+
+impl EditState {
+    fn open(text: String) -> Self {
+        Self {
+            opened: text.clone(),
+            text,
+            just_opened: true,
+        }
+    }
 }
 
 /// Numeric field in the spirit of egui's `DragValue`: drag horizontally to
@@ -165,7 +178,7 @@ impl<'a> DragValue<'a> {
                 .show_full(ui);
             edit.just_opened = false;
             let commit = out.submitted || (!out.focused && !out.cancelled);
-            if commit {
+            if commit && edit.text != edit.opened {
                 let raw = edit.text.trim();
                 let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
                 if let Ok(v) = raw.trim_end_matches(&self.suffix).trim().parse::<f32>() {
@@ -259,10 +272,7 @@ impl<'a> DragValue<'a> {
                 clicked = true;
                 ui.ctx_mut().memory.data_insert(
                     id,
-                    EditState {
-                        text: format_value(*self.value, min_dec, max_dec, ""),
-                        just_opened: true,
-                    },
+                    EditState::open(format_value(*self.value, min_dec, max_dec, "")),
                 );
             }
         }
@@ -272,10 +282,7 @@ impl<'a> DragValue<'a> {
             clicked = true;
             ui.ctx_mut().memory.data_insert(
                 id,
-                EditState {
-                    text: format_value(*self.value, min_dec, max_dec, ""),
-                    just_opened: true,
-                },
+                EditState::open(format_value(*self.value, min_dec, max_dec, "")),
             );
         } else if focused {
             let step = self.caps_step.unwrap_or(self.speed as f32);
