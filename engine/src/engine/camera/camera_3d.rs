@@ -46,7 +46,8 @@ impl Camera3D {
         Mat4::look_at_rh(self.position, self.target, self.up)
     }
 
-    /// Creates perspective projection matrix (camera → clip space)
+    /// Camera → clip space, as [`scene_projection`] has it: Y down, depth 1 at
+    /// `near` and 0 at `far`.
     pub fn projection_matrix(&self) -> Mat4 {
         scene_projection(self.fov, self.aspect_ratio, self.near, self.far)
     }

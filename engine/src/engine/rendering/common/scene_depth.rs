@@ -4,7 +4,7 @@
 //! thumbnails and the asset previews have depth buffers of their own, which are
 //! not reversed.
 
-use vulkano::pipeline::graphics::depth_stencil::CompareOp;
+use vulkano::pipeline::graphics::depth_stencil::{CompareOp, DepthState};
 
 /// The far plane.
 pub const SCENE_DEPTH_CLEAR: f32 = 0.0;
@@ -12,3 +12,8 @@ pub const SCENE_DEPTH_CLEAR: f32 = 0.0;
 pub const SCENE_DEPTH_NEARER: CompareOp = CompareOp::Greater;
 /// Passes what is nearer than the stored depth or on it.
 pub const SCENE_DEPTH_NEARER_OR_EQUAL: CompareOp = CompareOp::GreaterOrEqual;
+/// For opaque meshes: keeps what is nearer, and stores its depth.
+pub const SCENE_DEPTH_WRITE: DepthState = DepthState {
+    write_enable: true,
+    compare_op: SCENE_DEPTH_NEARER,
+};
