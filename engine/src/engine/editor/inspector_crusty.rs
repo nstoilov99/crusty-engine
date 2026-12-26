@@ -760,7 +760,7 @@ fn asset_ref_field(
             texture: tex,
         });
     } else if let Some(tex) = type_icon {
-        paint_icon(ui, tex, thumb.center(), 24.0, own_colors(missing));
+        paint_icon(ui, tex, thumb.center(), 32.0, own_colors(missing));
     }
     ui.painter().rect_filled(
         Rect::from_min_max(
@@ -898,7 +898,7 @@ fn asset_ref_field(
                 style.palette.text_disabled
             };
             if let Some(tex) = icon {
-                paint_icon(ui, tex, r.center(), 14.0, tint);
+                paint_icon(ui, tex, r.center(), 16.0, tint);
             } else if let Some(t) = mono {
                 let sz = ui.painter().measure_text(t, 9.5, None);
                 ui.painter().text_family(
@@ -1129,7 +1129,7 @@ fn asset_ref_picker(
                         texture: tex,
                     });
                 } else if let Some(tex) = type_icon {
-                    paint_icon(ui, tex, well.center(), 14.0, own_colors(false));
+                    paint_icon(ui, tex, well.center(), 16.0, own_colors(false));
                 }
                 ui.painter().rect_filled(
                     Rect::from_min_max(

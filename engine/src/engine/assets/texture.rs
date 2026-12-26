@@ -73,7 +73,8 @@ pub fn load_texture(
     Ok((image_view, sampler))
 }
 
-/// Uploads image data from CPU to GPU
+/// Uploads image data from CPU to GPU. `data` holds every mip level of the
+/// image, one after the other, the largest first.
 pub fn upload_texture_data(
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
@@ -122,6 +123,14 @@ pub fn upload_texture_data(
             Some(region)
         })
         .collect();
+    if offset != data.len() as u64 {
+        return Err(format!(
+            "texture data is {} bytes, the image's {} mip level(s) need {offset}",
+            data.len(),
+            image.mip_levels()
+        )
+        .into());
+    }
     builder.copy_buffer_to_image(CopyBufferToImageInfo {
         regions,
         ..CopyBufferToImageInfo::buffer_image(staging_buffer, image)

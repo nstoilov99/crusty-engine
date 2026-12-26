@@ -5,7 +5,9 @@ description: Add or redraw an editor icon in the engine's own style — brief fo
 
 The set is drawn by Astra (`gpt-6.3-astra`) in one style, which
 `docs/editor-ui-style.md` describes. Every new icon is drawn by Astra too, so
-the set stays one set.
+the set stays one set. This is the owner's choice for icons and comes before
+the model table in `CLAUDE.md`; pass the model to Codex by name, because
+`.codex/config.toml` sets another one.
 
 ## Steps
 

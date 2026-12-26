@@ -133,15 +133,25 @@ mod tests {
     use crate::engine::assets::AssetType;
     use std::collections::BTreeSet;
 
-    /// The palette table of `docs/editor-ui-style.md`, one colour family per
-    /// row. The first is white and grey-blue, which do not count towards an
-    /// icon's colours.
+    /// The table under `## Palette` in `docs/editor-ui-style.md`, one colour
+    /// family per row. The first is white and grey-blue, which do not count
+    /// towards an icon's colours.
     fn palette() -> Vec<Vec<String>> {
         let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/editor-ui-style.md");
-        std::fs::read_to_string(guide)
-            .expect("the style guide")
+        let guide = std::fs::read_to_string(guide).expect("the style guide");
+        let rows: Vec<&str> = guide
             .lines()
+            .skip_while(|line| *line != "## Palette")
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "))
             .filter(|line| line.starts_with('|') && line.contains("`#"))
+            .collect();
+        assert_eq!(rows.len(), 9, "colour families in the palette table");
+        assert!(
+            rows[0].starts_with("| Tools, buttons, paper, supports |"),
+            "white and grey-blue come first"
+        );
+        rows.iter()
             .map(|row| {
                 row.split('`')
                     .filter(|cell| cell.starts_with('#'))
