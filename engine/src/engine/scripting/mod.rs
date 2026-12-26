@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "graph-scripting")]
 pub mod runner;
 
+#[cfg(feature = "claw")]
+pub mod claw;
+
 /// Where `Print` output waits for a console to collect it. Compiled with the
 /// runner (it holds interpreter types); only the editor *inserts* one.
 #[cfg(feature = "graph-scripting")]
@@ -75,6 +78,49 @@ impl GraphRunner {
     /// intermediate state in the inspector, not an error.
     pub fn is_runnable(&self) -> bool {
         self.enabled && !self.graph.trim().is_empty()
+    }
+}
+
+/// Attaches a `.claw` script to an entity. Config only, on the same terms as
+/// [`GraphRunner`]: it loads, saves and shows whether or not scripts are
+/// compiled in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClawScript {
+    /// Content-relative, e.g. `scripts/Door.claw`.
+    pub script: String,
+    pub enabled: bool,
+}
+
+impl Default for ClawScript {
+    fn default() -> Self {
+        Self {
+            script: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl ClawScript {
+    pub fn new(script: &str) -> Self {
+        Self {
+            script: normalize_graph_path(script),
+            enabled: true,
+        }
+    }
+
+    pub fn is_runnable(&self) -> bool {
+        self.enabled && !self.script.trim().is_empty()
+    }
+}
+
+/// Whether Claw scripts run in the world these resources belong to.
+pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
+    #[cfg(feature = "claw")]
+    return resources.get::<claw::ClawRuntime>().is_some();
+    #[cfg(not(feature = "claw"))]
+    {
+        let _ = resources;
+        false
     }
 }
 

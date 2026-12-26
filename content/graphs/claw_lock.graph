@@ -1,0 +1,41 @@
+(
+    version: 3,
+    realm: Client,
+    nodes: [
+        (
+            id: 0,
+            type_id: "event_begin_play",
+            type_version: 1,
+            position: (0.0, 0.0),
+            properties: {},
+            subgraph: None,
+            tint: None,
+            title: None,
+        ),
+        (
+            id: 1,
+            type_id: "claw.Door.Lock",
+            type_version: 1,
+            position: (260.0, 0.0),
+            properties: {
+                "arg_shut": Bool(true),
+            },
+            subgraph: None,
+            tint: None,
+            title: None,
+        ),
+    ],
+    edges: [
+        (
+            from_node: 0,
+            from_pin: "exec_out",
+            to_node: 1,
+            to_pin: "exec_in",
+        ),
+    ],
+    comments: [],
+    groups: [],
+    inputs: [],
+    outputs: [],
+    variables: [],
+)

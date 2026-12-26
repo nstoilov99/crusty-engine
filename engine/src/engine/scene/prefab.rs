@@ -315,6 +315,12 @@ impl Prefab {
                         enabled: *enabled,
                     });
                 }
+                ComponentData::ClawScript { script, enabled } => {
+                    builder.add(crate::engine::scripting::ClawScript {
+                        script: crate::engine::scripting::normalize_graph_path(script),
+                        enabled: *enabled,
+                    });
+                }
                 ComponentData::AnimGraphRunner { graph, enabled } => {
                     builder.add(crate::engine::animation::graph::AnimGraphRunner {
                         graph: crate::engine::scripting::normalize_graph_path(graph),

@@ -1,0 +1,39 @@
+// A door that rises when the player comes near and sinks again when they
+// leave. Save this file while the game runs and it changes in place.
+
+component Door {
+    [Edit] public float Speed = 2.0;     // metres per second, more than 0
+    [Edit] public float OpenAt = 3.0;
+
+    Entity? player;
+    Vec3 home;               // where the door stands when it is shut
+    bool locked = false;
+    float opened = 0.0;      // seconds spent opening
+
+    void Start() {
+        player = FindEntity("Player");
+        home = Position;
+    }
+
+    void Update(float dt) {
+        // From `home`, not from the door: that one moves away as it opens.
+        if (!locked && player is Entity p && (PositionOf(p) - home).Length() < OpenAt) {
+            opened = Min(opened + dt, 2.5 / Speed);
+        } else {
+            opened = Max(opened - dt, 0.0);
+        }
+        Position.Z = home.Z + DoorHeight(opened, Speed);
+    }
+
+    // Also a node in graphs.
+    [Node] public void Lock(bool shut) {
+        locked = shut;
+        Print($"locked: {shut}");
+    }
+}
+
+// The same rule in the game and in the server module.
+[Shared]
+float DoorHeight(float seconds, float speed) {
+    return Clamp(seconds * speed, 0.0, 2.5);
+}

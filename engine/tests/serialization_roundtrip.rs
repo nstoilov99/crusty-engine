@@ -392,3 +392,49 @@ fn particle_effect_capacity_clamped_on_deserialize() {
         assert_eq!(effect.capacity, 4096, "capacity should be clamped to max");
     }
 }
+
+#[test]
+fn claw_script_roundtrip() {
+    use rust_engine::engine::scene::{ComponentData, EntityData, Prefab};
+    use rust_engine::engine::scripting::ClawScript;
+
+    let mut world = hecs::World::new();
+    let entity = spawn_named_entity(&mut world, "Door", 0.0, 0.0, 0.0);
+    let script = ClawScript {
+        script: "scripts/Door.claw".into(),
+        enabled: false,
+    };
+    world.insert_one(entity, script).expect("insert");
+    let restored = roundtrip(&world, &[entity]);
+    let read = |world: &hecs::World| {
+        let mut scripts = world.query::<&ClawScript>();
+        let (_, s) = scripts.iter().next().expect("a script");
+        (s.script.clone(), s.enabled)
+    };
+    assert_eq!(read(&restored), ("scripts/Door.claw".into(), false));
+
+    // By hand, on Windows, and without `enabled`.
+    let text = r#"(type: "ClawScript", script: "scripts\\npc\\Wolf.claw")"#;
+    let component: ComponentData = ron::from_str(text).expect("parse");
+    let template = EntityData {
+        name: "Wolf".into(),
+        guid: None,
+        components: vec![component],
+    };
+    let prefab = Prefab {
+        name: "Wolf".into(),
+        description: String::new(),
+        template: template.clone(),
+    };
+    let mut world = hecs::World::new();
+    prefab.instantiate(&mut world);
+    assert_eq!(read(&world), ("scripts/npc/Wolf.claw".into(), true));
+
+    let scene = format!(
+        r#"(version: "1.0", name: "t", entities: [{}])"#,
+        ron::to_string(&template).expect("serialize")
+    );
+    let mut world = hecs::World::new();
+    load_scene_from_string(&mut world, &scene).expect("load");
+    assert_eq!(read(&world), ("scripts/npc/Wolf.claw".into(), true));
+}

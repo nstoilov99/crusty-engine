@@ -72,6 +72,9 @@ pub struct InspectorPanelCtx<'a> {
     /// just do nothing — so the inspector says so rather than pretending.
     pub physics_inactive: bool,
     pub scripting_inactive: bool,
+    /// Claw scripts do not run in this world: the plugin is off, or it is not
+    /// the world the editor started with.
+    pub claw_inactive: bool,
 }
 
 /// Shared color-picker context threaded to every color row: the saved
@@ -92,6 +95,7 @@ enum ComponentAction {
     RemoveRigidBody,
     RemoveCollider,
     RemoveGraphRunner,
+    RemoveClawScript,
     RemoveAnimGraphRunner,
     RemoveAudioEmitter,
     RemoveAudioListener,
@@ -125,9 +129,11 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                 world_object,
                 physics_inactive,
                 scripting_inactive,
+                claw_inactive,
             } = ctx;
             panel.physics_inactive = physics_inactive;
             panel.scripting_inactive = scripting_inactive;
+            panel.claw_inactive = claw_inactive;
             let picker_icon = icons.get("color-picker").copied();
             let read_only = play_mode != PlayMode::Edit;
 
@@ -1382,6 +1388,12 @@ fn render_components(
     {
         action = Some(ComponentAction::RemoveGraphRunner);
     }
+    if panel.matches_filter("claw script")
+        && p.has(ComponentPresence::CLAW_SCRIPT)
+        && edit_claw_script(ui, world, entity, panel.claw_inactive)
+    {
+        action = Some(ComponentAction::RemoveClawScript);
+    }
     if (panel.matches_filter("skeleton")
         || panel.matches_filter("bone")
         || panel.matches_filter("animation"))
@@ -1484,6 +1496,9 @@ fn render_components(
             }
             ComponentAction::RemoveGraphRunner => {
                 let _ = world.remove_one::<crate::engine::scripting::GraphRunner>(entity);
+            }
+            ComponentAction::RemoveClawScript => {
+                let _ = world.remove_one::<crate::engine::scripting::ClawScript>(entity);
             }
             ComponentAction::RemoveAnimGraphRunner => {
                 // The paired `AnimGraphRuntime` is the system's to drop: it
@@ -1984,6 +1999,32 @@ fn edit_graph_runner(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool
                 .show_full(ui);
         });
         checkbox_row(ui, "Enabled", &mut runner.enabled);
+    })
+}
+
+/// The `ClawScript` row, on the pattern of [`edit_graph_runner`].
+fn edit_claw_script(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool) -> bool {
+    let Ok(mut script) = world.get::<&mut crate::engine::scripting::ClawScript>(entity) else {
+        return false;
+    };
+    component_section(ui, "Claw Script", cat("scripting"), true, |ui| {
+        if !cfg!(feature = "claw") {
+            ui.label("This build has no Claw scripting - this component is inert.");
+        } else if inert {
+            ui.label("Scripts run only in the startup scene, with the Claw Scripting plugin on.");
+        }
+        property_row(ui, "Script", |ui| {
+            let field_bg = ui.style().palette.input;
+            let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
+            TextEdit::new(&mut script.script)
+                .width(w)
+                .fill(field_bg)
+                .show_full(ui);
+            if script.script.contains('\\') {
+                script.script = crate::engine::scripting::normalize_graph_path(&script.script);
+            }
+        });
+        checkbox_row(ui, "Enabled", &mut script.enabled);
     })
 }
 
@@ -2934,6 +2975,10 @@ fn render_add_component(
             }
             if !p.has(ComponentPresence::GRAPH_RUNNER) && entry(ui, "Graph Runner", false) {
                 let _ = world.insert_one(entity, crate::engine::scripting::GraphRunner::default());
+                added = true;
+            }
+            if !p.has(ComponentPresence::CLAW_SCRIPT) && entry(ui, "Claw Script", false) {
+                let _ = world.insert_one(entity, crate::engine::scripting::ClawScript::default());
                 added = true;
             }
             if !p.has(ComponentPresence::ANIM_GRAPH_RUNNER) && entry(ui, "Anim Graph Runner", false)

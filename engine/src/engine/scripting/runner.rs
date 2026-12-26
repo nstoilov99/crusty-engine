@@ -37,7 +37,7 @@ use node_graph_exec::{
 /// which instantiates the interpreter against `NoTrace` (see [`super::trace`]).
 #[cfg(feature = "editor")]
 use node_graph_exec::{tick_debug, DEFAULT_BUDGET};
-use node_graph_types::{EventPhase, GraphDoc, GraphRealm, NodeRegistry};
+use node_graph_types::{EventPhase, GraphDoc, GraphRealm, NodeRegistry, PinType, PropValue};
 
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{EntityGuid, Name, Transform};
@@ -336,9 +336,45 @@ fn compile_asset(
         .collect();
     curves.prefetch(&curve_refs, loader);
 
+    for doc in std::iter::once(&root).chain(docs.values()) {
+        stale_script_input(doc, registry)?;
+    }
     compile_with_curves(&root, content_rel, registry, &docs, curves)
         .map(Arc::new)
         .map_err(|e| e.to_string())
+}
+
+/// A value typed into a script node belongs to a parameter of that name and
+/// type. Once the script changes, it would quietly turn into a zero.
+fn stale_script_input(doc: &GraphDoc, registry: &NodeRegistry) -> Result<(), String> {
+    for node in doc.nodes.iter().filter(|n| n.type_id.starts_with("claw.")) {
+        let Some(known) = registry.get(&node.type_id) else {
+            continue;
+        };
+        for (slug, value) in &node.properties {
+            let Some(parameter) = slug.strip_prefix("arg_") else {
+                continue;
+            };
+            let pin = known.inputs.iter().find(|p| p.slug == *slug);
+            let fits = pin.is_some_and(|p| {
+                matches!(
+                    (&p.ty, value),
+                    (PinType::Int, PropValue::Int(_))
+                        | (PinType::Float, PropValue::Float(_))
+                        | (PinType::Bool, PropValue::Bool(_))
+                        | (PinType::Vec3, PropValue::Vec3(_))
+                )
+            });
+            if !fits {
+                return Err(format!(
+                    "the script behind `{}` has changed: its input `{parameter}` is gone or has \
+                     another type; replace the node",
+                    known.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Does this build admit a graph of this realm? The client refuses anything
@@ -466,6 +502,13 @@ impl GraphScriptRunnerSystem {
             loader,
             content_root: content_root.into(),
         }
+    }
+
+    /// Nodes beyond the standard library: the ones scripts offer.
+    #[cfg(feature = "claw")]
+    pub fn with_node(mut self, type_id: &str, node: node_graph_exec::NodeImpl) -> Self {
+        self.impls.insert(type_id, node);
+        self
     }
 }
 
@@ -703,6 +746,7 @@ impl System for GraphScriptRunnerSystem {
         //    effect emitted before it existed.
         let mut spawns: Vec<PendingSpawn> = Vec::new();
         let mut despawns: Vec<hecs::Entity> = Vec::new();
+        let mut calls: Vec<(hecs::Entity, Effect)> = Vec::new();
         for (owner, list) in &effects {
             for effect in list {
                 apply(
@@ -712,6 +756,7 @@ impl System for GraphScriptRunnerSystem {
                     effect,
                     &mut spawns,
                     &mut despawns,
+                    &mut calls,
                     &mut logs,
                 );
             }
@@ -724,6 +769,11 @@ impl System for GraphScriptRunnerSystem {
             commands.custom(move |world, resources| {
                 apply_structural(&content_root, world, resources, spawns, despawns);
             });
+        }
+        // Last, so that a script on something spawned just now is there.
+        #[cfg(feature = "claw")]
+        if !calls.is_empty() {
+            commands.custom(move |world, resources| call_scripts(world, resources, calls));
         }
     }
 
@@ -824,6 +874,65 @@ impl GraphScriptRunnerSystem {
     }
 }
 
+fn resolve(world: &hecs::World, owner: hecs::Entity, e: EntityRef) -> Option<hecs::Entity> {
+    match e {
+        EntityRef::SelfEntity => Some(owner),
+        EntityRef::Spawned(a) => world
+            .get::<&GraphRuntime>(owner)
+            .ok()
+            .and_then(|rt| rt.aliases.get(&a).copied()),
+    }
+}
+
+/// Hands a graph's calls to the scripts, which run after it.
+#[cfg(feature = "claw")]
+fn call_scripts(
+    world: &mut hecs::World,
+    resources: &mut Resources,
+    calls: Vec<(hecs::Entity, Effect)>,
+) {
+    use super::claw::{ClawRuntime, ScriptCall};
+    let mut logs = Vec::new();
+    for (owner, effect) in calls {
+        let Effect::CallScript {
+            entity,
+            component,
+            function,
+            args,
+        } = effect
+        else {
+            continue;
+        };
+        let why = match (
+            resolve(world, owner, entity),
+            resources.get_mut::<ClawRuntime>(),
+        ) {
+            (Some(entity), Some(rt)) => {
+                rt.call(ScriptCall {
+                    entity,
+                    component,
+                    function,
+                    args,
+                });
+                continue;
+            }
+            (None, _) => "its entity was not spawned",
+            (_, None) => "scripts do not run here",
+        };
+        let graph = world.get::<&GraphRunner>(owner).map(|r| r.graph.clone());
+        let who = world.get::<&Name>(owner).map(|n| n.0.clone());
+        let entry = GraphLogEntry::new(
+            node_graph_exec::LogLevel::Warning,
+            &graph.unwrap_or_default(),
+            &who.unwrap_or_else(|_| format!("{owner:?}")),
+            format!("`{component}.{function}` was not called: {why}"),
+        );
+        println!("{}", entry.line());
+        logs.push(entry);
+    }
+    flush_logs(resources, logs);
+}
+
 fn apply(
     world: &hecs::World,
     commands: &mut CommandBuffer,
@@ -831,17 +940,10 @@ fn apply(
     effect: &Effect,
     spawns: &mut Vec<PendingSpawn>,
     despawns: &mut Vec<hecs::Entity>,
+    calls: &mut Vec<(hecs::Entity, Effect)>,
     logs: &mut Vec<GraphLogEntry>,
 ) {
-    let resolve = |world: &hecs::World, e: EntityRef| -> Option<hecs::Entity> {
-        match e {
-            EntityRef::SelfEntity => Some(owner),
-            EntityRef::Spawned(a) => world
-                .get::<&GraphRuntime>(owner)
-                .ok()
-                .and_then(|rt| rt.aliases.get(&a).copied()),
-        }
-    };
+    let resolve = |world: &hecs::World, e: EntityRef| resolve(world, owner, e);
     match effect {
         Effect::Log { level, text } => {
             let who = world
@@ -902,6 +1004,7 @@ fn apply(
                 despawns.push(e);
             }
         }
+        Effect::CallScript { .. } => calls.push((owner, effect.clone())),
         // The core already queued this on the emitting instance
         // (same-entity scope, resolved question 3). Delivering it again
         // here would double-fire it.

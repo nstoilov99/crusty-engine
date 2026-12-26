@@ -86,6 +86,7 @@ only its own milestone's row and section.
 | M18 | Editor data model | Editor/Data | M12 | 📋 outline | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | 📋 outline | |
 | M20 | Global illumination | Render/World | M16 | 📋 outline | |
+| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 prototype | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
@@ -106,7 +107,7 @@ through a hot-path PR.
 | **Infra** (runs alone) | M11, M12 | `.github/`, `scripts/`, `tools/xtask`, root `Cargo.toml` and `Cargo.lock`, the verification harness |
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,adapters,camera,world}`, shaders, the terrain runtime |
-| **Editor/Data** | M18 → M19 | `engine/src/engine/editor`, `crates/crusty-gui`, the graph crates, scenes, prefabs, assets |
+| **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, the graph crates, scenes, prefabs, assets |
 | **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, the terrain bake tool, asset cooking |
 
 The world-tooling role shares no files with the renderer; without a fifth
@@ -119,6 +120,7 @@ agent, Render/World takes those paths.
 2. After M12: M13, M14 and M18 together.
 3. Then M17, M15 → M16, and M18 → M19 together.
 4. M20 last.
+5. M21.1, the Claw prototype, beside anything; the rest of M21 after M18.2.
 
 Waits across tracks: M19 needs M16 and M18. Terrain brushes in M18 need the
 terrain runtime from M16. With one agent, follow the numbers.
@@ -141,7 +143,7 @@ reviewed by the owning track.
 M11 to M14 are fully specified below: every task has a goal, scope,
 what is out of scope, dependencies, acceptance and how to verify it.
 
-M15 to M20 are outlines: goal, demo, dependencies and the numeric gate. The
+M15 to M21 are outlines: goal, demo, dependencies and the numeric gate. The
 scope is left open; the gate is not. The agent that starts one of them first
 expands it in this file to the level of M11–M14, as a docs-only PR that gets
 a council review (`council` skill) and merges before that milestone's first
@@ -856,6 +858,47 @@ dynamic compute updates.
   luminance by at most 2%.
 - The floor-preset result is recorded as a diagnostic.
 
+## M21: Claw, the scripting language
+
+**Track:** Editor/Data. **Depends on:** M18.2, whose component schema it
+builds on. The prototype depends on nothing and runs beside other work.
+
+**Goal:** gameplay in a language that reads like C#, runs within 3% of Rust,
+changes while the game runs, and shares code between game, graphs and server.
+The decisions are in [ADR 0004](../adr/0004-claw-scripting-language.md), the
+state of the language in [`docs/CLAW.md`](../CLAW.md).
+
+**Tasks known now, in order:**
+
+1. **M21.1 Prototype,** behind the `claw` feature. One `Door` script has to:
+   reload in under 0.5 s with its values kept, on Windows too; run within 3%
+   of the same code in Rust; appear as a graph node; report a mistake with
+   its line and not crash; share one function with the server module.
+   Results: `docs/CLAW.md` ▸ Results. If one is missed, the owner decides
+   before more is built.
+2. **The language:** `ref`, structs, lists, strings, `await`, events, calls
+   between scripts, `using`, several scripts on an entity, and a way to stop
+   an endless loop.
+3. **Rust and plugins offer components and functions to scripts** through the
+   schema of M18.2. `[Edit]` fields in the Inspector, with undo. Marks for
+   ranges, groups, tooltips and buttons.
+4. **Writing scripts:** a VS Code extension (errors, completion, go to
+   definition) from one language server that a script tab inside the editor
+   uses too. A setting chooses between the tab and an external program. A
+   graph's realm can be chosen in the editor; today a new graph is Shared and
+   cannot call a script.
+5. **Shipping:** scripts compiled into exported games and into the server
+   module, with commands that go through Rust's checks.
+6. **Graphs compiled through the same path.** Then a debugger, and a decision
+   on how player mods run without a Rust toolchain.
+
+**Demo:** a new gameplay feature, from an empty file to a node in a graph and
+a rule on the server, without restarting the editor.
+
+**Gate, fixed by the owner for the prototype:** the five points of M21.1,
+measured on the Windows desktop. The owner let the prototype start from this
+outline; it is expanded before M21.2 starts.
+
 ---
 
 ## Old task numbers
@@ -918,8 +961,8 @@ Wanted, with no milestone yet.
 - **Texture streaming.** After cooking in M16.
 - **Hardening:** a crash handler with a report file, fallbacks for failed
   asset loads.
-- **Lua scripting, a UI graph, motion matching, graphs running inside the
-  SpacetimeDB module.** Only when a concrete need appears. The CI check that
+- **A UI graph, motion matching, graphs running inside the SpacetimeDB
+  module.** Only when a concrete need appears. The CI check that
   keeps server-side graph execution possible stays.
 
 ## Open follow-ups

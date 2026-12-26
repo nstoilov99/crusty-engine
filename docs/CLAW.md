@@ -1,0 +1,143 @@
+# Claw
+
+The engine's scripting language, `.claw` files. **This is a prototype**
+(M21.1), behind the Cargo feature `claw`, which is off by default. Why it is
+the way it is: [ADR 0004](adr/0004-claw-scripting-language.md). What comes
+next: `docs/roadmap/ROADMAP.md` ▸ M21.
+
+## Try it
+
+```bash
+cargo run -p game_client --features editor,claw
+```
+
+Scripts run only in the scene the editor starts with, not in one opened in a
+tab (M18.1). So once: set Project Settings ▸ Editor startup scene to
+`scenes/claw_door.scene`, save and restart. Then press Play, walk to the door,
+change `Speed` in `content/scripts/Door.claw` and save.
+
+To attach a script yourself, put the file under `content/scripts/`, then Add
+Component ▸ Claw Script, and type its path as `scripts/Door.claw`.
+
+To lock the door from a graph, add a Graph Runner to it with
+`graphs/claw_lock.graph`. For a graph of your own:
+
+- A new graph is Shared, and scripts belong to the client. The editor cannot
+  change that yet: copy `claw_lock.graph`, or write `realm: Client,` in the
+  file.
+- The nodes are under Scripts, `Door: Lock`. With nothing wired to **Entity**,
+  the call goes to the entity the graph is on.
+- A `[Node]` function returns nothing and takes `int`, `float`, `bool` and
+  `Vec3`.
+- After changing a function's name or parameters, restart the editor. A graph
+  that still has a value for the old parameter says so and does not run.
+- Graphs run before scripts, and a call arrives after that frame's `Update`:
+  a door locked at Begin Play still moves for one frame.
+
+## What works today
+
+```csharp
+component Door {
+    [Edit] public float Speed = 2.0;   // marked for the Inspector, not shown there yet
+    Entity? player;                    // may be missing, so it must be checked
+    bool locked = false;
+
+    void Start() { player = FindEntity("Player"); }
+
+    void Update(float dt) {
+        if (!locked && player is Entity p && Distance(p) < 3.0)
+            Position.Z += Speed * dt;
+    }
+
+    [Node] public void Lock(bool shut) { locked = shut; }   // a graph node
+}
+
+[Shared] float Half(float x) { return x / 2; }              // game and server
+```
+
+- **Types:** `float`, `int`, `bool`, `Vec3`, `Entity`, `Entity?`, and text in
+  `Print` and `Fail`.
+- **Statements:** `if`, `while`, `for`, `break`, `continue`, `return`, `var`.
+- **From the engine:** `Position`, `Self`, `FindEntity`, `PositionOf`,
+  `Distance`, `Print`, `Fail`, and the usual maths (`Min`, `Clamp`, `Sqrt`…).
+- **Marks:** `[Edit]`, `[Node]`, `[Client]`, `[Server]`, `[Shared]`.
+
+One file holds one component, an entity carries one script.
+`crates/claw/tests/everything.claw` uses all of it, but only to test the
+compiler: it is not for running.
+
+### Coming from Unity
+
+| Unity | Claw |
+|---|---|
+| `class Door : MonoBehaviour` | `component Door` |
+| `void Update()` and `Time.deltaTime` | `void Update(float dt)` |
+| `transform.position.y += 1;` | `Position.Z += 1;` (Z is up) |
+| `new Vector3(1, 2, 3)` | `Vec3(1, 2, 3)` |
+| `Debug.Log("n: " + n)` | `Print($"n: {n}")` |
+| `Mathf.Sqrt(x)` | `Sqrt(x)` |
+| `GameObject.Find("Player")` | `FindEntity("Player")`, an `Entity?` |
+| `if (player != null)` | `if (player is Entity p)` |
+| `[SerializeField]` | `[Edit]` |
+| `switch`, `foreach`, `const`, `private` | not there; the error says what to write |
+
+## How it works
+
+| Step | Where |
+|---|---|
+| Text → checked program → Rust source | `crates/claw` (`claw::compile`), no dependencies |
+| Rust source → library | `rustc`, started by the worker in `engine/src/engine/scripting/claw.rs`; results are kept in `.claw-cache/`, which is safe to delete |
+| What host and script agree on | `crates/claw/src/rt_host.rs`, `#[repr(C)]`; raise `ABI_VERSION` with every change |
+| Running, reloading, errors | `ClawScriptSystem`, in Update after the graph runner and before the camera |
+| Script functions in graphs | `script_nodes` in `engine/src/engine/plugins/graph_scripting.rs`; a graph emits `Effect::CallScript` |
+| `[Shared]` and `[Server]` functions | `server/game_module/build.rs` writes them into the module, if that is built with its own `claw` feature; `scripts/Door.claw` becomes `claw_Door` there |
+
+A worker thread looks at `content/scripts` every 30 ms. A script that
+compiles replaces the one before it between two frames. A field that still
+has its old default takes the new one; every other field keeps its value.
+
+## Results
+
+What the prototype had to prove, on 2026-12-26. Windows is GitHub's hosted
+runner; the owner's desktop has not been measured yet.
+
+| Point | Result |
+|---|---|
+| Saved to a moved door in under 0.5 s, values kept | ✅ 0.12 s on Linux. ⚠️ 0.37 to 0.52 s on the Windows runner, 0.90 s at worst of 42 |
+| Within 3% of Rust | ✅ `Orbit`, all maths: 1 to 2% slower. ❌ `Door`: 8 to 14% on Linux, 9 to 22% on Windows; `Drift`, three lines: up to 9% and 13% |
+| A graph node | ✅ `claw.Door.Lock`, called from a graph |
+| A mistake shows its line and does not crash | ✅ and the version before it keeps running |
+| One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
+
+The runners differ from one another, hence the ranges. In absolute terms the
+gap for `Door` is 0.4 to 0.7 ns per entity and frame on Linux and 2 to 3.5 ns
+on Windows: with 20,000 doors, 0.01 to 0.07 ms a frame. The less a
+script does, the more it shows: most of it is probably the cost of handing an
+entity to a script, which has not been measured on its own. Timed is the
+update of all entities, without what the engine does around it.
+
+Repeat it with
+`cargo run --release -p rust_engine --features claw --example claw_bench`, on a
+machine that does nothing else. The server comparison is by hand: build the
+module with `--features claw`, publish it to a local database and call
+`check_claw_door <seconds> <speed> <what the game got>`.
+
+## Limits of the prototype
+
+- An endless loop or endless recursion in a script hangs or crashes the
+  editor.
+- A new `[Node]` function appears in graphs after a restart.
+- Not in the language yet: `ref`, structs, lists, `await`, events, calls from
+  one script to another, `using`.
+- Scripts run in the scene the editor started with, not in a second tab
+  (M18.1), and not in an exported game.
+- Of two scripts whose components have the same name, only the first by path
+  gets graph nodes, and the terminal says so.
+- `FindEntity` can find an entity that has no Transform. It is not `none`, but
+  `is Entity` says no, because there is no position to give.
+- `Sin` and `Cos` may differ in the last bit between game and server. The rest
+  of the maths is the same on both.
+- `.claw-cache` grows by about 0.4 MB with every saved version.
+- CI does not build the `claw` features. The tests are
+  `cargo test -p claw` (part of the workspace run) and
+  `cargo test -p rust_engine --features claw --test claw`.
