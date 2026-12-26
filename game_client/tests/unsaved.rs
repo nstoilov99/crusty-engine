@@ -7,13 +7,10 @@
 
 mod common;
 
-use common::{client, repo_root, scratch, stderr, vulkan_support};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-
-/// Frames between two steps: enough for a click to land and a dialog or a
-/// panel to open.
-const GAP: u64 = 8;
+use common::project::{content, editor, project, run};
+use common::{stderr, vulkan_support};
+use std::path::Path;
+use std::process::Output;
 
 const DUPLICATE_THE_DUCK: [&str; 3] = [
     r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
@@ -35,51 +32,9 @@ const EDIT_THE_CURVE: &str =
     r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#;
 const CLOSE_THE_CURVE: &str = r#"Click(widget: "dock/tabs/curve:curves|duck_hop.curve/close")"#;
 
-/// A project directory with one scene, the model the client always loads, and
-/// `files` of the real content.
-fn project(name: &str, files: &[&str]) -> PathBuf {
-    let dir = scratch(name);
-    for file in ["scenes/demo.scene", "models/Duck.glb"].iter().chain(files) {
-        let to = dir.join("content").join(file);
-        std::fs::create_dir_all(to.parent().expect("a folder")).expect("writable");
-        std::fs::copy(repo_root().join("content").join(file), to).expect(file);
-    }
-    dir
-}
-
-/// The editor on `project`'s scene, driven by `steps`.
-fn editor(project: &Path, steps: &[&str]) -> Command {
-    let script: Vec<String> = (1..)
-        .zip(steps)
-        .map(|(n, step)| format!("(frame: {}, do: {step}),", n * GAP))
-        .collect();
-    let replay = project.join("steps.replay.ron");
-    std::fs::write(&replay, format!("(steps: [{}])", script.join("\n"))).expect("writable");
-    let mut command = client();
-    command
-        .current_dir(project)
-        .args(["--scene", "scenes/demo.scene", "--size", "1280x720"])
-        .args(["--frames", &((steps.len() as u64 + 2) * GAP).to_string()])
-        .arg("--replay")
-        .arg(replay)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command
-}
-
-fn run(project: &Path, steps: &[&str]) -> Output {
-    let output = editor(project, steps).output().expect("the client starts");
-    assert!(output.status.success(), "{}", stderr(&output));
-    output
-}
-
 /// Whether the editor closed itself, and did not just reach the last frame.
 fn exited(output: &Output) -> bool {
     String::from_utf8_lossy(&output.stdout).contains("Closing...")
-}
-
-fn content(project: &Path, file: &str) -> String {
-    std::fs::read_to_string(project.join("content").join(file)).expect(file)
 }
 
 fn ducks(project: &Path, scene: &str) -> usize {
@@ -485,4 +440,104 @@ fn a_scene_that_does_not_load_keeps_its_file() {
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(content(&dir, "scenes/broken.scene"), broken);
+}
+
+/// The Inspector and the Hierarchy write to the world on their own, so each
+/// has to say that the scene is unsaved, and only when it is.
+#[test]
+fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
+    const RENAME: [&str; 2] = [DUCK, r#"Tap(key: F2)"#];
+    const ENTER: &str = r#"Tap(key: Enter)"#;
+    let dir = project("unsaved-panels", &[]);
+    let asks = |edit: &[&str]| !exited(&run(&dir, &[edit, &EXIT].concat()));
+
+    assert!(
+        asks(&[
+            DUCK,
+            r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+            r#"Type("3")"#,
+            ENTER,
+        ]),
+        "a moved entity"
+    );
+    assert!(
+        asks(&[r#"Click(widget: "dock/hierarchy/add")"#]),
+        "a new entity"
+    );
+    assert!(
+        asks(&[&RENAME[..], &[r#"Type("Goose")"#, ENTER]].concat()),
+        "a renamed entity"
+    );
+    assert!(
+        !asks(
+            &[
+                &RENAME[..],
+                &[
+                    ENTER,
+                    r#"Click(widget: "dock/hierarchy/entities/Duck/visible")"#,
+                    r#"Click(widget: "dock/hierarchy/entities/Main Camera")"#,
+                    r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
+                ]
+            ]
+            .concat()
+        ),
+        "looking around, and the eye that only hides in the editor"
+    );
+}
+
+/// The click on the × also ends the edit, in the same frame.
+#[test]
+fn an_edit_that_the_close_button_ends_is_unsaved_work() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
+    let dir = project("unsaved-same-frame", &[]);
+    for (start, text) in [
+        (
+            r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+            r#"Type("3")"#,
+        ),
+        (r#"Tap(key: F2)"#, r#"Type("Goose")"#),
+    ] {
+        run(
+            &dir,
+            &[
+                r#"Click(widget: "dock/new tab")"#,
+                r#"Click(widget: "dock/tabs/viewport:0")"#,
+                DUCK,
+                start,
+                text,
+                r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+                r#"AssertWidget(widget: "Unsaved Scene/Cancel")"#,
+            ],
+        );
+    }
+}
+
+/// The field shows fewer decimals than the file has.
+#[test]
+fn a_look_into_a_number_field_does_not_round_the_value() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-look", &[]);
+    let scene = content(&dir, "scenes/demo.scene");
+    let precise = scene.replacen(
+        "position: (0.0, 0.0, 0.0)",
+        "position: (1.23456, 0.0, 0.0)",
+        1,
+    );
+    assert_ne!(precise, scene);
+    std::fs::write(dir.join("content/scenes/demo.scene"), precise).expect("writable");
+    let look = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+    ];
+    assert!(exited(&run(&dir, &[&look[..], &EXIT].concat())));
 }

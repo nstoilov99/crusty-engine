@@ -230,13 +230,15 @@ if let Some(selected) = editor_state.selected_entity {
 - **A new kind of document editor**: the compiler asks for its name
   (`SecondaryWindowKind::document_name`) and its tab (`EditorTab::to_window_kind`,
   `from_window_kind`). It does not ask for the rest: add its state to `documents_to_save` and
-  `close_document` there, its save to `save_secondary_editor` in `app.rs`, and its tab to
-  `dock_crusty::is_document`. That gives it the dot on its tab, the question on close and its
-  line in the exit dialog.
+  `close_document` there, and its save to `save_secondary_editor` in `app.rs`. That gives it the
+  dot on its tab, the question on close and its line in the exit dialog.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
+- **An Inspector row writes only when the user edits it.** The Inspector finds edits by comparing
+  `serialize_entity_to_string` before and after it draws, so a row that normalizes, clamps or
+  fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
 
 ### Layout profiles (per-document layouts)
 
@@ -256,9 +258,12 @@ Gotchas:
   last, side panels included. `App::focused_document` remembers the last focused *document* and
   only changes when another document takes focus or the current one closes. Profile swaps and the
   graph side panels (`focused_graph_key`) follow `focused_document`, so clicking Assets or Console
-  never swaps the layout or blanks Details/Variables/Preview. Edit-action routing
-  (`edit_target_document` → `active_graph_key`) is stricter: a scene-side panel holding the dock
-  focus keeps scene routing (Delete after clicking Hierarchy still deletes the entity).
+  never swaps the layout or blanks Details/Variables/Preview.
+- **`dock_crusty::key_owner` is the one rule for who gets the keys**: the scene, the asset browser
+  or a document, by the panel clicked last. Edit actions (`edit_target_document` →
+  `active_graph_key`) and the frame shortcuts ask it too. While the asset browser has the keys, the
+  scene's Cut, Copy, Paste, Duplicate and Delete do nothing; Undo and Redo still work. A new panel
+  that reads keys takes a `has_keys` from it. A float window holds one panel, which always has them.
 - **Layout file v1 → v2.** `editor_layout_crusty.ron` gained `version`, `active` and `profiles`
   (inactive profiles only — `profiles` never contains `active`). `tree`/`state` stay the active
   profile's live copy. A v1 file (no `version`) loads as the `Scene` profile verbatim and is
@@ -338,7 +343,7 @@ cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
 - Bump `COOKER_VERSION_HASH` (`engine/src/engine/collision/cook.rs`) whenever
   cook output changes for identical input.
 
-### Precision: shape-casts run in f64
+### Precision: shape-casts and contacts run in f64
 
 parry's f32 GJK terminates at ~1e-3 relative error — too coarse for the
 1 mm / 0.1° battery tolerances and for stable face-vs-edge contact ordering
@@ -346,6 +351,19 @@ at triangle seams. Per-triangle shape-casts therefore widen to `parry3d-f64`
 (same `=0.20.2` pin). f64 add/mul/sqrt is IEEE-deterministic on both x86-64
 and wasm32, so client/server parity holds. Cooked chunks and raycasts stay
 f32. Never "simplify" the cast path back to f32.
+
+Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
+capsule's contact is measured from its core segment, less the radius, because
+the normal of an overlap is unreliable where triangles meet.
+
+**A cast that starts in touch with a surface is blocked at once, in every
+direction**, also away from it. So a character must keep a gap: `motion::step`
+restores 1 mm (`MIN_GAP`) at its start. Without it, half of all players were
+stuck for good after half an hour of walking on slopes.
+
+While a character is sunk deeper than one step can push (`2 * skin`, 4 cm),
+`step` only pushes it out: no input, no gravity, velocity zero. A cast from
+inside a surface can hit from any side.
 
 ### Golden battery
 

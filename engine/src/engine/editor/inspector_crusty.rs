@@ -36,6 +36,7 @@ use crate::engine::ecs::{
     PointLight, SpawnShape, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
+use crate::engine::scene::serialize_entity_to_string;
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 
 /// Section accent stripes: the 2px left bar is one of DESIGN.md's named
@@ -180,9 +181,13 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                         movement_status(ui, world, entity);
                         return;
                     }
+                    // Every field writes to the world on its own; comparing
+                    // what a save would write catches them all.
+                    let before = serialize_entity_to_string(world, entity);
                     render_components(ui, panel, world, entity, asset_browser, picker_icon, icons);
                     ui.separator();
                     render_add_component(ui, panel, world, entity);
+                    panel.edited_scene |= serialize_entity_to_string(world, entity) != before;
                 });
         },
     );
@@ -1726,11 +1731,14 @@ fn edit_mesh_renderer(
             icons,
         );
 
-        if renderer.material_paths.is_empty() {
-            renderer.material_paths.push(String::new());
+        // A mesh without a material still shows one empty slot. It is only
+        // stored once it is filled: drawing must not change the scene.
+        let mut slots = renderer.material_paths.clone();
+        if slots.is_empty() {
+            slots.push(String::new());
         }
-        let slot_count = renderer.material_paths.len();
-        for (i, path) in renderer.material_paths.iter_mut().enumerate() {
+        let slot_count = slots.len();
+        for (i, path) in slots.iter_mut().enumerate() {
             let label = if slot_count == 1 {
                 "Material".to_string()
             } else {
@@ -1745,6 +1753,9 @@ fn edit_mesh_renderer(
                 asset_browser,
                 icons,
             );
+        }
+        if !renderer.material_paths.is_empty() || !slots[0].is_empty() {
+            renderer.material_paths = slots;
         }
 
         ui.add_space(2.0);
@@ -1789,10 +1800,11 @@ fn edit_directional_light(
                 ui.add_space(4.0);
             }
         });
-        light.direction = Vec3::new(dir[0], dir[1], dir[2]);
-        let len = light.direction.length();
-        if len > 0.001 {
-            light.direction /= len;
+        // Normalized on an edit only: drawing must not change the scene.
+        let edited = Vec3::new(dir[0], dir[1], dir[2]);
+        if edited != light.direction {
+            let len = edited.length();
+            light.direction = if len > 0.001 { edited / len } else { edited };
         }
 
         let mut color = [light.color.x, light.color.y, light.color.z];

@@ -16,6 +16,12 @@ use hecs::{Entity, World};
 use log;
 use std::fs;
 
+/// What a scene file would hold for `entity`, without its children. As text,
+/// so that two of them compare equal also where a value is NaN.
+pub fn serialize_entity_to_string(world: &World, entity: Entity) -> Option<String> {
+    ron::to_string(&serialize_entity(world, entity)?).ok()
+}
+
 /// Serialize a single entity to EntityData
 fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
     let mut components = Vec::new();
@@ -912,6 +918,25 @@ mod tests {
         assert!(save_scene(&World::new(), &path.to_string_lossy(), "New", &[]).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "old");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The Inspector compares the two every frame, so a value that is not equal
+    /// to itself must not look like an edit.
+    #[test]
+    fn an_entity_as_text_changes_only_with_its_values() {
+        let mut world = World::new();
+        let entity = spawn_named(&mut world, "Duck");
+        let set_x = |x| world.get::<&mut Transform>(entity).unwrap().position.x = x;
+        let text = || serialize_entity_to_string(&world, entity).expect("text");
+
+        set_x(f32::NAN);
+        let nan = text();
+        assert_eq!(text(), nan);
+        set_x(0.1);
+        let old = text();
+        assert_ne!(old, nan);
+        set_x(0.1_f32.next_up());
+        assert_ne!(text(), old, "the smallest edit there is");
     }
 
     fn guid_of(world: &World, entity: Entity) -> String {
