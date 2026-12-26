@@ -201,6 +201,10 @@ impl Runtime {
 impl WorldStreamer {
     // ------------------------------------------------------------ overlay
 
+    pub fn resident_cells(&self) -> HashSet<IVec2> {
+        self.runtime.resident_cells.keys().copied().collect()
+    }
+
     pub fn resident_cell_count(&self) -> usize {
         self.runtime.resident_cells.len()
     }

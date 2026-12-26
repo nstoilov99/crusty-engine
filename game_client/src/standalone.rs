@@ -734,6 +734,8 @@ impl StandaloneApp {
                     self.renderer.camera_3d.position,
                 )
             });
+        let travel = self.smoke.as_ref().map(|smoke| smoke.travel());
+        let center = center + travel.unwrap_or_default();
         let geometry = self.renderer.gpu.geometry.clone();
         let mut meshes = self.asset_manager.meshes.write();
         let mut ctx = StreamingCtx {
@@ -743,6 +745,9 @@ impl StandaloneApp {
             collision: &mut self.collision,
         };
         let output = self.world_streamer.update_streaming(center, &mut ctx);
+        if let Some(smoke) = &mut self.smoke {
+            smoke.streamed(self.world_streamer.resident_cells());
+        }
         if let Some(event) = output.zone_changed {
             println!(
                 "standalone: zone changed: {:?} -> {:?}",

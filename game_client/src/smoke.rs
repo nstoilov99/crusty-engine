@@ -23,7 +23,9 @@
 //! the present mode is the default one, not a saved choice). It connects to
 //! no server and does not take the mouse.
 
+use glam::{IVec2, Vec3};
 use rust_engine::engine::rendering::render_thread::RenderThread;
+use std::collections::HashSet;
 use winit::window::Window;
 
 /// How many frames the run submits before it leaves.
@@ -35,6 +37,10 @@ const RESIZE_AT: u64 = 60;
 /// How much smaller the window is asked to become, in pixels. Smaller, not
 /// larger: a window may not grow past the screen it is on.
 const SHRINK: [u32; 2] = [160, 90];
+
+/// How far a run through a streamed world gets before it turns back: far
+/// enough for the cells it started in to be unloaded, and loaded again.
+const TRAVEL: f32 = 5.0 * game_shared::world_grid::CHUNK_SIZE;
 
 pub fn requested(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "--smoke")
@@ -108,8 +114,17 @@ pub struct Smoke {
     before: Option<[u32; 2]>,
     /// The last swapchain made after that.
     swapchain: Option<NewSwapchain>,
+    /// The cells of a streamed world, once one is loaded.
+    world: Option<Cells>,
     /// The first thing that went wrong.
     failure: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct Cells {
+    resident: HashSet<IVec2>,
+    loads: usize,
+    unloads: usize,
 }
 
 /// A swapchain the render thread made after the window was asked to resize.
@@ -135,6 +150,25 @@ impl Smoke {
                 presented_before: None,
             });
         }
+    }
+
+    /// How far from the camera a world is to be streamed this frame. It goes
+    /// out and comes back, so meshes are uploaded and freed while frames are
+    /// drawn.
+    #[cfg_attr(feature = "editor", allow(dead_code))] // only the game streams its smoke run
+    pub fn travel(&self) -> Vec3 {
+        let half = FRAMES as f32 / 2.0;
+        let out = 1.0 - (self.frame as f32 - half).abs() / half;
+        Vec3::X * TRAVEL * out
+    }
+
+    /// The cells of a streamed world that are loaded now.
+    #[cfg_attr(feature = "editor", allow(dead_code))] // only the game streams its smoke run
+    pub fn streamed(&mut self, resident: HashSet<IVec2>) {
+        let cells = self.world.get_or_insert_with(Cells::default);
+        cells.loads += resident.difference(&cells.resident).count();
+        cells.unloads += cells.resident.difference(&resident).count();
+        cells.resident = resident;
     }
 
     /// A frame was submitted with the window at `window` pixels.
@@ -204,9 +238,19 @@ impl Smoke {
                 size(swapchain.size)
             ));
         }
+        let streamed = match &self.world {
+            None => String::new(),
+            Some(Cells { unloads: 0, .. }) => {
+                return Err("smoke: no cell of the world was unloaded".into());
+            }
+            Some(cells) => format!(
+                "; {} cells were streamed in and {} out",
+                cells.loads, cells.unloads
+            ),
+        };
         Ok(format!(
             "smoke: {FRAMES} frames; the window went from {} to {}, the swapchain followed \
-             and {since} frames were presented to it",
+             and {since} frames were presented to it{streamed}",
             size(before),
             size(window)
         ))

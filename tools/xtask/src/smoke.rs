@@ -35,19 +35,31 @@ struct Run {
     features: &'static [&'static str],
     /// After `--smoke --validate`.
     args: &'static [&'static str],
+    /// What its last line has to say beside that it went well.
+    says: &'static str,
 }
 
-const RUNS: [Run; 2] = [
+const RUNS: [Run; 3] = [
     Run {
         name: "game",
         features: &[],
         // The scene `verify` draws: a character, a camera and a light.
         args: &["--scene", "scenes/locomotion_demo.scene"],
+        says: "",
+    },
+    // The same build. It streams the cells of a world in and out, so the
+    // validation layer sees meshes come and go while frames are drawn.
+    Run {
+        name: "world",
+        features: &[],
+        args: &["--scene", "scenes/greybox.scene"],
+        says: "cells were streamed in",
     },
     Run {
         name: "editor",
         features: &["editor"],
         args: &[],
+        says: "",
     },
 ];
 
@@ -75,7 +87,14 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             outcome = Outcome::Wrote(changed);
         }
         let last = last_lines(&log, if outcome.passed() { 1 } else { 15 });
+        if outcome.passed() && !last.contains(run.says) {
+            outcome = Outcome::Silent;
+        }
         match &outcome {
+            Outcome::Silent => {
+                failed += 1;
+                println!("  FAILED  nothing says that {}: {last}", run.says);
+            }
             Outcome::Passed => println!("  ok  in {seconds:.1} s. {last}"),
             Outcome::Wrote(files) => {
                 failed += 1;
@@ -103,6 +122,8 @@ enum Outcome {
     Passed,
     /// It ended well and left these project files changed.
     Wrote(Vec<String>),
+    /// It ended well and did not do what it is there for.
+    Silent,
     Failed(ExitStatus),
     /// Stopped by this program after the timeout.
     Hung,
@@ -201,7 +222,7 @@ mod tests {
     #[test]
     fn the_client_is_run_with_smoke_and_validate() {
         let client = Path::new("target/debug/game");
-        let direct = command_line(client, &RUNS[1], false);
+        let direct = command_line(client, &RUNS[2], false);
         assert_eq!(direct, ["target/debug/game", "--smoke", "--validate"]);
 
         let wrapped = command_line(client, &RUNS[0], true);
@@ -224,7 +245,7 @@ mod tests {
     #[test]
     fn both_builds_are_run() {
         let builds: Vec<&[&str]> = RUNS.iter().map(|run| run.features).collect();
-        assert_eq!(builds, [&[][..], &["editor"][..]]);
+        assert_eq!(builds, [&[][..], &[][..], &["editor"][..]]);
     }
 
     /// A child that does not end is reported, not waited for, and what it
