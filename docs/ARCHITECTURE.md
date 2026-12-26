@@ -1670,12 +1670,13 @@ cargo xtask bench ──► one release build of the standalone client
 | The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
 | The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
 | Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
+| Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml`, `gpu-label.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset` and `--camera-path` work in the standalone build and
-with `--headless` only.
+`--timings`, `--preset`, `--camera-path`, `--bench-world` and `--offset` work
+in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 

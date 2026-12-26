@@ -1237,6 +1237,23 @@ pub struct EntityRef {
 - **A timed run records no UI tree**, so a bench replay can send keys but
   cannot name a widget.
 
+## Renderer Comparison Gotchas (M14.1)
+
+- **The bench worlds are frozen until M14 is closed.** The generator, the
+  files in `content/scenes/bench/`, both camera paths and the default seed
+  decide what the old renderer's numbers mean. Change one and the
+  comparison is with something else; a test pins the world's hash.
+- **When Mesa changes, `tests/visual/pre-m14/` is made again from the tag
+  `pre-m14`**, never from the current renderer: check the tag out in a
+  worktree, run `cargo xtask verify --bless` there on the new driver, and
+  copy the images of the scenarios that `pre-m14/` holds from that
+  worktree's `golden/`. That bless may end with 1, because the folder it
+  replaces no longer matches. The counters there stay.
+- **Compare record time in one session.** Build and measure the tag twice
+  beside the new renderer; the committed baseline is for `bench --check`.
+- **A frame of `bench_100k` takes about half a second** in a debug build on
+  lavapipe, most of it shadows. Keep the captured frames few.
+
 ## Build Directory Gotchas (M12.2)
 
 - **`target/` grows with the number of configurations, not of builds.**
