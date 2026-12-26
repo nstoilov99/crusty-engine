@@ -257,7 +257,13 @@ fn check(
     };
     fail(over_the_limit(scenario, actual));
     let pre_m14: Option<Vec<FrameCounters>> = read_json(&dirs.pre_m14.join("counters.json"))?;
-    fail(pre_m14_differences(&pre_m14.unwrap_or_default(), actual));
+    if let Some(expected) = pre_m14 {
+        let differences = pre_m14_differences(&expected, actual);
+        if differences.is_empty() {
+            println!("  counters (pre-M14)  match");
+        }
+        fail(differences);
+    }
 
     let own_golden = scenario.golden.is_none();
     let bless = bless && own_golden;
