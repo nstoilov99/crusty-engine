@@ -46,4 +46,16 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn floor_ssao_is_the_floor_preset_but_for_ssao() {
+        let read = |name| {
+            let presets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../presets");
+            QualityPreset::read(&presets.join(name)).expect("reads")
+        };
+        let mut expected = read("floor.ron");
+        expected.post_processing.ssao_enabled = true;
+        expected.post_processing.ssao_bias = 0.0005;
+        assert_eq!(read("floor_ssao.ron"), expected);
+    }
 }

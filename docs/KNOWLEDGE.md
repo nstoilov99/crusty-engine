@@ -1249,6 +1249,11 @@ pub struct EntityRef {
   copy the images of the scenarios that `pre-m14/` holds from that
   worktree's `golden/`. That bless may end with 1, because the folder it
   replaces no longer matches. The counters there stay.
+- **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
+  compares it with stored depth, where 0.025 is a long way.
+  `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
+  holds SSAO to something: without it 0.4% of the pixels are off by more than
+  2, eight times the tolerance.
 - **Compare record time in one session.** Build and measure the tag twice
   beside the new renderer; the committed baseline is for `bench --check`.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
