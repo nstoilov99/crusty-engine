@@ -4009,6 +4009,79 @@ read `EditorState`, input writes its events, audio reads the asset manager.
   lists, and `EnhancedInputSystem` takes the resources it declares as read out
   of `Resources` for the length of its run.
 
+### M13.1 One command measures the gate
+**Status:** ✅ **Complete** (2026-12-25), in
+[#40](https://github.com/nstoilov99/crusty-engine/pull/40).
+
+**Goal:** every number of the M13 gate comes from one repeatable command,
+before anything is optimised.
+
+`cargo xtask server-gate` starts a new local server with 2,000 offline players
+for each scenario, plays it with bots, and prints the gate table with a verdict
+on each line. How to use and read it: `KNOWLEDGE.md` ▸ Server Gate Gotchas.
+
+**Decisions**
+
+- **D1 Tick time and rate come from the module's log.** Rejected: the host's
+  `/v1/metrics`, whose histogram steps are 25, 50 and 100 ms and which has no
+  maximum. The roadmap wanted the rate from the bots, but a bot cannot see a
+  tick that moves nobody.
+- **D2 One window of wall-clock time for all.** Server and bots share the
+  machine, so a player's age needs no estimate of the clock offset.
+- **D3 A run is void when the machine was not its own:** the bots sent more
+  than 1% of their inputs late, or other programs used more than half a core in
+  some minute. The second rule came from the first baseline: another session
+  compiled beside it, and ticks took three to five times as long.
+- **D4 The server is stopped at 16 GiB.** Today it queues without limit what it
+  cannot send, about 13 GiB a minute in the hotspot.
+- **D5 Bots must have at least 90% of their inputs due (churn 75%).** A server
+  that is slow to let players in has less to do, and would pass for that.
+- **D6 `run_scenarios.ps1` and `tick_stats.ps1` are gone.** The command does
+  both, on Linux too.
+
+**Baseline** on the agent machine (Ryzen 7 9700X, 8 cores), two runs of
+3 minutes each with nothing else running, both shown:
+
+| | Bar | uniform-250 | hotspot-250 |
+|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | **10.1 / 10.0** | **2.5 / 2.8** |
+| `move_tick` p95 | 35 / 40 ms | **62 / 66 ms** | **283 / 245 ms** |
+| `move_tick` maximum | 50 ms / none | **72 / 83 ms** | 330 / 290 ms |
+| Round trip p50 | 40 / 60 ms | **65 / 74 ms** | **no ping answered in 2 s** |
+| Round trip p95 | 80 / 150 ms | **105 / 110 ms** | **the same** |
+| Age of visible players p95 | none / 250 ms | 171 / 174 ms | **38 / 37 s** |
+| Server CPU | none | 2.4 / 2.4 cores | 5.5 / 5.6 cores |
+| Bot CPU | none | 6.1 / 6.1 cores | 10.0 / 10.0 cores |
+
+- **uniform-250:** a tick takes a little more than its 50 ms, so every second one
+  is skipped. When other programs take cores as well, the rate falls to 2: a
+  late tick applies up to four inputs of each player, and so is later still.
+- **hotspot-250** ended at the memory limit after 80 to 90 s. Bots and server
+  together fill the machine there: about 1% of the inputs were late.
+- **Regression scenarios pass:** churn-100 round trip p50 10.3 / 12.3 ms (43 ms
+  allowed), thrash-50 at most 2 swaps (3 allowed). So does uniform-100, which is
+  not part of the gate: 20 ticks/s, p95 12 ms.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| Runs unattended on Ubuntu and prints the full table, today's failures in it | **Verified live** |
+| The same on Windows | **Verified live** on the owner's PC (`cbae781`), with short runs: uniform-50, churn-20 and hotspot-30 for a minute each, a process of bots that is killed, and nothing left behind. Every bar held but one: the runs count as **void**, because that PC's background programs use 1.3 cores when nothing runs, and 0.5 are allowed. So the gate itself runs on the Ubuntu machine |
+| Two runs agree within noise | **Yes**, for undisturbed runs: ticks per second within 2%, `move_tick` p95 within 7%, round trip p50 within 4 ms at up to 100 players and 10 ms at 250. In hotspot-250, which ends at the memory limit, they differ by 10% and 15%. Runs disturbed by other programs were void |
+
+**Review notes.** A plan challenge (GPT Sol) before any code had 11 findings. A
+review of the diff (Claude Opus) had 14, and four more on the fixes; all are
+fixed. The worst: on Windows the server is the third process of a chain, and the
+command measured the first two, so its memory limit would never have acted.
+
+**Deferred ledger**
+
+- **The bots do not report prediction error**, which M13.3 compares: they lack
+  the client's prediction. M13.2 adds it.
+- **Server memory grew by 16% in 3 minutes of uniform-250** (720 to 838 MiB).
+  The soak allows 10% in 30 minutes, so M13.4 needs an answer to what grows.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

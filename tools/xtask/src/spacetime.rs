@@ -6,9 +6,8 @@
 //! and default data are never used. The keys also tell this server from any
 //! other one on the port: see [`Server::occupant`].
 //!
-//! `scripts/smoke_packaged.ps1` and `tools/net_bots/tick_stats.ps1` read the
-//! CLI config of `cargo xtask host`, `.spacetime/<port>/cli.toml`: change that
-//! path in all three.
+//! `scripts/smoke_packaged.ps1` reads the CLI config of `cargo xtask host`,
+//! `.spacetime/<port>/cli.toml`: change that path in both.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -126,20 +125,77 @@ impl Server {
         if self.occupant() != Occupant::Ours {
             return Ok(false);
         }
-        let file = self.dir.join(PID);
-        let pid = fs::read_to_string(&file).map_err(at(&file))?;
-        let pid: u32 = pid.trim().parse().map_err(at(&file))?;
+        self.end(true)?;
+        Ok(true)
+    }
+
+    /// The same for one that this program has started, whether it answers or
+    /// is too busy to.
+    pub fn end(&self, gently: bool) -> Result<(), String> {
+        // It crashed, and its number may be another program's by now.
+        if self.port_is_free() {
+            return Ok(());
+        }
         // With what it started: on Windows `spacetime start` stays, as the
         // parent of the server itself.
-        end_tree(pid, true)?;
+        let pid = self.pid()?;
+        end_tree(pid, gently)?;
         let started = Instant::now();
-        while self.occupant() == Occupant::Ours {
+        while !self.port_is_free() {
             if started.elapsed() > START_TIMEOUT {
                 return Err(format!("the server ({pid}) does not stop"));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        Ok(true)
+        Ok(())
+    }
+
+    pub fn port_is_free(&self) -> bool {
+        self.occupant() == Occupant::Free
+    }
+
+    fn pid(&self) -> Result<u32, String> {
+        let file = self.dir.join(PID);
+        let pid = fs::read_to_string(&file).map_err(at(&file))?;
+        pid.trim().parse().map_err(at(&file))
+    }
+
+    /// The processes that are this server, for measuring them.
+    #[cfg(not(windows))]
+    pub fn processes(&self) -> Result<Vec<u32>, String> {
+        // `spacetime start` has become the server.
+        Ok(vec![self.pid()?])
+    }
+
+    /// `spacetime start` picks the version and starts its CLI, and that starts
+    /// the server.
+    #[cfg(windows)]
+    pub fn processes(&self) -> Result<Vec<u32>, String> {
+        let all = crate::process::powershell(
+            "Get-CimInstance Win32_Process | \
+             ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name)\" }",
+        )?;
+        let mut tree = vec![self.pid()?];
+        let mut names = Vec::new();
+        let mut next = 0;
+        while let Some(parent) = tree.get(next).copied() {
+            next += 1;
+            for line in all.lines() {
+                let mut words = line.split_whitespace();
+                let mut number = || words.next()?.parse::<u32>().ok();
+                let (Some(id), Some(of)) = (number(), number()) else {
+                    continue;
+                };
+                if of == parent && !tree.contains(&id) {
+                    tree.push(id);
+                    names.extend(words.next());
+                }
+            }
+        }
+        match names.contains(&"spacetimedb-standalone.exe") {
+            true => Ok(tree),
+            false => Err(format!("spacetimedb-standalone is not in {names:?}")),
+        }
     }
 
     /// Who is on the port. Every SpacetimeDB hands out its public key; this

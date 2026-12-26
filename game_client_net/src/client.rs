@@ -58,6 +58,15 @@ pub struct ProjectileView {
     pub server_time_us: u64,
 }
 
+/// See [`SpacetimeNetClient::online_players`].
+#[derive(Debug, Clone, Copy)]
+pub struct OnlinePlayer {
+    pub entity_id: u64,
+    pub alive: bool,
+    /// When the server last moved or changed this player.
+    pub server_time_us: u64,
+}
+
 /// Own combat state polled per frame by the HUD (M7 D6) — no events;
 /// the HUD re-reads everything each frame anyway. Times are server micros.
 #[derive(Debug, Clone, Default)]
@@ -194,6 +203,9 @@ pub struct SpacetimeNetClient {
     /// the caller). Drained in `poll`; cleared on epoch change so a rejoin
     /// can never send stale-seq inputs under the new epoch.
     pending_inputs: Vec<ClientInput>,
+    inputs_sent: u64,
+    /// See [`Self::without_world_events`].
+    world_events: bool,
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -236,6 +248,8 @@ impl SpacetimeNetClient {
             limiter: RateLimiter::new(),
             enter_world_sent: false,
             pending_inputs: Vec::new(),
+            inputs_sent: 0,
+            world_events: true,
             input_epoch: 0,
             last_own_state: None,
             last_ping: None,
@@ -247,6 +261,14 @@ impl SpacetimeNetClient {
             expected_build_id: None,
             handshake_deadline: None,
         }
+    }
+
+    /// For the load harness, before `connect`: no `Snapshot` and no
+    /// `StateUpdate`. The rows arrive all the same, but listing the world for
+    /// nobody took a third of a bot's time.
+    pub fn without_world_events(mut self) -> Self {
+        self.world_events = false;
+        self
     }
 
     /// Gate the connection on the server's collision manifest hash matching
@@ -389,6 +411,36 @@ impl SpacetimeNetClient {
             .collect()
     }
 
+    /// The other players in full detail who are logged in, the dead included,
+    /// for the load harness.
+    pub fn online_players(&self) -> Vec<OnlinePlayer> {
+        let Some(conn) = &self.conn else {
+            return Vec::new();
+        };
+        let own = conn.try_identity();
+        conn.db
+            .player()
+            .iter()
+            .filter(|p| p.session.is_some() && Some(p.owner_identity) != own)
+            .map(|p| OnlinePlayer {
+                entity_id: p.entity_id,
+                alive: p.alive,
+                server_time_us: p.last_update_micros.max(0) as u64,
+            })
+            .collect()
+    }
+
+    /// Pings sent so far; a returned one arrives as `NetEvent::ClockSample`.
+    pub fn pings_sent(&self) -> u64 {
+        self.ping_nonce
+    }
+
+    /// Inputs handed to the connection so far, without those the rate limit
+    /// or a new epoch dropped.
+    pub fn inputs_sent(&self) -> u64 {
+        self.inputs_sent
+    }
+
     /// Dev/test hook: replay the embedded parity trace inside the WASM
     /// module (M6 D5); the result upserts into `parity_result`.
     pub fn dev_run_parity_trace(&mut self, trace_id: &str) {
@@ -481,7 +533,7 @@ impl SpacetimeNetClient {
 
         match result {
             Ok(conn) => {
-                Self::register_row_callbacks(&conn, &self.flags);
+                Self::register_row_callbacks(&conn, &self.flags, self.world_events);
                 self.conn = Some(conn);
                 self.state = ConnectionState::Connecting;
                 self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
@@ -655,7 +707,7 @@ impl SpacetimeNetClient {
     /// Row callbacks mark dirty / record tombstone evidence / queue
     /// interpolation samples; all spawn/despawn decisions still belong to
     /// the cache-diff (plan D3).
-    fn register_row_callbacks(conn: &DbConnection, flags: &Arc<Flags>) {
+    fn register_row_callbacks(conn: &DbConnection, flags: &Arc<Flags>, world_events: bool) {
         macro_rules! sample_on {
             ($table:expr, $to_state:expr) => {{
                 let f = flags.clone();
@@ -672,21 +724,23 @@ impl SpacetimeNetClient {
                 $table.on_delete(move |_, _| f.mark_dirty());
             }};
         }
-        sample_on!(conn.db.player(), Self::player_state);
-        sample_on!(conn.db.npc(), Self::npc_state);
-        // Coarse rows only dirty the snapshot — no interp samples (M8 D3).
-        let f = flags.clone();
-        conn.db
-            .entity_coarse()
-            .on_insert(move |_, _| f.mark_dirty());
-        let f = flags.clone();
-        conn.db
-            .entity_coarse()
-            .on_update(move |_, _, _| f.mark_dirty());
-        let f = flags.clone();
-        conn.db
-            .entity_coarse()
-            .on_delete(move |_, _| f.mark_dirty());
+        if world_events {
+            sample_on!(conn.db.player(), Self::player_state);
+            sample_on!(conn.db.npc(), Self::npc_state);
+            // Coarse rows only dirty the snapshot — no interp samples (M8 D3).
+            let f = flags.clone();
+            conn.db
+                .entity_coarse()
+                .on_insert(move |_, _| f.mark_dirty());
+            let f = flags.clone();
+            conn.db
+                .entity_coarse()
+                .on_update(move |_, _, _| f.mark_dirty());
+            let f = flags.clone();
+            conn.db
+                .entity_coarse()
+                .on_delete(move |_, _| f.mark_dirty());
+        }
         let f = flags.clone();
         conn.db.tombstone().on_insert(move |_, row| {
             f.push_tombstone(row.entity_id, row.generation);
@@ -990,7 +1044,7 @@ impl NetClient for SpacetimeNetClient {
 
                 // Snapshot before samples so a sample can never reach the
                 // game before the proxy it belongs to exists (plan D6).
-                if self.flags.cache_dirty.swap(false, Ordering::AcqRel) {
+                if self.flags.cache_dirty.swap(false, Ordering::AcqRel) && self.world_events {
                     out.push(NetEvent::Snapshot(Self::build_snapshot(conn)));
                 }
                 if let Ok(mut samples) = self.flags.samples.lock() {
@@ -1039,7 +1093,7 @@ impl NetClient for SpacetimeNetClient {
                         if !self.limiter.allow() {
                             break;
                         }
-                        let _ = conn.reducers.submit_input(
+                        let sent = conn.reducers.submit_input(
                             self.input_epoch,
                             input.seq,
                             input.move_dir[0],
@@ -1048,6 +1102,7 @@ impl NetClient for SpacetimeNetClient {
                             input.sprint,
                             input.jump,
                         );
+                        self.inputs_sent += u64::from(sent.is_ok());
                     }
                 }
 

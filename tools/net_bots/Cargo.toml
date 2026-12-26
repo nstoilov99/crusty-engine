@@ -6,3 +6,5 @@ edition = "2021"
 [dependencies]
 game_shared = { path = "../../game_shared" }
 game_client_net = { path = "../../game_client_net" }
+serde = { workspace = true }
+serde_json = "1"

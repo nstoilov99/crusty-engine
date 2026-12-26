@@ -1,32 +1,56 @@
-//! M8 D5 load harness: N headless bots through the real client path —
-//! connection, base + interest subscriptions, cache-diff snapshots, the
-//! 20 Hz epoch/seq input stream and the cast pipeline.
+//! Headless players for `cargo xtask server-gate`: the real client path
+//! (connection, base and interest subscriptions, 20 Hz inputs, casts) without
+//! an engine around it.
 //!
-//! One process hosts up to ~50 bots (an SDK panic on a dead socket kills
-//! the whole process — bounded blast radius); scenario scripts spawn
-//! several processes with distinct `--prefix` values.
+//! One process hosts about 50 bots: an SDK panic on a dead socket ends the
+//! whole process. Its threads share them, and each writes one line to stdout,
+//! a JSON [`Report`] about the time window the process was given. When
+//! stdin closes they end early and report what there is. The window is in wall-clock time, so that several
+//! processes and the server's log are cut at the same moments.
 //!
-//! Scenarios (plan D5):
-//! - `uniform`: bots teleport to deterministic spots across the world and
-//!   wander locally.
-//! - `hotspot`: bots converge on `--center`, then disperse after
-//!   `--disperse` seconds.
-//! - `churn`: uniform wander + each bot disconnects/reconnects on a
-//!   10–20 s cycle.
-//! - `thrash`: bots pace across the cell border at `--border`, exercising
-//!   anchor hysteresis at oscillation rate.
+//! Scenarios:
+//! - `uniform`: every bot wanders around a place of its own.
+//! - `hotspot`: all in one interest cell; when the window ends they run to
+//!   places of their own, and a second window measures how the server recovers.
+//! - `churn`: uniform, and each bot leaves and comes back every 10 to 20 s.
+//! - `thrash`: every bot paces across a cell border, for the hysteresis of the
+//!   interest anchor.
 
-use std::time::{Duration, Instant};
+mod report;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use game_client_net::SpacetimeNetClient;
-use game_shared::net::protocol::{ClientInput, ModuleAddr, WorldSnapshot};
+use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};
+
+use report::{input_slots, Report, Window, INPUT_INTERVAL};
+
+/// What one thread serves at 20 Hz when all bots see each other.
+const BOTS_PER_THREAD: usize = 5;
 
 const STRIKE: u16 = 1;
 const NOVA: u16 = 3;
-const INPUT_INTERVAL: Duration = Duration::from_millis(50); // 20 Hz
 
-#[derive(Clone, Copy, PartialEq)]
+/// Bots live in the square of ±this around the origin, inside the greybox.
+const EXTENT: f32 = 200.0;
+/// How far a wandering bot strays from its place.
+const STRAY: f32 = 20.0;
+/// In the middle of an interest cell. Bots start this close to it, so that
+/// with [`STRAY`] they stay in the cell and each one is near all others.
+const HOTSPOT: [f32; 2] = [32.0, 32.0];
+const HOTSPOT_SPREAD: f32 = 10.0;
+/// An interest cell ends here; `thrash` paces this far to each side.
+const BORDER: f32 = 64.0;
+const PACE: f32 = 6.0;
+
+/// An answer to a ping counts until the client sends the next one.
+const LAST_ANSWERS: Duration = Duration::from_secs(3);
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Scenario {
     Uniform,
     Hotspot,
@@ -35,70 +59,104 @@ enum Scenario {
 }
 
 struct Args {
-    bots: usize,
-    prefix: String,
     scenario: Scenario,
-    duration: f32,
-    host: String,
-    module: String,
-    center: [f32; 2],
-    disperse: f32,
-    area: f32,
-    border: f32,
+    bots: u64,
+    /// The number of the first bot. No two processes of a run share numbers:
+    /// a bot's login, place and habits come from it.
+    first: u64,
+    addr: ModuleAddr,
+    /// The measured window.
+    from: Instant,
+    to: Instant,
+    /// A second one, after the hotspot was told to disperse at `to`.
+    recovery: Option<(Instant, Instant)>,
 }
 
-fn parse_args() -> Args {
-    let mut a = Args {
-        bots: 50,
-        prefix: "bot".to_string(),
-        scenario: Scenario::Uniform,
-        duration: 120.0,
-        host: game_shared::net::local::LOCAL_HOST.to_string(),
-        module: game_shared::net::local::LOCAL_MODULE.to_string(),
-        center: [32.0, 32.0],
-        disperse: 0.0, // 0 → duration/2
-        area: 200.0,
-        border: 64.0,
+fn parse_args() -> Result<Args, String> {
+    let mut values = std::collections::HashMap::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag, value);
+    }
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("{flag} is missing"));
+    let number = |text: String| {
+        text.parse::<u64>()
+            .map_err(|_| format!("'{text}' is no number"))
     };
-    let mut it = std::env::args().skip(1);
-    while let Some(flag) = it.next() {
-        let mut val = || {
-            it.next()
-                .unwrap_or_else(|| panic!("missing value for {flag}"))
-        };
-        match flag.as_str() {
-            "--bots" => a.bots = val().parse().expect("--bots"),
-            "--prefix" => a.prefix = val(),
-            "--scenario" => {
-                a.scenario = match val().as_str() {
-                    "uniform" => Scenario::Uniform,
-                    "hotspot" => Scenario::Hotspot,
-                    "churn" => Scenario::Churn,
-                    "thrash" => Scenario::Thrash,
-                    s => panic!("unknown scenario {s}"),
-                }
-            }
-            "--duration" => a.duration = val().parse().expect("--duration"),
-            "--host" => a.host = val(),
-            "--module" => a.module = val(),
-            "--center" => {
-                let v = val();
-                let (x, y) = v.split_once(',').expect("--center X,Y");
-                a.center = [x.parse().expect("center x"), y.parse().expect("center y")];
-            }
-            "--disperse" => a.disperse = val().parse().expect("--disperse"),
-            "--area" => a.area = val().parse().expect("--area"),
-            "--border" => a.border = val().parse().expect("--border"),
-            f => panic!("unknown flag {f}"),
+    let scenario = match take("--scenario")?.as_str() {
+        "uniform" => Scenario::Uniform,
+        "hotspot" => Scenario::Hotspot,
+        "churn" => Scenario::Churn,
+        "thrash" => Scenario::Thrash,
+        other => return Err(format!("no scenario is called '{other}'")),
+    };
+    // From wall-clock time once; everything after is on a clock that no time
+    // server can turn.
+    let (now, unix) = (Instant::now(), Duration::from_micros(unix_micros()));
+    let mut moment = |flag: &str| {
+        let at = Duration::from_millis(number(take(flag)?)?);
+        let ahead = at.checked_sub(unix).ok_or(format!("{flag} is over"))?;
+        Ok::<_, String>(now + ahead)
+    };
+    let (from, to) = (moment("--from")?, moment("--to")?);
+    let recovery = match scenario {
+        Scenario::Hotspot => Some((moment("--recovery-from")?, moment("--recovery-to")?)),
+        _ => None,
+    };
+    let args = Args {
+        scenario,
+        bots: number(take("--bots")?)?,
+        first: number(take("--first")?)?,
+        addr: ModuleAddr {
+            host: take("--host")?,
+            module: take("--module")?,
+        },
+        from,
+        to,
+        recovery,
+    };
+    match values.keys().next() {
+        Some(unknown) => Err(format!("unknown argument '{unknown}'")),
+        None => Ok(args),
+    }
+}
+
+/// The server stamps its rows with the same clock: both are on one machine.
+fn unix_micros() -> u64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default().as_micros() as u64
+}
+
+/// The measured windows, as they fill.
+struct Windows {
+    main: (Instant, Instant, Window),
+    recovery: Option<(Instant, Instant, Window)>,
+}
+
+impl Windows {
+    fn new(args: &Args) -> Self {
+        let recovery = args.recovery;
+        Self {
+            main: (args.from, args.to, Window::default()),
+            recovery: recovery.map(|(from, to)| (from, to, Window::default())),
         }
     }
-    if a.disperse == 0.0 {
-        a.disperse = a.duration / 2.0;
+
+    fn end(&self) -> Instant {
+        self.recovery.as_ref().unwrap_or(&self.main).1
     }
-    a
+
+    /// The window that something which happened then belongs to.
+    fn at(&mut self, moment: Instant) -> Option<&mut Window> {
+        std::iter::once(&mut self.main)
+            .chain(&mut self.recovery)
+            .find(|(from, to, _)| (*from..*to).contains(&moment))
+            .map(|(_, _, window)| window)
+    }
 }
 
-/// splitmix64 — deterministic per-bot randomness without a rand dep.
+/// splitmix64: every run has the same bots.
 struct Rng(u64);
 
 impl Rng {
@@ -110,13 +168,13 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// Uniform in [0, 1).
-    fn f32(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        let unit = (self.next() >> 40) as f32 / (1u64 << 24) as f32;
+        lo + (hi - lo) * unit
     }
 
-    fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + (hi - lo) * self.f32()
+    fn seconds(&mut self, lo: f32, hi: f32) -> Duration {
+        Duration::from_secs_f32(self.range(lo, hi))
     }
 }
 
@@ -124,57 +182,53 @@ struct Bot {
     client: SpacetimeNetClient,
     rng: Rng,
     events: Vec<NetEvent>,
-    // Own-row authority (from acks).
+    // The own row, from the server's acks.
     epoch: u32,
     seq: u32,
     pos: [f32; 3],
     alive: bool,
     in_world: bool,
-    teleported: bool,
-    /// Scenario home: uniform/churn wander center, hotspot disperse target.
+    /// Whether it was put at its place since it last appeared in the world.
+    placed: bool,
+    /// Where it lives; for `hotspot`, where it goes when all disperse.
     home: [f32; 2],
+    /// Its place at the hotspot.
+    spot: [f32; 2],
     heading: f32,
     next_heading: Instant,
-    next_input: Instant,
+    /// When the next input is due; `None` while it has nothing to send.
+    next_input: Option<Instant>,
     next_cast: Instant,
-    /// Churn: next connect/disconnect flip; None outside churn.
-    next_flip: Option<Instant>,
+    next_sample: Instant,
+    /// Another player who is alive.
+    target: Option<u64>,
+    /// `churn`: when it leaves or comes back.
+    next_flip: Instant,
     connected: bool,
-    /// Latest snapshot's live full-tier targets (excluding self).
-    targets: Vec<u64>,
-    own_entity_id: Option<u64>,
-    // Stats.
-    snapshots: u64,
-    state_updates: u64,
-    coarse_updates: u64,
-    coarse_seen: std::collections::HashMap<u64, u64>,
-    rtts_us: Vec<u64>,
-    disconnects: u64,
-    /// Those the bot did not ask for itself.
+    /// The ping without an answer.
+    open_ping: Option<Instant>,
+    pings_sent: u64,
+    /// The interest anchor's moves until the last sample, those before the
+    /// current stretch of [`report::SWAP_WINDOW`], and which stretch that is.
+    swaps: (u32, u32, u64),
     unexpected_disconnects: u64,
-    reconnects: u64,
 }
 
 impl Bot {
-    fn new(index: usize, args: &Args, now: Instant) -> Self {
-        let mut rng = Rng(0x5eed ^ (index as u64) << 8 ^ args.prefix.len() as u64);
-        let home = match args.scenario {
-            // Deterministic scatter; margin keeps bots on cooked terrain.
-            Scenario::Uniform | Scenario::Churn | Scenario::Hotspot => [
-                rng.range(-args.area, args.area),
-                rng.range(-args.area, args.area),
-            ],
-            Scenario::Thrash => [args.border, rng.range(-args.area, args.area)],
-        };
-        let mut client = SpacetimeNetClient::new();
-        client.set_net_id(format!("{}-{index}", args.prefix));
-        client.connect(&ModuleAddr {
-            host: args.host.clone(),
-            module: args.module.clone(),
-        });
+    fn new(number: u64, args: &Args, now: Instant) -> Self {
+        let mut rng = Rng(0x5eed ^ (number << 8));
+        let mut scatter = |center: f32, spread: f32| rng.range(center - spread, center + spread);
+        let home = [scatter(0.0, EXTENT), scatter(0.0, EXTENT)];
+        let spot = HOTSPOT.map(|center| scatter(center, HOTSPOT_SPREAD));
+        let mut client = SpacetimeNetClient::new().without_world_events();
+        client.set_net_id(format!("bot-{number}"));
+        client.connect(&args.addr);
+        // Bots must not all act in the same moment.
+        let stagger = |interval: Duration| now + interval.mul_f32(number as f32 * 0.618 % 1.0);
         Self {
             client,
             heading: rng.range(0.0, std::f32::consts::TAU),
+            next_flip: now + rng.seconds(10.0, 20.0),
             rng,
             events: Vec::new(),
             epoch: 0,
@@ -182,271 +236,267 @@ impl Bot {
             pos: [0.0; 3],
             alive: true,
             in_world: false,
-            teleported: false,
+            placed: false,
             home,
+            spot,
             next_heading: now,
-            next_input: now + Duration::from_millis((index % 20) as u64 * 2),
-            next_cast: now + Duration::from_secs_f32(3.0 + (index % 7) as f32 * 0.5),
-            next_flip: None,
+            next_input: None,
+            next_cast: stagger(Duration::from_secs(6)),
+            next_sample: stagger(SAMPLE_INTERVAL),
+            target: None,
             connected: true,
-            targets: Vec::new(),
-            own_entity_id: None,
-            snapshots: 0,
-            state_updates: 0,
-            coarse_updates: 0,
-            coarse_seen: std::collections::HashMap::new(),
-            rtts_us: Vec::new(),
-            disconnects: 0,
+            open_ping: None,
+            pings_sent: 0,
+            swaps: (0, 0, 0),
             unexpected_disconnects: 0,
-            reconnects: 0,
         }
     }
 
-    fn absorb_snapshot(&mut self, s: &WorldSnapshot) {
-        self.snapshots += 1;
-        self.own_entity_id = s.own_entity_id;
-        self.targets = s
-            .entities
-            .iter()
-            .filter(|e| e.alive && Some(e.entity_id) != s.own_entity_id)
-            .map(|e| e.entity_id)
-            .collect();
-        for c in &s.coarse {
-            let last = self.coarse_seen.entry(c.entity_id).or_insert(0);
-            if c.server_time_us > *last {
-                *last = c.server_time_us;
-                self.coarse_updates += 1;
+    fn step(&mut self, args: &Args, windows: &mut Windows) {
+        let now = Instant::now();
+        // Queued first, so that the poll sends it.
+        let due = self.queue_input(now, args, windows);
+        let sent = self.client.inputs_sent();
+        self.poll(windows);
+        if let Some(due) = due {
+            let late = match self.client.inputs_sent() > sent {
+                true => due.elapsed(),
+                false => Duration::MAX,
+            };
+            if let Some(window) = windows.at(due) {
+                window.input(late);
+            }
+        }
+        if args.scenario == Scenario::Churn && now >= self.next_flip {
+            self.flip(now, args);
+        }
+        if now >= self.next_sample {
+            self.next_sample += SAMPLE_INTERVAL;
+            self.sample(now, args, windows);
+        }
+        if !self.in_world {
+            return;
+        }
+        if !self.placed {
+            // Dropped from above the terrain.
+            let place = self.place(now, args);
+            self.client.dev_teleport([place[0], place[1], 30.0]);
+            self.placed = true;
+        }
+        if now >= self.next_cast && self.alive {
+            self.next_cast = now + self.rng.seconds(3.0, 6.0);
+            match self.target {
+                Some(target) => self.client.cast_ability(STRIKE, target),
+                None => self.client.cast_ability(NOVA, 0),
             }
         }
     }
 
-    fn pump(&mut self, now: Instant) {
+    /// Queues the input that is due and returns when it was. Slots that went
+    /// by without one are missed.
+    fn queue_input(&mut self, now: Instant, args: &Args, windows: &mut Windows) -> Option<Instant> {
+        if !(self.in_world && self.placed && self.alive) {
+            self.next_input = None;
+            return None;
+        }
+        let first = *self.next_input.get_or_insert(now);
+        let (skipped, due, next) = input_slots(first, now)?;
+        self.next_input = Some(next);
+        for slot in 0..skipped {
+            if let Some(window) = windows.at(first + INPUT_INTERVAL * slot) {
+                window.input(Duration::MAX);
+            }
+        }
+        let (dir, sprint) = self.steer(now, args);
+        self.seq += 1;
+        self.client.send_input(&ClientInput {
+            epoch: self.epoch, // stamped by the client
+            seq: self.seq,
+            move_dir: dir,
+            yaw: dir[1].atan2(dir[0]),
+            sprint,
+            jump: false,
+        });
+        self.client.set_interest_hint([self.pos[0], self.pos[1]]);
+        Some(due)
+    }
+
+    fn poll(&mut self, windows: &mut Windows) {
         let mut events = std::mem::take(&mut self.events);
         self.client.poll(&mut events);
-        for ev in events.drain(..) {
-            match ev {
-                NetEvent::Snapshot(s) => self.absorb_snapshot(&s),
+        let now = Instant::now();
+        if self.client.pings_sent() != self.pings_sent {
+            self.pings_sent = self.client.pings_sent();
+            let unanswered = self.open_ping.replace(now);
+            Self::lose(unanswered, windows);
+        }
+        for event in events.drain(..) {
+            match event {
                 NetEvent::OwnStateAck {
                     epoch, pos, alive, ..
                 } => {
+                    // It came into the world, or came back to life at the
+                    // spawn point.
                     if epoch != self.epoch {
                         self.epoch = epoch;
                         self.seq = 0;
+                        self.placed = false;
                     }
                     self.pos = pos;
                     self.alive = alive;
                     self.in_world = true;
                 }
-                NetEvent::StateUpdate(_) => self.state_updates += 1,
-                NetEvent::ClockSample(c) => self.rtts_us.push(c.rtt_us),
+                NetEvent::ClockSample(sample) => {
+                    let window = self.open_ping.take().and_then(|sent| windows.at(sent));
+                    if let Some(window) = window {
+                        window.round_trip(sample.rtt_us);
+                    }
+                }
                 NetEvent::Disconnected(reason) => {
-                    self.disconnects += 1;
+                    self.in_world = false;
                     if !matches!(reason, DisconnectReason::UserRequested) {
                         self.unexpected_disconnects += 1;
                         eprintln!("unexpected disconnect: {reason:?}");
+                        Self::lose(self.open_ping.take(), windows);
                     }
-                    self.in_world = false;
-                    self.teleported = false;
                 }
                 _ => {}
             }
         }
         self.events = events;
-        let _ = now;
     }
 
-    fn move_dir(&mut self, now: Instant, args: &Args, elapsed: f32) -> [f32; 2] {
+    fn lose(ping: Option<Instant>, windows: &mut Windows) {
+        if let Some(window) = ping.and_then(|sent| windows.at(sent)) {
+            window.pings_lost += 1;
+        }
+    }
+
+    /// `churn`: leaves, or comes back.
+    fn flip(&mut self, now: Instant, args: &Args) {
+        if self.connected {
+            self.client.disconnect();
+            self.in_world = false;
+            // It did not wait for the answer.
+            self.open_ping = None;
+            self.next_flip = now + self.rng.seconds(1.0, 3.0);
+        } else {
+            self.client.connect(&args.addr);
+            self.next_flip = now + self.rng.seconds(10.0, 20.0);
+        }
+        self.connected = !self.connected;
+    }
+
+    /// What the client knows of the other players, and how often its interest
+    /// moved.
+    fn sample(&mut self, now: Instant, args: &Args, windows: &mut Windows) {
+        let players = self.client.online_players();
+        self.target = players.iter().find(|p| p.alive).map(|p| p.entity_id);
+        let swaps = self.client.interest_swap_count();
+        let Some(window) = windows.at(now) else {
+            self.swaps = (swaps, swaps, 0);
+            return;
+        };
+        let stretch = (now - args.from).as_secs() / report::SWAP_WINDOW.as_secs();
+        let (last, mut before, of) = self.swaps;
+        if stretch != of {
+            before = last;
+        }
+        self.swaps = (swaps, before, stretch);
+        window.most_swaps = window.most_swaps.max(swaps - before);
+        if !self.connected {
+            return;
+        }
+        let unix = unix_micros();
+        let alive = players.iter().filter(|p| p.alive);
+        window.players(
+            players.len(),
+            alive.map(|p| unix.saturating_sub(p.server_time_us)),
+        );
+    }
+
+    /// Where it belongs now.
+    fn place(&self, now: Instant, args: &Args) -> [f32; 2] {
         match args.scenario {
-            Scenario::Uniform | Scenario::Churn => {
-                if now >= self.next_heading {
-                    self.heading += self.rng.range(-1.2, 1.2);
-                    self.next_heading = now + Duration::from_secs_f32(self.rng.range(2.0, 4.0));
-                }
-                // Steer home beyond a small wander disc.
-                let (dx, dy) = (self.home[0] - self.pos[0], self.home[1] - self.pos[1]);
-                if dx * dx + dy * dy > 20.0 * 20.0 {
-                    self.heading = dy.atan2(dx);
-                }
-                [self.heading.cos(), self.heading.sin()]
-            }
-            Scenario::Hotspot => {
-                let goal = if elapsed < args.disperse {
-                    args.center
-                } else {
-                    self.home
-                };
-                let (dx, dy) = (goal[0] - self.pos[0], goal[1] - self.pos[1]);
-                if dx * dx + dy * dy < 4.0 {
-                    // Mill around the goal.
-                    if now >= self.next_heading {
-                        self.heading = self.rng.range(0.0, std::f32::consts::TAU);
-                        self.next_heading = now + Duration::from_secs_f32(self.rng.range(1.0, 2.0));
-                    }
-                } else {
-                    self.heading = dy.atan2(dx);
-                }
-                [self.heading.cos(), self.heading.sin()]
-            }
-            Scenario::Thrash => {
-                // Pace across the border: flip direction ±6 m either side.
-                if self.pos[0] > args.border + 6.0 {
-                    self.heading = std::f32::consts::PI;
-                } else if self.pos[0] < args.border - 6.0 {
-                    self.heading = 0.0;
-                }
-                [self.heading.cos(), self.heading.sin()]
-            }
+            Scenario::Uniform | Scenario::Churn => self.home,
+            Scenario::Hotspot if now < args.to => self.spot,
+            Scenario::Hotspot => self.home,
+            Scenario::Thrash => [BORDER, self.home[1]],
         }
     }
 
-    fn step(&mut self, now: Instant, args: &Args, elapsed: f32) {
-        // Before the bot disconnects itself, or a connection lost just now
-        // would count as its own doing.
-        self.pump(now);
-        // Churn lifecycle first: a disconnected bot only waits for its
-        // reconnect slot.
-        if args.scenario == Scenario::Churn {
-            let flip = *self
-                .next_flip
-                .get_or_insert_with(|| now + Duration::from_secs_f32(self.rng.range(10.0, 20.0)));
-            if now >= flip {
-                if self.connected {
-                    self.client.disconnect();
-                    self.connected = false;
-                    self.next_flip = Some(now + Duration::from_secs_f32(self.rng.range(1.0, 3.0)));
-                } else {
-                    self.client.connect(&ModuleAddr {
-                        host: args.host.clone(),
-                        module: args.module.clone(),
-                    });
-                    self.connected = true;
-                    self.reconnects += 1;
-                    self.next_flip =
-                        Some(now + Duration::from_secs_f32(self.rng.range(10.0, 20.0)));
-                }
+    /// The direction it walks in, and whether it runs.
+    fn steer(&mut self, now: Instant, args: &Args) -> ([f32; 2], bool) {
+        let place = self.place(now, args);
+        let to_place = [place[0] - self.pos[0], place[1] - self.pos[1]];
+        let mut sprint = false;
+        if args.scenario == Scenario::Thrash {
+            if to_place[0].abs() > PACE {
+                self.heading = 0f32.atan2(to_place[0]);
             }
+        } else if to_place[0].hypot(to_place[1]) > STRAY {
+            self.heading = to_place[1].atan2(to_place[0]);
+            sprint = args.scenario == Scenario::Hotspot && now >= args.to;
+        } else if now >= self.next_heading {
+            self.heading += self.rng.range(-1.2, 1.2);
+            self.next_heading = now + self.rng.seconds(2.0, 4.0);
         }
-
-        if !self.connected || !self.in_world {
-            return;
-        }
-
-        if !self.teleported {
-            // Drop from above the terrain surface (~8±8 m) at the scenario
-            // start point; the interest anchor follows the own row.
-            let start = match args.scenario {
-                Scenario::Thrash => [args.border - 5.0, self.home[1]],
-                _ => self.home,
-            };
-            self.client.dev_teleport([start[0], start[1], 30.0]);
-            self.teleported = true;
-            return;
-        }
-
-        if now >= self.next_input && self.alive {
-            self.next_input = now + INPUT_INTERVAL;
-            let dir = self.move_dir(now, args, elapsed);
-            self.seq += 1;
-            self.client.send_input(&ClientInput {
-                epoch: self.epoch, // re-stamped by the client
-                seq: self.seq,
-                move_dir: dir,
-                yaw: dir[1].atan2(dir[0]),
-                sprint: false,
-                jump: false,
-            });
-            self.client.set_interest_hint([self.pos[0], self.pos[1]]);
-        }
-
-        if now >= self.next_cast && self.alive {
-            self.next_cast = now + Duration::from_secs_f32(self.rng.range(3.0, 6.0));
-            match self.targets.first() {
-                Some(&t) => self.client.cast_ability(STRIKE, t),
-                None => self.client.cast_ability(NOVA, 0),
-            }
-        }
+        ([self.heading.cos(), self.heading.sin()], sprint)
     }
 }
 
-fn percentile(sorted: &[u64], p: f32) -> u64 {
-    if sorted.is_empty() {
-        return 0;
-    }
-    let idx = ((sorted.len() - 1) as f32 * p).round() as usize;
-    sorted[idx]
-}
-
-fn main() {
-    let args = parse_args();
-    let start = Instant::now();
-    let mut bots: Vec<Bot> = (0..args.bots).map(|i| Bot::new(i, &args, start)).collect();
-    let deadline = start + Duration::from_secs_f32(args.duration);
-    eprintln!(
-        "net_bots: {} bots, scenario {}, {}s",
-        args.bots,
-        match args.scenario {
-            Scenario::Uniform => "uniform",
-            Scenario::Hotspot => "hotspot",
-            Scenario::Churn => "churn",
-            Scenario::Thrash => "thrash",
-        },
-        args.duration
-    );
-
-    let mut last_progress = start;
-    while Instant::now() < deadline {
-        let now = Instant::now();
-        let elapsed = (now - start).as_secs_f32();
+fn play(args: &Args, numbers: std::ops::Range<u64>, stop: &AtomicBool) -> Report {
+    let mut windows = Windows::new(args);
+    let now = Instant::now();
+    let mut bots: Vec<Bot> = numbers.map(|n| Bot::new(n, args, now)).collect();
+    let end = windows.end() + LAST_ANSWERS;
+    while Instant::now() < end && !stop.load(Ordering::Relaxed) {
         for bot in &mut bots {
-            bot.step(now, &args, elapsed);
-        }
-        if now - last_progress >= Duration::from_secs(10) {
-            last_progress = now;
-            let in_world = bots.iter().filter(|b| b.in_world).count();
-            eprintln!("t={elapsed:.0}s in_world={in_world}/{}", bots.len());
+            bot.step(args, &mut windows);
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-
-    // Report.
-    let dur = args.duration as f64;
-    let mut rtts: Vec<u64> = bots
-        .iter()
-        .flat_map(|b| b.rtts_us.iter().copied())
-        .collect();
-    rtts.sort_unstable();
-    let snapshots: u64 = bots.iter().map(|b| b.snapshots).sum();
-    let updates: u64 = bots.iter().map(|b| b.state_updates).sum();
-    let coarse: u64 = bots.iter().map(|b| b.coarse_updates).sum();
-    let disconnects: u64 = bots.iter().map(|b| b.disconnects).sum();
-    let unexpected: u64 = bots.iter().map(|b| b.unexpected_disconnects).sum();
-    let reconnects: u64 = bots.iter().map(|b| b.reconnects).sum();
-    let swaps: Vec<u32> = bots
-        .iter()
-        .map(|b| b.client.interest_swap_count())
-        .collect();
-    let n = bots.len() as f64;
-    println!("--- net_bots report ({} bots, {dur:.0}s) ---", bots.len());
-    println!(
-        "rtt_ms p50={:.1} p95={:.1} n={}",
-        percentile(&rtts, 0.50) as f64 / 1000.0,
-        percentile(&rtts, 0.95) as f64 / 1000.0,
-        rtts.len()
-    );
-    println!(
-        "per-bot/s: snapshots={:.2} full_row_updates={:.2} coarse_updates={:.2}",
-        snapshots as f64 / n / dur,
-        updates as f64 / n / dur,
-        coarse as f64 / n / dur
-    );
-    println!(
-        "interest swaps/bot: min={} max={} mean={:.1}",
-        swaps.iter().min().copied().unwrap_or(0),
-        swaps.iter().max().copied().unwrap_or(0),
-        swaps.iter().map(|&s| s as f64).sum::<f64>() / n
-    );
-    println!("disconnects={disconnects} unexpected={unexpected} reconnects={reconnects}");
-    for mut bot in bots {
+    for bot in &mut bots {
         bot.client.disconnect();
     }
+    Report {
+        main: windows.main.2,
+        recovery: windows.recovery.map(|(_, _, window)| window),
+        unexpected_disconnects: bots.iter().map(|bot| bot.unexpected_disconnects).sum(),
+    }
+}
+
+fn main() -> Result<(), String> {
+    // By default a panic ends its thread only, and the others would measure
+    // a scenario with too few bots to the end.
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        print(panic);
+        std::process::exit(101);
+    }));
+    let args = parse_args()?;
+    let end = args.first + args.bots;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = stop.clone();
+    // Never joined: in most runs it waits to the end.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        stopping.store(true, Ordering::Relaxed);
+    });
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (args.first..end)
+            .step_by(BOTS_PER_THREAD)
+            .map(|first| {
+                let numbers = first..end.min(first + BOTS_PER_THREAD as u64);
+                let (args, stop) = (&args, &stop);
+                scope.spawn(move || play(args, numbers, stop))
+            })
+            .collect();
+        for thread in threads {
+            let report = thread.join().map_err(|_| "a thread of bots panicked")?;
+            let line = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+            println!("{line}");
+        }
+        Ok(())
+    })
 }
