@@ -356,6 +356,8 @@ Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
 capsule's contact is measured from its core segment, less the radius, because
 the normal of an overlap is unreliable where triangles meet.
 
+### Character motion: keep a gap (`motion::step`)
+
 **A cast that starts in touch with a surface is blocked at once, in every
 direction**, also away from it. So a character must keep a gap: `motion::step`
 restores 1 mm (`MIN_GAP`) at its start. Without it, half of all players were

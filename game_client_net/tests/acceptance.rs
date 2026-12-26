@@ -346,16 +346,7 @@ fn wasm_parity_traces_match_native() {
     // Native store from the same cooked chunks the module embeds.
     let dir =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/collision/greybox");
-    let mut paths: Vec<_> = std::fs::read_dir(dir)
-        .expect("content/collision/greybox present")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "ccol"))
-        .collect();
-    paths.sort();
-    let mut store = ChunkStore::new();
-    for p in &paths {
-        store.insert_chunk(&std::fs::read(p).unwrap()).unwrap();
-    }
+    let store = ChunkStore::from_dir(&dir).unwrap();
 
     let mut b = Bot::enter("acc-parity");
     for (id, _) in EMBEDDED_TRACES {

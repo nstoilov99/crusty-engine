@@ -23,6 +23,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::Path;
 
 use glam::{IVec2, Quat, Vec3};
 use parry3d::bounding_volume::{Aabb, BoundingVolume};
@@ -167,6 +168,24 @@ pub struct ChunkStore {
 impl ChunkStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Every `.ccol` file of a cooked scene, for tools and tests. The client
+    /// goes by the manifest, and the server has the files built in.
+    pub fn from_dir(dir: &Path) -> Result<Self, String> {
+        let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+        let mut store = Self::new();
+        for entry in std::fs::read_dir(dir).map_err(fail)? {
+            let path = entry.map_err(fail)?.path();
+            if path.extension().is_some_and(|e| e == "ccol") {
+                let inserted = store.insert_chunk(&std::fs::read(&path).map_err(fail)?);
+                inserted.map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+        match store.is_empty() {
+            true => Err(format!("{}: no .ccol file", dir.display())),
+            false => Ok(store),
+        }
     }
 
     /// Parse `.ccol` bytes, build the BVH and insert (replacing any chunk at
@@ -740,13 +759,7 @@ mod tests {
     #[test]
     fn a_triangle_beside_the_sweep_is_never_hit() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
-        let mut store = ChunkStore::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "ccol") {
-                store.insert_chunk(&std::fs::read(path).unwrap()).unwrap();
-            }
-        }
+        let store = ChunkStore::from_dir(Path::new(dir)).unwrap();
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut random = |lo: f32, hi: f32| {
             seed ^= seed << 13;

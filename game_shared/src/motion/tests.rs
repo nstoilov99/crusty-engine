@@ -407,23 +407,9 @@ fn trace_record_replay_roundtrip() {
 
 // ---------------------------------------------------------------- greybox
 
-fn greybox_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/collision/greybox")
-}
-
 fn greybox_store() -> ChunkStore {
-    let mut paths: Vec<_> = std::fs::read_dir(greybox_dir())
-        .expect("content/collision/greybox present")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "ccol"))
-        .collect();
-    paths.sort();
-    let mut store = ChunkStore::new();
-    for p in &paths {
-        store.insert_chunk(&std::fs::read(p).unwrap()).unwrap();
-    }
-    assert!(!store.is_empty());
-    store
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/collision/greybox");
+    ChunkStore::from_dir(&dir).unwrap()
 }
 
 fn traces_dir() -> PathBuf {
