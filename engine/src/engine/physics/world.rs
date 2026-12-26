@@ -655,22 +655,25 @@ mod tests {
 
     #[test]
     fn lock_rotation_locks_the_named_axes() {
-        let mut world = World::new();
-        let mut physics = PhysicsWorld::new();
-        let mut rb = EcsRigidBody::dynamic();
-        rb.lock_rotation = [true, false, false];
-        let entity = spawn_and_register(
-            &mut world,
-            &mut physics,
-            Vec3::Z,
-            rb,
-            EcsCollider::cuboid(0.5, 0.5, 0.5),
-        );
-        let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
-        assert_eq!(
-            physics.rigid_body_set[handle].is_rotation_locked(),
-            [true, false, false]
-        );
+        for lock in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+        ] {
+            let mut world = World::new();
+            let mut physics = PhysicsWorld::new();
+            let mut rb = EcsRigidBody::dynamic();
+            rb.lock_rotation = lock;
+            let entity = spawn_and_register(
+                &mut world,
+                &mut physics,
+                Vec3::Z,
+                rb,
+                EcsCollider::cuboid(0.5, 0.5, 0.5),
+            );
+            let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
+            assert_eq!(physics.rigid_body_set[handle].is_rotation_locked(), lock);
+        }
     }
 
     /// Distance from the origin to a body's surface along `axis`.

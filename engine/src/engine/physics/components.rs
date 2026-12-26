@@ -175,7 +175,7 @@ impl Collider {
         }
     }
 
-    /// Create a capsule collider (Y-axis aligned)
+    /// Create a capsule collider (upright, along Z)
     pub fn capsule(half_height: f32, radius: f32) -> Self {
         Self {
             shape: ColliderShape::Capsule {
@@ -215,7 +215,7 @@ pub enum ColliderShape {
     },
     /// Sphere
     Ball { radius: f32 },
-    /// Capsule (Y-axis aligned)
+    /// Capsule (upright, along Z)
     Capsule { half_height: f32, radius: f32 },
 }
 
