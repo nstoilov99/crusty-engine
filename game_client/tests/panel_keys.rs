@@ -149,6 +149,41 @@ fn the_panel_does_not_open_while_its_last_tab_is_carried() {
     );
 }
 
+/// The panel that comes back covers the row that is being renamed. The rename
+/// goes on when the row is seen again.
+#[test]
+fn showing_the_panel_over_a_rename_does_not_end_it() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-covered-rename", &[]);
+    let entity = |n: u32| {
+        let transform = "(type: \"Transform\", position: (0.0, 0.0, 0.0), \
+             rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))";
+        format!("(name: \"Row {n}\", components: [{transform}]),")
+    };
+    let scene = format!(
+        "(version: \"1.0\", name: \"Rows\", entities: [{}])",
+        (1..=30).map(entity).collect::<String>()
+    );
+    std::fs::write(dir.join("content/scenes/demo.scene"), scene).expect("writable");
+    // In the list only while the panel is hidden.
+    const ROW: &str = "dock/hierarchy/entities/Row 20";
+    run(
+        &dir,
+        &[
+            HIDE_THE_PANEL,
+            &format!("Click(widget: {ROW:?})"),
+            r#"Tap(key: F2)"#,
+            r#"Type("Go")"#,
+            HIDE_THE_PANEL,
+            &format!("AssertWidget(widget: \"{ROW}/rename\", exists: false)"),
+            HIDE_THE_PANEL,
+            &format!("AssertWidget(widget: \"{ROW}/rename\", value: \"Go\")"),
+        ],
+    );
+}
+
 /// A tab that is held down, but not moved yet, would leave a hidden panel.
 #[test]
 fn the_panel_stays_while_one_of_its_tabs_is_held() {
@@ -327,7 +362,7 @@ fn a_scene_name_cannot_end_in_a_dot() {
         return;
     }
     let dir = project("keys-dots", &[]);
-    for name in [".", "..", "demo."] {
+    for name in [".", "..", "demo.", "../demo"] {
         run(
             &dir,
             &[

@@ -4796,7 +4796,7 @@ impl App {
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
                 }
-                if toggled {
+                if toggled && !crusty_dock.is_bottom_panel_showing() {
                     // A field in the hidden panel must not keep the keyboard.
                     ui.ctx_mut().drop_absent_focus();
                 }
