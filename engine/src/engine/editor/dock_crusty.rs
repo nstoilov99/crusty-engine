@@ -474,8 +474,7 @@ impl CrustyDockLayout {
     }
 
     pub fn is_bottom_panel_showing(&self) -> bool {
-        let front = |tab: &String| self.tree.is_tab_showing(tab);
-        self.bottom_tabs().iter().any(front)
+        bottom_leaf(&self.tree).is_some_and(|leaf| !leaf.collapsed)
     }
 
     /// Hide the bottom panel, or show it. When there is none, its tabs open
@@ -1331,6 +1330,16 @@ mod tests {
         layout.toggle_bottom_panel();
         assert!(!layout.is_bottom_panel_showing());
         assert!(layout.is_tab_open(&EditorTab::Console));
+    }
+
+    #[test]
+    fn the_bottom_panel_shows_with_another_panel_in_front_too() {
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::tabs(["console".into(), "hierarchy".into()]);
+        tab_leaf_mut(&mut layout.tree, "hierarchy").unwrap().active = 1;
+        assert!(layout.is_bottom_panel_showing());
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_bottom_panel_showing());
     }
 
     #[test]

@@ -149,6 +149,27 @@ fn the_panel_does_not_open_while_its_last_tab_is_carried() {
     );
 }
 
+/// A tab that is held down, but not moved yet, would leave a hidden panel.
+#[test]
+fn the_panel_stays_while_one_of_its_tabs_is_held() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-held-tab", &[]);
+    run(
+        &dir,
+        &[
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
+            "MouseUp(Left)",
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/console", exists: false)"#,
+        ],
+    );
+}
+
 /// Nor does the panel close under a tab that is moved within its bar.
 #[test]
 fn the_panel_stays_while_its_tabs_are_reordered() {
