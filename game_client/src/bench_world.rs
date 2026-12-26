@@ -71,12 +71,17 @@ pub fn spawn(
     Ok(())
 }
 
+/// How many boxes stand in a row of `n`.
+fn side(n: usize) -> usize {
+    (n as f32).sqrt().ceil() as usize
+}
+
 /// A square field of boxes around the origin, standing on z = 0. Each one's
 /// mesh, material, turn, size and place are drawn on their own, so nearly
 /// every pair of a mesh and a material occurs.
 fn spawn_instances(world: &mut hecs::World, n: usize) {
     let mut random = Random::new(SEED);
-    let side = (n as f32).sqrt().ceil() as usize;
+    let side = side(n);
     let first = (side as f32 - 1.0) * -0.5 * CELL;
     for i in 0..n {
         let mesh = random.below(MESHES);
@@ -158,6 +163,7 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
 mod tests {
     use super::*;
     use crate::camera_path::CameraPath;
+    use game_shared::collision::format::fnv1a_64;
     use rust_engine::engine::adapters::render_adapter::position_to_render;
     use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::ecs::hierarchy::TransformCache;
@@ -168,14 +174,6 @@ mod tests {
         let mut world = hecs::World::new();
         spawn_instances(&mut world, n);
         world
-    }
-
-    const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
-
-    fn fnv1a(hash: &mut u64, bytes: &[u8]) {
-        for byte in bytes {
-            *hash = (*hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
-        }
     }
 
     /// If this or the next test fails, the numbers of the old renderer are
@@ -197,20 +195,20 @@ mod tests {
         );
         files.sort_by_key(|path| path.file_name().map(ToOwned::to_owned));
         assert_eq!(files.len(), 43);
-        let mut hash = FNV_START;
+        let mut bytes = Vec::new();
         for file in files {
-            // Git writes other line ends on Windows.
-            let mut bytes = std::fs::read(&file).expect("reads");
-            bytes.retain(|byte| *byte != b'\r');
-            fnv1a(&mut hash, &bytes);
+            bytes.extend(std::fs::read(&file).expect("reads"));
         }
+        // Git writes other line ends on Windows.
+        bytes.retain(|byte| *byte != b'\r');
+        let hash = fnv1a_64(&bytes);
         assert_eq!(hash, 0xb35d_0c53_9e9c_cd3f, "{hash:#x}");
     }
 
     #[test]
     fn the_world_is_the_one_the_old_renderer_was_measured_with() {
-        let mut hash = FNV_START;
-        let mut add = |bytes: &[u8]| fnv1a(&mut hash, bytes);
+        let mut bytes = Vec::new();
+        let mut add = |part: &[u8]| bytes.extend_from_slice(part);
         for mesh in 0..MESHES {
             let (vertices, indices) = build_mesh(mesh);
             for v in vertices {
@@ -227,6 +225,7 @@ mod tests {
             let turn = t.rotation.to_array();
             turn.iter().for_each(|x| add(&x.to_bits().to_le_bytes()));
         }
+        let hash = fnv1a_64(&bytes);
         assert_eq!(hash, 0xf539_b0ec_d8c3_e881, "{hash:#x}");
     }
 
@@ -260,7 +259,10 @@ mod tests {
         assert!(pairs.len() > 990, "{} batches", pairs.len());
         for (i, (at, half)) in boxes.iter().enumerate() {
             // The next one in the row and the one in the next row.
-            for other in [i + 1, i + 100].into_iter().filter_map(|o| boxes.get(o)) {
+            for other in [i + 1, i + side(boxes.len())]
+                .into_iter()
+                .filter_map(|o| boxes.get(o))
+            {
                 let apart = (other.0 - *at).abs().max_element();
                 assert!(apart > half + other.1, "box {i}");
             }
