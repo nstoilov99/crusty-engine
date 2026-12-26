@@ -757,7 +757,7 @@ element 0 of every palette region).
   draws `(first_instance, total)` (shadow stays unculled, as before).
 - **No push constants** in these passes: `view_projection` lives in a
   per-pass UBO (set 0 binding 1, one per ring slot, rewritten by the
-  renderer — camera VP from `packet.view_proj`, shadow VP from the light).
+  renderer — camera VP from `packet.camera`, shadow VP from the light).
   Set 0 is `{palette region, VP UBO, instance region}`, bound once per pass;
   descriptor sets are cached per slot and rebuilt only on ring growth. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own

@@ -1,4 +1,4 @@
-use super::projection::scene_projection;
+use super::{scene_projection, CameraView};
 use crate::engine::math::Frustum;
 use glam::{Mat4, Vec3};
 
@@ -54,6 +54,17 @@ impl Camera3D {
     /// Combined view-projection matrix (optimization)
     pub fn view_projection_matrix(&self) -> Mat4 {
         self.projection_matrix() * self.view_matrix()
+    }
+
+    /// What the renderer needs of it for one frame
+    pub fn view(&self) -> CameraView {
+        CameraView {
+            position: self.position,
+            view: self.view_matrix(),
+            projection: self.projection_matrix(),
+            near: self.near,
+            far: self.far,
+        }
     }
 
     /// What the camera sees, for culling
