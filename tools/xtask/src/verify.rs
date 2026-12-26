@@ -24,8 +24,6 @@ use crate::project::{
 };
 use crate::scenario::{self, Scenario};
 
-const NO_GOLDEN: &str = "no golden yet; look at the capture, then run with --bless";
-
 /// Whether this system's images can be compared with the goldens.
 const REFERENCE_PLATFORM: bool = cfg!(target_os = "linux");
 
@@ -332,7 +330,7 @@ fn check_counters(actual: &[FrameCounters], dirs: &Dirs, bless: bool) -> Result<
     let expected: Option<Vec<FrameCounters>> = read_json(&counters_file)?;
     let differences = match &expected {
         Some(expected) => counter_differences(expected, actual),
-        None => vec![NO_GOLDEN.to_string()],
+        None => vec![no_golden(&dirs.golden)],
     };
     if differences.is_empty() {
         println!("  counters  match");
@@ -346,6 +344,12 @@ fn check_counters(actual: &[FrameCounters], dirs: &Dirs, bless: bool) -> Result<
         return Ok(false);
     }
     Ok(true)
+}
+
+/// `dir` may be another scenario's folder, and `--bless` writes only there.
+fn no_golden(dir: &Path) -> String {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    format!("no golden yet; look at the capture, then run with --bless {name}")
 }
 
 /// One line per counter above the scenario's limit for it.
@@ -462,7 +466,7 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
     };
 
     let (verdict, passed) = match &golden {
-        None => (NO_GOLDEN.to_string(), false),
+        None => (no_golden(dir), false),
         Some(golden) => match compare(&actual, golden, tolerance) {
             Err(sizes) => {
                 beside("expected", golden)?;
