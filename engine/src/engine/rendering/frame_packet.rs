@@ -108,12 +108,12 @@ pub struct FramePacket {
     #[cfg(feature = "editor")]
     pub crusty_texture_uploads: Vec<CrustyTextureUpload>,
 
-    /// Pre-recorded command buffers (mesh-editor previews) the render
+    /// Recorded mesh-editor previews the render
     /// thread executes before the GUI pass, so the preview textures are
     /// rendered and layout-transitioned within the same submission that
     /// samples them.
     #[cfg(feature = "editor")]
-    pub crusty_preview_cbs: Vec<Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>>,
+    pub crusty_previews: Vec<PreviewPass>,
 
     /// Image views to register as crusty native textures, keyed by an
     /// arbitrary string; ids come back via
@@ -139,6 +139,15 @@ pub struct FramePacket {
 
     // Frame metadata
     pub frame_number: u64,
+}
+
+/// A recorded preview render, with the meshes it draws: whoever submits it
+/// keeps both until the GPU is done.
+#[cfg(feature = "editor")]
+#[derive(Clone)]
+pub struct PreviewPass {
+    pub commands: Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
+    pub meshes: Vec<Arc<crate::engine::rendering::rendering_3d::MeshGeometry>>,
 }
 
 /// RGBA8 pixels for a texture the render thread uploads to the GPU and
@@ -232,7 +241,7 @@ impl FramePacket {
             #[cfg(feature = "editor")]
             crusty_texture_uploads: Vec::new(),
             #[cfg(feature = "editor")]
-            crusty_preview_cbs: Vec::new(),
+            crusty_previews: Vec::new(),
             #[cfg(feature = "editor")]
             crusty_native_registrations: Vec::new(),
             #[cfg(feature = "editor")]
@@ -274,7 +283,7 @@ impl FramePacket {
             palette: None,
             crusty_paint: None,
             crusty_texture_uploads: Vec::new(),
-            crusty_preview_cbs: Vec::new(),
+            crusty_previews: Vec::new(),
             crusty_native_registrations: Vec::new(),
             crusty_native_updates: Vec::new(),
             crusty_native_removals: Vec::new(),

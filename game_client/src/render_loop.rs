@@ -326,9 +326,7 @@ pub fn prepare_mesh_data(
             continue;
         }
         let batch = MeshRenderData {
-            vertex_buffer: gpu_mesh.vertex_buffer.clone(),
-            index_buffer: gpu_mesh.index_buffer.clone(),
-            index_count: gpu_mesh.index_count,
+            geometry: gpu_mesh.geometry.clone(),
             mesh_index: group[0].mesh_idx,
             material_index: group[0].material_index,
             first_instance,

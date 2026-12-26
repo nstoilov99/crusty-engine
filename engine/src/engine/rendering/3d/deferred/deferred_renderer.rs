@@ -23,6 +23,7 @@ use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
     DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
 };
+use crate::engine::rendering::rendering_3d::mesh_manager::MeshGeometry;
 use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
 use glam::{Mat4, Vec3, Vec4};
 use smallvec::smallvec;
@@ -487,6 +488,9 @@ impl DeferredRenderer {
                 vec![
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.vert"),
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.frag"),
+                    std::path::PathBuf::from(
+                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
+                    ),
                 ],
                 #[cfg(feature = "editor")]
                 Box::new(move |compiler, device| {
@@ -527,6 +531,9 @@ impl DeferredRenderer {
                 vec![
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.vert"),
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.frag"),
+                    std::path::PathBuf::from(
+                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
+                    ),
                 ],
                 #[cfg(feature = "editor")]
                 Box::new(move |compiler, device| {
@@ -1312,11 +1319,11 @@ impl DeferredRenderer {
         let mut counters = counters.borrow_mut();
         for mesh in mesh_data {
             builder
-                .bind_vertex_buffers(0, mesh.vertex_buffer.clone())?
-                .bind_index_buffer(mesh.index_buffer.clone())?;
+                .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
+                .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
             unsafe {
                 builder.draw_indexed(
-                    mesh.index_count,
+                    mesh.geometry.index_count,
                     mesh.instance_count,
                     0,
                     0,
@@ -1326,7 +1333,7 @@ impl DeferredRenderer {
             counters.draw_calls += 1;
             counters.shadow_direct_draws += 1;
             counters.shadow_instances += mesh.instance_count;
-            counters.shadow_triangles += (mesh.index_count / 3) * mesh.instance_count;
+            counters.shadow_triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -1392,7 +1399,7 @@ impl DeferredRenderer {
                 counters.visible_entities += mesh.instance_count;
                 counters.draw_calls += 1;
                 counters.geometry_direct_draws += 1;
-                counters.triangles += (mesh.index_count / 3) * mesh.instance_count;
+                counters.triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
 
                 let mat_set = mesh
                     .material_descriptor_set
@@ -1411,11 +1418,11 @@ impl DeferredRenderer {
                 }
 
                 builder
-                    .bind_vertex_buffers(0, mesh.vertex_buffer.clone())?
-                    .bind_index_buffer(mesh.index_buffer.clone())?;
+                    .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
+                    .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
                 unsafe {
                     builder.draw_indexed(
-                        mesh.index_count,
+                        mesh.geometry.index_count,
                         mesh.instance_count,
                         0,
                         0,
@@ -2102,9 +2109,7 @@ impl DeferredRenderer {
 /// draws all casters unculled).
 #[derive(Clone)]
 pub struct MeshRenderData {
-    pub vertex_buffer: Subbuffer<[crate::engine::rendering::rendering_3d::Vertex3D]>,
-    pub index_buffer: Subbuffer<[u32]>,
-    pub index_count: u32,
+    pub geometry: Arc<MeshGeometry>,
     pub mesh_index: usize,
     pub material_index: usize,
     /// First index of this batch's span in the frame's instance-metadata
@@ -2310,9 +2315,11 @@ mod tests {
                 corner(-1.0, 1.0),
             ];
             let mesh = MeshRenderData {
-                vertex_buffer: upload(&gpu, BufferUsage::VERTEX_BUFFER, vertices),
-                index_buffer: upload(&gpu, BufferUsage::INDEX_BUFFER, vec![0, 1, 2, 0, 2, 3]),
-                index_count: 6,
+                geometry: Arc::new(MeshGeometry {
+                    vertex_buffer: upload(&gpu, BufferUsage::VERTEX_BUFFER, vertices),
+                    index_buffer: upload(&gpu, BufferUsage::INDEX_BUFFER, vec![0, 1, 2, 0, 2, 3]),
+                    index_count: 6,
+                }),
                 mesh_index: 0,
                 material_index: 0,
                 first_instance: 0,

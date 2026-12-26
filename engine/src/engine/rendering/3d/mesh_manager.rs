@@ -6,11 +6,20 @@ use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 
-/// Stores vertex and index buffers for a mesh on GPU
-pub struct GpuMesh {
+/// The triangles of a mesh on the GPU.
+///
+/// Whoever may still read them holds the `Arc`: the mesh's slot, a frame packet
+/// until its frame is done on the GPU, and a preview pass. Their memory is free
+/// for another mesh when the last one lets go, and not before.
+pub struct MeshGeometry {
     pub vertex_buffer: Subbuffer<[Vertex3D]>,
     pub index_buffer: Subbuffer<[u32]>,
     pub index_count: u32,
+}
+
+/// A mesh on the GPU and its bounds.
+pub struct GpuMesh {
+    pub geometry: Arc<MeshGeometry>,
     /// Bounding sphere center in local/model space (for frustum culling)
     pub center: Vec3,
     /// Bounding sphere radius (for frustum culling)
@@ -63,9 +72,11 @@ impl GpuMesh {
         )?;
 
         Ok(Self {
-            vertex_buffer,
-            index_buffer,
-            index_count: indices.len() as u32,
+            geometry: Arc::new(MeshGeometry {
+                vertex_buffer,
+                index_buffer,
+                index_count: indices.len() as u32,
+            }),
             center,
             radius,
             aabb_min,

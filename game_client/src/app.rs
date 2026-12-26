@@ -47,6 +47,8 @@ use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
+#[cfg(feature = "editor")]
+use rust_engine::engine::rendering::frame_packet::PreviewPass;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{
@@ -377,20 +379,14 @@ pub struct App {
     /// changes and dropped when no preview holds one.
     #[cfg(feature = "editor")]
     crusty_anim_texture: Option<CrustyMeshTexture>,
-    /// Preview CBs for mesh tabs docked in the main crusty dock — sent to
+    /// Previews for mesh tabs docked in the main crusty dock — sent to
     /// the render thread in the frame packet (executed before the GUI pass).
     #[cfg(feature = "editor")]
-    pub crusty_docked_preview_cbs: Vec<(
-        String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
-    )>,
-    /// Preview CBs for mesh tabs hosted in crusty float windows — chained
+    pub crusty_docked_previews: Vec<(String, PreviewPass)>,
+    /// Previews for mesh tabs hosted in crusty float windows — chained
     /// into each float's own submission in `crusty_float_frames`.
     #[cfg(feature = "editor")]
-    pub crusty_float_preview_cbs: Vec<(
-        String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
-    )>,
+    pub crusty_float_previews: Vec<(String, PreviewPass)>,
 }
 
 /// A mesh-preview texture registered (or pending) with the render thread's
@@ -457,7 +453,7 @@ fn record_skinned_preview(
     queue: &std::sync::Arc<vulkano::device::Queue>,
     cb_alloc: &std::sync::Arc<vulkano::command_buffer::allocator::StandardCommandBufferAllocator>,
     target: SkinnedPreviewTarget,
-) -> Option<std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>> {
+) -> Option<PreviewPass> {
     use rust_engine::engine::editor::mesh_editor::MeshPreviewState;
     let SkinnedPreviewTarget {
         mesh,
@@ -499,13 +495,7 @@ fn record_skinned_preview(
         .mesh_indices
         .iter()
         .filter_map(|&idx| meshes.get(idx))
-        .map(|gm| {
-            (
-                gm.vertex_buffer.clone(),
-                gm.index_buffer.clone(),
-                gm.index_count,
-            )
-        })
+        .map(|mesh| mesh.geometry.clone())
         .collect();
     if gpu_meshes.is_empty() {
         return None;
@@ -514,8 +504,8 @@ fn record_skinned_preview(
         .filter(|s| !s.palette.is_empty())
         .map(|s| s.palette.as_slice());
     let vp = gpu.compute_view_projection(pw as f32 / ph.max(1) as f32);
-    match renderer.render(&gpu.framebuffer, pw, ph, &gpu_meshes, vp, palette) {
-        Ok(cb) => Some(cb),
+    match renderer.render(&gpu.framebuffer, pw, ph, gpu_meshes, vp, palette) {
+        Ok(preview) => Some(preview),
         Err(e) => {
             eprintln!("{what} render error: {e}");
             None
@@ -1085,9 +1075,9 @@ impl App {
             #[cfg(feature = "editor")]
             crusty_anim_texture: None,
             #[cfg(feature = "editor")]
-            crusty_docked_preview_cbs: Vec::new(),
+            crusty_docked_previews: Vec::new(),
             #[cfg(feature = "editor")]
-            crusty_float_preview_cbs: Vec::new(),
+            crusty_float_previews: Vec::new(),
         };
         if scene_loaded {
             app.init_streaming_for_scene(&startup_scene);
@@ -2389,18 +2379,13 @@ impl App {
         }
     }
 
-    /// Build mesh-preview command buffers for all active mesh editors.
+    /// Build the previews of all active mesh editors.
     ///
     /// Must be called **before** the secondary-window render loop so each
-    /// CB can be chained with its window's acquire → UI → present chain.
+    /// preview can be chained with its window's acquire → UI → present chain.
     /// This keeps the preview render and the UI sample in the **same**
     /// Vulkan submission, eliminating cross-submission layout/memory issues.
-    pub fn build_mesh_preview_cbs(
-        &mut self,
-    ) -> Vec<(
-        String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
-    )> {
+    pub fn build_mesh_previews(&mut self) -> Vec<(String, PreviewPass)> {
         // Pre-load meshes that haven't been imported yet.
         {
             let paths_to_load: Vec<String> = {
@@ -2489,7 +2474,7 @@ impl App {
                     // AutoCommandBufferBuilder in the UI CB correctly tracks
                     // the image layout transition and inserts a proper barrier
                     // with memory-visibility flags.  Rendering only when dirty
-                    // leaves frames without a preview CB, and the UI builder
+                    // leaves frames without a preview, and the UI builder
                     // then inserts an Undefined→ShaderReadOnlyOptimal barrier
                     // that can discard content (white square).
                     if !preview.mesh_indices.is_empty() && pw > 0 && ph > 0 {
@@ -2498,13 +2483,7 @@ impl App {
                                 .mesh_indices
                                 .iter()
                                 .filter_map(|&idx| meshes.get(idx))
-                                .map(|gm| {
-                                    (
-                                        gm.vertex_buffer.clone(),
-                                        gm.index_buffer.clone(),
-                                        gm.index_count,
-                                    )
-                                })
+                                .map(|mesh| mesh.geometry.clone())
                                 .collect();
                             if !gpu_meshes.is_empty() {
                                 let aspect = pw as f32 / ph.max(1) as f32;
@@ -2513,12 +2492,12 @@ impl App {
                                     &preview.framebuffer,
                                     pw,
                                     ph,
-                                    &gpu_meshes,
+                                    gpu_meshes,
                                     vp,
                                     None,
                                 ) {
-                                    Ok(cb) => {
-                                        result.push((key.clone(), cb));
+                                    Ok(preview) => {
+                                        result.push((key.clone(), preview));
                                         data.preview_dirty = false;
                                     }
                                     Err(e) => {
@@ -2534,17 +2513,12 @@ impl App {
         result
     }
 
-    /// Build the blend space tabs' preview command buffers (ticket 08):
-    /// `build_mesh_preview_cbs` for the other embedded viewport. Keys are
-    /// the tab ids (`blendspace:<path>`), so `main.rs` routes each CB to the
-    /// window hosting the tab. The pose was evaluated on the main thread by
+    /// Build the blend space tabs' previews (ticket 08):
+    /// `build_mesh_previews` for the other embedded viewport. Keys are
+    /// the tab ids (`blendspace:<path>`), so `main.rs` routes each preview
+    /// to the window hosting the tab. The pose was evaluated on the main thread by
     /// the panel; here it becomes a fresh palette set and a recorded pass.
-    pub fn build_blend_space_preview_cbs(
-        &mut self,
-    ) -> Vec<(
-        String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
-    )> {
+    pub fn build_blend_space_previews(&mut self) -> Vec<(String, PreviewPass)> {
         let Some(renderer) = self.editor.mesh_preview_renderer.as_ref() else {
             return Vec::new();
         };
@@ -2567,26 +2541,23 @@ impl App {
                 skeleton: pv.skeleton.as_ref(),
                 what: "Blend space preview",
             };
-            if let Some(cb) = record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target) {
-                result.push((format!("blendspace:{key}"), cb));
+            if let Some(preview) =
+                record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target)
+            {
+                result.push((format!("blendspace:{key}"), preview));
             }
         }
         result
     }
 
-    /// The Anim Preview panel's command buffer (doc-layouts ticket 03), keyed
-    /// by the panel's tab id so `main.rs` routes it like a blend space tab's.
+    /// The Anim Preview panel's preview (doc-layouts ticket 03), keyed by
+    /// the panel's tab id so `main.rs` routes it like a blend space tab's.
     /// Runs first in the frame: it prunes the previews the panel did not
     /// draw last frame, so what remains is the one the panel shows — the
-    /// one CB under the one key, and the one target the packet build and
-    /// the float pass register. (A second entry only ever exists between
+    /// one preview under the one key, and the one target the packet build
+    /// and the float pass register. (A second entry only ever exists between
     /// the panel's draw and this prune.)
-    pub fn build_anim_preview_cbs(
-        &mut self,
-    ) -> Vec<(
-        String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
-    )> {
+    pub fn build_anim_previews(&mut self) -> Vec<(String, PreviewPass)> {
         self.prune_anim_previews();
         let Some(renderer) = self.editor.mesh_preview_renderer.as_ref() else {
             return Vec::new();
@@ -2606,8 +2577,10 @@ impl App {
                 skeleton: pv.skeleton.as_ref(),
                 what: "Anim preview",
             };
-            if let Some(cb) = record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target) {
-                result.push((ANIM_PREVIEW_TAB.to_string(), cb));
+            if let Some(preview) =
+                record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target)
+            {
+                result.push((ANIM_PREVIEW_TAB.to_string(), preview));
                 break;
             }
         }
@@ -4883,13 +4856,13 @@ impl App {
                     continue;
                 }
                 // Only (re)bind a view in a frame whose packet also carries
-                // this key's preview render CB: a freshly created/resized
-                // target is in Undefined layout, and the render thread
-                // sampling it without the CB chained in the same submission
-                // is a validation panic (e.g. while the CB is routed to a
-                // float window during a tab tear-off).
-                let has_cb = self.crusty_docked_preview_cbs.iter().any(|(k, _)| k == key);
-                if !has_cb {
+                // this key's preview: a freshly created/resized target is in
+                // Undefined layout, and the render thread sampling it without
+                // the preview chained in the same submission is a validation
+                // panic (e.g. while the preview is routed to a float window
+                // during a tab tear-off).
+                let has_preview = self.crusty_docked_previews.iter().any(|(k, _)| k == key);
+                if !has_preview {
                     continue;
                 }
                 let view = preview.texture.image_view();
@@ -4931,11 +4904,7 @@ impl App {
                     continue;
                 }
                 let tab = format!("blendspace:{key}");
-                if !self
-                    .crusty_docked_preview_cbs
-                    .iter()
-                    .any(|(k, _)| *k == tab)
-                {
+                if !self.crusty_docked_previews.iter().any(|(k, _)| *k == tab) {
                     continue;
                 }
                 let view = gpu.texture.image_view();
@@ -4976,18 +4945,18 @@ impl App {
                 .find_map(|pv| pv.gpu.as_ref().filter(|g| !g.mesh_indices.is_empty()))
                 .filter(|_| anim_docked)
                 .map(|g| g.texture.image_view());
-            let anim_has_cb = self
-                .crusty_docked_preview_cbs
+            let anim_has_preview = self
+                .crusty_docked_previews
                 .iter()
                 .any(|(k, _)| k == ANIM_PREVIEW_TAB);
             match (anim_view, self.crusty_anim_texture.as_mut()) {
-                (Some(view), None) if anim_has_cb => {
+                (Some(view), None) if anim_has_preview => {
                     packet
                         .crusty_native_registrations
                         .push((ANIM_PREVIEW_TAB.to_string(), view.clone()));
                     self.crusty_anim_texture = Some(CrustyMeshTexture { id: None, view });
                 }
-                (Some(view), Some(entry)) if anim_has_cb => {
+                (Some(view), Some(entry)) if anim_has_preview => {
                     if !std::sync::Arc::ptr_eq(&entry.view, &view) {
                         if let Some(id) = entry.id {
                             packet.crusty_native_updates.push((id, view.clone()));
@@ -5003,9 +4972,9 @@ impl App {
                 }
                 _ => {}
             }
-            packet.crusty_preview_cbs = std::mem::take(&mut self.crusty_docked_preview_cbs)
+            packet.crusty_previews = std::mem::take(&mut self.crusty_docked_previews)
                 .into_iter()
-                .map(|(_, cb)| cb)
+                .map(|(_, preview)| preview)
                 .collect();
         }
 
@@ -5353,7 +5322,7 @@ impl App {
     /// A preview nobody drew last frame — the panel closed, the focus moved
     /// to another graph, or its graph tab closed — goes, render target and
     /// all; the next draw starts it fresh at ENTRY. Runs once per frame,
-    /// first (`build_anim_preview_cbs`), after the last frame's `shown`
+    /// first (`build_anim_previews`), after the last frame's `shown`
     /// flags landed and before anything records or registers a target.
     #[cfg(feature = "editor")]
     fn prune_anim_previews(&mut self) {
@@ -6339,12 +6308,12 @@ impl App {
 
         let Self {
             crusty_floats,
-            crusty_float_preview_cbs,
+            crusty_float_previews,
             editor,
             core,
             ..
         } = self;
-        let mut float_cbs = std::mem::take(crusty_float_preview_cbs);
+        let mut float_previews = std::mem::take(crusty_float_previews);
         let action_set_snapshot = core
             .game_world
             .resource::<InputSubsystem>()
@@ -6473,15 +6442,15 @@ impl App {
 
             // Mesh + blend space previews hosted here: drop stale textures,
             // register this window's registry-local ids, claim this window's
-            // preview CBs. Mesh previews key by mesh path, blend space
+            // previews. Mesh previews key by mesh path, blend space
             // previews by their full tab id (`blendspace:<path>`).
             fw.prune_mesh_textures(|k| tabs.iter().any(|t| t == &format!("mesh:{k}") || t == k));
-            let mut cbs = Vec::new();
-            let mut cb_keys = Vec::new();
-            float_cbs.retain(|(k, cb)| {
+            let mut previews = Vec::new();
+            let mut preview_keys = Vec::new();
+            float_previews.retain(|(k, preview)| {
                 if tabs.iter().any(|t| t == &format!("mesh:{k}") || t == k) {
-                    cbs.push(cb.clone());
-                    cb_keys.push(k.clone());
+                    previews.push(preview.clone());
+                    preview_keys.push(k.clone());
                     false
                 } else {
                     true
@@ -6492,10 +6461,12 @@ impl App {
                 if let Some(key) = tab.strip_prefix("mesh:") {
                     if let Some(preview) = mesh_editors.get(key).and_then(|d| d.preview.as_ref()) {
                         if !preview.mesh_indices.is_empty() {
-                            let has_cb = cb_keys.iter().any(|k| k == key);
-                            if let Some(id) =
-                                fw.ensure_mesh_texture(key, preview.texture.image_view(), has_cb)
-                            {
+                            let has_preview = preview_keys.iter().any(|k| k == key);
+                            if let Some(id) = fw.ensure_mesh_texture(
+                                key,
+                                preview.texture.image_view(),
+                                has_preview,
+                            ) {
                                 mesh_tex.insert(key.to_string(), id);
                             }
                         }
@@ -6505,9 +6476,9 @@ impl App {
                         .get(key)
                         .and_then(|s| s.preview.gpu.as_ref());
                     if let Some(gpu) = gpu.filter(|g| !g.mesh_indices.is_empty()) {
-                        let has_cb = cb_keys.iter().any(|k| k == tab);
+                        let has_preview = preview_keys.iter().any(|k| k == tab);
                         if let Some(id) =
-                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_cb)
+                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_preview)
                         {
                             mesh_tex.insert(tab.clone(), id);
                         }
@@ -6519,9 +6490,9 @@ impl App {
                         .values()
                         .find_map(|pv| pv.gpu.as_ref().filter(|g| !g.mesh_indices.is_empty()));
                     if let Some(gpu) = gpu {
-                        let has_cb = cb_keys.iter().any(|k| k == tab);
+                        let has_preview = preview_keys.iter().any(|k| k == tab);
                         if let Some(id) =
-                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_cb)
+                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_preview)
                         {
                             mesh_tex.insert(tab.clone(), id);
                         }
@@ -6570,7 +6541,7 @@ impl App {
                 device.clone(),
                 queue.clone(),
                 &titles,
-                cbs,
+                previews,
                 |ui, tab, icons, thumbs| {
                     let rect = ui.clip_rect();
                     match dock_crusty::parse_tab(tab) {
