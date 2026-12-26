@@ -151,12 +151,7 @@ impl StandaloneApp {
         let validate = crate::headless::validate_requested(&args);
         let mut renderer = start.renderer(present_preference, validate)?;
         let (asset_manager, _hot_reload_stub, _reload_rx_stub) = {
-            let asset_manager = Arc::new(AssetManager::new(
-                renderer.gpu.device.clone(),
-                renderer.gpu.queue.clone(),
-                renderer.gpu.memory_allocator.clone(),
-                renderer.gpu.command_buffer_allocator.clone(),
-            ));
+            let asset_manager = Arc::new(AssetManager::new(&renderer.gpu));
             let (tx, rx) = std::sync::mpsc::channel::<()>();
             (asset_manager, tx, rx)
         };
@@ -456,7 +451,7 @@ impl StandaloneApp {
             plane_mesh_index,
             cube_mesh_index,
             stress_anim: bench_flags.stress_anim,
-            smoke: smoke.then(Default::default),
+            smoke: crate::smoke::Smoke::from_args(&args),
             bench: bench_flags
                 .bench_secs
                 .map(|s| crate::bench::BenchRun::new(s, bench_flags.stress_anim)),
@@ -739,15 +734,23 @@ impl StandaloneApp {
                     self.renderer.camera_3d.position,
                 )
             });
-        let allocator = self.renderer.gpu.memory_allocator.clone();
+        let travel = self.smoke.as_ref().map(|smoke| smoke.travel());
+        let center = center + travel.unwrap_or_default();
+        let geometry = self.renderer.gpu.geometry.clone();
         let mut meshes = self.asset_manager.meshes.write();
         let mut ctx = StreamingCtx {
             world: self.game_world.hecs_mut(),
             meshes: &mut meshes,
-            allocator,
+            geometry: &geometry,
             collision: &mut self.collision,
         };
         let output = self.world_streamer.update_streaming(center, &mut ctx);
+        if let Some(smoke) = &mut self.smoke {
+            smoke.streamed(self.world_streamer.resident_cells());
+            if let Some(why) = self.world_streamer.recent_warnings().next() {
+                smoke.fail(format!("streamer: {why}"));
+            }
+        }
         if let Some(event) = output.zone_changed {
             println!(
                 "standalone: zone changed: {:?} -> {:?}",

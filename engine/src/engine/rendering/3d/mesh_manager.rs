@@ -1,21 +1,8 @@
-use crate::engine::rendering::common::GpuAllocator;
+use super::geometry_store::{GeometryStore, MeshGeometry};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::Arc;
-use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
-use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-
-/// The triangles of a mesh on the GPU.
-///
-/// Whoever may still read them holds the `Arc`: the mesh's slot, a frame packet
-/// until its frame is done on the GPU, and a preview pass. Their memory is free
-/// for another mesh when the last one lets go, and not before.
-pub struct MeshGeometry {
-    pub vertex_buffer: Subbuffer<[Vertex3D]>,
-    pub index_buffer: Subbuffer<[u32]>,
-    pub index_count: u32,
-}
 
 /// A mesh on the GPU and its bounds.
 pub struct GpuMesh {
@@ -31,9 +18,8 @@ pub struct GpuMesh {
 }
 
 impl GpuMesh {
-    /// Creates GPU buffers from vertex and index data
     pub fn new(
-        memory_allocator: Arc<GpuAllocator>,
+        store: &GeometryStore,
         vertices: &[Vertex3D],
         indices: &[u32],
         center: Vec3,
@@ -41,42 +27,8 @@ impl GpuMesh {
         aabb_min: Vec3,
         aabb_max: Vec3,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        // Create vertex buffer
-        let vertex_buffer = Buffer::from_iter(
-            memory_allocator.clone(),
-            BufferCreateInfo {
-                usage: BufferUsage::VERTEX_BUFFER,
-                ..Default::default()
-            },
-            AllocationCreateInfo {
-                memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
-                    | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                ..Default::default()
-            },
-            vertices.iter().copied(),
-        )?;
-
-        // Create index buffer
-        let index_buffer = Buffer::from_iter(
-            memory_allocator,
-            BufferCreateInfo {
-                usage: BufferUsage::INDEX_BUFFER,
-                ..Default::default()
-            },
-            AllocationCreateInfo {
-                memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
-                    | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                ..Default::default()
-            },
-            indices.iter().copied(),
-        )?;
-
         Ok(Self {
-            geometry: Arc::new(MeshGeometry {
-                vertex_buffer,
-                index_buffer,
-                index_count: indices.len() as u32,
-            }),
+            geometry: store.add(vertices, indices)?,
             center,
             radius,
             aabb_min,
@@ -237,15 +189,16 @@ impl<M> MeshManager<M> {
 }
 
 impl MeshManager<GpuMesh> {
-    fn upload_meshes(
+    /// Their bytes reach the GPU with the next frame (`GeometryStore::upload`).
+    fn add_meshes(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<GpuAllocator>,
+        store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         let mut mesh_indices = Vec::with_capacity(model.meshes.len());
         for loaded_mesh in &model.meshes {
             let gpu_mesh = GpuMesh::new(
-                memory_allocator.clone(),
+                store,
                 &loaded_mesh.vertices,
                 &loaded_mesh.indices,
                 loaded_mesh.center,
@@ -258,23 +211,23 @@ impl MeshManager<GpuMesh> {
         Ok(mesh_indices)
     }
 
-    /// Uploads a model to GPU without a path mapping (pinned, unnamed).
-    pub fn upload_model(
+    /// Adds a model without a path mapping (pinned, unnamed).
+    pub fn add_model(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<GpuAllocator>,
+        store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        self.upload_meshes(model, memory_allocator)
+        self.add_meshes(model, store)
     }
 
-    /// Uploads a model to GPU with an optional content-relative path (pinned).
-    pub fn upload_model_with_path(
+    /// Adds a model with an optional content-relative path (pinned).
+    pub fn add_model_with_path(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<GpuAllocator>,
+        store: &GeometryStore,
         asset_path: Option<&str>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        // Pin wins: a path already resident gets promoted, no re-upload.
+        // Pin wins: a path already resident gets promoted, not added again.
         if let Some(path) = asset_path {
             if let Some(entry) = self.path_index.get_mut(path) {
                 entry.state = RefState::Pinned;
@@ -282,7 +235,7 @@ impl MeshManager<GpuMesh> {
             }
         }
 
-        let mesh_indices = self.upload_meshes(model, memory_allocator)?;
+        let mesh_indices = self.add_meshes(model, store)?;
 
         if let Some(path) = asset_path {
             self.path_index.insert(
@@ -297,18 +250,18 @@ impl MeshManager<GpuMesh> {
         Ok(mesh_indices)
     }
 
-    /// Acquires a streamed reference to `path`, uploading if not resident.
+    /// Acquires a streamed reference to `path`, adding it if not resident.
     /// Each acquire must be balanced by a `release_streamed`.
     pub fn acquire_streamed(
         &mut self,
         path: &str,
         model: &crate::engine::assets::model_loader::Model,
-        memory_allocator: Arc<GpuAllocator>,
+        store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         if let Some(indices) = self.touch_streamed(path) {
             return Ok(indices);
         }
-        let mesh_indices = self.upload_meshes(model, memory_allocator)?;
+        let mesh_indices = self.add_meshes(model, store)?;
         self.path_index.insert(
             path.to_string(),
             PathEntry {

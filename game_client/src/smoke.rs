@@ -4,7 +4,8 @@
 //! unattended could tell whether the window path still works. With
 //! `--smoke` the client draws [`FRAMES`] frames in a real window, asks the
 //! window for another size on the way, and leaves. The exit code is the
-//! verdict: `cargo xtask smoke` runs it for the game and for the editor.
+//! verdict: `cargo xtask smoke` runs it for the game, for a streamed
+//! world and for the editor.
 //!
 //! It passes when all of this holds at the end:
 //!
@@ -12,7 +13,11 @@
 //! - the render thread is alive and reported no failure
 //!   (`RenderHealth`: most of its failures reach nobody otherwise);
 //! - the window took another size, a swapchain of that size was made for
-//!   it, and frames were presented to that swapchain.
+//!   it, and frames were presented to that swapchain;
+//! - when the game shows a streamed world, cells of it were unloaded and
+//!   others loaded after that, and the streamer had nothing to warn of. The
+//!   run moves the point the world is streamed around, not the camera. With
+//!   `--smoke-stream` it has to show one.
 //!
 //! With `--validate`, a validation error fails the run as any other run
 //! (`main`).
@@ -23,7 +28,9 @@
 //! the present mode is the default one, not a saved choice). It connects to
 //! no server and does not take the mouse.
 
+use glam::{IVec2, Vec3};
 use rust_engine::engine::rendering::render_thread::RenderThread;
+use std::collections::HashSet;
 use winit::window::Window;
 
 /// How many frames the run submits before it leaves.
@@ -35,6 +42,10 @@ const RESIZE_AT: u64 = 60;
 /// How much smaller the window is asked to become, in pixels. Smaller, not
 /// larger: a window may not grow past the screen it is on.
 const SHRINK: [u32; 2] = [160, 90];
+
+/// How far a run through a streamed world gets before it turns back: far
+/// enough for the cells it started in to be unloaded, and loaded again.
+const TRAVEL: f32 = 5.0 * game_shared::world_grid::CHUNK_SIZE;
 
 pub fn requested(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "--smoke")
@@ -104,12 +115,25 @@ pub enum Next {
 #[derive(Debug, Default)]
 pub struct Smoke {
     frame: u64,
+    /// `--smoke-stream`: the run has to show a streamed world.
+    streams: bool,
     /// The window's size when it was asked for another.
     before: Option<[u32; 2]>,
     /// The last swapchain made after that.
     swapchain: Option<NewSwapchain>,
+    /// The cells of a streamed world, once one is loaded.
+    world: Option<Cells>,
     /// The first thing that went wrong.
     failure: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct Cells {
+    resident: HashSet<IVec2>,
+    loads: usize,
+    unloads: usize,
+    /// Loads after the first unload: they can get a freed place.
+    reloads: usize,
 }
 
 /// A swapchain the render thread made after the window was asked to resize.
@@ -121,6 +145,14 @@ struct NewSwapchain {
 }
 
 impl Smoke {
+    /// The run `args` ask for: `None` without `--smoke`.
+    pub fn from_args(args: &[String]) -> Option<Self> {
+        requested(args).then(|| Self {
+            streams: args.iter().any(|arg| arg == "--smoke-stream"),
+            ..Self::default()
+        })
+    }
+
     /// Something went wrong: the run leaves after this frame and fails
     /// with `why`. Only the first failure is kept; the rest follow from it.
     pub fn fail(&mut self, why: impl Into<String>) {
@@ -135,6 +167,29 @@ impl Smoke {
                 presented_before: None,
             });
         }
+    }
+
+    /// How far from the camera a world is to be streamed this frame. It goes
+    /// out and comes back, so meshes are uploaded and freed while frames are
+    /// drawn.
+    #[cfg_attr(feature = "editor", allow(dead_code))] // only the game streams its smoke run
+    pub fn travel(&self) -> Vec3 {
+        let half = FRAMES as f32 / 2.0;
+        let out = 1.0 - (self.frame as f32 - half).abs() / half;
+        Vec3::X * TRAVEL * out
+    }
+
+    /// The cells of a streamed world that are loaded now.
+    #[cfg_attr(feature = "editor", allow(dead_code))] // only the game streams its smoke run
+    pub fn streamed(&mut self, resident: HashSet<IVec2>) {
+        let cells = self.world.get_or_insert_with(Cells::default);
+        let loaded = resident.difference(&cells.resident).count();
+        cells.loads += loaded;
+        if cells.unloads > 0 {
+            cells.reloads += loaded;
+        }
+        cells.unloads += cells.resident.difference(&resident).count();
+        cells.resident = resident;
     }
 
     /// A frame was submitted with the window at `window` pixels.
@@ -204,9 +259,22 @@ impl Smoke {
                 size(swapchain.size)
             ));
         }
+        let streamed = match &self.world {
+            None if self.streams => {
+                return Err("smoke: no world was loaded to stream".into());
+            }
+            None => String::new(),
+            Some(Cells { reloads: 0, .. }) => {
+                return Err("smoke: no cell of the world went out and another in".into());
+            }
+            Some(cells) => format!(
+                "; {} cells were streamed in and {} out",
+                cells.loads, cells.unloads
+            ),
+        };
         Ok(format!(
             "smoke: {FRAMES} frames; the window went from {} to {}, the swapchain followed \
-             and {since} frames were presented to it",
+             and {since} frames were presented to it{streamed}",
             size(before),
             size(window)
         ))
@@ -329,8 +397,40 @@ mod tests {
         }
     }
 
+    /// A run whose world has `cells(frame)` loaded.
+    fn run_through(cells: fn(u64) -> HashSet<IVec2>) -> Result<String, String> {
+        let mut smoke = Smoke::default();
+        let mut window = START;
+        loop {
+            smoke.streamed(cells(smoke.frame));
+            match smoke.after_frame(window, &rendered(smoke.frame)) {
+                Next::Continue => {}
+                Next::Resize(asked) => {
+                    window = asked;
+                    smoke.swapchain_recreated(asked);
+                }
+                Next::Leave => return smoke.verdict(window, &rendered(FRAMES)),
+            }
+        }
+    }
+
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    /// Through a run that resizes and ends well, with the window as it is then.
+    fn to_the_end(smoke: &mut Smoke) -> [u32; 2] {
+        let mut window = START;
+        loop {
+            match smoke.after_frame(window, &rendered(smoke.frame)) {
+                Next::Resize(asked) => {
+                    window = asked;
+                    smoke.swapchain_recreated(asked);
+                }
+                Next::Leave => return window,
+                Next::Continue => {}
+            }
+        }
     }
 
     #[test]
@@ -341,6 +441,21 @@ mod tests {
             "--scene",
             "scenes/smoke.scene"
         ])));
+        let plain = Smoke::from_args(&args(&["game", "--smoke"])).expect("a run");
+        assert!(!plain.streams);
+        assert!(Smoke::from_args(&args(&["game", "--smoke-stream"])).is_none());
+    }
+
+    #[test]
+    fn a_run_that_has_to_stream_fails_without_a_world() {
+        let mut smoke =
+            Smoke::from_args(&args(&["game", "--smoke", "--smoke-stream"])).expect("a run");
+        assert!(smoke.streams);
+        let window = to_the_end(&mut smoke);
+        let error = smoke
+            .verdict(window, &rendered(FRAMES))
+            .expect_err("no world");
+        assert!(error.contains("no world"), "{error}");
     }
 
     #[test]
@@ -367,6 +482,41 @@ mod tests {
         let done = run(true, Some(SMALLER), true).expect("passes");
         assert!(done.contains("from 1280x720 to 1120x630"), "{done}");
         assert!(done.contains("frames were presented to it"), "{done}");
+    }
+
+    #[test]
+    fn a_world_has_to_lose_a_cell_and_get_one() {
+        // One cell stays, another comes, goes at frame 20 and is back at 30.
+        let done = run_through(|frame| {
+            let mut cells = HashSet::from([IVec2::ZERO]);
+            cells.extend((!(20..30).contains(&frame)).then_some(IVec2::X));
+            cells
+        })
+        .expect("passes");
+        assert!(
+            done.ends_with("; 3 cells were streamed in and 1 out"),
+            "{done}"
+        );
+        let still = run_through(|_| HashSet::from([IVec2::ZERO]));
+        assert!(still.expect_err("nothing goes").contains("no cell"));
+        let emptied =
+            run_through(|frame| (frame < 20).then_some(IVec2::ZERO).into_iter().collect());
+        assert!(emptied.expect_err("nothing comes").contains("no cell"));
+    }
+
+    /// Far enough that the cells around the start go, and back again.
+    #[test]
+    fn the_travel_goes_out_and_comes_back() {
+        let at = |frame| {
+            Smoke {
+                frame,
+                ..Default::default()
+            }
+            .travel()
+        };
+        assert_eq!(at(0), Vec3::ZERO);
+        assert_eq!(at(FRAMES / 2), Vec3::X * TRAVEL);
+        assert_eq!(at(FRAMES), Vec3::ZERO);
     }
 
     #[test]
@@ -448,17 +598,7 @@ mod tests {
     #[test]
     fn a_failure_after_the_last_frame_fails_the_run() {
         let mut smoke = Smoke::default();
-        let mut window = START;
-        loop {
-            match smoke.after_frame(window, &rendered(smoke.frame)) {
-                Next::Resize(asked) => {
-                    window = asked;
-                    smoke.swapchain_recreated(asked);
-                }
-                Next::Leave => break,
-                Next::Continue => {}
-            }
-        }
+        let window = to_the_end(&mut smoke);
         assert!(smoke.verdict(window, &rendered(FRAMES)).is_ok());
         let late = Rendered {
             fault: Some("render_thread: present error: DeviceLost".into()),

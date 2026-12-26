@@ -59,7 +59,9 @@ src/engine/
 │       ├── light.rs        # Light types and calculations
 │       ├── material.rs     # PBR material system
 │       ├── mesh.rs         # Mesh primitives (cube, plane)
-│       ├── mesh_manager.rs # GPU mesh management
+│       ├── mesh_manager.rs # Mesh slots, by index
+│       ├── geometry_pool.rs  # Hands out ranges of the shared vertex and index blocks
+│       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
 │       └── shadow.rs       # Shadow mapping
 │
@@ -722,9 +724,16 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   main thread blocks until frame N-4 is marked. A `PaletteSlotGuard` covers
   every packet consumed *without* a stored fence (no swapchain, recreate,
   acquire fail, render error), so the ring never stalls on an error path.
-- **A fence slot owns its packet** (`InFlight` in `render_thread.rs`). Whatever
+- **A fence slot owns its packet** (`InFlight` in `gpu_context.rs`). Whatever
   the packet holds by `Arc`, its meshes above all, lives until the GPU is done
-  with the frame. A preview window does the same with its own fence.
+  with the frame. A float window does the same with its previews.
+- **Uploads cross outside the packet** (`GeometryStore`, one of the few
+  pieces of state the two threads share through a mutex, with
+  `SharedTextRenderer` and `RenderHealth`): the main thread adds a mesh, the
+  render thread copies it in a submission of its own before the next frame
+  it submits. In the store and not in a packet, so a dropped packet loses no
+  upload. The store is in `GpuContext`, beside the queue it depends on: the one
+  part of `rendering/3d` that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers. Growth does
@@ -1598,13 +1607,13 @@ release fall on different frames.
 ## Windowed Smoke Test (M11.5)
 
 A headless run has no window, surface or swapchain, so `verify` cannot see
-that path break. `cargo xtask smoke` runs the game and the editor in a real
-window and reads the exit code.
+that path break. `cargo xtask smoke` runs the game, the game with a streamed world and
+the editor in a real window and reads the exit code.
 
 ```text
-cargo xtask smoke ──► one build per feature set (as verify)
+cargo xtask smoke ──► three runs, one build per feature set (as verify)
         │
-        ▼  per build, in a process group of its own, at most 180 s
+        ▼  per run, in a process group of its own, at most 180 s
   [xvfb-run -a -s "-screen 0 1920x1080x24"]  game --smoke --validate [--scene …]
         │                                      │ output → <target>/smoke/<name>.log
         ▼                                      ▼
@@ -1618,9 +1627,9 @@ cargo xtask smoke ──► one build per feature set (as verify)
 | Piece | Where | What it does |
 |---|---|---|
 | The flag | `game_client/src/smoke.rs`, `main.rs` | `--smoke` counts frames, asks the window for a size 160x90 smaller after frame 60, and after frame 120 leaves the event loop. It ignores the user files, connects to no server and does not take the mouse. Windowed only. |
-| The verdict | `Smoke::finish`, then `Smoke::verdict` | Taken after the event loop has ended. Passes when the app started, all 120 frames ran, the render thread reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. `finish` stops the render thread first, so the frames still queued when the loop ended count too; taking the verdict inside the loop would miss them. |
+| The verdict | `Smoke::finish`, then `Smoke::verdict` | Taken after the event loop has ended. Passes when the app started, all 120 frames ran, the render thread reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. The `world` run (`--smoke-stream`) also has to show a streamed world and unload a cell of it: it moves the point the world is streamed around out and back (`Smoke::travel`). `finish` stops the render thread first, so the frames still queued when the loop ended count too; taking the verdict inside the loop would miss them. |
 | Render thread health | `RenderHealth` in `rendering/render_thread.rs` | A count of presented frames and the first failure the thread met, readable from the main thread (`RenderThread::health`). The thread's failures go through `fault!`, which logs and records. |
-| The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
+| The command | `tools/xtask/src/smoke.rs` | Builds, runs the clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
 
 A windowed game or editor that cannot start now exits 1, with or without
 `--smoke`, and

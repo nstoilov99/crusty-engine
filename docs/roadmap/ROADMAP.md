@@ -79,7 +79,7 @@ only its own milestone's row and section.
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
-| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 2 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2) |
+| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 3 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
@@ -431,52 +431,9 @@ merge first, as under [Tracks](#tracks). Scenarios go in
 `tests/visual/render.ron`.
 
 **Done:** M14.1 Scenes and numbers of the old renderer
-([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)) and
-M14.2 Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)).
-
-### M14.3 Shared geometry
-
-**Goal:** all meshes live in a few large buffers, so one draw can reach many
-of them.
-
-**Scope:**
-- Blocks of a fixed size, each a vertex and an index buffer. A full pool gets
-  another block; nothing is copied when it grows. A mesh larger than a block
-  gets one of its own.
-- Blocks live in device memory only: a card like the GTX 1060 shows the CPU just
-  256 MB of its memory. Meshes are filled through a staging buffer, by a copy
-  that the render thread records at the start of a frame's command buffer.
-  Uploads of a dropped packet wait for the next frame that is drawn; freeing a
-  range cancels its uploads that still wait. Staging memory is reused only when
-  the frame that copied from it is done on the GPU. A preview,
-  docked or in a window of its own, draws a mesh only when the frame that
-  uploaded it is done on the GPU.
-- **When a range may be reused:** when no queued packet, no preview and no frame
-  on the GPU can still read it. A dropped packet counts as done. There is no
-  time-out that reuses early.
-- Geometry, shadow and preview passes draw from the blocks, in the batches they
-  have today. `GpuMesh` holds ranges and bounds.
-
-**Out of scope:** a smaller vertex for static meshes and compressed vertices
-(M16, with cooked meshes); moving ranges to close gaps.
-
-**Depends on:** M14.1.
-
-**Acceptance:**
-- Images are unchanged, byte for byte.
-- Allocator tests: no reuse while a queued packet, a preview or an unfinished
-  frame holds the range; a dropped packet frees it; a range freed and given to
-  another mesh while its upload waits ends with the second mesh; staging memory
-  is not reused early; no overlap in a long random run; an emptied block is
-  given back.
-- A headless test loads, draws and unloads the greybox world twice; each time
-  the pools end with the bytes they started with.
-- A smoke run with the validation layer that streams greybox cells in and out:
-  no message and no refused upload. It does not prove the reuse rule; the tests
-  do.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo test -p
-rust_engine`.
+([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)); M14.2
+Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)); M14.3
+Shared geometry ([close-out](COMPLETED.md#m143-shared-geometry)).
 
 ### M14.4 Bindless materials
 

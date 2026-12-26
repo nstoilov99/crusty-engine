@@ -29,12 +29,7 @@ pub fn setup_asset_system(
     watch_files: bool,
 ) -> Result<(Arc<AssetManager>, HotReloadWatcher, Receiver<ReloadEvent>), Box<dyn std::error::Error>>
 {
-    let asset_manager = Arc::new(AssetManager::new(
-        renderer.gpu.device.clone(),
-        renderer.gpu.queue.clone(),
-        renderer.gpu.memory_allocator.clone(),
-        renderer.gpu.command_buffer_allocator.clone(),
-    ));
+    let asset_manager = Arc::new(AssetManager::new(&renderer.gpu));
 
     // Setup hot-reload channel
     let (reload_tx, reload_rx): (Sender<ReloadEvent>, Receiver<ReloadEvent>) = mpsc::channel();

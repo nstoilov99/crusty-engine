@@ -398,7 +398,7 @@ struct CrustyMeshTexture {
     view: std::sync::Arc<vulkano::image::view::ImageView>,
 }
 
-/// The Anim Preview panel's tab id — also its CB key and native texture
+/// The Anim Preview panel's tab id — also its preview's key and native texture
 /// name (one panel, one target).
 #[cfg(feature = "editor")]
 const ANIM_PREVIEW_TAB: &str = "anim_preview";
@@ -1061,7 +1061,7 @@ impl App {
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
-            smoke: crate::smoke::requested(&args).then(Default::default),
+            smoke: crate::smoke::Smoke::from_args(&args),
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
@@ -2469,9 +2469,9 @@ impl App {
                     }
 
                     // Always render the preview when we have mesh data and a
-                    // valid size.  The CB must be in the submission chain every
+                    // valid size.  The preview must be in the submission chain every
                     // frame (matching the main viewport pattern) so vulkano's
-                    // AutoCommandBufferBuilder in the UI CB correctly tracks
+                    // AutoCommandBufferBuilder in the UI pass correctly tracks
                     // the image layout transition and inserts a proper barrier
                     // with memory-visibility flags.  Rendering only when dirty
                     // leaves frames without a preview, and the UI builder
@@ -7055,13 +7055,13 @@ impl App {
             .resources_mut()
             .remove::<CollisionWorld>()
             .unwrap_or_default();
-        let allocator = self.core.renderer.gpu.memory_allocator.clone();
+        let geometry = self.core.renderer.gpu.geometry.clone();
         let result = {
             let mut meshes = self.core.asset_manager.meshes.write();
             let mut ctx = StreamingCtx {
                 world: self.core.game_world.hecs_mut(),
                 meshes: &mut meshes,
-                allocator,
+                geometry: &geometry,
                 collision: &mut collision,
             };
             f(&mut self.core.world_streamer, &mut ctx)

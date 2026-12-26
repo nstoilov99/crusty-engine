@@ -1,15 +1,12 @@
-use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::common::gpu_context::GpuContext;
 use glam::Vec3;
 use std::sync::Arc;
-use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-use vulkano::device::{Device, Queue};
 
 use super::model_manager::ModelManager;
 use super::texture_manager::TextureManager;
 use crate::engine::audio::AudioAssetManager;
 use crate::engine::math::Aabb;
-use crate::engine::rendering::rendering_3d::mesh_manager::GpuMesh;
-use crate::engine::rendering::rendering_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::{GeometryStore, GpuMesh, Vertex3D};
 use crate::MeshManager;
 
 /// Master asset manager - provides access to all asset types
@@ -18,27 +15,22 @@ pub struct AssetManager {
     pub models: ModelManager,
     pub meshes: Arc<parking_lot::RwLock<MeshManager>>,
     pub audio: AudioAssetManager,
-    allocator: Arc<GpuAllocator>,
+    geometry: Arc<GeometryStore>,
 }
 
 impl AssetManager {
-    pub fn new(
-        device: Arc<Device>,
-        queue: Arc<Queue>,
-        allocator: Arc<GpuAllocator>,
-        command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
-    ) -> Self {
+    pub fn new(gpu: &GpuContext) -> Self {
         Self {
             textures: TextureManager::new(
-                device.clone(),
-                queue.clone(),
-                allocator.clone(),
-                command_buffer_allocator.clone(),
+                gpu.device.clone(),
+                gpu.queue.clone(),
+                gpu.memory_allocator.clone(),
+                gpu.command_buffer_allocator.clone(),
             ),
-            models: ModelManager::new(device.clone(), allocator.clone()),
+            models: ModelManager::new(gpu.device.clone(), gpu.memory_allocator.clone()),
             meshes: Arc::new(parking_lot::RwLock::new(MeshManager::new())),
             audio: AudioAssetManager::new(),
-            allocator,
+            geometry: gpu.geometry.clone(),
         }
     }
 
@@ -59,11 +51,11 @@ impl AssetManager {
         let model_handle = self.models.load(path)?;
         let model = model_handle.get();
 
-        // Upload to GPU mesh manager (store path mapping for path-based lookup)
+        // Path mapping for path-based lookup. The copy to the GPU comes later.
         let mut meshes = self.meshes.write();
         let indices = {
-            crate::profile_scope!("gpu_mesh_upload");
-            meshes.upload_model_with_path(model, self.allocator.clone(), Some(path))?
+            crate::profile_scope!("mesh_add");
+            meshes.add_model_with_path(model, &self.geometry, Some(path))?
         };
 
         Ok((indices, model_handle))
@@ -90,7 +82,8 @@ impl AssetManager {
         self.load_model_gpu(&relative)
     }
 
-    /// Upload procedural geometry to GPU, returns mesh index.
+    /// Add procedural geometry, returns its mesh index. The next frame copies
+    /// it to the GPU.
     ///
     /// If `name` is provided, the mesh is registered under that path so
     /// `MeshRenderer.mesh_path` can reference it (e.g. `"__primitive__/Cube"`).
@@ -102,7 +95,7 @@ impl AssetManager {
         self.upload_procedural_mesh_named(vertices, indices, None)
     }
 
-    /// Upload procedural geometry with an optional content-relative name.
+    /// Add procedural geometry with an optional content-relative name.
     pub fn upload_procedural_mesh_named(
         &self,
         vertices: &[Vertex3D],
@@ -123,7 +116,7 @@ impl AssetManager {
 
         let mut meshes = self.meshes.write();
         let gpu_mesh = GpuMesh::new(
-            self.allocator.clone(),
+            &self.geometry,
             vertices,
             indices,
             center,
