@@ -4525,9 +4525,8 @@ of them.
 **Memory.** `verify` counts 12 to 25 MB more per scene: a block is 25 MB, and none
 of the scenes fills one. The space is there for the next meshes.
 
-**On the RTX 5080** (p50 in ms, against the renderer of M14.2 in the same session)
-
-@@PC@@
+**On the RTX 5080:** the frame times against the renderer of M14.2 are in the
+description of [#61](https://github.com/nstoilov99/crusty-engine/pull/61).
 
 **Decisions**
 
@@ -4547,7 +4546,7 @@ of the scenes fills one. The space is there for the next meshes.
 | Staging memory is not reused early | ✅ It is never reused: freed after its fence |
 | No overlap in a long random run; an emptied block is given back | ✅ Tests, 20,000 steps |
 | The greybox world loaded, drawn and unloaded twice gives its bytes back | ✅ `streaming_acceptance` |
-| A smoke run that streams cells, with the validation layer | ✅ 47 cells in and 18 out, no message, nothing refused. The layer's synchronisation checks are off, as in every run |
+| A smoke run that streams cells, with the validation layer | ✅ 47 cells in and 18 out, no message, nothing refused. The run has the layer's synchronisation checks off. With them on, once by hand, nothing was reported about a mesh; with vulkano's barrier taken out they reported 97 reads before the copy was done |
 
 **Review:** independent agents read both branches before they were merged, and the
 PRs had the usual three reviewers.

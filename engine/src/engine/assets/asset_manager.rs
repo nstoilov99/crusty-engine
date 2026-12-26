@@ -51,11 +51,11 @@ impl AssetManager {
         let model_handle = self.models.load(path)?;
         let model = model_handle.get();
 
-        // Upload to GPU mesh manager (store path mapping for path-based lookup)
+        // Path mapping for path-based lookup. The copy to the GPU comes later.
         let mut meshes = self.meshes.write();
         let indices = {
-            crate::profile_scope!("gpu_mesh_upload");
-            meshes.upload_model_with_path(model, &self.geometry, Some(path))?
+            crate::profile_scope!("mesh_add");
+            meshes.add_model_with_path(model, &self.geometry, Some(path))?
         };
 
         Ok((indices, model_handle))
@@ -82,26 +82,18 @@ impl AssetManager {
         self.load_model_gpu(&relative)
     }
 
-    /// Upload procedural geometry to GPU, returns mesh index.
+    /// Add procedural geometry, returns its mesh index. The next frame copies
+    /// it to the GPU.
     ///
     /// If `name` is provided, the mesh is registered under that path so
     /// `MeshRenderer.mesh_path` can reference it (e.g. `"__primitive__/Cube"`).
-    pub fn upload_procedural_mesh(
-        &self,
-        vertices: &[Vertex3D],
-        indices: &[u32],
-    ) -> Result<usize, Box<dyn std::error::Error>> {
-        self.upload_procedural_mesh_named(vertices, indices, None)
-    }
-
-    /// Upload procedural geometry with an optional content-relative name.
-    pub fn upload_procedural_mesh_named(
+    pub fn add_procedural_mesh(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
         name: Option<&str>,
     ) -> Result<usize, Box<dyn std::error::Error>> {
-        crate::profile_scope!("upload_procedural_mesh");
+        crate::profile_scope!("add_procedural_mesh");
 
         // Compute bounding sphere for frustum culling
         let (center, radius) = compute_bounding_sphere(vertices);

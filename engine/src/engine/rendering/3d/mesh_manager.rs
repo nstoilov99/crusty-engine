@@ -189,7 +189,8 @@ impl<M> MeshManager<M> {
 }
 
 impl MeshManager<GpuMesh> {
-    fn upload_meshes(
+    /// Their bytes reach the GPU with the next frame (`GeometryStore::upload`).
+    fn add_meshes(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
         store: &GeometryStore,
@@ -210,23 +211,23 @@ impl MeshManager<GpuMesh> {
         Ok(mesh_indices)
     }
 
-    /// Uploads a model to GPU without a path mapping (pinned, unnamed).
-    pub fn upload_model(
+    /// Adds a model without a path mapping (pinned, unnamed).
+    pub fn add_model(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        self.upload_meshes(model, store)
+        self.add_meshes(model, store)
     }
 
-    /// Uploads a model to GPU with an optional content-relative path (pinned).
-    pub fn upload_model_with_path(
+    /// Adds a model with an optional content-relative path (pinned).
+    pub fn add_model_with_path(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
         store: &GeometryStore,
         asset_path: Option<&str>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        // Pin wins: a path already resident gets promoted, no re-upload.
+        // Pin wins: a path already resident gets promoted, not added again.
         if let Some(path) = asset_path {
             if let Some(entry) = self.path_index.get_mut(path) {
                 entry.state = RefState::Pinned;
@@ -234,7 +235,7 @@ impl MeshManager<GpuMesh> {
             }
         }
 
-        let mesh_indices = self.upload_meshes(model, store)?;
+        let mesh_indices = self.add_meshes(model, store)?;
 
         if let Some(path) = asset_path {
             self.path_index.insert(
@@ -249,7 +250,7 @@ impl MeshManager<GpuMesh> {
         Ok(mesh_indices)
     }
 
-    /// Acquires a streamed reference to `path`, uploading if not resident.
+    /// Acquires a streamed reference to `path`, adding it if not resident.
     /// Each acquire must be balanced by a `release_streamed`.
     pub fn acquire_streamed(
         &mut self,
@@ -260,7 +261,7 @@ impl MeshManager<GpuMesh> {
         if let Some(indices) = self.touch_streamed(path) {
             return Ok(indices);
         }
-        let mesh_indices = self.upload_meshes(model, store)?;
+        let mesh_indices = self.add_meshes(model, store)?;
         self.path_index.insert(
             path.to_string(),
             PathEntry {

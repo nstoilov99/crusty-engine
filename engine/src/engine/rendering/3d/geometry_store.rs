@@ -5,7 +5,7 @@
 //! The queue is here and not in a frame packet, so a packet that is dropped
 //! takes no upload with it.
 
-use super::geometry_pool::{BlockSource, GeometryPool, PoolRange};
+use super::geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
@@ -25,12 +25,15 @@ use vulkano::sync::GpuFuture;
 use vulkano::DeviceSize;
 
 /// Vertices and indices of a block: 20 and 4 MiB.
-const BLOCK_SIZE: [u32; 2] = [1 << 18, 1 << 20];
+const BLOCK_SIZE: BlockSize = BlockSize {
+    vertices: 1 << 18,
+    indices: 1 << 20,
+};
 
-pub struct GpuBlocks(Arc<GpuAllocator>);
+pub(super) struct GpuBlocks(Arc<GpuAllocator>);
 
 #[derive(Clone)]
-pub struct GeometryBlock {
+pub(super) struct GeometryBlock {
     vertices: Subbuffer<[Vertex3D]>,
     indices: Subbuffer<[u32]>,
 }
@@ -39,10 +42,10 @@ impl BlockSource for GpuBlocks {
     type Block = GeometryBlock;
     type Error = Box<dyn Error>;
 
-    fn create(&self, vertices: u32, indices: u32) -> Result<GeometryBlock, Box<dyn Error>> {
+    fn create(&self, size: BlockSize) -> Result<GeometryBlock, Box<dyn Error>> {
         Ok(GeometryBlock {
-            vertices: self.buffer(BufferUsage::VERTEX_BUFFER, vertices)?,
-            indices: self.buffer(BufferUsage::INDEX_BUFFER, indices)?,
+            vertices: self.buffer(BufferUsage::VERTEX_BUFFER, size.vertices)?,
+            indices: self.buffer(BufferUsage::INDEX_BUFFER, size.indices)?,
         })
     }
 }
@@ -205,7 +208,7 @@ pub struct GeometryStore {
 }
 
 impl GeometryStore {
-    pub fn new(
+    pub(crate) fn new(
         allocator: Arc<GpuAllocator>,
         queue: Arc<Queue>,
         commands: Arc<StandardCommandBufferAllocator>,
