@@ -296,6 +296,23 @@ impl CrustyGui {
         self.scale
     }
 
+    /// A position in the window from physical pixels to points. Every host
+    /// value that crosses into the UI goes through here or
+    /// [`handle_input`](Self::handle_input), nowhere else.
+    pub fn to_points(&self, pixels: Pos2) -> Pos2 {
+        Pos2::ZERO + pixels.to_vec2() * (1.0 / self.scale)
+    }
+
+    /// A position in the window from points to physical pixels.
+    pub fn to_pixels(&self, points: Pos2) -> Pos2 {
+        Pos2::ZERO + self.size_to_pixels(points.to_vec2())
+    }
+
+    /// A size or offset from points to physical pixels.
+    pub fn size_to_pixels(&self, points: Vec2) -> Vec2 {
+        points * self.scale
+    }
+
     /// Draw the UI at `scale` physical pixels per point: the display scaling
     /// of the window's monitor times the user's UI scale. Waits while a
     /// button is held, or the slider that sets it would move away from under

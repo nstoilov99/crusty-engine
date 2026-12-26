@@ -36,6 +36,8 @@ use rust_engine::engine::editor::{
     SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection,
     ViewportSettings, ViewportTexture, WindowConfig,
 };
+#[cfg(feature = "editor")]
+use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -3857,13 +3859,12 @@ impl App {
             if let Some(Ok(main_origin)) = self.core.output.window().map(|w| w.inner_position()) {
                 for (id, fw) in &self.crusty_floats {
                     if let (Some(drag), Some(screen)) = (&fw.drag_out, fw.drag_screen_pos()) {
-                        let scale = self.crusty_gui.scale();
                         float_ext = Some(dock_crusty::ExternalDrag {
                             tab_id: drag.tab.clone(),
-                            pointer: dock_crusty::Pos2::new(
-                                (screen.x - main_origin.x as f32) / scale,
-                                (screen.y - main_origin.y as f32) / scale,
-                            ),
+                            pointer: self.crusty_gui.to_points(dock_crusty::Pos2::new(
+                                screen.x - main_origin.x as f32,
+                                screen.y - main_origin.y as f32,
+                            )),
                             grab: drag.grab,
                             released: fw.released,
                             force: false,
@@ -5007,7 +5008,7 @@ impl App {
             world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         )
-        .map(|point| point.map(|v| v * self.crusty_gui.scale()))
+        .map(|[x, y]| self.crusty_gui.to_pixels(CPos2::new(x, y)).into())
         .map_err(|why| why.to_string())
     }
 
@@ -6189,7 +6190,6 @@ impl App {
             return;
         };
         let main_origin = window.inner_position().unwrap_or_default();
-        let scale = self.crusty_gui.scale();
         let device = self.core.renderer.gpu.device.clone();
         let queue = self.core.renderer.gpu.queue.clone();
         let memory_allocator = self.core.renderer.gpu.memory_allocator.clone();
@@ -6204,20 +6204,23 @@ impl App {
                 }
             }
             // Tab strip roughly under the cursor, where the ghost card was.
+            let CPos2 { x, y } = self
+                .crusty_gui
+                .to_pixels(req.main_local - CVec2::new(60.0, 14.0));
             let pos = winit::dpi::PhysicalPosition::new(
-                main_origin.x + ((req.main_local.x - 60.0) * scale) as i32,
-                main_origin.y + ((req.main_local.y - 14.0) * scale) as i32,
+                main_origin.x + x as i32,
+                main_origin.y + y as i32,
             );
+            let CVec2 { x: w, y: h } = self
+                .crusty_gui
+                .size_to_pixels(CVec2::new(w as f32, h as f32));
             // Borderless: the dock tab bar doubles as the title bar
             // (Unreal-style); move/resize/caption buttons are hand-rolled
             // in CrustyFloatWindow.
             let attrs = winit::window::Window::default_attributes()
                 .with_title(title)
                 .with_decorations(false)
-                .with_inner_size(winit::dpi::PhysicalSize::new(
-                    w as f32 * scale,
-                    h as f32 * scale,
-                ))
+                .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
                 .with_position(pos);
             let win = match event_loop.create_window(attrs) {
                 Ok(w) => Arc::new(w),

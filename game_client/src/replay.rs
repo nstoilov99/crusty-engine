@@ -161,7 +161,7 @@ mod ui {
             .context()
             .widget_point(path)
             .map_err(|why| why.to_string())?;
-        Ok([point.x * gui.scale(), point.y * gui.scale()])
+        Ok(gui.to_pixels(point).into())
     }
 
     pub fn widget(gui: Option<&Gui>, path: &str) -> Found {

@@ -82,12 +82,12 @@ pub struct CrustyFloatWindow {
     /// unsaved edits to ask about.
     pub close_tab: Option<String>,
     pub drag_out: Option<DragOut>,
-    /// Last client-space cursor position, in physical pixels.
+    /// Last client-space cursor position, in points like the UI's own.
     cursor: Pos2,
-    /// The same cursor in screen space, fixed at event time (window origin
-    /// plus client position). A window that is *moved* under a stationary
-    /// cursor gets no new `CursorMoved`, so a client-space value goes stale
-    /// the moment the window follows it — see `frame`.
+    /// The same cursor in screen space, in physical pixels, fixed at event
+    /// time (window origin plus client position). A window that is *moved*
+    /// under a stationary cursor gets no new `CursorMoved`, so a client-space
+    /// value goes stale the moment the window follows it — see `frame`.
     cursor_screen: Option<Pos2>,
     /// Left button released since the last frame.
     pub released: bool,
@@ -176,12 +176,13 @@ impl CrustyFloatWindow {
                     .set_screen_size(size.width as f32, size.height as f32);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Pos2::new(position.x as f32, position.y as f32);
+                let pixels = Pos2::new(position.x as f32, position.y as f32);
+                self.cursor = self.gui.to_points(pixels);
                 self.cursor_screen = self
                     .window
                     .inner_position()
                     .ok()
-                    .map(|o| Pos2::new(o.x as f32 + self.cursor.x, o.y as f32 + self.cursor.y));
+                    .map(|o| Pos2::new(o.x as f32 + pixels.x, o.y as f32 + pixels.y));
                 self.update_resize_zone();
                 self.gui.handle_event(event);
             }
@@ -217,8 +218,7 @@ impl CrustyFloatWindow {
             None
         } else {
             let Vec2 { x: w, y: h } = self.gui.screen_rect().size();
-            let k = self.gui.scale();
-            let (x, y) = (self.cursor.x / k, self.cursor.y / k);
+            let Pos2 { x, y } = self.cursor;
             let (l, r) = (x < RESIZE_BORDER, x > w - RESIZE_BORDER);
             let (t, b) = (y < RESIZE_BORDER, y > h - RESIZE_BORDER);
             // Corners get a wider grab area along the adjacent edges.
@@ -381,9 +381,10 @@ impl CrustyFloatWindow {
         // window flying off-screen.
         if let (Some(drag), Some(cursor)) = (&self.drag_out, self.cursor_screen) {
             // Borderless window: the client origin is the outer origin.
+            let grab = self.gui.size_to_pixels(drag.grab);
             let target = PhysicalPosition::new(
-                (cursor.x - drag.grab.x * self.gui.scale()).round() as i32,
-                (cursor.y - drag.grab.y * self.gui.scale()).round() as i32,
+                (cursor.x - grab.x).round() as i32,
+                (cursor.y - grab.y).round() as i32,
             );
             if self.window.inner_position().ok() != Some(target) {
                 self.window.set_outer_position(target);
@@ -425,7 +426,7 @@ impl CrustyFloatWindow {
             self.tree.add_tab(det.tab.clone());
             self.drag_out = Some(DragOut {
                 tab: det.tab,
-                grab: Vec2::new((self.cursor.x / self.gui.scale()).clamp(20.0, 160.0), 14.0),
+                grab: Vec2::new(self.cursor.x.clamp(20.0, 160.0), 14.0),
             });
         }
         if caption.close {

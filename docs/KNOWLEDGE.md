@@ -250,9 +250,11 @@ user's UI scale) is the only place where they become pixels:
 - **Never multiply a size by a scale in a panel.** The paint list is scaled as a whole, and text is
   shaped at its real pixel size.
 - **Input arrives in points.** What comes from the window itself does not: `InputManager`,
-  `Window::inner_position`, a float window's cursor and the `At(x, y)` of a replay are pixels.
+  `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
+  `CrustyGui::to_points` / `to_pixels` / `size_to_pixels`, never with `scale()` by hand.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from
-  `Context::pixel_size(rect)`, or it is drawn at the wrong resolution.
+  `Context::pixel_size(rect)`, or it is drawn at the wrong resolution. An icon is placed with
+  `Context::snap_square`, so it is the same number of pixels wide wherever it lands.
 - **A new scale waits for the mouse button.** Otherwise the slider that sets it moves away from
   under the pointer.
 

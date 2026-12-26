@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crusty_gui::context::Ui;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 
 /// The folder of the icon set, from the working directory.
@@ -24,14 +24,9 @@ pub fn own_colors(dimmed: bool) -> Color {
 /// Draw an icon `size` points square around `center`, on whole pixels and the
 /// same number of them wherever it is.
 pub fn paint_icon(ui: &mut Ui, icon: TextureId, center: Pos2, size: f32, tint: Color) {
-    let k = ui.ctx().pixels_per_point();
-    let px = (size * k).round();
-    let min = Pos2::new(
-        (center.x * k - px * 0.5).round() / k,
-        (center.y * k - px * 0.5).round() / k,
-    );
+    let rect = ui.ctx().snap_square(center, size);
     ui.ctx_mut().paint.push(PaintCmd::Image {
-        rect: Rect::from_min_size(min, Vec2::splat(px / k)),
+        rect,
         uv_min: Pos2::new(0.0, 0.0),
         uv_max: Pos2::new(1.0, 1.0),
         tint,

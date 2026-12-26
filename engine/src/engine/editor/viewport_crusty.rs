@@ -101,6 +101,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
     );
 
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
+    // On whole points: at a scale of 1 the paint list is not snapped, so this
+    // is what lands the image on whole pixels there.
     let image_area = Rect::from_min_max(Pos2::new(rect.min.x, toolbar_rect.max.y), rect.max);
     let w = image_area.width().floor().max(1.0);
     let h = image_area.height().floor().max(1.0);
