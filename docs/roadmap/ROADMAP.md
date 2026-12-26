@@ -397,8 +397,9 @@ and a material buffer; the CPU draw loop becomes compute culling that feeds
 indirect draws with a count; world position in the G-buffer is rebuilt from
 depth. The velocity target, per-frame jitter and previous-frame matrices
 that anti-aliasing needs land here as well. Kept as they are: the render
-thread and `FramePacket` hand-off, graph-owned passes, `PassPipelineBuilder`,
-and the instance and palette buffers indexed by instance.
+thread and `FramePacket` hand-off, graph-owned passes, `PassPipelineBuilder`
+(which learns to take a given layout), and the instance and palette buffers
+indexed by instance.
 
 **Demo:** the harness captures a 10,000-object scene and the existing
 goldens with the new path.
@@ -426,15 +427,23 @@ The gate is measured in M14.5 and once more at the end of M14.6.
 - **Golden tolerance:** the one `crusty-gui` uses: at most 0.05% of the pixels
   differ by more than 2 of 255 in a channel. If a correct result does not hold
   it, the PR shows the measured difference and its cause, and the owner decides
-  on another number. Goldens the gate does not name stay exact.
-- **Pre-M14 goldens:** the images of all scenarios at the end of M14.1, in a
-  folder that is never re-blessed. Until M14 is closed, `verify` compares every
-  scenario with them too, within the golden tolerance.
+  on another number for that one comparison, until M14 is closed. Goldens the
+  gate does not name stay exact.
+- **The pre-M14 renderer** is the last commit of M14.1, tagged `pre-m14`.
+- **Pre-M14 goldens:** its images of the scenarios that existed before and run
+  without the editor, and of the reference scene. They are in a folder that no
+  task re-blesses; when Mesa changes, it is made again from the tag. Until M14
+  is closed, `verify` compares with them too, also with `--bless`. The bench
+  scenes are held to the old renderer by their counters, because their shadows
+  change for the better in M14.2.
 - **Reference scene:** `scenes/locomotion_demo.scene`, frame 0, with SSAO on. It
   has a sun with shadows and a skinned character.
-- **4 km:** 4,000 m on both horizontal axes.
-- **Not above** (tier 2): the old renderer is measured twice in the same session
-  as the new one; not above the slower of the two, for p50.
+- **4 km:** the offset nearest to 4,000 m on both horizontal axes that is a
+  whole number of shadow texels along the light's axes. Shadow texels then fall
+  on the scene as they do at the origin, and the check measures precision only.
+- **Not above** (tier 2): `pre-m14` is built and measured twice in the same
+  session as the new renderer; not above the slower of the two. All of M14's
+  limits on times are for p50. The limits of `bench --check` hold beside them.
 - **Tier 2** runs on the owner's RTX 5080 by hand until the GPU runner is
   registered, as in M11.6.
 
@@ -456,10 +465,11 @@ The gate is measured in M14.5 and once more at the end of M14.6.
 - The main thread keeps a second `DeferredRenderer` for descriptor layouts and
   the default material. Shader hot reload acts on that one, which draws nothing.
 
-**Paths of others:** `FramePacket` and `game_client/` (every task), `tools/xtask`
-(M14.1), `engine/src/engine/assets` and the editor's previews (M14.3, M14.4)
-change in small PRs of their own that merge first, as under
-[Tracks](#tracks). Scenarios go in `tests/visual/render.ron`.
+**Paths of others:** `FramePacket` and `game_client/` (every task),
+`tools/xtask` (M14.1, and the smoke run of M14.3), `engine/src/engine/assets`
+and the editor's previews (M14.3, M14.4) change in small PRs of their own that
+merge first, as under [Tracks](#tracks). Scenarios go in
+`tests/visual/render.ron`.
 
 ### M14.1 Scenes and numbers of the old renderer
 
@@ -469,9 +479,10 @@ anything is replaced.
 **Scope:**
 - `bench_10k` and `bench_100k`, generated from a seed like `--stress-anim`:
   static instances of 50 meshes and 20 materials with albedo textures, no two
-  surfaces at the same depth, and few enough triangles for lavapipe. A fixed
-  camera path sees between 10% and 60% of them. Both have shadows on and run
-  the floor preset.
+  surfaces at the same depth, and few enough triangles for lavapipe. Mesh and
+  material are drawn separately, so the old renderer needs about 1,000 batches.
+  A fixed camera path sees between 10% and 60% of them. Both have shadows on and
+  run the floor preset.
 - Scenarios can name a preset, a limit for a counter, an offset that moves the
   scene and its camera, and another scenario's golden to compare with. A limit
   that is exceeded fails, also with `--bless`. Both bench scenes limit
@@ -494,8 +505,10 @@ anything is replaced.
   unchanged.
 - The close-out has the old renderer's numbers for the three scenes: draw
   calls, instances and triangles, memory, `cpu_ms`, record time and GPU time
-  per pass, measured twice.
-- The old renderer fails the 4 km comparison; the PR shows it.
+  per pass, and the record time of a frame without instances. If 25% of the
+  `bench_10k` record time is not clearly above that, the owner hears it now.
+- The old renderer fails the 4 km comparison; the PR shows it. The scenario
+  itself is added in M14.2.
 - Test: a counter above its limit fails, with and without `--bless`.
 
 **Verify:** `cargo xtask verify`; `cargo xtask bench` on the RTX 5080.
@@ -510,36 +523,38 @@ anything is replaced.
   shadow map, the editor's previews and thumbnails keep theirs.
 - **Position from depth.** The position target goes. Lighting and SSAO rebuild
   the position relative to the camera, with matrices from a per-frame uniform
-  buffer, because their push constants fill the guaranteed 128 bytes. Background
-  pixels are found by their depth and get a rule of their own; today they
-  read the world origin.
+  buffer: one more does not fit in the guaranteed 128 bytes of push constants.
+  Background pixels are found by their depth and get a rule of their own; today
+  they read the world origin.
 - The vertex shaders subtract the camera's position from the instance's and
   use a view matrix without translation, so no large numbers meet. Simulation,
   instance data and CPU culling stay absolute.
-- The shadow box follows the camera in whole texels.
+- The shadow box follows the camera in whole texels of a grid that is anchored
+  at the world origin.
 
 **Out of scope:** cascades (M15); grid, particles and debug lines far from the
 origin, and the 16 km gate (M16).
 
 **Depends on:** M14.1.
 
-**Risk:** at 4 km the shadow texels fall differently on the scene than at the
-origin, although all is right. If that alone breaks the golden tolerance, it is
-the owner's decision described above.
+**Risk:** the old renderer's position is off by up to 4 mm in the reference
+scene, which moves its soft shadow edges. The right image may therefore leave
+the tolerance of its pre-M14 golden. That is the owner's decision described
+above, not something to imitate.
 
 **Acceptance:**
-- A permanent scenario: the reference scene at 4 km against the golden of the one
-  at the origin.
+- A permanent scenario: the reference scene at 4 km against the golden of the
+  one at the origin.
 - That comparison can fail: the scene at the origin without SSAO, and the one
   without shadows, do not pass it (test).
-- Test: a point 500 m away, rebuilt from the depth target, is within 1 mm of where
-  it is.
-- A particle in front of and one behind a box, and a debug line on a floor, are
+- Test: planes at about 500 m, rebuilt from the depth target at the centre of a
+  pixel, are within 1 cm of where they are.
+- One particle in front of a box, one behind it, and a debug line on a floor are
   drawn right (capture).
 - Each existing image that changes is explained, with the measured difference.
 - The G-buffer is 8 bytes per pixel smaller.
 - Tier 2, reference scene with SSAO and `bench_10k`: the sum of geometry,
-  lighting and SSAO is not above M14.1's.
+  lighting, SSAO and its blur is not above M14.1's.
 
 **Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
 
@@ -555,7 +570,9 @@ of them.
 - Blocks live in device memory only: a card like the GTX 1060 shows the CPU
   just 256 MB of its memory. Meshes are filled through a staging buffer, by a
   copy that the render thread records at the start of a frame's command buffer.
-  Uploads of a dropped packet wait for the next frame that is drawn.
+  Uploads of a dropped packet wait for the next frame that is drawn. A preview,
+  docked or in a window of its own, draws a mesh only after the frame that
+  uploaded it.
 - **When a range may be reused:** when no queued packet, no preview and no frame
   on the GPU can still read it. A dropped packet counts as done. There is no
   time-out that reuses early.
@@ -572,25 +589,33 @@ of them.
 - Allocator tests: no reuse while a queued packet, a preview or an unfinished
   frame holds the range; a dropped packet frees it; no overlap in a long random
   run; an emptied block is given back.
-- A headless test loads and unloads the greybox world twice; the second time
-  ends with the bytes of the first.
-- `cargo xtask smoke` with the validation layer, streaming the greybox world: no
-  message and no refused upload. It does not prove the reuse rule; the tests do.
+- A headless test loads, draws and unloads the greybox world twice; each time
+  the pools end with the bytes they started with.
+- A smoke run with the validation layer that streams greybox cells in and out:
+  no message and no refused upload. It does not prove the reuse rule; the tests
+  do.
 
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo test -p rust_engine`.
+**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo test -p
+rust_engine`.
 
 ### M14.4 Bindless materials
 
 **Goal:** changing the material is an index, not a descriptor set.
 
 **Scope:**
-- One set for all materials: an array of textures, a shared sampler, and a buffer
-  of material parameters. An instance carries its material's index.
-- The set is never changed. It has as many slots as there are textures, all
-  written, and a new or reloaded texture or material makes a new set. Frames in
-  flight keep the old one, so nothing needs a rule for reuse and the checked
-  draws work. Building it with 1,000 textures is measured first; only if that is
-  too slow does a set that is written in place take over.
+- One set for all materials: an array of textures, a shared sampler, and a
+  buffer of material parameters. An instance carries its material's index, and
+  batches no longer split by material: one draw for each mesh.
+- The set is never changed. It has as many slots as there are textures in use,
+  all written, and a new or reloaded texture or material makes a new set. A
+  packet's indices belong to the set it carries. Frames in flight keep the old
+  one, so nothing needs a rule for reuse and the checked draws work.
+- One layout with a variable count. Its upper bound is the engine's limit on
+  textures: it is checked against the device, and more textures than that are an
+  error with a message. The sets need an allocator of their own, because vulkano
+  sizes a pool for 32 sets of the upper bound.
+- Making the set and recording a frame are measured with 1,000 textures before
+  the rest is built. Only if that is too slow is another way chosen.
 - `PassPipelineBuilder` accepts a given descriptor layout; reflection cannot
   describe the array. A reloaded shader uses the same one.
 - A reloaded texture and a changed `.matinst` reach the screen.
@@ -603,12 +628,13 @@ test and transparency, debug views.
 **Depends on:** M14.3.
 
 **Acceptance:**
-- Images are unchanged, byte for byte.
-- `bench_10k` binds one material set per pass (counter).
+- Images are unchanged, byte for byte. A difference is allowed only where two
+  surfaces have the same depth, and is shown.
+- `bench_10k` binds one material set in the geometry pass (counter).
 - Tests: a texture replaced while a frame that shows it is queued; a missing
   texture, which shows the fallback.
-- Editor: a changed shader, a reloaded texture and a changed `.matinst` appear in
-  the viewport. Verified live, with captures in the PR.
+- Editor: a changed shader, a reloaded texture and a changed `.matinst` appear
+  in the viewport. Verified live, with captures in the PR.
 - Editor GPU memory falls by the second renderer's targets.
 - Tier 2: record time of `bench_10k` not above M14.1's.
 
@@ -619,39 +645,46 @@ test and transparency, debug views.
 **Goal:** the number of draw calls does not depend on the scene.
 
 **Scope:**
-- `FramePacket` carries every instance, neither culled nor sorted, written in one
-  go: matrix, bounds, mesh, material, palette. The buffer keeps its ring.
+- `FramePacket` carries every instance, neither culled nor sorted, written in
+  one go: matrix, bounds, mesh, material, palette. The buffer keeps its ring.
 - A compute pass culls them for a list of views, here the camera and the shadow
   box, and writes indirect commands with a count for each view. It is recorded
   before the render graph, like the particles' compute.
 - Geometry and shadow pass draw with `draw_indexed_indirect_count`, one call for
   each block. The direct draws go.
-- That call is `unsafe` in vulkano: its limits are ours to keep. Command buffers
-  have room for every instance, and there is one of them for each frame in
-  flight.
-- The CPU test of today stays as the reference. `verify` turns it on and reads
-  the GPU's commands back; `bench` does neither. The counters come from the
-  reference, so that they are equal on every system.
+- The same instances give the same commands in the same order in every run, or
+  exact goldens become flaky where two surfaces have the same depth.
+- That call is `unsafe` in vulkano: its limits are ours to keep. The buffer of
+  indirect commands has room for every instance, and each frame in flight has
+  its own.
+- The instance ring no longer goes on after waiting for 2 s: it waits, or the
+  frame fails.
+- The CPU test of today stays as the reference for the camera, and the same test
+  against the shadow box is added for the shadow view. `verify` turns both on
+  and reads back the buffers the draws used; `bench` does neither. The counters
+  of instances and triangles come from the reference, so that they are equal on
+  every system; draw calls are counted where they are recorded.
 
 **Out of scope:** instances kept on the GPU between frames (M16, when foliage
 makes their number large); occlusion culling; level of detail (M16); a cull per
 cascade (M15); bounds that follow an animation: skinned meshes keep those of
 the bind pose for the camera and are always drawn into the shadow map.
 
-**Depends on:** M14.4.
+**Depends on:** M14.2, M14.4.
 
 **Acceptance:**
 - `bench_10k` and `bench_100k`: between 1 and 16 indirect calls in the geometry
   pass and in the shadow pass, and no direct draw in either.
-- For each view and captured frame, the instances in the GPU's commands are those
-  of the reference, with the right mesh. At most 0.1% may be exempt for lying
-  within 1 cm of a plane, and the number is printed.
-- `bench_10k`: instances and triangles after culling equal M14.1's in the camera's
-  view.
+- For each view and captured frame, the instances in the GPU's commands are
+  those of the reference, each once and with the right mesh. At most 0.1% of
+  them may differ, and only where the test decides by less than 1 cm; the number
+  is printed.
+- `bench_10k`: instances and triangles after culling equal M14.1's in the
+  camera's view.
 - Images are those of M14.4, byte for byte. A difference is allowed only where
   two surfaces have the same depth, and is shown.
-- Tests: a view that sees nothing, one that sees everything, and a caster
-  behind the camera whose shadow is in the picture.
+- Tests: a view that sees nothing, one that sees everything, a caster behind the
+  camera whose shadow is in the picture, and equal commands in repeated runs.
 - Tier 2 on `bench_10k`: record time at most 25% of M14.1's; `cpu_ms`, geometry
   GPU time and whole GPU time not above; the cull pass at most 0.1 ms.
 
@@ -667,28 +700,32 @@ visible changes.
   render pixels. An instance also carries its last matrix, and a skinned one
   its place in the last palette.
 - The palette ring keeps a region until the last frame that reads it is done,
-  that is one frame longer, also when it grows.
+  that is one frame longer, also when it grows. It needs a region more for that:
+  with today's four, the main thread would wait for a frame that waits for it.
 - A jitter offset in the projection, off by default. What is rebuilt from depth
   uses it; velocity does not contain it.
 - **No history:** the first frame, a camera cut, a resize, another scene or
   world, a packet that was dropped before this one, and a new instance. Velocity
   is then zero, and the frame or instance says so.
 
-**Out of scope:** the anti-aliasing itself, particles in the velocity target, and
-grid and debug lines over a jittered picture (M16).
+**Out of scope:** the anti-aliasing itself, particles in the velocity target,
+and grid and debug lines over a jittered picture (M16).
 
 **Depends on:** M14.2, M14.5.
 
 **Acceptance:**
 - With jitter off, images are unchanged, byte for byte.
-- Without bloom and SSAO, a jitter of exactly one pixel gives the same image
-  shifted by one pixel, within the golden tolerance and without the border.
-- Test: the velocity target is read back at points on a moving box, a character in
-  motion and a still box under a moving camera. Each moves by at least 8 pixels,
-  and the target agrees within half a pixel with the points projected on the CPU.
+- With tone mapping as the only effect, a jitter of exactly one pixel gives the
+  same image shifted by one pixel, within the golden tolerance and without the
+  border, and the velocity of a still scene stays zero.
+- Test: the velocity target is read back at points on a moving box, a character
+  that stands still and moves an arm, and a still box under a moving camera.
+  Each moves by at least 8 pixels, and the target agrees within half a pixel
+  with the points projected on the CPU.
 - Tests: velocity is zero after each case of "no history", and a palette region
   is not rewritten while a frame reads it as its last one.
-- The whole gate of M14 is measured once more, with the results in the close-out.
+- The whole gate of M14 is measured once more, with M14.5's limits on the cull
+  pass and the whole GPU time, and the results are in the close-out.
 
 **Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
 
@@ -743,7 +780,8 @@ distance, and has terrain; then the image is stabilised and upscaled.
   shaders, dependency tracking with incremental re-cook, and paks that are
   read by range instead of loaded whole. `tools/collision_cooker` and
   `WorldStreamer` are the precedents to generalise.
-- Instanced foliage and props through the GPU-driven path.
+- Instanced foliage and props through the GPU-driven path, with instances that stay
+  on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then
   temporal upsampling in the same resolve (50–100% render scale). Vendor
   upscalers are out of scope.
