@@ -79,7 +79,7 @@ only its own milestone's row and section.
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
-| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 4 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), @@PRS@@ (M14.4) |
+| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 5 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), @@PRS@@ (M14.4) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
@@ -430,58 +430,8 @@ merge first, as under [Tracks](#tracks). Scenarios go in
 ([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)); M14.2
 Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)); M14.3
 Shared geometry ([close-out](COMPLETED.md#m143-shared-geometry)); M14.4 Bindless
-materials ([close-out](COMPLETED.md#m144-bindless-materials)).
-
-### M14.5 GPU culling and indirect draws
-
-**Goal:** the number of draw calls does not depend on the scene.
-
-**Scope:**
-- `FramePacket` carries every instance, neither culled nor sorted, written in
-  one go: matrix, bounds, mesh, material, palette. The buffer keeps its ring.
-- A compute pass culls them for a list of views, here the camera and the shadow
-  box, and writes indirect commands with a count for each view. It is recorded
-  before the render graph, like the particles' compute.
-- Geometry and shadow pass draw with `draw_indexed_indirect_count`, one call for
-  each block. The direct draws go.
-- The same instances give the same commands in the same order in every run, or
-  exact goldens become flaky where two surfaces have the same depth.
-- That call is `unsafe` in vulkano: its limits are ours to keep. The buffer of
-  indirect commands has room for every instance, and each frame in flight has
-  its own.
-- The instance ring no longer goes on after waiting for 2 s: it waits, or the
-  frame fails.
-- The CPU test of today stays as the reference for the camera, and the same test
-  against the shadow box is added for the shadow view, where skinned casters
-  always count. `verify` turns both on and reads back the buffers the draws
-  used; `bench` does neither. In `verify` the counters of instances and
-  triangles come from the reference, so that they are equal on every system;
-  `bench` reports only what is counted where it is recorded, such as draw calls.
-
-**Out of scope:** instances kept on the GPU between frames (M16, when foliage
-makes their number large); occlusion culling; level of detail (M16); a cull per
-cascade (M15); bounds that follow an animation: skinned meshes keep those of
-the bind pose for the camera and are always drawn into the shadow map.
-
-**Depends on:** M14.2, M14.4.
-
-**Acceptance:**
-- `bench_10k` and `bench_100k`: between 1 and 16 indirect calls in the geometry
-  pass and in the shadow pass, and no direct draw in either.
-- For each view and captured frame, the instances in the GPU's commands are
-  those of the reference, each once and with the right mesh. At most 0.1% of
-  them may differ, and only where the test decides by less than 1 cm; the number
-  is printed.
-- `bench_10k`: instances, triangles and the fingerprint of the camera's view
-  equal M14.1's.
-- Images are those of M14.4, byte for byte. A difference is allowed only where
-  two surfaces have the same depth, and is shown.
-- Tests: a view that sees nothing, one that sees everything, a caster behind the
-  camera whose shadow is in the picture, and equal commands in repeated runs.
-- Tier 2 on `bench_10k`: record time at most 25% of M14.1's; `cpu_ms`, geometry
-  GPU time and whole GPU time not above; the cull pass at most 0.1 ms.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
+materials ([close-out](COMPLETED.md#m144-bindless-materials)); M14.5 GPU culling
+and indirect draws ([close-out](COMPLETED.md#m145-gpu-culling-and-indirect-draws)).
 
 ### M14.6 Velocity and jitter
 
@@ -872,7 +822,7 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Normal, roughness and occlusion textures load as sRGB. No content has any | M16, with cooked textures |
 | A material that is loaded stays loaded, with its textures, until the program ends | M16, whose texture streaming needs an owner for each texture |
 | An exported game probably shows the fallback for every material: materials are read from a content folder on disk, not from the pak | The next change to the export |
-| The validation layer's synchronisation checks run by hand only (`docs/KNOWLEDGE.md` ▸ Material Table and Synchronisation Gotchas), and report a present-after-write for each presented frame | M14.5, whose compute pass writes what the draws read |
+| `crusty-gui`'s own windows (its demo, not the engine's) present without a semaphore, as the engine did before M14.5 (`docs/KNOWLEDGE.md` ▸ Material Table and Synchronisation Gotchas) | The next change to that crate's `WindowRenderer` |
 | The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |
 
 ---

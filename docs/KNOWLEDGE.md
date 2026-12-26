@@ -935,9 +935,14 @@ pub struct EntityRef {
   `ci_local.ps1` runs it on the developer's own GPU (equal on an RTX 5080,
   2026-12-26): a counter that differs there is a counter to fix, not a
   golden to fork.
+- **The counters of what is seen come from the CPU's test,** and only in a
+  captured frame: instances, triangles and the fingerprint. The GPU culls, and
+  a driver may round otherwise at a frustum plane. `verify` prints how many
+  instances of each view the GPU decided otherwise (`culling  frame N, …`), and
+  the run fails above 0.1%, or if one is further than 1 cm from a plane.
 - **`visible_fingerprint` says whether the same things are in view.** It is a
-  sum over the entity, mesh path and submesh of everything the camera's
-  culling let through, so neither the draw order nor the way draws are put
+  sum over the entity, mesh path and submesh of everything the camera
+  sees, so neither the draw order nor the way draws are put
   together changes it. When it changes and nothing in the scene did, culling
   did. Another component or entity in the scene can change entity ids, and
   with them the number.
@@ -1167,7 +1172,7 @@ pub struct EntityRef {
   `streamer:` with the streamer's first warning.
 - **What it proves, and what it does not.** A window opens, a swapchain is
   made for it, the renderer follows a resize, the validation layer stays
-  quiet, and the process exits by itself. It compares no image and uses the
+  quiet, also about synchronisation (`LAYER_SETTINGS`), and the process exits by itself. It compares no image and uses the
   real clock, so it says nothing about what was drawn: that is `verify`.
 - **It is not a replay.** `--smoke` refuses `--headless`, `--replay`,
   `--connect` and `--bench-secs`. Input in a window is still tested by
@@ -1386,7 +1391,7 @@ pub struct EntityRef {
 
 ## Material Table and Synchronisation Gotchas (M14.4)
 
-- **A draw with the material set is `unsafe`** (`MeshGeometry::draw_unchecked`).
+- **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).
   The array's slots look empty to vulkano, so its checked draws refuse the set.
   What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
   until the GPU is done (the packet does), and an index comes from the same
@@ -1396,29 +1401,46 @@ pub struct EntityRef {
   fallback's textures and is named in an error: in the editor's Console, or on
   stderr.
 - **A draw still costs vulkano a look at every slot,** written or not: about
-  0.2 ns for each, so 1 ms for 1,000 draws at the limit. Use few draws.
+  0.2 ns for each, so 1 ms for 1,000 draws at the limit. The scene is one call
+  for each block and view; keep it that way.
 - **A file is matched by `asset_source::content_key`,** never by the text of a
   path: the watcher, an entity and a material each spell it their own way.
 - **A render pass that states one external dependency loses the implicit one**
   for that direction. One written only for the textures left the attachments'
   first transition waiting for nothing. State what the attachments need, too.
-- **Nothing in the gate checks synchronisation.** lavapipe runs one thing after
-  another, so a missing barrier shows only on a real GPU, and not reliably. After
-  a change to render passes, uploads or anything vulkano does not track, run the
-  client once with the layer's synchronisation checks:
+- **`cargo xtask smoke` checks synchronisation** (since M14.5): the validation
+  layer names a command that does not wait for the one whose result it uses.
+  lavapipe runs one thing after another, so nothing else here would notice; a
+  real GPU shows it, and not reliably. Three things the check does not see:
+  textures in the material table's array, what only happens between two frames
+  of a headless run (each waits for the one before), and passes that none of
+  the three runs draws.
+- **vulkano 0.35 does not see that a shader reads an image whose sampler has a
+  binding of its own.** It takes the sampler for what is read, so its barrier
+  before the draw lets the shader see nothing new. A pass that samples such
+  images states the dependency itself, as `crusty-gui`'s `ui_render_pass` does:
+  WGSL has no other form. In GLSL, use `sampler2D`.
+- **vulkano 0.35 presents without a semaphore** behind anything but the bare
+  acquire. `gpu_context::Presents` gives it one, and keeps it until the same
+  image is presented again.
 
-  ```bash
-  mkdir -p .scratch/sync && cat > .scratch/sync/vk_layer_settings.txt <<'EOF'
-  khronos_validation.validate_sync = true
-  khronos_validation.sync_queue_submit = true
-  EOF
-  VK_LAYER_SETTINGS_PATH=$PWD/.scratch/sync VK_LOADER_DRIVERS_SELECT='*lvp*' \
-    xvfb-run -a cargo run -p game_client -- --smoke --validate --scene scenes/greybox.scene
-  ```
+## GPU Culling Gotchas (M14.5)
 
-  It reports a `PRESENT-AFTER-WRITE` for each presented frame, which nobody has
-  looked into, and should report nothing else. It does not see textures in the
-  material table's array.
+- **A new view is one more `CullView`** (`cull_views` in `deferred_renderer.rs`):
+  a frustum, and whether skinned meshes always count. Its pass binds
+  `IndirectDraws::visible(view)` and calls `draw(builder, view)`.
+- **The order of the draws is part of the picture.** Two surfaces at the same
+  depth go to the one drawn first. A place in `visible` comes from the mesh's
+  index and the instance's rank, never from which thread was first: no
+  `atomicAdd` that hands out places.
+- **`draw_indexed_indirect_count` has no checks,** neither vulkano's nor the
+  driver's. The buffers have room for every instance in every view, and each
+  frame in flight has its own (`SlotBuffers`).
+- **`gl_InstanceIndex` is a place in `visible`,** not an instance. A new
+  shader that draws the scene reads `instances[visible[gl_InstanceIndex]]`.
+- **An object that vanishes at the edge of the screen has wrong bounds.** The
+  GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
+  instance's matrix.
 
 ## Local Server Gotchas (M12.5)
 
@@ -1586,12 +1608,9 @@ for entity in entities {
     draw(entity);
 }
 
-// GOOD: sort by mesh, one draw per mesh. The material is an index in the
-// instance's data, so it does not split a batch.
-instances.sort_by_key(|i| i.mesh_index);
-for (mesh, group) in instances.group_by(|i| i.mesh_index) {
-    draw_instanced(mesh, group);
-}
+// GOOD: put every instance in the frame's list. The GPU culls it and draws all
+// that shares a vertex and index block with one call (`3d/gpu_cull.rs`).
+draws.add(mesh_index, mesh, model, palette_base, material);
 ```
 
 ## Common Errors and Fixes

@@ -4614,6 +4614,71 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 - Exported games probably show the fallback for every material. In the roadmap's
   ledger.
 
+### M14.5 GPU culling and indirect draws
+**Status:** ✅ **Complete** (2026-12-26), in @@PR5@@.
+
+**Goal:** the number of draw calls does not depend on the scene.
+
+**What changed**
+
+- **The GPU decides what is drawn.** The main thread puts every instance into
+  one list, without culling or sorting. Compute passes test each against the
+  camera and the shadow box and write the draws.
+- **One call for each block of geometry and view.** `bench_10k` and `bench_100k`
+  each take one in the geometry pass and one in the shadow pass, where M14.4 took
+  50 and M14.1 about 1,000.
+- **The shadow pass culls too.** It drew every mesh before.
+- **`verify` compares the GPU with the CPU's test** for both views in every
+  captured frame. No instance differs in any scenario.
+- **`smoke` checks synchronisation,** which found the two faults below.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+@@PC5@@
+
+**Decisions**
+
+- **Bounds belong to the mesh, not to the instance** as the scope had it. The GPU
+  turns them into the world with the instance's matrix: less for the main thread
+  to compute and to send.
+- **One command for each mesh, not for each instance.** 10,000 commands with one
+  instance each may cost the GPU more than the draws they replace.
+- **An instance's place comes from its mesh and rank,** through a bit field and
+  prefix sums. Taking places with an atomic counter is shorter, but the order
+  then differs between runs, and so do pictures where two surfaces have the same
+  depth.
+- **The instance ring waits until its frame is done** or the render thread has
+  stopped. Going on after 2 s, as it did, wrote into a buffer the GPU was reading.
+
+| Acceptance | |
+|---|---|
+| 1 to 16 indirect calls in each pass, no direct draw | ✅ 1 and 1 in `bench_10k` and `bench_100k` |
+| The GPU's instances are the reference's; at most 0.1% differ, within 1 cm | ✅ 0 of 4,398 and 751 (`bench_10k`), 0 of 42,468 and 269 (`bench_100k`), 0 in every other frame |
+| `bench_10k`: instances, triangles, fingerprint equal M14.1's | ✅ Counters |
+| Images byte for byte those of M14.4 | ✅ No image was blessed again |
+| Nothing in view, all in view, a caster behind the camera, equal commands in repeated runs | ✅ Tests |
+| Record time at most 25% of M14.1's; the rest not above; the cull at most 0.1 ms | @@PCV5@@ |
+
+**Found on the way,** all older than this task and fixed in it
+
+- **A frame was presented without waiting for it to be drawn.** vulkano sends no
+  semaphore along unless told to. The validation layer had said so for every
+  frame, and M14.4 noted it as unexplained.
+- **New glyphs could be drawn before their upload was visible to the shader.**
+  vulkano does not see that a WGSL shader reads an image. The interface's render
+  passes now state the dependency.
+
+**Counters that changed their meaning:** the shadow pass's instances and
+triangles are those inside the shadow box, not all casters. The counters of what
+is seen are filled in captured frames only, so `bench` no longer reports skinned
+draws and instances.
+
+**Deferred ledger**
+
+- Instances that stay on the GPU between frames. M16.
+- `crusty-gui`'s own windows still present without a semaphore. In the roadmap's
+  ledger.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

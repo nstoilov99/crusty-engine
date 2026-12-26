@@ -62,6 +62,7 @@ src/engine/
 │       ├── mesh_manager.rs # Mesh slots, by index
 │       ├── geometry_pool.rs  # Hands out ranges of the shared vertex and index blocks
 │       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
+│       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
 │       └── shadow.rs       # Shadow mapping
 │
@@ -151,17 +152,21 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Mark target as output
    └── Compile (topological sort + culling)
 
-3. Execute Passes (in graph-determined order)
+3. Cull on the GPU (outside graph, `3d/gpu_cull.rs`)
+   └── For the camera and the shadow box: the instances each sees, and its draws
+
+4. Execute Passes (in graph-determined order)
+   ├── Shadow Pass → Shadow map
    ├── Geometry Pass → G-Buffer
    ├── Lighting Pass → Target image
    ├── Grid Pass (if visible) → Overlay on target
    └── Debug Draw Pass (if lines exist) → Overlay on target
 
-4. GUI Pass (outside graph)
-   ├── egui rendering
+5. GUI Pass (outside graph)
+   ├── crusty-gui rendering
    └── Overlay on top of scene
 
-5. End Frame
+6. End Frame
    └── Present swapchain image
 ```
 
@@ -750,29 +755,40 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   a visit → the rest copies and re-records. O(1) per write, no hash map,
   self-heals on churn.
 
-### Instanced draws
+### Instances, culling and draws
 
 Skinned and unskinned meshes share the gbuffer/shadow vertex shaders, so
 both ride one instanced path. A second SSBO ring (parallel cursor in
 `SkinningBackend`, same 4 regions, same handshake) carries per-instance
-`InstanceData { model, palette_base, material }` (80 B std430) addressed by
-`gl_InstanceIndex`; unskinned meshes use `palette_base = 0` (identity at
+`InstanceData { model, palette_base, material, mesh, rank }` (80 B std430);
+unskinned meshes use `palette_base = 0` (identity at
 element 0 of every palette region).
 
-- **Batching** (`render_loop::prepare_mesh_data`): per (entity, submesh)
-  records, stable-sorted and grouped by submesh index — one
-  `draw_indexed(.., instance_count, .., first_instance)` per batch. The
-  material does not split a batch: the instance carries its index. 300
-  characters × 2 submeshes collapse from ~600 draws per pass to single digits.
-- **Per-pass ranges via visible prefix** (ruling R15): camera-visible
-  instances sort first within a batch, so one contiguous metadata span
-  serves both passes — camera draws `(first_instance, visible)`, shadow
-  draws `(first_instance, total)` (shadow stays unculled, as before).
+- **The main thread does not cull or sort.** `render_loop::prepare_mesh_data`
+  adds every (entity, submesh) to a `DrawList`, in the order of the entities.
+  The packet carries one `DrawnMesh` for each mesh in it: its place in the
+  shared blocks, its local bounds, its number of instances. An instance names
+  its mesh and its rank among that mesh's instances.
+- **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
+  the camera and the shadow box. Five compute passes: test each instance's box
+  and set a bit at (mesh, rank); count the bits, in two steps; write each seen
+  instance to its place in `visible`; write one command for each mesh that has
+  any, and their number for each block. A place follows from mesh and rank
+  alone, so the order is the same in every run.
+- **One call for each block and view:** `draw_indexed_indirect_count`. The
+  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry and
+  the shadow pass have a set each, with their view's part of `visible`.
+- **Skinned meshes** keep the bounds of their bind pose for the camera, and are
+  always drawn into the shadow map.
+- **The CPU's test is the reference.** In a frame that is captured, the render
+  thread reads the GPU's commands back, compares them with
+  `Frustum::aabb_margin` for each instance, and takes the counters of instances
+  and triangles and the fingerprint from the CPU's answer.
 - **No push constants** in these passes: the matrices are in the frame's
   uniforms (`deferred/frame_uniforms.rs`), one buffer per ring slot, which the
   renderer writes from `packet.camera` and `packet.light_data`. Geometry,
   shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
-  uniforms, instance region}`, bound once per pass; descriptor sets are cached
+  uniforms, instance region, visible instances}`, bound once per pass; descriptor sets are cached
   per slot and rebuilt only on ring growth. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
@@ -839,8 +855,8 @@ frustum, Y-up, previous frame's camera; absent ⇒ full rate — tests, tools
 and previews are unaffected): distance buckets with intervals `[1, 2, 4,
 8]` frames, hysteresis, and entity-id stagger so buckets don't beat.
 Off-frustum entities clamp to the slowest interval rather than freezing
-(their shadows keep moving — there is no shadow frustum available
-main-thread pre-system). Forced evaluation overrides the bucket: active
+(their shadows keep moving, and only the render thread knows which casters
+the shadow box holds). Forced evaluation overrides the bucket: active
 crossfade/transition, active play-once, an event fired this tick, first
 visible frame, first frame after arming, and the external hook
 (`throttle.force_eval_external`, set by serial systems — foot-lock edges
