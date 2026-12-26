@@ -387,8 +387,8 @@ pub struct Tombstone {
 pub struct Metrics {
     #[primary_key]
     id: u32, // always 0
-    /// Players stepped by the movement tick, each two or three rows.
-    player_rows_written: u64,
+    /// By the movement tick; each costs two or three row writes.
+    players_stepped: u64,
     npc_rows_written: u64,
     projectile_rows_written: u64,
     coarse_rows_written: u64,
@@ -468,8 +468,9 @@ fn short_name(identity: &Identity) -> String {
     format!("Player-{}", &hex.as_str()[..8.min(hex.as_str().len())])
 }
 
-/// Before anything was pressed, or after it no longer counts.
-fn no_intent(entity_id: u64, yaw: f32) -> HeldIntent {
+/// No input, and [`SETTLE_TICKS`] steps before the player may rest: before
+/// anything was pressed, or after it no longer counts.
+fn settling(entity_id: u64, yaw: f32) -> HeldIntent {
     HeldIntent {
         entity_id,
         move_x: 0.0,
@@ -483,7 +484,7 @@ fn no_intent(entity_id: u64, yaw: f32) -> HeldIntent {
 /// A session starts: nothing queued, and the player is listed as online.
 fn go_online(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
     go_offline(ctx, entity_id);
-    ctx.db.held_intent().insert(no_intent(entity_id, yaw));
+    ctx.db.held_intent().insert(settling(entity_id, yaw));
 }
 
 fn go_offline(ctx: &ReducerContext, entity_id: u64) {
@@ -491,12 +492,14 @@ fn go_offline(ctx: &ReducerContext, entity_id: u64) {
     ctx.db.held_intent().entity_id().delete(entity_id);
 }
 
-/// Drop all queued/held input for a player (teleport, death, respawn), who may
-/// be offline and must not get on the list by it.
-fn clear_input_queue(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
+/// To call whenever a player is moved or stopped by something other than their
+/// input (teleport, death, respawn): drops the input and lets them settle.
+/// Without it a grounded player at rest is not stepped where they now are. They
+/// may be offline and must not get on the list by it.
+fn stop_and_settle(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
     ctx.db.pending_input().entity_id().delete(entity_id);
     if ctx.db.held_intent().entity_id().find(entity_id).is_some() {
-        ctx.db.held_intent().entity_id().update(no_intent(entity_id, yaw));
+        ctx.db.held_intent().entity_id().update(settling(entity_id, yaw));
     }
 }
 
@@ -560,7 +563,7 @@ fn check_online_list(ctx: &ReducerContext) {
             let held = ctx.db.held_intent().entity_id().find(p.entity_id);
             let settle = || {
                 let own = ctx.db.own_player().entity_id().find(p.entity_id);
-                no_intent(p.entity_id, own.map_or(0.0, |own| own.yaw))
+                settling(p.entity_id, own.map_or(0.0, |own| own.yaw))
             };
             match (p.session, held) {
                 (Some(_), None) => {
@@ -894,7 +897,7 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     let (now, yaw) = (now_micros(ctx), own.yaw);
     write_motion(ctx, p, own, now);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
-    clear_input_queue(ctx, entity_id, yaw);
+    stop_and_settle(ctx, entity_id, yaw);
     Ok(())
 }
 
@@ -989,15 +992,15 @@ fn maybe_coarse(
     true
 }
 
-/// M8 D4: cumulative per-table row-write counters for the load harness.
+/// M8 D4: cumulative counters of players stepped and rows written, for the load harness.
 /// Written only on change, so an idle population costs zero metric writes.
-fn bump_metrics(ctx: &ReducerContext, player: u64, npc: u64, projectile: u64, coarse: u64) {
-    if player + npc + projectile + coarse == 0 {
+fn bump_metrics(ctx: &ReducerContext, players_stepped: u64, npc: u64, projectile: u64, coarse: u64) {
+    if players_stepped + npc + projectile + coarse == 0 {
         return;
     }
     match ctx.db.metrics().id().find(0) {
         Some(mut m) => {
-            m.player_rows_written += player;
+            m.players_stepped += players_stepped;
             m.npc_rows_written += npc;
             m.projectile_rows_written += projectile;
             m.coarse_rows_written += coarse;
@@ -1006,7 +1009,7 @@ fn bump_metrics(ctx: &ReducerContext, player: u64, npc: u64, projectile: u64, co
         None => {
             ctx.db.metrics().insert(Metrics {
                 id: 0,
-                player_rows_written: player,
+                players_stepped,
                 npc_rows_written: npc,
                 projectile_rows_written: projectile,
                 coarse_rows_written: coarse,
@@ -1123,7 +1126,7 @@ fn damage_entity(ctx: &ReducerContext, entity_id: u64, amount: f32, now: i64) {
             upsert_tombstone(ctx, entity_id, p.generation, now);
             if let Some(mut own) = ctx.db.own_player().entity_id().find(entity_id) {
                 (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
-                clear_input_queue(ctx, entity_id, own.yaw);
+                stop_and_settle(ctx, entity_id, own.yaw);
                 ctx.db.own_player().entity_id().update(own);
             }
             ctx.db.active_cast().entity_id().delete(entity_id);
@@ -1173,7 +1176,7 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     let p = ctx.db.player().entity_id().update(p);
     write_motion(ctx, p, own, now);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
-    clear_input_queue(ctx, entity_id, yaw);
+    stop_and_settle(ctx, entity_id, yaw);
 }
 
 fn cast_err(e: combat::CastError) -> String {
@@ -1533,7 +1536,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     let mut inputs: Vec<PendingInput> = ctx.db.pending_input().iter().collect();
     inputs.sort_by_key(|i| (i.entity_id, i.seq));
     let online: Vec<HeldIntent> = ctx.db.held_intent().iter().collect();
-    let mut player_writes = 0u64;
+    let mut players_stepped = 0u64;
     let mut projectile_writes = 0u64;
     let mut coarse_writes = 0u64;
     for held in online {
@@ -1631,7 +1634,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 coarse_writes += 1;
             }
             write_motion(ctx, p, own, now);
-            player_writes += 1;
+            players_stepped += 1;
         }
     }
 
@@ -1709,7 +1712,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         ctx.db.active_cast().entity_id().delete(cast.entity_id);
         complete_cast(ctx, &cfg, store, &cast, now);
     }
-    bump_metrics(ctx, player_writes, 0, projectile_writes, coarse_writes);
+    bump_metrics(ctx, players_stepped, 0, projectile_writes, coarse_writes);
     Ok(())
 }
 

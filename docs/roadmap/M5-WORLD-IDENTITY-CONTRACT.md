@@ -74,7 +74,7 @@ Rule of thumb: `entity_id` answers "which entity", `generation` answers
 - Any incoming sample or event whose `(entity_id, generation)` is not
   currently live in `NetIndex` is dropped silently. This single rule kills
   the apply-after-despawn and stale-generation bug classes.
-- **Local-player exclusion**: the own player row (identified by
+- **Local-player exclusion**: the client's own `player` row (identified by
   `owner_identity == local Identity`) is NEVER proxied. The cache-diff
   skips it; instead it is *bound* to the pre-existing local player entity
   (which input drives directly in M5). The binding is registered in
@@ -188,7 +188,7 @@ same Identity keep acting. Sessions are therefore **logically revoked**:
   player row already holds a live session **overwrites** `session` with the
   new `ConnectionId` (last-wins). The old connection is not closed by the
   server; it is *revoked*: every session-scoped reducer rejects it (4.4).
-- **Session-replaced signal**: the revoked client observes its own player
+- **Session-replaced signal**: the revoked client observes its own `player`
   row's `session` change to a `ConnectionId` that is not its own (the row
   is in its permanent subscription). On seeing this it MUST stop sending,
   surface "session replaced on another connection", and disconnect itself.
@@ -232,13 +232,13 @@ them.
   written in the same transaction when they change together: `player` (who it
   is, `session`, `epoch`, hp, cell), `player_pos` (where it is, for everybody
   near) and `own_player` (exact motion state and `last_applied_seq`, for its
-  owner). "Own player row" elsewhere in this contract is `player`.
+  owner).
 - The number seen last is that of the newest queued input, or
   `last_applied_seq` when none is queued. A teleport or a death empties the
   queue, so the numbers dropped with it count as new again.
 - A non-idempotent `enter_world` (4.5) increments `epoch`, empties the queue
   and resets `last_applied_seq` to 0. The client learns its current `epoch` from its
-  own player row after the snapshot applies, and MUST NOT send input
+  own `player` row after the snapshot applies, and MUST NOT send input
   before then.
 - Client stamps each `ClientInput` with `(epoch, seq)`, `seq` starting at 1
   and strictly increasing within the session. The server accepts iff
@@ -293,7 +293,7 @@ them.
 1. An `entity_id` is never reused (allocator monotonic, persisted).
 2. A sample stamped `(id, gen)` never mutates an entity whose live
    generation differs.
-3. Proxies never enter `.scene` files, and the own player row never
+3. Proxies never enter `.scene` files, and the client's own `player` row never
    produces a proxy (local-player exclusion, §2.1).
 4. Destroyed vs out-of-scope is always distinguishable within
    `TOMBSTONE_TTL`, generation-aware, even if destruction and tombstone-GC

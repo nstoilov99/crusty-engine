@@ -1,10 +1,11 @@
 //! `cargo xtask server-gate`: how many players one server database holds.
 //!
 //! Every scenario is a crowd of bots (`tools/net_bots`) against a fresh server
-//! with players who are offline in it. The bars are the gate's, from
-//! docs/roadmap/ROADMAP.md, M13.4. Server and bots share the machine, and so
-//! one clock: the command picks a time window, and the bots' counts, the ticks
-//! in the module's log and the CPU times are all cut to it.
+//! with players who are offline in it. The bars it has to hold are defined here;
+//! docs/roadmap/COMPLETED.md, M13.4, records the run that decided on 250
+//! players. Server and bots share the machine, and so one clock: the command
+//! picks a time window, and the bots' counts, the ticks in the module's log and
+//! the CPU times are all cut to it.
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -41,8 +42,9 @@ const RECOVERY: Duration = Duration::from_secs(60);
 const MEMORY_LIMIT: u64 = 16 << 30;
 /// A dead socket ends a process of bots; this many go with it.
 const BOTS_PER_PROCESS: u32 = 50;
-/// Offline players are spread over the same square as the bots, ±200 m.
-const EXTENT: &str = "200.0";
+/// Bots and offline players are spread over the square of ±this around the
+/// origin, inside the greybox.
+const EXTENT: f32 = 200.0;
 /// Not `cargo xtask host`'s, and always the same one: a run that was killed
 /// leaves its server behind, and the next run ends it.
 const PORT: u16 = 3190;
@@ -171,6 +173,7 @@ impl Counts {
 
 /// `tools/net_bots/src/report.rs` explains the fields.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 struct Window {
     /// In tenths of a millisecond.
     round_trips: Counts,
@@ -201,6 +204,7 @@ impl Window {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 struct Report {
     main: Window,
     recovery: Option<Window>,
@@ -607,7 +611,7 @@ impl Table {
 
     fn print(&self) {
         let verdict = match (self.void, self.passed()) {
-            (true, _) => "VOID, the computer was too busy",
+            (true, _) => "VOID, see the failed lines",
             (_, true) => "passed",
             _ => "FAILED",
         };
@@ -737,7 +741,7 @@ impl Drop for Processes {
                 stop(bot);
             }
         }
-        if let Err(e) = self.server.end(false) {
+        if let Err(e) = self.server.end_started(false) {
             eprintln!("{e}");
         }
     }
@@ -823,7 +827,7 @@ fn measure(
     };
     run.server
         .publish(&root.join("server/game_module"), DATABASE)?;
-    let seed = [offline.to_string(), EXTENT.to_string()];
+    let seed = [offline.to_string(), format!("{EXTENT:?}")];
     run.server.call(DATABASE, "seed_offline_players", &seed)?;
 
     let start = unix_time();
@@ -845,6 +849,7 @@ fn measure(
         command.args(["--scenario", &kind]);
         command.args(["--bots", &count.to_string(), "--first", &first.to_string()]);
         command.args(["--host", &run.server.url(), "--module", DATABASE]);
+        command.args(["--extent", &EXTENT.to_string()]);
         command.args(["--from", &from.as_millis().to_string()]);
         command.args(["--to", &to.as_millis().to_string()]);
         if let Some(from) = recovery {

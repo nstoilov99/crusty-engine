@@ -20,7 +20,7 @@ use rust_engine::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Trans
 use rust_engine::engine::ecs::hierarchy::{despawn_recursive, set_parent};
 use rust_engine::engine::rendering::rendering_3d::mesh::PRIMITIVE_CUBE;
 
-/// Marker on the local player entity bound to the own player row
+/// Marker on the local player entity bound to the client's `player` row
 /// (contract §2.1: the own row is bound, never proxied).
 pub struct NetLocalPlayer;
 

@@ -37,8 +37,6 @@ const BOTS_PER_THREAD: usize = 5;
 const STRIKE: u16 = 1;
 const NOVA: u16 = 3;
 
-/// Bots live in the square of ±this around the origin, inside the greybox.
-const EXTENT: f32 = 200.0;
 /// How far a wandering bot strays from its place.
 const STRAY: f32 = 20.0;
 /// In the middle of an interest cell. Bots start this close to it, so that
@@ -75,6 +73,8 @@ struct Args {
     /// a bot's login, place and habits come from it.
     first: u64,
     addr: ModuleAddr,
+    /// Bots live in the square of ±this around the origin.
+    extent: f32,
     /// The measured window.
     from: Instant,
     to: Instant,
@@ -89,15 +89,7 @@ struct Args {
 fn load_collision() -> Result<(Arc<ChunkStore>, u64), String> {
     let fail = |e: std::io::Error| format!("{COLLISION}: {e}");
     let manifest = std::fs::read(format!("{COLLISION}/manifest.ron")).map_err(fail)?;
-    let mut store = ChunkStore::new();
-    for entry in std::fs::read_dir(COLLISION).map_err(fail)? {
-        let path = entry.map_err(fail)?.path();
-        if path.extension().is_some_and(|e| e == "ccol") {
-            let bytes = std::fs::read(&path).map_err(fail)?;
-            let inserted = store.insert_chunk(&bytes);
-            inserted.map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-    }
+    let store = ChunkStore::from_dir(COLLISION.as_ref())?;
     Ok((Arc::new(store), manifest_hash(&manifest)))
 }
 
@@ -142,6 +134,9 @@ fn parse_args() -> Result<Args, String> {
             host: take("--host")?,
             module: take("--module")?,
         },
+        extent: take("--extent")?
+            .parse()
+            .map_err(|e| format!("--extent: {e}"))?,
         from,
         to,
         recovery,
@@ -258,7 +253,7 @@ impl Bot {
     fn new(number: u64, args: &Args, now: Instant) -> Self {
         let mut rng = Rng(0x5eed ^ (number << 8));
         let mut scatter = |center: f32, spread: f32| rng.range(center - spread, center + spread);
-        let home = [scatter(0.0, EXTENT), scatter(0.0, EXTENT)];
+        let home = [scatter(0.0, args.extent), scatter(0.0, args.extent)];
         let spot = HOTSPOT.map(|center| scatter(center, HOTSPOT_SPREAD));
         let mut client = SpacetimeNetClient::new().without_world_events();
         client.set_net_id(format!("bot-{number}"));

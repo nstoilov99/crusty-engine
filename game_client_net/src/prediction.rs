@@ -314,14 +314,7 @@ mod tests {
 
     fn greybox() -> Arc<ChunkStore> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
-        let mut store = ChunkStore::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "ccol") {
-                store.insert_chunk(&std::fs::read(path).unwrap()).unwrap();
-            }
-        }
-        Arc::new(store)
+        Arc::new(ChunkStore::from_dir(std::path::Path::new(dir)).unwrap())
     }
 
     /// Runs `steps` inputs and returns the state after each.

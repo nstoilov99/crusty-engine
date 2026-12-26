@@ -75,7 +75,7 @@ pub struct WorldSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ClientInput {
     /// Stamped by the `NetClient` implementation at send time (it owns the
-    /// authoritative epoch from the own player row); caller values ignored.
+    /// authoritative epoch from the client's `player` row); caller values ignored.
     pub epoch: u32,
     /// Owned by client prediction (M6 D4): one seq per prediction step,
     /// strictly increasing within an epoch. The backend forwards without

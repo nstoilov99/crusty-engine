@@ -356,6 +356,8 @@ Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
 capsule's contact is measured from its core segment, less the radius, because
 the normal of an overlap is unreliable where triangles meet.
 
+### Character motion: keep a gap (`motion::step`)
+
 **A cast that starts in touch with a surface is blocked at once, in every
 direction**, also away from it. So a character must keep a gap: `motion::step`
 restores 1 mm (`MIN_GAP`) at its start. Without it, half of all players were
@@ -1320,7 +1322,7 @@ pub struct EntityRef {
 - **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
   queued or held. Code that moves a player or the ground under one must say so:
   set `grounded` to false, give a velocity, or reset the row with
-  `clear_input_queue`, which allows a second to settle.
+  `stop_and_settle`, which allows a second to settle.
 
 ## Replication Cost Gotchas (M13.3)
 
@@ -1382,6 +1384,14 @@ pub struct EntityRef {
   the usual reason: the input came after its tick, so the server repeated the
   last one, and at 4 m/s that is a jump of 0.2 m. When the server lags by more
   than 2 s, as in a hotspot it cannot serve, both read about 100%.
+- **Ticks that get slower over a long run can come from the bots.** Look at where
+  they stand before looking for a leak: when half of them were stuck on slopes, a
+  tick took 9 ms instead of 6, because a blocked step costs twice as much.
+- **To split a tick into our code and the database**, profile the server
+  (`sudo perf record -g -p <pid>`) and take the samples of the thread `wasm-…`. Fold
+  their times over the tick's 50 ms and keep the densest 6 ms: that is the tick, the
+  rest is mostly the players' input calls. Our code is the frames in
+  `perf-<pid>.map`; libc shows as `[unknown]` as well, so go by the file.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 

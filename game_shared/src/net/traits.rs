@@ -11,9 +11,9 @@ pub enum ConnectionState {
     AwaitBaseSub,
     /// Base subscription applied; checking `config.protocol_version`.
     VersionCheck,
-    /// Version accepted; `enter_world` sent, waiting for the own player row.
+    /// Version accepted; `enter_world` sent, waiting for the client's `player` row.
     EnteringWorld,
-    /// Own player row visible; replication live.
+    /// The client's `player` row is visible; replication live.
     InWorld,
     Disconnected,
     Reconnecting,
