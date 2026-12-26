@@ -71,6 +71,11 @@ pub struct TextRenderer {
     frame: u64,
     ui_family: Option<String>,
     mono_family: Option<String>,
+    /// Sizes and positions come in points; glyphs are shaped and drawn at
+    /// this many pixels a point.
+    pixels_per_point: f32,
+    /// The atlas size at one pixel a point.
+    atlas_extent: [u32; 2],
 }
 
 impl TextRenderer {
@@ -97,6 +102,8 @@ impl TextRenderer {
             frame: 0,
             ui_family: None,
             mono_family: None,
+            pixels_per_point: 1.0,
+            atlas_extent,
         };
         this.load_bundled_fonts();
         this
@@ -148,6 +155,21 @@ impl TextRenderer {
         self.shape_cache.clear();
     }
 
+    /// Draw text at `pixels_per_point` from now on. The glyphs of the old
+    /// scale are of no more use, so the atlas starts empty, with room for the
+    /// larger glyphs. A frame laid out before this and drawn after it shows
+    /// wrong glyphs, once.
+    pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
+        if pixels_per_point == self.pixels_per_point {
+            return;
+        }
+        self.pixels_per_point = pixels_per_point;
+        let grow = pixels_per_point.ceil().max(1.0) as u32;
+        self.atlas = self.atlas.fresh(self.atlas_extent.map(|side| side * grow));
+        self.cache.clear();
+        self.shape_cache.clear();
+    }
+
     /// Advance the frame counter and drop shaped layouts that haven't been
     /// touched recently. Call once per frame.
     pub fn new_frame(&mut self) {
@@ -161,20 +183,21 @@ impl TextRenderer {
     fn ensure_shaped(
         &mut self,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         max_width: Option<f32>,
         family: FontFamily,
     ) -> u64 {
-        let hash = shape_key_hash(text, size_px, max_width, family);
+        let hash = shape_key_hash(text, font_size, max_width, family);
         if let Some(s) = self.shape_cache.get_mut(&hash) {
             s.last_used = self.frame;
             return hash;
         }
 
-        let line_height = (size_px * 1.3).max(size_px + 2.0);
-        let metrics = Metrics::new(size_px, line_height);
+        let k = self.pixels_per_point;
+        let line_height = (font_size * 1.3).max(font_size + 2.0);
+        let metrics = Metrics::new(font_size * k, line_height * k);
         let mut buffer = Buffer::new(&mut self.font_system, metrics);
-        buffer.set_size(&mut self.font_system, max_width, None);
+        buffer.set_size(&mut self.font_system, max_width.map(|w| w * k), None);
         let name = match family {
             FontFamily::Ui => self.ui_family.as_deref(),
             FontFamily::Mono => self.mono_family.as_deref().or(self.ui_family.as_deref()),
@@ -186,7 +209,7 @@ impl TextRenderer {
         buffer.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
-        let size = measure_buffer(&buffer, size_px);
+        let size = measure_buffer(&buffer, font_size * k) * (1.0 / k);
         self.shape_cache.insert(
             hash,
             ShapedText {
@@ -206,27 +229,27 @@ impl TextRenderer {
         &mut self.atlas
     }
 
-    /// Shape `text` and return its tight bounding-box size in physical
-    /// pixels. Does not rasterise or upload glyphs — pair with a
+    /// Shape `text` at `font_size` points and return its tight bounding-box
+    /// size in points. Does not rasterise or upload glyphs — pair with a
     /// subsequent [`add_text`](Self::add_text) at the same parameters to
     /// emit paint commands. Uses the UI family.
-    pub fn measure(&mut self, text: &str, size_px: f32, max_width: Option<f32>) -> Vec2 {
-        self.measure_family(text, size_px, max_width, FontFamily::Ui)
+    pub fn measure(&mut self, text: &str, font_size: f32, max_width: Option<f32>) -> Vec2 {
+        self.measure_family(text, font_size, max_width, FontFamily::Ui)
     }
 
     /// [`measure`](Self::measure) with an explicit font family.
     pub fn measure_family(
         &mut self,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         max_width: Option<f32>,
         family: FontFamily,
     ) -> Vec2 {
-        let hash = self.ensure_shaped(text, size_px, max_width, family);
+        let hash = self.ensure_shaped(text, font_size, max_width, family);
         self.shape_cache[&hash].size
     }
 
-    /// Shape `text` at `size_px` and append a [`PaintCmd::Glyph`] for
+    /// Shape `text` at `font_size` and append a [`PaintCmd::Glyph`] for
     /// every glyph. `position` is the top-left corner of the layout box.
     /// `max_width` constrains line breaks (`None` = unbounded). Uses the
     /// UI family.
@@ -234,7 +257,7 @@ impl TextRenderer {
         &mut self,
         paint: &mut Vec<PaintCmd>,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         position: Pos2,
         color: Color,
         max_width: Option<f32>,
@@ -242,7 +265,7 @@ impl TextRenderer {
         self.add_text_family(
             paint,
             text,
-            size_px,
+            font_size,
             position,
             color,
             max_width,
@@ -256,13 +279,14 @@ impl TextRenderer {
         &mut self,
         paint: &mut Vec<PaintCmd>,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         position: Pos2,
         color: Color,
         max_width: Option<f32>,
         family: FontFamily,
     ) {
-        let hash = self.ensure_shaped(text, size_px, max_width, family);
+        let hash = self.ensure_shaped(text, font_size, max_width, family);
+        let k = self.pixels_per_point;
 
         // Collect physical glyph placements first (borrows the shaped
         // buffer), then rasterise — `ensure_cached` needs `&mut self`.
@@ -270,9 +294,9 @@ impl TextRenderer {
         {
             let shaped = &self.shape_cache[&hash];
             for run in shaped.buffer.layout_runs() {
-                let baseline_y = position.y + run.line_y;
+                let baseline_y = position.y * k + run.line_y;
                 for glyph in run.glyphs.iter() {
-                    let physical = glyph.physical((position.x, baseline_y), 1.0);
+                    let physical = glyph.physical((position.x * k, baseline_y), 1.0);
                     pending.push((physical.cache_key, physical.x, physical.y));
                 }
             }
@@ -282,15 +306,14 @@ impl TextRenderer {
             let Some(cached) = self.ensure_cached(key) else {
                 continue;
             };
-            let quad_pos = Pos2::new(
-                px as f32 + cached.left as f32,
-                py as f32 - cached.top as f32,
-            );
-            let quad_size = Vec2::new(cached.width as f32, cached.height as f32);
-            if quad_size.x <= 0.0 || quad_size.y <= 0.0 {
+            let (w, h) = (cached.width as f32, cached.height as f32);
+            if w <= 0.0 || h <= 0.0 {
                 continue;
             }
-            let rect = Rect::from_min_size(quad_pos, quad_size);
+            let (x, y) = ((px + cached.left) as f32, (py - cached.top) as f32);
+            // Back to points, like every other paint command.
+            let rect =
+                Rect::from_min_max(Pos2::new(x / k, y / k), Pos2::new((x + w) / k, (y + h) / k));
             if cached.color {
                 paint.push(PaintCmd::ColorGlyph {
                     rect,
@@ -382,6 +405,7 @@ impl TextRenderer {
     }
 }
 
+/// Tight size of a shaped buffer, in the pixels it was shaped at.
 fn measure_buffer(buffer: &Buffer, size_px: f32) -> Vec2 {
     let mut max_x: f32 = 0.0;
     let mut max_baseline: f32 = 0.0;
@@ -397,11 +421,11 @@ fn measure_buffer(buffer: &Buffer, size_px: f32) -> Vec2 {
     Vec2::new(max_x.ceil(), height.ceil())
 }
 
-fn shape_key_hash(text: &str, size_px: f32, max_width: Option<f32>, family: FontFamily) -> u64 {
+fn shape_key_hash(text: &str, font_size: f32, max_width: Option<f32>, family: FontFamily) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = AHasher::default();
     text.hash(&mut h);
-    size_px.to_bits().hash(&mut h);
+    font_size.to_bits().hash(&mut h);
     max_width.map(|w| w.to_bits()).hash(&mut h);
     family.hash(&mut h);
     h.finish()

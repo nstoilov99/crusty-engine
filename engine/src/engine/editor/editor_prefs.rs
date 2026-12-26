@@ -7,9 +7,13 @@ use std::path::PathBuf;
 
 use super::graph_prefs::GraphPrefs;
 use super::play_settings::PlaySettings;
-use super::theme::{EditorTheme, UI_SCALE_MAX, UI_SCALE_MIN};
+use super::theme::EditorTheme;
 
 pub const PREFS_FILE: &str = "editor_prefs.ron";
+
+/// Bounds of the Editor Preferences ▸ Appearance "UI scale" slider.
+pub const UI_SCALE_MIN: f32 = 0.75;
+pub const UI_SCALE_MAX: f32 = 1.5;
 
 /// Crusty Design System palette presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -64,8 +68,8 @@ pub struct EditorPrefs {
     // Appearance
     pub theme_preset: ThemePreset,
     pub popover_translucent: bool,
-    /// Global UI scale (DESIGN.md's `ui_scale`): every editor metric is a
-    /// base value × this. Density presets are named values of it.
+    /// Global UI scale, on top of the monitor's display scaling. Density
+    /// presets are named values of it.
     pub ui_scale: f32,
 
     // Viewport — camera

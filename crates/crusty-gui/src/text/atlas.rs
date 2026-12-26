@@ -16,6 +16,7 @@ use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::{
     AutoCommandBufferBuilder, BufferImageCopy, CopyBufferToImageInfo, PrimaryAutoCommandBuffer,
 };
+use vulkano::device::DeviceOwned;
 use vulkano::format::Format;
 use vulkano::image::sampler::{
     Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode,
@@ -114,6 +115,18 @@ impl GlyphAtlas {
             rgba_allocator: None,
             rgba_pending: Vec::new(),
         }
+    }
+
+    /// An empty atlas on the same device and allocator, of `extent` or the
+    /// largest image the device can have.
+    pub fn fresh(&self, extent: [u32; 2]) -> Self {
+        let device = self.sampler.device().clone();
+        let largest = device.physical_device().properties().max_image_dimension2_d;
+        Self::new(
+            self.memory_allocator.clone(),
+            device,
+            extent.map(|side| side.min(largest)),
+        )
     }
 
     pub fn view(&self) -> &Arc<ImageView> {

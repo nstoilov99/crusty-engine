@@ -72,10 +72,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     let view = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bar.min.y));
     let mut gpu = gpu;
     if let Some(g) = gpu.as_deref_mut() {
-        g.size = (
-            rect.width().floor().max(1.0) as u32,
-            rect.height().floor().max(1.0) as u32,
-        );
+        g.size = ui.ctx().pixel_size(rect);
     }
     let ready = status.is_none() && gpu.as_deref().is_some_and(|g| !g.mesh_indices.is_empty());
     let centre = rect.center();

@@ -22,7 +22,7 @@ use std::time::Duration;
 use crate::id::Id;
 use crate::input::{Event, Key, Modifiers, MouseButton, RawInput};
 use crate::layer::Order;
-use crate::math::{Pos2, Rect};
+use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::PaintCmd;
 use crate::style::Style;
 use crate::ui_tree::{Recorder, UiTree};
@@ -508,6 +508,23 @@ impl Context {
     #[inline]
     pub fn pixels_per_point(&self) -> f32 {
         self.pixels_per_point
+    }
+    /// Pixels an image drawn into `rect` covers: the size to render it at.
+    pub fn pixel_size(&self, rect: Rect) -> (u32, u32) {
+        let px = rect.snap_to_pixels(self.pixels_per_point);
+        (px.width().max(1.0) as u32, px.height().max(1.0) as u32)
+    }
+    /// A square `size` points around `center`, in points, with its edges on
+    /// whole pixels and the same number of them wide wherever it lands: for
+    /// an icon, which must not be resampled.
+    pub fn snap_square(&self, center: Pos2, size: f32) -> Rect {
+        let k = self.pixels_per_point;
+        let px = (size * k).round();
+        let min = Pos2::new(
+            (center.x * k - px * 0.5).round() / k,
+            (center.y * k - px * 0.5).round() / k,
+        );
+        Rect::from_min_size(min, Vec2::splat(px / k))
     }
     #[inline]
     pub fn dt(&self) -> f32 {

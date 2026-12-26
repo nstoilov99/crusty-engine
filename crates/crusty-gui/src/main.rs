@@ -630,7 +630,6 @@ impl Editor {
             WindowEvent::RedrawRequested => {
                 renderer.text_mut().new_frame();
                 let size = renderer.window().inner_size();
-                let pixels_per_point = renderer.window().scale_factor() as f32;
                 let time = self
                     .mesh_start
                     .map(|t| t.elapsed().as_secs_f64())
@@ -649,7 +648,7 @@ impl Editor {
                 );
                 let input = RawInput {
                     screen_rect,
-                    pixels_per_point,
+                    pixels_per_point: 1.0, // lays out in pixels
                     time,
                     predicted_dt: dt,
                     modifiers: *modifiers,

@@ -34,7 +34,7 @@ pub struct ViewportPanelCtx<'a> {
     pub texture: Option<TextureId>,
     /// Output: desired render size in physical pixels (drives texture resize).
     pub viewport_size: &'a mut (u32, u32),
-    /// Output: image rect in screen-space pixels (camera input gating).
+    /// Output: image rect in points (camera input gating).
     pub viewport_rect: &'a mut Rect,
     /// Output: pointer is over the scene image.
     pub viewport_hovered: &'a mut bool,
@@ -70,7 +70,7 @@ pub struct StreamingOverlay {
     pub worst_ms: f32,
 }
 
-/// Render the viewport panel into `tab_rect` (physical pixels).
+/// Render the viewport panel into `tab_rect`.
 pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) {
     let rect = tab_rect;
     let opts = UiOptions {
@@ -101,14 +101,16 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
     );
 
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
+    // On whole points: at a scale of 1 the paint list is not snapped, so this
+    // is what lands the image on whole pixels there.
     let image_area = Rect::from_min_max(Pos2::new(rect.min.x, toolbar_rect.max.y), rect.max);
     let w = image_area.width().floor().max(1.0);
     let h = image_area.height().floor().max(1.0);
-    *ctx.viewport_size = (w as u32, h as u32);
     let image_rect = Rect::from_min_size(
         Pos2::new(image_area.min.x.floor(), image_area.min.y.floor()),
         Vec2::new(w, h),
     );
+    *ctx.viewport_size = ui.ctx().pixel_size(image_rect);
 
     if let Some(texture) = ctx.texture {
         ui.painter().paint_mut().push(PaintCmd::Image {
@@ -122,7 +124,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
         placeholder(ui, image_rect, s);
     }
 
-    // Camera input gating reads this rect in physical pixels.
     *ctx.viewport_rect = image_rect;
     // The scene image: where the camera, the gizmo and world clicks act.
     ui.record(

@@ -560,7 +560,6 @@ impl<A: DockApp> Shell<A> {
         };
         renderer.text_mut().new_frame();
         let size = renderer.window().inner_size();
-        let pixels_per_point = renderer.window().scale_factor() as f32;
         let time = self
             .start
             .map(|t| t.elapsed().as_secs_f64())
@@ -579,7 +578,7 @@ impl<A: DockApp> Shell<A> {
 
         let input = RawInput {
             screen_rect,
-            pixels_per_point,
+            pixels_per_point: 1.0, // lays out in pixels
             time,
             predicted_dt: dt,
             modifiers: self.modifiers,
@@ -1548,7 +1547,6 @@ impl<A: DockApp> Shell<A> {
 
         pw.renderer.text_mut().new_frame();
         let size = pw.renderer.window().inner_size();
-        let pixels_per_point = pw.renderer.window().scale_factor() as f32;
         let time = pw.start.elapsed().as_secs_f64();
         let dt = if pw.last_frame_time > 0.0 {
             (time - pw.last_frame_time).clamp(0.001, 0.1) as f32
@@ -1561,7 +1559,7 @@ impl<A: DockApp> Shell<A> {
         let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
         let input = RawInput {
             screen_rect,
-            pixels_per_point,
+            pixels_per_point: 1.0, // lays out in pixels
             time,
             predicted_dt: dt,
             modifiers,
@@ -1615,14 +1613,13 @@ impl<A: DockApp> Shell<A> {
 
         pw.renderer.text_mut().new_frame();
         let size = pw.renderer.window().inner_size();
-        let pixels_per_point = pw.renderer.window().scale_factor() as f32;
         let time = pw.start.elapsed().as_secs_f64();
         let width = size.width as f32;
         let height = size.height as f32;
         let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
         let input = RawInput {
             screen_rect,
-            pixels_per_point,
+            pixels_per_point: 1.0, // lays out in pixels
             time,
             predicted_dt: 1.0 / 60.0,
             modifiers,

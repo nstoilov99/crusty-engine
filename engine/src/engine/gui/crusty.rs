@@ -26,7 +26,7 @@ pub use crusty_gui::input::{Key, Modifiers, Shortcut, DOUBLE_CLICK_TIME, DRAG_TH
 #[cfg(feature = "editor")]
 use crusty_gui::math::Rounding;
 pub use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, TextureFilter};
+use crusty_gui::paint::{scale_to_pixels, PaintCmd, TextureFilter};
 pub use crusty_gui::paint::{Painter, TextureId};
 use crusty_gui::shell::input as shell_input;
 #[cfg(feature = "editor")]
@@ -47,26 +47,22 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use winit::event::WindowEvent;
+use winit::dpi::PhysicalPosition;
+use winit::event::{MouseScrollDelta, WindowEvent};
 
 /// Glyph shaper/atlas shared between the main-thread layout pass and the
 /// render-thread record pass.
 pub type SharedTextRenderer = Arc<Mutex<TextRenderer>>;
 
-/// Map the engine's [`EditorTheme`] tokens onto a crusty-gui [`Style`]. The
-/// runtime pixels_per_point is 1.0, so theme point values map 1:1 to
-/// crusty's physical pixels — the only scaling is the design system's own
-/// `metrics.ui_scale` (DESIGN.md ▸ Metrics & density: every metric is a base
-/// value × `ui_scale`, resolved at draw time). The theme carries *base*
-/// spacing/typography, so this is the single place the factor is applied —
-/// nothing downstream may scale again.
+/// Map the engine's [`EditorTheme`] tokens onto a crusty-gui [`Style`]. Both
+/// are in points. [`CrustyGui::request_scale`] is the one place where points
+/// become pixels, so nothing here or downstream may scale.
 #[cfg(feature = "editor")]
 pub fn style_from_theme(theme: &EditorTheme) -> Style {
     let p = &theme.palette;
     let m = &theme.metrics;
     let sp = &theme.spacing;
     let ty = &theme.typography;
-    let s = |base: f32| m.scaled(base);
 
     // Total mapping: every color, font, metric and radius of the crusty
     // Style is fed from a theme token. Only `motion` keeps crusty's Steel
@@ -97,36 +93,26 @@ pub fn style_from_theme(theme: &EditorTheme) -> Style {
     style.palette.popover_alpha = m.popover_alpha;
     style.palette.scrim_alpha = m.scrim_alpha;
 
-    style.spacing.item = s(sp.item_spacing_y);
-    style.spacing.padding = s(sp.window_margin);
-    style.spacing.button_padding = Vec2::new(s(sp.button_padding_x), s(sp.button_padding_y));
-    style.spacing.box_label_gap = s(m.spacing[2]);
+    style.spacing.item = sp.item_spacing_y;
+    style.spacing.padding = sp.window_margin;
+    style.spacing.button_padding = Vec2::new(sp.button_padding_x, sp.button_padding_y);
+    style.spacing.box_label_gap = m.spacing[2];
 
-    // Metric tokens: `border` and `edge_accent` are hairlines that must stay
-    // crisp, so they do NOT scale; everything geometric does.
     style.metrics.border = m.border;
     style.metrics.edge_accent = m.edge_accent;
-    style.metrics.row_height = s(m.row_height);
-    style.metrics.control_height = s(m.control_height);
-    style.metrics.indent = s(m.indent);
+    style.metrics.row_height = m.row_height;
+    style.metrics.control_height = m.control_height;
+    style.metrics.indent = m.indent;
 
-    style.rounding.small = Rounding::same(s(m.radius_small));
-    style.rounding.widget = Rounding::same(s(m.radius_widget));
-    style.rounding.panel = Rounding::same(s(m.radius_panel));
+    style.rounding.small = Rounding::same(m.radius_small);
+    style.rounding.widget = Rounding::same(m.radius_widget);
+    style.rounding.panel = Rounding::same(m.radius_panel);
 
-    style.fonts.body = s(ty.body);
+    style.fonts.body = ty.body;
     // `ui.heading` maps to `heading_large`.
-    style.fonts.title = s(ty.heading_large);
-    style.fonts.small = s(ty.caption);
-    style.fonts.mono = s(ty.mono);
-
-    style.sizes.checkbox = s(style.sizes.checkbox);
-    style.sizes.radio = s(style.sizes.radio);
-    style.sizes.slider_height = s(style.sizes.slider_height);
-    style.sizes.slider_track = s(style.sizes.slider_track);
-    style.sizes.slider_default_width = s(style.sizes.slider_default_width);
-    style.sizes.progress_height = s(style.sizes.progress_height);
-    style.sizes.progress_default_width = s(style.sizes.progress_default_width);
+    style.fonts.title = ty.heading_large;
+    style.fonts.small = ty.caption;
+    style.fonts.mono = ty.mono;
 
     style
 }
@@ -135,8 +121,8 @@ pub fn style_from_theme(theme: &EditorTheme) -> Style {
 /// [`GuiLayoutResult`](super::GuiLayoutResult). The paint list crosses to
 /// the render thread; the flags gate game input on the main thread.
 pub struct CrustyLayoutResult {
+    /// In physical pixels.
     pub paint: Vec<PaintCmd>,
-    pub screen_size: [f32; 2],
     pub wants_keyboard: bool,
     pub wants_pointer: bool,
     /// Pointer is held by a crusty floating layer / pressed widget / drag.
@@ -152,7 +138,14 @@ pub struct CrustyLayoutResult {
 pub struct CrustyGui {
     ctx: Context,
     text: SharedTextRenderer,
+    /// In physical pixels, as the window reports it.
     screen_size: [f32; 2],
+    /// Physical pixels per point. Panels lay out in points; input is divided
+    /// by this on the way in, and the paint list multiplied on the way out.
+    scale: f32,
+    /// A scale asked for while a button was held; applied at the next
+    /// [`layout`](Self::layout) without one.
+    pending_scale: Option<f32>,
 
     pointer_pos: Option<Pos2>,
     modifiers: Modifiers,
@@ -185,6 +178,8 @@ impl CrustyGui {
             ctx,
             text: Arc::new(Mutex::new(text)),
             screen_size,
+            scale: 1.0,
+            pending_scale: None,
             pointer_pos: None,
             modifiers: Modifiers::empty(),
             events: Vec::new(),
@@ -246,6 +241,7 @@ impl CrustyGui {
     pub fn handle_input(&mut self, input: &HostInput) -> bool {
         queue_input(
             input,
+            self.scale,
             shell_input::InputQueue {
                 pointer_pos: &mut self.pointer_pos,
                 modifiers: &mut self.modifiers,
@@ -257,6 +253,7 @@ impl CrustyGui {
     /// CPU-only UI pass: runs the context frame and returns the paint list
     /// plus input-gating flags. No GPU commands are recorded.
     pub fn layout(&mut self, ui_fn: impl FnOnce(&mut Ui)) -> CrustyLayoutResult {
+        self.apply_pending_scale();
         let now = clock::now();
         let dt = now
             .saturating_duration_since(self.last_frame)
@@ -265,13 +262,10 @@ impl CrustyGui {
         let time = clock::elapsed(self.start).as_secs_f64();
         self.last_frame = now;
 
-        let screen_rect = Rect::from_min_size(
-            Pos2::ZERO,
-            Vec2::new(self.screen_size[0], self.screen_size[1]),
-        );
+        let screen_rect = self.screen_rect();
         let input = RawInput {
             screen_rect,
-            pixels_per_point: 1.0,
+            pixels_per_point: self.scale,
             time,
             predicted_dt: dt,
             modifiers: self.modifiers,
@@ -283,11 +277,11 @@ impl CrustyGui {
             let mut text = self.text.lock();
             self.ctx.run_root(&mut text, screen_rect, ui_fn);
         }
-        let output = self.ctx.end_frame();
+        let mut output = self.ctx.end_frame();
+        scale_to_pixels(&mut output.paint, self.scale);
 
         CrustyLayoutResult {
             paint: output.paint,
-            screen_size: self.screen_size,
             wants_keyboard: output.wants_keyboard,
             wants_pointer: output.wants_pointer,
             owns_pointer: output.owns_pointer,
@@ -301,6 +295,64 @@ impl CrustyGui {
         if width > 0.0 && height > 0.0 {
             self.screen_size = [width, height];
         }
+    }
+
+    /// A position in the window from physical pixels to points. Every host
+    /// value that crosses into the UI goes through here or
+    /// [`handle_input`](Self::handle_input), nowhere else.
+    pub fn to_points(&self, pixels: Pos2) -> Pos2 {
+        Pos2::ZERO + self.size_to_points(pixels.to_vec2())
+    }
+
+    /// A size or offset from physical pixels to points.
+    pub fn size_to_points(&self, pixels: Vec2) -> Vec2 {
+        pixels * (1.0 / self.scale)
+    }
+
+    /// A position in the window from points to physical pixels.
+    pub fn to_pixels(&self, points: Pos2) -> Pos2 {
+        Pos2::ZERO + self.size_to_pixels(points.to_vec2())
+    }
+
+    /// A size or offset from points to physical pixels.
+    pub fn size_to_pixels(&self, points: Vec2) -> Vec2 {
+        points * self.scale
+    }
+
+    /// Draw the UI at `scale` physical pixels per point: the display scaling
+    /// of the window's monitor times the user's UI scale. Applied now, or if
+    /// a button is held at the next [`layout`](Self::layout) without one:
+    /// otherwise the slider that sets it would move away from under the
+    /// pointer. One call is enough.
+    pub fn request_scale(&mut self, scale: f32) {
+        self.pending_scale = Some(scale);
+        self.apply_pending_scale();
+    }
+
+    fn apply_pending_scale(&mut self) {
+        if self.ctx.input.pointer_down {
+            return;
+        }
+        let Some(scale) = self.pending_scale.take() else {
+            return;
+        };
+        if scale == self.scale {
+            return;
+        }
+        // The pointer has not moved, but its position in points has.
+        if let Some(pos) = &mut self.pointer_pos {
+            let k = self.scale / scale;
+            *pos = Pos2::new(pos.x * k, pos.y * k);
+            self.events.push(Event::PointerMoved(*pos));
+        }
+        self.scale = scale;
+        self.text.lock().set_pixels_per_point(scale);
+    }
+
+    /// The window's client area in points.
+    pub fn screen_rect(&self) -> Rect {
+        let [width, height] = self.screen_size;
+        Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height) * (1.0 / self.scale))
     }
 
     /// Drain files dropped from the OS this frame.
@@ -333,12 +385,20 @@ impl CrustyGui {
 
 /// [`CrustyGui::handle_input`] on its parts: `input` as the UI's queue
 /// takes it.
-fn queue_input(input: &HostInput, mut queue: shell_input::InputQueue<'_>) -> bool {
+fn queue_input(input: &HostInput, scale: f32, mut queue: shell_input::InputQueue<'_>) -> bool {
     match input {
-        HostInput::CursorMoved { x, y } => queue.cursor_moved(Pos2::new(*x, *y)),
+        HostInput::CursorMoved { x, y } => queue.cursor_moved(Pos2::new(*x / scale, *y / scale)),
         HostInput::CursorLeft => queue.cursor_left(),
         HostInput::MouseButton { button, pressed } => queue.button(*button, *pressed),
         HostInput::Modifiers(state) => queue.set_modifiers(*state),
+        // A pixel delta is physical; the UI scrolls in points.
+        HostInput::Wheel(MouseScrollDelta::PixelDelta(p)) => {
+            let scale = f64::from(scale);
+            queue.scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                p.x / scale,
+                p.y / scale,
+            )))
+        }
         HostInput::Wheel(delta) => queue.scroll(*delta),
         HostInput::Key {
             logical,
@@ -553,10 +613,16 @@ mod tests {
 
     /// The UI events a sequence of inputs becomes.
     fn queued(inputs: &[HostInput]) -> Vec<Event> {
+        queued_at(inputs, 1.0)
+    }
+
+    /// [`queued`] at `scale` physical pixels per point.
+    fn queued_at(inputs: &[HostInput], scale: f32) -> Vec<Event> {
         let (mut pointer, mut modifiers, mut events) = (None, Modifiers::empty(), Vec::new());
         for input in inputs {
             queue_input(
                 input,
+                scale,
                 shell_input::InputQueue {
                     pointer_pos: &mut pointer,
                     modifiers: &mut modifiers,
@@ -575,6 +641,26 @@ mod tests {
             pressed,
             repeat: false,
         }
+    }
+
+    #[test]
+    fn pixels_scroll_the_same_distance_at_every_scale() {
+        let pixels = HostInput::Wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            0.0, 40.0,
+        )));
+        let lines = HostInput::Wheel(MouseScrollDelta::LineDelta(0.0, 2.0));
+        let scroll = |events: Vec<Event>| match events.as_slice() {
+            [Event::Scroll(delta)] => *delta,
+            other => panic!("unexpected {other:?}"),
+        };
+        let at_one = scroll(queued_at(std::slice::from_ref(&pixels), 1.0));
+        let at_two = scroll(queued_at(std::slice::from_ref(&pixels), 2.0));
+        assert_eq!(at_two.y * 2.0, at_one.y);
+        // A line delta has no unit, so it is the same at every scale.
+        assert_eq!(
+            scroll(queued_at(std::slice::from_ref(&lines), 2.0)),
+            scroll(queued_at(std::slice::from_ref(&lines), 1.0))
+        );
     }
 
     #[test]
@@ -677,8 +763,24 @@ mod tests {
                 modifiers: &mut modifiers,
                 events: &mut events,
             };
-            assert!(!queue_input(&input, queue));
+            assert!(!queue_input(&input, 1.0, queue));
         }
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn the_pointer_arrives_in_points() {
+        let (mut pointer, mut modifiers, mut events) = (None, Modifiers::empty(), Vec::new());
+        queue_input(
+            &HostInput::CursorMoved { x: 300.0, y: 150.0 },
+            1.5,
+            shell_input::InputQueue {
+                pointer_pos: &mut pointer,
+                modifiers: &mut modifiers,
+                events: &mut events,
+            },
+        );
+        assert_eq!(pointer, Some(Pos2::new(200.0, 100.0)));
+        assert!(matches!(events[..], [Event::PointerMoved(at)] if at == Pos2::new(200.0, 100.0)));
     }
 }
