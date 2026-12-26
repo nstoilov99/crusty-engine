@@ -77,7 +77,7 @@ pub struct DeferredRenderer {
     grid_render_pass: Arc<RenderPass>,
     grid_present_render_pass: Option<Arc<RenderPass>>,
     plankton_system: PlanktonSystem,
-    skin_binds: SkinBindCache,
+    mesh_sets: MeshSetCache,
     frame_uniforms: FrameUniformRing,
     /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -89,13 +89,13 @@ pub struct DeferredRenderer {
 /// Rebuilt only when a region's identity changes (ring growth): no per-frame
 /// descriptor allocation.
 #[derive(Default)]
-struct PassSkinBind {
+struct PassMeshSet {
     /// (buffer ptr, byte offset) of the palette + instance regions each
     /// cached set binds.
     sets: [Option<([(usize, u64); 2], Arc<DescriptorSet>)>; FRAME_SLOTS],
 }
 
-impl PassSkinBind {
+impl PassMeshSet {
     /// This slot's (cached) set-0 descriptor set for
     /// `region` + `instances`.
     fn bind(
@@ -131,9 +131,9 @@ impl PassSkinBind {
     }
 }
 
-struct SkinBindCache {
-    geometry: PassSkinBind,
-    shadow: PassSkinBind,
+struct MeshSetCache {
+    geometry: PassMeshSet,
+    shadow: PassMeshSet,
     /// One identity matrix — bound when a frame carries no palette ring
     /// (tests, tools); static meshes still render via `palette_base = 0`.
     identity_region: Subbuffer<[[f32; 16]]>,
@@ -150,7 +150,7 @@ struct SkinBindCache {
     saw_palette_frame: bool,
 }
 
-impl SkinBindCache {
+impl MeshSetCache {
     fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
         let identity_region = vulkano::buffer::Buffer::from_iter(
             allocator.clone(),
@@ -183,8 +183,8 @@ impl SkinBindCache {
             }],
         )?;
         Ok(Self {
-            geometry: PassSkinBind::default(),
-            shadow: PassSkinBind::default(),
+            geometry: PassMeshSet::default(),
+            shadow: PassMeshSet::default(),
             identity_region,
             identity_instances,
             fallback_slot: 0,
@@ -614,7 +614,7 @@ impl DeferredRenderer {
         )?;
         let default_material_set = default_material.descriptor_set.clone();
 
-        let skin_binds = SkinBindCache::new(&allocator)?;
+        let mesh_sets = MeshSetCache::new(&allocator)?;
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
@@ -651,7 +651,7 @@ impl DeferredRenderer {
             grid_render_pass,
             grid_present_render_pass,
             plankton_system,
-            skin_binds,
+            mesh_sets,
             frame_uniforms,
             ssao_frame_sets,
             lighting_frame_sets,
@@ -845,7 +845,7 @@ impl DeferredRenderer {
     ) -> Result<(usize, Arc<DescriptorSet>, Arc<DescriptorSet>), Box<dyn std::error::Error>> {
         let (region, instances, slot) = match palette {
             Some(p) => {
-                self.skin_binds.saw_palette_frame = true;
+                self.mesh_sets.saw_palette_frame = true;
                 (p.region.clone(), p.instances.clone(), p.slot)
             }
             None => {
@@ -854,15 +854,15 @@ impl DeferredRenderer {
                 // a `None` frame after palette frames could rewrite uniforms
                 // still referenced by an in-flight frame 1-3 slots back.
                 debug_assert!(
-                    !self.skin_binds.saw_palette_frame,
+                    !self.mesh_sets.saw_palette_frame,
                     "palette-less frame after palette-bearing frames: \
                      fallback slot rotation is not fence-synchronized"
                 );
-                self.skin_binds.fallback_slot = (self.skin_binds.fallback_slot + 1) % FRAME_SLOTS;
+                self.mesh_sets.fallback_slot = (self.mesh_sets.fallback_slot + 1) % FRAME_SLOTS;
                 (
-                    self.skin_binds.identity_region.clone(),
-                    self.skin_binds.identity_instances.clone(),
-                    self.skin_binds.fallback_slot,
+                    self.mesh_sets.identity_region.clone(),
+                    self.mesh_sets.identity_instances.clone(),
+                    self.mesh_sets.fallback_slot,
                 )
             }
         };
@@ -870,7 +870,7 @@ impl DeferredRenderer {
         let uniforms = self.frame_uniforms.buffer(slot);
         let geom_layout = self.geometry_pass.layout().set_layouts()[0].clone();
         let shadow_layout = self.shadow_pass.layout().set_layouts()[0].clone();
-        let geom_set = self.skin_binds.geometry.bind(
+        let geom_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
             geom_layout,
             slot,
@@ -878,7 +878,7 @@ impl DeferredRenderer {
             &instances,
             uniforms,
         )?;
-        let shadow_set = self.skin_binds.shadow.bind(
+        let shadow_set = self.mesh_sets.shadow.bind(
             &self.descriptor_set_allocator,
             shadow_layout,
             slot,
