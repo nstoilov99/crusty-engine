@@ -308,9 +308,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 #[cfg(feature = "editor-debug")]
                 {
                     ui.separator();
-                    if ui.menu_item("Icon Inspector") {
-                        action = MenuAction::ToggleIconInspector;
-                    }
                     if ui.menu_item("Widget Showcase") {
                         action = MenuAction::ToggleShowcase;
                     }

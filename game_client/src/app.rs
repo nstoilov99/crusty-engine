@@ -3030,15 +3030,6 @@ impl App {
                     .push(LogMessage::info(format!("World streaming: {mode}")));
             }
             #[cfg(feature = "editor-debug")]
-            MenuAction::ToggleIconInspector => {
-                // Icon Inspector was a secondary-window tool tied to the old
-                // UI runtime; removed along with that runtime.
-                self.push_action_unavailable(
-                    "Icon Inspector",
-                    "the inspector window is not available in this build",
-                );
-            }
-            #[cfg(feature = "editor-debug")]
             MenuAction::ToggleShowcase => {
                 self.push_action_unavailable(
                     "Widget Showcase",

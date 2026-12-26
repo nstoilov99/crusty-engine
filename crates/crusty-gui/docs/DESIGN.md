@@ -135,10 +135,9 @@ counts. Mono everywhere a number can change width — it stops layout jitter.
 
 ## Iconography
 
-White-source icons tinted at draw time (existing pipeline): chrome states
-default #C0C4CC / hover #E6E8EC / active #FFFFFF / disabled #60646C / accent = `accent_active`.
-Typed icons + tile edges share `type_colors`. The logo renders in chrome as a flat single-tint
-glyph; full-color crab only on splash/about.
+The editor's icons, their palette and when they are tinted: `docs/editor-ui-style.md` in the
+engine. Tile edges use `type_colors`. The logo renders in chrome as a flat single-tint glyph;
+full-color crab only on splash/about.
 
 ## Do / Don't
 

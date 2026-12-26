@@ -73,8 +73,8 @@ pub fn load_texture(
     Ok((image_view, sampler))
 }
 
-/// Uploads image data from CPU to GPU. `data` holds every mip level of the
-/// image, one after the other, the largest first.
+/// Uploads the data of an uncompressed 2D image from CPU to GPU. `data` holds
+/// every mip level of the image, one after the other, the largest first.
 pub fn upload_texture_data(
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
