@@ -249,6 +249,10 @@ fn check(
     dirs: &Dirs,
     Mode { bless, images }: Mode,
 ) -> Result<bool, String> {
+    if actual.is_empty() {
+        println!("  FAILED  the run captured no frame");
+        return Ok(false);
+    }
     let mut passed = true;
     let mut fail = |lines: Vec<String>| {
         passed &= lines.is_empty();
@@ -338,9 +342,6 @@ fn check_counters(actual: &[FrameCounters], dirs: &Dirs, bless: bool) -> Result<
 fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> {
     let mut lines = Vec::new();
     for (name, limit) in &scenario.limits {
-        if actual.is_empty() {
-            lines.push(format!("{name} has a limit, and no frame was captured"));
-        }
         for FrameCounters {
             frame, counters, ..
         } in actual
@@ -930,6 +931,8 @@ mod tests {
                 assert_eq!(check(&scenario, &counters, &dirs, mode), Ok(passes));
             }
         }
+        // Nothing captured is nothing compared.
+        assert_eq!(check(&scenario, &[], &dirs, VERIFY), Ok(false));
         assert_eq!(read_png(&golden).ok(), Some(grey(50)));
         let left = entries(&dirs.golden).expect("a folder");
         assert_eq!(left, ["frame_00000.png", "frame_00009.png"]);
