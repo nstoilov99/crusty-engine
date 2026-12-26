@@ -100,31 +100,31 @@ impl<S: BlockSource> GeometryPool<S> {
         })
     }
 
-    /// Room for a mesh, in the oldest block that has it. A mesh larger than a
-    /// block gets one of its own.
+    /// Room for a mesh with triangles, in the oldest block that has it. A mesh
+    /// larger than a block gets one of its own, of its own size.
     pub fn allocate(
         self: &Arc<Self>,
         vertex_count: u32,
         index_count: u32,
     ) -> Result<PoolRange<S>, S::Error> {
-        // An empty mesh still needs a place of its own to give back.
-        let [vertices, indices] = [vertex_count.max(1), index_count.max(1)];
         let mut guard = self.lock();
         let (next, blocks) = &mut *guard;
         let found = blocks.iter().find_map(|(&number, entry)| {
             Some((
                 number,
-                entry.vertices.find(vertices)?,
-                entry.indices.find(indices)?,
+                entry.vertices.find(vertex_count)?,
+                entry.indices.find(index_count)?,
             ))
         });
         let (block_number, first_vertex, first_index) = match found {
             Some(found) => found,
             None => {
-                let size = [
-                    self.block_size[0].max(vertices),
-                    self.block_size[1].max(indices),
-                ];
+                let fits = vertex_count <= self.block_size[0] && index_count <= self.block_size[1];
+                let size = if fits {
+                    self.block_size
+                } else {
+                    [vertex_count, index_count]
+                };
                 let entry = Entry {
                     block: self.source.create(size[0], size[1])?,
                     vertices: FreeList::new(size[0]),
@@ -137,8 +137,8 @@ impl<S: BlockSource> GeometryPool<S> {
             }
         };
         let entry = blocks.get_mut(&block_number).expect("found above");
-        entry.vertices.take(first_vertex, vertices);
-        entry.indices.take(first_index, indices);
+        entry.vertices.take(first_vertex, vertex_count);
+        entry.indices.take(first_index, index_count);
         Ok(PoolRange {
             pool: self.clone(),
             block: entry.block.clone(),
@@ -168,10 +168,8 @@ impl<S: BlockSource> Drop for PoolRange<S> {
         };
         entry
             .vertices
-            .give_back(self.first_vertex, self.vertex_count.max(1));
-        entry
-            .indices
-            .give_back(self.first_index, self.index_count.max(1));
+            .give_back(self.first_vertex, self.vertex_count);
+        entry.indices.give_back(self.first_index, self.index_count);
         if entry.vertices.is_unused() && entry.indices.is_unused() {
             blocks.remove(&self.block_number);
         }
@@ -251,7 +249,7 @@ mod tests {
         let small = allocate(&pool, 1, 1);
         let large = allocate(&pool, 250, 30);
         assert_ne!(large.block_number, small.block_number);
-        assert_eq!(large.block, [250, 300]);
+        assert_eq!(large.block, [250, 30]);
         drop(large);
         assert_eq!(pool.block_count(), 1);
     }

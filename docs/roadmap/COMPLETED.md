@@ -4517,7 +4517,7 @@ of them.
   goes. No frame counter, no time-out.
 - **Uploads** wait in the `GeometryStore`, not in a packet, so a dropped packet
   loses none. They hold their mesh weakly: one that is unloaded before its copy
-  is not copied. Staging memory is one buffer per mesh, freed once the copy's
+  is not copied. Staging memory is each mesh's own and freed once the copy's
   fence has signalled.
 - **`cargo xtask smoke` has a third run,** `world`: the game with the greybox
   scene, whose cells are streamed out and in again while it draws.
@@ -4532,34 +4532,30 @@ of the scenes fills one. The space is there for the next meshes.
 **Decisions**
 
 - **The copy is a submission of its own,** just before the frame's, and not a part
-  of the frame's command buffer as planned. vulkano makes a copied range visible
-  only to draws in the same command buffer. A mesh that is culled in the frame
-  that uploads it is drawn first by a later one, and nothing would connect the
-  two. The copy now ends with a barrier that covers all later vertex and index
-  reads.
-- **`ash` is a direct dependency now.** vulkano submits only command buffers of
-  its own builder, which cannot record that barrier. `ash` was in the tree
-  already, under vulkano, in the same version.
+  of the frame's command buffer as planned. So it also runs for a frame that is
+  not drawn, and the renderer knows nothing of it. Later submissions see the
+  copy, because vulkano starts each command buffer with a barrier for the buffer
+  ranges it uses.
 - **A preview leaves out a mesh whose copy is not done.** It may be submitted
   before the frame that makes the copy. The mesh appears a frame or two later.
 
 | Acceptance | |
 |---|---|
 | Images unchanged, byte for byte | ✅ All scenarios; only the memory counter moved |
-| No reuse while a packet, a preview or a frame holds the range | ✅ Test: a range is free only after its last holder |
+| No reuse while a packet, a preview or a frame holds the range | ✅ Test that a range is free only after its last holder. That each of them holds it until the GPU is done was checked by reading (#60) |
 | A range given to another mesh while its upload waits ends with the second mesh | ✅ Test on a device, read back |
 | Staging memory is not reused early | ✅ It is never reused: freed after its fence |
 | No overlap in a long random run; an emptied block is given back | ✅ Tests, 20,000 steps |
 | The greybox world loaded, drawn and unloaded twice gives its bytes back | ✅ `streaming_acceptance` |
-| A smoke run that streams cells, with the validation layer | ✅ 47 cells in and 18 out, no message |
+| A smoke run that streams cells, with the validation layer | ✅ 47 cells in and 18 out, no message, nothing refused. The layer's synchronisation checks are off, as in every run |
 
 **Review:** independent agents read both branches before they were merged, and the
 PRs had the usual three reviewers.
 
 **Deferred ledger**
 
-- **A minimised window keeps the meshes of its last three frames** until it draws
-  again, because their packets wait in the fence slots.
+- **A minimised window keeps the meshes of its last frames** until it draws again:
+  three packets of the main window, one frame's previews of a float window.
 - **Gaps are not closed.** A block with one small mesh left in it stays. Out of
   scope for M14; `verify`'s memory counter would show it.
 

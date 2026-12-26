@@ -25,11 +25,11 @@ deterministic packaged smoke test. Runbook: `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 ## Smoke run (no human at the keyboard)
 
 ```bash
-cargo xtask smoke     # the game and the editor, each in a real window; exit 0 = both passed
+cargo xtask smoke     # the game, a streamed world and the editor, each in a real window; exit 0 = all passed
 cargo xtask verify    # headless scenarios against golden images; exit 0 = all match
 ```
 
-`smoke` builds both clients, runs each for 120 frames with one resize under
+`smoke` builds both clients, does three runs, each for 120 frames with one resize under
 the validation layer, and ends them itself. On Linux the window is on a
 virtual display (`xvfb-run`, lavapipe), so it needs no screen; on Windows it
 opens two windows on the desktop, one after the other, and needs the

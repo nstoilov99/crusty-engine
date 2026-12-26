@@ -434,6 +434,17 @@ impl RenderThread {
             let mut palette_guard =
                 PaletteSlotGuard::new(&palette_sync, &gpu.device, slot, packet.frame_number);
 
+            // The frame may draw every mesh its packet holds. Before the image is
+            // acquired: one that is not presented is lost to the swapchain.
+            if let Err(e) = gpu
+                .geometry
+                .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
+            {
+                fault!(health, "render_thread: mesh upload failed: {e}");
+                ack.fail(format!("mesh upload failed: {e}"));
+                continue;
+            }
+
             // `present_to` is `None` for the offscreen target.
             type Output = (
                 Option<(Arc<Swapchain>, u32)>,
@@ -579,16 +590,6 @@ impl RenderThread {
             // Its UI and previews have no marks: the times would look complete.
             if is_editor && timer.is_some() {
                 ack.fail("an editor frame cannot be timed".into());
-                continue;
-            }
-
-            // The frame may draw every mesh its packet holds.
-            if let Err(e) = gpu
-                .geometry
-                .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
-            {
-                fault!(health, "render_thread: mesh upload failed: {e}");
-                ack.fail(format!("mesh upload failed: {e}"));
                 continue;
             }
 

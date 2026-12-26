@@ -70,7 +70,8 @@ impl<T> InFlight<T> {
         Self { fence, held }
     }
 
-    /// Blocks until the GPU is done, or for `timeout` at most.
+    /// Blocks until the GPU is done. An error after `timeout`, but not before
+    /// the queue is idle: vulkano gives the frame up and waits for that.
     pub fn wait(&self, timeout: Option<Duration>) -> Result<(), Validated<VulkanError>> {
         self.fence.wait(timeout)
     }

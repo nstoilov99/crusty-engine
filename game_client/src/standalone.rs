@@ -747,6 +747,9 @@ impl StandaloneApp {
         let output = self.world_streamer.update_streaming(center, &mut ctx);
         if let Some(smoke) = &mut self.smoke {
             smoke.streamed(self.world_streamer.resident_cells());
+            if let Some(why) = self.world_streamer.recent_warnings().next() {
+                smoke.fail(format!("streamer: {why}"));
+            }
         }
         if let Some(event) = output.zone_changed {
             println!(

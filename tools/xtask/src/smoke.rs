@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn both_builds_are_run() {
+    fn the_game_runs_twice_and_the_editor_once() {
         let builds: Vec<&[&str]> = RUNS.iter().map(|run| run.features).collect();
         assert_eq!(builds, [&[][..], &[][..], &["editor"][..]]);
     }

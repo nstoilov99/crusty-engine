@@ -14,7 +14,8 @@
 //!   (`RenderHealth`: most of its failures reach nobody otherwise);
 //! - the window took another size, a swapchain of that size was made for
 //!   it, and frames were presented to that swapchain;
-//! - when the game shows a streamed world, cells of it were unloaded. The
+//! - when the game shows a streamed world, cells of it were unloaded and
+//!   others loaded after that, and the streamer had nothing to warn of. The
 //!   run moves the point the world is streamed around, not the camera.
 //!
 //! With `--validate`, a validation error fails the run as any other run
@@ -128,6 +129,8 @@ struct Cells {
     resident: HashSet<IVec2>,
     loads: usize,
     unloads: usize,
+    /// Loads after the first unload: they can get a freed place.
+    reloads: usize,
 }
 
 /// A swapchain the render thread made after the window was asked to resize.
@@ -169,7 +172,11 @@ impl Smoke {
     #[cfg_attr(feature = "editor", allow(dead_code))] // only the game streams its smoke run
     pub fn streamed(&mut self, resident: HashSet<IVec2>) {
         let cells = self.world.get_or_insert_with(Cells::default);
-        cells.loads += resident.difference(&cells.resident).count();
+        let loaded = resident.difference(&cells.resident).count();
+        cells.loads += loaded;
+        if cells.unloads > 0 {
+            cells.reloads += loaded;
+        }
         cells.unloads += cells.resident.difference(&resident).count();
         cells.resident = resident;
     }
@@ -243,8 +250,8 @@ impl Smoke {
         }
         let streamed = match &self.world {
             None => String::new(),
-            Some(Cells { unloads: 0, .. }) => {
-                return Err("smoke: no cell of the world was unloaded".into());
+            Some(Cells { reloads: 0, .. }) => {
+                return Err("smoke: no cell of the world went out and another in".into());
             }
             Some(cells) => format!(
                 "; {} cells were streamed in and {} out",
@@ -434,20 +441,23 @@ mod tests {
     }
 
     #[test]
-    fn a_world_has_to_lose_a_cell() {
-        // One cell stays, another comes at frame 10 and goes at frame 20.
+    fn a_world_has_to_lose_a_cell_and_get_one() {
+        // One cell stays, another comes, goes at frame 20 and is back at 30.
         let done = run_through(|frame| {
             let mut cells = HashSet::from([IVec2::ZERO]);
-            cells.extend((10..20).contains(&frame).then_some(IVec2::X));
+            cells.extend((!(20..30).contains(&frame)).then_some(IVec2::X));
             cells
         })
         .expect("passes");
         assert!(
-            done.ends_with("; 2 cells were streamed in and 1 out"),
+            done.ends_with("; 3 cells were streamed in and 1 out"),
             "{done}"
         );
-        let error = run_through(|_| HashSet::from([IVec2::ZERO])).expect_err("nothing goes");
-        assert!(error.contains("no cell"), "{error}");
+        let still = run_through(|_| HashSet::from([IVec2::ZERO]));
+        assert!(still.expect_err("nothing goes").contains("no cell"));
+        let emptied =
+            run_through(|frame| (frame < 20).then_some(IVec2::ZERO).into_iter().collect());
+        assert!(emptied.expect_err("nothing comes").contains("no cell"));
     }
 
     /// Far enough that the cells around the start go, and back again.

@@ -15,14 +15,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::CommandBufferAllocator;
 use vulkano::command_buffer::{
-    AutoCommandBufferBuilder, CommandBuffer, CommandBufferBeginInfo, CommandBufferLevel,
-    CommandBufferUsage, CopyBufferInfoTyped, PrimaryAutoCommandBuffer, RecordingCommandBuffer,
+    AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, CopyBufferInfoTyped,
+    PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
 };
-use vulkano::device::{DeviceOwned, Queue};
+use vulkano::device::Queue;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-use vulkano::sync::fence::{Fence, FenceCreateInfo};
-use vulkano::sync::{AccessFlags, DependencyInfo, MemoryBarrier, PipelineStages};
-use vulkano::{DeviceSize, VulkanError, VulkanObject};
+use vulkano::sync::future::{FenceSignalFuture, NowFuture};
+use vulkano::sync::GpuFuture;
+use vulkano::DeviceSize;
 
 /// Vertices and indices of a block: 20 and 4 MiB.
 const BLOCK_SIZE: [u32; 2] = [1 << 18, 1 << 20];
@@ -130,11 +130,12 @@ struct Waiting {
     indices: Subbuffer<[u32]>,
 }
 
-/// Copies the GPU may still be making. Holds what they read and write.
+type Done = FenceSignalFuture<CommandBufferExecFuture<NowFuture>>;
+
+/// Copies the GPU may still be making, and the meshes whose place they fill.
 struct Running {
-    done: Fence,
+    done: Done,
     copies: Vec<(Arc<MeshGeometry>, Waiting)>,
-    _commands: CommandBuffer,
 }
 
 #[derive(Default)]
@@ -210,7 +211,7 @@ impl GeometryStore {
         queue: &Arc<Queue>,
         commands: Arc<dyn CommandBufferAllocator>,
     ) -> Result<(), Box<dyn Error>> {
-        self.finish_uploads()?;
+        self.finish_uploads();
         let mut uploads = self.lock();
         let copies: Vec<(Arc<MeshGeometry>, Waiting)> = std::mem::take(&mut uploads.waiting)
             .into_iter()
@@ -220,12 +221,8 @@ impl GeometryStore {
             return Ok(());
         }
         match submit(&copies, queue, commands) {
-            Ok((done, commands)) => {
-                uploads.running.push(Running {
-                    done,
-                    copies,
-                    _commands: commands,
-                });
+            Ok(done) => {
+                uploads.running.push(Running { done, copies });
                 Ok(())
             }
             Err(e) => {
@@ -238,20 +235,17 @@ impl GeometryStore {
     }
 
     /// Lets go of the staging memory of the copies the GPU has finished.
-    pub fn finish_uploads(&self) -> Result<(), Box<dyn Error>> {
-        let mut uploads = self.lock();
-        let mut still_running = Vec::new();
-        for running in std::mem::take(&mut uploads.running) {
-            if running.done.is_signaled()? {
+    fn finish_uploads(&self) {
+        self.lock().running.retain(|running| {
+            // One that cannot be asked may still be running.
+            let done = matches!(running.done.is_signaled(), Ok(true));
+            if done {
                 for (mesh, _) in &running.copies {
                     mesh.uploaded.store(true, Ordering::Release);
                 }
-            } else {
-                still_running.push(running);
             }
-        }
-        uploads.running = still_running;
-        Ok(())
+            !done
+        });
     }
 
     fn lock(&self) -> MutexGuard<'_, Uploads> {
@@ -259,79 +253,48 @@ impl GeometryStore {
     }
 }
 
-/// Records and submits the copies.
-///
-/// Not through vulkano's `AutoCommandBufferBuilder`: it would make a mesh
-/// visible only to draws in the same command buffer. A mesh that is culled in
-/// the frame that uploads it is first drawn by a later one, and vulkano does
-/// not connect the two, because the render thread declares each frame finished
-/// right after its flush. The barrier here covers everything submitted later.
+/// Records and submits the copies. Frames and previews that are submitted later
+/// see them: vulkano starts a command buffer with a barrier for every buffer
+/// range it uses.
 fn submit(
     copies: &[(Arc<MeshGeometry>, Waiting)],
     queue: &Arc<Queue>,
     allocator: Arc<dyn CommandBufferAllocator>,
-) -> Result<(Fence, CommandBuffer), Box<dyn Error>> {
-    let mut commands = RecordingCommandBuffer::new(
+) -> Result<Done, Box<dyn Error>> {
+    let mut commands = AutoCommandBufferBuilder::primary(
         allocator,
         queue.queue_family_index(),
-        CommandBufferLevel::Primary,
-        CommandBufferBeginInfo {
-            usage: CommandBufferUsage::OneTimeSubmit,
-            ..Default::default()
-        },
+        CommandBufferUsage::OneTimeSubmit,
     )?;
     for (mesh, waiting) in copies {
         let range = &mesh.range;
-        let vertices = range
-            .block
-            .vertices
-            .clone()
-            .slice(part(range.first_vertex, range.vertex_count));
-        let indices = range
-            .block
-            .indices
-            .clone()
-            .slice(part(range.first_index, range.index_count));
-        // SAFETY: nobody reads the range before the barrier below, because the
-        // last reader of the mesh that had it before let go of it; the ranges
-        // of two meshes do not overlap.
-        unsafe {
-            commands.copy_buffer(
-                &CopyBufferInfoTyped::buffers(waiting.vertices.clone(), vertices).into(),
-            )?;
-            commands.copy_buffer(
-                &CopyBufferInfoTyped::buffers(waiting.indices.clone(), indices).into(),
-            )?;
-        }
+        commands
+            .copy_buffer(CopyBufferInfoTyped::buffers(
+                waiting.vertices.clone(),
+                range
+                    .block
+                    .vertices
+                    .clone()
+                    .slice(part(range.first_vertex, range.vertex_count)),
+            ))?
+            .copy_buffer(CopyBufferInfoTyped::buffers(
+                waiting.indices.clone(),
+                range
+                    .block
+                    .indices
+                    .clone()
+                    .slice(part(range.first_index, range.index_count)),
+            ))?;
     }
-    let written = MemoryBarrier {
-        src_stages: PipelineStages::ALL_TRANSFER,
-        src_access: AccessFlags::TRANSFER_WRITE,
-        dst_stages: PipelineStages::VERTEX_INPUT,
-        dst_access: AccessFlags::VERTEX_ATTRIBUTE_READ | AccessFlags::INDEX_READ,
-        ..Default::default()
-    };
-    // SAFETY: a barrier has no requirement beyond what vulkano checks here.
-    let commands = unsafe {
-        commands.pipeline_barrier(&DependencyInfo {
-            memory_barriers: [written].into_iter().collect(),
-            ..Default::default()
-        })?;
-        commands.end()?
-    };
-    let done = Fence::new(queue.device().clone(), FenceCreateInfo::default())?;
-    let handles = [commands.handle()];
-    let info = ash::vk::SubmitInfo::default().command_buffers(&handles);
-    let fns = queue.device().fns();
+    let commands = commands.build()?;
     let _submit_guard = lock_queue_submit();
-    // vulkano submits only what its builder made. SAFETY: `with` locks the
-    // queue, and `Running` keeps the command buffer, the staging memory and the
-    // ranges until the fence signals.
-    queue
-        .with(|_locked| unsafe { (fns.v1_0.queue_submit)(queue.handle(), 1, &info, done.handle()) })
-        .result()
-        .map_err(VulkanError::from)?;
-    Ok((done, commands))
+    let done = commands
+        .execute(queue.clone())?
+        .then_signal_fence_and_flush()?;
+    // SAFETY: flushed above. As after every frame's flush, vulkano is to let
+    // later submissions use the blocks while this one runs.
+    unsafe { done.signal_finished() };
+    Ok(done)
 }
 
 fn part(first: u32, count: u32) -> std::ops::Range<DeviceSize> {
@@ -373,14 +336,11 @@ mod tests {
                 .wait(Some(Duration::from_secs(60)))
                 .expect("done");
         }
-        gpu.geometry.finish_uploads().expect("finished");
+        gpu.geometry.finish_uploads();
     }
 
     /// The mesh's part of its block, read back from the GPU.
     fn read_back(gpu: &GpuContext, mesh: &MeshGeometry) -> (Vec<[f32; 3]>, Vec<u32>) {
-        use vulkano::command_buffer::PrimaryCommandBufferAbstract;
-        use vulkano::sync::GpuFuture;
-
         fn target<T: BufferContents>(gpu: &GpuContext, len: u32) -> Subbuffer<[T]> {
             Buffer::new_slice(
                 gpu.memory_allocator.clone(),

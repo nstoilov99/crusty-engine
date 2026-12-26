@@ -1138,7 +1138,7 @@ pub struct EntityRef {
 
 - **Run it.** `cargo xtask smoke` builds the game and the editor and runs
   the game, the game with a streamed world, and the editor in a window with
-  `--smoke --validate`. It exits 0 when both passed, 1
+  `--smoke --validate`. It exits 0 when all passed, 1
   when a run failed and 2 when it could not run at all (a failed build, no
   `xvfb-run`). On Linux it needs `xvfb` and `libxkbcommon-x11-0`; winit
   loads the second at run time, so the build does not ask for it.
@@ -1362,10 +1362,10 @@ pub struct EntityRef {
   GPU is done. Its range of the shared block goes to the next mesh as soon as the
   last holder drops it. vulkano keeps the block alive, not the range, so a holder
   that lets go early draws another mesh's triangles, and nothing reports it.
-- **Upload with a barrier of your own.** vulkano's builder orders a copy only
-  before the commands after it in the same command buffer. Between two
-  submissions it relies on the futures, which the render thread ends right after
-  each flush. `geometry_store.rs` shows how.
+- **A copy needs no barrier of yours.** vulkano starts every command buffer with
+  one for each buffer range it uses, against all that was submitted before to
+  the queue. That holds for what vulkano records and tracks itself; it does not
+  order the CPU's writes, which the rule above is about.
 
 ## Local Server Gotchas (M12.5)
 
