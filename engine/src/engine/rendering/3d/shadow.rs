@@ -75,7 +75,8 @@ pub fn create_shadow_sampler(
 
 /// Texels along each side of the shadow map.
 pub const SHADOW_MAP_SIZE: u32 = 2048;
-/// What the shadow map covers, in metres, across and along the light.
+/// What the shadow map covers, in metres: this much across the light, and this
+/// much to either side of the camera along it.
 const SHADOW_BOX: f64 = 100.0;
 
 /// Camera-relative position to the clip space of the shadow map, for light that
