@@ -12,7 +12,7 @@ use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Transform};
+use rust_engine::engine::ecs::components::{active_camera, Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
@@ -8216,30 +8216,30 @@ impl App {
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
 
-        for (entity, (_transform, camera)) in world.query::<(&Transform, &Camera)>().iter() {
-            if !camera.active {
-                continue;
-            }
-            let render_mat = cache.get_render(entity);
-
-            let pos = render_mat.w_axis.truncate();
-            let forward = glam::Vec3::new(
-                -render_mat.z_axis.x,
-                -render_mat.z_axis.y,
-                -render_mat.z_axis.z,
-            );
-
-            self.editor.viewport.camera.position = pos;
-            self.editor.viewport.camera.target = pos + forward;
-            self.editor.viewport.camera.fov = camera.fov.to_radians();
-            self.editor.viewport.camera.near = camera.near;
-            self.editor.viewport.camera.far = camera.far;
-            self.editor
-                .viewport
-                .camera
-                .set_viewport_size(vp_w as f32, vp_h as f32);
+        let Some(entity) = active_camera(world) else {
             return;
-        }
+        };
+        let Ok(camera) = world.get::<&Camera>(entity) else {
+            return;
+        };
+        let render_mat = cache.get_render(entity);
+
+        let pos = render_mat.w_axis.truncate();
+        let forward = glam::Vec3::new(
+            -render_mat.z_axis.x,
+            -render_mat.z_axis.y,
+            -render_mat.z_axis.z,
+        );
+
+        self.editor.viewport.camera.position = pos;
+        self.editor.viewport.camera.target = pos + forward;
+        self.editor.viewport.camera.fov = camera.fov.to_radians();
+        self.editor.viewport.camera.near = camera.near;
+        self.editor.viewport.camera.far = camera.far;
+        self.editor
+            .viewport
+            .camera
+            .set_viewport_size(vp_w as f32, vp_h as f32);
     }
 
     /// Selected entities minus any whose ancestor is also selected —

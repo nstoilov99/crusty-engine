@@ -4,6 +4,7 @@ use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
+use crate::text::Elide;
 
 /// Dropdown selector. A trigger button that, when clicked, reveals a
 /// popup containing a closure-provided list of options — typically
@@ -131,7 +132,12 @@ impl ComboBox {
         let arrow_str = "\u{25BC}".to_string();
         let arrow_size = ui.text_mut().measure(&arrow_str, style.fonts.body, None);
         let text_max_w = width - 16.0 - arrow_size.x - 4.0;
-        let selected_text = elide(ui, &self.selected_text, style.fonts.body, text_max_w);
+        let selected_text = ui.text_mut().elide(
+            &self.selected_text,
+            style.fonts.body,
+            text_max_w,
+            Elide::End,
+        );
         let selected_pos = Pos2::new(
             trigger_rect.min.x + 8.0,
             trigger_rect.min.y + (trigger_h - style.fonts.body) * 0.5,
@@ -290,19 +296,4 @@ impl ComboBox {
             press_anim: 0.0,
         }
     }
-}
-
-fn elide(ui: &mut Ui, text: &str, size: f32, max_w: f32) -> String {
-    if ui.text_mut().measure(text, size, None).x <= max_w {
-        return text.to_string();
-    }
-    let mut s: String = text.to_string();
-    while !s.is_empty() {
-        s.pop();
-        let candidate = format!("{s}\u{2026}");
-        if ui.text_mut().measure(&candidate, size, None).x <= max_w {
-            return candidate;
-        }
-    }
-    "\u{2026}".into()
 }

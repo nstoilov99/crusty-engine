@@ -34,8 +34,8 @@ use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
-    Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
-    PointLight, SpawnShape, Transform, UpdateModule,
+    active_camera, Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name,
+    ParticleEffect, PointLight, SpawnShape, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
 use crate::engine::scene::serialize_entity_to_string;
@@ -268,12 +268,10 @@ fn render_scene_settings(
                 file => row_path(ui, file),
             });
 
-            // The game takes the first active one (`sync_camera_from_ecs`).
-            let camera = world
-                .query::<(&Transform, &Camera, Option<&Name>)>()
-                .iter()
-                .find(|(_, (_, camera, _))| camera.active)
-                .map(|(entity, (_, _, name))| (entity, name.map(|n| n.0.clone())));
+            let camera = active_camera(world).map(|entity| {
+                let name = world.get::<&Name>(entity).ok().map(|n| n.0.clone());
+                (entity, name)
+            });
             property_row(ui, "Start Camera", |ui| match camera {
                 Some((entity, name)) => {
                     let name = name.unwrap_or_else(|| format!("Entity {}", entity.id()));

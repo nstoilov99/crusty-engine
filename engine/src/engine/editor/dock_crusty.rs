@@ -465,9 +465,7 @@ impl CrustyDockLayout {
 
     /// The tabs of the bottom panel; empty when none of them is docked.
     pub fn bottom_tabs(&self) -> &[String] {
-        let mut leaves = Vec::new();
-        collect_leaves(&self.tree, &mut leaves);
-        bottom_leaf_index(&self.tree).map_or(&[], |i| &leaves[i].tabs)
+        bottom_leaf(&self.tree).map_or(&[], |leaf| &leaf.tabs)
     }
 
     /// True for a tab that hides together with the bottom panel.
@@ -601,23 +599,18 @@ fn documents_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
 /// The bottom panel: the leaf holding the most of [`BOTTOM_PANELS`] (ties →
 /// first in traversal order), wherever it is docked. Never one that holds a
 /// document too: hiding the panel must not hide the scene.
-fn bottom_leaf_index(tree: &DockNode) -> Option<usize> {
+fn bottom_leaf(tree: &DockNode) -> Option<&Leaf> {
+    let panels = |leaf: &Leaf| leaf.tabs.iter().filter(|t| is_bottom_id(t)).count();
     let mut leaves = Vec::new();
     collect_leaves(tree, &mut leaves);
-    let mut best: Option<(usize, usize)> = None;
-    for (i, leaf) in leaves.iter().enumerate() {
-        let n = leaf.tabs.iter().filter(|t| is_bottom_id(t)).count();
-        let hosts_document = leaf.tabs.iter().any(|t| is_document_id(t));
-        if n > 0 && !hosts_document && best.is_none_or(|(_, m)| n > m) {
-            best = Some((i, n));
-        }
-    }
-    best.map(|(i, _)| i)
+    leaves.retain(|leaf| panels(leaf) > 0 && !leaf.tabs.iter().any(|t| is_document_id(t)));
+    // `max_by_key` takes the last of equals.
+    leaves.into_iter().rev().max_by_key(|leaf| panels(leaf))
 }
 
 fn bottom_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
-    let mut index = bottom_leaf_index(tree)?;
-    leaf_mut(tree, &mut index)
+    let tab = bottom_leaf(tree)?.tabs.first()?.clone();
+    tab_leaf_mut(tree, &tab)
 }
 
 /// Add one of [`BOTTOM_PANELS`] to the bottom panel, which is made when none

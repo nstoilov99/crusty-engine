@@ -228,10 +228,14 @@ impl TextRenderer {
     /// an ellipsis where the rest was: at the end (`Elide::End`, a name) or
     /// at the start (`Elide::Start`, a path, which keeps its file name). The
     /// cut is found by bisection, so a long string costs a few measurements,
-    /// not one per character. Uses the UI family.
+    /// not one per character. Empty when there is no room at all. Uses the UI
+    /// family.
     pub fn elide(&mut self, text: &str, size_px: f32, max_width: f32, from: Elide) -> String {
         if self.measure(text, size_px, None).x <= max_width {
             return text.to_string();
+        }
+        if max_width <= 0.0 {
+            return String::new();
         }
         const ELLIPSIS: char = '\u{2026}';
         let bounds: Vec<usize> = text

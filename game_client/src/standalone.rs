@@ -7,7 +7,7 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Transform};
+use rust_engine::engine::ecs::components::{active_camera, Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
@@ -641,23 +641,23 @@ impl StandaloneApp {
         width: f32,
         height: f32,
     ) {
-        for (entity, (_transform, camera)) in world.query::<(&Transform, &Camera)>().iter() {
-            if !camera.active {
-                continue;
-            }
-            let render_mat = cache.get_render(entity);
-
-            let pos = render_mat.w_axis.truncate();
-            let forward = -render_mat.z_axis.truncate();
-
-            renderer.camera_3d.position = pos;
-            renderer.camera_3d.target = pos + forward;
-            renderer.camera_3d.fov = camera.fov.to_radians();
-            renderer.camera_3d.near = camera.near;
-            renderer.camera_3d.far = camera.far;
-            renderer.camera_3d.set_viewport_size(width, height);
+        let Some(entity) = active_camera(world) else {
             return;
-        }
+        };
+        let Ok(camera) = world.get::<&Camera>(entity) else {
+            return;
+        };
+        let render_mat = cache.get_render(entity);
+
+        let pos = render_mat.w_axis.truncate();
+        let forward = -render_mat.z_axis.truncate();
+
+        renderer.camera_3d.position = pos;
+        renderer.camera_3d.target = pos + forward;
+        renderer.camera_3d.fov = camera.fov.to_radians();
+        renderer.camera_3d.near = camera.near;
+        renderer.camera_3d.far = camera.far;
+        renderer.camera_3d.set_viewport_size(width, height);
     }
 
     pub fn begin_frame(&mut self) {
