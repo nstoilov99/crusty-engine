@@ -29,4 +29,39 @@
         frames: 960,
         args: ["--stress-anim", "100"],
     ),
+    // The reference scene with ambient occlusion on.
+    (
+        name: "reference_ssao",
+        scene: "scenes/locomotion_demo.scene",
+        preset: "floor_ssao",
+        frames: 960,
+        replay: Some("benchmarks/locomotion.replay.ron"),
+    ),
+    // 10,000 and 100,000 static boxes of 50 meshes and 20 materials: the
+    // work that M14 takes off the CPU.
+    (
+        name: "bench_10k",
+        scene: "scenes/bench/bench.scene",
+        preset: "floor",
+        frames: 960,
+        camera_path: Some("benchmarks/bench_10k.camera.ron"),
+        args: ["--bench-world", "10000"],
+    ),
+    (
+        name: "bench_100k",
+        scene: "scenes/bench/bench.scene",
+        preset: "floor",
+        frames: 960,
+        camera_path: Some("benchmarks/bench_100k.camera.ron"),
+        args: ["--bench-world", "100000"],
+    ),
+    // The same without a single instance: what a frame costs before it draws
+    // anything.
+    (
+        name: "bench_empty",
+        scene: "scenes/bench/bench.scene",
+        preset: "floor",
+        frames: 960,
+        camera_path: Some("benchmarks/bench_10k.camera.ron"),
+    ),
 ]

@@ -1653,7 +1653,7 @@ cargo xtask bench ──► one release build of the standalone client
   game --headless --scene … --preset floor --timings <target>/bench/<scene>_<round>.json
         │                            │
         │        main thread:  begin_frame … packet sent      = cpu_ms
-        │        render thread: recording the command buffers = record_ms
+        │        render thread: packet received … submitted  = record_ms
         │        GPU: [start] [plankton + graph passes, a mark each] [UI, mark]
         ▼                            ▼
   frame N = mean of the fastest 2 of its 15 times,
