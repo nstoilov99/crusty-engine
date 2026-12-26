@@ -317,8 +317,9 @@ Gotchas:
   dock never lands in a folded leaf. So `is_tab_open` (docked) and `is_tab_showing` (in front, not
   folded) differ: the status bar chips and `toggle_panel` ask the second. The key acts in the main
   window only, not in a torn-off one.
-- **`keymap::global_keys_free` is the one rule for a `Global` shortcut.** The palette hotkey
-  and Ctrl+Space go through it; a new global key should too. It takes plain facts (the game has
+- **`keymap::global_keys_free` is the one rule for a `Global` shortcut.** Ctrl+Space goes
+  through it; a new global key should too. The palette hotkey does not, since the palette opens over
+  a dialog (Quit over Save As). It takes plain facts (the game has
   the keys, a tab drag, shortcut capture, the palette) and the gui `Context`, so the keymap depends
   on no panel. Behind a menu, popup or dialog it is false (`Context::input_blocked_by_modal`,
   which knows all three). A widget not drawn this frame loses focus at `end_frame`, so a field in

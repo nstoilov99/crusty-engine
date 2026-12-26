@@ -828,30 +828,37 @@ impl Keymap {
     }
 }
 
+/// What [`global_keys_free`] cannot read from the gui itself.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostKeyState {
+    pub game_has_keys: bool,
+    /// A dock tab is carried, or moved in its bar.
+    pub dragging_tab: bool,
+    pub capturing_shortcut: bool,
+    pub palette_open: bool,
+}
+
 /// The one rule for whether a `Global` shortcut may act this frame; the
 /// partner of [`Keymap::take_press`]. Not while the game has the keys, a
 /// field is typed into (a bare letter is text then; a chord with Ctrl or Alt
 /// is not), a tab is carried or dragged in its bar (the key would open a
 /// second one, or lose the bar), a shortcut is being recorded, the command
-/// palette is open, or a menu, popup or dialog is up. The caller names what
-/// only it knows; `ctx` answers for the typing and the modal.
-pub fn global_keys_free(
-    ctx: &GuiContext,
-    game_has_keys: bool,
-    dragging_tab: bool,
-    capturing_shortcut: bool,
-    palette_open: bool,
-) -> bool {
+/// palette is open, or a menu, popup or dialog is up.
+///
+/// The command palette's own key does not ask: it opens over a dialog too.
+pub fn global_keys_free(ctx: &GuiContext, host: &HostKeyState) -> bool {
+    // Not `text_focused`: that is known only once this frame's fields are
+    // drawn, and this runs before them.
     let typing = ctx.memory.focused_widget.is_some()
         && !ctx
             .input
             .modifiers
             .intersects(Modifiers::CTRL | Modifiers::ALT);
-    !game_has_keys
+    !host.game_has_keys
         && !typing
-        && !dragging_tab
-        && !capturing_shortcut
-        && !palette_open
+        && !host.dragging_tab
+        && !host.capturing_shortcut
+        && !host.palette_open
         && !ctx.input_blocked_by_modal()
 }
 
@@ -1752,18 +1759,35 @@ mod tests {
         };
         let mut ctx = GuiContext::new();
         ctx.begin_frame(raw(Modifiers::empty()));
-        assert!(global_keys_free(&ctx, false, false, false, false));
-        assert!(!global_keys_free(&ctx, true, false, false, false));
-        assert!(!global_keys_free(&ctx, false, true, false, false));
-        assert!(!global_keys_free(&ctx, false, false, true, false));
-        assert!(!global_keys_free(&ctx, false, false, false, true));
+        let free = HostKeyState::default();
+        assert!(global_keys_free(&ctx, &free));
+        for held in [
+            HostKeyState {
+                game_has_keys: true,
+                ..free
+            },
+            HostKeyState {
+                dragging_tab: true,
+                ..free
+            },
+            HostKeyState {
+                capturing_shortcut: true,
+                ..free
+            },
+            HostKeyState {
+                palette_open: true,
+                ..free
+            },
+        ] {
+            assert!(!global_keys_free(&ctx, &held), "{held:?}");
+        }
 
         ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("field"));
-        assert!(!global_keys_free(&ctx, false, false, false, false));
+        assert!(!global_keys_free(&ctx, &free));
         ctx.end_frame();
         ctx.begin_frame(raw(Modifiers::CTRL));
         ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("field"));
-        assert!(global_keys_free(&ctx, false, false, false, false));
+        assert!(global_keys_free(&ctx, &free));
         ctx.end_frame();
     }
 }

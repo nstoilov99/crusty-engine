@@ -4275,10 +4275,12 @@ impl App {
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
                 let keys_are_free = keymap::global_keys_free(
                     ui.ctx(),
-                    game_has_keys,
-                    dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
-                    settings.is_capturing_shortcut(),
-                    command_palette.open,
+                    &keymap::HostKeyState {
+                        game_has_keys,
+                        dragging_tab: dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
+                        capturing_shortcut: settings.is_capturing_shortcut(),
+                        palette_open: command_palette.open,
+                    },
                 );
                 // Global palette hotkey — Ctrl+Shift+P opens the command palette.
                 {
