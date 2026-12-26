@@ -87,7 +87,7 @@ conversation use these words with exactly these meanings.
   the window path, not what was drawn (`cargo xtask smoke`).
 - **Bench scene**: a headless run whose cost is measured, described in
   `benchmarks/scenes.ron`: a scene, a preset, a number of frames.
-- **Bench world**: static boxes generated from the run seed
+- **Bench world**: static boxes generated from a fixed seed, not `--seed`
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
 - **Pre-M14 goldens**: what the renderer drew and counted before M14
