@@ -35,7 +35,6 @@ pub struct HierarchyPanelCtx<'a> {
     /// GPU-uploaded hierarchy icon set keyed by SVG file stem
     /// (`RenderEvent::RenderThreadReady::crusty_icons`).
     pub icons: &'a HashMap<String, TextureId>,
-    /// Icon palette (per-state tint / size overrides from the Icon Inspector).
     /// Streamed-world object (UE Landscape-style row), when streaming is
     /// active for the current scene.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,

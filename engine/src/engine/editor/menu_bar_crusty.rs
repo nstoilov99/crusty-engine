@@ -547,84 +547,34 @@ fn render_play_controls(
         Rect::from_min_size(Pos2::new(x0 + i as f32 * (bw + gap), y0), Vec2::new(w, bh))
     };
 
-    let buttons: [PlayButton; 3] = match play_mode {
-        PlayMode::Edit => [
-            PlayButton {
-                icon: "play",
-                fallback: "\u{25B6}",
-                tint: own_colors(false),
-                tooltip: "Play (F5)",
-                action: MenuAction::Play,
-            },
-            PlayButton {
-                icon: "pause",
-                fallback: "\u{23F8}",
-                tint: own_colors(true),
-                tooltip: "Pause (F6) - not playing",
-                action: MenuAction::None,
-            },
-            PlayButton {
-                icon: "stop",
-                fallback: "\u{23F9}",
-                tint: own_colors(true),
-                tooltip: "Stop (F5) - not playing",
-                action: MenuAction::None,
-            },
-        ],
-        PlayMode::Playing => [
-            PlayButton {
-                icon: "play",
-                fallback: "\u{25B6}",
-                tint: own_colors(true),
-                tooltip: "Already playing",
-                action: MenuAction::None,
-            },
-            PlayButton {
-                icon: "pause",
-                fallback: "\u{23F8}",
-                tint: own_colors(false),
-                tooltip: "Pause (F6)",
-                action: MenuAction::Pause,
-            },
-            PlayButton {
-                icon: "stop",
-                fallback: "\u{23F9}",
-                tint: own_colors(false),
-                tooltip: "Stop (F5)",
-                action: MenuAction::Stop,
-            },
-        ],
-        PlayMode::Paused => [
-            PlayButton {
-                icon: "play",
-                fallback: "\u{25B6}",
-                tint: own_colors(false),
-                tooltip: "Resume (F6)",
-                action: MenuAction::Resume,
-            },
-            PlayButton {
-                icon: "pause",
-                fallback: "\u{23F8}",
-                tint: own_colors(true),
-                tooltip: "Already paused",
-                action: MenuAction::None,
-            },
-            PlayButton {
-                icon: "stop",
-                fallback: "\u{23F9}",
-                tint: own_colors(false),
-                tooltip: "Stop (F5)",
-                action: MenuAction::Stop,
-            },
-        ],
+    let (play, pause, stop) = match play_mode {
+        PlayMode::Edit => (
+            ("Play (F5)", MenuAction::Play),
+            ("Pause (F6) - not playing", MenuAction::None),
+            ("Stop (F5) - not playing", MenuAction::None),
+        ),
+        PlayMode::Playing => (
+            ("Already playing", MenuAction::None),
+            ("Pause (F6)", MenuAction::Pause),
+            ("Stop (F5)", MenuAction::Stop),
+        ),
+        PlayMode::Paused => (
+            ("Resume (F6)", MenuAction::Resume),
+            ("Already paused", MenuAction::None),
+            ("Stop (F5)", MenuAction::Stop),
+        ),
     };
+    let buttons = [
+        PlayButton::transport("play", "\u{25B6}", play),
+        PlayButton::transport("pause", "\u{23F8}", pause),
+        PlayButton::transport("stop", "\u{23F9}", stop),
+    ];
 
     for (i, b) in buttons.iter().enumerate() {
         let rect = slot(i);
         // The slot, not the tooltip: the tooltip changes with the mode.
         ui.name_next(["play", "pause", "stop"][i]);
-        if play_icon_button(ui, rect, icons.get(b.icon).copied(), b) && b.action != MenuAction::None
-        {
+        if play_icon_button(ui, rect, icons.get(b.icon).copied(), b) && b.enabled {
             *action = b.action.clone();
         }
     }
@@ -645,6 +595,7 @@ fn render_play_settings_dropdown(
         icon: "caret-down",
         fallback: "\u{25BE}",
         tint: ui.style().palette.text_secondary,
+        enabled: true,
         tooltip: "Play settings",
         action: MenuAction::None,
     };
@@ -720,15 +671,37 @@ struct PlayButton<'a> {
     icon: &'a str,
     fallback: &'a str,
     tint: Color,
+    /// Shows hover and takes clicks.
+    enabled: bool,
     tooltip: &'a str,
     action: MenuAction,
+}
+
+impl<'a> PlayButton<'a> {
+    /// A transport button: enabled, and drawn in its own colours, exactly
+    /// when it has an action in the current play mode.
+    fn transport(
+        icon: &'a str,
+        fallback: &'a str,
+        (tooltip, action): (&'a str, MenuAction),
+    ) -> Self {
+        let enabled = action != MenuAction::None;
+        Self {
+            icon,
+            fallback,
+            tint: own_colors(!enabled),
+            enabled,
+            tooltip,
+            action,
+        }
+    }
 }
 
 fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayButton) -> bool {
     let id = ui.alloc_id(("menu_play_btn", b.tooltip));
     let resp = ui.interact(id, rect);
     ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, b.tooltip, rect);
-    if resp.hovered && b.tint.a == 1.0 {
+    if resp.hovered && b.enabled {
         let style = ui.style();
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);

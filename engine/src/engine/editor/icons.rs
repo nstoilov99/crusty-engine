@@ -46,21 +46,38 @@ pub fn icon_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// One icon as RGBA: its pixels, edge length and number of mip levels.
-pub fn load_icon(path: &Path) -> Result<(Vec<u8>, u32, u32), String> {
+/// One icon as straight-alpha RGBA, ready to upload.
+pub struct IconImage {
+    /// Every mip level in turn, the largest first.
+    pub rgba: Vec<u8>,
+    /// Edge length of the largest level, in pixels.
+    pub edge_px: u32,
+    pub mip_levels: u32,
+}
+
+/// Load one icon file.
+pub fn load_icon(path: &Path) -> Result<IconImage, String> {
     if path.extension().is_some_and(|e| e == "png") {
         let image = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
         let (w, h) = image.dimensions();
         if w != h {
             return Err(format!("{w}x{h} is not square"));
         }
-        return Ok((image.into_raw(), w, 1));
+        return Ok(IconImage {
+            rgba: image.into_raw(),
+            edge_px: w,
+            mip_levels: 1,
+        });
     }
     let levels: Result<Vec<_>, _> = ICON_MIPS
         .iter()
         .map(|&px| rasterize_svg(path, px))
         .collect();
-    Ok((levels?.concat(), ICON_MIPS[0], ICON_MIPS.len() as u32))
+    Ok(IconImage {
+        rgba: levels?.concat(),
+        edge_px: ICON_MIPS[0],
+        mip_levels: ICON_MIPS.len() as u32,
+    })
 }
 
 /// Draw an SVG as `px` × `px` straight-alpha RGBA.
@@ -193,8 +210,9 @@ mod tests {
             for e in style_errors(&palette, stem(&path), &svg) {
                 errors.push(format!("{}: {e}", stem(&path)));
             }
-            let (rgba, px, _) = load_icon(&path).expect("draws");
-            let drawn = rgba[..(px * px * 4) as usize].chunks(4).any(|p| p[3] > 0);
+            let icon = load_icon(&path).expect("draws");
+            let largest = (icon.edge_px * icon.edge_px * 4) as usize;
+            let drawn = icon.rgba[..largest].chunks(4).any(|p| p[3] > 0);
             assert!(drawn, "{} is empty", stem(&path));
         }
         assert!(errors.is_empty(), "{errors:#?}");

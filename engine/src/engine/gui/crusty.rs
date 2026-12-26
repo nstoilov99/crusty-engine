@@ -507,14 +507,14 @@ impl CrustyRenderer {
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let uploaded = load_icon(&path).and_then(|(rgba, px, mips)| {
+            let uploaded = load_icon(&path).and_then(|icon| {
                 self.upload_mipped_texture(
                     queue.clone(),
                     memory_allocator.clone(),
                     command_buffer_allocator.clone(),
-                    &rgba,
-                    [px, px],
-                    mips,
+                    &icon.rgba,
+                    [icon.edge_px, icon.edge_px],
+                    icon.mip_levels,
                 )
                 .map_err(|e| e.to_string())
             });

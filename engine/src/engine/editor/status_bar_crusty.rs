@@ -48,19 +48,28 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
     let mut x = rect.min.x + 8.0;
 
-    // ── panel toggle chips (11px icon + label, per the mockup)
+    // ── panel toggle chips (icon + label, per the mockup). The last flag
+    // says whether the icon has colours of its own (`docs/editor-ui-style.md`
+    // ▸ Drawing an icon in a panel); the others take the text colour.
     let chips = [
-        (EditorTab::Console, "Console", "list-view"),
-        (EditorTab::AssetBrowser, "Assets", "grid-view"),
-        (EditorTab::Profiler, "Profiler", "profiler"),
+        (EditorTab::Console, "Console", "list-view", false),
+        (EditorTab::AssetBrowser, "Assets", "grid-view", false),
+        (EditorTab::Profiler, "Profiler", "profiler", true),
     ];
-    for (tab, label, icon) in chips {
+    for (tab, label, icon, own_colors) in chips {
         let errors = if tab == EditorTab::Console {
             ctx.error_count
         } else {
             0
         };
-        x = panel_chip(ui, &mut ctx, x, chip_y, &tab, label, icon, errors);
+        let chip = Chip {
+            tab,
+            label,
+            icon,
+            own_colors,
+            errors,
+        };
+        x = panel_chip(ui, &mut ctx, x, chip_y, chip);
     }
 
     // ── command field: `> cmd…`, 170×22, opens the command palette
@@ -134,18 +143,26 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     field_resp.clicked
 }
 
-/// One toggle chip; returns the next cursor x.
-#[allow(clippy::too_many_arguments)]
-fn panel_chip(
-    ui: &mut Ui,
-    ctx: &mut StatusBarCtx,
-    x: f32,
-    y: f32,
-    tab: &EditorTab,
-    label: &str,
-    icon: &str,
+/// What one panel toggle chip shows.
+struct Chip<'a> {
+    tab: EditorTab,
+    label: &'a str,
+    icon: &'a str,
+    /// The icon is drawn in colours of its own, not the text colour.
+    own_colors: bool,
+    /// Shown as a pill when > 0.
     errors: usize,
-) -> f32 {
+}
+
+/// One toggle chip; returns the next cursor x.
+fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -> f32 {
+    let Chip {
+        tab,
+        label,
+        icon,
+        own_colors,
+        errors,
+    } = spec;
     let style = ui.style();
     let font = style.fonts.body;
     let icon_tex = ctx.icons.get(icon).copied();
@@ -170,7 +187,7 @@ fn panel_chip(
     let id = ui.alloc_id(("status_chip", label));
     let resp = ui.interact(id, chip);
 
-    let is_open = ctx.dock_state.is_tab_open(tab);
+    let is_open = ctx.dock_state.is_tab_open(&tab);
     if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, label, chip) {
         node.checked = Some(is_open);
     }
@@ -185,7 +202,12 @@ fn panel_chip(
     };
     if let Some(tex) = icon_tex {
         let center = Pos2::new(chip.min.x + 9.0 + 8.0, chip.center().y);
-        super::icons::paint_icon(ui, tex, center, 16.0, text_col);
+        let tint = if own_colors {
+            super::icons::own_colors(false)
+        } else {
+            text_col
+        };
+        super::icons::paint_icon(ui, tex, center, 16.0, tint);
     }
     ui.painter().text(
         Pos2::new(
@@ -231,9 +253,9 @@ fn panel_chip(
 
     if resp.clicked {
         if is_open {
-            ctx.dock_state.remove_tab(tab);
+            ctx.dock_state.remove_tab(&tab);
         } else {
-            ctx.dock_state.open_tab(tab.clone());
+            ctx.dock_state.open_tab(tab);
         }
     }
 
