@@ -26,10 +26,12 @@ pub fn scene_stem(scene_relative: &str) -> String {
 }
 
 /// Cooked-collision output directory for a scene under the active content
-/// root. `None` if no content root has been initialized.
+/// root. `None` if no content root has been initialized, and for a path that
+/// names no file: a cook replaces its directory, and without a name that would
+/// be the one that holds every scene's.
 pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
-    asset_source::content_root_path()
-        .map(|root| root.join("collision").join(scene_stem(scene_relative)))
+    let stem = Path::new(scene_relative).file_stem()?;
+    asset_source::content_root_path().map(|root| root.join("collision").join(stem))
 }
 
 /// Headless model resolution for cooking: content-relative `mesh_path` →
@@ -178,7 +180,7 @@ pub fn cook_scene_headless(scene_relative: &str) -> Result<(usize, Vec<String>),
     let mut cooked = super::cook::cook_scene(&world, &stem, &cells, &mut loader);
     cooked.manifest.scene_hash = scene_content_hash(scene_relative).unwrap_or(0);
     let dir = collision_dir_for_scene(scene_relative)
-        .ok_or_else(|| "no content root initialized".to_string())?;
+        .ok_or_else(|| "no content root, or a scene with no name".to_string())?;
     write_cooked_scene(&dir, &cooked).map_err(|e| format!("write '{}': {e}", dir.display()))?;
     Ok((cooked.chunks.len(), cooked.warnings))
 }
@@ -207,6 +209,13 @@ mod tests {
     fn scene_stem_strips_dir_and_extension() {
         assert_eq!(scene_stem("scenes/main.scene"), "main");
         assert_eq!(scene_stem("demo.scene"), "demo");
+    }
+
+    #[test]
+    fn a_scene_with_no_name_has_no_directory_of_its_own() {
+        for nameless in ["", "/", ".."] {
+            assert_eq!(super::collision_dir_for_scene(nameless), None);
+        }
     }
 
     #[test]

@@ -482,28 +482,22 @@ impl CrustyDockLayout {
 
     /// Hide the bottom panel, or show it. When there is none, its tabs open
     /// along the bottom of the window, except one that is docked with a
-    /// document. True when the panel that went away had the focus.
-    pub fn toggle_bottom_panel(&mut self) -> bool {
-        // The carried tab is in no leaf: it would come back twice.
-        if self.state.is_carrying() {
-            return false;
-        }
+    /// document.
+    pub fn toggle_bottom_panel(&mut self) {
         let Some(leaf) = bottom_leaf_mut(&mut self.tree) else {
             let closed = BOTTOM_PANELS.map(|tab| tab_id(&tab)).into_iter();
             let closed: Vec<_> = closed.filter(|t| !self.tree.contains_tab(t)).collect();
             if !closed.is_empty() {
                 split_off_bottom(&mut self.tree, DockNode::tabs(closed));
             }
-            return false;
+            return;
         };
         leaf.collapsed = !leaf.collapsed;
         // Keys must not act on a panel nobody can see.
-        let focused = self.state.focused_tab.as_ref();
-        let had_focus = leaf.collapsed && focused.is_some_and(|t| leaf.tabs.contains(t));
-        if had_focus {
-            self.state.focused_tab = None;
+        if leaf.collapsed {
+            let hidden = |tab: &String| leaf.tabs.contains(tab);
+            self.state.focused_tab = self.state.focused_tab.take().filter(|t| !hidden(t));
         }
-        had_focus
     }
 
     /// The scene id of the focused viewport tab, if a viewport has focus.

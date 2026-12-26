@@ -30,13 +30,6 @@ pub struct DockState {
     pub focused_tab: Option<TabId>,
 }
 
-impl DockState {
-    /// True while a tab is held out of the tree.
-    pub fn is_carrying(&self) -> bool {
-        self.drag.as_ref().is_some_and(|drag| drag.activated)
-    }
-}
-
 struct DragState {
     /// The tab the user picked up.
     tab_id: TabId,
@@ -462,20 +455,18 @@ impl<'a> DockArea<'a> {
                         ctx.style.palette.accent_active,
                     )));
                 }
-                if ext.released {
-                    if over_tab_bar {
-                        insert_at(
-                            self.root,
-                            &candidate.target_anchor,
-                            &ext.tab_id,
-                            DropZone::Center,
-                            tab_slot.map(|(idx, _)| idx),
-                        );
-                        response.docked = true;
-                    } else if let Some(zone) = button {
-                        insert_at(self.root, &candidate.target_anchor, &ext.tab_id, zone, None);
-                        response.docked = true;
+                let drop_at = match tab_slot {
+                    Some((index, _)) => Some((DropZone::Center, Some(index))),
+                    None => button.map(|zone| (zone, None)),
+                };
+                if let Some((zone, index)) = drop_at.filter(|_| ext.released) {
+                    // One that was opened here while it was carried stays the
+                    // only one: a tab's id is the name of its widgets.
+                    if !self.root.activate_tab(&ext.tab_id) {
+                        let anchor = &candidate.target_anchor;
+                        insert_at(self.root, anchor, &ext.tab_id, zone, index);
                     }
+                    response.docked = true;
                 }
             } else if ext.released && ext.force {
                 // Forced re-dock (window closed) but not over any leaf: drop it
@@ -845,12 +836,12 @@ fn fitted_ratio(split: &Split, rect: Rect, opts: &LayoutOpts) -> f32 {
     if shared <= 0.0 {
         return 0.5;
     }
-    if first + second > shared {
+    if first + second >= shared {
         return (shared * first / (first + second) + half) / width;
     }
-    split
-        .ratio
-        .clamp((first + half) / width, 1.0 - (second + half) / width)
+    // Not `clamp`: rounding may put the two ends the wrong way round.
+    let most = 1.0 - (second + half) / width;
+    split.ratio.max((first + half) / width).min(most)
 }
 
 fn compute_split(rect: Rect, dir: SplitDirection, ratio: f32) -> (Rect, Rect, Rect) {
@@ -989,6 +980,9 @@ fn draw_tabs(
             Pos2::new(x, tab_bar_rect.min.y + 1.0),
             Vec2::new(tab_w, bar_h - 1.0),
         );
+        // In a full bar the last ones are cut off, for the pointer too: past
+        // the end is the next panel.
+        let hit_rect = tab_rect.intersect(tab_bar_rect);
 
         let is_active = i == active_was;
         if ctx.recording() {
@@ -1000,12 +994,12 @@ fn draw_tabs(
                 id,
                 crate::ui_tree::WidgetKind::Tab,
                 title,
-                tab_rect,
+                hit_rect,
             ) {
                 node.checked = Some(is_active);
             }
         }
-        let hovered = ctx.pointer_over(None, tab_rect);
+        let hovered = ctx.pointer_over(None, hit_rect);
         // Inactive tabs sit flat on the strip (no chip fill); the active tab
         // is filled with the panel color so it merges with the body below,
         // capped by an accent line along its top edge.
@@ -1067,10 +1061,10 @@ fn draw_tabs(
                     id,
                     crate::ui_tree::WidgetKind::Button,
                     "close",
-                    close_rect,
+                    close_rect.intersect(tab_bar_rect),
                 );
             }
-            over_close = ctx.pointer_over(None, close_rect);
+            over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
             if over_close {
                 ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
                     close_rect,
@@ -1684,6 +1678,27 @@ mod tests {
         assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
         // Too narrow for it: the others keep a strip.
         assert!(inspector_w(0.5, 200.0) < 200.0);
+    }
+
+    /// The outer splitter at its limit leaves the inner split exactly what it
+    /// needs, where rounding decides which side of the limit it is on.
+    #[test]
+    fn an_exact_fit_of_minimum_widths_is_no_error() {
+        let min_of = |tab: &str| if tab == "inspector" { 280.0 } else { 0.0 };
+        let opts = opts(&min_of);
+        let tabs = ["viewport", "profiler", "console", "inspector"];
+        let mut tree = DockNode::leaf(tabs[3]);
+        for tab in tabs[..3].iter().rev() {
+            tree = DockNode::split_h(0.5, DockNode::leaf(*tab), tree);
+        }
+        let need = opts.min_width(&tree);
+        let tree = split(tree);
+        for step in -200..200 {
+            let width = need + step as f32 * 1e-4;
+            let rect = Rect::from_min_size(Pos2::new(610.5, 0.0), Vec2::new(width, 600.0));
+            let at = place_split(&tree, rect, &opts);
+            assert!(at.first.is_some_and(|r| (r.width() - 48.0).abs() < 0.1));
+        }
     }
 
     /// The minimum has to hold for a panel two splits down, wherever the

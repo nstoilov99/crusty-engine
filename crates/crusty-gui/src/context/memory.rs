@@ -231,6 +231,13 @@ impl Memory {
         }
     }
 
+    /// Take the keyboard from a widget that was not drawn this frame. Call it
+    /// at the end of a frame that hid something.
+    pub fn drop_absent_focus(&mut self) {
+        let drawn = |id: &Id| self.focusable.iter().any(|(i, _)| i == id);
+        self.focused_widget = self.focused_widget.filter(drawn);
+    }
+
     pub fn get_or_default(&mut self, id: Id) -> &mut WidgetMemory {
         self.widgets.entry(id).or_default()
     }

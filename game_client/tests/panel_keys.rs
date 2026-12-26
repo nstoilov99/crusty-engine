@@ -89,6 +89,10 @@ fn the_bottom_panel_is_found_where_it_was_moved() {
             HIDE_THE_PANEL,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             "AssertNamed",
+            // The tabs that do not fit beside the Hierarchy do not lie over
+            // the scene's.
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
         ],
     );
 }
@@ -117,6 +121,52 @@ fn showing_the_bottom_panel_makes_no_second_tab() {
             "AssertNamed",
         ],
     );
+}
+
+/// A tab that is carried is in no panel, and must not open a second time.
+#[test]
+fn the_panel_does_not_open_while_its_last_tab_is_carried() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-carried", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/tabs/assets/close")"#,
+            r#"Click(widget: "dock/tabs/profiler")"#,
+            r#"Click(widget: "dock/tabs/profiler/close")"#,
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/viewport:0/view"))"#,
+            r#"AssertWidget(widget: "dock/tabs/console", exists: false)"#,
+            HIDE_THE_PANEL,
+            r#"MoveTo(Widget("dock/drop/viewport:0/tabs"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/console", checked: true)"#,
+            "AssertNamed",
+        ],
+    );
+}
+
+/// A field that was reached with Tab gives the keyboard up with its panel.
+#[test]
+fn a_hidden_field_does_not_keep_the_keyboard() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-hidden-field", &[]);
+    let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 6]);
+    steps.extend([
+        r#"Type("Du")"#,
+        r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,
+        HIDE_THE_PANEL,
+        HIDE_THE_PANEL,
+        r#"Type("ck")"#,
+        r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,
+    ]);
+    run(&dir, &steps);
 }
 
 /// The key does nothing behind a dialog, and leaves a name that is being
@@ -170,4 +220,31 @@ fn an_edited_scene_is_not_cooked() {
             &format!("AssertWidget(widget: {cook:?}, exists: false)"),
         ],
     );
+}
+
+/// A cook replaces its scene's directory. A scene with no file has none, and
+/// must not take the one that holds every other scene's.
+#[test]
+fn a_cook_leaves_the_other_scenes_alone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-cook-others", &[]);
+    let other = dir.join("content/collision/other");
+    std::fs::create_dir_all(&other).expect("writable");
+    std::fs::write(other.join("manifest.ron"), "()").expect("writable");
+    let cook = r#"dock/inspector/Scene/Collision/Cook"#;
+    run(
+        &dir,
+        &[
+            &format!("Click(widget: {cook:?})"),
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+            r#"Click(widget: "dock/new tab")"#,
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/Cook Collision")"#,
+        ],
+    );
+    assert!(dir.join("content/collision/demo/manifest.ron").exists());
+    assert!(other.join("manifest.ron").exists());
 }

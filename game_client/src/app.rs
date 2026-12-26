@@ -4233,8 +4233,8 @@ impl App {
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
                 // Global palette hotkey — Ctrl+Shift+P opens the command palette.
+                use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
                 {
-                    use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
                     let input = &ui.ctx().input;
                     if input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
                         && input.key_pressed(CKey::Char('P'))
@@ -4242,18 +4242,22 @@ impl App {
                         command_palette.open();
                     }
                 }
+                // A bare letter bound to it is text while a field has the keyboard.
+                let typing = ui.ctx().text_focused()
+                    && !(ui.ctx().input.modifiers).intersects(CMods::CTRL | CMods::ALT);
                 let keys_are_free = !game_has_keys
+                    && !typing
+                    // The carried tab would open a second time.
+                    && dock_drag.is_none()
                     && !settings.is_capturing_shortcut()
                     && !command_palette.open
                     && !ui.ctx().modal_any_open()
                     && !ui.ctx().memory.modal_window_open();
-                if keys_are_free
+                let toggled = keys_are_free
                     && settings_keymap
-                        .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL)
-                    && crusty_dock.toggle_bottom_panel()
-                {
-                    // A field in the hidden panel must not keep the keyboard.
-                    ui.ctx_mut().memory.focused_widget = None;
+                        .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL);
+                if toggled {
+                    crusty_dock.toggle_bottom_panel();
                 }
                 crusty_menu_action = menu_bar_panel(
                     ui,
@@ -4753,6 +4757,10 @@ impl App {
                 }
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
+                }
+                if toggled {
+                    // A field in the hidden panel must not keep the keyboard.
+                    ui.ctx_mut().memory.drop_absent_focus();
                 }
             });
             if save_as_cancel {
@@ -7211,7 +7219,8 @@ impl App {
     /// The active scene has a file, and no edits the file does not have.
     fn scene_is_as_saved(&self) -> bool {
         let scene = &self.editor.scene;
-        !scene.active_dirty
+        !scene.current_scene_relative.is_empty()
+            && !scene.active_dirty
             && !scene.command_history.is_dirty()
             && asset_source::exists(&scene.current_scene_relative)
     }
@@ -7248,7 +7257,7 @@ impl App {
 
     /// Cook the active scene's static collision to `content/collision/<scene>/`.
     fn cook_scene_collision(&mut self) {
-        use rust_engine::engine::collision::{cook, output};
+        use rust_engine::engine::collision::output;
 
         if self.play_mode() != PlayMode::Edit {
             self.editor.console.messages.push(LogMessage::warning(
@@ -7265,35 +7274,19 @@ impl App {
             return;
         }
 
+        // From the file and not from this world: another program may have
+        // changed the file since it was opened.
         let scene_relative = self.editor.scene.current_scene_relative.clone();
-        let stem = output::scene_stem(&scene_relative);
-        // Streamed cells are not scene entities — cook them from the world
-        // manifest (resident StreamedCell entities carry no StaticCollision).
-        let cells = output::manifest_cell_sources(&scene_relative);
-        let mut loader = output::load_model_from_content;
-        let mut cooked = cook::cook_scene(self.core.game_world.hecs(), &stem, &cells, &mut loader);
-        cooked.manifest.scene_hash = output::scene_content_hash(&scene_relative).unwrap_or(0);
-        for warning in &cooked.warnings {
-            self.editor
-                .console
-                .messages
-                .push(LogMessage::warning(format!("Cook Collision: {warning}")));
-        }
-
-        let Some(dir) = output::collision_dir_for_scene(&scene_relative) else {
-            self.editor.console.messages.push(LogMessage::error(
-                "Cook Collision: no content root initialized".to_string(),
-            ));
-            return;
-        };
-        let written = output::write_cooked_scene(&dir, &cooked);
+        let cooked = output::cook_scene_headless(&scene_relative);
         self.editor.scene.cooked_collision = None;
-        match written {
-            Ok(()) => {
-                self.editor.console.messages.push(LogMessage::info(format!(
-                    "Cooked collision: {} chunk(s) -> {}",
-                    cooked.chunks.len(),
-                    dir.display()
+        match cooked {
+            Ok((chunks, warnings)) => {
+                let messages = &mut self.editor.console.messages;
+                for warning in warnings {
+                    messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
+                }
+                messages.push(LogMessage::info(format!(
+                    "Cooked collision: {chunks} chunk(s) for {scene_relative}"
                 )));
                 if self.core.world_streamer.is_active() {
                     // Chunk hashes changed: restart streaming on the new cook.
@@ -7303,10 +7296,11 @@ impl App {
                     self.reload_collision_world(&scene_relative);
                 }
             }
-            Err(error) => self.editor.console.messages.push(LogMessage::error(format!(
-                "Cook Collision failed writing to '{}': {error}",
-                dir.display()
-            ))),
+            Err(error) => self
+                .editor
+                .console
+                .messages
+                .push(LogMessage::error(format!("Cook Collision failed: {error}"))),
         }
     }
 
