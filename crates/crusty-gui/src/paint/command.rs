@@ -97,15 +97,26 @@ pub enum PaintCmd {
 ///
 /// The edges of rects, images and clips land on whole pixels, so a surface
 /// stays crisp and two that touch in points still touch. Strokes of a point
-/// or more keep a whole width for the same reason. At a scale of 1 nothing
-/// changes, not even by rounding.
+/// or more keep a whole width for the same reason, and so does a filled rect
+/// thinner than a pixel (a hairline separator), which overlaps its neighbour
+/// by that pixel rather than vanish. At a scale of 1 nothing changes, not
+/// even by rounding.
 pub fn scale_to_pixels(cmds: &mut [PaintCmd], pixels_per_point: f32) {
     let k = pixels_per_point;
     if k == 1.0 {
         return;
     }
     let point = |p: &mut Pos2| *p = Pos2::new(p.x * k, p.y * k);
-    let snap = |r: &mut Rect| *r = r.to_pixels(k);
+    let snap = |r: &mut Rect| {
+        let had = (r.width() > 0.0, r.height() > 0.0);
+        *r = r.snap_to_pixels(k);
+        if had.0 && r.width() == 0.0 {
+            r.max.x += 1.0;
+        }
+        if had.1 && r.height() == 0.0 {
+            r.max.y += 1.0;
+        }
+    };
     let stroke = |w: &mut f32| {
         *w = if *w >= 1.0 {
             (*w * k).round().max(1.0)
@@ -519,6 +530,42 @@ mod tests {
             assert_eq!(shape.stroke.map(|s| s.width), Some(width), "at {k}");
             assert_eq!(shape.rounding, Rounding::same(3.0 * k));
         }
+    }
+
+    #[test]
+    fn a_filled_hairline_keeps_a_pixel_at_small_scales() {
+        for k in [0.75, 0.85] {
+            for edge in 0..400 {
+                let y = edge as f32 * 0.1;
+                let mut cmds = [
+                    PaintCmd::Rect {
+                        rect: rect(0.0, y, 10.0, y + 1.0),
+                        color: Color::WHITE,
+                    },
+                    PaintCmd::Rrect(RectShape::fill(
+                        rect(y, 0.0, y + 1.0, 10.0),
+                        0.0,
+                        Color::WHITE,
+                    )),
+                ];
+                scale_to_pixels(&mut cmds, k);
+                let [PaintCmd::Rect { rect: row, .. }, PaintCmd::Rrect(column)] = &cmds else {
+                    unreachable!()
+                };
+                assert_eq!(row.height(), 1.0, "{y} points at {k}");
+                assert_eq!(column.rect.width(), 1.0, "{y} points at {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_rect_stays_empty() {
+        let mut cmds = [PaintCmd::PushClip(rect(3.0, 3.0, 3.0, 3.0))];
+        scale_to_pixels(&mut cmds, 0.85);
+        let [PaintCmd::PushClip(after)] = &cmds else {
+            unreachable!()
+        };
+        assert_eq!(after.size(), crate::math::Vec2::ZERO);
     }
 
     #[test]

@@ -36,9 +36,10 @@ impl Rect {
         }
     }
 
-    /// This rect in physical pixels at `pixels_per_point`, with its edges on
-    /// whole pixels.
-    pub fn to_pixels(self, pixels_per_point: f32) -> Self {
+    /// This rect in physical pixels at `pixels_per_point`, with its edges
+    /// rounded to whole pixels. (Not an exact conversion: a rect may move by
+    /// up to half a pixel.)
+    pub fn snap_to_pixels(self, pixels_per_point: f32) -> Self {
         let edge = |p: Pos2| {
             Pos2::new(
                 (p.x * pixels_per_point).round(),

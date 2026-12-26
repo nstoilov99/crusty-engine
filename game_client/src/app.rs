@@ -67,13 +67,16 @@ use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
-
-/// The display scaling of the monitor `window` is on. Headless has none.
-#[cfg(feature = "editor")]
-fn display_scale(window: Option<&Arc<winit::window::Window>>) -> f32 {
-    window.map_or(1.0, |w| w.scale_factor() as f32)
-}
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
+
+/// Physical pixels per point for the editor UI in `window`: the display
+/// scaling of the monitor it is on times the user's UI scale. The main window
+/// and every floating window use this, so they cannot disagree. Headless has
+/// no display scaling.
+#[cfg(feature = "editor")]
+fn editor_scale(window: Option<&Arc<winit::window::Window>>, ui_scale: f32) -> f32 {
+    ui_scale * window.map_or(1.0, |w| w.scale_factor() as f32)
+}
 
 /// Saved editor state for restoring after play mode ends.
 pub(crate) struct PrePlayCameraState {
@@ -2906,7 +2909,7 @@ impl App {
         self.crusty_gui
             .set_screen_size(size.width as f32, size.height as f32);
         self.crusty_gui
-            .set_scale(ui_scale * display_scale(self.core.output.window()));
+            .request_scale(editor_scale(self.core.output.window(), ui_scale));
         let crusty_screen_rect = self.crusty_gui.screen_rect();
         let CPos2 {
             x: screen_w,
@@ -6429,7 +6432,8 @@ impl App {
         let mut float_blend_space_opens: Vec<String> = Vec::new();
 
         for fw in crusty_floats.values_mut() {
-            fw.gui.set_scale(ui_scale * display_scale(Some(&fw.window)));
+            fw.gui
+                .request_scale(editor_scale(Some(&fw.window), ui_scale));
             let mut tabs = Vec::new();
             fw.tree.collect_tabs(&mut tabs);
 

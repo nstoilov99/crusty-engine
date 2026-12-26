@@ -496,7 +496,7 @@ impl Default for Motion {
     }
 }
 
-/// Non-color tokens, in points. `CrustyGui::set_scale` turns the whole UI
+/// Non-color tokens, in points. `CrustyGui::request_scale` turns the whole UI
 /// into pixels, so nothing multiplies them by a scale of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {

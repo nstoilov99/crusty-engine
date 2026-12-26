@@ -511,7 +511,7 @@ impl Context {
     }
     /// Pixels an image drawn into `rect` covers: the size to render it at.
     pub fn pixel_size(&self, rect: Rect) -> (u32, u32) {
-        let px = rect.to_pixels(self.pixels_per_point);
+        let px = rect.snap_to_pixels(self.pixels_per_point);
         (px.width().max(1.0) as u32, px.height().max(1.0) as u32)
     }
     /// A square `size` points around `center`, in points, with its edges on

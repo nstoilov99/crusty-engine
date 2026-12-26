@@ -47,14 +47,15 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use winit::event::WindowEvent;
+use winit::dpi::PhysicalPosition;
+use winit::event::{MouseScrollDelta, WindowEvent};
 
 /// Glyph shaper/atlas shared between the main-thread layout pass and the
 /// render-thread record pass.
 pub type SharedTextRenderer = Arc<Mutex<TextRenderer>>;
 
 /// Map the engine's [`EditorTheme`] tokens onto a crusty-gui [`Style`]. Both
-/// are in points. [`CrustyGui::set_scale`] is the one place where points
+/// are in points. [`CrustyGui::request_scale`] is the one place where points
 /// become pixels, so nothing here or downstream may scale.
 #[cfg(feature = "editor")]
 pub fn style_from_theme(theme: &EditorTheme) -> Style {
@@ -142,6 +143,9 @@ pub struct CrustyGui {
     /// Physical pixels per point. Panels lay out in points; input is divided
     /// by this on the way in, and the paint list multiplied on the way out.
     scale: f32,
+    /// A scale asked for while a button was held; applied at the next
+    /// [`layout`](Self::layout) without one.
+    pending_scale: Option<f32>,
 
     pointer_pos: Option<Pos2>,
     modifiers: Modifiers,
@@ -175,6 +179,7 @@ impl CrustyGui {
             text: Arc::new(Mutex::new(text)),
             screen_size,
             scale: 1.0,
+            pending_scale: None,
             pointer_pos: None,
             modifiers: Modifiers::empty(),
             events: Vec::new(),
@@ -248,6 +253,7 @@ impl CrustyGui {
     /// CPU-only UI pass: runs the context frame and returns the paint list
     /// plus input-gating flags. No GPU commands are recorded.
     pub fn layout(&mut self, ui_fn: impl FnOnce(&mut Ui)) -> CrustyLayoutResult {
+        self.apply_pending_scale();
         let now = clock::now();
         let dt = now
             .saturating_duration_since(self.last_frame)
@@ -314,11 +320,23 @@ impl CrustyGui {
     }
 
     /// Draw the UI at `scale` physical pixels per point: the display scaling
-    /// of the window's monitor times the user's UI scale. Waits while a
-    /// button is held, or the slider that sets it would move away from under
-    /// the pointer.
-    pub fn set_scale(&mut self, scale: f32) {
-        if scale == self.scale || self.ctx.input.pointer_down {
+    /// of the window's monitor times the user's UI scale. Applied now, or if
+    /// a button is held at the next [`layout`](Self::layout) without one:
+    /// otherwise the slider that sets it would move away from under the
+    /// pointer. One call is enough.
+    pub fn request_scale(&mut self, scale: f32) {
+        self.pending_scale = Some(scale);
+        self.apply_pending_scale();
+    }
+
+    fn apply_pending_scale(&mut self) {
+        if self.ctx.input.pointer_down {
+            return;
+        }
+        let Some(scale) = self.pending_scale.take() else {
+            return;
+        };
+        if scale == self.scale {
             return;
         }
         // The pointer has not moved, but its position in points has.
@@ -373,6 +391,14 @@ fn queue_input(input: &HostInput, scale: f32, mut queue: shell_input::InputQueue
         HostInput::CursorLeft => queue.cursor_left(),
         HostInput::MouseButton { button, pressed } => queue.button(*button, *pressed),
         HostInput::Modifiers(state) => queue.set_modifiers(*state),
+        // A pixel delta is physical; the UI scrolls in points.
+        HostInput::Wheel(MouseScrollDelta::PixelDelta(p)) => {
+            let scale = f64::from(scale);
+            queue.scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                p.x / scale,
+                p.y / scale,
+            )))
+        }
         HostInput::Wheel(delta) => queue.scroll(*delta),
         HostInput::Key {
             logical,
@@ -587,11 +613,16 @@ mod tests {
 
     /// The UI events a sequence of inputs becomes.
     fn queued(inputs: &[HostInput]) -> Vec<Event> {
+        queued_at(inputs, 1.0)
+    }
+
+    /// [`queued`] at `scale` physical pixels per point.
+    fn queued_at(inputs: &[HostInput], scale: f32) -> Vec<Event> {
         let (mut pointer, mut modifiers, mut events) = (None, Modifiers::empty(), Vec::new());
         for input in inputs {
             queue_input(
                 input,
-                1.0,
+                scale,
                 shell_input::InputQueue {
                     pointer_pos: &mut pointer,
                     modifiers: &mut modifiers,
@@ -610,6 +641,26 @@ mod tests {
             pressed,
             repeat: false,
         }
+    }
+
+    #[test]
+    fn pixels_scroll_the_same_distance_at_every_scale() {
+        let pixels = HostInput::Wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            0.0, 40.0,
+        )));
+        let lines = HostInput::Wheel(MouseScrollDelta::LineDelta(0.0, 2.0));
+        let scroll = |events: Vec<Event>| match events.as_slice() {
+            [Event::Scroll(delta)] => *delta,
+            other => panic!("unexpected {other:?}"),
+        };
+        let at_one = scroll(queued_at(std::slice::from_ref(&pixels), 1.0));
+        let at_two = scroll(queued_at(std::slice::from_ref(&pixels), 2.0));
+        assert_eq!(at_two.y * 2.0, at_one.y);
+        // A line delta has no unit, so it is the same at every scale.
+        assert_eq!(
+            scroll(queued_at(std::slice::from_ref(&lines), 2.0)),
+            scroll(queued_at(std::slice::from_ref(&lines), 1.0))
+        );
     }
 
     #[test]

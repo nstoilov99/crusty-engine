@@ -7,7 +7,7 @@
 //!
 //! **Scale model.** Everything here is in points. The user's UI scale and the
 //! display scaling of the monitor multiply the finished layout as a whole
-//! (`CrustyGui::set_scale`), so no token and no panel scales by itself. The
+//! (`CrustyGui::request_scale`), so no token and no panel scales by itself. The
 //! density presets are named UI scales: Compact 0.85 / Comfortable 1.0 /
 //! Spacious 1.15.
 //!
