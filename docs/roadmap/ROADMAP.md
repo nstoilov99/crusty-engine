@@ -443,7 +443,8 @@ The gate is measured in M14.5 and once more at the end of M14.6.
   on the scene as they do at the origin, and the check measures precision only.
 - **Not above** (tier 2): `pre-m14` is built and measured twice in the same
   session as the new renderer; not above the slower of the two. All of M14's
-  limits on times are for p50. The limits of `bench --check` hold beside them.
+  limits on times are for p50. The limits of `bench --check` hold beside them,
+  against M14.1's baseline, which stays until M14 is closed.
 - **Tier 2** runs on the owner's RTX 5080 by hand until the GPU runner is
   registered, as in M11.6.
 
@@ -479,16 +480,17 @@ anything is replaced.
 **Scope:**
 - `bench_10k` and `bench_100k`, generated from a seed like `--stress-anim`:
   static instances of 50 meshes and 20 materials with albedo textures, no two
-  surfaces at the same depth, and few enough triangles for lavapipe. Mesh and
-  material are drawn separately, so the old renderer needs about 1,000 batches.
-  A fixed camera path sees between 10% and 60% of them. Both have shadows on and
-  run the floor preset.
+  surfaces at the same depth, and few enough triangles for lavapipe. Each
+  instance's mesh and material are chosen independently, so the old renderer
+  needs about 1,000 batches. A fixed camera path sees between 10% and 60% of
+  them. Both have shadows on and run the floor preset.
 - Scenarios can name a preset, a limit for a counter, an offset that moves the
   scene and its camera, and another scenario's golden to compare with. A limit
   that is exceeded fails, also with `--bless`. Both bench scenes limit
   `gpu_memory_bytes` to 3 GB.
 - New counters for each pass that draws meshes: direct draws, indirect draws,
-  instances and triangles after culling.
+  instances and triangles after culling. For the camera also a fingerprint of
+  the visible instances and their meshes that does not depend on their order.
 - `record_ms` covers all of the render thread's own work for a frame, without
   waits.
 - The pre-M14 goldens, and in `benchmarks/` both bench scenes and the reference
@@ -540,7 +542,8 @@ origin, and the 16 km gate (M16).
 **Risk:** the old renderer's position is off by up to 4 mm in the reference
 scene, which moves its soft shadow edges. The right image may therefore leave
 the tolerance of its pre-M14 golden. That is the owner's decision described
-above, not something to imitate.
+above, not something to imitate. So is a single pass that gets slower while the
+sum below falls.
 
 **Acceptance:**
 - A permanent scenario: the reference scene at 4 km against the golden of the
@@ -567,17 +570,17 @@ of them.
 - Blocks of a fixed size, each a vertex and an index buffer. A full pool gets
   another block; nothing is copied when it grows. A mesh larger than a block
   gets one of its own.
-- Blocks live in device memory only: a card like the GTX 1060 shows the CPU
-  just 256 MB of its memory. Meshes are filled through a staging buffer, by a
-  copy that the render thread records at the start of a frame's command buffer.
+- Blocks live in device memory only: a card like the GTX 1060 shows the CPU just
+  256 MB of its memory. Meshes are filled through a staging buffer, by a copy
+  that the render thread records at the start of a frame's command buffer.
   Uploads of a dropped packet wait for the next frame that is drawn. A preview,
-  docked or in a window of its own, draws a mesh only after the frame that
-  uploaded it.
+  docked or in a window of its own, draws a mesh only when the frame that
+  uploaded it is done on the GPU.
 - **When a range may be reused:** when no queued packet, no preview and no frame
   on the GPU can still read it. A dropped packet counts as done. There is no
   time-out that reuses early.
-- Geometry, shadow and preview passes draw from the blocks, still one draw per
-  mesh. `GpuMesh` holds ranges and bounds.
+- Geometry, shadow and preview passes draw from the blocks, in the batches they
+  have today. `GpuMesh` holds ranges and bounds.
 
 **Out of scope:** a smaller vertex for static meshes and compressed vertices
 (M16, with cooked meshes); moving ranges to close gaps.
@@ -660,10 +663,11 @@ test and transparency, debug views.
 - The instance ring no longer goes on after waiting for 2 s: it waits, or the
   frame fails.
 - The CPU test of today stays as the reference for the camera, and the same test
-  against the shadow box is added for the shadow view. `verify` turns both on
-  and reads back the buffers the draws used; `bench` does neither. The counters
-  of instances and triangles come from the reference, so that they are equal on
-  every system; draw calls are counted where they are recorded.
+  against the shadow box is added for the shadow view, where skinned casters
+  always count. `verify` turns both on and reads back the buffers the draws
+  used; `bench` does neither. In `verify` the counters of instances and
+  triangles come from the reference, so that they are equal on every system;
+  `bench` reports only what is counted where it is recorded, such as draw calls.
 
 **Out of scope:** instances kept on the GPU between frames (M16, when foliage
 makes their number large); occlusion culling; level of detail (M16); a cull per
@@ -679,8 +683,8 @@ the bind pose for the camera and are always drawn into the shadow map.
   those of the reference, each once and with the right mesh. At most 0.1% of
   them may differ, and only where the test decides by less than 1 cm; the number
   is printed.
-- `bench_10k`: instances and triangles after culling equal M14.1's in the
-  camera's view.
+- `bench_10k`: instances, triangles and the fingerprint of the camera's view
+  equal M14.1's.
 - Images are those of M14.4, byte for byte. A difference is allowed only where
   two surfaces have the same depth, and is shown.
 - Tests: a view that sees nothing, one that sees everything, a caster behind the
