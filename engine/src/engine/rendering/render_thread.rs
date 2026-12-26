@@ -1114,6 +1114,25 @@ fn read_back_rgba(
     gpu: &GpuContext,
     target: &Arc<Image>,
 ) -> Result<CapturedFrame, Box<dyn std::error::Error>> {
+    // BGRA to RGBA. Alpha is whatever the last pass left behind and means
+    // nothing for a presented image, so a capture is opaque.
+    let mut rgba = read_back(gpu, target)?;
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    let [width, height, _] = target.extent();
+    Ok(CapturedFrame {
+        size: [width, height],
+        rgba,
+    })
+}
+
+/// The bytes of a finished image of 4 bytes a texel.
+pub(crate) fn read_back(
+    gpu: &GpuContext,
+    target: &Arc<Image>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::command_buffer::{
         AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo,
@@ -1150,18 +1169,8 @@ fn read_back_rgba(
             .then_signal_fence_and_flush()?
     };
     fence.wait(None)?;
-
-    // BGRA to RGBA. Alpha is whatever the last pass left behind and means
-    // nothing for a presented image, so a capture is opaque.
-    let mut rgba = readback.read()?.to_vec();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-        pixel[3] = 255;
-    }
-    Ok(CapturedFrame {
-        size: [width, height],
-        rgba,
-    })
+    let bytes = readback.read()?.to_vec();
+    Ok(bytes)
 }
 
 /// Releases a frame's palette-ring slot when the frame produces no tracked
@@ -1255,46 +1264,6 @@ mod tests {
         );
     }
 
-    /// A device with no surface and no swapchain, as a headless run has.
-    /// `None`, with the reason printed, on a host that cannot make one.
-    fn try_test_gpu() -> Option<Arc<GpuContext>> {
-        test_gpu().inspect_err(|e| eprintln!("skipping: {e}")).ok()
-    }
-
-    fn test_gpu() -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
-        use crate::engine::core::{
-            create_logical_device, select_physical_device, InstanceOptions, VulkanContext,
-        };
-        use crate::engine::rendering::common::GpuAllocator;
-        use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-        use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
-
-        let vulkan = VulkanContext::new(
-            "render thread test",
-            InstanceOptions {
-                headless: true,
-                validate: false,
-            },
-        )?;
-        let physical_device = select_physical_device(vulkan.instance.clone(), None)?;
-        let context = create_logical_device(physical_device, None)?;
-        let device = context.device;
-        Ok(Arc::new(GpuContext {
-            caps: context.caps,
-            device: device.clone(),
-            queue: context.queue,
-            memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),
-            command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
-                device.clone(),
-                Default::default(),
-            )),
-            descriptor_set_allocator: Arc::new(StandardDescriptorSetAllocator::new(
-                device,
-                Default::default(),
-            )),
-        }))
-    }
-
     fn test_config(gpu: Arc<GpuContext>, capture_frames: Vec<u64>) -> RenderThreadConfig {
         RenderThreadConfig {
             gpu_context: gpu,
@@ -1346,7 +1315,7 @@ mod tests {
 
     #[test]
     fn test_render_thread_spawn_shutdown() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
@@ -1355,7 +1324,7 @@ mod tests {
 
     #[test]
     fn test_render_thread_ready_handshake() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
@@ -1368,7 +1337,7 @@ mod tests {
     /// packet gives the same pixels.
     #[test]
     fn offscreen_frames_are_answered_and_read_back() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
@@ -1405,7 +1374,7 @@ mod tests {
     /// and a run that did not ask gets none.
     #[test]
     fn a_timed_run_gets_a_time_for_every_pass() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let timed_passes = |timings: bool| {
@@ -1441,7 +1410,7 @@ mod tests {
     #[cfg(feature = "editor")]
     #[test]
     fn an_editor_frame_is_not_timed() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut config = test_config(gpu, Vec::new());

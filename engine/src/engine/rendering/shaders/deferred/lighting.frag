@@ -2,7 +2,7 @@
 
 layout(location = 0) in vec2 frag_uv;
 
-layout(set = 0, binding = 0) uniform sampler2D g_position;
+layout(set = 0, binding = 0) uniform sampler2D g_depth;
 layout(set = 0, binding = 1) uniform sampler2D g_normal;
 layout(set = 0, binding = 2) uniform sampler2D g_albedo;
 layout(set = 0, binding = 3) uniform sampler2D g_material;
@@ -13,16 +13,18 @@ layout(set = 1, binding = 0) uniform sampler2DShadow shadow_map;
 layout(set = 2, binding = 0) uniform sampler2D ssao_map;
 
 layout(push_constant) uniform LightData {
-    vec3 camera_position;
-    float shadow_bias;
     vec3 directional_light_dir;
-    float shadow_enabled;
+    float shadow_bias;
     vec3 directional_light_color;
     float directional_light_intensity;
     vec3 ambient_color;
     float ambient_intensity;
-    mat4 light_vp;
+    float shadow_enabled;
 } lights;
+
+#define FRAME_SET 3
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
 
 layout(location = 0) out vec4 out_color;
 
@@ -95,7 +97,13 @@ float calculate_shadow(vec4 frag_pos_light_space, vec3 normal, vec3 light_dir) {
 }
 
 void main() {
-    vec3 world_pos = texture(g_position, frag_uv).rgb;
+    // Reversed depth: 0 is where nothing was drawn.
+    float depth = texture(g_depth, frag_uv).r;
+    if (depth == 0.0) {
+        out_color = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    vec3 relative_pos = relative_position(frag_uv, depth);
     vec3 normal = texture(g_normal, frag_uv).rgb;
     vec4 albedo_rough = texture(g_albedo, frag_uv);
     vec3 albedo = albedo_rough.rgb;
@@ -105,7 +113,7 @@ void main() {
     float ao = material.g;
 
     vec3 N = normalize(normal);
-    vec3 V = normalize(lights.camera_position - world_pos);
+    vec3 V = normalize(-relative_pos);
     vec3 L = normalize(-lights.directional_light_dir);
     vec3 H = normalize(V + L);
 
@@ -127,7 +135,7 @@ void main() {
 
     vec3 Lo = (kD * albedo / PI + specular) * radiance * NdotL;
 
-    vec4 frag_pos_light_space = lights.light_vp * vec4(world_pos, 1.0);
+    vec4 frag_pos_light_space = frame.shadow_from_relative * vec4(relative_pos, 1.0);
     float shadow = (lights.shadow_enabled > 0.5)
         ? calculate_shadow(frag_pos_light_space, N, L)
         : 1.0;

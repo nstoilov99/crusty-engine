@@ -10,4 +10,6 @@ pub use gpu_context::GpuContext;
 pub use gpu_memory::GpuAllocator;
 pub use render_pass::{create_render_pass, create_render_pass_3d};
 pub use renderer::Renderer;
-pub use scene_depth::{SCENE_DEPTH_CLEAR, SCENE_DEPTH_NEARER, SCENE_DEPTH_NEARER_OR_EQUAL};
+pub use scene_depth::{
+    SCENE_DEPTH_CLEAR, SCENE_DEPTH_NEARER, SCENE_DEPTH_NEARER_OR_EQUAL, SCENE_DEPTH_WRITE,
+};

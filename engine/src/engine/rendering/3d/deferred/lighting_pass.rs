@@ -29,21 +29,6 @@ pub mod lighting_fs {
     }
 }
 
-/// What `lighting.frag` reads as push constants. Fills the guaranteed 128 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct LightingPushConstants {
-    pub camera_position: [f32; 3],
-    pub shadow_bias: f32,
-    pub directional_light_dir: [f32; 3],
-    pub shadow_enabled: f32,
-    pub directional_light_color: [f32; 3],
-    pub directional_light_intensity: f32,
-    pub ambient_color: [f32; 3],
-    pub ambient_intensity: f32,
-    pub light_vp: [[f32; 4]; 4],
-}
-
 /// Lighting pass pipeline (fullscreen quad, reads G-Buffer)
 pub struct LightingPass {
     pipeline_id: PipelineId,
@@ -150,7 +135,7 @@ impl LightingPass {
     pub fn create_descriptor_set(
         &self,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-        position: Arc<ImageView>,
+        depth: Arc<ImageView>,
         normal: Arc<ImageView>,
         albedo: Arc<ImageView>,
         material: Arc<ImageView>,
@@ -162,7 +147,7 @@ impl LightingPass {
             descriptor_set_allocator,
             layout.clone(),
             [
-                WriteDescriptorSet::image_view_sampler(0, position, self.sampler.clone()),
+                WriteDescriptorSet::image_view_sampler(0, depth, self.sampler.clone()),
                 WriteDescriptorSet::image_view_sampler(1, normal, self.sampler.clone()),
                 WriteDescriptorSet::image_view_sampler(2, albedo, self.sampler.clone()),
                 WriteDescriptorSet::image_view_sampler(3, material, self.sampler.clone()),
@@ -272,7 +257,7 @@ impl DeferredPass for LightingPass {
         let dsa = inputs.descriptor_set_allocator.clone();
         self.gbuffer_set = Some(self.create_descriptor_set(
             dsa.clone(),
-            inputs.gbuffer_position.clone(),
+            inputs.gbuffer_depth.clone(),
             inputs.gbuffer_normal.clone(),
             inputs.gbuffer_albedo.clone(),
             inputs.gbuffer_material.clone(),

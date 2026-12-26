@@ -2,7 +2,7 @@
 
 layout(location = 0) in vec2 frag_uv;
 
-layout(set = 0, binding = 0) uniform sampler2D g_position;
+layout(set = 0, binding = 0) uniform sampler2D g_depth;
 layout(set = 0, binding = 1) uniform sampler2D g_normal;
 layout(set = 0, binding = 2) uniform sampler2D noise_texture;
 
@@ -11,16 +11,25 @@ layout(set = 1, binding = 0) uniform SsaoKernel {
 } kernel;
 
 layout(push_constant) uniform SsaoParams {
-    mat4 view_projection;
     vec2 screen_size;
     float radius;
     float bias;
 } params;
 
+#define FRAME_SET 2
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+
 layout(location = 0) out float out_occlusion;
 
 void main() {
-    vec3 world_pos = texture(g_position, frag_uv).rgb;
+    // Reversed depth: 0 is where nothing was drawn, and nothing occludes that.
+    float depth = texture(g_depth, frag_uv).r;
+    if (depth == 0.0) {
+        out_occlusion = 1.0;
+        return;
+    }
+    vec3 relative_pos = relative_position(frag_uv, depth);
     vec3 world_normal = normalize(texture(g_normal, frag_uv).rgb);
 
     vec2 noise_scale = params.screen_size / 4.0;
@@ -38,19 +47,16 @@ void main() {
     float occlusion = 0.0;
     for (int i = 0; i < 64; ++i) {
         vec3 sample_offset = TBN * kernel.samples[i].xyz;
-        vec3 sample_pos = world_pos + sample_offset * params.radius;
+        vec3 sample_pos = relative_pos + sample_offset * params.radius;
 
         // Project to screen space
-        vec4 offset = params.view_projection * vec4(sample_pos, 1.0);
+        vec4 offset = frame.clip_from_relative * vec4(sample_pos, 1.0);
         offset.xyz /= offset.w;
         offset.xy = offset.xy * 0.5 + 0.5;
 
-        // Read world position at sample screen coordinate
-        vec3 sampled_pos = texture(g_position, offset.xy).rgb;
-
-        // Compare depths as the depth buffer has them: reversed, greater is nearer.
-        vec4 sample_clip = params.view_projection * vec4(sampled_pos, 1.0);
-        float sample_depth = sample_clip.z / sample_clip.w;
+        // Reversed: greater is nearer. Where nothing was drawn there is 0,
+        // which is nearer than nothing.
+        float sample_depth = texture(g_depth, offset.xy).r;
         float frag_depth = offset.z;
 
         float range_check = smoothstep(0.0, 1.0, params.radius / max(abs(frag_depth - sample_depth), 0.001));

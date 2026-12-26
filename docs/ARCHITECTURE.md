@@ -121,7 +121,7 @@ The engine uses a deferred rendering pipeline for efficient multi-light scenes:
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
 │ - Albedo     │     │ - Directional│     │ - Tone map   │
 │ - Normal     │     │ - Point      │     │ - Gamma      │
-│ - Position   │     │ - Ambient    │     │ - FXAA       │
+│ - Emissive   │     │ - Ambient    │     │ - FXAA       │
 │ - Material   │     │ - Shadows    │     │              │
 └──────────────┘     └──────────────┘     └──────────────┘
 ```
@@ -142,7 +142,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
 2. Build Render Graph
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
-   │   ├── geometry: writes gbuffer (position, normal, albedo, material, reversed depth)
+   │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, reversed depth)
    │   ├── lighting: reads gbuffer, writes target
    │   ├── grid (optional): reads depth, modifies target
    │   └── debug_draw (optional): reads depth, modifies target
@@ -755,11 +755,12 @@ element 0 of every palette region).
   instances sort first within a batch, so one contiguous metadata span
   serves both passes — camera draws `(first_instance, visible)`, shadow
   draws `(first_instance, total)` (shadow stays unculled, as before).
-- **No push constants** in these passes: `view_projection` lives in a
-  per-pass UBO (set 0 binding 1, one per ring slot, rewritten by the
-  renderer — camera VP from `packet.camera`, shadow VP from the light).
-  Set 0 is `{palette region, VP UBO, instance region}`, bound once per pass;
-  descriptor sets are cached per slot and rebuilt only on ring growth. The
+- **No push constants** in these passes: the matrices are in the frame's
+  uniforms (`deferred/frame_uniforms.rs`), one buffer per ring slot, which the
+  renderer writes from `packet.camera` and `packet.light_data`. Geometry,
+  shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
+  uniforms, instance region}`, bound once per pass; descriptor sets are cached
+  per slot and rebuilt only on ring growth. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.

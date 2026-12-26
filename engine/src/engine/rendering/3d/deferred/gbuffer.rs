@@ -11,11 +11,10 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 /// G-Buffer attachments
 pub struct GBuffer {
-    pub position: Arc<ImageView>, // RT0: RGB16F (world position)
-    pub normal: Arc<ImageView>,   // RT1: RGB16F (world normal)
-    pub albedo: Arc<ImageView>,   // RT2: RGBA8 (albedo + roughness)
-    pub material: Arc<ImageView>, // RT3: RGBA8 (metallic, AO, etc.)
-    pub emissive: Arc<ImageView>, // RT4: R11G11B10_UFLOAT (emissive)
+    pub normal: Arc<ImageView>,   // RT0: RGB16F (world normal)
+    pub albedo: Arc<ImageView>,   // RT1: RGBA8 (albedo + roughness)
+    pub material: Arc<ImageView>, // RT2: RGBA8 (metallic, AO, etc.)
+    pub emissive: Arc<ImageView>, // RT3: R11G11B10_UFLOAT (emissive)
     pub depth: Arc<ImageView>,    // Depth buffer
     pub framebuffer: Arc<Framebuffer>,
     pub render_pass: Arc<RenderPass>,
@@ -30,20 +29,6 @@ impl GBuffer {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         // Create render pass for G-Buffer
         let render_pass = create_gbuffer_render_pass(device.clone())?;
-
-        // Create position attachment (RGB16F)
-        let position_image = Image::new(
-            allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::R16G16B16A16_SFLOAT,
-                extent: [width, height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )?;
-        let position = ImageView::new_default(position_image)?;
 
         // Create normal attachment (RGB16F)
         let normal_image = Image::new(
@@ -108,7 +93,14 @@ impl GBuffer {
                 image_type: ImageType::Dim2d,
                 format: Format::D32_SFLOAT,
                 extent: [width, height, 1],
-                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
+                // A test copies it back.
+                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT
+                    | ImageUsage::SAMPLED
+                    | if cfg!(test) {
+                        ImageUsage::TRANSFER_SRC
+                    } else {
+                        ImageUsage::empty()
+                    },
                 ..Default::default()
             },
             AllocationCreateInfo::default(),
@@ -120,7 +112,6 @@ impl GBuffer {
             render_pass.clone(),
             FramebufferCreateInfo {
                 attachments: vec![
-                    position.clone(),
                     normal.clone(),
                     albedo.clone(),
                     material.clone(),
@@ -132,7 +123,6 @@ impl GBuffer {
         )?;
 
         Ok(Self {
-            position,
             normal,
             albedo,
             material,
@@ -144,7 +134,7 @@ impl GBuffer {
     }
 }
 
-/// Create G-Buffer render pass with 5 color attachments + depth
+/// Create G-Buffer render pass with 4 color attachments + depth
 fn create_gbuffer_render_pass(
     device: Arc<Device>,
 ) -> Result<Arc<RenderPass>, Box<dyn std::error::Error>> {
@@ -155,7 +145,7 @@ fn create_gbuffer_render_pass(
     use vulkano::render_pass::{AttachmentLoadOp, AttachmentStoreOp};
 
     let attachments = vec![
-        // Attachment 0: Position (RGB16F)
+        // Attachment 0: Normal (RGB16F)
         AttachmentDescription {
             format: Format::R16G16B16A16_SFLOAT,
             samples: SampleCount::Sample1,
@@ -165,17 +155,7 @@ fn create_gbuffer_render_pass(
             final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
             ..Default::default()
         },
-        // Attachment 1: Normal (RGB16F)
-        AttachmentDescription {
-            format: Format::R16G16B16A16_SFLOAT,
-            samples: SampleCount::Sample1,
-            load_op: AttachmentLoadOp::Clear,
-            store_op: AttachmentStoreOp::Store,
-            initial_layout: vulkano::image::ImageLayout::Undefined,
-            final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
-            ..Default::default()
-        },
-        // Attachment 2: Albedo (RGBA8)
+        // Attachment 1: Albedo (RGBA8)
         AttachmentDescription {
             format: Format::R8G8B8A8_UNORM,
             samples: SampleCount::Sample1,
@@ -185,7 +165,7 @@ fn create_gbuffer_render_pass(
             final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
             ..Default::default()
         },
-        // Attachment 3: Material (RGBA8)
+        // Attachment 2: Material (RGBA8)
         AttachmentDescription {
             format: Format::R8G8B8A8_UNORM,
             samples: SampleCount::Sample1,
@@ -195,7 +175,7 @@ fn create_gbuffer_render_pass(
             final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
             ..Default::default()
         },
-        // Attachment 4: Emissive (R11G11B10)
+        // Attachment 3: Emissive (R11G11B10)
         AttachmentDescription {
             format: Format::B10G11R11_UFLOAT_PACK32,
             samples: SampleCount::Sample1,
@@ -205,7 +185,7 @@ fn create_gbuffer_render_pass(
             final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
             ..Default::default()
         },
-        // Attachment 5: Depth (D32F)
+        // Attachment 4: Depth (D32F)
         // Use DepthStencilReadOnlyOptimal to allow sampling in subsequent passes (grid shader)
         AttachmentDescription {
             format: Format::D32_SFLOAT,
@@ -239,15 +219,10 @@ fn create_gbuffer_render_pass(
             layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
             ..Default::default()
         }),
-        Some(AttachmentReference {
-            attachment: 4,
-            layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-            ..Default::default()
-        }),
     ];
 
     let depth_attachment_ref = Some(AttachmentReference {
-        attachment: 5,
+        attachment: 4,
         layout: vulkano::image::ImageLayout::DepthStencilAttachmentOptimal,
         ..Default::default()
     });

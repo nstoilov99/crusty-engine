@@ -15,10 +15,9 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
     mat4 bones[];
 } palette;
 
-// Per-pass constants (one UBO per fence-ring slot, written per frame)
-layout(set = 0, binding = 1) uniform PassData {
-    mat4 view_projection;
-} pass_data;
+#define FRAME_SET 0
+#define FRAME_BINDING 1
+#include "frame_uniforms.glsl"
 
 // Per-instance metadata SSBO ring region (instanced draws, Task 41.5 P7).
 // std430: mat4 (64 B) + uint (4 B) + 12 B pad = 80 B stride — must match
@@ -36,10 +35,9 @@ layout(set = 0, binding = 2) readonly buffer Instances {
 } instances;
 
 // Output to fragment shader
-layout(location = 0) out vec3 frag_world_pos;
-layout(location = 1) out vec3 frag_world_normal;
-layout(location = 2) out vec2 frag_uv;
-layout(location = 3) out vec4 frag_world_tangent;
+layout(location = 0) out vec3 frag_world_normal;
+layout(location = 1) out vec2 frag_uv;
+layout(location = 2) out vec4 frag_world_tangent;
 
 void main() {
     mat4 model = instances.data[gl_InstanceIndex].model;
@@ -56,10 +54,6 @@ void main() {
     vec3 skinned_normal = mat3(skin_matrix) * normal;
     vec3 skinned_tangent = mat3(skin_matrix) * tangent.xyz;
 
-    // Transform position to world space
-    vec4 world_pos = model * skinned_pos;
-    frag_world_pos = world_pos.xyz;
-
     // Transform normal to world space (use normal matrix for non-uniform scaling)
     mat3 normal_matrix = transpose(inverse(mat3(model)));
     frag_world_normal = normalize(normal_matrix * skinned_normal);
@@ -69,5 +63,5 @@ void main() {
     frag_uv = uv;
 
     // Final clip-space position
-    gl_Position = pass_data.view_projection * world_pos;
+    gl_Position = frame.clip_from_relative * relative_from_model(model, skinned_pos);
 }

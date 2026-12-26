@@ -1,5 +1,5 @@
 use crate::engine::rendering::common::GpuAllocator;
-use glam::{Mat4, Vec3};
+use glam::{DMat4, DVec3, Mat4, Vec3};
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::format::Format;
@@ -73,18 +73,73 @@ pub fn create_shadow_sampler(
     .map_err(|e| e.into())
 }
 
-/// World to the clip space of the shadow map, for light that falls along
-/// `direction` (Y-up): a box of 100 m around the world's origin.
-pub fn shadow_matrix(direction: Vec3) -> Mat4 {
+/// Texels along each side of the shadow map.
+pub const SHADOW_MAP_SIZE: u32 = 2048;
+/// What the shadow map covers, in metres: this much across the light, and this
+/// much to either side of the camera along it.
+const SHADOW_BOX: f64 = 100.0;
+
+/// Camera-relative position to the clip space of the shadow map, for light that
+/// falls along `direction` (Y-up).
+///
+/// The box follows the camera in whole texels of a grid that is anchored at the
+/// world's origin, so shadow edges stand still while the camera moves.
+pub fn shadow_from_relative(direction: Vec3, camera_position: Vec3) -> Mat4 {
     let direction = direction.normalize();
-    let distance = 100.0;
-    let half_size = 50.0;
     let up = if direction.y.abs() > 0.99 {
         Vec3::X
     } else {
         Vec3::Y
     };
-    let view = Mat4::look_at_rh(-direction * distance, Vec3::ZERO, up);
-    let proj = Mat4::orthographic_rh(-half_size, half_size, -half_size, half_size, 0.1, 200.0);
-    proj * view
+    // Looks along the light. In f64: this is where the camera's distance from
+    // the origin cancels out.
+    let light = Mat4::look_to_rh(Vec3::ZERO, direction, up).as_dmat4();
+    let camera = light.transform_point3(camera_position.as_dvec3());
+    let texel = SHADOW_BOX / f64::from(SHADOW_MAP_SIZE);
+    let past_texel = camera - (camera / texel).round() * texel;
+    let half = SHADOW_BOX / 2.0;
+    let box_from_relative = DMat4::from_translation(DVec3::new(past_texel.x, past_texel.y, 0.0));
+    let clip_from_box = DMat4::orthographic_rh(-half, half, -half, half, -SHADOW_BOX, SHADOW_BOX);
+    (clip_from_box * box_from_relative * light).as_mat4()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIGHT: Vec3 = Vec3::new(0.36, -0.8, -0.48);
+
+    /// In texels of the map, from its middle.
+    fn texel(world: Vec3, camera: Vec3) -> Vec3 {
+        let clip = shadow_from_relative(LIGHT, camera).project_point3(world - camera);
+        clip * SHADOW_MAP_SIZE as f32 / 2.0
+    }
+
+    #[test]
+    fn a_moving_camera_shifts_the_map_by_whole_texels() {
+        for start in [Vec3::ZERO, Vec3::new(4000.0, 20.0, -4000.0)] {
+            let world = start + Vec3::new(3.0, 0.5, -2.0);
+            let still = texel(world, start);
+            for step in 1..100 {
+                let camera = start + Vec3::new(0.071, 0.013, 0.037) * step as f32;
+                let moved = texel(world, camera);
+                for shift in [moved.x - still.x, moved.y - still.y] {
+                    assert!((shift - shift.round()).abs() < 0.01, "{camera}: {shift}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_camera_is_in_the_middle_wherever_it_is() {
+        for at in [Vec3::ZERO, Vec3::new(4000.0, 20.0, -4000.0)] {
+            let middle = texel(at, at);
+            assert!(
+                middle.x.abs() <= 0.501 && middle.y.abs() <= 0.501,
+                "{middle}"
+            );
+            let depth = shadow_from_relative(LIGHT, at).project_point3(Vec3::ZERO).z;
+            assert!((depth - 0.5).abs() < 1e-6);
+        }
+    }
 }

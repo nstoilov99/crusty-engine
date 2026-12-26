@@ -4417,6 +4417,88 @@ and the PRs had the usual three reviewers.
   seen only in the diff of the PR that deletes it.
 - **Off Linux the size of a capture is not checked** when a scenario has a preset.
 
+### M14.2 Position from depth
+**Status:** ✅ **Complete** (2026-12-26), in [#57](https://github.com/nstoilov99/crusty-engine/pull/57) (reversed depth), [#58](https://github.com/nstoilov99/crusty-engine/pull/58) (the
+frame packet carries the camera and the light) and [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (position from
+depth).
+
+**Goal:** the picture does not depend on where in the world it is taken.
+
+**What changed**
+
+- **Reversed depth:** 1 at the near plane, 0 at the far one. In `bench_100k` far
+  boxes were drawn over nearer ones before; that is gone.
+- **No position target.** Lighting and SSAO rebuild the position from depth,
+  relative to the camera, with matrices from one uniform buffer per ring slot.
+  The G-buffer is 8 bytes per pixel smaller: 16.6 MB at 1080p.
+- **The camera is subtracted first** in the vertex shaders, so no large numbers
+  meet. Simulation, instance data and culling stay absolute.
+- **The shadow box follows the camera** in whole texels. Before, only what stood
+  within 50 m of the world's origin had a shadow. The other side of it is in the
+  ledger.
+
+**Precision**
+
+| | Before | Now | Limit |
+|---|---|---|---|
+| Reference scene at 4 km against the origin: pixels off by more than 2 | 1.92% | 0.008% | 0.05% |
+| Position rebuilt from depth at 400 to 600 m, largest error | none (a target with steps of 25 to 50 cm) | 0.12 mm | 1 cm (the test holds 1 mm) |
+
+**On the RTX 5080** (p50 in ms, `pre-m14` measured twice in the same session)
+
+| | Before (two runs) | Now (two runs) |
+|---|---|---|
+| `reference_ssao`: geometry, SSAO, blur, lighting | 0.051, 0.344, 0.031, 0.066 | 0.041, 0.142, 0.031, 0.036 |
+| their sum | 0.493 / 0.493 | 0.250 / 0.251 |
+| `bench_10k`: geometry, lighting (it has no SSAO) | 0.080, 0.064 | 0.068, 0.022 |
+| their sum | 0.145 / 0.145 | 0.090 / 0.090 |
+| whole GPU frame, `reference_ssao` and `bench_10k` | 0.559 and 0.242 | 0.317 and 0.188 |
+
+CPU times did not move, and `bench --check` passes. Measured at `fca8a16`, in the
+order old, new, old, new; a later shader fix adds one multiplication per vertex
+(#59 has the check of that).
+
+**Decisions**
+
+- **The background is black and has no occlusion.** Before, such a pixel read a
+  position of zero, which SSAO took for the world's origin: it darkened edges
+  that stand against the sky. Lighting came out black there on lavapipe, but
+  through the normal of a cleared pixel, which GLSL leaves undefined.
+- **`reference_ssao` may differ from the pre-M14 image by 0.1% of its pixels**
+  instead of 0.05%. The owner approved that for this one comparison on 2026-12-26
+  (#59). The cause is the point above: 1,376 pixels (0.066%) differ, nearly all along one ramp against the sky, and with the old rule put
+  back 95 do.
+- **The scenario at 4 km moves the scene by 3,999.98 and 4,000.00 m,** the nearest
+  whole number of shadow texels along the light's axes. Other offsets put the
+  texels elsewhere on the scene, which is not a question of precision.
+
+| Acceptance | |
+|---|---|
+| The reference scene at 4 km against the golden at the origin | ✅ Scenario `reference_ssao_4km` |
+| That comparison fails without SSAO, and without shadows | ✅ Test: 6,964 and 31,384 pixels, where 1,036 are allowed |
+| Positions at about 500 m within 1 cm | ✅ Test, at the centre of each pixel, held to 1 mm |
+| Particles in front of and behind a box, a debug line on a floor | ✅ Scenario `depth_order` |
+| Each changed image explained | ✅ In the three PRs |
+| The G-buffer is 8 bytes per pixel smaller | ✅ Four colour targets instead of five |
+| The sum of geometry, lighting, SSAO and blur is not above the old renderer's | ✅ 0.25 ms against 0.49 |
+
+**Review:** independent agents read each of the three branches before it was
+merged, and the PRs had the usual three reviewers.
+
+**Deferred ledger**
+
+- **From further than about 50 to 100 m a scene has no shadows,** also one at the
+  origin, which had them from any distance before: the box is ±50 m around the
+  camera. While the camera moves, shadows appear and go along that line. M15's
+  cascades replace the box.
+- **Grid, particles and debug lines still compute in world space,** so they shake
+  far from the origin (M16, as planned).
+- **The camera's direction comes from an absolute target** one metre ahead, which
+  a float rounds to 0.24 mm at 4 km: up to 0.23 pixels at 1080p, about one at
+  16 km. For M16: take the rotation from the forward vector.
+- **SSAO that samples beyond the screen's edge reads the opposite edge.** As it
+  was; for M15, with the lighting.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

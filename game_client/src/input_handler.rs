@@ -88,7 +88,6 @@ pub fn handle_debug_views(
 ) {
     let view_mappings: &[(KeyCode, DebugView, &str)] = &[
         (KeyCode::Digit0, DebugView::None, "Normal rendering"),
-        (KeyCode::Digit1, DebugView::Position, "Position buffer"),
         (KeyCode::Digit2, DebugView::Normal, "Normal buffer"),
         (KeyCode::Digit3, DebugView::Albedo, "Albedo buffer"),
         (KeyCode::Digit4, DebugView::Material, "Material buffer"),

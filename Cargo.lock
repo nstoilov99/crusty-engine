@@ -1614,6 +1614,7 @@ dependencies = [
  "game_client_net",
  "game_shared",
  "glam 0.29.3",
+ "golden_image",
  "hecs",
  "log",
  "parking_lot",

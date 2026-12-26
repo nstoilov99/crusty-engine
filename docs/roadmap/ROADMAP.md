@@ -79,7 +79,7 @@ only its own milestone's row and section.
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
-| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 1 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1) |
+| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 2 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
@@ -365,8 +365,8 @@ The gate is measured in M14.5 and once more at the end of M14.6.
   made again from the tag. A scenario with a folder there is compared with it
   beside its own golden, also with `--bless`. The PR that closes M14 deletes the
   folder and the code that reads it. The bench scenes are held to the old
-  renderer by their counters, because their shadows change for the better in
-  M14.2.
+  renderer by their counters, because M14.2 draws their far boxes in the
+  right order.
 - **Reference scene:** `scenes/locomotion_demo.scene`, frame 0, with SSAO on. It
   has a sun with shadows and a skinned character.
 - **4 km:** the offset nearest to 4,000 m on both horizontal axes that is a
@@ -383,9 +383,6 @@ The gate is measured in M14.5 and once more at the end of M14.6.
 
 **What was found in the code** and shapes the tasks (read 2026-12-26):
 - The device features for all of this are required since M12.4.
-- The G-buffer position is `RGBA16F` and absolute: steps of 2 to 4 m at 4 km.
-  The shadow box is ±50 m around the world origin, not the camera.
-- Depth is not reversed. A position rebuilt from it steps by 15 cm at 500 m.
 - Vulkano locks a bound vertex or index buffer as a whole from submit until the
   frame is signalled finished, and refuses a write into any part of it. The
   render thread signals right after the flush, so after that vulkano reports
@@ -410,55 +407,8 @@ merge first, as under [Tracks](#tracks). Scenarios go in
 `tests/visual/render.ron`.
 
 **Done:** M14.1 Scenes and numbers of the old renderer
-([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)).
-
-### M14.2 Position from depth
-
-**Goal:** the picture does not depend on where in the world it is taken.
-
-**Scope,** as two PRs:
-- **Reversed depth** in every pass that tests, reads or linearises it: geometry,
-  SSAO, particles, grid, debug lines, and the helpers that project a point. The
-  shadow map, the editor's previews and thumbnails keep theirs.
-- **Position from depth.** The position target goes. Lighting and SSAO rebuild
-  the position relative to the camera, with matrices from a uniform buffer that
-  the render thread writes, a region for each of its fence slots: one more
-  matrix does not fit in the guaranteed 128 bytes of push constants.
-  Background pixels are found by their depth and get a rule of their own; today
-  they read the world origin.
-- The vertex shaders subtract the camera's position from the instance's and
-  use a view matrix without translation, so no large numbers meet. Simulation,
-  instance data and CPU culling stay absolute.
-- The shadow box follows the camera in whole texels of a grid that is anchored
-  at the world origin.
-
-**Out of scope:** cascades (M15); grid, particles and debug lines far from the
-origin, and the 16 km gate (M16).
-
-**Depends on:** M14.1.
-
-**Risk:** the old renderer's position is off by up to 8 mm in the reference
-scene (4 mm within 16 m of the origin), which moves its soft shadow edges. The right image may therefore leave
-the tolerance of its pre-M14 golden. The old error is not reproduced to stay
-within it: the PR shows the difference, and the owner decides. The owner also
-decides when a single pass gets slower than `bench --check` allows while the
-sum below falls.
-
-**Acceptance:**
-- A permanent scenario: the reference scene at 4 km against the golden of the
-  one at the origin.
-- That comparison can fail: the scene at the origin without SSAO, and the one
-  without shadows, do not pass it (test).
-- Test: planes at about 500 m, rebuilt from the depth target at the centre of a
-  pixel, are within 1 cm of where they are.
-- One particle in front of a box, one behind it, and a debug line on a floor are
-  drawn right (capture).
-- Each existing image that changes is explained, with the measured difference.
-- The G-buffer is 8 bytes per pixel smaller.
-- Tier 2, reference scene with SSAO and `bench_10k`: the sum of geometry,
-  lighting, SSAO and its blur is not above M14.1's.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
+([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)) and
+M14.2 Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)).
 
 ### M14.3 Shared geometry
 

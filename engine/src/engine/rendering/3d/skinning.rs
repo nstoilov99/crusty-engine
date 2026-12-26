@@ -161,7 +161,7 @@ impl PaletteRingSync {
 /// palette region slice (bound whole at set 0 / binding 0), the instance
 /// metadata region slice (set 0 / binding 2) and the region index the frame
 /// occupies (`frame_number % PALETTE_RING_REGIONS`) — also the renderer's
-/// index into its per-slot VP UBOs / set cache.
+/// index into its per-slot uniforms / set cache.
 #[derive(Clone)]
 pub struct SkinnedPaletteFrame {
     pub region: Subbuffer<[[f32; 16]]>,

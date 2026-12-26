@@ -1,9 +1,8 @@
 #version 460
 
-layout(location = 0) in vec3 frag_world_pos;
-layout(location = 1) in vec3 frag_world_normal;
-layout(location = 2) in vec2 frag_uv;
-layout(location = 3) in vec4 frag_world_tangent;
+layout(location = 0) in vec3 frag_world_normal;
+layout(location = 1) in vec2 frag_uv;
+layout(location = 2) in vec4 frag_world_tangent;
 
 layout(set = 1, binding = 0) uniform sampler2D albedo_tex;
 layout(set = 1, binding = 1) uniform sampler2D normal_tex;
@@ -18,11 +17,10 @@ layout(set = 1, binding = 4) uniform MaterialParams {
     float _pad1;
 } material;
 
-layout(location = 0) out vec4 out_position;
-layout(location = 1) out vec4 out_normal;
-layout(location = 2) out vec4 out_albedo;
-layout(location = 3) out vec4 out_material;
-layout(location = 4) out vec4 out_emissive;
+layout(location = 0) out vec4 out_normal;
+layout(location = 1) out vec4 out_albedo;
+layout(location = 2) out vec4 out_material;
+layout(location = 3) out vec4 out_emissive;
 
 void main() {
     vec4 albedo_s = texture(albedo_tex, frag_uv) * material.base_color_factor;
@@ -39,7 +37,6 @@ void main() {
     vec3 n_tan  = texture(normal_tex, frag_uv).rgb * 2.0 - 1.0;
     vec3 world_n = normalize(TBN * n_tan);
 
-    out_position = vec4(frag_world_pos, 1.0);
     out_normal   = vec4(world_n, 1.0);
     out_albedo   = vec4(albedo_s.rgb, rough);
     out_material = vec4(metal, ao, 0.0, 1.0);

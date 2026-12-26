@@ -47,7 +47,8 @@ impl ShadowPass {
         _descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let render_pass = shadow::create_shadow_render_pass(device.clone())?;
-        let shadow_map = shadow::create_shadow_map(device.clone(), allocator, 2048)?;
+        let shadow_map =
+            shadow::create_shadow_map(device.clone(), allocator, shadow::SHADOW_MAP_SIZE)?;
         let shadow_sampler = shadow::create_shadow_sampler(device.clone())?;
 
         let framebuffer = Framebuffer::new(
