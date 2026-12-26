@@ -1,0 +1,11 @@
+(
+    name: "Bench 07",
+    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+    metallic_factor: 0.0,
+    roughness_factor: 0.575,
+    emissive_factor: (0.0, 0.0, 0.0),
+    albedo_texture: "07.png",
+    normal_texture: "",
+    metallic_roughness_texture: "",
+    ao_texture: "",
+)

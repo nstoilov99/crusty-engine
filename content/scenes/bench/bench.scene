@@ -1,0 +1,42 @@
+(
+    version: "1.0",
+    name: "Bench",
+    entities: [
+        (
+            name: "Sun",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0001"),
+            components: [
+                (
+                    type: "DirectionalLight",
+                    direction: (0.4, 0.3, -0.85),
+                    color: (1.0, 1.0, 1.0),
+                    intensity: 1.0,
+                    shadow_enabled: true,
+                    shadow_bias: 0.005,
+                ),
+            ],
+        ),
+        (
+            name: "Main Camera",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0002"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-24.0, 0.0, 14.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Camera",
+                    fov: 60.0,
+                    near: 0.1,
+                    far: 1000.0,
+                    active: true,
+                    projection: "Perspective",
+                    clear_color: (0.1, 0.1, 0.15),
+                    priority: 0,
+                ),
+            ],
+        ),
+    ],
+)
