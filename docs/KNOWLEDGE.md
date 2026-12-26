@@ -206,8 +206,12 @@ let sun = DirectionalLight {
   `frame.camera_position` last, and knows that a float steps by 0.25 mm at
   4 km.
 - **Subtract the camera from the instance's position first,** before anything
-  else is added, as `gbuffer.vert` does. The difference of two numbers that
-  are near each other is exact; `view_projection * world_position` is not.
+  else is added, as `relative_from_model` in the same file does. The difference
+  of two numbers that are near each other is exact;
+  `view_projection * world_position` is not.
+- **Keep the skinned position's `w`.** It is the sum of the joint weights, which
+  need not be 1 in a mesh file, and 0 for a vertex without any. The perspective
+  divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
 - **Depth 0 means that nothing was drawn.** Ask for it before using the position,
   which is at the far plane or at infinity there.
 - **The shadow box moves in whole texels** of a grid anchored at the world's

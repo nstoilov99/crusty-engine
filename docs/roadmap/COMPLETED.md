@@ -4446,7 +4446,17 @@ depth).
 
 **On the RTX 5080** (p50 in ms, `pre-m14` measured twice in the same session)
 
-Being measured.
+| | Before (two runs) | Now (two runs) |
+|---|---|---|
+| `reference_ssao`: geometry, SSAO, blur, lighting | 0.051, 0.344, 0.031, 0.066 | 0.041, 0.142, 0.031, 0.036 |
+| their sum | 0.493 / 0.493 | 0.250 / 0.251 |
+| `bench_10k`: geometry, lighting (it has no SSAO) | 0.080, 0.064 | 0.068, 0.022 |
+| their sum | 0.145 / 0.145 | 0.090 / 0.090 |
+| whole GPU frame, `reference_ssao` and `bench_10k` | 0.559 and 0.242 | 0.317 and 0.188 |
+
+CPU times did not move, and `bench --check` passes. Measured at `fca8a16`, in the
+order old, new, old, new; a later shader fix adds one multiplication per vertex
+(#59 has the check of that).
 
 **Decisions**
 
@@ -4470,7 +4480,7 @@ Being measured.
 | Particles in front of and behind a box, a debug line on a floor | ✅ Scenario `depth_order` |
 | Each changed image explained | ✅ In the three PRs |
 | The G-buffer is 8 bytes per pixel smaller | ✅ Four colour targets instead of five |
-| The sum of geometry, lighting, SSAO and blur is not above the old renderer's | ⏳ Being measured |
+| The sum of geometry, lighting, SSAO and blur is not above the old renderer's | ✅ 0.25 ms against 0.49 |
 
 **Review:** independent agents read each of the three branches before it was
 merged, and the PRs had the usual three reviewers.

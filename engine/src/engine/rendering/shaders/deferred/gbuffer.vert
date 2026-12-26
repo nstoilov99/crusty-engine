@@ -54,10 +54,6 @@ void main() {
     vec3 skinned_normal = mat3(skin_matrix) * normal;
     vec3 skinned_tangent = mat3(skin_matrix) * tangent.xyz;
 
-    // The camera goes from the instance's position first: at 4 km a float
-    // steps by a quarter of a millimetre, and this difference is exact.
-    vec3 relative_pos = mat3(model) * skinned_pos.xyz + (model[3].xyz - frame.camera_position);
-
     // Transform normal to world space (use normal matrix for non-uniform scaling)
     mat3 normal_matrix = transpose(inverse(mat3(model)));
     frag_world_normal = normalize(normal_matrix * skinned_normal);
@@ -67,5 +63,5 @@ void main() {
     frag_uv = uv;
 
     // Final clip-space position
-    gl_Position = frame.clip_from_relative * vec4(relative_pos, 1.0);
+    gl_Position = frame.clip_from_relative * relative_from_model(model, skinned_pos);
 }

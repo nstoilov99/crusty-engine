@@ -2286,16 +2286,21 @@ mod tests {
         };
         let ahead = camera.position + Vec3::new(0.3, -0.1, -1.0).normalize() * 500.0;
 
-        for normal in [
-            Vec3::Z,
-            Vec3::new(0.6, 0.2, 0.7).normalize(),
-            Vec3::new(0.0, 1.0, 0.1).normalize(),
+        const RIGID: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+        // As a mesh file may have them; the sum is divided out.
+        const NOT_ONE: [f32; 4] = [0.5, 0.25, 0.0, 0.0];
+        for (normal, joint_weights) in [
+            (Vec3::Z, RIGID),
+            (Vec3::new(0.6, 0.2, 0.7).normalize(), RIGID),
+            (Vec3::new(0.0, 1.0, 0.1).normalize(), RIGID),
+            (Vec3::Z, NOT_ONE),
         ] {
             let (u, v) = normal.any_orthonormal_pair();
             let corner = |a: f32, b: f32| Vertex3D {
                 position: (ahead + (u * a + v * b) * 300.0).into(),
                 normal: normal.into(),
                 tangent: u.extend(1.0).into(),
+                joint_weights,
                 ..Default::default()
             };
             let vertices = vec![

@@ -15,3 +15,12 @@ vec3 relative_position(vec2 uv, float depth) {
     vec4 p = frame.relative_from_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
     return p.xyz / p.w;
 }
+
+// A mesh's position, from the camera. The camera goes from the instance's
+// position first: at 4 km a float steps by a quarter of a millimetre, and this
+// difference is exact. `w` is the sum of the joint weights, which a mesh file
+// may leave at another number than 1; the perspective divide takes it out.
+vec4 relative_from_model(mat4 model, vec4 position) {
+    vec3 origin = model[3].xyz - frame.camera_position;
+    return vec4(mat3(model) * position.xyz + position.w * origin, position.w);
+}
