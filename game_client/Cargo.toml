@@ -66,3 +66,7 @@ puffin = "0.19"
 
 # Tracy profiler integration
 tracy-client = { version = "0.17", optional = true, default-features = false, features = ["enable", "manual-lifetime"] }
+
+[dev-dependencies]
+# The tests compare captures as `cargo xtask verify` does.
+golden_image = { path = "../crates/golden_image" }

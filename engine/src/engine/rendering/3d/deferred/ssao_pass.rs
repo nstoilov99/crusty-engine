@@ -44,7 +44,6 @@ pub mod ssao_blur_fs {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SsaoPushConstants {
-    pub view_projection: [[f32; 4]; 4],
     pub screen_size: [f32; 2],
     pub radius: f32,
     pub bias: f32,
@@ -198,12 +197,12 @@ impl SsaoPass {
 
     /// Build (or rebuild) the cached descriptor sets for SSAO dispatches.
     /// Call after construction and after each `resize()`. The gbuffer set
-    /// references external position/normal textures; kernel+blur sets reference
+    /// references external depth/normal textures; kernel+blur sets reference
     /// internal buffers/images.
     pub fn prepare_sets(
         &mut self,
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-        gbuffer_position: Arc<ImageView>,
+        gbuffer_depth: Arc<ImageView>,
         gbuffer_normal: Arc<ImageView>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let ssao_set_0 = self
@@ -216,7 +215,7 @@ impl SsaoPass {
             descriptor_set_allocator.clone(),
             ssao_set_0,
             [
-                WriteDescriptorSet::image_view_sampler(0, gbuffer_position, self.sampler.clone()),
+                WriteDescriptorSet::image_view_sampler(0, gbuffer_depth, self.sampler.clone()),
                 WriteDescriptorSet::image_view_sampler(1, gbuffer_normal, self.sampler.clone()),
                 WriteDescriptorSet::image_view_sampler(
                     2,
@@ -498,7 +497,7 @@ impl super::pass::DeferredPass for SsaoPass {
     fn rebind(&mut self, inputs: &super::pass::PassInputs) -> Result<(), RenderError> {
         self.prepare_sets(
             inputs.descriptor_set_allocator.clone(),
-            inputs.gbuffer_position.clone(),
+            inputs.gbuffer_depth.clone(),
             inputs.gbuffer_normal.clone(),
         )
         .map_err(Into::into)

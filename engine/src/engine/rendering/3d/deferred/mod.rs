@@ -1,6 +1,7 @@
 pub mod bloom_pass;
 pub mod composite_pass;
 pub mod deferred_renderer;
+pub mod frame_uniforms;
 pub mod gbuffer;
 pub mod geometry_pass;
 pub mod grid_pass;

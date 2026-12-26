@@ -15,10 +15,9 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
     mat4 bones[];
 } palette;
 
-// Per-pass constants: the light's view-projection matrix
-layout(set = 0, binding = 1) uniform PassData {
-    mat4 view_projection;
-} pass_data;
+#define FRAME_SET 0
+#define FRAME_BINDING 1
+#include "../deferred/frame_uniforms.glsl"
 
 // Per-instance metadata SSBO ring region (instanced draws, Task 41.5 P7).
 // 80 B std430 stride — must match `skinning::InstanceData` and gbuffer.vert.
@@ -47,6 +46,6 @@ void main() {
     vec4 skinned_pos = skin_matrix * vec4(position, 1.0);
 
     // Transform vertex to light space
-    vec4 world_pos = model * skinned_pos;
-    gl_Position = pass_data.view_projection * world_pos;
+    vec3 relative_pos = mat3(model) * skinned_pos.xyz + (model[3].xyz - frame.camera_position);
+    gl_Position = frame.shadow_from_relative * vec4(relative_pos, 1.0);
 }

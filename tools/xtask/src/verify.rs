@@ -249,7 +249,7 @@ fn check(
         println!("  counters  FAILED  {line}");
     }
     let mut passed = over.is_empty();
-    passed &= check_pre_m14(actual, dirs, images)?;
+    passed &= check_pre_m14(&scenario.name, actual, dirs, images)?;
 
     let own_golden = scenario.golden_of.is_none();
     let bless = bless && own_golden;
@@ -286,8 +286,26 @@ const PRE_M14_TOLERANCE: Tolerance = Tolerance {
     fraction: 0.0005,
 };
 
+/// The old SSAO took the sky for the world's origin and darkened the edges
+/// against it, which M14.2 put right: 0.066% of the pixels of
+/// `reference_ssao`. Proposed for that one comparison; the owner decides.
+fn pre_m14_tolerance(scenario: &str) -> Tolerance {
+    match scenario {
+        "reference_ssao" => Tolerance {
+            fraction: 0.001,
+            ..PRE_M14_TOLERANCE
+        },
+        _ => PRE_M14_TOLERANCE,
+    }
+}
+
 /// Compares with what the renderer drew and counted before M14.
-fn check_pre_m14(actual: &[FrameCounters], dirs: &Dirs, images: bool) -> Result<bool, String> {
+fn check_pre_m14(
+    scenario: &str,
+    actual: &[FrameCounters],
+    dirs: &Dirs,
+    images: bool,
+) -> Result<bool, String> {
     let mut passed = true;
     let expected: Option<Vec<FrameCounters>> = read_json(&dirs.pre_m14.join("counters.json"))?;
     if let Some(expected) = expected {
@@ -305,7 +323,7 @@ fn check_pre_m14(actual: &[FrameCounters], dirs: &Dirs, images: bool) -> Result<
     }
     let golden = Images {
         dir: &dirs.pre_m14,
-        tolerance: PRE_M14_TOLERANCE,
+        tolerance: pre_m14_tolerance(scenario),
         bless: false,
         label: " (pre-M14)",
         suffix: "pre-m14.",

@@ -38,7 +38,6 @@ pub struct PassResizeContext {
 pub struct PassInputs {
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     // G-buffer attachments (owned by `DeferredRenderer`, recreated first).
-    pub gbuffer_position: Arc<ImageView>,
     pub gbuffer_normal: Arc<ImageView>,
     pub gbuffer_albedo: Arc<ImageView>,
     pub gbuffer_material: Arc<ImageView>,

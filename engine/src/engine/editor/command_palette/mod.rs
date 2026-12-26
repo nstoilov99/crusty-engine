@@ -208,11 +208,6 @@ impl CommandRegistry {
                 EditorAction::SwitchDebugView(DebugView::None),
             ),
             Command::new(
-                "render.debug_position",
-                "Render: Debug View Position",
-                EditorAction::SwitchDebugView(DebugView::Position),
-            ),
-            Command::new(
                 "render.debug_normal",
                 "Render: Debug View Normal",
                 EditorAction::SwitchDebugView(DebugView::Normal),

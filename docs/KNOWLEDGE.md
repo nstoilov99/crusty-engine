@@ -198,6 +198,26 @@ let sun = DirectionalLight {
   thumbnails and the mesh, animation and blend-space previews. The transform
   gizmo has no depth buffer and its library wants a usual projection.
 
+### Positions in Shaders Are Relative to the Camera (M14.2)
+
+- **There is no position target.** `relative_position` in
+  `frame_uniforms.glsl` rebuilds the position from depth, in world axes around the
+  camera. A pass that needs the world's coordinates adds
+  `frame.camera_position` last, and knows that a float steps by 0.25 mm at
+  4 km.
+- **Subtract the camera from the instance's position first,** before anything
+  else is added, as `gbuffer.vert` does. The difference of two numbers that
+  are near each other is exact; `view_projection * world_position` is not.
+- **Depth 0 means that nothing was drawn.** Ask for it before using the position,
+  which is at the far plane or at infinity there.
+- **The shadow box moves in whole texels** of a grid anchored at the world's
+  origin (`shadow_from_relative`), so the shadows of still things do not swim
+  when the camera moves. Two images compare only when their offset is a whole
+  number of texels along the light's axes, as in `reference_ssao_4km`.
+- **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
+  defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
+  `vulkano_shaders` generates from it, so there is no second copy.
+
 ## Editor Patterns
 
 ### Panel State
@@ -570,7 +590,7 @@ pub struct EntityRef {
 - **`Some`/`None` palette frames must never interleave** (debug-assert in
   `prepare_skinning_binds`, commit 5d8682e). The palette-less fallback
   rotates its own slot independently of the fence ring, so a `None` frame
-  after palette-bearing frames could rewrite a VP UBO still referenced by
+  after palette-bearing frames could rewrite uniforms still referenced by
   an in-flight frame. Shipping hosts always send `Some`; the `None` path is
   for tests/tools that never mix.
 - **Ring growth waits like any other frame** (ruling R14). P1's

@@ -184,10 +184,11 @@ Use **deferred rendering** with G-buffer.
 
 | Attachment | Format | Contents |
 |------------|--------|----------|
-| RT0 | RGBA8 | Albedo RGB, Metallic A |
-| RT1 | RGBA16F | World Normal XYZ, Roughness A |
-| RT2 | RGBA16F | World Position XYZ, AO A |
-| Depth | D32F | Depth buffer |
+| RT0 | RGBA16F | World normal XYZ |
+| RT1 | RGBA8 | Albedo RGB, roughness A |
+| RT2 | RGBA8 | Metallic R, ambient occlusion G |
+| RT3 | R11G11B10F | Emissive |
+| Depth | D32F | Reversed depth, from which the position is rebuilt (since M14.2) |
 
 ---
 

@@ -32,6 +32,19 @@
         capture: [0],
         preset: "floor_ssao",
     ),
+    // The same 4 km away, against the same image. The offset is a whole number
+    // of shadow texels along the scene's light, so that the map falls on the
+    // scene as it does at the origin and only precision can differ.
+    (
+        name: "reference_ssao_4km",
+        scene: "scenes/locomotion_demo.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor_ssao",
+        args: ["--offset", "3999.98312,3999.99845"],
+        golden_of: "reference_ssao",
+        tolerance: (channel: 2, fraction: 0.0005),
+    ),
     // What tests against the depth buffer besides meshes: a particle in front
     // of a box, one behind it, one that fades into the floor, and debug lines
     // 1 cm above the floor; those 1 cm under it must not show.
