@@ -2143,8 +2143,8 @@ pub struct MeshRenderData {
     pub material_descriptor_set: Option<Arc<DescriptorSet>>,
 }
 
-/// The scene's light for one frame. Y-up render space; the direction, which
-/// the light falls along, has unit length.
+/// The scene's light for one frame. Y-up render space; the light falls along
+/// the direction, which need not have unit length.
 #[derive(Clone, Copy, Debug)]
 pub struct SceneLight {
     pub shadow_bias: f32,

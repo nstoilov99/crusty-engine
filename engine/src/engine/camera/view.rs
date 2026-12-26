@@ -9,6 +9,7 @@ pub struct CameraView {
     /// Camera to clip space
     /// ([`scene_projection`](super::scene_projection)).
     pub projection: Mat4,
+    /// For what turns depth into a distance; do not assume the defaults.
     pub near: f32,
     pub far: f32,
 }

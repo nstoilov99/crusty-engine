@@ -74,8 +74,9 @@ pub fn create_shadow_sampler(
 }
 
 /// World to the clip space of the shadow map, for light that falls along
-/// `direction` (unit length, Y-up): a box of 100 m around the world's origin.
+/// `direction` (Y-up): a box of 100 m around the world's origin.
 pub fn shadow_matrix(direction: Vec3) -> Mat4 {
+    let direction = direction.normalize();
     let distance = 100.0;
     let half_size = 50.0;
     let up = if direction.y.abs() > 0.99 {
