@@ -321,7 +321,7 @@ Gotchas:
   chip `LIVE · name`, no Play/Pause), otherwise the panel's own `AnimMachine`
   (`PANEL_INSTANCE_ID`). `fold_anim_panel_previews` in `app.rs` decides per frame. Panel machines
   live in `scene.anim_previews` and are pruned when nobody drew them last frame — the next draw
-  restarts at ENTRY, so hiding the panel resets the preview by design. `build_anim_preview_cbs`
+  restarts at ENTRY, so hiding the panel resets the preview by design. `build_anim_previews`
   records one command buffer per frame under the fixed `ANIM_PREVIEW_TAB` key and stops at the
   first entry that records; a second Anim Preview surface needs per-graph target keys first.
 
@@ -1344,7 +1344,9 @@ pub struct EntityRef {
   ask `Device::descriptor_set_layout_support` about the real layout.
 - **Memory the CPU writes is not written again while a queued packet or a
   frame on the GPU can still read it:** uniforms, instances, staging memory,
-  material parameters. Make a new buffer, or a ring of regions. How many depends
+  material parameters. Make a new buffer, or a ring of regions,
+  or give the memory an owner that a packet or a `PreviewPass` holds by `Arc`,
+  as `MeshGeometry` has: the render thread drops a packet only after its fence. How many depends
   on who writes. The render thread needs one for each of its 3 fence slots,
   because it frees a slot before it records into it. The main thread needs one
   more, like the palette ring's 4: a slot is freed only when the next packet

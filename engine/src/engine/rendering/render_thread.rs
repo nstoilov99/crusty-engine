@@ -19,7 +19,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::AllocationCreateInfo;
-use vulkano::swapchain::{acquire_next_image, Surface, Swapchain, SwapchainPresentInfo};
+use vulkano::swapchain::{
+    acquire_next_image, PresentFuture, Surface, Swapchain, SwapchainPresentInfo,
+};
+use vulkano::sync::future::FenceSignalFuture;
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
 
@@ -415,8 +418,8 @@ impl RenderThread {
             }
 
             // Reclaim this frame's fence slot (3 slots, round-robin on
-            // frame_number). Dropping the previous future blocks until its
-            // fence signals, so afterwards the frame that last used this
+            // frame_number). `wait` blocks until the fence signals, so
+            // afterwards the frame that last used this
             // slot — and its palette ring region — is provably finished.
             let slot = (packet.frame_number % 3) as usize;
             if let Some(done) = fence_slots[slot].take() {
@@ -709,7 +712,7 @@ impl RenderThread {
                                 ) {
                                     Ok(fence) => {
                                         health.count_presented();
-                                        Some(fence.boxed())
+                                        Some(fence)
                                     }
                                     Err(Validated::Error(VulkanError::OutOfDate)) => {
                                         needs_recreate = true;
@@ -859,10 +862,7 @@ impl RenderThread {
                         ) {
                             Ok(f) => {
                                 health.count_presented();
-                                fence_slots[slot] = Some(InFlight {
-                                    fence: f.boxed(),
-                                    packet,
-                                });
+                                fence_slots[slot] = Some(InFlight { fence: f, packet });
                                 palette_guard.disarm();
                             }
                             Err(Validated::Error(VulkanError::OutOfDate)) => {
@@ -1008,14 +1008,17 @@ enum Target {
 /// then, and with it every `Arc<MeshGeometry>` the frame reads: vulkano keeps
 /// the buffers of a command buffer alive, but it does not know our meshes.
 struct InFlight {
-    fence: Box<dyn GpuFuture>,
+    fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
     packet: FramePacket,
 }
 
 impl InFlight {
     /// Blocks until the GPU is done, and hands the packet back.
     fn wait(self) -> FramePacket {
-        drop(self.fence);
+        if let Err(e) = self.fence.wait(None) {
+            // In practice a lost device, on which nothing runs any more.
+            log::error!("render_thread: waiting for a frame failed: {e:?}");
+        }
         self.packet
     }
 }

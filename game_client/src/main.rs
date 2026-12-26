@@ -311,24 +311,24 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // crusty tabs ship theirs with this frame's packet. Each key's CB
     // has exactly one consumer: crusty float window, or the frame packet
     // (docked crusty tab).
-    for (key, cb) in app.build_mesh_preview_cbs() {
+    for (key, preview) in app.build_mesh_previews() {
         if app.crusty_float_hosts_tab(&format!("mesh:{key}")) {
-            app.crusty_float_preview_cbs.push((key, cb));
+            app.crusty_float_previews.push((key, preview));
         } else {
-            app.crusty_docked_preview_cbs.push((key, cb));
+            app.crusty_docked_previews.push((key, preview));
         }
     }
     // Blend space tab previews (ticket 08) and the Anim Preview panel
     // (doc-layouts ticket 03): keyed by the tab id itself.
-    for (tab, cb) in app
-        .build_blend_space_preview_cbs()
+    for (tab, preview) in app
+        .build_blend_space_previews()
         .into_iter()
-        .chain(app.build_anim_preview_cbs())
+        .chain(app.build_anim_previews())
     {
         if app.crusty_float_hosts_tab(&tab) {
-            app.crusty_float_preview_cbs.push((tab, cb));
+            app.crusty_float_previews.push((tab, preview));
         } else {
-            app.crusty_docked_preview_cbs.push((tab, cb));
+            app.crusty_docked_previews.push((tab, preview));
         }
     }
 

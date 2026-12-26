@@ -722,6 +722,9 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   main thread blocks until frame N-4 is marked. A `PaletteSlotGuard` covers
   every packet consumed *without* a stored fence (no swapchain, recreate,
   acquire fail, render error), so the ring never stalls on an error path.
+- **A fence slot owns its packet** (`InFlight` in `render_thread.rs`). Whatever
+  the packet holds by `Arc`, its meshes above all, lives until the GPU is done
+  with the frame. A preview window does the same with its own fence.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers. Growth does
