@@ -16,6 +16,10 @@ log = "0.4"
 glam = "0.29"
 game_shared = { path = "../../game_shared" }
 
+[build-dependencies]
+# Turns the `[Shared]` and `[Server]` functions of `content/scripts` into Rust.
+claw = { path = "../../crates/claw" }
+
 [profile.release]
 opt-level = 3
 lto = true

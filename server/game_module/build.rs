@@ -52,9 +52,42 @@ fn emit_build_id(workspace_root: &Path) {
     println!("cargo:rustc-env=GIT_HASH={build_id}");
 }
 
+/// M21.1: the server's part of every Claw script, one module per file. A
+/// script with a mistake fails the build with its file and line.
+fn emit_scripts(content: &Path) {
+    let dir = content.join("scripts");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "claw"))
+        .collect();
+    files.sort();
+    let mut out = String::new();
+    for path in files {
+        let source = fs::read_to_string(&path).expect("read a script");
+        let script = claw::compile(&source).unwrap_or_else(|errors| {
+            for e in &errors {
+                println!("cargo:error={}: {e}", path.display());
+            }
+            std::process::exit(1);
+        });
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .expect("a UTF-8 name");
+        writeln!(out, "pub mod {name} {{\n{}}}", script.server).expect("write to a string");
+    }
+    let target = PathBuf::from(env::var("OUT_DIR").unwrap()).join("claw_scripts.rs");
+    fs::write(target, out).expect("write the scripts");
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     emit_build_id(&manifest_dir.join("../.."));
+    emit_scripts(&manifest_dir.join("../../content"));
     let content = manifest_dir.join("../../content/collision/greybox");
     println!("cargo:rerun-if-changed={}", content.display());
 
