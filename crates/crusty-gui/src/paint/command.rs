@@ -93,6 +93,70 @@ pub enum PaintCmd {
     PopClip,
 }
 
+/// Turn paint commands from points into physical pixels.
+///
+/// The edges of rects, images and clips land on whole pixels, so a surface
+/// stays crisp and two that touch in points still touch. Strokes of a point
+/// or more keep a whole width for the same reason. At a scale of 1 nothing
+/// changes, not even by rounding.
+pub fn scale_to_pixels(cmds: &mut [PaintCmd], pixels_per_point: f32) {
+    let k = pixels_per_point;
+    if k == 1.0 {
+        return;
+    }
+    let point = |p: &mut Pos2| *p = Pos2::new(p.x * k, p.y * k);
+    let snap = |r: &mut Rect| *r = r.to_pixels(k);
+    let stroke = |w: &mut f32| {
+        *w = if *w >= 1.0 {
+            (*w * k).round().max(1.0)
+        } else {
+            *w * k
+        }
+    };
+    for cmd in cmds {
+        match cmd {
+            PaintCmd::Rect { rect, .. }
+            | PaintCmd::GradientQuad { rect, .. }
+            | PaintCmd::Glyph { rect, .. }
+            | PaintCmd::Image { rect, .. }
+            | PaintCmd::ColorGlyph { rect, .. }
+            | PaintCmd::PushClip(rect) => snap(rect),
+            PaintCmd::Rrect(shape) => {
+                snap(&mut shape.rect);
+                let r = &mut shape.rounding;
+                for corner in [&mut r.nw, &mut r.ne, &mut r.se, &mut r.sw] {
+                    *corner *= k;
+                }
+                if let Some(s) = shape.stroke.as_mut() {
+                    stroke(&mut s.width);
+                }
+                if let Some(s) = shape.shadow.as_mut() {
+                    s.spread *= k;
+                }
+                if let Some(g) = shape.glow.as_mut() {
+                    g.size *= k;
+                }
+            }
+            PaintCmd::Line {
+                from, to, width, ..
+            } => {
+                point(from);
+                point(to);
+                stroke(width);
+            }
+            PaintCmd::Path { points, width, .. } => {
+                points.iter_mut().for_each(point);
+                stroke(width);
+            }
+            PaintCmd::ConvexPolygon { points, .. } => points.iter_mut().for_each(point),
+            PaintCmd::Mesh { vertices, .. } => {
+                vertices.iter_mut().for_each(|(p, _)| point(p));
+            }
+            PaintCmd::PopClip => {}
+        }
+    }
+}
+
 /// Multiply the alpha of every colour in a slice of paint commands by `k`.
 /// Fades a self-contained block (e.g. a drag decorator) as one unit without
 /// per-shape edits or a tessellator-level layer-alpha pass.
@@ -403,5 +467,65 @@ impl RectShape {
     pub fn with_glow(mut self, size: f32, color: Color) -> Self {
         self.glow = Some(Glow { size, color });
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
+    }
+
+    #[test]
+    fn surfaces_that_touch_in_points_touch_in_pixels() {
+        for k in [0.85, 1.15, 1.25, 1.5, 1.75, 2.0] {
+            for edge in 0..40 {
+                let y = edge as f32;
+                let color = Color::WHITE;
+                let mut cmds = [
+                    PaintCmd::Rect {
+                        rect: rect(0.0, 0.0, 10.0, y),
+                        color,
+                    },
+                    PaintCmd::PushClip(rect(0.0, y, 10.0, 50.0)),
+                ];
+                scale_to_pixels(&mut cmds, k);
+                let [
+                    PaintCmd::Rect { rect: above, .. },
+                    PaintCmd::PushClip(below),
+                ] = &cmds
+                else {
+                    unreachable!()
+                };
+                assert_eq!(above.max.y, below.min.y, "{y} points at {k}");
+                assert_eq!(above.max.y.fract(), 0.0, "{y} points at {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hairline_stays_a_whole_pixel_wide() {
+        for (k, width) in [(0.75, 1.0), (1.25, 1.0), (1.5, 2.0), (2.0, 2.0)] {
+            let mut cmds = [PaintCmd::Rrect(
+                RectShape::fill(rect(0.0, 0.0, 9.0, 9.0), 3.0, Color::WHITE)
+                    .with_stroke(1.0, Color::WHITE),
+            )];
+            scale_to_pixels(&mut cmds, k);
+            let [PaintCmd::Rrect(shape)] = &cmds else {
+                unreachable!()
+            };
+            assert_eq!(shape.stroke.map(|s| s.width), Some(width), "at {k}");
+            assert_eq!(shape.rounding, Rounding::same(3.0 * k));
+        }
+    }
+
+    #[test]
+    fn a_scale_of_one_changes_nothing() {
+        let before = rect(0.3, 1.7, 9.4, 9.9);
+        let mut cmds = [PaintCmd::PushClip(before)];
+        scale_to_pixels(&mut cmds, 1.0);
+        assert!(matches!(cmds, [PaintCmd::PushClip(after)] if after == before));
     }
 }

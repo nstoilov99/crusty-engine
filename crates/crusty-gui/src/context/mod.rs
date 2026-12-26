@@ -509,6 +509,11 @@ impl Context {
     pub fn pixels_per_point(&self) -> f32 {
         self.pixels_per_point
     }
+    /// Pixels an image drawn into `rect` covers: the size to render it at.
+    pub fn pixel_size(&self, rect: Rect) -> (u32, u32) {
+        let px = rect.to_pixels(self.pixels_per_point);
+        (px.width().max(1.0) as u32, px.height().max(1.0) as u32)
+    }
     #[inline]
     pub fn dt(&self) -> f32 {
         self.predicted_dt

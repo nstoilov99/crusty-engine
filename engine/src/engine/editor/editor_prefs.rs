@@ -64,8 +64,8 @@ pub struct EditorPrefs {
     // Appearance
     pub theme_preset: ThemePreset,
     pub popover_translucent: bool,
-    /// Global UI scale (DESIGN.md's `ui_scale`): every editor metric is a
-    /// base value × this. Density presets are named values of it.
+    /// Global UI scale, on top of the monitor's display scaling. Density
+    /// presets are named values of it.
     pub ui_scale: f32,
 
     // Viewport — camera

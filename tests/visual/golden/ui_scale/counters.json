@@ -1,0 +1,19 @@
+[
+  {
+    "frame": 54,
+    "counters": {
+      "draw_calls": 6,
+      "geometry_direct_draws": 3,
+      "geometry_indirect_draws": 0,
+      "gpu_memory_bytes": 142381818,
+      "material_changes": 3,
+      "shadow_direct_draws": 3,
+      "shadow_indirect_draws": 0,
+      "shadow_instances": 25,
+      "shadow_triangles": 49388,
+      "triangles": 49388,
+      "visible_entities": 25,
+      "visible_fingerprint": 2072681641550807441
+    }
+  }
+]

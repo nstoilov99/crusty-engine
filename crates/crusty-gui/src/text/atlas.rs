@@ -16,6 +16,7 @@ use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::{
     AutoCommandBufferBuilder, BufferImageCopy, CopyBufferToImageInfo, PrimaryAutoCommandBuffer,
 };
+use vulkano::device::DeviceOwned;
 use vulkano::format::Format;
 use vulkano::image::sampler::{
     Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode,
@@ -114,6 +115,15 @@ impl GlyphAtlas {
             rgba_allocator: None,
             rgba_pending: Vec::new(),
         }
+    }
+
+    /// An empty atlas of `extent` on the same device and allocator.
+    pub fn fresh(&self, extent: [u32; 2]) -> Self {
+        Self::new(
+            self.memory_allocator.clone(),
+            self.sampler.device().clone(),
+            extent,
+        )
     }
 
     pub fn view(&self) -> &Arc<ImageView> {

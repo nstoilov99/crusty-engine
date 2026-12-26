@@ -5,12 +5,11 @@
 //! The canonical theme instance lives in `EditorServices`. `gui/crusty.rs`
 //! reads the tokens directly to build a crusty-gui [`Style`] each frame.
 //!
-//! **Scale model.** `metrics.ui_scale` is the one master knob (DESIGN.md ▸
-//! Metrics & density: "every metric is a base value × `ui_scale`, resolved at
-//! draw time"). `typography` and `spacing` stay at their Comfortable *base*
-//! values here and are multiplied at the seam (`style_from_theme`), so a
-//! metric is never scaled twice. Density presets are just named `ui_scale`
-//! values — Compact 0.85 / Comfortable 1.0 / Spacious 1.15.
+//! **Scale model.** Everything here is in points. The user's UI scale and the
+//! display scaling of the monitor multiply the finished layout as a whole
+//! (`CrustyGui::set_scale`), so no token and no panel scales by itself. The
+//! density presets are named UI scales: Compact 0.85 / Comfortable 1.0 /
+//! Spacious 1.15.
 //!
 //! Flat-design rule (DESIGN.md core rule 1): there are no shadow tokens. The
 //! old `ShadowTokens` had no consumers and was removed with the reconcile.
@@ -45,13 +44,9 @@ pub enum StateKind {
 pub struct EditorTheme {
     pub palette: Palette,
     pub motion: Motion,
-    /// Base metrics + the `ui_scale` master knob.
     pub metrics: Metrics,
-    /// Base type scale (unscaled — see the module note).
     pub typography: Typography,
-    /// Base spacing (unscaled — see the module note).
     pub spacing: SpacingTokens,
-    pub density: Density,
 }
 
 impl EditorTheme {
@@ -82,28 +77,12 @@ impl EditorTheme {
             metrics: Metrics::tokens(),
             typography: Typography::comfortable(),
             spacing: SpacingTokens::comfortable(),
-            density: Density::Comfortable,
         }
     }
 
     /// Default theme (Steel). Kept under the old name for existing callers.
     pub fn dark_default() -> Self {
         Self::steel()
-    }
-
-    /// Returns a copy at the given global UI scale. Clamped to the range the
-    /// Editor Preferences slider offers.
-    pub fn with_ui_scale(&self, ui_scale: f32) -> Self {
-        let mut out = self.clone();
-        out.metrics.ui_scale = ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
-        out
-    }
-
-    /// Returns a copy at the density preset's `ui_scale`.
-    pub fn with_density(&self, density: Density) -> Self {
-        let mut out = self.with_ui_scale(density.ui_scale());
-        out.density = density;
-        out
     }
 
     /// Minimal fallback theme for pre-Step-1 compatibility.
@@ -152,30 +131,6 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-    }
-
-    #[test]
-    fn density_presets_map_onto_ui_scale() {
-        let base = EditorTheme::dark_default();
-        assert_eq!(base.metrics.ui_scale, 1.0);
-        assert_eq!(base.with_density(Density::Compact).metrics.ui_scale, 0.85);
-        assert_eq!(
-            base.with_density(Density::Comfortable).metrics.ui_scale,
-            1.0
-        );
-        assert_eq!(base.with_density(Density::Spacious).metrics.ui_scale, 1.15);
-        // Base tokens are untouched — scaling happens at the crusty seam.
-        let compact = base.with_density(Density::Compact);
-        assert_eq!(compact.spacing.item_spacing_x, base.spacing.item_spacing_x);
-        assert_eq!(compact.typography.body, base.typography.body);
-        assert_eq!(compact.metrics.scaled(compact.typography.body), 12.0 * 0.85);
-    }
-
-    #[test]
-    fn ui_scale_is_clamped() {
-        let base = EditorTheme::dark_default();
-        assert_eq!(base.with_ui_scale(0.1).metrics.ui_scale, UI_SCALE_MIN);
-        assert_eq!(base.with_ui_scale(9.0).metrics.ui_scale, UI_SCALE_MAX);
     }
 
     #[test]

@@ -242,6 +242,20 @@ impl MyPanel {
 }
 ```
 
+### Points and Pixels
+
+The editor lays out in points. `CrustyGui::set_scale` (the monitor's display scaling times the
+user's UI scale) is the only place where they become pixels:
+
+- **Never multiply a size by a scale in a panel.** The paint list is scaled as a whole, and text is
+  shaped at its real pixel size.
+- **Input arrives in points.** What comes from the window itself does not: `InputManager`,
+  `Window::inner_position`, a float window's cursor and the `At(x, y)` of a replay are pixels.
+- **An image rendered for a panel** (the viewport, a preview) takes its size from
+  `Context::pixel_size(rect)`, or it is drawn at the wrong resolution.
+- **A new scale waits for the mouse button.** Otherwise the slider that sets it moves away from
+  under the pointer.
+
 ### Selection System
 
 ```rust

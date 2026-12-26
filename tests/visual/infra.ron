@@ -78,6 +78,15 @@
         replay: "tests/visual/replays/dock_move.replay.ron",
         size: (1280, 720),
     ),
+    // The editor at UI scale 1.5: panels, text, icons and the gizmo.
+    (
+        name: "ui_scale",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 56,
+        replay: "tests/visual/replays/ui_scale.replay.ron",
+        size: (1920, 1080),
+    ),
     // Walk forward and jump.
     (
         name: "locomotion_walk",

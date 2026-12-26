@@ -39,7 +39,7 @@ use crate::engine::rendering::frame_packet::PreviewPass;
 pub struct CrustyWindowRequest {
     /// Crusty dock tab id (see `dock_crusty::tab_id`).
     pub tab: String,
-    /// Cursor position in the *main window's* client space at release, so
+    /// Cursor position in the *main window's* client space (points) at release, so
     /// the new window can appear under the cursor.
     pub main_local: Pos2,
 }
@@ -48,7 +48,7 @@ pub struct CrustyWindowRequest {
 /// until release (cross-window re-dock drag).
 pub struct DragOut {
     pub tab: String,
-    /// Cursor offset within the window's client area at pickup.
+    /// Cursor offset within the window's client area at pickup, in points.
     pub grab: Vec2,
 }
 
@@ -82,7 +82,7 @@ pub struct CrustyFloatWindow {
     /// unsaved edits to ask about.
     pub close_tab: Option<String>,
     pub drag_out: Option<DragOut>,
-    /// Last client-space cursor position.
+    /// Last client-space cursor position, in physical pixels.
     cursor: Pos2,
     /// The same cursor in screen space, fixed at event time (window origin
     /// plus client position). A window that is *moved* under a stationary
@@ -216,9 +216,9 @@ impl CrustyFloatWindow {
         let zone = if self.window.is_maximized() {
             None
         } else {
-            let size = self.window.inner_size();
-            let (w, h) = (size.width as f32, size.height as f32);
-            let (x, y) = (self.cursor.x, self.cursor.y);
+            let Vec2 { x: w, y: h } = self.gui.screen_rect().size();
+            let k = self.gui.scale();
+            let (x, y) = (self.cursor.x / k, self.cursor.y / k);
             let (l, r) = (x < RESIZE_BORDER, x > w - RESIZE_BORDER);
             let (t, b) = (y < RESIZE_BORDER, y > h - RESIZE_BORDER);
             // Corners get a wider grab area along the adjacent edges.
@@ -382,8 +382,8 @@ impl CrustyFloatWindow {
         if let (Some(drag), Some(cursor)) = (&self.drag_out, self.cursor_screen) {
             // Borderless window: the client origin is the outer origin.
             let target = PhysicalPosition::new(
-                (cursor.x - drag.grab.x).round() as i32,
-                (cursor.y - drag.grab.y).round() as i32,
+                (cursor.x - drag.grab.x * self.gui.scale()).round() as i32,
+                (cursor.y - drag.grab.y * self.gui.scale()).round() as i32,
             );
             if self.window.inner_position().ok() != Some(target) {
                 self.window.set_outer_position(target);
@@ -400,8 +400,7 @@ impl CrustyFloatWindow {
             thumb_ids,
             ..
         } = self;
-        let rect =
-            Rect::from_min_size(Pos2::ZERO, Vec2::new(size.width as f32, size.height as f32));
+        let rect = gui.screen_rect();
         let mut detached = None;
         let mut close_tab = None;
         let mut caption = CaptionAction::default();
@@ -426,7 +425,7 @@ impl CrustyFloatWindow {
             self.tree.add_tab(det.tab.clone());
             self.drag_out = Some(DragOut {
                 tab: det.tab,
-                grab: Vec2::new(self.cursor.x.clamp(20.0, 160.0), 14.0),
+                grab: Vec2::new((self.cursor.x / self.gui.scale()).clamp(20.0, 160.0), 14.0),
             });
         }
         if caption.close {

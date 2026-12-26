@@ -496,14 +496,10 @@ impl Default for Motion {
     }
 }
 
-/// Non-color tokens. Every metric is a BASE value; resolve as
-/// `base * ui_scale` — never ship fixed pixels to a widget.
+/// Non-color tokens, in points. `CrustyGui::set_scale` turns the whole UI
+/// into pixels, so nothing multiplies them by a scale of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
-    /// Global scale factor. 1.0 = Comfortable. Density presets:
-    /// Compact 0.85 / Comfortable 1.0 / Spacious 1.15. Windows display
-    /// scaling (125% / 150%) multiplies on top.
-    pub ui_scale: f32,
     pub radius_small: f32,  // 2.0 — checkboxes, chips
     pub radius_widget: f32, // 3.0 — buttons, inputs, rows
     pub radius_panel: f32,  // 6.0 — panels, popovers, dialogs
@@ -523,7 +519,6 @@ pub struct Metrics {
 impl Metrics {
     pub fn tokens() -> Self {
         Self {
-            ui_scale: 1.0,
             radius_small: 2.0,
             radius_widget: 3.0,
             radius_panel: 6.0,
@@ -536,12 +531,6 @@ impl Metrics {
             popover_alpha: 0.96,
             scrim_alpha: 0.45,
         }
-    }
-
-    /// Resolve a base metric at the current scale.
-    #[inline]
-    pub fn scaled(&self, base: f32) -> f32 {
-        base * self.ui_scale
     }
 }
 
@@ -1125,7 +1114,6 @@ mod tests {
     #[test]
     fn metric_tokens_are_the_documented_base_set() {
         let m = Metrics::tokens();
-        assert_eq!(m.ui_scale, 1.0);
         assert_eq!(
             [m.radius_small, m.radius_widget, m.radius_panel],
             [2.0, 3.0, 6.0]
@@ -1135,6 +1123,5 @@ mod tests {
         assert_eq!(m.spacing, [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0]);
         assert_eq!(m.indent, 18.0);
         assert_eq!([m.popover_alpha, m.scrim_alpha], [0.96, 0.45]);
-        assert_eq!(Metrics { ui_scale: 1.5, ..m }.scaled(22.0), 33.0);
     }
 }

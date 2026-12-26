@@ -71,6 +71,11 @@ pub struct TextRenderer {
     frame: u64,
     ui_family: Option<String>,
     mono_family: Option<String>,
+    /// Sizes and positions come in points; glyphs are shaped and drawn at
+    /// this many pixels a point.
+    pixels_per_point: f32,
+    /// The atlas size at one pixel a point.
+    atlas_extent: [u32; 2],
 }
 
 impl TextRenderer {
@@ -97,6 +102,8 @@ impl TextRenderer {
             frame: 0,
             ui_family: None,
             mono_family: None,
+            pixels_per_point: 1.0,
+            atlas_extent,
         };
         this.load_bundled_fonts();
         this
@@ -148,6 +155,21 @@ impl TextRenderer {
         self.shape_cache.clear();
     }
 
+    /// Draw text at `pixels_per_point` from now on. The glyphs of the old
+    /// scale are of no more use, so the atlas starts empty, with room for the
+    /// larger glyphs. A frame laid out before this and drawn after it shows
+    /// wrong glyphs, once.
+    pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
+        if pixels_per_point == self.pixels_per_point {
+            return;
+        }
+        self.pixels_per_point = pixels_per_point;
+        let grow = pixels_per_point.ceil().max(1.0) as u32;
+        self.atlas = self.atlas.fresh(self.atlas_extent.map(|side| side * grow));
+        self.cache.clear();
+        self.shape_cache.clear();
+    }
+
     /// Advance the frame counter and drop shaped layouts that haven't been
     /// touched recently. Call once per frame.
     pub fn new_frame(&mut self) {
@@ -171,10 +193,11 @@ impl TextRenderer {
             return hash;
         }
 
+        let k = self.pixels_per_point;
         let line_height = (size_px * 1.3).max(size_px + 2.0);
-        let metrics = Metrics::new(size_px, line_height);
+        let metrics = Metrics::new(size_px * k, line_height * k);
         let mut buffer = Buffer::new(&mut self.font_system, metrics);
-        buffer.set_size(&mut self.font_system, max_width, None);
+        buffer.set_size(&mut self.font_system, max_width.map(|w| w * k), None);
         let name = match family {
             FontFamily::Ui => self.ui_family.as_deref(),
             FontFamily::Mono => self.mono_family.as_deref().or(self.ui_family.as_deref()),
@@ -186,7 +209,7 @@ impl TextRenderer {
         buffer.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
-        let size = measure_buffer(&buffer, size_px);
+        let size = measure_buffer(&buffer, size_px * k) * (1.0 / k);
         self.shape_cache.insert(
             hash,
             ShapedText {
@@ -206,8 +229,7 @@ impl TextRenderer {
         &mut self.atlas
     }
 
-    /// Shape `text` and return its tight bounding-box size in physical
-    /// pixels. Does not rasterise or upload glyphs — pair with a
+    /// Shape `text` and return its tight bounding-box size in points. Does not rasterise or upload glyphs — pair with a
     /// subsequent [`add_text`](Self::add_text) at the same parameters to
     /// emit paint commands. Uses the UI family.
     pub fn measure(&mut self, text: &str, size_px: f32, max_width: Option<f32>) -> Vec2 {
@@ -263,6 +285,7 @@ impl TextRenderer {
         family: FontFamily,
     ) {
         let hash = self.ensure_shaped(text, size_px, max_width, family);
+        let k = self.pixels_per_point;
 
         // Collect physical glyph placements first (borrows the shaped
         // buffer), then rasterise — `ensure_cached` needs `&mut self`.
@@ -270,9 +293,9 @@ impl TextRenderer {
         {
             let shaped = &self.shape_cache[&hash];
             for run in shaped.buffer.layout_runs() {
-                let baseline_y = position.y + run.line_y;
+                let baseline_y = position.y * k + run.line_y;
                 for glyph in run.glyphs.iter() {
-                    let physical = glyph.physical((position.x, baseline_y), 1.0);
+                    let physical = glyph.physical((position.x * k, baseline_y), 1.0);
                     pending.push((physical.cache_key, physical.x, physical.y));
                 }
             }
@@ -282,15 +305,14 @@ impl TextRenderer {
             let Some(cached) = self.ensure_cached(key) else {
                 continue;
             };
-            let quad_pos = Pos2::new(
-                px as f32 + cached.left as f32,
-                py as f32 - cached.top as f32,
-            );
-            let quad_size = Vec2::new(cached.width as f32, cached.height as f32);
-            if quad_size.x <= 0.0 || quad_size.y <= 0.0 {
+            let (w, h) = (cached.width as f32, cached.height as f32);
+            if w <= 0.0 || h <= 0.0 {
                 continue;
             }
-            let rect = Rect::from_min_size(quad_pos, quad_size);
+            let (x, y) = ((px + cached.left) as f32, (py - cached.top) as f32);
+            // Back to points, like every other paint command.
+            let rect =
+                Rect::from_min_max(Pos2::new(x / k, y / k), Pos2::new((x + w) / k, (y + h) / k));
             if cached.color {
                 paint.push(PaintCmd::ColorGlyph {
                     rect,

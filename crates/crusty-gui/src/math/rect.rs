@@ -36,6 +36,18 @@ impl Rect {
         }
     }
 
+    /// This rect in physical pixels at `pixels_per_point`, with its edges on
+    /// whole pixels.
+    pub fn to_pixels(self, pixels_per_point: f32) -> Self {
+        let edge = |p: Pos2| {
+            Pos2::new(
+                (p.x * pixels_per_point).round(),
+                (p.y * pixels_per_point).round(),
+            )
+        };
+        Self::from_min_max(edge(self.min), edge(self.max))
+    }
+
     #[inline]
     pub fn size(self) -> Vec2 {
         self.max - self.min

@@ -21,15 +21,17 @@ pub fn own_colors(dimmed: bool) -> Color {
     Color::WHITE.with_alpha(if dimmed { 0.4 } else { 1.0 })
 }
 
-/// Draw an icon `size` px square around `center`, on whole pixels.
+/// Draw an icon `size` points square around `center`, on whole pixels and the
+/// same number of them wherever it is.
 pub fn paint_icon(ui: &mut Ui, icon: TextureId, center: Pos2, size: f32, tint: Color) {
-    let size = size.round();
+    let k = ui.ctx().pixels_per_point();
+    let px = (size * k).round();
     let min = Pos2::new(
-        (center.x - size * 0.5).round(),
-        (center.y - size * 0.5).round(),
+        (center.x * k - px * 0.5).round() / k,
+        (center.y * k - px * 0.5).round() / k,
     );
     ui.ctx_mut().paint.push(PaintCmd::Image {
-        rect: Rect::from_min_size(min, Vec2::splat(size)),
+        rect: Rect::from_min_size(min, Vec2::splat(px / k)),
         uv_min: Pos2::new(0.0, 0.0),
         uv_max: Pos2::new(1.0, 1.0),
         tint,

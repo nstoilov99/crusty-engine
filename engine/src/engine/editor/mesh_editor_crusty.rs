@@ -979,9 +979,7 @@ fn preview(
     };
 
     // Track desired render size (drives texture resize on the host side).
-    let w = rect.width().floor().max(1.0) as u32;
-    let h = rect.height().floor().max(1.0) as u32;
-    preview.size = (w, h);
+    preview.size = ui.ctx().pixel_size(rect);
 
     if preview.mesh_indices.is_empty() {
         let c = rect.center();
