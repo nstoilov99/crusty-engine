@@ -155,6 +155,14 @@ pub const fn plugins_category() -> usize {
     PLUGINS_CAT
 }
 
+/// Category index of Project Settings ▸ Physics.
+pub fn physics_category() -> usize {
+    PROJECT_CATS
+        .iter()
+        .position(|(name, _)| *name == "Physics")
+        .unwrap_or(0)
+}
+
 /// Category index of Editor Preferences ▸ Keyboard Shortcuts — what the Edit
 /// menu's `Keyboard Shortcuts…` row opens. Looked up by label so inserting a
 /// category above it cannot silently point the menu somewhere else.
@@ -252,6 +260,12 @@ impl SettingsState {
     /// prefs change (window edits and menu play-settings edits alike).
     pub fn mark_prefs_dirty(&mut self) {
         self.prefs_dirty_at = Some(crate::engine::utils::clock::now());
+    }
+
+    /// True while a row of Keyboard Shortcuts waits for its new key, which
+    /// must not also do what it is bound to now.
+    pub fn is_capturing_shortcut(&self) -> bool {
+        self.keybind_capture.is_some()
     }
 
     /// Restart the `keymap.ron` autosave debounce.

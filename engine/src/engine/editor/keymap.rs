@@ -358,6 +358,9 @@ actions! {
     UNDO => "edit.undo", "Undo", "History", Global, Live;
     REDO => "edit.redo", "Redo", "History", Global, Live;
 
+    // ── Window
+    TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Show or Hide Bottom Panel", "Window", Global, Live;
+
     // ── Wires
     STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
 
@@ -868,6 +871,8 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // Two chords, one action: Windows' Ctrl+Y and the editor-flavoured
         // Ctrl+Shift+Z both redo, and both should show up in the cheat sheet.
         (Action::REDO, cs(&["Ctrl+Y", "Ctrl+Shift+Z"])),
+        // Unreal's Content Drawer key.
+        (Action::TOGGLE_BOTTOM_PANEL, c("Ctrl+Space")),
         (Action::STRAIGHTEN, c("Q")),
         (Action::NUDGE_UP, c("Up")),
         (Action::NUDGE_DOWN, c("Down")),

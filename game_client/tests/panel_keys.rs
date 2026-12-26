@@ -9,10 +9,6 @@ mod common;
 use common::project::{project, run};
 use common::vulkan_support;
 
-const SHOW_ASSETS: &str = r#"Click(widget: "status/Assets")"#;
-/// It opens over the Hierarchy; beside the Console, both can be seen.
-const PLACE_ASSETS: &str =
-    r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/console"))"#;
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
 const CLICK_THE_DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
 
@@ -25,8 +21,6 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
     run(
         &dir,
         &[
-            SHOW_ASSETS,
-            PLACE_ASSETS,
             CLICK_THE_ASSET,
             CLICK_THE_DUCK,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
@@ -54,8 +48,6 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     run(
         &dir,
         &[
-            SHOW_ASSETS,
-            PLACE_ASSETS,
             r#"Click(widget: "dock/assets/search")"#,
             r#"Type("duck")"#,
             CLICK_THE_ASSET,

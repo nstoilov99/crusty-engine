@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
-use crate::dock::tree::{DockNode, Leaf, SplitDirection, TabId};
+use crate::dock::tree::{DockNode, Leaf, Split, SplitDirection, TabId};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, scale_alpha};
@@ -140,6 +140,7 @@ struct LayoutOpts<'t> {
     close_buttons: bool,
     dirty_tabs: Option<&'t std::collections::HashSet<TabId>>,
     dirty_color: Color,
+    min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
 }
 
 impl LayoutOpts<'_> {
@@ -147,6 +148,30 @@ impl LayoutOpts<'_> {
         self.titles
             .and_then(|m| m.get(tab))
             .map_or(tab, String::as_str)
+    }
+
+    /// The width `node` needs for the panels in it, by
+    /// [`DockArea::min_panel_width`].
+    fn min_width(&self, node: &DockNode) -> f32 {
+        let Some(min_of) = self.min_panel_width else {
+            return 0.0;
+        };
+        match node {
+            _ if node.is_collapsed() => 0.0,
+            DockNode::Leaf(leaf) => leaf.tabs.iter().map(|t| min_of(t)).fold(0.0, f32::max),
+            DockNode::Split(split) => {
+                let first = self.min_width(&split.first);
+                let second = self.min_width(&split.second);
+                match split.direction {
+                    SplitDirection::Horizontal if first > 0.0 && second > 0.0 => {
+                        first + SPLITTER_THICKNESS + second
+                    }
+                    // A panel with no minimum may shrink to nothing.
+                    SplitDirection::Horizontal => first + second,
+                    SplitDirection::Vertical => first.max(second),
+                }
+            }
+        }
     }
 }
 
@@ -171,6 +196,7 @@ pub struct DockArea<'a> {
     show_close_buttons: bool,
     dirty_tabs: Option<&'a std::collections::HashSet<TabId>>,
     dirty_color: Color,
+    min_panel_width: Option<&'a dyn Fn(&str) -> f32>,
 }
 
 impl<'a> DockArea<'a> {
@@ -186,6 +212,7 @@ impl<'a> DockArea<'a> {
             show_close_buttons: false,
             dirty_tabs: None,
             dirty_color: Color::rgb(0.9, 0.75, 0.31),
+            min_panel_width: None,
         }
     }
 
@@ -221,6 +248,14 @@ impl<'a> DockArea<'a> {
     pub fn dirty_tabs(mut self, tabs: &'a std::collections::HashSet<TabId>, color: Color) -> Self {
         self.dirty_tabs = Some(tabs);
         self.dirty_color = color;
+        self
+    }
+
+    /// The width a panel keeps, by tab id (0 for no minimum): neither a
+    /// smaller window nor a splitter takes it below that while the other
+    /// panels in the row have room to give.
+    pub fn min_panel_width(mut self, min_of: &'a dyn Fn(&str) -> f32) -> Self {
+        self.min_panel_width = Some(min_of);
         self
     }
 
@@ -267,6 +302,10 @@ impl<'a> DockArea<'a> {
         if count_tabs(self.root) == 0 {
             return response;
         }
+        // With every leaf folded away there would be nothing left to click.
+        if self.root.is_collapsed() {
+            self.root.expand_all();
+        }
 
         let opts = LayoutOpts {
             titles: self.titles,
@@ -275,6 +314,7 @@ impl<'a> DockArea<'a> {
             close_buttons: self.show_close_buttons,
             dirty_tabs: self.dirty_tabs,
             dirty_color: self.dirty_color,
+            min_panel_width: self.min_panel_width,
         };
 
         // A tab drag lives in `DockState`, not `Memory`, so the context
@@ -339,9 +379,9 @@ impl<'a> DockArea<'a> {
         if let Some(ext) = &self.external {
             // Not on the frame of the release: the carry ends with it.
             if ctx.recording() && !ext.released {
-                record_drop_targets(ctx, self.root, rect, opts.tab_bar_h);
+                record_drop_targets(ctx, self.root, rect, &opts);
             }
-            if let Some((anchor, leaf_rect)) = locate_leaf(self.root, rect, ext.pointer) {
+            if let Some((anchor, leaf_rect)) = locate_leaf(self.root, rect, ext.pointer, &opts) {
                 // Drop semantics, with the full compass visible:
                 //   • tab bar        → dock as a tab next to the others
                 //   • N/S/E/W button → split the leaf in that direction
@@ -468,7 +508,7 @@ fn count_tabs(node: &DockNode) -> usize {
 
 /// Walk the layout (mirroring `show_node`'s split math) to find the leaf
 /// whose rect contains `p`, returning an anchor tab id and the leaf rect.
-fn locate_leaf(node: &DockNode, rect: Rect, p: Pos2) -> Option<(TabId, Rect)> {
+fn locate_leaf(node: &DockNode, rect: Rect, p: Pos2, opts: &LayoutOpts) -> Option<(TabId, Rect)> {
     if !rect.contains(p) {
         return None;
     }
@@ -478,8 +518,9 @@ fn locate_leaf(node: &DockNode, rect: Rect, p: Pos2) -> Option<(TabId, Rect)> {
             Some((anchor, rect))
         }
         DockNode::Split(split) => {
-            let (rect_a, rect_b, _) = compute_split(rect, split.direction, split.ratio);
-            locate_leaf(&split.first, rect_a, p).or_else(|| locate_leaf(&split.second, rect_b, p))
+            let at = place_split(split, rect, opts);
+            let find = |node, rect: Option<Rect>| locate_leaf(node, rect?, p, opts);
+            find(&split.first, at.first).or_else(|| find(&split.second, at.second))
         }
     }
 }
@@ -533,12 +574,15 @@ pub fn is_drop_target(path: &str) -> bool {
 /// name says: inside the leaf and below its tab bar, which is tested first
 /// and docks as a tab. In a small leaf a button may have no such part, and
 /// then it is not recorded.
-fn record_drop_targets(ctx: &mut Context, node: &DockNode, rect: Rect, tab_bar_h: f32) {
+fn record_drop_targets(ctx: &mut Context, node: &DockNode, rect: Rect, opts: &LayoutOpts) {
     let leaf = match node {
         DockNode::Split(split) => {
-            let (rect_a, rect_b, _) = compute_split(rect, split.direction, split.ratio);
-            record_drop_targets(ctx, &split.first, rect_a, tab_bar_h);
-            record_drop_targets(ctx, &split.second, rect_b, tab_bar_h);
+            let at = place_split(split, rect, opts);
+            for (child, rect) in [(&split.first, at.first), (&split.second, at.second)] {
+                if let Some(rect) = rect {
+                    record_drop_targets(ctx, child, rect, opts);
+                }
+            }
             return;
         }
         DockNode::Leaf(leaf) => leaf,
@@ -546,7 +590,7 @@ fn record_drop_targets(ctx: &mut Context, node: &DockNode, rect: Rect, tab_bar_h
     let Some(anchor) = leaf.tabs.first() else {
         return;
     };
-    let bar_bottom = (rect.min.y + tab_bar_h).min(rect.max.y);
+    let bar_bottom = (rect.min.y + opts.tab_bar_h).min(rect.max.y);
     let bar = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bar_bottom));
     let body = Rect::from_min_max(Pos2::new(rect.min.x, bar_bottom), rect.max);
     let buttons =
@@ -582,52 +626,47 @@ fn show_node<F>(
 {
     match node {
         DockNode::Split(split) => {
-            let (rect_a, rect_b, splitter_rect) = compute_split(rect, split.direction, split.ratio);
-            let splitter_id = node_id.with("splitter");
-            handle_splitter_drag(
-                ctx,
-                splitter_id,
-                splitter_rect,
-                split.direction,
-                &mut split.ratio,
-                rect,
-            );
-            draw_splitter(ctx, splitter_rect, splitter_id);
-            if ctx.recording() {
-                // Named by the panels it divides.
-                let name = format!("{}+{}", first_tab(&split.first), first_tab(&split.second));
-                ctx.record_under(
-                    &[DOCK_SCOPE, "split"],
-                    &name,
-                    splitter_id,
-                    crate::ui_tree::WidgetKind::Splitter,
-                    &name,
-                    splitter_rect,
-                );
+            let at = place_split(split, rect, opts);
+            if let Some(splitter_rect) = at.splitter {
+                let splitter_id = node_id.with("splitter");
+                if let Some(ratio) =
+                    splitter_drag(ctx, splitter_id, splitter_rect, split.direction, rect)
+                {
+                    split.ratio = ratio;
+                    // Keep what is on screen, not a ratio past a minimum.
+                    split.ratio = fitted_ratio(split, rect, opts);
+                }
+                draw_splitter(ctx, splitter_rect, splitter_id);
+                if ctx.recording() {
+                    // Named by the panels it divides.
+                    let name = format!("{}+{}", first_tab(&split.first), first_tab(&split.second));
+                    ctx.record_under(
+                        &[DOCK_SCOPE, "split"],
+                        &name,
+                        splitter_id,
+                        crate::ui_tree::WidgetKind::Splitter,
+                        &name,
+                        splitter_rect,
+                    );
+                }
             }
 
-            show_node(
-                &mut split.first,
-                rect_a,
-                ctx,
-                text,
-                f,
-                node_id.with(0),
-                state,
-                opts,
-                response,
-            );
-            show_node(
-                &mut split.second,
-                rect_b,
-                ctx,
-                text,
-                f,
-                node_id.with(1),
-                state,
-                opts,
-                response,
-            );
+            let children = [(&mut split.first, at.first), (&mut split.second, at.second)];
+            for (i, (child, rect)) in children.into_iter().enumerate() {
+                if let Some(rect) = rect {
+                    show_node(
+                        child,
+                        rect,
+                        ctx,
+                        text,
+                        f,
+                        node_id.with(i as i32),
+                        state,
+                        opts,
+                        response,
+                    );
+                }
+            }
         }
         DockNode::Leaf(leaf) => {
             show_leaf(leaf, rect, ctx, text, f, node_id, state, opts, response);
@@ -755,6 +794,51 @@ fn show_tabs_triangle(ui: &mut Ui, node_id: Id, rect: Rect, hidden: &mut bool) {
     }
 }
 
+/// Where a split puts its children; `None` for a child that is folded away.
+struct SplitPlaces {
+    first: Option<Rect>,
+    second: Option<Rect>,
+    /// Only between two children that both show.
+    splitter: Option<Rect>,
+}
+
+fn place_split(split: &Split, rect: Rect, opts: &LayoutOpts) -> SplitPlaces {
+    match (split.first.is_collapsed(), split.second.is_collapsed()) {
+        (false, false) => {
+            let ratio = fitted_ratio(split, rect, opts);
+            let (first, second, splitter) = compute_split(rect, split.direction, ratio);
+            SplitPlaces {
+                first: Some(first),
+                second: Some(second),
+                splitter: Some(splitter),
+            }
+        }
+        (first, second) => SplitPlaces {
+            first: (!first).then_some(rect),
+            second: (!second).then_some(rect),
+            splitter: None,
+        },
+    }
+}
+
+/// The split's ratio, moved as far as its children's minimum widths ask.
+/// Where both do not fit, each gives way in proportion.
+fn fitted_ratio(split: &Split, rect: Rect, opts: &LayoutOpts) -> f32 {
+    if split.direction == SplitDirection::Vertical || rect.width() <= 0.0 {
+        return split.ratio;
+    }
+    let share = |node| match opts.min_width(node) {
+        min if min > 0.0 => (min + SPLITTER_THICKNESS * 0.5) / rect.width(),
+        _ => 0.0,
+    };
+    let (first, second) = (share(&split.first), share(&split.second));
+    if first + second > 1.0 {
+        // One without a minimum still keeps a sliver to grab.
+        return (first / (first + second)).clamp(0.05, 0.95);
+    }
+    split.ratio.clamp(first, 1.0 - second)
+}
+
 fn compute_split(rect: Rect, dir: SplitDirection, ratio: f32) -> (Rect, Rect, Rect) {
     let half = SPLITTER_THICKNESS * 0.5;
     match dir {
@@ -781,14 +865,14 @@ fn compute_split(rect: Rect, dir: SplitDirection, ratio: f32) -> (Rect, Rect, Re
     }
 }
 
-fn handle_splitter_drag(
+/// The ratio a held splitter asks for; `None` while it is not dragged.
+fn splitter_drag(
     ctx: &mut Context,
     splitter_id: Id,
     splitter_rect: Rect,
     dir: SplitDirection,
-    ratio: &mut f32,
     parent_rect: Rect,
-) {
+) -> Option<f32> {
     let hovered = ctx.pointer_over(None, splitter_rect);
     let pointer_pressed = ctx.input.pointer_pressed;
     let pointer_down = ctx.input.pointer_down;
@@ -802,19 +886,15 @@ fn handle_splitter_drag(
             SplitDirection::Vertical => CursorIcon::ResizeNs,
         });
     }
-    if is_active
-        && pointer_down
-        && let Some(p) = ctx.input.pointer_pos
-    {
-        *ratio = match dir {
-            SplitDirection::Horizontal => {
-                ((p.x - parent_rect.min.x) / parent_rect.width()).clamp(0.05, 0.95)
-            }
-            SplitDirection::Vertical => {
-                ((p.y - parent_rect.min.y) / parent_rect.height()).clamp(0.05, 0.95)
-            }
-        };
-    }
+    let p = ctx
+        .input
+        .pointer_pos
+        .filter(|_| is_active && pointer_down)?;
+    let ratio = match dir {
+        SplitDirection::Horizontal => (p.x - parent_rect.min.x) / parent_rect.width(),
+        SplitDirection::Vertical => (p.y - parent_rect.min.y) / parent_rect.height(),
+    };
+    Some(ratio.clamp(0.05, 0.95))
 }
 
 fn draw_splitter(ctx: &mut Context, splitter_rect: Rect, splitter_id: Id) {
@@ -1551,5 +1631,71 @@ mod tests {
         assert_eq!(front_after(1, "c"), "b");
         assert_eq!(front_after(1, "b"), "c", "the right neighbour takes over");
         assert_eq!(front_after(2, "c"), "b", "or the last tab");
+    }
+
+    fn opts<'t>(min_of: &'t dyn Fn(&str) -> f32) -> LayoutOpts<'t> {
+        LayoutOpts {
+            titles: None,
+            tab_bar_h: 30.0,
+            min_tab_width: 0.0,
+            close_buttons: false,
+            dirty_tabs: None,
+            dirty_color: Color::TRANSPARENT,
+            min_panel_width: Some(min_of),
+        }
+    }
+
+    fn split(node: DockNode) -> Split {
+        match node {
+            DockNode::Split(split) => split,
+            DockNode::Leaf(_) => unreachable!("built as a split"),
+        }
+    }
+
+    #[test]
+    fn a_panel_keeps_its_minimum_width() {
+        let min_of = |tab: &str| if tab == "inspector" { 280.0 } else { 0.0 };
+        let opts = opts(&min_of);
+        let row = |ratio| {
+            let left = DockNode::split_h(0.5, DockNode::leaf("a"), DockNode::leaf("b"));
+            split(DockNode::split_h(ratio, left, DockNode::leaf("inspector")))
+        };
+        let inspector_w = |ratio, window: f32| {
+            let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(window, 600.0));
+            let place = place_split(&row(ratio), rect, &opts);
+            place.second.expect("it shows").width()
+        };
+        assert!((inspector_w(0.75, 2000.0) - 497.5).abs() < 0.01, "has room");
+        assert!((inspector_w(0.75, 1000.0) - 280.0).abs() < 0.01);
+        assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
+        // Too narrow for it: the others keep a sliver.
+        assert!(inspector_w(0.5, 200.0) < 200.0);
+    }
+
+    #[test]
+    fn a_folded_leaf_gives_its_room_away() {
+        let min_of = |_: &str| 0.0;
+        let opts = opts(&min_of);
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(800.0, 600.0));
+        let mut tree = split(DockNode::split_v(
+            0.7,
+            DockNode::leaf("viewport"),
+            DockNode::tabs(["assets".to_string(), "console".to_string()]),
+        ));
+        let DockNode::Leaf(bottom) = &mut *tree.second else {
+            unreachable!("built as a leaf")
+        };
+        bottom.collapsed = true;
+        let at = place_split(&tree, rect, &opts);
+        assert_eq!(at.first, Some(rect));
+        assert!(at.second.is_none() && at.splitter.is_none());
+        assert!(!tree.second.is_tab_showing("assets"));
+
+        // Bringing one of its tabs to the front unfolds it, as wide as it was.
+        assert!(tree.second.activate_tab("console"));
+        assert!(tree.second.is_tab_showing("console"));
+        assert!(!tree.second.is_tab_showing("assets"), "behind the console");
+        let at = place_split(&tree, rect, &opts);
+        assert!((at.first.expect("it shows").height() - 417.5).abs() < 0.01);
     }
 }

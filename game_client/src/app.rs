@@ -26,16 +26,19 @@ use rust_engine::engine::editor::commands::Command as _;
 use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
+use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
+use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
+use rust_engine::engine::editor::settings_crusty;
 use rust_engine::engine::editor::theme::Density;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
     EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, ImportDialogAction,
     ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InputSettingsPanel,
-    InspectorPanel, LogFilter, LogMessage, MenuAction, PasteCommand, ProfilerPanel, RenameTarget,
-    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection,
-    ViewportSettings, ViewportTexture, WindowConfig,
+    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, PasteCommand,
+    ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
+    SecondaryWindowKind, Selection, ViewportSettings, ViewportTexture, WindowConfig,
 };
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
@@ -172,6 +175,9 @@ pub struct SceneEditorState {
     pub command_history: CommandHistory,
     pub asset_browser: AssetBrowserPanel,
     pub current_scene_relative: String,
+    /// Whether that file's collision is cooked, for the scene it was asked
+    /// for. Hashing the scene's meshes is too slow for every frame.
+    cooked_collision: Option<(String, CookedCollision)>,
     pub current_scene_name: String,
     /// Whether the active scene has unsaved changes.
     pub active_dirty: bool,
@@ -970,6 +976,7 @@ impl App {
                 command_history: CommandHistory::new(100),
                 asset_browser,
                 current_scene_relative: startup_scene.clone(),
+                cooked_collision: None,
                 current_scene_name: scene_display_name,
                 active_dirty: false,
                 registry: SceneRegistry::new(SceneId(0)),
@@ -1438,14 +1445,6 @@ impl App {
             .warning(format!("{action}: {reason}"));
     }
 
-    fn toggle_tab(&mut self, tab: EditorTab) {
-        if self.editor.ui.crusty_dock.is_tab_open(&tab) {
-            self.editor.ui.crusty_dock.remove_tab(&tab);
-        } else {
-            self.editor.ui.crusty_dock.open_tab(tab);
-        }
-    }
-
     fn set_secondary_editor_open(&mut self, kind: SecondaryWindowKind, key: &str, open: bool) {
         match kind {
             SecondaryWindowKind::Mesh => {
@@ -1688,11 +1687,28 @@ impl App {
                     self.editor.scene.command_history.mark_dirty();
                 }
             }
-            EditorAction::ToggleHierarchy => self.toggle_tab(EditorTab::Hierarchy),
-            EditorAction::ToggleInspector => self.toggle_tab(EditorTab::Inspector),
-            EditorAction::ToggleAssetBrowser => self.toggle_tab(EditorTab::AssetBrowser),
-            EditorAction::ToggleConsole => self.toggle_tab(EditorTab::Console),
-            EditorAction::ToggleProfiler => self.toggle_tab(EditorTab::Profiler),
+            EditorAction::ToggleHierarchy => self
+                .editor
+                .ui
+                .crusty_dock
+                .toggle_panel(EditorTab::Hierarchy),
+            EditorAction::ToggleInspector => self
+                .editor
+                .ui
+                .crusty_dock
+                .toggle_panel(EditorTab::Inspector),
+            EditorAction::ToggleAssetBrowser => self
+                .editor
+                .ui
+                .crusty_dock
+                .toggle_panel(EditorTab::AssetBrowser),
+            EditorAction::ToggleConsole => {
+                self.editor.ui.crusty_dock.toggle_panel(EditorTab::Console)
+            }
+            EditorAction::ToggleProfiler => {
+                self.editor.ui.crusty_dock.toggle_panel(EditorTab::Profiler)
+            }
+            EditorAction::ToggleBottomPanel => self.editor.ui.crusty_dock.toggle_bottom_panel(),
             EditorAction::ResetLayoutToDefault => {
                 self.editor.ui.crusty_dock.reset();
                 let _ = self.editor.ui.crusty_dock.save_to_default();
@@ -3914,6 +3930,7 @@ impl App {
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
+            let cooked_collision = self.cooked_collision();
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
             let delta_ms = self.core.game_loop.delta_ms();
@@ -4153,6 +4170,12 @@ impl App {
                     plugin_titles: &plugin_panel_titles,
                 },
             );
+            let scene_settings = SceneSettings {
+                name: &current_scene_name,
+                file: &self.editor.scene.current_scene_relative,
+                gravity_z: self.editor.ui.settings.project.gravity_z,
+                collision: cooked_collision,
+            };
             let theme = self.editor.services.theme.clone();
             let has_selection = !sel.is_empty();
             let has_clipboard = !self.editor.scene.clipboard.is_empty();
@@ -4195,6 +4218,10 @@ impl App {
             let import_dialog = &mut self.editor.scene.import_dialog;
             let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
+            let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
+            // While the game has the mouse, it has the keys too.
+            let game_has_keys =
+                current_play_mode == PlayMode::Playing && !self.editor.play.cursor_released;
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
@@ -4207,6 +4234,18 @@ impl App {
                     {
                         command_palette.open();
                     }
+                }
+                let keys_are_free = !game_has_keys
+                    && !settings.is_capturing_shortcut()
+                    && !ui.ctx().modal_any_open();
+                if keys_are_free
+                    && settings_keymap
+                        .dispatch(&ui.ctx().input, keymap::Context::Global)
+                        .contains(&keymap::Action::TOGGLE_BOTTOM_PANEL)
+                {
+                    crusty_dock.toggle_bottom_panel();
+                    // A field in the hidden panel must not keep the keyboard.
+                    ui.ctx_mut().memory.focused_widget = None;
                 }
                 crusty_menu_action = menu_bar_panel(
                     ui,
@@ -4229,6 +4268,7 @@ impl App {
                         scene_name: &current_scene_name,
                         plugin_panels: &plugin_panel_entries,
                         gameplay_disabled,
+                        bottom_panel_key: bottom_panel_key.clone(),
                     },
                 );
                 if status_bar_panel(
@@ -4265,6 +4305,7 @@ impl App {
                         .min_tab_width(120.0)
                         .tab_bar_height(30.0)
                         .dirty_tabs(&dirty_tabs, theme.palette.status.warning)
+                        .min_panel_width(&dock_crusty::min_panel_width)
                         .external_drag(ext)
                         .show_in(ui, dock_rect, |ui, tab| {
                             let rect = ui.clip_rect();
@@ -4307,6 +4348,7 @@ impl App {
                                         world_object: world_object_info.as_ref(),
                                         physics_inactive,
                                         scripting_inactive,
+                                        scene: scene_settings,
                                     },
                                 ),
                                 Some(EditorTab::AssetBrowser) => asset_browser_panel(
@@ -4606,9 +4648,14 @@ impl App {
                     }
                 }
 
-                // Eye button at the right end of every tab bar: hides that
-                // leaf's strip (the corner triangle restores it).
+                // Button at the right end of every tab bar: hides that leaf's
+                // strip (the corner triangle restores it).
                 for slot in &resp.tab_bar_slots {
+                    if let Some(key) = &bottom_panel_key {
+                        if crusty_dock.bottom_tabs().contains(&slot.anchor) {
+                            dock_crusty::hide_panel_hint(ui, slot, key);
+                        }
+                    }
                     if dock_crusty::hide_tabs_button(ui, slot, icons) {
                         crusty_dock.tree.set_tabs_hidden(&slot.anchor, true);
                     }
@@ -4798,6 +4845,15 @@ impl App {
         // so that it can be undone like every other delete.
         if let Some(entity) = self.editor.scene.hierarchy_panel.take_delete_request() {
             self.delete_undoable(&[entity], "Delete");
+        }
+        match self.editor.scene.inspector_panel.take_request() {
+            None => {}
+            Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
+            Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
+            Some(InspectorRequest::OpenPhysicsSettings) => {
+                self.editor.ui.settings.project_open = true;
+                self.editor.ui.settings.project_cat = settings_crusty::physics_category();
+            }
         }
         self.handle_frame_input(&crusty_result);
 
@@ -6287,6 +6343,7 @@ impl App {
         // A floated Details/Variables panel follows the main dock's focused
         // graph, same as a docked one (ticket 02).
         let focused_graph_key = self.focused_graph_key();
+        let cooked_collision = self.cooked_collision();
 
         let Self {
             crusty_floats,
@@ -6304,6 +6361,12 @@ impl App {
             rust_engine::engine::editor::world_object::WorldObjectInfo::from_streamer(
                 &core.world_streamer,
             );
+        let scene_settings = SceneSettings {
+            name: &editor.scene.current_scene_name,
+            file: &editor.scene.current_scene_relative,
+            gravity_z: editor.ui.settings.project.gravity_z,
+            collision: cooked_collision,
+        };
         let (world, world_resources) = core.game_world.world_and_resources_mut();
         let plugin_set = &mut core.plugin_set;
         let float_scripting_inactive =
@@ -6564,6 +6627,7 @@ impl App {
                                 world_object: world_object_info.as_ref(),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
+                                scene: scene_settings,
                             },
                         ),
                         Some(EditorTab::AssetBrowser) => asset_browser_panel(
@@ -7139,6 +7203,26 @@ impl App {
         }
     }
 
+    /// Whether the active scene's collision is cooked from its file.
+    fn cooked_collision(&mut self) -> CookedCollision {
+        let scene = &mut self.editor.scene;
+        let file = &scene.current_scene_relative;
+        if file.is_empty() {
+            return CookedCollision::Unsaved;
+        }
+        match &scene.cooked_collision {
+            Some((of, state)) if of == file => *state,
+            _ => {
+                let state = match rust_engine::engine::collision::output::cook_is_current(file) {
+                    true => CookedCollision::Current,
+                    false => CookedCollision::Missing,
+                };
+                scene.cooked_collision = Some((file.clone(), state));
+                state
+            }
+        }
+    }
+
     /// Cook the active scene's static collision to `content/collision/<scene>/`.
     fn cook_scene_collision(&mut self) {
         use rust_engine::engine::collision::{cook, output};
@@ -7177,7 +7261,9 @@ impl App {
             ));
             return;
         };
-        match output::write_cooked_scene(&dir, &cooked) {
+        let written = output::write_cooked_scene(&dir, &cooked);
+        self.editor.scene.cooked_collision = None;
+        match written {
             Ok(()) => {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Cooked collision: {} chunk(s) -> {}",
@@ -7235,6 +7321,7 @@ impl App {
             .console
             .messages
             .push(LogMessage::info(format!("Saved scene: {relative}")));
+        self.editor.scene.cooked_collision = None;
         if !rust_engine::engine::collision::output::cook_is_current(&relative) {
             self.cook_scene_collision();
         }

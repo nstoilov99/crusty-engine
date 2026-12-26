@@ -14,8 +14,8 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue, EyedropperState, Label,
-    ScrollArea, SelectableValue, Slider, TextEdit,
+    show_tooltip_for, Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue,
+    EyedropperState, Label, ScrollArea, SelectableValue, Slider, TextEdit,
 };
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
@@ -24,7 +24,7 @@ use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
     clean_display_degrees, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
-    quaternions_approximately_equal, ComponentPresence, InspectorPanel,
+    quaternions_approximately_equal, ComponentPresence, InspectorPanel, InspectorRequest,
 };
 use super::Selection;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
@@ -55,6 +55,27 @@ const VEC3_INPUT_W: f32 = 92.0;
 // Numeric-field height and 26px row pitch.
 const FIELD_H: f32 = 22.0;
 
+/// Whether the scene's collision was cooked from its file as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookedCollision {
+    Current,
+    /// Also when the scene was never cooked.
+    Missing,
+    /// The scene has no file yet to cook from.
+    Unsaved,
+}
+
+/// What the panel shows while nothing is selected.
+#[derive(Clone, Copy)]
+pub struct SceneSettings<'a> {
+    pub name: &'a str,
+    /// Path under `content/`; empty until the scene is saved.
+    pub file: &'a str,
+    /// The project's, and the same for all of its scenes.
+    pub gravity_z: f32,
+    pub collision: CookedCollision,
+}
+
 /// Borrowed inspector state.
 pub struct InspectorPanelCtx<'a> {
     pub panel: &'a mut InspectorPanel,
@@ -73,6 +94,7 @@ pub struct InspectorPanelCtx<'a> {
     /// just do nothing — so the inspector says so rather than pretending.
     pub physics_inactive: bool,
     pub scripting_inactive: bool,
+    pub scene: SceneSettings<'a>,
 }
 
 /// Shared color-picker context threaded to every color row: the saved
@@ -126,6 +148,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                 world_object,
                 physics_inactive,
                 scripting_inactive,
+                scene,
             } = ctx;
             panel.physics_inactive = physics_inactive;
             panel.scripting_inactive = scripting_inactive;
@@ -146,7 +169,12 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
             }
 
             let Some(entity) = selection.primary() else {
-                render_empty_state(ui);
+                let request = ui.named("Scene", |ui| {
+                    render_scene_settings(ui, world, &scene, read_only)
+                });
+                if request.is_some() {
+                    panel.request = request;
+                }
                 return;
             };
 
@@ -209,6 +237,95 @@ fn render_header(ui: &mut Ui, selection: &Selection, read_only: bool) {
     } else {
         ui.add_space(style.fonts.small + 2.0);
     }
+}
+
+/// The scene the way the game sees it: which camera it starts with, the
+/// gravity, and whether its collision is cooked. Values are read-only; the
+/// buttons lead to where each is set.
+fn render_scene_settings(
+    ui: &mut Ui,
+    world: &World,
+    scene: &SceneSettings,
+    read_only: bool,
+) -> Option<InspectorRequest> {
+    let mut request = None;
+    let name = match scene.name {
+        "" => "Untitled Scene",
+        name => name,
+    };
+    title_row(ui, name, "Scene");
+    ui.separator();
+    ui.add_space(6.0);
+
+    let dim = ui.style().palette.text_secondary;
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            let file = match scene.file {
+                "" => "Not saved yet",
+                file => file,
+            };
+            property_row(ui, "File", |ui| row_text(ui, file, None));
+
+            // The game takes the first active one (`sync_camera_from_ecs`).
+            let camera = world
+                .query::<(&Transform, &Camera, Option<&Name>)>()
+                .iter()
+                .find(|(_, (_, camera, _))| camera.active)
+                .map(|(entity, (_, _, name))| (entity, name.map(|n| n.0.clone())));
+            property_row(ui, "Camera", |ui| match camera {
+                Some((entity, name)) => {
+                    let name = name.unwrap_or_else(|| format!("Entity {}", entity.id()));
+                    let button = Button::new(name).show(ui);
+                    if button.hovered {
+                        show_tooltip_for(ui, button.rect, "The camera the game starts with");
+                    }
+                    if button.clicked {
+                        request = Some(InspectorRequest::Select(entity));
+                    }
+                }
+                None => {
+                    let warning = super::theme::Palette::invariant_status().warning;
+                    row_text(ui, "No active camera", Some(warning));
+                }
+            });
+
+            property_row(ui, "Gravity", |ui| {
+                let gravity = format!("{:.2} m/s\u{b2}", scene.gravity_z);
+                row_text(ui, &gravity, None);
+                let button = Button::new("Project\u{2026}").show(ui);
+                if button.hovered {
+                    let tip = "The same in every scene: set it in Project Settings";
+                    show_tooltip_for(ui, button.rect, tip);
+                }
+                if button.clicked {
+                    request = Some(InspectorRequest::OpenPhysicsSettings);
+                }
+            });
+
+            property_row(ui, "Collision", |ui| {
+                let status = super::theme::Palette::invariant_status();
+                let (text, color) = match scene.collision {
+                    CookedCollision::Current => ("Cooked", status.success),
+                    CookedCollision::Missing => ("Needs cooking", status.warning),
+                    CookedCollision::Unsaved => ("Cooked when you save", dim),
+                };
+                row_text(ui, text, Some(color));
+                if scene.collision == CookedCollision::Missing
+                    && !read_only
+                    && Button::new("Cook").show(ui).clicked
+                {
+                    request = Some(InspectorRequest::CookCollision);
+                }
+            });
+
+            ui.add_space(12.0);
+            Label::new("Select an entity to see its components")
+                .color(dim)
+                .show(ui);
+        });
+    });
+    request
 }
 
 fn render_empty_state(ui: &mut Ui) {
@@ -344,18 +461,19 @@ fn render_entity_info(ui: &mut Ui, world: &World, entity: Entity) {
         .get::<&Name>(entity)
         .map(|n| n.0.clone())
         .unwrap_or_else(|_| format!("Entity {:?}", entity.id()));
+    title_row(ui, &name, &format!("ID: {}", entity.id()));
+}
+
+/// The name of what the panel shows, with a dim note at the right end.
+fn title_row(ui: &mut Ui, name: &str, note: &str) {
     let style = ui.style();
     let row_top = ui.cursor();
     let right = ui.available().max.x;
     Label::new(name).size(16.0).show(ui);
-    let id_text = format!("ID: {}", entity.id());
-    let id_w = ui
-        .painter()
-        .measure_text(&id_text, style.fonts.small, None)
-        .x;
+    let note_w = ui.painter().measure_text(note, style.fonts.small, None).x;
     ui.painter().text(
-        Pos2::new(right - id_w - 6.0, row_top.y + 4.0),
-        &id_text,
+        Pos2::new(right - note_w - 6.0, row_top.y + 4.0),
+        note,
         style.fonts.small,
         style.palette.text_secondary,
         None,
@@ -529,6 +647,16 @@ fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -
         ui.add_space(FIELD_H - advanced);
     }
     r
+}
+
+/// Text as a row's value, on the line of the row's label. A button may
+/// follow it.
+fn row_text(ui: &mut Ui, text: &str, color: Option<Color>) {
+    let at = ui.cursor();
+    ui.set_cursor(Pos2::new(at.x, at.y + 3.0));
+    let color = color.unwrap_or(ui.style().palette.text);
+    Label::new(text).color(color).show(ui);
+    ui.set_cursor(Pos2::new(ui.cursor().x, at.y));
 }
 
 /// Transform-style row: label, X/Y/Z drag fields with a 3px axis-colored
