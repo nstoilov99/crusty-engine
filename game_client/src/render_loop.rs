@@ -365,12 +365,10 @@ pub fn prepare_mesh_data(
 /// One visible submesh's share of the fingerprint. By the mesh's path, since
 /// its slot on the GPU is the renderer's business.
 fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
+    use game_shared::collision::format::fnv1a_64;
     use rust_engine::engine::utils::run_seed::splitmix64;
-    let mut hash = splitmix64(u64::from(entity));
-    for byte in mesh_path.bytes() {
-        hash = splitmix64(hash ^ u64::from(byte));
-    }
-    splitmix64(hash ^ submesh as u64)
+    let hash = splitmix64(u64::from(entity)) ^ fnv1a_64(mesh_path.as_bytes());
+    splitmix64(splitmix64(hash) ^ submesh as u64)
 }
 
 fn compute_light_vp(light_dir_render: Vec3) -> Mat4 {
