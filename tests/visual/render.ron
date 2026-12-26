@@ -32,4 +32,15 @@
         capture: [0],
         preset: "floor_ssao",
     ),
+    // What tests against the depth buffer besides meshes: a particle in front
+    // of a box, one behind it, one that fades into the floor, and debug lines
+    // 1 cm above the floor; those 1 cm under it must not show.
+    (
+        name: "depth_order",
+        scene: "scenes/bench/depth_order.scene",
+        features: ["editor"],
+        frames: 12,
+        capture: [11],
+        size: (1280, 720),
+    ),
 ]

@@ -1,3 +1,4 @@
+use super::projection::scene_projection;
 use glam::{Mat4, Vec3};
 
 /// 3D perspective camera
@@ -45,14 +46,8 @@ impl Camera3D {
     }
 
     /// Creates perspective projection matrix (camera → clip space)
-    ///
-    /// Includes Vulkan Y-flip: Vulkan has Y-down in NDC space (Y=0 at top),
-    /// but glam's perspective_rh uses OpenGL conventions (Y=0 at bottom).
     pub fn projection_matrix(&self) -> Mat4 {
-        let mut proj = Mat4::perspective_rh(self.fov, self.aspect_ratio, self.near, self.far);
-        // Vulkan Y-flip: NDC Y is inverted compared to OpenGL
-        proj.y_axis.y *= -1.0;
-        proj
+        scene_projection(self.fov, self.aspect_ratio, self.near, self.far)
     }
 
     /// Combined view-projection matrix (optimization)

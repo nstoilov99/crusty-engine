@@ -4,6 +4,18 @@ use vulkano::device::Device;
 use vulkano::format::Format;
 use vulkano::image::view::{ImageView, ImageViewCreateInfo};
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
+use vulkano::pipeline::graphics::depth_stencil::CompareOp;
+
+/// The scene's depth is reversed, 1 at the near plane and 0 at the far one
+/// ([`scene_projection`](crate::engine::camera::scene_projection)). Every pass
+/// that tests against it takes its comparison from here. The shadow map, the
+/// thumbnails and the asset previews have depth buffers of their own, which are
+/// not reversed.
+pub const SCENE_DEPTH_CLEAR: f32 = 0.0;
+/// Passes what is nearer than the stored depth.
+pub const SCENE_DEPTH_NEARER: CompareOp = CompareOp::Greater;
+/// Passes what is nearer than the stored depth or on it.
+pub const SCENE_DEPTH_NEARER_OR_EQUAL: CompareOp = CompareOp::GreaterOrEqual;
 
 /// Creates a depth buffer image and view
 pub fn create_depth_buffer(

@@ -10,7 +10,7 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::ShadowPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
-use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::gpu_timer::GpuTimer;
@@ -1374,7 +1374,7 @@ impl DeferredRenderer {
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 0.0].into()), // emissive
-                        Some(1.0.into()),
+                        Some(SCENE_DEPTH_CLEAR.into()),
                     ],
                     ..RenderPassBeginInfo::framebuffer(self.gbuffer.framebuffer.clone())
                 },

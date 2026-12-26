@@ -8,7 +8,7 @@ use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::pipeline::graphics::{
     color_blend::AttachmentBlend,
-    depth_stencil::{CompareOp, DepthState},
+    depth_stencil::DepthState,
     input_assembly::PrimitiveTopology,
     rasterization::{CullMode, DepthBiasState, RasterizationState},
 };
@@ -16,6 +16,7 @@ use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
 use vulkano::render_pass::RenderPass;
 
 use super::pass_pipeline::PassPipelineBuilder;
+use crate::engine::rendering::common::SCENE_DEPTH_NEARER;
 
 // Grid shaders
 pub mod grid_vs {
@@ -88,15 +89,16 @@ impl GridPass {
             // Push grid fragments slightly behind coplanar geometry
             // so a floor mesh sitting on Z=0 reliably wins the depth
             // test instead of flickering against the infinite grid.
+            // Negative, since the depth is reversed.
             depth_bias: Some(DepthBiasState {
-                constant_factor: 1.0,
+                constant_factor: -1.0,
                 clamp: 0.0,
-                slope_factor: 1.0,
+                slope_factor: -1.0,
             }),
             ..Default::default()
         })
         .depth(DepthState {
-            compare_op: CompareOp::Less,
+            compare_op: SCENE_DEPTH_NEARER,
             write_enable: false, // Don't write to depth buffer
         })
         .blend(AttachmentBlend::alpha())
