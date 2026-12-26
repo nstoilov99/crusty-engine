@@ -79,7 +79,8 @@ const MAX_QUEUE_DEPTH: usize = 8;
 const HELD_INTENT_GRACE_TICKS: u32 = 5;
 /// A player who comes online or is put somewhere is stepped for this many ticks
 /// (1 s) even at rest: the ground may be another one than the player's row
-/// says, and a body inside it is pushed out by 4 cm per step at most.
+/// says, and a body inside it is pushed out by 4 cm per step at most. Deeper
+/// than those 80 cm the push does not lead out, however long it goes on.
 const SETTLE_TICKS: u32 = 20;
 
 /// Dev spawn point (Z-up, meters). The world manifest is runtime-loaded RON
@@ -269,6 +270,9 @@ pub struct HeldIntent {
     move_y: f32,
     yaw: f32,
     sprint: bool,
+    /// Ticks that the player is still stepped without an input: after an input
+    /// with its move (`HELD_INTENT_GRACE_TICKS`), after coming online or being
+    /// put somewhere without one (`SETTLE_TICKS`).
     grace_ticks: u32,
 }
 
@@ -545,18 +549,28 @@ fn live_targets(ctx: &ReducerContext) -> Broadphase {
     bp
 }
 
-/// Once per start of the module. An update keeps the connections, but it may
-/// bring other ground, and older versions listed a player only after the first
-/// input.
+/// Once per start of the module, which is after an update and after a crash.
+/// Both keep the connections, but an update may bring other ground, and older
+/// versions listed a player only after the first input. It leaves whoever moves
+/// alone: they are stepped anyway, and dropping their inputs corrects them.
 fn check_online_list(ctx: &ReducerContext) {
     static CHECKED: OnceLock<()> = OnceLock::new();
     CHECKED.get_or_init(|| {
         for p in ctx.db.player().iter() {
-            if p.session.is_some() {
+            let held = ctx.db.held_intent().entity_id().find(p.entity_id);
+            let settle = || {
                 let own = ctx.db.own_player().entity_id().find(p.entity_id);
-                go_online(ctx, p.entity_id, own.map_or(0.0, |own| own.yaw));
-            } else if ctx.db.held_intent().entity_id().find(p.entity_id).is_some() {
-                go_offline(ctx, p.entity_id);
+                no_intent(p.entity_id, own.map_or(0.0, |own| own.yaw))
+            };
+            match (p.session, held) {
+                (Some(_), None) => {
+                    ctx.db.held_intent().insert(settle());
+                }
+                (Some(_), Some(held)) if held.grace_ticks == 0 => {
+                    ctx.db.held_intent().entity_id().update(settle());
+                }
+                (None, Some(_)) => go_offline(ctx, p.entity_id),
+                _ => {}
             }
         }
     });
