@@ -456,7 +456,7 @@ impl CrustyDockLayout {
     pub fn toggle_panel(&mut self, tab: EditorTab) {
         if !self.is_tab_showing(&tab) {
             self.open_tab(tab);
-        } else if self.bottom_tabs().contains(&tab_id(&tab)) {
+        } else if self.is_bottom_tab(&tab) {
             self.toggle_bottom_panel();
         } else {
             self.remove_tab(&tab);
@@ -470,19 +470,40 @@ impl CrustyDockLayout {
         bottom_leaf_index(&self.tree).map_or(&[], |i| &leaves[i].tabs)
     }
 
-    /// Hide the bottom panel, or show it. With none of its tabs docked, all
-    /// of them open along the bottom of the window.
-    pub fn toggle_bottom_panel(&mut self) {
+    /// True for a tab that hides together with the bottom panel.
+    pub fn is_bottom_tab(&self, tab: &EditorTab) -> bool {
+        self.bottom_tabs().contains(&tab_id(tab))
+    }
+
+    pub fn is_bottom_panel_showing(&self) -> bool {
+        let front = |tab: &String| self.tree.is_tab_showing(tab);
+        self.bottom_tabs().iter().any(front)
+    }
+
+    /// Hide the bottom panel, or show it. When there is none, its tabs open
+    /// along the bottom of the window, except one that is docked with a
+    /// document. True when the panel that went away had the focus.
+    pub fn toggle_bottom_panel(&mut self) -> bool {
+        // The carried tab is in no leaf: it would come back twice.
+        if self.state.is_carrying() {
+            return false;
+        }
         let Some(leaf) = bottom_leaf_mut(&mut self.tree) else {
-            split_off_bottom(&mut self.tree, bottom_panel());
-            return;
+            let closed = BOTTOM_PANELS.map(|tab| tab_id(&tab)).into_iter();
+            let closed: Vec<_> = closed.filter(|t| !self.tree.contains_tab(t)).collect();
+            if !closed.is_empty() {
+                split_off_bottom(&mut self.tree, DockNode::tabs(closed));
+            }
+            return false;
         };
         leaf.collapsed = !leaf.collapsed;
         // Keys must not act on a panel nobody can see.
-        if leaf.collapsed {
-            let hidden = |tab: &String| leaf.tabs.contains(tab);
-            self.state.focused_tab = self.state.focused_tab.take().filter(|t| !hidden(t));
+        let focused = self.state.focused_tab.as_ref();
+        let had_focus = leaf.collapsed && focused.is_some_and(|t| leaf.tabs.contains(t));
+        if had_focus {
+            self.state.focused_tab = None;
         }
+        had_focus
     }
 
     /// The scene id of the focused viewport tab, if a viewport has focus.
@@ -609,7 +630,13 @@ fn bottom_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
 /// of them is docked.
 fn push_bottom(tree: &mut DockNode, id: String) {
     match bottom_leaf_mut(tree) {
-        Some(leaf) => leaf.push_front(id),
+        Some(leaf) => {
+            // At its own place in the row.
+            let place = |id: &str| BOTTOM_PANELS.iter().position(|tab| tab_id(tab) == id);
+            let after = |t: &String| place(t).is_some_and(|p| Some(p) > place(&id));
+            let at = leaf.tabs.iter().position(after).unwrap_or(leaf.tabs.len());
+            leaf.insert_front(at, id);
+        }
         None => split_off_bottom(tree, DockNode::leaf(id)),
     }
 }
@@ -847,13 +874,9 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
 }
 
 /// Button at the right end of `slot`'s tab bar — hides the leaf's tab strip
-/// (restored via the corner triangle). An arrow up, since the eye means an
+/// (restored via the corner triangle). A chevron, since the eye means an
 /// entity is visible, in the Hierarchy. Returns true on click.
-pub fn hide_tabs_button(
-    ui: &mut Ui,
-    slot: &TabBarSlot,
-    icons: &HashMap<String, crusty_gui::paint::TextureId>,
-) -> bool {
+pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     let bar = slot.bar_rect;
     let size = Vec2::new(26.0, 24.0);
     let rect = Rect::from_min_size(
@@ -879,10 +902,14 @@ pub fn hide_tabs_button(
     let tint = if resp.hovered {
         style.palette.text
     } else {
-        style.palette.text_disabled
+        style.palette.text_secondary
     };
-    if let Some(&tex) = icons.get("caret-up") {
-        super::icons::paint_icon(ui, tex, rect.center(), 16.0, tint);
+    // Stroked like a section's: a filled triangle opens a list.
+    let (c, half) = (rect.center(), 4.0);
+    let tip = Pos2::new(c.x, c.y - half * 0.5);
+    for side in [-half, half] {
+        let foot = Pos2::new(c.x + side, c.y + half * 0.5);
+        ui.painter().line_segment(foot, tip, 1.5, tint);
     }
     if resp.hovered {
         crusty_gui::widgets::show_tooltip_for(ui, rect, "Hide tabs");
@@ -890,20 +917,43 @@ pub fn hide_tabs_button(
     resp.clicked
 }
 
-/// "Ctrl+Space hides this" in the bottom panel's tab bar, where it fits.
-pub fn hide_panel_hint(ui: &mut Ui, slot: &TabBarSlot, chord: &str) {
-    let text = format!("{chord} hides this");
+/// "Hide" and its key at the right end of the bottom panel's tab bar, where
+/// another leaf has [`hide_tabs_button`]. Returns true on click.
+pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) -> bool {
+    const LABEL: &str = "Hide";
+    let chord = chord.unwrap_or_default();
     let style = ui.style();
     let font = style.fonts.small;
-    let width = ui.painter().measure_text(&text, font, None).x;
-    // Left of the hide-tabs button.
-    let x = slot.bar_rect.max.x - 40.0 - width;
-    if x < slot.end_x + 16.0 {
-        return;
+    let label_w = ui.painter().measure_text(LABEL, font, None).x;
+    let chord_w = ui.painter().measure_text(chord, font, None).x;
+    let gap = if chord.is_empty() { 0.0 } else { 8.0 };
+    let bar = slot.bar_rect;
+    let size = Vec2::new(8.0 + label_w + gap + chord_w + 8.0, 24.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(bar.max.x - 4.0 - size.x, bar.center().y - size.y * 0.5),
+        size,
+    );
+    // Don't draw over the tabs when the strip is packed.
+    if rect.min.x < slot.end_x + 4.0 {
+        return false;
     }
-    let y = slot.bar_rect.center().y - font * 1.25 * 0.5;
-    let color = style.palette.text_disabled;
-    ui.painter().text(Pos2::new(x, y), &text, font, color, None);
+    let resp = ui.named(DOCK_SCOPE, |ui| {
+        ui.name_next("hide bottom panel");
+        ui.interact(Id::ROOT.with("dock_hide_bottom_panel"), rect)
+    });
+    if resp.hovered {
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
+        let tip = "Hide this panel. Its buttons in the status bar bring it back.";
+        crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
+    }
+    let y = rect.center().y - font * 1.25 * 0.5;
+    let at = Pos2::new(rect.min.x + 8.0, y);
+    ui.painter().text(at, LABEL, font, style.palette.text, None);
+    let at = Pos2::new(at.x + label_w + gap, y);
+    let dim = style.palette.text_secondary;
+    ui.painter().text(at, chord, font, dim, None);
+    resp.clicked
 }
 
 /// Ordered tabs of the leaf containing `tab`, and `tab`'s index in it.
@@ -1261,7 +1311,7 @@ mod tests {
             ),
         );
         layout.open_tab(EditorTab::AssetBrowser);
-        assert_eq!(layout.bottom_tabs(), ["console", "profiler", "assets"]);
+        assert_eq!(layout.bottom_tabs(), ["assets", "console", "profiler"]);
 
         // With none of them docked, the first one gets the full width.
         for tab in BOTTOM_PANELS {
@@ -1287,6 +1337,11 @@ mod tests {
         layout.tree = DockNode::tabs(["viewport:0".into(), "console".into()]);
         layout.toggle_bottom_panel();
         assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+        // The others open below it; the one beside the scene stays one.
+        assert_eq!(layout.bottom_tabs(), ["assets", "profiler"]);
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_bottom_panel_showing());
+        assert!(layout.is_tab_open(&EditorTab::Console));
     }
 
     #[test]

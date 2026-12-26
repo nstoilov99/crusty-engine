@@ -61,7 +61,7 @@ pub enum CookedCollision {
     Current,
     /// Also when the scene was never cooked.
     Missing,
-    /// The scene has no file yet to cook from.
+    /// The scene has no file yet, or edits its file does not have.
     Unsaved,
 }
 
@@ -253,19 +253,19 @@ fn render_scene_settings(
         "" => "Untitled Scene",
         name => name,
     };
-    title_row(ui, name, "Scene");
-    ui.separator();
-    ui.add_space(6.0);
-
     let dim = ui.style().palette.text_secondary;
+    let status = super::theme::Palette::invariant_status();
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            let file = match scene.file {
-                "" => "Not saved yet",
-                file => file,
-            };
-            property_row(ui, "File", |ui| row_text(ui, file, None));
+            title_row(ui, name, "Scene");
+            ui.separator();
+            ui.add_space(6.0);
+
+            property_row(ui, "File", |ui| match scene.file {
+                "" => row_text(ui, "Not saved yet", Some(dim)),
+                file => row_path(ui, file),
+            });
 
             // The game takes the first active one (`sync_camera_from_ecs`).
             let camera = world
@@ -273,59 +273,59 @@ fn render_scene_settings(
                 .iter()
                 .find(|(_, (_, camera, _))| camera.active)
                 .map(|(entity, (_, _, name))| (entity, name.map(|n| n.0.clone())));
-            property_row(ui, "Camera", |ui| match camera {
+            property_row(ui, "Start Camera", |ui| match camera {
                 Some((entity, name)) => {
                     let name = name.unwrap_or_else(|| format!("Entity {}", entity.id()));
-                    let button = Button::new(name).show(ui);
-                    if button.hovered {
-                        show_tooltip_for(ui, button.rect, "The camera the game starts with");
-                    }
-                    if button.clicked {
+                    let tip = format!("Select {name}. The game starts with this camera.");
+                    if button_with_tip(ui, name, &tip) {
                         request = Some(InspectorRequest::Select(entity));
                     }
                 }
-                None => {
-                    let warning = super::theme::Palette::invariant_status().warning;
-                    row_text(ui, "No active camera", Some(warning));
-                }
+                None => row_text(ui, "No active camera", Some(status.warning)),
             });
 
             property_row(ui, "Gravity", |ui| {
                 let gravity = format!("{:.2} m/s\u{b2}", scene.gravity_z);
                 row_text(ui, &gravity, None);
-                let button = Button::new("Project\u{2026}").show(ui);
-                if button.hovered {
-                    let tip = "The same in every scene: set it in Project Settings";
-                    show_tooltip_for(ui, button.rect, tip);
-                }
-                if button.clicked {
+                let tip = "The same in every scene. Opens Project Settings \u{25b8} Physics.";
+                if button_with_tip(ui, "Change\u{2026}", tip) {
                     request = Some(InspectorRequest::OpenPhysicsSettings);
                 }
             });
 
             property_row(ui, "Collision", |ui| {
-                let status = super::theme::Palette::invariant_status();
                 let (text, color) = match scene.collision {
                     CookedCollision::Current => ("Cooked", status.success),
                     CookedCollision::Missing => ("Needs cooking", status.warning),
                     CookedCollision::Unsaved => ("Cooked when you save", dim),
                 };
                 row_text(ui, text, Some(color));
+                let tip = "Build the game's collision from this scene's meshes. \
+                           Saving the scene does it too.";
                 if scene.collision == CookedCollision::Missing
                     && !read_only
-                    && Button::new("Cook").show(ui).clicked
+                    && button_with_tip(ui, "Cook", tip)
                 {
                     request = Some(InspectorRequest::CookCollision);
                 }
             });
 
-            ui.add_space(12.0);
-            Label::new("Select an entity to see its components")
+            ui.add_space(8.0);
+            Label::new("Select an entity to edit its components.")
+                .size(ui.style().fonts.small)
                 .color(dim)
                 .show(ui);
         });
     });
     request
+}
+
+fn button_with_tip(ui: &mut Ui, label: impl Into<String>, tip: &str) -> bool {
+    let button = Button::new(label).show(ui);
+    if button.hovered {
+        show_tooltip_for(ui, button.rect, tip);
+    }
+    button.clicked
 }
 
 fn render_empty_state(ui: &mut Ui) {
@@ -657,6 +657,25 @@ fn row_text(ui: &mut Ui, text: &str, color: Option<Color>) {
     let color = color.unwrap_or(ui.style().palette.text);
     Label::new(text).color(color).show(ui);
     ui.set_cursor(Pos2::new(ui.cursor().x, at.y));
+}
+
+/// A path as a row's value. One that does not fit loses its start, not the
+/// file name, and shows whole in a tooltip.
+fn row_path(ui: &mut Ui, path: &str) {
+    let (font, room) = (ui.style().fonts.body, ui.available_size().x);
+    let mut shown = path.to_string();
+    for (cut, _) in path.char_indices().skip(1) {
+        if ui.painter().measure_text(&shown, font, None).x <= room {
+            break;
+        }
+        shown = format!("\u{2026}{}", &path[cut..]);
+    }
+    let at = ui.cursor();
+    row_text(ui, &shown, None);
+    let rect = Rect::from_min_max(at, Pos2::new(ui.cursor().x, at.y + FIELD_H));
+    if shown != path && ui.contains_pointer(rect) {
+        show_tooltip_for(ui, rect, path);
+    }
 }
 
 /// Transform-style row: label, X/Y/Z drag fields with a 3px axis-colored

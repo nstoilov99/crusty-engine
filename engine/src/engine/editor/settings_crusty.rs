@@ -156,7 +156,7 @@ pub const fn plugins_category() -> usize {
 }
 
 /// Category index of Project Settings ▸ Physics.
-pub fn physics_category() -> usize {
+fn physics_category() -> usize {
     PROJECT_CATS
         .iter()
         .position(|(name, _)| *name == "Physics")
@@ -222,6 +222,13 @@ impl SettingsState {
     pub fn select_prefs_category(&mut self, index: usize) {
         self.prefs_cat = index;
         self.prefs_search.clear();
+    }
+
+    /// Open Project Settings at Physics, whatever was searched for before.
+    pub fn open_physics(&mut self) {
+        self.project_open = true;
+        self.project_cat = physics_category();
+        self.project_search.clear();
     }
 
     pub fn new(prefs: EditorPrefs, project: ProjectConfig, vsync: VSyncMode) -> Self {
@@ -1240,6 +1247,8 @@ fn wire_preview(ui: &mut Ui, prefs: &super::graph_prefs::WirePrefs) {
 
 pub fn editor_prefs_window(ui: &mut Ui, state: &mut SettingsState, keymap: &mut Keymap) {
     if !state.prefs_open {
+        // Closed with the mouse while a row waited for its key.
+        state.keybind_capture = None;
         return;
     }
     let mut open = true;
@@ -1312,6 +1321,9 @@ pub fn editor_prefs_window(ui: &mut Ui, state: &mut SettingsState, keymap: &mut 
             // handful, so it filters itself instead of going through
             // `setting_row`'s per-label match.
             let show_keys = filter.active() || selected == keys_cat;
+            if !show_keys {
+                state.keybind_capture = None;
+            }
             let mut keymap_changed = false;
             {
                 let prefs = &mut state.prefs;
@@ -2613,6 +2625,20 @@ mod tests {
     use super::super::graph_prefs::WirePrefs;
     use super::*;
     use crusty_gui::math::Pos2;
+
+    /// A search left from before would hide the page it opens at.
+    #[test]
+    fn opening_physics_clears_the_search() {
+        let mut state = SettingsState::new(
+            EditorPrefs::default(),
+            ProjectConfig::default(),
+            VSyncMode::default(),
+        );
+        state.project_search = "Name".into();
+        state.open_physics();
+        assert!(state.project_open && state.project_search.is_empty());
+        assert_eq!(PROJECT_CATS[state.project_cat].0, "Physics");
+    }
 
     fn route_sample(i: usize, style: WireStyle) -> Vec<Pos2> {
         let prefs = WirePrefs {

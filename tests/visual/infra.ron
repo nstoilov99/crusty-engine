@@ -83,7 +83,7 @@
         name: "bottom_panel",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 48,
+        frames: 58,
         replay: "tests/visual/replays/bottom_panel.replay.ron",
         size: (1280, 720),
     ),

@@ -315,7 +315,11 @@ Gotchas:
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
   keeps its tabs, order and split. `open_tab` on a folded tab unfolds it, and a tab dropped on the
   dock never lands in a folded leaf. So `is_tab_open` (docked) and `is_tab_showing` (in front, not
-  folded) differ: the status bar chips and `toggle_panel` ask the second.
+  folded) differ: the status bar chips and `toggle_panel` ask the second. The key acts in the main
+  window only, not in a torn-off one, and not behind a dialog (`Memory::modal_window_open`, since
+  `modal_any_open` knows menus and popups only).
+- **`Keymap::take_press` is for a shortcut that changes what is under the pointer.** It takes the
+  press out of the input, so the panel that appears does not act on it too, and ignores repeats.
 - **A panel's minimum width beats its stored split.** `dock_crusty::min_panel_width` keeps the
   Inspector and the graph Details at 280 px while their neighbours have room; the stored ratio is
   not changed, so a wider window gives the user's own split back.

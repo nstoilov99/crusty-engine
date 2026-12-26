@@ -122,6 +122,8 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    modal_window_open: bool,
     /// Is the focused widget a *text* field? `focused_widget` alone can't say —
     /// buttons and sliders take focus too — and single-key shortcuts must not
     /// fire mid-typing. Text widgets set this every frame they hold focus;
@@ -341,6 +343,12 @@ impl Memory {
             .all(|a| a.z <= area.z)
     }
 
+    /// Was a modal window on screen last frame? Hosts hold their shortcuts
+    /// back for it, as for [`Context::modal_any_open`](super::Context::modal_any_open).
+    pub fn modal_window_open(&self) -> bool {
+        self.modal_window_open
+    }
+
     /// Topmost interactable area at `pointer` using last-frame rects, or
     /// the front-most modal when the pointer is outside every modal-or-
     /// higher area (a modal blocks everything below it). `None` means the
@@ -411,7 +419,9 @@ impl Memory {
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }
+        self.modal_window_open = false;
         for area in self.areas.values_mut() {
+            self.modal_window_open |= area.seen_this_frame && area.order == Order::Modal;
             area.seen_this_frame = false;
         }
         for entry in self.data.values_mut() {

@@ -21,6 +21,7 @@ use rust_engine::engine::ecs::hierarchy::{
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;
 use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
@@ -29,7 +30,6 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
-use rust_engine::engine::editor::settings_crusty;
 use rust_engine::engine::editor::theme::Density;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -177,7 +177,7 @@ pub struct SceneEditorState {
     pub current_scene_relative: String,
     /// Whether that file's collision is cooked, for the scene it was asked
     /// for. Hashing the scene's meshes is too slow for every frame.
-    cooked_collision: Option<(String, CookedCollision)>,
+    cooked_collision: Option<(String, bool, CookedCollision)>,
     pub current_scene_name: String,
     /// Whether the active scene has unsaved changes.
     pub active_dirty: bool,
@@ -784,12 +784,13 @@ impl App {
         // Everything above is registration; the world is empty until here, so
         // plugin-registered systems, resources and node types are all in place
         // before any scene entity exists (39.8 D4).
-        let (scene_loaded, root_entities) = game_setup::load_or_create_scene(
+        let (loaded_scene, root_entities) = game_setup::load_or_create_scene(
             game_world.hecs_mut(),
             mesh_indices[0],
             &startup_scene,
         )?;
 
+        let scene_loaded = loaded_scene.is_some();
         if !scene_loaded {
             game_setup::spawn_physics_test_objects(
                 game_world.hecs_mut(),
@@ -927,7 +928,9 @@ impl App {
             project_config.clone(),
             window_config.vsync,
         );
-        let scene_display_name = if startup_scene == MAIN_SCENE_RELATIVE {
+        let scene_display_name = if let Some(name) = loaded_scene {
+            name
+        } else if startup_scene == MAIN_SCENE_RELATIVE {
             "Main Scene".to_string()
         } else {
             std::path::Path::new(&startup_scene)
@@ -1708,7 +1711,9 @@ impl App {
             EditorAction::ToggleProfiler => {
                 self.editor.ui.crusty_dock.toggle_panel(EditorTab::Profiler)
             }
-            EditorAction::ToggleBottomPanel => self.editor.ui.crusty_dock.toggle_bottom_panel(),
+            EditorAction::ToggleBottomPanel => {
+                self.editor.ui.crusty_dock.toggle_bottom_panel();
+            }
             EditorAction::ResetLayoutToDefault => {
                 self.editor.ui.crusty_dock.reset();
                 let _ = self.editor.ui.crusty_dock.save_to_default();
@@ -2122,6 +2127,7 @@ impl App {
 
     fn process_hot_reload(&mut self) {
         while let Ok(event) = self.core.reload_rx.try_recv() {
+            self.editor.scene.cooked_collision = None;
             match event {
                 ReloadEvent::ModelChanged {
                     path,
@@ -3063,6 +3069,7 @@ impl App {
         // Process asset browser events
         let asset_events: Vec<_> = self.editor.scene.asset_browser.events.drain().collect();
         for event in asset_events {
+            self.editor.scene.cooked_collision = None;
             match event {
                 AssetBrowserEvent::AssetOpened { id } => {
                     // Extract metadata fields before mutating self
@@ -4237,13 +4244,14 @@ impl App {
                 }
                 let keys_are_free = !game_has_keys
                     && !settings.is_capturing_shortcut()
-                    && !ui.ctx().modal_any_open();
+                    && !command_palette.open
+                    && !ui.ctx().modal_any_open()
+                    && !ui.ctx().memory.modal_window_open();
                 if keys_are_free
                     && settings_keymap
-                        .dispatch(&ui.ctx().input, keymap::Context::Global)
-                        .contains(&keymap::Action::TOGGLE_BOTTOM_PANEL)
+                        .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL)
+                    && crusty_dock.toggle_bottom_panel()
                 {
-                    crusty_dock.toggle_bottom_panel();
                     // A field in the hidden panel must not keep the keyboard.
                     ui.ctx_mut().memory.focused_widget = None;
                 }
@@ -4280,6 +4288,7 @@ impl App {
                         error_count: status_error_count,
                         unsaved_count,
                         icons,
+                        bottom_panel_key: bottom_panel_key.as_deref(),
                     },
                 ) {
                     command_palette.open();
@@ -4651,12 +4660,12 @@ impl App {
                 // Button at the right end of every tab bar: hides that leaf's
                 // strip (the corner triangle restores it).
                 for slot in &resp.tab_bar_slots {
-                    if let Some(key) = &bottom_panel_key {
-                        if crusty_dock.bottom_tabs().contains(&slot.anchor) {
-                            dock_crusty::hide_panel_hint(ui, slot, key);
+                    if crusty_dock.bottom_tabs().contains(&slot.anchor) {
+                        let key = bottom_panel_key.as_deref();
+                        if dock_crusty::hide_panel_button(ui, slot, key) {
+                            crusty_dock.toggle_bottom_panel();
                         }
-                    }
-                    if dock_crusty::hide_tabs_button(ui, slot, icons) {
+                    } else if dock_crusty::hide_tabs_button(ui, slot) {
                         crusty_dock.tree.set_tabs_hidden(&slot.anchor, true);
                     }
                 }
@@ -4850,10 +4859,7 @@ impl App {
             None => {}
             Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
             Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
-            Some(InspectorRequest::OpenPhysicsSettings) => {
-                self.editor.ui.settings.project_open = true;
-                self.editor.ui.settings.project_cat = settings_crusty::physics_category();
-            }
+            Some(InspectorRequest::OpenPhysicsSettings) => self.editor.ui.settings.open_physics(),
         }
         self.handle_frame_input(&crusty_result);
 
@@ -7028,8 +7034,7 @@ impl App {
         }
         if matches!(
             self.editor.play.build_dialog.state,
-            rust_engine::engine::editor::build_dialog::BuildState::Building
-                | rust_engine::engine::editor::build_dialog::BuildState::CopyingContent
+            BuildState::Building | BuildState::CopyingContent
         ) {
             refusals.push("Wait for the build to finish before relaunching");
         }
@@ -7203,21 +7208,39 @@ impl App {
         }
     }
 
-    /// Whether the active scene's collision is cooked from its file.
+    /// The active scene has a file, and no edits the file does not have.
+    fn scene_is_as_saved(&self) -> bool {
+        let scene = &self.editor.scene;
+        !scene.active_dirty
+            && !scene.command_history.is_dirty()
+            && asset_source::exists(&scene.current_scene_relative)
+    }
+
+    /// Whether the active scene's collision is cooked from its file, for the
+    /// Inspector with nothing selected.
+    ///
+    /// The check reads the scene's meshes, so the answer is kept while the
+    /// Inspector shows it and nothing here changes it: not a save, a cook, an
+    /// asset or a build, which cooks too.
     fn cooked_collision(&mut self) -> CookedCollision {
-        let scene = &mut self.editor.scene;
-        let file = &scene.current_scene_relative;
-        if file.is_empty() {
+        if !self.editor.scene.selection.is_empty() || !self.scene_is_as_saved() {
+            self.editor.scene.cooked_collision = None;
             return CookedCollision::Unsaved;
         }
+        let building = matches!(
+            self.editor.play.build_dialog.state,
+            BuildState::Building | BuildState::CopyingContent
+        );
+        let scene = &mut self.editor.scene;
+        let file = &scene.current_scene_relative;
         match &scene.cooked_collision {
-            Some((of, state)) if of == file => *state,
+            Some((of, during_build, state)) if of == file && *during_build == building => *state,
             _ => {
                 let state = match rust_engine::engine::collision::output::cook_is_current(file) {
                     true => CookedCollision::Current,
                     false => CookedCollision::Missing,
                 };
-                scene.cooked_collision = Some((file.clone(), state));
+                scene.cooked_collision = Some((file.clone(), building, state));
                 state
             }
         }
@@ -7233,9 +7256,11 @@ impl App {
             ));
             return;
         }
-        if self.editor.scene.current_scene_relative.is_empty() {
+        // The cook is filed under the hash of the scene's file, so it has to be
+        // of what the file holds.
+        if !self.scene_is_as_saved() {
             self.editor.console.messages.push(LogMessage::warning(
-                "Cook Collision: save the scene first".to_string(),
+                "Cook Collision: save the scene, which also cooks it".to_string(),
             ));
             return;
         }

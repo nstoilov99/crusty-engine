@@ -641,6 +641,20 @@ impl Keymap {
         out
     }
 
+    /// True when `action` was pressed this frame. Its presses are taken out of
+    /// `input`, so that no widget acts on the same key, and holding the key
+    /// down counts once.
+    pub fn take_press(&self, input: &mut InputState, action: Action) -> bool {
+        let chords = self.chords_for(action);
+        let mut pressed = false;
+        input.key_presses.retain(|kp| {
+            let ours = chords.contains(&Chord::new(kp.key, kp.modifiers));
+            pressed |= ours && !kp.repeat;
+            !ours
+        });
+        pressed
+    }
+
     /// Rows the Preferences ▸ Keyboard Shortcuts page renders, in display
     /// order: by context (most specific first), then by group, then by name.
     ///
@@ -1642,6 +1656,27 @@ mod tests {
                 Some(Action::REDO),
                 "{chord} must redo"
             );
+        }
+    }
+
+    /// A held key counts once, and its press reaches no widget after.
+    #[test]
+    fn a_taken_press_is_gone_and_a_repeat_does_not_count() {
+        use crusty_gui::context::KeyPress;
+        let km = Keymap::default();
+        let chord = km.chords_for(Action::TOGGLE_BOTTOM_PANEL)[0];
+        let mut input = InputState::default();
+        for (repeat, pressed) in [(false, true), (true, false)] {
+            input.key_presses = vec![KeyPress {
+                key: chord.key,
+                modifiers: chord.mods,
+                repeat,
+            }];
+            assert_eq!(
+                km.take_press(&mut input, Action::TOGGLE_BOTTOM_PANEL),
+                pressed
+            );
+            assert!(input.key_presses.is_empty());
         }
     }
 }

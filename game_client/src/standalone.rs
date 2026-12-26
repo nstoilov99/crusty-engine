@@ -490,7 +490,7 @@ impl StandaloneApp {
             self._mesh_indices[0],
             scene_relative,
         ) {
-            Ok((loaded, _roots)) => loaded,
+            Ok((name, _roots)) => name.is_some(),
             Err(e) if self.output.is_headless() => {
                 return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
             }

@@ -106,28 +106,28 @@ pub fn create_default_scene(world: &mut World, mesh_index: usize) {
 }
 
 /// Load scene from file or create default
-/// Returns (scene_was_loaded, root_entities_in_order)
-/// - scene_was_loaded: true if loaded from file, false if default was created
+/// Returns (scene_name, root_entities_in_order)
+/// - scene_name: the name in the file, or `None` if a default was created
 /// - root_entities_in_order: order of root entities (for HierarchyPanel)
 pub fn load_or_create_scene(
     world: &mut World,
     mesh_index: usize,
     scene_relative: &str,
-) -> Result<(bool, Vec<Entity>), Box<dyn std::error::Error>> {
+) -> Result<(Option<String>, Vec<Entity>), Box<dyn std::error::Error>> {
     if rust_engine::assets::asset_source::exists(scene_relative) {
-        let (_scene_name, root_entities) = load_scene(world, scene_relative)?;
-        Ok((true, root_entities))
+        let (scene_name, root_entities) = load_scene(world, scene_relative)?;
+        Ok((Some(scene_name), root_entities))
     } else if scene_relative == "scenes/main.scene"
         && rust_engine::assets::asset_source::exists("scenes/main.scene.ron")
     {
         log::warn!(
             "Loading legacy 'scenes/main.scene.ron' — rename via tools/migrate_asset_extensions"
         );
-        let (_scene_name, root_entities) = load_scene(world, "scenes/main.scene.ron")?;
-        Ok((true, root_entities))
+        let (scene_name, root_entities) = load_scene(world, "scenes/main.scene.ron")?;
+        Ok((Some(scene_name), root_entities))
     } else {
         create_default_scene(world, mesh_index);
-        Ok((false, Vec::new()))
+        Ok((None, Vec::new()))
     }
 }
 

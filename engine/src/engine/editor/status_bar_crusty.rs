@@ -23,6 +23,8 @@ pub struct StatusBarCtx<'a> {
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
     pub icons: &'a HashMap<String, TextureId>,
+    /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
+    pub bottom_panel_key: Option<&'a str>,
 }
 
 const CHIP_H: f32 = 22.0;
@@ -52,8 +54,9 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     // says whether the icon has colours of its own (`docs/editor-ui-style.md`
     // ▸ Drawing an icon in a panel); the others take the text colour.
     let chips = [
-        (EditorTab::Console, "Console", "list-view", false),
+        // In the order of the tabs above them.
         (EditorTab::AssetBrowser, "Assets", "grid-view", false),
+        (EditorTab::Console, "Console", "list-view", false),
         (EditorTab::Profiler, "Profiler", "profiler", true),
     ];
     for (tab, label, icon, own_colors) in chips {
@@ -252,6 +255,15 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
         );
     }
 
+    if resp.hovered {
+        let tip = match ctx.bottom_panel_key {
+            _ if !is_showing => format!("Show {label}"),
+            _ if !ctx.dock_state.is_bottom_tab(&tab) => format!("Close {label}"),
+            Some(key) => format!("Hide the bottom panel ({key})"),
+            None => "Hide the bottom panel".to_string(),
+        };
+        crusty_gui::widgets::show_tooltip_for(ui, chip, &tip);
+    }
     if resp.clicked {
         ctx.dock_state.toggle_panel(tab);
     }

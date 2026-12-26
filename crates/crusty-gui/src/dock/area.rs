@@ -8,6 +8,8 @@ use crate::paint::{PaintCmd, RectShape, scale_alpha};
 use crate::text::TextRenderer;
 
 const SPLITTER_THICKNESS: f32 = 5.0;
+/// What a panel with no minimum width of its own keeps beside one that has.
+const MIN_STRIP_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// Extra tab width reserved for the × close button when enabled.
@@ -26,6 +28,13 @@ pub struct DockState {
     /// scene is active. Cleared automatically if the tab leaves the tree.
     #[cfg_attr(feature = "serde", serde(default))]
     pub focused_tab: Option<TabId>,
+}
+
+impl DockState {
+    /// True while a tab is held out of the tree.
+    pub fn is_carrying(&self) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.activated)
+    }
 }
 
 struct DragState {
@@ -151,14 +160,17 @@ impl LayoutOpts<'_> {
     }
 
     /// The width `node` needs for the panels in it, by
-    /// [`DockArea::min_panel_width`].
+    /// [`DockArea::min_panel_width`]: every one keeps at least a strip.
     fn min_width(&self, node: &DockNode) -> f32 {
         let Some(min_of) = self.min_panel_width else {
             return 0.0;
         };
         match node {
             _ if node.is_collapsed() => 0.0,
-            DockNode::Leaf(leaf) => leaf.tabs.iter().map(|t| min_of(t)).fold(0.0, f32::max),
+            DockNode::Leaf(leaf) => {
+                let widths = leaf.tabs.iter().map(|t| min_of(t));
+                widths.fold(MIN_STRIP_WIDTH, f32::max)
+            }
             DockNode::Split(split) => {
                 let first = self.min_width(&split.first);
                 let second = self.min_width(&split.second);
@@ -166,7 +178,7 @@ impl LayoutOpts<'_> {
                     SplitDirection::Horizontal if first > 0.0 && second > 0.0 => {
                         first + SPLITTER_THICKNESS + second
                     }
-                    // A panel with no minimum may shrink to nothing.
+                    // One of them is folded away, and the splitter with it.
                     SplitDirection::Horizontal => first + second,
                     SplitDirection::Vertical => first.max(second),
                 }
@@ -824,19 +836,21 @@ fn place_split(split: &Split, rect: Rect, opts: &LayoutOpts) -> SplitPlaces {
 /// The split's ratio, moved as far as its children's minimum widths ask.
 /// Where both do not fit, each gives way in proportion.
 fn fitted_ratio(split: &Split, rect: Rect, opts: &LayoutOpts) -> f32 {
-    if split.direction == SplitDirection::Vertical || rect.width() <= 0.0 {
+    let (first, second) = (opts.min_width(&split.first), opts.min_width(&split.second));
+    let (width, half) = (rect.width(), SPLITTER_THICKNESS * 0.5);
+    if split.direction == SplitDirection::Vertical || first + second <= 0.0 {
         return split.ratio;
     }
-    let share = |node| match opts.min_width(node) {
-        min if min > 0.0 => (min + SPLITTER_THICKNESS * 0.5) / rect.width(),
-        _ => 0.0,
-    };
-    let (first, second) = (share(&split.first), share(&split.second));
-    if first + second > 1.0 {
-        // One without a minimum still keeps a sliver to grab.
-        return (first / (first + second)).clamp(0.05, 0.95);
+    let shared = width - SPLITTER_THICKNESS;
+    if shared <= 0.0 {
+        return 0.5;
     }
-    split.ratio.clamp(first, 1.0 - second)
+    if first + second > shared {
+        return (shared * first / (first + second) + half) / width;
+    }
+    split
+        .ratio
+        .clamp((first + half) / width, 1.0 - (second + half) / width)
 }
 
 fn compute_split(rect: Rect, dir: SplitDirection, ratio: f32) -> (Rect, Rect, Rect) {
@@ -1668,8 +1682,43 @@ mod tests {
         assert!((inspector_w(0.75, 2000.0) - 497.5).abs() < 0.01, "has room");
         assert!((inspector_w(0.75, 1000.0) - 280.0).abs() < 0.01);
         assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
-        // Too narrow for it: the others keep a sliver.
+        // Too narrow for it: the others keep a strip.
         assert!(inspector_w(0.5, 200.0) < 200.0);
+    }
+
+    /// The minimum has to hold for a panel two splits down, wherever the
+    /// outer splitter is dragged, and no panel may turn inside out.
+    #[test]
+    fn a_nested_panel_keeps_its_minimum_width() {
+        let min_of = |tab: &str| if tab == "inspector" { 280.0 } else { 0.0 };
+        let opts = opts(&min_of);
+        for window in [200.0, 640.0, 1280.0, 2560.0] {
+            for ratio in [0.05, 0.17, 0.5, 0.777, 0.781, 0.95] {
+                let inner = DockNode::split_h(
+                    0.72,
+                    DockNode::leaf("viewport"),
+                    DockNode::leaf("inspector"),
+                );
+                let outer = split(DockNode::split_h(ratio, DockNode::leaf("hierarchy"), inner));
+                let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(window, 600.0));
+                let at = place_split(&outer, rect, &opts);
+                let (hierarchy, right) = (at.first.expect("shows"), at.second.expect("shows"));
+                let DockNode::Split(inner) = &*outer.second else {
+                    unreachable!("built as a split")
+                };
+                let at = place_split(inner, right, &opts);
+                let (viewport, inspector) = (at.first.expect("shows"), at.second.expect("shows"));
+                for panel in [hierarchy, viewport, inspector] {
+                    assert!(panel.width() > 0.0, "{panel:?} at {ratio} of {window}");
+                }
+                if window >= 640.0 {
+                    assert!(
+                        inspector.width() > 279.9,
+                        "{inspector:?} at {ratio} of {window}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

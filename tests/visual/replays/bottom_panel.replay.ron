@@ -24,11 +24,16 @@
     (frame: 26, do: Click(widget: "status/Assets")),
     (frame: 30, do: AssertWidget(widget: "dock/tabs/assets", checked: true)),
 
+    // The panel's own button.
+    (frame: 31, do: Click(widget: "dock/hide bottom panel")),
+    (frame: 35, do: AssertWidget(widget: "dock/tabs/assets", exists: false)),
+    (frame: 36, do: Click(widget: "status/Assets")),
+
     // In a text field a space is a space, and Ctrl+Space still the panel's.
-    (frame: 31, do: Click(widget: "dock/assets/search")),
-    (frame: 35, do: Type("duck")),
-    (frame: 37, do: Tap(key: Space, with: [ControlLeft])),
-    (frame: 41, do: AssertWidget(widget: "dock/assets/search", exists: false)),
-    (frame: 42, do: Tap(key: Space, with: [ControlLeft])),
-    (frame: 46, do: AssertWidget(widget: "dock/assets/search", value: "duck")),
+    (frame: 41, do: Click(widget: "dock/assets/search")),
+    (frame: 45, do: Type("duck")),
+    (frame: 47, do: Tap(key: Space, with: [ControlLeft])),
+    (frame: 51, do: AssertWidget(widget: "dock/assets/search", exists: false)),
+    (frame: 52, do: Tap(key: Space, with: [ControlLeft])),
+    (frame: 56, do: AssertWidget(widget: "dock/assets/search", value: "duck")),
 ])

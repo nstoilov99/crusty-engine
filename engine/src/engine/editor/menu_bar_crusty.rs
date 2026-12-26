@@ -266,6 +266,15 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     }
                 }
 
+                let key = ctx.bottom_panel_key.as_deref().unwrap_or_default();
+                let row = match dock_state.is_bottom_panel_showing() {
+                    true => " Hide Bottom Panel",
+                    false => " Show Bottom Panel",
+                };
+                if ui.menu_item_shortcut(row, key, true) {
+                    dock_state.toggle_bottom_panel();
+                }
+
                 // Plugin-contributed panels (39.8 D6), below the built-ins.
                 if !ctx.plugin_panels.is_empty() {
                     ui.separator();
@@ -280,10 +289,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
 
                 ui.separator();
-                let key = ctx.bottom_panel_key.as_deref().unwrap_or_default();
-                if ui.menu_item_shortcut("Bottom Panel", key, true) {
-                    dock_state.toggle_bottom_panel();
-                }
                 if ui.menu_item("Save Layout") {
                     action = MenuAction::SaveLayout;
                 }

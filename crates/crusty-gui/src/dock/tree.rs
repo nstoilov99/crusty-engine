@@ -57,8 +57,13 @@ impl Leaf {
 
     /// Append `tab` and bring it to the front, unfolding the leaf.
     pub fn push_front(&mut self, tab: impl Into<TabId>) {
-        self.tabs.push(tab.into());
-        self.active = self.tabs.len() - 1;
+        self.insert_front(self.tabs.len(), tab);
+    }
+
+    /// Put `tab` at `index` and bring it to the front, unfolding the leaf.
+    pub fn insert_front(&mut self, index: usize, tab: impl Into<TabId>) {
+        self.tabs.insert(index, tab.into());
+        self.active = index;
         self.collapsed = false;
     }
 }

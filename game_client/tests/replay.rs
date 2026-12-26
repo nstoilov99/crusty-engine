@@ -364,7 +364,7 @@ mod editor {
             "dock/split/hierarchy+viewport:0",
             "dock/split/hierarchy+assets",
             "dock/assets/search",
-            "dock/inspector/Scene/Gravity/Project…",
+            "dock/inspector/Scene/Gravity/Change…",
             "dock/hierarchy/add",
             "dock/hierarchy/search",
             "dock/hierarchy/entities/Player",
@@ -372,7 +372,8 @@ mod editor {
             "dock/viewport:0/view",
             "dock/viewport:0/translate",
             "dock/viewport:0/grid snap/value",
-            "dock/hide tabs/assets",
+            "dock/hide tabs/viewport:0",
+            "dock/hide bottom panel",
         ] {
             assert!(
                 paths.contains(&known),
