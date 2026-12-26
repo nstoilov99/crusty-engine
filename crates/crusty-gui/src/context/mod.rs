@@ -426,6 +426,15 @@ impl Context {
         !self.modals.is_empty()
     }
 
+    /// May a global shortcut not fire because something modal is in the way?
+    /// True for an open menu or popup ([`modal_any_open`](Self::modal_any_open))
+    /// and for a modal window ([`Order::Modal`](crate::layer::Order::Modal))
+    /// drawn last frame. The one query for "is the user in a dialog".
+    #[inline]
+    pub fn input_blocked_by_modal(&self) -> bool {
+        self.modal_any_open() || self.memory.modal_window_open()
+    }
+
     /// Is `p` inside any open transient surface?
     #[inline]
     pub fn modal_contains(&self, p: Pos2) -> bool {

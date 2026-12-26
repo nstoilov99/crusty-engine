@@ -55,13 +55,13 @@ impl Leaf {
         }
     }
 
-    /// Append `tab` and bring it to the front, unfolding the leaf.
-    pub fn push_front(&mut self, tab: impl Into<TabId>) {
-        self.insert_front(self.tabs.len(), tab);
+    /// Append `tab` and make it the active tab, unfolding the leaf.
+    pub fn push_active(&mut self, tab: impl Into<TabId>) {
+        self.insert_active(self.tabs.len(), tab);
     }
 
-    /// Put `tab` at `index` and bring it to the front, unfolding the leaf.
-    pub fn insert_front(&mut self, index: usize, tab: impl Into<TabId>) {
+    /// Put `tab` at `index` and make it the active tab, unfolding the leaf.
+    pub fn insert_active(&mut self, index: usize, tab: impl Into<TabId>) {
         self.tabs.insert(index, tab.into());
         self.active = index;
         self.collapsed = false;
@@ -127,7 +127,7 @@ impl DockNode {
             return;
         }
         match self.smallest_leaf_mut() {
-            Some(leaf) => leaf.push_front(tab),
+            Some(leaf) => leaf.push_active(tab),
             None => *self = DockNode::leaf(tab),
         }
     }

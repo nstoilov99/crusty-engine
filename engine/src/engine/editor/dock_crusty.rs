@@ -16,13 +16,16 @@
 //! form, then fills the incoming tree's marker leaf with every document tab.
 //! The marker itself never appears in the live tree.
 
+use super::command_palette::CommandPalette;
 use super::dock_layout::EditorTab;
 use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
-use crusty_gui::context::Ui;
+use super::settings_crusty::SettingsState;
+use crusty_gui::context::{Context, Ui};
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
+use crusty_gui::input::Modifiers;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::Label;
 use serde::{Deserialize, Serialize};
@@ -197,6 +200,33 @@ pub fn key_owner(focused_tab: Option<&str>, focused_document: Option<&str>) -> K
         Some(tab) if is_document(&tab) => document(),
         Some(_) => KeyOwner::Scene,
     }
+}
+
+/// The one rule for whether a `Global` shortcut may act this frame. Not while
+/// the game has the keys, a field is typed into (a bare letter is text then; a
+/// chord with Ctrl or Alt is not), a tab is carried (it would open a second
+/// time) or dragged in its bar (it would lose the bar), a shortcut is being
+/// recorded, the command palette is open, or a menu, popup or dialog is up.
+pub fn global_keys_free(
+    ctx: &Context,
+    dock: &CrustyDockLayout,
+    carrying_tab: bool,
+    settings: &SettingsState,
+    palette: &CommandPalette,
+    game_has_keys: bool,
+) -> bool {
+    let typing = ctx.memory.focused_widget.is_some()
+        && !ctx
+            .input
+            .modifiers
+            .intersects(Modifiers::CTRL | Modifiers::ALT);
+    !game_has_keys
+        && !typing
+        && !carrying_tab
+        && !dock.state.is_dragging_tab()
+        && !settings.is_capturing_shortcut()
+        && !palette.open
+        && !ctx.input_blocked_by_modal()
 }
 
 /// Layout profile of a document tab; `None` for side panels. A graph's
@@ -629,7 +659,7 @@ fn push_bottom(tree: &mut DockNode, id: String) {
             let place = |id: &str| BOTTOM_PANELS.iter().position(|tab| tab_id(tab) == id);
             let after = |t: &String| place(t).is_some_and(|p| Some(p) > place(&id));
             let at = leaf.tabs.iter().position(after).unwrap_or(leaf.tabs.len());
-            leaf.insert_front(at, id);
+            leaf.insert_active(at, id);
         }
         None => split_off_bottom(tree, DockNode::leaf(id)),
     }
@@ -1101,7 +1131,7 @@ pub fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) 
         }
     }
     match smallest_non_viewport(tree) {
-        Some(leaf) => leaf.push_front(tab),
+        Some(leaf) => leaf.push_active(tab),
         None => tree.add_tab(tab),
     }
 }

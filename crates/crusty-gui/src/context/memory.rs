@@ -122,6 +122,9 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
+    /// Was an [`Order::Modal`] area drawn last frame? Areas are known only
+    /// once drawn, so this is one frame behind; read through
+    /// [`Context::input_blocked_by_modal`](super::Context::input_blocked_by_modal).
     #[cfg_attr(feature = "serde", serde(skip))]
     modal_window_open: bool,
     /// Is the focused widget a *text* field? `focused_widget` alone can't say —
@@ -350,9 +353,7 @@ impl Memory {
             .all(|a| a.z <= area.z)
     }
 
-    /// Was a modal window on screen last frame? Hosts hold their shortcuts
-    /// back for it, as for [`Context::modal_any_open`](super::Context::modal_any_open).
-    pub fn modal_window_open(&self) -> bool {
+    pub(super) fn modal_window_open(&self) -> bool {
         self.modal_window_open
     }
 

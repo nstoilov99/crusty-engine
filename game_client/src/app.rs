@@ -175,9 +175,7 @@ pub struct SceneEditorState {
     pub command_history: CommandHistory,
     pub asset_browser: AssetBrowserPanel,
     pub current_scene_relative: String,
-    /// Whether that file's collision is cooked, for the scene it was asked
-    /// for. Hashing the scene's meshes is too slow for every frame.
-    cooked_collision: Option<(String, bool, CookedCollision)>,
+    cooked_collision: CookStatusCache,
     pub current_scene_name: String,
     /// Whether the active scene has unsaved changes.
     pub active_dirty: bool,
@@ -234,6 +232,48 @@ pub struct SceneEditorState {
     pub close_after_save: Option<CloseTarget>,
     /// Entity clipboard: serialized subtrees from Copy/Cut.
     pub clipboard: Vec<EntityData>,
+}
+
+/// Whether the active scene's file has its collision cooked, kept between
+/// frames because the check reads the scene's meshes. Whatever changes the
+/// file or its cook must call [`invalidate`](Self::invalidate): a save, a
+/// cook, an asset browser event and a hot reload do.
+#[derive(Default)]
+struct CookStatusCache(Option<CookStatus>);
+
+struct CookStatus {
+    /// The scene file the answer is for.
+    file: String,
+    /// Whether a build, which cooks too, was running when the answer was
+    /// found: when that changes, so may the answer.
+    during_build: bool,
+    state: CookedCollision,
+}
+
+impl CookStatusCache {
+    /// The answer for `file`, found again when the file or `during_build`
+    /// differs from the kept one.
+    fn get_or_check(&mut self, file: &str, during_build: bool) -> CookedCollision {
+        match &self.0 {
+            Some(kept) if kept.file == file && kept.during_build == during_build => kept.state,
+            _ => {
+                let state = match rust_engine::engine::collision::output::cook_is_current(file) {
+                    true => CookedCollision::Current,
+                    false => CookedCollision::Missing,
+                };
+                self.0 = Some(CookStatus {
+                    file: file.to_string(),
+                    during_build,
+                    state,
+                });
+                state
+            }
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.0 = None;
+    }
 }
 
 impl SceneEditorState {
@@ -979,7 +1019,7 @@ impl App {
                 command_history: CommandHistory::new(100),
                 asset_browser,
                 current_scene_relative: startup_scene.clone(),
-                cooked_collision: None,
+                cooked_collision: CookStatusCache::default(),
                 current_scene_name: scene_display_name,
                 active_dirty: false,
                 registry: SceneRegistry::new(SceneId(0)),
@@ -2127,7 +2167,7 @@ impl App {
 
     fn process_hot_reload(&mut self) {
         while let Ok(event) = self.core.reload_rx.try_recv() {
-            self.editor.scene.cooked_collision = None;
+            self.editor.scene.cooked_collision.invalidate();
             match event {
                 ReloadEvent::ModelChanged {
                     path,
@@ -3069,7 +3109,7 @@ impl App {
         // Process asset browser events
         let asset_events: Vec<_> = self.editor.scene.asset_browser.events.drain().collect();
         for event in asset_events {
-            self.editor.scene.cooked_collision = None;
+            self.editor.scene.cooked_collision.invalidate();
             match event {
                 AssetBrowserEvent::AssetOpened { id } => {
                     // Extract metadata fields before mutating self
@@ -4232,29 +4272,25 @@ impl App {
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
-                // Global palette hotkey — Ctrl+Shift+P opens the command palette.
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
+                let keys_are_free = dock_crusty::global_keys_free(
+                    ui.ctx(),
+                    crusty_dock,
+                    dock_drag.is_some(),
+                    settings,
+                    command_palette,
+                    game_has_keys,
+                );
+                // Global palette hotkey — Ctrl+Shift+P opens the command palette.
                 {
                     let input = &ui.ctx().input;
-                    if input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
+                    if keys_are_free
+                        && input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
                         && input.key_pressed(CKey::Char('P'))
                     {
                         command_palette.open();
                     }
                 }
-                // A bare letter bound to it is text while a field has the keyboard.
-                let typing = ui.ctx().memory.focused_widget.is_some()
-                    && !(ui.ctx().input.modifiers).intersects(CMods::CTRL | CMods::ALT);
-                let keys_are_free = !game_has_keys
-                    && !typing
-                    // The carried tab would open a second time, and one that is
-                    // moved in its bar would lose the bar.
-                    && dock_drag.is_none()
-                    && !crusty_dock.state.is_dragging_tab()
-                    && !settings.is_capturing_shortcut()
-                    && !command_palette.open
-                    && !ui.ctx().modal_any_open()
-                    && !ui.ctx().memory.modal_window_open();
                 let toggled = keys_are_free
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL);
@@ -7230,12 +7266,11 @@ impl App {
     /// Whether the active scene's collision is cooked from its file, for the
     /// Inspector with nothing selected.
     ///
-    /// The check reads the scene's meshes, so the answer is kept while the
-    /// Inspector shows it and nothing here changes it: not a save, a cook, an
-    /// asset or a build, which cooks too.
+    /// The answer is kept in a [`CookStatusCache`] while the Inspector shows
+    /// it; an edit or a selection drops it.
     fn cooked_collision(&mut self) -> CookedCollision {
         if !self.editor.scene.selection.is_empty() || !self.scene_is_as_saved() {
-            self.editor.scene.cooked_collision = None;
+            self.editor.scene.cooked_collision.invalidate();
             return CookedCollision::Unsaved;
         }
         let building = matches!(
@@ -7243,18 +7278,9 @@ impl App {
             BuildState::Building | BuildState::CopyingContent
         );
         let scene = &mut self.editor.scene;
-        let file = &scene.current_scene_relative;
-        match &scene.cooked_collision {
-            Some((of, during_build, state)) if of == file && *during_build == building => *state,
-            _ => {
-                let state = match rust_engine::engine::collision::output::cook_is_current(file) {
-                    true => CookedCollision::Current,
-                    false => CookedCollision::Missing,
-                };
-                scene.cooked_collision = Some((file.clone(), building, state));
-                state
-            }
-        }
+        scene
+            .cooked_collision
+            .get_or_check(&scene.current_scene_relative, building)
     }
 
     /// Cook the active scene's static collision to `content/collision/<scene>/`.
@@ -7280,7 +7306,7 @@ impl App {
         // changed the file since it was opened.
         let scene_relative = self.editor.scene.current_scene_relative.clone();
         let cooked = output::cook_scene_headless(&scene_relative);
-        self.editor.scene.cooked_collision = None;
+        self.editor.scene.cooked_collision.invalidate();
         match cooked {
             Ok((chunks, warnings)) => {
                 let messages = &mut self.editor.console.messages;
@@ -7342,7 +7368,7 @@ impl App {
             .console
             .messages
             .push(LogMessage::info(format!("Saved scene: {relative}")));
-        self.editor.scene.cooked_collision = None;
+        self.editor.scene.cooked_collision.invalidate();
         if !rust_engine::engine::collision::output::cook_is_current(&relative) {
             self.cook_scene_collision();
         }

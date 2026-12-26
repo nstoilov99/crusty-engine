@@ -358,8 +358,8 @@ actions! {
     UNDO => "edit.undo", "Undo", "History", Global, Live;
     REDO => "edit.redo", "Redo", "History", Global, Live;
 
-    // ── Window
-    TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Show or Hide Bottom Panel", "Window", Global, Live;
+    // ── View
+    TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
 
     // ── Wires
     STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
@@ -644,11 +644,20 @@ impl Keymap {
     /// True when `action` was pressed this frame. Its presses are taken out of
     /// `input`, so that no widget acts on the same key, and holding the key
     /// down counts once.
+    ///
+    /// The same rules as [`dispatch`](Self::dispatch): a press counts when it
+    /// [resolves](Self::resolve) to `action` and the action is `Live`. It runs
+    /// before any panel, so the only context known is `Global`: a `Global`
+    /// action is taken wherever the pointer is, and an action of a narrower
+    /// context is never taken here.
     pub fn take_press(&self, input: &mut InputState, action: Action) -> bool {
-        let chords = self.chords_for(action);
+        if !action.status().dispatchable() {
+            return false;
+        }
         let mut pressed = false;
         input.key_presses.retain(|kp| {
-            let ours = chords.contains(&Chord::new(kp.key, kp.modifiers));
+            let chord = Chord::new(kp.key, kp.modifiers);
+            let ours = self.resolve(chord, Context::Global) == Some(action);
             pressed |= ours && !kp.repeat;
             !ours
         });
@@ -1677,6 +1686,26 @@ mod tests {
                 pressed
             );
             assert!(input.key_presses.is_empty());
+        }
+    }
+
+    /// `take_press` keeps to `dispatch`'s rules: an `Unimplemented` action and
+    /// one of a narrower context than `Global` are not taken, and their
+    /// presses stay for the panels.
+    #[test]
+    fn take_press_leaves_unimplemented_and_narrower_actions_alone() {
+        use crusty_gui::context::KeyPress;
+        let km = Keymap::default();
+        for action in [Action::STRAIGHTEN, Action::NUDGE_UP] {
+            let chord = km.chords_for(action)[0];
+            let mut input = InputState::default();
+            input.key_presses = vec![KeyPress {
+                key: chord.key,
+                modifiers: chord.mods,
+                repeat: false,
+            }];
+            assert!(!km.take_press(&mut input, action), "{action:?}");
+            assert_eq!(input.key_presses.len(), 1, "{action:?}");
         }
     }
 }
