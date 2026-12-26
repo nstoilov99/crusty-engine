@@ -1,0 +1,47 @@
+# Decides when ci.yml runs: on a PR, for the one commit its `run-ci` label was
+# added to, and on `main` after a PR that still has the label merges.
+# When to add it: docs/roadmap/ROADMAP.md ▸ Merge policy and PR evidence.
+name: CI on label
+
+on:
+  # Only a run on `main` can save the cargo cache that every PR restores.
+  push:
+    branches: [main]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  decide:
+    name: Is run-ci set?
+    if: github.event_name == 'push' || github.event.label.name == 'run-ci'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.label.outputs.run }}
+    steps:
+      - id: label
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # GitHub can take a moment to list the PR of a fresh merge commit.
+            for _ in 1 2 3 4 5 6; do
+              prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls") || prs='[]'
+              [ "$(jq length <<<"$prs")" -gt 0 ] && break
+              sleep 5
+            done
+            run=$(jq 'any(.[]; .merged_at != null and any(.labels[]; .name == "run-ci"))' <<<"$prs")
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  # A called workflow, so that another label's skipped run is one check named
+  # `CI` and does not hide the results of `CI / Windows` and the others.
+  ci:
+    name: CI
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    uses: ./.github/workflows/ci.yml

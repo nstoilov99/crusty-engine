@@ -34,7 +34,7 @@ Game World (Z-up)          Vulkan Render (Y-up)
 1. **Read relevant docs** in `docs/` folder for the subsystem you're modifying
 2. **Check existing patterns** in similar files
 3. **Maintain Z-up convention** - never mix coordinate systems
-4. **Run the local gate** before considering work complete: `pwsh scripts/ci_local.ps1 -Quick` (or `bash scripts/ci_local.sh --quick`) — fmt + clippy `-D warnings` on both feature sets; the full script mirrors CI
+4. **Run the local gate.** Before each commit: `pwsh scripts/ci_local.ps1 -Quick` (or `bash scripts/ci_local.sh --quick`) — fmt + clippy `-D warnings` on both feature sets. Before a merge: the full script, which mirrors CI, on Linux and on Windows. CI itself runs only for the `run-ci` label (`ROADMAP.md` ▸ Merge policy and PR evidence)
 5. **Prove visual and editor work with the harness.** It needs no GPU and no screen on Linux: both commands build the client themselves, and `smoke` starts its own virtual display.
 
    ```bash

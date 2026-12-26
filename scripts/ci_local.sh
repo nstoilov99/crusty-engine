@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.."
 export CARGO_TERM_COLOR=always
 # CMake 4 refuses shaderc-sys' bundled glslang sources without this (see ci.yml).
 export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
+# As in CI: without a Vulkan device or the validation layer the headless tests fail, not skip.
+export CRUSTY_REQUIRE_GPU_TESTS=1
 
 step() { local name=$1; shift; printf '\n==> %s\n' "$name"; "$@" || { printf 'FAILED: %s\n' "$name"; exit 1; }; }
 
@@ -27,12 +29,9 @@ step "test (default)"   cargo test --workspace --lib --tests
 step "test (editor)"    cargo test --workspace --lib --tests --features editor
 
 step "graph crates standalone" cargo check -p node_graph_types -p node_graph_exec -p curve_asset
-if rustup target list --installed | grep -q '^wasm32-unknown-unknown$'; then
-  step "wasm32 game_shared"  cargo check -p game_shared --target wasm32-unknown-unknown
-  step "wasm32 graph crates" cargo check -p node_graph_types -p node_graph_exec -p curve_asset --target wasm32-unknown-unknown
-else
-  echo; echo "(skipping wasm32 checks: run 'rustup target add wasm32-unknown-unknown')"
-fi
+step "wasm32 game_shared"  cargo check -p game_shared --target wasm32-unknown-unknown
+step "wasm32 graph crates" cargo check -p node_graph_types -p node_graph_exec -p curve_asset --target wasm32-unknown-unknown
+step "SpacetimeDB module"  cargo build --locked --manifest-path server/game_module/Cargo.toml --target wasm32-unknown-unknown
 
 step "design lint" bash scripts/lint_design.sh
 step "visual verification" cargo xtask verify

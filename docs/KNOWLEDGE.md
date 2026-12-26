@@ -917,9 +917,9 @@ pub struct EntityRef {
   included, where it does not compare images. Keep new counters to things
   the engine decides (draws, triangles, logical bytes). The Windows CI job
   runs `verify` on lavapipe, where every counter equals Linux's.
-  `ci_local.ps1` runs it on the developer's own GPU, which nobody has done
-  yet: a counter that differs there is a counter to fix, not a golden to
-  fork.
+  `ci_local.ps1` runs it on the developer's own GPU (equal on an RTX 5080,
+  2026-12-26): a counter that differs there is a counter to fix, not a
+  golden to fork.
 - **`visible_fingerprint` says whether the same things are in view.** It is a
   sum over the entity, mesh path and submesh of everything the camera's
   culling let through, so neither the draw order nor the way draws are put
