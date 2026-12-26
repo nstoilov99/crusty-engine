@@ -9,8 +9,8 @@ use std::time::Duration;
 use crusty_gui::context::{Align, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
 use hecs::{Entity, World};
@@ -18,8 +18,7 @@ use hecs::{Entity, World};
 use super::hierarchy_panel::{
     DropMode, HierarchyPanel, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
-use super::icon_classes::ChromeState;
-use super::widgets::IconRegistry;
+use super::icons::{own_colors, paint_icon};
 use super::Selection;
 use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;
@@ -36,8 +35,6 @@ pub struct HierarchyPanelCtx<'a> {
     /// GPU-uploaded hierarchy icon set keyed by SVG file stem
     /// (`RenderEvent::RenderThreadReady::crusty_icons`).
     pub icons: &'a HashMap<String, TextureId>,
-    /// Icon palette (per-state tint / size overrides from the Icon Inspector).
-    pub registry: &'a IconRegistry,
     /// Streamed-world object (UE Landscape-style row), when streaming is
     /// active for the current scene.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
@@ -68,7 +65,6 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 selection,
                 play_mode,
                 icons,
-                registry,
                 world_object,
                 has_keys,
             } = ctx;
@@ -97,16 +93,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             ui.add_space((panel_top + 65.0 - ui.cursor().y).max(0.0));
             ui.separator();
             ui.add_space((panel_top + 72.0 - ui.cursor().y).max(0.0));
-            render_tree(
-                ui,
-                panel,
-                world,
-                selection,
-                icons,
-                registry,
-                read_only,
-                world_object,
-            );
+            render_tree(ui, panel, world, selection, icons, read_only, world_object);
             if has_keys && !read_only {
                 handle_keyboard_shortcuts(ui, panel, world, selection);
             }
@@ -171,7 +158,6 @@ fn render_tree(
     world: &mut World,
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
-    registry: &IconRegistry,
     read_only: bool,
     world_object: Option<&super::world_object::WorldObjectInfo>,
 ) {
@@ -211,7 +197,7 @@ fn render_tree(
         .spacing(0.0)
         .show(ui, |ui| {
             if let Some(info) = world_object {
-                render_world_row(ui, selection, icons, registry, &info.name);
+                render_world_row(ui, selection, icons, &info.name);
             }
             if total_rows == 0 {
                 if world_object.is_none() {
@@ -234,7 +220,6 @@ fn render_tree(
                     let has_children = row.has_children;
                     let is_expanded = row.is_expanded;
                     let icon_stem = row.icon_stem;
-                    let icon_tint = row.icon_tint;
                     let is_visible = row.is_visible;
                     let name = row.name.clone();
                     let path = paths.as_ref().map(|paths| paths[idx].clone());
@@ -244,7 +229,6 @@ fn render_tree(
                         world,
                         selection,
                         icons,
-                        registry,
                         read_only,
                         idx,
                         &chain_indices,
@@ -256,7 +240,6 @@ fn render_tree(
                             has_children,
                             is_expanded,
                             icon_stem,
-                            icon_tint,
                             is_visible,
                         },
                     );
@@ -271,7 +254,6 @@ fn render_world_row(
     ui: &mut Ui,
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
-    registry: &IconRegistry,
     name: &str,
 ) {
     let is_selected = selection.world_selected();
@@ -298,32 +280,13 @@ fn render_world_row(
     }
 
     let center_y = 0.5 * (row_rect.min.y + row_rect.max.y);
-    let row_state = if is_selected {
-        ChromeState::Active
-    } else {
-        ChromeState::Default
-    };
-    let tint = registry.panel_icon_tint("hierarchy", "world", row_state, Color::WHITE);
-    let icon_size = registry
-        .panel_icon_size("hierarchy", "world")
-        .unwrap_or(ICON_SIZE)
-        .clamp(8.0, ROW_HEIGHT - 2.0);
     let icon_x = row_rect.min.x + INDENT + 8.0;
     let icon_rect = Rect::from_min_size(
-        Pos2::new(icon_x, center_y - icon_size * 0.5),
-        Vec2::splat(icon_size),
+        Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
+        Vec2::splat(ICON_SIZE),
     );
-    if let Some(&tex) = icons.get("world") {
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: icon_rect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture: tex,
-        });
-    } else {
-        ui.painter()
-            .circle_filled(icon_rect.center(), icon_size * 0.18, tint);
+    if let Some(&tex) = icons.get("terrain") {
+        paint_icon(ui, tex, icon_rect.center(), ICON_SIZE, own_colors(false));
     }
 
     let color = if is_selected {
@@ -355,7 +318,6 @@ struct RowData {
     has_children: bool,
     is_expanded: bool,
     icon_stem: &'static str,
-    icon_tint: Color,
     is_visible: bool,
 }
 
@@ -366,7 +328,6 @@ fn render_row(
     world: &mut World,
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
-    registry: &IconRegistry,
     read_only: bool,
     row_idx: usize,
     chain_indices: &[usize],
@@ -380,7 +341,6 @@ fn render_row(
         has_children,
         is_expanded,
         icon_stem,
-        icon_tint,
         is_visible,
     } = row;
     let entity_id = entity.id() as u64;
@@ -504,42 +464,18 @@ fn render_row(
 
     // Entity icon: SVG texture when uploaded, faint dot fallback otherwise.
     // x layout: chevron box + 8px item spacing.
-    // Tint / size resolve through the IconRegistry (same as the icon
-    // panel (per-state palette override → Default override → row default),
-    // with hidden entities dimmed via the same gamma factor.
-    let row_state = if is_selected {
-        ChromeState::Active
-    } else {
-        ChromeState::Default
-    };
-    let resolved_tint = registry.panel_icon_tint("hierarchy", icon_stem, row_state, icon_tint);
-    // Hidden rows dim by an alpha multiplier (mirrors the historical
-    // `Color32::gamma_multiply(0.45)` behaviour closely enough for tint use).
-    let icon_draw_tint = if is_visible {
-        resolved_tint
-    } else {
-        resolved_tint.with_alpha(resolved_tint.a * 0.45)
-    };
-    let icon_size = registry
-        .panel_icon_size("hierarchy", icon_stem)
-        .unwrap_or(ICON_SIZE)
-        .clamp(8.0, ROW_HEIGHT - 2.0);
+    // Hidden entities are dimmed.
+    let tint = own_colors(!is_visible);
     let icon_x = left + indent + INDENT + 8.0;
     let icon_rect = Rect::from_min_size(
-        Pos2::new(icon_x, center_y - icon_size * 0.5),
-        Vec2::splat(icon_size),
+        Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
+        Vec2::splat(ICON_SIZE),
     );
     if let Some(&tex) = icons.get(icon_stem) {
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: icon_rect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint: icon_draw_tint,
-            texture: tex,
-        });
+        paint_icon(ui, tex, icon_rect.center(), ICON_SIZE, tint);
     } else {
         ui.painter()
-            .circle_filled(icon_rect.center(), icon_size * 0.18, icon_draw_tint);
+            .circle_filled(icon_rect.center(), ICON_SIZE * 0.18, tint);
     }
 
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
@@ -779,14 +715,9 @@ fn render_visibility_toggle(
     };
 
     let icon_rect = Rect::from_center_size(eye_rect.center(), Vec2::splat(ICON_SIZE));
-    if let Some(&tex) = icons.get("visibility") {
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: icon_rect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture: tex,
-        });
+    let stem = if is_visible { "visible" } else { "hidden" };
+    if let Some(&tex) = icons.get(stem) {
+        paint_icon(ui, tex, icon_rect.center(), ICON_SIZE, tint);
     } else {
         let glyph = if is_visible { "\u{25C9}" } else { "\u{25CB}" };
         let sz = ui.painter().measure_text(glyph, ICON_SIZE, None);
@@ -797,16 +728,6 @@ fn render_visibility_toggle(
             ICON_SIZE,
             tint,
             None,
-        );
-    }
-
-    if !is_visible {
-        // Faint diagonal slash so a hidden state reads at a glance.
-        ui.painter().line_segment(
-            Pos2::new(icon_rect.min.x + 1.0, icon_rect.max.y - 1.0),
-            Pos2::new(icon_rect.max.x - 1.0, icon_rect.min.y + 1.0),
-            1.5,
-            style.palette.text_secondary,
         );
     }
 

@@ -435,6 +435,27 @@ impl CrustyRenderer {
         width: u32,
         height: u32,
     ) -> Result<TextureId, Box<dyn std::error::Error>> {
+        self.upload_mipped_texture(
+            queue,
+            memory_allocator,
+            command_buffer_allocator,
+            rgba,
+            [width, height],
+            1,
+        )
+    }
+
+    /// [`upload_rgba_texture`](Self::upload_rgba_texture) with `mip_levels`
+    /// levels, packed one after the other in `rgba`, largest first.
+    fn upload_mipped_texture(
+        &mut self,
+        queue: Arc<Queue>,
+        memory_allocator: Arc<GpuAllocator>,
+        command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
+        rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_levels: u32,
+    ) -> Result<TextureId, Box<dyn std::error::Error>> {
         use vulkano::image::{ImageCreateInfo, ImageType, ImageUsage};
         use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 
@@ -444,6 +465,7 @@ impl CrustyRenderer {
                 image_type: ImageType::Dim2d,
                 format: Format::R8G8B8A8_SRGB,
                 extent: [width, height, 1],
+                mip_levels,
                 usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
                 ..Default::default()
             },
@@ -463,127 +485,44 @@ impl CrustyRenderer {
         Ok(self.register_native_texture(view))
     }
 
-    /// Rasterize the hierarchy panel's SVG icon set, upload each to a GPU
-    /// image and register it, returning `file stem → TextureId`. Called
-    /// once at render-thread startup; the map crosses to the main thread in
-    /// `RenderEvent::RenderThreadReady` so the crusty layout pass can draw
-    /// the icons. Missing dir / broken SVGs are logged and skipped — the
-    /// panel falls back to a dot glyph for absent stems.
+    /// Draw the editor's icons, upload them and return `file stem →
+    /// TextureId`. Called once at render-thread startup; the map crosses to
+    /// the main thread in `RenderEvent::RenderThreadReady`. A broken file is
+    /// logged and skipped: its panel draws a fallback glyph.
     #[cfg(feature = "editor")]
-    pub fn load_hierarchy_icons(
+    pub fn load_editor_icons(
         &mut self,
         queue: Arc<Queue>,
         memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> std::collections::HashMap<String, TextureId> {
-        use crate::engine::editor::hierarchy_icons::{
-            icon_raster_px, icons_dir, rasterize_svg_rgba,
-        };
+        use crate::engine::editor::icons::{icon_files, load_icon, ICONS_DIR};
 
+        let files = icon_files(std::path::Path::new(ICONS_DIR)).unwrap_or_else(|e| {
+            log::warn!("crusty: icon folder {ICONS_DIR} unreadable: {e}");
+            Vec::new()
+        });
         let mut map = std::collections::HashMap::new();
-        let mut paths: Vec<std::path::PathBuf> = Vec::new();
-        match std::fs::read_dir(icons_dir()) {
-            Ok(e) => paths.extend(e.flatten().map(|entry| entry.path())),
-            Err(e) => {
-                log::warn!(
-                    "crusty: hierarchy icons dir unreadable ({}): {e}",
-                    icons_dir().display()
-                );
-            }
-        }
-        // Extra editor icons living one level up from the hierarchy set.
-        if let Some(parent) = icons_dir().parent() {
-            for name in [
-                "color-picker.svg",
-                "folder.svg",
-                "opened-folder.svg",
-                "folder-browser.svg",
-                "grid-view.svg",
-                "list-view.svg",
-                "add.svg",
-                // Viewport toolbar set.
-                "select.svg",
-                "translate.svg",
-                "rotate.png",
-                "scale.svg",
-                "world.svg",
-                "local.svg",
-                "grid-snap.svg",
-                "rotation-snap.svg",
-                "scale-snap.svg",
-                "camera-speed.svg",
-                "file-mesh.png",
-                "image-file.png",
-                "file-document.png",
-                "code-file.png",
-                // Menu bar play controls.
-                "play-fill.png",
-                "pause-fill.png",
-                "stop-fill.png",
-                "skip-forward-fill.png",
-                "caret-down.png",
-                "logo.png",
-                "visibility.svg",
-                // Mesh editor material slots.
-                "save-check.svg",
-                "save-changes.svg",
-                "trash.svg",
-                "undo.svg",
-                "tree-view.svg",
-                "add-circle.svg",
-            ] {
-                paths.push(parent.join(name));
-            }
-        }
-        let px = icon_raster_px();
-
-        for path in paths {
-            let ext = path.extension().and_then(|e| e.to_str());
-            let Some(stem) = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .map(str::to_string)
-            else {
+        for path in files {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let (rgba, w, h) = match ext {
-                Some("svg") => match rasterize_svg_rgba(&path) {
-                    Ok(d) => (d, px, px),
-                    Err(e) => {
-                        log::warn!("crusty: failed to rasterize {}: {e}", path.display());
-                        continue;
-                    }
-                },
-                Some("png") => {
-                    match std::fs::read(&path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|b| image::load_from_memory(&b).map_err(|e| e.to_string()))
-                    {
-                        Ok(img) => {
-                            let img = img.to_rgba8();
-                            let (w, h) = img.dimensions();
-                            (img.into_raw(), w, h)
-                        }
-                        Err(e) => {
-                            log::warn!("crusty: failed to load {}: {e}", path.display());
-                            continue;
-                        }
-                    }
-                }
-                _ => continue,
-            };
-            match self.upload_rgba_texture(
-                queue.clone(),
-                memory_allocator.clone(),
-                command_buffer_allocator.clone(),
-                &rgba,
-                w,
-                h,
-            ) {
+            let uploaded = load_icon(&path).and_then(|icon| {
+                self.upload_mipped_texture(
+                    queue.clone(),
+                    memory_allocator.clone(),
+                    command_buffer_allocator.clone(),
+                    &icon.rgba,
+                    [icon.edge_px, icon.edge_px],
+                    icon.mip_levels,
+                )
+                .map_err(|e| e.to_string())
+            });
+            match uploaded {
                 Ok(id) => {
-                    map.insert(stem, id);
+                    map.insert(stem.to_string(), id);
                 }
-                Err(e) => log::warn!("crusty: icon upload failed for {stem}: {e}"),
+                Err(e) => log::warn!("crusty: icon {} skipped: {e}", path.display()),
             }
         }
         map

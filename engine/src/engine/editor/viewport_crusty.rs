@@ -13,6 +13,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, DragValue, Label, Popup, SelectableValue};
 
+use super::icons::{own_colors, paint_icon};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
@@ -25,7 +26,7 @@ use hecs::{Entity, World};
 const TOOLBAR_H: f32 = 36.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
-const ICON_PX: f32 = 12.0; // uniform icon size, centered with padding
+const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 
 /// Everything the viewport panel reads/writes.
 pub struct ViewportPanelCtx<'a> {
@@ -358,12 +359,18 @@ fn toolbar(
 
     // Transform tools
     let tools = [
-        (ToolMode::Select, "select", "Q", "Select (Q)"),
-        (ToolMode::Translate, "translate", "W", "Translate (W)"),
-        (ToolMode::Rotate, "rotate", "E", "Rotate (E)"),
-        (ToolMode::Scale, "scale", "R", "Scale (R)"),
+        (ToolMode::Select, "select", "select", "Q", "Select (Q)"),
+        (
+            ToolMode::Translate,
+            "translate",
+            "move",
+            "W",
+            "Translate (W)",
+        ),
+        (ToolMode::Rotate, "rotate", "rotation", "E", "Rotate (E)"),
+        (ToolMode::Scale, "scale", "scale", "R", "Scale (R)"),
     ];
-    for (mode, stem, fallback, tooltip) in tools {
+    for (mode, name, stem, fallback, tooltip) in tools {
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
         let selected = settings.tool_mode == mode;
         if pill_button(
@@ -373,7 +380,8 @@ fn toolbar(
             icons.get(stem).copied(),
             fallback,
             selected,
-            stem,
+            Some(own_colors(false)),
+            name,
             tooltip,
         ) {
             settings.tool_mode = mode;
@@ -386,14 +394,14 @@ fn toolbar(
     // World/local orientation toggle
     let is_world = settings.gizmo_orientation == GizmoOrientation::World;
     let (stem, fallback, tooltip) = if is_world {
-        ("world", "G", "World space (click for Local)")
+        ("space-world", "G", "World space (click for Local)")
     } else {
-        ("local", "L", "Local space (click for World)")
+        ("space-local", "L", "Local space (click for World)")
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
     // One name for both states of the toggle.
     let icon = icons.get(stem).copied();
-    if pill_button(ui, r, s, icon, fallback, false, "space", tooltip) {
+    if pill_button(ui, r, s, icon, fallback, false, None, "space", tooltip) {
         settings.gizmo_orientation = if is_world {
             GizmoOrientation::Local
         } else {
@@ -409,7 +417,7 @@ fn toolbar(
         ui,
         Pos2::new(x, y),
         s,
-        icons.get("grid-snap").copied(),
+        icons.get("snap-grid").copied(),
         "▦",
         settings.grid_snap_enabled,
         &format_snap_value(settings.snap_translate),
@@ -430,7 +438,7 @@ fn toolbar(
         ui,
         Pos2::new(x, y),
         s,
-        icons.get("rotation-snap").copied(),
+        icons.get("snap-angle").copied(),
         "∠",
         settings.rotation_snap_enabled,
         &format!("{}°", settings.snap_rotate as i32),
@@ -451,7 +459,7 @@ fn toolbar(
         ui,
         Pos2::new(x, y),
         s,
-        icons.get("scale-snap").copied(),
+        icons.get("snap-scale").copied(),
         "⊞",
         settings.scale_snap_enabled,
         &format_snap_value(settings.snap_scale),
@@ -530,6 +538,8 @@ fn pill_button(
     icon: Option<TextureId>,
     fallback: &str,
     selected: bool,
+    // The tint, for an icon that does not take the button's state colour.
+    tint: Option<Color>,
     name: &str,
     tooltip: &str,
 ) -> bool {
@@ -554,13 +564,11 @@ fn pill_button(
             .rect_filled(rect, rounding, style.palette.hover);
     }
 
-    let tint = if selected {
-        style.palette.accent_active
-    } else if resp.hovered {
+    let tint = tint.unwrap_or(if resp.hovered {
         style.palette.text
     } else {
         style.palette.text_secondary
-    };
+    });
     paint_icon_centered(ui, rect, s, icon, fallback, tint);
 
     if resp.hovered {
@@ -578,19 +586,7 @@ fn paint_icon_centered(
     tint: Color,
 ) {
     if let Some(texture) = icon {
-        let size = ICON_PX * s;
-        let c = rect.center();
-        let irect = Rect::from_min_size(
-            Pos2::new((c.x - size * 0.5).round(), (c.y - size * 0.5).round()),
-            Vec2::splat(size),
-        );
-        ui.painter().paint_mut().push(PaintCmd::Image {
-            rect: irect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture,
-        });
+        paint_icon(ui, texture, rect.center(), ICON_PX * s, tint);
     } else {
         let font = 12.0 * s;
         let size = ui.painter().measure_text(fallback, font, None);

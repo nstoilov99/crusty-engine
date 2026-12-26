@@ -14,6 +14,7 @@ use crusty_gui::widgets::{
 use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
+use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
@@ -61,17 +62,6 @@ pub struct MenuBarCtx<'a> {
     /// The project's gameplay systems are not running because their plugin
     /// did not build (39.8 D7 cascade). Shows a hint beside the transport.
     pub gameplay_disabled: bool,
-}
-
-/// Brighten a status color for the hovered play-control state.
-fn hover_tint(c: Color) -> Color {
-    let t = 0.35;
-    Color::rgba(
-        c.r + (1.0 - c.r) * t,
-        c.g + (1.0 - c.g) * t,
-        c.b + (1.0 - c.b) * t,
-        c.a,
-    )
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
@@ -318,9 +308,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 #[cfg(feature = "editor-debug")]
                 {
                     ui.separator();
-                    if ui.menu_item("Icon Inspector") {
-                        action = MenuAction::ToggleIconInspector;
-                    }
                     if ui.menu_item("Widget Showcase") {
                         action = MenuAction::ToggleShowcase;
                     }
@@ -353,16 +340,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 );
             }
 
-            render_play_controls(
-                ui,
-                rect,
-                s,
-                play_mode,
-                icons,
-                theme,
-                play_settings,
-                &mut action,
-            );
+            render_play_controls(ui, rect, s, play_mode, icons, play_settings, &mut action);
         },
     );
 
@@ -553,7 +531,6 @@ fn render_play_controls(
     s: f32,
     play_mode: PlayMode,
     icons: &HashMap<String, TextureId>,
-    theme: &EditorTheme,
     settings: &mut PlaySettings,
     action: &mut MenuAction,
 ) {
@@ -567,97 +544,34 @@ fn render_play_controls(
         Rect::from_min_size(Pos2::new(x0 + i as f32 * (bw + gap), y0), Vec2::new(w, bh))
     };
 
-    let dis = ui.style().palette.text_disabled;
-    let play = theme.palette.status.success;
-    let pause = theme.palette.status.warning;
-    let stop = theme.palette.status.error;
-    let buttons: [PlayButton; 3] = match play_mode {
-        PlayMode::Edit => [
-            PlayButton {
-                icon: "play-fill",
-                fallback: "\u{25B6}",
-                tint: play,
-                hover: hover_tint(play),
-                tooltip: "Play (F5)",
-                action: MenuAction::Play,
-            },
-            PlayButton {
-                icon: "pause-fill",
-                fallback: "\u{23F8}",
-                tint: dis,
-                hover: dis,
-                tooltip: "Pause (F6) - not playing",
-                action: MenuAction::None,
-            },
-            PlayButton {
-                icon: "stop-fill",
-                fallback: "\u{23F9}",
-                tint: dis,
-                hover: dis,
-                tooltip: "Stop (F5) - not playing",
-                action: MenuAction::None,
-            },
-        ],
-        PlayMode::Playing => [
-            PlayButton {
-                icon: "play-fill",
-                fallback: "\u{25B6}",
-                tint: dis,
-                hover: dis,
-                tooltip: "Already playing",
-                action: MenuAction::None,
-            },
-            PlayButton {
-                icon: "pause-fill",
-                fallback: "\u{23F8}",
-                tint: pause,
-                hover: hover_tint(pause),
-                tooltip: "Pause (F6)",
-                action: MenuAction::Pause,
-            },
-            PlayButton {
-                icon: "stop-fill",
-                fallback: "\u{23F9}",
-                tint: stop,
-                hover: hover_tint(stop),
-                tooltip: "Stop (F5)",
-                action: MenuAction::Stop,
-            },
-        ],
-        PlayMode::Paused => [
-            PlayButton {
-                icon: "skip-forward-fill",
-                fallback: "\u{23ED}",
-                tint: play,
-                hover: hover_tint(play),
-                tooltip: "Resume (F6)",
-                action: MenuAction::Resume,
-            },
-            PlayButton {
-                icon: "pause-fill",
-                fallback: "\u{23F8}",
-                tint: dis,
-                hover: dis,
-                tooltip: "Already paused",
-                action: MenuAction::None,
-            },
-            PlayButton {
-                icon: "stop-fill",
-                fallback: "\u{23F9}",
-                tint: stop,
-                hover: hover_tint(stop),
-                tooltip: "Stop (F5)",
-                action: MenuAction::Stop,
-            },
-        ],
+    let (play, pause, stop) = match play_mode {
+        PlayMode::Edit => (
+            ("Play (F5)", MenuAction::Play),
+            ("Pause (F6) - not playing", MenuAction::None),
+            ("Stop (F5) - not playing", MenuAction::None),
+        ),
+        PlayMode::Playing => (
+            ("Already playing", MenuAction::None),
+            ("Pause (F6)", MenuAction::Pause),
+            ("Stop (F5)", MenuAction::Stop),
+        ),
+        PlayMode::Paused => (
+            ("Resume (F6)", MenuAction::Resume),
+            ("Already paused", MenuAction::None),
+            ("Stop (F5)", MenuAction::Stop),
+        ),
     };
+    let buttons = [
+        PlayButton::transport("play", "\u{25B6}", play),
+        PlayButton::transport("pause", "\u{23F8}", pause),
+        PlayButton::transport("stop", "\u{23F9}", stop),
+    ];
 
     for (i, b) in buttons.iter().enumerate() {
         let rect = slot(i);
         // The slot, not the tooltip: the tooltip changes with the mode.
         ui.name_next(["play", "pause", "stop"][i]);
-        if play_icon_button(ui, rect, icons.get(b.icon).copied(), b) && b.action != MenuAction::None
-        {
+        if play_icon_button(ui, rect, icons.get(b.icon).copied(), b) && b.enabled {
             *action = b.action.clone();
         }
     }
@@ -678,7 +592,7 @@ fn render_play_settings_dropdown(
         icon: "caret-down",
         fallback: "\u{25BE}",
         tint: ui.style().palette.text_secondary,
-        hover: ui.style().palette.text,
+        enabled: true,
         tooltip: "Play settings",
         action: MenuAction::None,
     };
@@ -754,27 +668,44 @@ struct PlayButton<'a> {
     icon: &'a str,
     fallback: &'a str,
     tint: Color,
-    hover: Color,
+    /// Shows hover and takes clicks.
+    enabled: bool,
     tooltip: &'a str,
     action: MenuAction,
+}
+
+impl<'a> PlayButton<'a> {
+    /// A transport button: enabled, and drawn in its own colours, exactly
+    /// when it has an action in the current play mode.
+    fn transport(
+        icon: &'a str,
+        fallback: &'a str,
+        (tooltip, action): (&'a str, MenuAction),
+    ) -> Self {
+        let enabled = action != MenuAction::None;
+        Self {
+            icon,
+            fallback,
+            tint: own_colors(!enabled),
+            enabled,
+            tooltip,
+            action,
+        }
+    }
 }
 
 fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayButton) -> bool {
     let id = ui.alloc_id(("menu_play_btn", b.tooltip));
     let resp = ui.interact(id, rect);
     ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, b.tooltip, rect);
-    let tint = if resp.hovered { b.hover } else { b.tint };
+    if resp.hovered && b.enabled {
+        let style = ui.style();
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
+    }
 
     if let Some(texture) = icon {
-        // 11px glyph centered in the slot, per the mockup transport.
-        let img = Rect::from_center_size(rect.center(), Vec2::splat(11.0));
-        ui.painter().paint_mut().push(PaintCmd::Image {
-            rect: img,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture,
-        });
+        paint_icon(ui, texture, rect.center(), 16.0, b.tint);
     } else {
         let size = 12.0;
         let text_size = ui.text_mut().measure(b.fallback, size, None);
@@ -785,7 +716,7 @@ fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayBu
             ),
             b.fallback,
             size,
-            tint,
+            b.tint,
             None,
         );
     }

@@ -314,7 +314,7 @@ impl RenderThread {
         let crusty_icons = crusty_renderer
             .as_mut()
             .map(|r| {
-                r.load_hierarchy_icons(
+                r.load_editor_icons(
                     gpu.queue.clone(),
                     gpu.memory_allocator.clone(),
                     gpu.command_buffer_allocator.clone(),

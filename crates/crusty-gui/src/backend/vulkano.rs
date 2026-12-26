@@ -30,7 +30,7 @@ use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::sampler::{
-    Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode,
+    Filter, LOD_CLAMP_NONE, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode,
 };
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
@@ -424,6 +424,10 @@ impl TextureRegistry {
                 mag_filter: Filter::Linear,
                 min_filter: Filter::Linear,
                 mipmap_mode: SamplerMipmapMode::Nearest,
+                // For an image with mip levels: the smallest level that is
+                // not smaller than the image on screen, so it stays sharp.
+                mip_lod_bias: -0.45,
+                lod: 0.0..=LOD_CLAMP_NONE,
                 address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 ..Default::default()
             },

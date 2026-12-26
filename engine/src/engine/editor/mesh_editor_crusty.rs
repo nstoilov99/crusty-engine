@@ -28,6 +28,7 @@ use glam::Vec3;
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::DragAsset;
+use super::icons::paint_icon;
 use super::mesh_editor::{MeshEditorData, MeshEditorPanel, MeshPreviewState};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::mesh_import::MaterialSlot;
@@ -242,7 +243,7 @@ fn details(
                 panel_id.with("add_slot"),
                 add_rect,
                 s,
-                icons.get("add-circle").copied(),
+                icons.get("add").copied(),
                 "+",
                 true,
                 "Add material slot",
@@ -388,13 +389,7 @@ fn save_bar_ui(
         Vec2::splat(icon_px),
     );
     if let Some(tex) = icons.get(icon_key).copied() {
-        ui.painter().paint_mut().push(PaintCmd::Image {
-            rect: icon_rect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture: tex,
-        });
+        paint_icon(ui, tex, icon_rect.center(), icon_px, tint);
     }
     ui.painter().text(
         Pos2::new(icon_rect.max.x + gap, btn.center().y - font * 1.25 * 0.5),
@@ -528,7 +523,7 @@ fn slot_card(
                 id.with("trash"),
                 trash_rect,
                 s,
-                icons.get("trash").copied(),
+                icons.get("delete").copied(),
                 "\u{2716}",
                 removable,
                 false,
@@ -944,18 +939,7 @@ fn icon_button_impl(
     match icon {
         Some(texture) => {
             let sz = (16.0 * s).min(rect.height() - 4.0);
-            let c = rect.center();
-            let irect = Rect::from_min_size(
-                Pos2::new((c.x - sz * 0.5).round(), (c.y - sz * 0.5).round()),
-                Vec2::splat(sz),
-            );
-            ui.painter().paint_mut().push(PaintCmd::Image {
-                rect: irect,
-                uv_min: Pos2::new(0.0, 0.0),
-                uv_max: Pos2::new(1.0, 1.0),
-                tint,
-                texture,
-            });
+            paint_icon(ui, texture, rect.center(), sz, tint);
         }
         None => {
             let font = style.fonts.body;

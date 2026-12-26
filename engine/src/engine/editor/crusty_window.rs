@@ -139,8 +139,7 @@ impl CrustyFloatWindow {
             format,
             gui.text_handle(),
         );
-        let icons =
-            renderer.load_hierarchy_icons(queue, memory_allocator, command_buffer_allocator);
+        let icons = renderer.load_editor_icons(queue, memory_allocator, command_buffer_allocator);
 
         Ok(Self {
             window,

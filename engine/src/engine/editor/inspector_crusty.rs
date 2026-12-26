@@ -21,6 +21,7 @@ use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
+use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
     clean_display_degrees, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
     quaternions_approximately_equal, ComponentPresence, InspectorPanel,
@@ -128,7 +129,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
             } = ctx;
             panel.physics_inactive = physics_inactive;
             panel.scripting_inactive = scripting_inactive;
-            let picker_icon = icons.get("color-picker").copied();
+            let picker_icon = icons.get("eyedropper").copied();
             let read_only = play_mode != PlayMode::Edit;
 
             render_header(ui, selection, read_only);
@@ -759,14 +760,7 @@ fn asset_ref_field(
             texture: tex,
         });
     } else if let Some(tex) = type_icon {
-        let tint = if missing { tcol.with_alpha(0.45) } else { tcol };
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: Rect::from_center_size(thumb.center(), Vec2::splat(24.0)),
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture: tex,
-        });
+        paint_icon(ui, tex, thumb.center(), 32.0, own_colors(missing));
     }
     ui.painter().rect_filled(
         Rect::from_min_max(
@@ -904,13 +898,7 @@ fn asset_ref_field(
                 style.palette.text_disabled
             };
             if let Some(tex) = icon {
-                ui.ctx_mut().paint.push(PaintCmd::Image {
-                    rect: Rect::from_center_size(r.center(), Vec2::splat(10.0)),
-                    uv_min: Pos2::new(0.0, 0.0),
-                    uv_max: Pos2::new(1.0, 1.0),
-                    tint,
-                    texture: tex,
-                });
+                paint_icon(ui, tex, r.center(), 16.0, tint);
             } else if let Some(t) = mono {
                 let sz = ui.painter().measure_text(t, 9.5, None);
                 ui.painter().text_family(
@@ -927,7 +915,7 @@ fn asset_ref_field(
     if strip_btn(
         ui,
         "use_sel",
-        icons.get("color-picker").copied(),
+        icons.get("eyedropper").copied(),
         Some("\u{2299}"),
         browser_pick.is_some(),
     ) {
@@ -938,7 +926,7 @@ fn asset_ref_field(
     if strip_btn(
         ui,
         "locate",
-        icons.get("folder-browser").copied(),
+        icons.get("locate").copied(),
         Some("\u{25A4}"),
         meta.is_some(),
     ) {
@@ -1141,13 +1129,7 @@ fn asset_ref_picker(
                         texture: tex,
                     });
                 } else if let Some(tex) = type_icon {
-                    ui.ctx_mut().paint.push(PaintCmd::Image {
-                        rect: Rect::from_center_size(well.center(), Vec2::splat(10.0)),
-                        uv_min: Pos2::new(0.0, 0.0),
-                        uv_max: Pos2::new(1.0, 1.0),
-                        tint: tcol,
-                        texture: tex,
-                    });
+                    paint_icon(ui, tex, well.center(), 16.0, own_colors(false));
                 }
                 ui.painter().rect_filled(
                     Rect::from_min_max(
