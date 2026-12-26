@@ -1302,6 +1302,14 @@ pub struct EntityRef {
   GTX 1060 makes at most 4,000 samplers.** `renderer.gpu.caps` has both
   limits. Its texture count is an upper bound: before sizing a bindless array,
   ask `Device::descriptor_set_layout_support` about the real layout.
+- **Memory the CPU writes is not written again while a queued packet or a
+  frame on the GPU can still read it:** uniforms, instances, staging memory,
+  material parameters. Give each frame in flight its own region, like the
+  palette ring, or make a new buffer. Nothing reports a mistake. The render
+  thread signals a frame finished right after the flush, so vulkano sees no
+  conflict although the GPU still reads, and a headless run waits for each
+  frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
+  or a broken mesh. Test the code that hands out the regions.
 
 ## Local Server Gotchas (M12.5)
 

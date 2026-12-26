@@ -399,12 +399,9 @@ The gate is measured in M14.5 and once more at the end of M14.6.
 - The main thread keeps a second `DeferredRenderer` for descriptor layouts and
   the default material. Shader hot reload acts on that one, which draws nothing.
 
-**Memory the CPU writes for the GPU** follows one rule in every task: uniforms,
-instances, staging memory, material parameters. A region is not written again
-while a queued packet or a frame on the GPU can still read it. Give each frame
-in flight its own region, like the palette ring, or make a new buffer. Neither
-vulkano nor `verify` reports a mistake here, for the two reasons above, so the
-code that hands out regions gets the tests.
+**Memory the CPU writes for the GPU** follows one rule in every task
+(`docs/KNOWLEDGE.md` ▸ Vulkan Device Gotchas), and the code that hands out
+regions gets the tests.
 
 **Paths of others:** `FramePacket` and `game_client/` (every task),
 `tools/xtask` (M14.1, and the smoke run of M14.3), `engine/src/engine/assets`
