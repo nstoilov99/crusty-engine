@@ -121,7 +121,7 @@ fn parse(text: &str) -> Result<Vec<Scenario>, String> {
 
 fn validate(scenarios: &[Scenario]) -> Result<(), String> {
     let mut names = HashSet::new();
-    for scenario in scenarios {
+    for (index, scenario) in scenarios.iter().enumerate() {
         let name = &scenario.name;
         let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
         if name.is_empty() || !name.chars().all(plain) {
@@ -141,15 +141,22 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
                 "scenario {name} needs a size or a preset, and not both"
             ));
         }
+        if scenario.preset.is_some() && scenario.features.iter().any(|f| f == "editor") {
+            return Err(format!("scenario {name}: the editor takes no preset"));
+        }
         let own = |arg: &&String| OWN_FLAGS.contains(&arg.split('=').next().unwrap_or_default());
         if let Some(arg) = scenario.args.iter().find(own) {
             return Err(format!("scenario {name}: {arg} has a field of its own"));
         }
         if let Some(other) = &scenario.golden_of {
-            let has_its_own = |s: &&Scenario| s.name == *other && s.golden_of.is_none();
-            let Some(other) = scenarios.iter().find(has_its_own) else {
+            // Earlier in the list and with the same build it also runs
+            // earlier, so `--bless` has written its golden by then.
+            let runs_before = |s: &&Scenario| {
+                s.name == *other && s.golden_of.is_none() && s.features == scenario.features
+            };
+            let Some(other) = scenarios[..index].iter().find(runs_before) else {
                 return Err(format!(
-                    "scenario {name} is compared with the golden of {other}, which has none"
+                    "scenario {name} needs {other} before it, with the same features and a golden"
                 ));
             };
             // Said here because only Linux compares the images. Which frames
@@ -285,7 +292,9 @@ mod tests {
         assert!(
             with(|s| (s.name, s.preset) = ("b".into(), Some("floor".into()))).contains("not both")
         );
-        assert!(with(|s| (s.name, s.golden_of) = ("b".into(), Some("c".into()))).contains("of c"));
+        assert!(
+            with(|s| (s.name, s.golden_of) = ("b".into(), Some("c".into()))).contains("needs c")
+        );
         for arg in ["--size", "--frames=9"] {
             let mut changed = scenario.clone();
             changed.args = vec![arg.into(), "1".into()];
@@ -293,11 +302,22 @@ mod tests {
             assert!(refused.contains("field of its own"), "{refused}");
         }
         // One that is compared with itself has no golden either.
-        assert!(with(|s| (s.name, s.golden_of) = ("b".into(), Some("b".into()))).contains("of b"));
+        assert!(
+            with(|s| (s.name, s.golden_of) = ("b".into(), Some("b".into()))).contains("needs b")
+        );
 
         let mut other = scenario.clone();
         (other.name, other.golden_of) = ("b".into(), Some("demo".into()));
         assert_eq!(validate(&[scenario.clone(), other.clone()]), Ok(()));
+        let refused = validate(&[other.clone(), scenario.clone()]).expect_err("too late");
+        assert!(refused.contains("needs demo before it"), "{refused}");
+        let mut editor = other.clone();
+        editor.features = vec!["editor".into()];
+        let refused = validate(&[scenario.clone(), editor.clone()]).expect_err("refused");
+        assert!(refused.contains("same features"), "{refused}");
+        (editor.size, editor.preset) = (None, Some("floor".into()));
+        let refused = validate(&[editor]).expect_err("refused");
+        assert!(refused.contains("no preset"), "{refused}");
         for (size, capture) in [((960, 541), vec![0]), ((960, 540), vec![1])] {
             (other.size, other.capture) = (Some(size), capture);
             let refused = validate(&[scenario.clone(), other.clone()]).expect_err("refused");
