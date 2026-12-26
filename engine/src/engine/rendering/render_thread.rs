@@ -1231,7 +1231,7 @@ impl Drop for PaletteSlotGuard<'_> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -1262,46 +1262,6 @@ pub(crate) mod tests {
             health.first_fault().as_deref(),
             Some("render_thread: present error: DeviceLost")
         );
-    }
-
-    /// A device with no surface and no swapchain, as a headless run has.
-    /// `None`, with the reason printed, on a host that cannot make one.
-    pub(crate) fn try_test_gpu() -> Option<Arc<GpuContext>> {
-        test_gpu().inspect_err(|e| eprintln!("skipping: {e}")).ok()
-    }
-
-    fn test_gpu() -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
-        use crate::engine::core::{
-            create_logical_device, select_physical_device, InstanceOptions, VulkanContext,
-        };
-        use crate::engine::rendering::common::GpuAllocator;
-        use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-        use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
-
-        let vulkan = VulkanContext::new(
-            "render thread test",
-            InstanceOptions {
-                headless: true,
-                validate: false,
-            },
-        )?;
-        let physical_device = select_physical_device(vulkan.instance.clone(), None)?;
-        let context = create_logical_device(physical_device, None)?;
-        let device = context.device;
-        Ok(Arc::new(GpuContext {
-            caps: context.caps,
-            device: device.clone(),
-            queue: context.queue,
-            memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),
-            command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
-                device.clone(),
-                Default::default(),
-            )),
-            descriptor_set_allocator: Arc::new(StandardDescriptorSetAllocator::new(
-                device,
-                Default::default(),
-            )),
-        }))
     }
 
     fn test_config(gpu: Arc<GpuContext>, capture_frames: Vec<u64>) -> RenderThreadConfig {
@@ -1355,7 +1315,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_render_thread_spawn_shutdown() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
@@ -1364,7 +1324,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_render_thread_ready_handshake() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
@@ -1377,7 +1337,7 @@ pub(crate) mod tests {
     /// packet gives the same pixels.
     #[test]
     fn offscreen_frames_are_answered_and_read_back() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
@@ -1414,7 +1374,7 @@ pub(crate) mod tests {
     /// and a run that did not ask gets none.
     #[test]
     fn a_timed_run_gets_a_time_for_every_pass() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let timed_passes = |timings: bool| {
@@ -1450,7 +1410,7 @@ pub(crate) mod tests {
     #[cfg(feature = "editor")]
     #[test]
     fn an_editor_frame_is_not_timed() {
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut config = test_config(gpu, Vec::new());

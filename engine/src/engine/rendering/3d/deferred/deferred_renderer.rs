@@ -84,13 +84,10 @@ pub struct DeferredRenderer {
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
 }
 
-/// Per-pass set-0 state for the skinning SSBO rings (Task 41.5 P1 + P7): one
-/// tiny view-projection UBO per ring region (rewritten each frame — safe
-/// because the region's previous frame's fence was reclaimed before `render`
-/// runs) and a cached descriptor set per region binding
-/// `{ palette region, vp ubo, instance-metadata region }`.
-/// Sets are rebuilt only when a region's identity changes (ring growth) —
-/// no per-frame descriptor allocation.
+/// The set 0 of one mesh pass, for each ring slot:
+/// `{ palette region, frame uniforms, instance-metadata region }`.
+/// Rebuilt only when a region's identity changes (ring growth): no per-frame
+/// descriptor allocation.
 #[derive(Default)]
 struct PassSkinBind {
     /// (buffer ptr, byte offset) of the palette + instance regions each
@@ -149,7 +146,7 @@ struct SkinBindCache {
     /// Slot rotation for the identity fallback (no packet slot available).
     fallback_slot: usize,
     /// Set once a palette-bearing frame is seen; guards against a host
-    /// interleaving `Some`/`None` palettes (see `prepare_skinning_binds`).
+    /// interleaving `Some`/`None` palettes (see `prepare_frame_binds`).
     saw_palette_frame: bool,
 }
 
@@ -836,12 +833,12 @@ impl DeferredRenderer {
         Ok(())
     }
 
-    /// Write this frame slot's per-pass view-projection UBOs and resolve the
-    /// set-0 descriptor sets (palette region + VP) for the geometry and
-    /// shadow passes. Safe to write: the caller's fence discipline guarantees
+    /// Pick the frame's ring slot, write its uniforms, which every scene pass
+    /// reads, and resolve the set-0 descriptor sets (palette region + uniforms)
+    /// for the geometry and shadow passes. Returns the slot. Safe to write: the caller's fence discipline guarantees
     /// the slot's previous GPU use was reclaimed (render thread reclaims the
     /// slot fence before calling `render`).
-    fn prepare_skinning_binds(
+    fn prepare_frame_binds(
         &mut self,
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
@@ -916,7 +913,7 @@ impl DeferredRenderer {
         let shadow_direction =
             (light.shadow_enabled > 0.5).then(|| light.directional_light_dir.into());
         let (slot, geom_skin_set, shadow_skin_set) =
-            self.prepare_skinning_binds(palette, FrameUniforms::new(camera, shadow_direction))?;
+            self.prepare_frame_binds(palette, FrameUniforms::new(camera, shadow_direction))?;
 
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
@@ -2221,14 +2218,15 @@ mod tests {
     #[test]
     fn a_position_rebuilt_from_depth_is_on_its_surface() {
         use crate::engine::camera::Camera3D;
-        use crate::engine::rendering::render_thread::{read_back, tests::try_test_gpu};
+        use crate::engine::rendering::common::GpuContext;
+        use crate::engine::rendering::render_thread::read_back;
         use crate::engine::rendering::rendering_3d::Vertex3D;
         use glam::Vec4Swizzles;
         use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
         use vulkano::sync::GpuFuture;
 
         const SIZE: [u32; 2] = [320, 180];
-        let Some(gpu) = try_test_gpu() else {
+        let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut renderer = DeferredRenderer::new(

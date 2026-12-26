@@ -588,7 +588,7 @@ pub struct EntityRef {
   skeleton out of `write_palette` — its base index must exist in the frame's
   region or its draws read someone else's palette.
 - **`Some`/`None` palette frames must never interleave** (debug-assert in
-  `prepare_skinning_binds`, commit 5d8682e). The palette-less fallback
+  `prepare_frame_binds`, commit 5d8682e). The palette-less fallback
   rotates its own slot independently of the fence ring, so a `None` frame
   after palette-bearing frames could rewrite uniforms still referenced by
   an in-flight frame. Shipping hosts always send `Some`; the `None` path is

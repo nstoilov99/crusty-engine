@@ -69,4 +69,4 @@ tracy-client = { version = "0.17", optional = true, default-features = false, fe
 
 [dev-dependencies]
 # The tests compare captures as `cargo xtask verify` does.
-golden_image = { path = "../crates/golden_image" }
+golden_image = { path = "../crates/golden_image", features = ["serde"] }

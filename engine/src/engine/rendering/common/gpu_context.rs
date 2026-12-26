@@ -62,3 +62,45 @@ pub struct GpuContext {
     pub command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
 }
+
+#[cfg(test)]
+impl GpuContext {
+    /// A device with no surface and no swapchain, as a headless run has.
+    /// `None`, with the reason printed, on a host that cannot make one.
+    pub(crate) fn for_tests() -> Option<Arc<Self>> {
+        Self::try_for_tests()
+            .inspect_err(|e| eprintln!("skipping: {e}"))
+            .ok()
+    }
+
+    fn try_for_tests() -> Result<Arc<Self>, Box<dyn std::error::Error>> {
+        use crate::engine::core::{
+            create_logical_device, select_physical_device, InstanceOptions, VulkanContext,
+        };
+
+        let vulkan = VulkanContext::new(
+            "engine test",
+            InstanceOptions {
+                headless: true,
+                validate: false,
+            },
+        )?;
+        let physical_device = select_physical_device(vulkan.instance.clone(), None)?;
+        let context = create_logical_device(physical_device, None)?;
+        let device = context.device;
+        Ok(Arc::new(Self {
+            caps: context.caps,
+            device: device.clone(),
+            queue: context.queue,
+            memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),
+            command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
+                device.clone(),
+                Default::default(),
+            )),
+            descriptor_set_allocator: Arc::new(StandardDescriptorSetAllocator::new(
+                device,
+                Default::default(),
+            )),
+        }))
+    }
+}

@@ -40,6 +40,22 @@ fn copy_folder(from: &Path, to: &Path) {
     }
 }
 
+fn tolerance_of(name: &str) -> Tolerance {
+    #[derive(serde::Deserialize)]
+    struct Scenario {
+        name: String,
+        tolerance: Option<Tolerance>,
+    }
+    let file = std::fs::read_to_string(repo_root().join("tests/visual/render.ron"));
+    let options =
+        ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
+    let scenarios: Vec<Scenario> = options
+        .from_str(&file.expect("readable"))
+        .expect("scenarios");
+    let scenario = scenarios.into_iter().find(|s| s.name == name);
+    scenario.and_then(|s| s.tolerance).expect("a tolerance")
+}
+
 #[test]
 fn the_4_km_comparison_notices_missing_ssao_and_missing_shadows() {
     if vulkan_support().is_none() {
@@ -60,20 +76,7 @@ fn the_4_km_comparison_notices_missing_ssao_and_missing_shadows() {
     std::fs::write(&scene, without_shadows).expect("writable");
     let without_shadows = frame(&dir, "floor_ssao");
 
-    let scenarios = std::fs::read_to_string(repo_root().join("tests/visual/render.ron"));
-    let scenarios = scenarios.expect("readable");
-    let (_, scenario) = scenarios
-        .split_once("name: \"reference_ssao_4km\"")
-        .expect("the scenario");
-    let (scenario, _) = scenario.split_once("\n    ),").expect("its end");
-    assert!(
-        scenario.contains("tolerance: (channel: 2, fraction: 0.0005)"),
-        "the scenario has another tolerance than this test"
-    );
-    let tolerance = Tolerance {
-        channel: 2,
-        fraction: 0.0005,
-    };
+    let tolerance = tolerance_of("reference_ssao_4km");
     for (what, image) in [("SSAO", without_ssao), ("shadows", without_shadows)] {
         let found = compare(&image, &reference, tolerance).expect("one size");
         println!(
