@@ -15,6 +15,7 @@ pub mod shader_compiler;
 #[path = "3d"]
 pub mod rendering_3d {
     pub mod deferred;
+    pub mod geometry_pool;
     pub mod light;
     pub mod material;
     pub mod material_manager;

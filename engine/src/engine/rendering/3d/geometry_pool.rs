@@ -1,0 +1,300 @@
+//! Shared vertex and index buffers: which part of which one a mesh has.
+//!
+//! A pool hands out ranges of a few large blocks, so that one draw can reach
+//! many meshes. A range is held by an `Arc<PoolRange>`, by everything that may
+//! still read it: the mesh's slot, a frame packet until its frame is done on
+//! the GPU, a preview pass. The last one to let go gives it back. There is no
+//! time-out and no frame counting, so a dropped packet needs no special case.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// Where the pool gets the memory of a block: buffers on the GPU, or nothing
+/// at all in a test.
+pub trait BlockSource: Send + Sync + 'static {
+    type Block: Clone + Send + Sync;
+    type Error;
+    fn create(&self, vertices: u32, indices: u32) -> Result<Self::Block, Self::Error>;
+}
+
+/// The free parts of one buffer, by offset. Neighbours are always joined.
+#[derive(Debug)]
+struct FreeList {
+    size: u32,
+    free: BTreeMap<u32, u32>,
+}
+
+impl FreeList {
+    fn new(size: u32) -> Self {
+        Self {
+            size,
+            free: BTreeMap::from([(0, size)]),
+        }
+    }
+
+    /// The first gap that is large enough, so that a block fills from its
+    /// start and its end stays free for something large.
+    fn find(&self, count: u32) -> Option<u32> {
+        let (&offset, _) = self.free.iter().find(|(_, &free)| free >= count)?;
+        Some(offset)
+    }
+
+    fn take(&mut self, offset: u32, count: u32) {
+        let free = self.free.remove(&offset).expect("the start of a gap");
+        if free > count {
+            self.free.insert(offset + count, free - count);
+        }
+    }
+
+    fn give_back(&mut self, mut offset: u32, mut count: u32) {
+        if let Some((&before, &free)) = self.free.range(..offset).next_back() {
+            debug_assert!(before + free <= offset, "given back twice");
+            if before + free == offset {
+                self.free.remove(&before);
+                offset = before;
+                count += free;
+            }
+        }
+        if let Some(free) = self.free.remove(&(offset + count)) {
+            count += free;
+        }
+        self.free.insert(offset, count);
+    }
+
+    fn is_unused(&self) -> bool {
+        self.free.get(&0) == Some(&self.size)
+    }
+}
+
+struct Entry<B> {
+    block: B,
+    vertices: FreeList,
+    indices: FreeList,
+}
+
+/// Blocks of a fixed size, made when they are needed.
+pub struct GeometryPool<S: BlockSource> {
+    source: S,
+    /// Vertices and indices of a normal block.
+    block_size: [u32; 2],
+    /// By number. A number is not used again while the pool lives.
+    blocks: Mutex<(u32, BTreeMap<u32, Entry<S::Block>>)>,
+}
+
+/// A mesh's part of a block. Dropping it gives the part back.
+pub struct PoolRange<S: BlockSource> {
+    pool: Arc<GeometryPool<S>>,
+    pub block: S::Block,
+    pub block_number: u32,
+    pub first_vertex: u32,
+    pub vertex_count: u32,
+    pub first_index: u32,
+    pub index_count: u32,
+}
+
+impl<S: BlockSource> GeometryPool<S> {
+    pub fn new(source: S, block_size: [u32; 2]) -> Arc<Self> {
+        Arc::new(Self {
+            source,
+            block_size,
+            blocks: Mutex::new((0, BTreeMap::new())),
+        })
+    }
+
+    /// Room for a mesh, in the oldest block that has it. A mesh larger than a
+    /// block gets one of its own.
+    pub fn allocate(
+        self: &Arc<Self>,
+        vertex_count: u32,
+        index_count: u32,
+    ) -> Result<Arc<PoolRange<S>>, S::Error> {
+        // An empty mesh still needs a place of its own to give back.
+        let [vertices, indices] = [vertex_count.max(1), index_count.max(1)];
+        let mut guard = self.lock();
+        let (next, blocks) = &mut *guard;
+        let found = blocks.iter().find_map(|(&number, entry)| {
+            Some((
+                number,
+                entry.vertices.find(vertices)?,
+                entry.indices.find(indices)?,
+            ))
+        });
+        let (block_number, first_vertex, first_index) = match found {
+            Some(found) => found,
+            None => {
+                let size = [
+                    self.block_size[0].max(vertices),
+                    self.block_size[1].max(indices),
+                ];
+                let entry = Entry {
+                    block: self.source.create(size[0], size[1])?,
+                    vertices: FreeList::new(size[0]),
+                    indices: FreeList::new(size[1]),
+                };
+                let number = *next;
+                *next += 1;
+                blocks.insert(number, entry);
+                (number, 0, 0)
+            }
+        };
+        let entry = blocks.get_mut(&block_number).expect("found above");
+        entry.vertices.take(first_vertex, vertices);
+        entry.indices.take(first_index, indices);
+        Ok(Arc::new(PoolRange {
+            pool: self.clone(),
+            block: entry.block.clone(),
+            block_number,
+            first_vertex,
+            vertex_count,
+            first_index,
+            index_count,
+        }))
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.lock().1.len()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (u32, BTreeMap<u32, Entry<S::Block>>)> {
+        self.blocks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<S: BlockSource> Drop for PoolRange<S> {
+    fn drop(&mut self) {
+        let mut guard = self.pool.lock();
+        let blocks = &mut guard.1;
+        let Some(entry) = blocks.get_mut(&self.block_number) else {
+            return;
+        };
+        entry
+            .vertices
+            .give_back(self.first_vertex, self.vertex_count.max(1));
+        entry
+            .indices
+            .give_back(self.first_index, self.index_count.max(1));
+        if entry.vertices.is_unused() && entry.indices.is_unused() {
+            blocks.remove(&self.block_number);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::utils::run_seed::splitmix64;
+
+    struct NoMemory;
+
+    impl BlockSource for NoMemory {
+        type Block = [u32; 2];
+        type Error = std::convert::Infallible;
+        fn create(&self, vertices: u32, indices: u32) -> Result<[u32; 2], Self::Error> {
+            Ok([vertices, indices])
+        }
+    }
+
+    type Range = Arc<PoolRange<NoMemory>>;
+
+    fn pool() -> Arc<GeometryPool<NoMemory>> {
+        GeometryPool::new(NoMemory, [100, 300])
+    }
+
+    fn allocate(pool: &Arc<GeometryPool<NoMemory>>, vertices: u32, indices: u32) -> Range {
+        let Ok(range) = pool.allocate(vertices, indices);
+        range
+    }
+
+    fn place(range: &Range) -> (u32, u32, u32) {
+        (range.block_number, range.first_vertex, range.first_index)
+    }
+
+    /// The reuse rule: the mesh's slot lets go first, and the range stays taken
+    /// for as long as a packet, a preview or a frame on the GPU holds it.
+    #[test]
+    fn a_range_is_not_reused_while_anyone_holds_it() {
+        let pool = pool();
+        let slot = allocate(&pool, 40, 60);
+        let _other = allocate(&pool, 10, 10);
+        let old = place(&slot);
+        let packet = slot.clone();
+        let on_the_gpu = packet.clone();
+
+        drop(slot);
+        assert_ne!(place(&allocate(&pool, 40, 60)), old, "a packet holds it");
+        drop(packet);
+        assert_ne!(place(&allocate(&pool, 40, 60)), old, "a frame holds it");
+        drop(on_the_gpu);
+        assert_eq!(place(&allocate(&pool, 40, 60)), old);
+    }
+
+    #[test]
+    fn a_full_pool_gets_another_block_and_gives_an_empty_one_back() {
+        let pool = pool();
+        let first = allocate(&pool, 80, 10);
+        let second = allocate(&pool, 80, 10);
+        assert_eq!([first.block_number, second.block_number], [0, 1]);
+        // Vertices would fit, indices would not.
+        let third = allocate(&pool, 20, 295);
+        assert_eq!(third.block_number, 2);
+
+        drop(first);
+        assert_eq!(pool.block_count(), 2);
+        // The block that is gone does not lend its number to a new one.
+        drop((second, third));
+        assert_eq!(pool.block_count(), 0);
+        assert_eq!(allocate(&pool, 1, 1).block_number, 3);
+    }
+
+    #[test]
+    fn a_mesh_larger_than_a_block_gets_its_own() {
+        let pool = pool();
+        let small = allocate(&pool, 1, 1);
+        let large = allocate(&pool, 250, 30);
+        assert_ne!(large.block_number, small.block_number);
+        assert_eq!(large.block, [250, 300]);
+        drop(large);
+        assert_eq!(pool.block_count(), 1);
+    }
+
+    /// Thousands of meshes come and go in a random order. No two that live
+    /// share an element, and in the end nothing is left over.
+    #[test]
+    fn ranges_never_overlap() {
+        let pool = pool();
+        let mut live: Vec<Range> = Vec::new();
+        let mut seed = 1;
+        let mut random = |below: u64| {
+            seed = splitmix64(seed);
+            (seed % below) as u32
+        };
+        for _ in 0..20_000 {
+            if !live.is_empty() && random(100) < 48 {
+                live.swap_remove(random(live.len() as u64) as usize);
+                continue;
+            }
+            let new = allocate(&pool, 1 + random(40), 1 + random(120));
+            let apart = |a: u32, n: u32, b: u32, m: u32| a + n <= b || b + m <= a;
+            for old in live.iter().filter(|r| r.block_number == new.block_number) {
+                assert!(apart(
+                    new.first_vertex,
+                    new.vertex_count,
+                    old.first_vertex,
+                    old.vertex_count
+                ));
+                assert!(apart(
+                    new.first_index,
+                    new.index_count,
+                    old.first_index,
+                    old.index_count
+                ));
+            }
+            assert!(new.first_vertex + new.vertex_count <= new.block[0]);
+            assert!(new.first_index + new.index_count <= new.block[1]);
+            live.push(new);
+        }
+        assert!(live.len() > 100, "the run reached many meshes at once");
+        live.clear();
+        assert_eq!(pool.block_count(), 0);
+    }
+}
