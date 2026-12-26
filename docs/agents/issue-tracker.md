@@ -18,7 +18,8 @@ harness has. If you have none, say so and leave the change to the owner.
   that label is picked up by an unattended agent within minutes; only do that when
   the owner asks.
 - **Blockers** are "blocks" relations, not sentences in the description.
-- **Close** an issue through its PR: `Fixes CRU-97` in the description.
+- **Close** an issue through its last PR: `Fixes CRU-97` in the description.
+  Earlier PRs say `Part of CRU-97`.
 
 ## Where specs actually live
 

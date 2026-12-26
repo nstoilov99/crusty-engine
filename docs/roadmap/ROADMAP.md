@@ -244,7 +244,8 @@ Evidence a PR carries before anyone merges it:
 5. An independent review, with each finding fixed or dismissed in writing.
 6. No test deleted or loosened. Every new dependency justified in one line.
 7. The roadmap updated in the same PR, and the issue in Linear named in the
-   description (`Fixes CRU-97` closes it on merge).
+   description (`Part of CRU-97`; in the
+   task's last PR `Fixes CRU-97`, which closes it on merge).
 
 **CI runs only for the `run-ci` label.** Add it for a big change: a finished
 feature, a change across several engine subsystems, or a toolchain or
