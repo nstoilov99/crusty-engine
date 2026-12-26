@@ -337,9 +337,9 @@ goldens with the new path.
 - Tier 1, scene `bench_10k` (10,000 static instances, at least 50 meshes
   and 20 materials): at most 16 indirect draw calls for the opaque G-buffer
   pass; the GPU culling result equals a CPU reference cull for every
-  captured frame, except objects whose bounds lie within 1 cm of a frustum
-  plane; the visible geometry matches the pre-M14 renderer's; GPU memory at
-  most 3 GB at the floor preset.
+  captured frame, except for at most 0.1% of the objects, whose bounds lie
+  within 1 cm of a frustum plane; the visible geometry matches the pre-M14
+  renderer's; GPU memory at most 3 GB at the floor preset.
 - `bench_100k` (100,000 instances) renders with the same draw-call bound.
 - The reference scene moved 4 km from the origin matches its render at the
   origin within the golden tolerance (lighting, shadows and SSAO).
@@ -360,11 +360,13 @@ The gate is measured in M14.5 and once more at the end of M14.6.
   M14 is closed. Goldens the gate does not name stay exact.
 - **The pre-M14 renderer** is the last commit of M14.1, tagged `pre-m14`.
 - **Pre-M14 goldens:** its images of the scenarios that existed before and run
-  without the editor, and of the reference scene. They are in a folder that no
-  task re-blesses; when Mesa changes, it is made again from the tag. Until M14
-  is closed, `verify` compares with them too, also with `--bless`. The bench
-  scenes are held to the old renderer by their counters, because their shadows
-  change for the better in M14.2.
+  without the editor, and of the reference scene. They are in
+  `tests/visual/pre-m14/`, which no task re-blesses; when Mesa changes, it is
+  made again from the tag. A scenario with a folder there is compared with it
+  beside its own golden, also with `--bless`. The PR that closes M14 deletes the
+  folder and the code that reads it. The bench scenes are held to the old
+  renderer by their counters, because their shadows change for the better in
+  M14.2.
 - **Reference scene:** `scenes/locomotion_demo.scene`, frame 0, with SSAO on. It
   has a sun with shadows and a skinned character.
 - **4 km:** the offset nearest to 4,000 m on both horizontal axes that is a
