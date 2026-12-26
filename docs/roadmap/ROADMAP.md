@@ -1,9 +1,11 @@
 # Roadmap
 
 Where the engine is, where it is going, and the milestones that get it there.
-This is the only planning file: there is no document per task. An agent's
-implementation plan goes in its PR description. Finished work, with its
-decisions and deferred ledgers, is in [COMPLETED.md](COMPLETED.md).
+It holds goals, scope and gates; the tasks of the unfinished milestones, their
+order and what blocks them are in Linear (see
+[Order of work and blockers](#order-of-work-and-blockers)). There is no document
+per task. An agent's implementation plan goes in its PR description. Finished
+work, with its decisions and deferred ledgers, is in [COMPLETED.md](COMPLETED.md).
 
 Milestones continue the M0–M10 series. Tasks are numbered inside their
 milestone (M11.1). The old task numbers 42–60 are mapped to their new home
@@ -72,7 +74,8 @@ What the audit found between this state and the goal:
 An agent claims a milestone by opening a draft PR titled with the milestone
 id (`M13: …`) before it starts; open PRs are the lock, so check them first.
 The **Claimed** column records that PR's link once it merges. Each PR updates
-only its own milestone's row and section.
+only its own milestone's row and section. Unfinished milestones have no status
+here: the Linear project whose name starts with the milestone's id has it.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
@@ -80,12 +83,12 @@ only its own milestone's row and section.
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), @@PRS@@ (M14.4), @@PR5@@ (M14.5), @@PR6@@ (M14.6) |
-| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
-| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
-| M18 | Editor data model | Editor/Data | M12 | 📋 outline | |
-| M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | 📋 outline | |
-| M20 | Global illumination | Render/World | M16 | 📋 outline | |
+| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
+| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | |
+| M18 | Editor data model | Editor/Data | M12 | in Linear | |
+| M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
+| M20 | Global illumination | Render/World | M16 | in Linear | |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
@@ -136,6 +139,31 @@ and the paths no track owns (`game_client/`,
 owns (`game_shared`, for example) are reached the same way by other tracks,
 reviewed by the owning track.
 
+### Order of work and blockers
+
+Linear (team `CRU`) holds what is done when. Each unfinished milestone is a
+project there, named `M15: …`, with a planning issue, one issue per task and a
+close-out issue. "Blocked by" links give the order, across milestones too: a
+milestone's close-out blocks the planning of the milestones that need it.
+
+1. **An issue with an open blocker does not start.** Only the owner may decide to
+   skip a blocker. Then remove the link and write the reason in a comment.
+2. **Work that gets more expensive if a milestone goes first blocks that
+   milestone's planning issue.** Whoever finds such work (an audit, a review, a
+   finished task) adds the link in the same piece of work. A sentence like "do this
+   before M15" in an issue or a PR is not enough: nobody sees it in time. Work that
+   costs the same later gets no link, or every milestone waits for small fixes.
+3. **Bugs and suggestions that belong to a milestone go into its project.** The
+   planning issue decides for each: fix it first (it then blocks the first task),
+   make it part of a task, or move it out with a comment that says why.
+4. **A milestone closes when its gate is met and its project has no other open
+   issue.**
+
+Each fact has one home. Status, order, blockers and bugs are in Linear. Goals,
+scope, design and gates are here. Put issue ids (`CRU-97`) in this file, not
+copies of what they say. On the agent server, `~/agent-board/ready.sh M15` lists
+the open issues of a milestone and what each one waits for.
+
 ### How much detail each milestone has
 
 M11 to M14 were fully specified before they began: every task had a goal,
@@ -145,8 +173,9 @@ M15 to M20 are outlines: goal, demo, dependencies and the numeric gate. The
 scope is left open; the gate is not. The agent that starts one of them first
 expands it in this file to the level of M11–M14, as a docs-only PR that gets
 a council review (`council` skill) and merges before that milestone's first
-code PR. An expansion may tighten a gate. Loosening or replacing a gate needs
-the owner's approval, recorded in that PR.
+code PR. It then creates the tasks and their blockers in Linear. An expansion may
+tighten a gate. Loosening or replacing a gate needs the owner's approval,
+recorded in that PR.
 
 ### Verification
 
@@ -214,7 +243,9 @@ Evidence a PR carries before anyone merges it:
 4. A table separating verified live, proven by tests, and not run.
 5. An independent review, with each finding fixed or dismissed in writing.
 6. No test deleted or loosened. Every new dependency justified in one line.
-7. The roadmap status updated in the same PR.
+7. The roadmap updated in the same PR, and the issue in Linear named in the
+   description (`Part of CRU-97`; in the
+   task's last PR `Fixes CRU-97`, which closes it on merge).
 
 **CI runs only for the `run-ci` label.** Add it for a big change: a finished
 feature, a change across several engine subsystems, or a toolchain or
@@ -679,45 +710,26 @@ Wanted, with no milestone yet.
 
 ## Open follow-ups
 
-Deferred by finished tasks; the full ledgers are in COMPLETED.md.
+Deferred by finished tasks, and waiting for an occasion instead of a milestone.
+A follow-up that belongs to a milestone is an issue in that milestone's Linear
+project. The full ledgers are in COMPLETED.md.
 
 | Follow-up | Home |
 |---|---|
-| Inspector edits bypass undo | M18.2 |
-| Plugin-staged resources reach only the startup world | M18.1 |
-| `event_input_action` has only a Pressed output | M19 |
-| Animation content: jump, fall, land and cast clips, strafing, FK/IK split, pelvis-drop cap, additive layers | M19 |
-| Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
-| `physics_rapier` cannot be stripped from exports | M18.2 |
-| Play As Listen Server shows nothing in the console while the module builds, up to minutes the first time; the build dialog streams the same command | M18 |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |
-| No Duplicate in the editor has an undo entry | M18.2 |
-| SSAO at its default bias (0.025) darkens nothing beyond 1.5 m, because the shader compares it with stored depth. Turning it on costs time and shows nothing | M15, with the lighting: a bias in metres |
-| A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
 | Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
-| A client keeps one login per module name for all servers that are not on this machine, and deletes it when a server refuses it: joining a second one with the same module name loses the first one's player | M17, before players have accounts on more than one server |
 | `scripts/export_windows.ps1` rewrites tracked files (`build/export/`, a collision manifest), so an export leaves the checkout changed | The next change to the export |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
 | The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |
 | A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
-| Named, but opened by no test (the list is in `docs/KNOWLEDGE.md` ▸ Replay Gotchas ▸ "What no test opens"): a plugin's panel, parts of the graph editor that need a running graph or a key that does not fire, the Animation Player | M18, when those surfaces are next changed |
-| Shift with a letter never fires a shortcut: the pressed key arrives as `C`, the keymap binds `c`. Dead in the editor: the graph's Shift+C (comment) and Shift+W/A/S/D (align) | M18 |
-| The panel of a carried dock tab is drawn under the pointer with live widgets, so the release can click one of them | M18 |
-| In the Scene layout the Assets tab opens in the Hierarchy's narrow column, where its toolbar is clipped | M18 |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
-| `--scene` is ignored by the windowed editor | M18 |
-| The G-buffer debug views (keys 0 to 5, command palette) set a value that no pass reads, so they show nothing | M15, whose passes need them |
-| `cast_shadows`, `receive_shadows` and the material factors of a `MeshRenderer` are saved and editable, but the renderer does not read them | M15 for the shadows; the factors when the Inspector's schema lands (M18) |
-| Normal, roughness and occlusion textures load as sRGB. No content has any | M16, with cooked textures |
-| A material that is loaded stays loaded, with its textures, until the program ends | M16, whose texture streaming needs an owner for each texture |
 | An exported game probably shows the fallback for every material: materials are read from a content folder on disk, not from the pak | The next change to the export |
 | `crusty-gui`'s own windows (its demo, not the engine's) present without a semaphore, as the engine did before M14.5 (`docs/KNOWLEDGE.md` ▸ Material Table and Synchronisation Gotchas) | The next change to that crate's `WindowRenderer` |
-| The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |
 
 ---
 
