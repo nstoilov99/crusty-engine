@@ -288,7 +288,7 @@ const PRE_M14_TOLERANCE: Tolerance = Tolerance {
 
 /// The old SSAO took the sky for the world's origin and darkened the edges
 /// against it, which M14.2 put right: 0.066% of the pixels of
-/// `reference_ssao`. Proposed for that one comparison; the owner decides.
+/// `reference_ssao`. The owner allowed 0.1% for that one comparison (#59).
 fn pre_m14_tolerance(scenario: &str) -> Tolerance {
     match scenario {
         "reference_ssao" => Tolerance {

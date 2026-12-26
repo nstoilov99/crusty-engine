@@ -4465,8 +4465,8 @@ order old, new, old, new; a later shader fix adds one multiplication per vertex
   that stand against the sky. Lighting came out black there on lavapipe, but
   through the normal of a cleared pixel, which GLSL leaves undefined.
 - **`reference_ssao` may differ from the pre-M14 image by 0.1% of its pixels**
-  instead of 0.05%. The owner decides in #59. The cause is the point above: 1,376 pixels (0.066%)
-  differ, nearly all along one ramp against the sky, and with the old rule put
+  instead of 0.05%. The owner approved that for this one comparison on 2026-12-26
+  (#59). The cause is the point above: 1,376 pixels (0.066%) differ, nearly all along one ramp against the sky, and with the old rule put
   back 95 do.
 - **The scenario at 4 km moves the scene by 3,999.98 and 4,000.00 m,** the nearest
   whole number of shadow texels along the light's axes. Other offsets put the
