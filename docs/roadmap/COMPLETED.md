@@ -4333,6 +4333,86 @@ ARCHITECTURE.md still named the roadmap section that this task removed.
 
 ---
 
+## M14: Renderer foundation and GPU-driven rendering
+
+### M14.1 Scenes and numbers of the old renderer
+**Status:** ✅ **Complete** (2026-12-26), in [#52](https://github.com/nstoilov99/crusty-engine/pull/52) (the windowed benchmark
+goes), [#53](https://github.com/nstoilov99/crusty-engine/pull/53) (scenario fields), [#54](https://github.com/nstoilov99/crusty-engine/pull/54) (bench worlds), [#55](https://github.com/nstoilov99/crusty-engine/pull/55) (counters)
+and [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (scenes, goldens, baseline).
+
+**Goal:** the gate can be measured, and what it compares with exists before
+anything is replaced. Nothing is drawn differently.
+
+**The old renderer on the RTX 5080** (floor preset, 1080p; `reference_ssao` with
+`floor_ssao`). The numbers `bench --check` compares with are in
+`benchmarks/baseline-5080.json`.
+
+| p50 / p99 in ms | `bench_10k` | `bench_100k` | `reference_ssao` | `bench_empty` |
+|---|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.74 / 7.11 | 77.77 / 79.75 | 0.202 / 0.232 | 0.137 / 0.166 |
+| Recording (`record_ms`) | 4.02 / 5.51 | 6.34 / 6.92 | 0.195 / 0.214 | 0.144 / 0.168 |
+| GPU, whole frame | 0.241 / 0.256 | 1.25 / 1.35 | 0.559 / 0.632 | 0.141 / 0.141 |
+| GPU geometry | 0.080 / 0.096 | 0.418 / 0.514 | 0.051 / 0.064 | 0.008 / 0.008 |
+| GPU shadow | 0.034 / 0.034 | 0.697 / 0.699 | 0.004 / 0.004 | 0.003 / 0.003 |
+| GPU ssao | none | none | 0.344 / 0.404 | none |
+| GPU ssao_blur | none | none | 0.031 / 0.031 | none |
+| GPU lighting | 0.064 / 0.065 | 0.068 / 0.069 | 0.066 / 0.067 | 0.067 / 0.067 |
+| GPU bloom | 0.047 / 0.047 | 0.049 / 0.050 | 0.047 / 0.047 | 0.048 / 0.048 |
+| GPU composite | 0.009 / 0.009 | 0.009 / 0.009 | 0.009 / 0.009 | 0.009 / 0.009 |
+| GPU ui | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 |
+
+| Per frame | `bench_10k` | `bench_100k` | `reference_ssao` |
+|---|---|---|---|
+| Draw calls | 1,970 to 1,997 | 2,000 | 6 |
+| In the camera's view: instances | 3,426 to 4,754 | 42,461 to 46,118 | 16 |
+| In the camera's view: triangles | 126,228 to 177,216 | 1,563,612 to 1,707,672 | 49,280 |
+| In the shadow map: instances | 10,000 | 100,000 | 25 |
+| In the shadow map: triangles | 369,864 | 3,693,036 | 49,388 |
+| GPU memory in `verify` | 152 MB | 189 MB | 134 MB |
+
+- **The gate can be met.** A frame without instances costs 3.6% of
+  `bench_10k`'s record time. The owner would have been asked at 15%; M14.5 has
+  to come below 25%.
+- **The main thread is the larger cost at 100,000 instances:** it culls and sorts
+  every one. M14.5 takes both off it.
+- **`record_ms` has the submission in it now**, where vulkano checks every
+  resource again. That adds about 0.05 ms to the small scenes (`locomotion` p50
+  from 0.137 to 0.182 ms).
+
+**Decisions**
+
+- **The worlds are generated,** not files: 100,000 entities in a scene file would
+  be megabytes that nobody reads. Tests pin the generator, its files and the
+  camera paths.
+- **SSAO in `floor_ssao` has a bias of 0.0005.** With the default, 0.025, it
+  changes not one pixel, and the golden would have held it to nothing. The
+  review found it.
+- **`tests/visual/pre-m14/` stands beside the goldens** and is not a field of a
+  scenario: a task cannot drop the comparison by editing its own scenario.
+- **`bench_100k` has 320 frames,** a third of the others. With 960 the whole
+  bench took 31 minutes, 20 of them on this scene.
+
+| Acceptance | |
+|---|---|
+| `verify` passes with the new scenarios, existing images unchanged | ✅ Verified live on lavapipe: 35 images identical |
+| The old renderer's numbers | ✅ Above |
+| The old renderer fails the 4 km comparison | ✅ Verified live: 1.92% of the pixels are off by more than 2, the limit is 0.05%. At 8 m it is 0.29%, because the shadow map's texels fall elsewhere, so 1.92% is not precision alone |
+| A counter above its limit fails, with and without `--bless` | ✅ Test |
+| The counters are the same on Windows | ✅ Verified live on the RTX 5080 under Windows: every counter of the three new scenarios and `greybox`, the fingerprint among them |
+
+**Review:** an independent agent read all five branches before they were opened,
+and the PRs had the usual three reviewers.
+
+**Deferred ledger**
+
+- **SSAO at its default bias does nothing** beyond 1.5 m, for everyone who turns
+  it on. In *Open follow-ups*, for M15.
+- **What `tests/visual/pre-m14/` holds is not itself checked:** a deleted image is
+  seen only in the diff of the PR that deletes it.
+- **Off Linux the size of a capture is not checked** when a scenario has a preset.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

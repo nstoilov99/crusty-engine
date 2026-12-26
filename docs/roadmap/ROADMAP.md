@@ -79,7 +79,7 @@ only its own milestone's row and section.
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
-| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 specified | |
+| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 1 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
@@ -409,51 +409,8 @@ and the editor's previews (M14.3, M14.4) change in small PRs of their own that
 merge first, as under [Tracks](#tracks). Scenarios go in
 `tests/visual/render.ron`.
 
-### M14.1 Scenes and numbers of the old renderer
-
-**Goal:** the gate can be measured, and what it compares with exists before
-anything is replaced.
-
-**Scope:**
-- `bench_10k` and `bench_100k`, generated from a seed like `--stress-anim`:
-  static instances of 50 meshes and 20 materials with albedo textures, no two
-  surfaces at the same depth, and few enough triangles for lavapipe. Each
-  instance's mesh and material are chosen independently, so the old renderer
-  needs about 1,000 batches. A fixed camera path sees between 10% and 60% of
-  them. Both have shadows on and run the floor preset.
-- Scenarios can name a preset, a limit for a counter, an offset that moves the
-  scene and its camera, and another scenario's golden to compare with. A limit
-  that is exceeded fails, also with `--bless`. Both bench scenes limit
-  `gpu_memory_bytes` to 3 GB.
-- New counters for each pass that draws meshes: direct draws, indirect draws,
-  instances and triangles after culling. For the camera also a fingerprint of
-  the visible instances and their meshes that does not depend on their order.
-- `record_ms` covers all of the render thread's own work for a frame, without
-  waits.
-- The pre-M14 goldens, and in `benchmarks/` both bench scenes and the reference
-  scene with SSAO on, with the old renderer's baseline from the RTX 5080.
-- The windowed `--benchmark` goes: `benchmark_runner.rs`, `engine::benchmark`,
-  and the editor's Benchmark menu with `--editor-benchmark-tools`. `cargo xtask
-  bench` has replaced it, and its own renderer would have to follow every task
-  here. `--bench-secs` stays; it belongs to `--stress-anim`.
-
-**Out of scope:** any change to how something is drawn.
-
-**Depends on:** M12.
-
-**Acceptance:**
-- `cargo xtask verify` passes with the new scenarios, and existing images are
-  unchanged.
-- The close-out has the old renderer's numbers for the three scenes: draw
-  calls, instances and triangles, memory, `cpu_ms`, record time and GPU time
-  per pass, and the record time of a frame without instances. If that is more
-  than 15% of the `bench_10k` record time, the 25% of M14.5 is in doubt and the
-  owner hears it before M14.2 starts.
-- The old renderer fails the 4 km comparison; the PR shows it. The scenario
-  itself is added in M14.2.
-- Test: a counter above its limit fails, with and without `--bless`.
-
-**Verify:** `cargo xtask verify`; `cargo xtask bench` on the RTX 5080.
+**Done:** M14.1 Scenes and numbers of the old renderer
+([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)).
 
 ### M14.2 Position from depth
 

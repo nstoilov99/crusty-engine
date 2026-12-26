@@ -1196,7 +1196,8 @@ pub struct EntityRef {
 ## Benchmark Gotchas (M11.6)
 
 - **Run it.** `cargo xtask bench` builds the release client (minutes the
-  first time) and runs every scene of `benchmarks/scenes.ron` 15 times. It
+  first time) and runs every scene of `benchmarks/scenes.ron` 15 times, about
+  14 minutes on the RTX 5080. It
   exits 0 when nothing is over a limit or nothing could be compared, 1 when
   something got slower, 2 when it could not measure. `--check` turns "not
   compared" into 2. The raw runs and `report.json` are in `target/bench/`.
