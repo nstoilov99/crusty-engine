@@ -117,12 +117,15 @@ impl GlyphAtlas {
         }
     }
 
-    /// An empty atlas of `extent` on the same device and allocator.
+    /// An empty atlas on the same device and allocator, of `extent` or the
+    /// largest image the device can have.
     pub fn fresh(&self, extent: [u32; 2]) -> Self {
+        let device = self.sampler.device().clone();
+        let largest = device.physical_device().properties().max_image_dimension2_d;
         Self::new(
             self.memory_allocator.clone(),
-            self.sampler.device().clone(),
-            extent,
+            device,
+            extent.map(|side| side.min(largest)),
         )
     }
 
