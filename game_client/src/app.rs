@@ -496,6 +496,7 @@ fn record_skinned_preview(
         .iter()
         .filter_map(|&idx| meshes.get(idx))
         .map(|mesh| mesh.geometry.clone())
+        .filter(|geometry| geometry.is_uploaded())
         .collect();
     if gpu_meshes.is_empty() {
         return None;
@@ -2484,6 +2485,7 @@ impl App {
                                 .iter()
                                 .filter_map(|&idx| meshes.get(idx))
                                 .map(|mesh| mesh.geometry.clone())
+                                .filter(|geometry| geometry.is_uploaded())
                                 .collect();
                             if !gpu_meshes.is_empty() {
                                 let aspect = pw as f32 / ph.max(1) as f32;
@@ -7049,13 +7051,13 @@ impl App {
             .resources_mut()
             .remove::<CollisionWorld>()
             .unwrap_or_default();
-        let allocator = self.core.renderer.gpu.memory_allocator.clone();
+        let geometry = self.core.renderer.gpu.geometry.clone();
         let result = {
             let mut meshes = self.core.asset_manager.meshes.write();
             let mut ctx = StreamingCtx {
                 world: self.core.game_world.hecs_mut(),
                 meshes: &mut meshes,
-                allocator,
+                geometry: &geometry,
                 collision: &mut collision,
             };
             f(&mut self.core.world_streamer, &mut ctx)

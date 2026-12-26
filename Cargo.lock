@@ -4131,6 +4131,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "arc-swap",
+ "ash",
  "bytemuck",
  "crossbeam-channel",
  "crusty-gui",

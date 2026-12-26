@@ -23,8 +23,8 @@ use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
     DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
 };
-use crate::engine::rendering::rendering_3d::mesh_manager::MeshGeometry;
 use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
+use crate::engine::rendering::rendering_3d::MeshGeometry;
 use glam::{Mat4, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -1317,23 +1317,18 @@ impl DeferredRenderer {
             skin_set.clone(),
         )?;
         let mut counters = counters.borrow_mut();
+        let mut bound = None;
         for mesh in mesh_data {
-            builder
-                .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
-                .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
-            unsafe {
-                builder.draw_indexed(
-                    mesh.geometry.index_count,
-                    mesh.instance_count,
-                    0,
-                    0,
-                    mesh.first_instance,
-                )?;
-            }
+            mesh.geometry.draw(
+                builder,
+                &mut bound,
+                mesh.instance_count,
+                mesh.first_instance,
+            )?;
             counters.draw_calls += 1;
             counters.shadow_direct_draws += 1;
             counters.shadow_instances += mesh.instance_count;
-            counters.shadow_triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
+            counters.shadow_triangles += (mesh.geometry.index_count() / 3) * mesh.instance_count;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -1395,11 +1390,12 @@ impl DeferredRenderer {
                 0,
                 skin_set.clone(),
             )?;
+            let mut bound = None;
             for mesh in mesh_data {
                 counters.visible_entities += mesh.instance_count;
                 counters.draw_calls += 1;
                 counters.geometry_direct_draws += 1;
-                counters.triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
+                counters.triangles += (mesh.geometry.index_count() / 3) * mesh.instance_count;
 
                 let mat_set = mesh
                     .material_descriptor_set
@@ -1417,18 +1413,12 @@ impl DeferredRenderer {
                     counters.material_changes += 1;
                 }
 
-                builder
-                    .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
-                    .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
-                unsafe {
-                    builder.draw_indexed(
-                        mesh.geometry.index_count,
-                        mesh.instance_count,
-                        0,
-                        0,
-                        mesh.first_instance,
-                    )?;
-                }
+                mesh.geometry.draw(
+                    builder,
+                    &mut bound,
+                    mesh.instance_count,
+                    mesh.first_instance,
+                )?;
             }
         }
 
@@ -2228,7 +2218,6 @@ mod tests {
         use crate::engine::rendering::render_thread::read_back;
         use crate::engine::rendering::rendering_3d::Vertex3D;
         use glam::Vec4Swizzles;
-        use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
         use vulkano::sync::GpuFuture;
 
         const SIZE: [u32; 2] = [320, 180];
@@ -2256,26 +2245,6 @@ mod tests {
             AllocationCreateInfo::default(),
         )
         .expect("target");
-        fn upload<T: BufferContents>(
-            gpu: &crate::engine::rendering::common::GpuContext,
-            usage: BufferUsage,
-            data: Vec<T>,
-        ) -> Subbuffer<[T]> {
-            Buffer::from_iter(
-                gpu.memory_allocator.clone(),
-                BufferCreateInfo {
-                    usage,
-                    ..Default::default()
-                },
-                AllocationCreateInfo {
-                    memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                    ..Default::default()
-                },
-                data,
-            )
-            .expect("buffer")
-        }
-
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
         camera.position = Vec3::new(3.0, 2.0, 7.0);
         camera.target = camera.position + Vec3::new(0.3, -0.1, -1.0);
@@ -2315,17 +2284,19 @@ mod tests {
                 corner(-1.0, 1.0),
             ];
             let mesh = MeshRenderData {
-                geometry: Arc::new(MeshGeometry {
-                    vertex_buffer: upload(&gpu, BufferUsage::VERTEX_BUFFER, vertices),
-                    index_buffer: upload(&gpu, BufferUsage::INDEX_BUFFER, vec![0, 1, 2, 0, 2, 3]),
-                    index_count: 6,
-                }),
+                geometry: gpu
+                    .geometry
+                    .add(&vertices, &[0, 1, 2, 0, 2, 3])
+                    .expect("a mesh"),
                 mesh_index: 0,
                 material_index: 0,
                 first_instance: 0,
                 instance_count: 1,
                 material_descriptor_set: None,
             };
+            gpu.geometry
+                .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
+                .expect("uploaded");
             let commands = renderer
                 .render(
                     &[mesh],

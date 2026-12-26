@@ -16,6 +16,7 @@ use crate::engine::core::{
     VulkanContext,
 };
 use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::rendering_3d::GeometryStore;
 use std::sync::Arc;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -137,6 +138,7 @@ impl Renderer {
             caps: device_context.caps,
             device: device_context.device,
             queue: device_context.queue,
+            geometry: Arc::new(GeometryStore::new(memory_allocator.clone())),
             memory_allocator,
             command_buffer_allocator,
             descriptor_set_allocator,

@@ -6,6 +6,7 @@
 
 use crate::engine::core::DeviceCaps;
 use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::rendering_3d::GeometryStore;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -59,6 +60,9 @@ pub struct GpuContext {
     pub device: Arc<Device>,
     pub queue: Arc<Queue>,
     pub memory_allocator: Arc<GpuAllocator>,
+    /// Every mesh on the GPU. The main thread adds them, the render thread
+    /// uploads them.
+    pub geometry: Arc<GeometryStore>,
     pub command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
 }
@@ -88,11 +92,13 @@ impl GpuContext {
         let physical_device = select_physical_device(vulkan.instance.clone(), None)?;
         let context = create_logical_device(physical_device, None)?;
         let device = context.device;
+        let memory_allocator = Arc::new(GpuAllocator::new_default(device.clone()));
         Ok(Arc::new(Self {
             caps: context.caps,
             device: device.clone(),
             queue: context.queue,
-            memory_allocator: Arc::new(GpuAllocator::new_default(device.clone())),
+            geometry: Arc::new(GeometryStore::new(memory_allocator.clone())),
+            memory_allocator,
             command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
                 device.clone(),
                 Default::default(),

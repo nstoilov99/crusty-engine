@@ -32,9 +32,9 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::mesh_import::MeshImportMeta;
 use crate::engine::rendering::frame_packet::PreviewPass;
-use crate::engine::rendering::rendering_3d::mesh_manager::{MeshGeometry, MeshManager};
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::{MeshGeometry, MeshManager};
 use vulkano::pipeline::PipelineBindPoint;
 
 // ---------------------------------------------------------------------------
@@ -234,11 +234,9 @@ impl MeshPreviewRenderer {
         };
         builder.push_constants(self.pipeline.layout().clone(), 0, push_data)?;
 
+        let mut bound = None;
         for mesh in &meshes {
-            builder.bind_vertex_buffers(0, mesh.vertex_buffer.clone())?;
-            builder.bind_index_buffer(mesh.index_buffer.clone())?;
-            // SAFETY: vertex/index buffers match the pipeline's vertex input state.
-            unsafe { builder.draw_indexed(mesh.index_count, 1, 0, 0, 0)? };
+            mesh.draw(&mut builder, &mut bound, 1, 0)?;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;

@@ -15,13 +15,11 @@ use crate::engine::assets::asset_source;
 use crate::engine::assets::model_loader::{load_model_from_bytes, Model};
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform};
-use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::rendering_3d::mesh_manager::MeshManager;
+use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use game_shared::hash::fnv1a_64;
 use game_shared::world_grid;
 use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 use std::time::Instant;
 
 use super::streamer::{diff_ops, full_ops, WorldStreamer, ZoneChanged};
@@ -137,7 +135,7 @@ impl Drop for IoWorker {
 pub struct StreamingCtx<'a> {
     pub world: &'a mut hecs::World,
     pub meshes: &'a mut MeshManager,
-    pub allocator: Arc<GpuAllocator>,
+    pub geometry: &'a GeometryStore,
     pub collision: &'a mut CollisionWorld,
 }
 
@@ -476,10 +474,7 @@ impl WorldStreamer {
         let guid = EntityGuid::from_string(&cell.root_entity_guid);
         let guid_missing = guid.is_none();
 
-        if let Err(e) = ctx
-            .meshes
-            .acquire_streamed(&mesh_path, model, ctx.allocator.clone())
-        {
+        if let Err(e) = ctx.meshes.acquire_streamed(&mesh_path, model, ctx.geometry) {
             self.runtime.failed_cells.insert(coord);
             self.runtime
                 .warn(format!("cell {coord} GPU upload failed: {e}"));

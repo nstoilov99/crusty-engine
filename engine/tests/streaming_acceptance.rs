@@ -15,7 +15,7 @@ use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
 use rust_engine::engine::rendering::common::GpuAllocator;
-use rust_engine::engine::rendering::rendering_3d::mesh_manager::MeshManager;
+use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
 
 const SCENE: &str = "scenes/greybox.scene";
@@ -25,7 +25,7 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
-fn headless_allocator() -> Option<Arc<GpuAllocator>> {
+fn headless_geometry() -> Option<GeometryStore> {
     use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo, QueueFlags};
     use vulkano::instance::{Instance, InstanceCreateInfo};
     use vulkano::VulkanLibrary;
@@ -49,7 +49,9 @@ fn headless_allocator() -> Option<Arc<GpuAllocator>> {
         },
     )
     .ok()?;
-    Some(Arc::new(GpuAllocator::new_default(device)))
+    Some(GeometryStore::new(Arc::new(GpuAllocator::new_default(
+        device,
+    ))))
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -63,11 +65,11 @@ struct Harness {
     world: hecs::World,
     meshes: MeshManager,
     collision: CollisionWorld,
-    allocator: Arc<GpuAllocator>,
+    geometry: GeometryStore,
 }
 
 impl Harness {
-    fn new(allocator: Arc<GpuAllocator>) -> Self {
+    fn new(geometry: GeometryStore) -> Self {
         let mut streamer = WorldStreamer::default();
         let report = streamer.load_for_scene(SCENE);
         assert!(report.disabled.is_none(), "{:?}", report.disabled);
@@ -78,7 +80,7 @@ impl Harness {
             world: hecs::World::new(),
             meshes: MeshManager::default(),
             collision,
-            allocator,
+            geometry,
         }
     }
 
@@ -88,7 +90,7 @@ impl Harness {
         let mut ctx = StreamingCtx {
             world: &mut self.world,
             meshes: &mut self.meshes,
-            allocator: self.allocator.clone(),
+            geometry: &self.geometry,
             collision: &mut self.collision,
         };
         self.streamer.update_streaming(center, &mut ctx);
@@ -170,7 +172,7 @@ impl Harness {
         let mut ctx = StreamingCtx {
             world: &mut self.world,
             meshes: &mut self.meshes,
-            allocator: self.allocator.clone(),
+            geometry: &self.geometry,
             collision: &mut self.collision,
         };
         self.streamer.flush(&mut ctx);
@@ -184,11 +186,11 @@ impl Harness {
 #[test]
 fn synchronous_streaming_finishes_inside_one_update() {
     init_content();
-    let Some(allocator) = headless_allocator() else {
+    let Some(geometry) = headless_geometry() else {
         eprintln!("skipping: no Vulkan device");
         return;
     };
-    let mut h = Harness::new(allocator);
+    let mut h = Harness::new(geometry);
     h.streamer.synchronous = true;
 
     let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
@@ -328,11 +330,11 @@ fn streamed_collision_matches_full_load() {
 #[test]
 fn streamed_cell_guids_stable_across_reload() {
     init_content();
-    let Some(allocator) = headless_allocator() else {
+    let Some(geometry) = headless_geometry() else {
         eprintln!("skipping: no Vulkan device");
         return;
     };
-    let mut h = Harness::new(allocator);
+    let mut h = Harness::new(geometry);
 
     let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
     let expected = h.expected_ring(IVec2::ZERO);
@@ -394,11 +396,11 @@ fn p99(samples: &[f32]) -> f32 {
 #[test]
 fn flythrough_streaming_stays_within_budget() {
     init_content();
-    let Some(allocator) = headless_allocator() else {
+    let Some(geometry) = headless_geometry() else {
         eprintln!("skipping: no Vulkan device");
         return;
     };
-    let mut h = Harness::new(allocator);
+    let mut h = Harness::new(geometry);
 
     const RUN_SPEED: f32 = 8.0; // m/s humanoid run reference
     let speed = 3.0 * RUN_SPEED;

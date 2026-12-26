@@ -16,6 +16,7 @@ pub mod shader_compiler;
 pub mod rendering_3d {
     pub mod deferred;
     pub mod geometry_pool;
+    pub mod geometry_store;
     pub mod light;
     pub mod material;
     pub mod material_manager;
@@ -26,11 +27,12 @@ pub mod rendering_3d {
     pub mod vertex;
 
     pub use deferred::*;
+    pub use geometry_store::{GeometryStore, MeshGeometry};
     pub use light::{AmbientLight, DirectionalLight, PointLight};
     pub use material::*;
     pub use material_manager::{MaterialInstanceDef, MaterialInstanceId, MaterialManager};
     pub use mesh::{create_cube, create_plane};
-    pub use mesh_manager::{GpuMesh, MeshGeometry, MeshManager};
+    pub use mesh_manager::{GpuMesh, MeshManager};
     pub use shadow::*;
     pub use skinning::{
         InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, PALETTE_RING_REGIONS,

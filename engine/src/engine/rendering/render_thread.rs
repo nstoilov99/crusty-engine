@@ -581,6 +581,16 @@ impl RenderThread {
                 continue;
             }
 
+            // The frame may draw every mesh its packet holds.
+            if let Err(e) = gpu
+                .geometry
+                .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
+            {
+                fault!(health, "render_thread: mesh upload failed: {e}");
+                ack.fail(format!("mesh upload failed: {e}"));
+                continue;
+            }
+
             // Submitted first, so recorded first: it empties the timer.
             let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
                 Ok(start) => start,

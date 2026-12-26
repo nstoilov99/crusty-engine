@@ -151,12 +151,7 @@ impl StandaloneApp {
         let validate = crate::headless::validate_requested(&args);
         let mut renderer = start.renderer(present_preference, validate)?;
         let (asset_manager, _hot_reload_stub, _reload_rx_stub) = {
-            let asset_manager = Arc::new(AssetManager::new(
-                renderer.gpu.device.clone(),
-                renderer.gpu.queue.clone(),
-                renderer.gpu.memory_allocator.clone(),
-                renderer.gpu.command_buffer_allocator.clone(),
-            ));
+            let asset_manager = Arc::new(AssetManager::new(&renderer.gpu));
             let (tx, rx) = std::sync::mpsc::channel::<()>();
             (asset_manager, tx, rx)
         };
@@ -739,12 +734,12 @@ impl StandaloneApp {
                     self.renderer.camera_3d.position,
                 )
             });
-        let allocator = self.renderer.gpu.memory_allocator.clone();
+        let geometry = self.renderer.gpu.geometry.clone();
         let mut meshes = self.asset_manager.meshes.write();
         let mut ctx = StreamingCtx {
             world: self.game_world.hecs_mut(),
             meshes: &mut meshes,
-            allocator,
+            geometry: &geometry,
             collision: &mut self.collision,
         };
         let output = self.world_streamer.update_streaming(center, &mut ctx);

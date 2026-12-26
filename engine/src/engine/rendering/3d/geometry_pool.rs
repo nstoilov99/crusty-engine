@@ -1,10 +1,9 @@
 //! Shared vertex and index buffers: which part of which one a mesh has.
 //!
 //! A pool hands out ranges of a few large blocks, so that one draw can reach
-//! many meshes. A range is held by an `Arc<PoolRange>`, by everything that may
-//! still read it: the mesh's slot, a frame packet until its frame is done on
-//! the GPU, a preview pass. The last one to let go gives it back. There is no
-//! time-out and no frame counting, so a dropped packet needs no special case.
+//! many meshes. Everything that may still read a range holds the
+//! `Arc<MeshGeometry>` it is in; the last one to let go gives it back. There is
+//! no time-out and no frame counting, so a dropped packet needs no special case.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -107,7 +106,7 @@ impl<S: BlockSource> GeometryPool<S> {
         self: &Arc<Self>,
         vertex_count: u32,
         index_count: u32,
-    ) -> Result<Arc<PoolRange<S>>, S::Error> {
+    ) -> Result<PoolRange<S>, S::Error> {
         // An empty mesh still needs a place of its own to give back.
         let [vertices, indices] = [vertex_count.max(1), index_count.max(1)];
         let mut guard = self.lock();
@@ -140,7 +139,7 @@ impl<S: BlockSource> GeometryPool<S> {
         let entry = blocks.get_mut(&block_number).expect("found above");
         entry.vertices.take(first_vertex, vertices);
         entry.indices.take(first_index, indices);
-        Ok(Arc::new(PoolRange {
+        Ok(PoolRange {
             pool: self.clone(),
             block: entry.block.clone(),
             block_number,
@@ -148,7 +147,7 @@ impl<S: BlockSource> GeometryPool<S> {
             vertex_count,
             first_index,
             index_count,
-        }))
+        })
     }
 
     pub fn block_count(&self) -> usize {
@@ -202,7 +201,7 @@ mod tests {
 
     fn allocate(pool: &Arc<GeometryPool<NoMemory>>, vertices: u32, indices: u32) -> Range {
         let Ok(range) = pool.allocate(vertices, indices);
-        range
+        Arc::new(range)
     }
 
     fn place(range: &Range) -> (u32, u32, u32) {

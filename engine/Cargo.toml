@@ -40,6 +40,8 @@ winit = "0.30"
 
 # Vulkano - Safe Vulkan wrapper
 vulkano = "0.35"
+# The bindings under vulkano, for the one submit it does not offer. Same version.
+ash = { version = "0.38", default-features = false }
 
 # Shader compilation at build time
 vulkano-shaders = "0.35"
