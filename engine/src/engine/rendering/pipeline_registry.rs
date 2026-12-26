@@ -5,10 +5,16 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use vulkano::pipeline::GraphicsPipeline;
+use vulkano::pipeline::{GraphicsPipeline, Pipeline, PipelineLayout};
 
 #[cfg(feature = "editor")]
 use std::path::PathBuf;
+
+/// Where the shaders' sources are on the machine that built the editor.
+#[cfg(feature = "editor")]
+pub fn shader_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/engine/rendering/shaders")
+}
 
 /// Identifies a registered pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -110,6 +116,11 @@ impl PipelineRegistry {
             .unwrap_or_else(|| panic!("Pipeline {:?} not registered", id))
             .current
             .load_full()
+    }
+
+    /// What a material's descriptor set (set 1) has to fit.
+    pub fn geometry_layout(&self) -> Arc<PipelineLayout> {
+        self.get(PipelineId::Geometry).layout().clone()
     }
 
     /// Rebuild all registered pipelines from their shader source files.

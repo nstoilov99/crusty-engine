@@ -49,11 +49,11 @@ use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
+use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{
-    DeferredRenderer, MeshRenderData, SkinningBackend,
-};
+use rust_engine::engine::rendering::rendering_3d::{MeshRenderData, SkinningBackend};
+use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::{load_scene, save_scene, scene_serializer, EntityData};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
@@ -94,7 +94,8 @@ pub struct CoreApp {
     /// `on_world_loaded` callbacks that run at every content moment, and the
     /// per-plugin records the Plugin Manager reads.
     pub plugin_set: rust_engine::engine::plugins::PluginSet,
-    pub deferred_renderer: DeferredRenderer,
+    /// What the render thread draws with. A changed shader is rebuilt here.
+    pub pipelines: Arc<PipelineRegistry>,
     pub skinning: SkinningBackend,
     pub game_loop: GameLoop,
     pub current_debug_view: DebugView,
@@ -633,16 +634,6 @@ impl App {
             game_world.resources_mut().insert(gamepad_state);
         }
 
-        let deferred_renderer = DeferredRenderer::new(
-            renderer.gpu.device.clone(),
-            renderer.gpu.queue.clone(),
-            renderer.gpu.memory_allocator.clone(),
-            renderer.gpu.command_buffer_allocator.clone(),
-            renderer.gpu.descriptor_set_allocator.clone(),
-            800,
-            600,
-        )?;
-
         let skinning = SkinningBackend::new(renderer.gpu.memory_allocator.clone())?;
 
         let viewport_texture = ViewportTexture::new(
@@ -825,24 +816,17 @@ impl App {
             crusty_text: Some(crusty_gui.text_handle()),
         });
 
-        #[cfg(feature = "editor")]
-        let mut crusty_icons = std::collections::HashMap::new();
-        #[cfg(feature = "editor")]
-        let mut crusty_viewport_texture = None;
-        match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
+        let (pipelines, crusty_icons, crusty_viewport_texture) = match render_thread
+            .wait_for_ready(std::time::Duration::from_secs(10))
+        {
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                #[cfg(feature = "editor")]
-                    crusty_icons: icons,
-                #[cfg(feature = "editor")]
-                    crusty_viewport_texture: vp_tex,
+                pipelines,
+                crusty_icons,
+                crusty_viewport_texture,
                 ..
             }) => {
                 log::info!("editor: render thread ready");
-                #[cfg(feature = "editor")]
-                {
-                    crusty_icons = icons;
-                    crusty_viewport_texture = vp_tex;
-                }
+                (pipelines, crusty_icons, crusty_viewport_texture)
             }
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
                 message,
@@ -850,12 +834,12 @@ impl App {
                 return Err(format!("render thread init failed: {}", message).into());
             }
             Ok(_) => {
-                log::warn!("editor: unexpected event while waiting for render thread ready");
+                return Err("render thread sent another event before it was ready".into());
             }
             Err(e) => {
                 return Err(format!("render thread did not become ready: {}", e).into());
             }
-        }
+        };
 
         let core = CoreApp {
             output: start.into_output(&renderer),
@@ -866,7 +850,7 @@ impl App {
             game_world,
             schedule,
             plugin_set,
-            deferred_renderer,
+            pipelines,
             skinning,
             game_loop: GameLoop::new(),
             current_debug_view: DebugView::None,
@@ -1764,7 +1748,6 @@ impl App {
             }
             EditorAction::SwitchDebugView(view) => {
                 self.core.current_debug_view = view;
-                self.core.deferred_renderer.set_debug_view(view);
             }
             EditorAction::ToggleWireframe => {
                 self.push_action_unavailable(
@@ -2079,19 +2062,13 @@ impl App {
     }
 
     fn material_gpu(&self) -> crate::asset_resolve::MaterialGpu {
-        use vulkano::pipeline::Pipeline;
         crate::asset_resolve::MaterialGpu {
             allocator: self.core.renderer.gpu.memory_allocator.clone(),
             ds_allocator: self.core.renderer.gpu.descriptor_set_allocator.clone(),
             cmd_allocator: self.core.renderer.gpu.command_buffer_allocator.clone(),
             queue: self.core.renderer.gpu.queue.clone(),
             device: self.core.renderer.gpu.device.clone(),
-            geom_layout: self
-                .core
-                .deferred_renderer
-                .geometry_pipeline()
-                .layout()
-                .clone(),
+            geom_layout: self.core.pipelines.geometry_layout(),
         }
     }
 
@@ -2108,6 +2085,7 @@ impl App {
     }
 
     fn process_hot_reload(&mut self) {
+        let mut changed_shaders = std::collections::BTreeSet::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 ReloadEvent::ModelChanged {
@@ -2203,45 +2181,18 @@ impl App {
                     }
                 }
                 ReloadEvent::ShaderChanged { path } => {
-                    use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
-
-                    println!("Shader changed: {}", path);
-                    let compiler = match ShaderCompiler::new() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            self.editor.console.messages.push(LogMessage::error(format!(
-                                "Shader compiler init failed: {e}"
-                            )));
-                            continue;
-                        }
-                    };
-
-                    let device = &self.core.renderer.gpu.device;
-                    let shader_path = std::path::Path::new(&path);
-                    let results = self
-                        .core
-                        .deferred_renderer
-                        .pipeline_registry()
-                        .rebuild_for_shader(shader_path, &compiler, device);
-
-                    for result in &results {
-                        match &result.outcome {
-                            Ok(()) => {
-                                self.editor.console.messages.push(LogMessage::info(format!(
-                                    "Hot-reloaded pipeline {:?}",
-                                    result.id
-                                )));
-                            }
-                            Err(e) => {
-                                self.editor.console.messages.push(LogMessage::error(format!(
-                                    "Pipeline {:?} hot-reload failed: {}",
-                                    result.id, e
-                                )));
-                            }
-                        }
-                    }
+                    changed_shaders.insert(path);
                 }
             }
+        }
+        // One save is several events.
+        if !changed_shaders.is_empty() {
+            self.rebuild_shaders(|pipelines, compiler, device| {
+                changed_shaders
+                    .iter()
+                    .flat_map(|path| pipelines.rebuild_for_shader(path.as_ref(), compiler, device))
+                    .collect()
+            });
         }
     }
 
@@ -2692,7 +2643,6 @@ impl App {
             transform_cache,
             &mut self.core.skinning,
             self.core.frame_number,
-            self.core.deferred_renderer.default_material_set(),
             &self.core.materials.cache,
             self.core.output.captures(self.core.frame_number),
         );
@@ -7745,10 +7695,25 @@ impl App {
     }
 
     fn rebuild_all_shaders(&mut self) {
-        use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
+        self.rebuild_shaders(PipelineRegistry::rebuild_all);
+    }
 
-        let compiler = match ShaderCompiler::new() {
-            Ok(c) => c,
+    /// Rebuilds pipelines and says in the console how it went. The render
+    /// thread draws its next frame with those that worked.
+    fn rebuild_shaders(
+        &mut self,
+        rebuild: impl FnOnce(
+            &PipelineRegistry,
+            &ShaderCompiler,
+            &Arc<vulkano::device::Device>,
+        ) -> Vec<RebuildResult>,
+    ) {
+        let results = match ShaderCompiler::new() {
+            Ok(compiler) => rebuild(
+                &self.core.pipelines,
+                &compiler,
+                &self.core.renderer.gpu.device,
+            ),
             Err(e) => {
                 self.editor.console.messages.push(LogMessage::error(format!(
                     "Shader compiler init failed: {e}"
@@ -7756,29 +7721,11 @@ impl App {
                 return;
             }
         };
-
-        let device = &self.core.renderer.gpu.device;
-        let results = self
-            .core
-            .deferred_renderer
-            .pipeline_registry()
-            .rebuild_all(&compiler, device);
-
-        for result in &results {
-            match &result.outcome {
-                Ok(()) => {
-                    self.editor.console.messages.push(LogMessage::info(format!(
-                        "Rebuilt pipeline {:?}",
-                        result.id
-                    )));
-                }
-                Err(e) => {
-                    self.editor.console.messages.push(LogMessage::error(format!(
-                        "Pipeline {:?} rebuild failed: {}",
-                        result.id, e
-                    )));
-                }
-            }
+        for RebuildResult { id, outcome } in results {
+            self.editor.console.messages.push(match outcome {
+                Ok(()) => LogMessage::info(format!("Rebuilt pipeline {id:?}")),
+                Err(e) => LogMessage::error(format!("Pipeline {id:?} rebuild failed: {e}")),
+            });
         }
     }
 
@@ -7870,7 +7817,6 @@ impl App {
         });
 
         self.core.current_debug_view = DebugView::None;
-        self.core.deferred_renderer.set_debug_view(DebugView::None);
 
         self.sync_camera_from_ecs();
 
@@ -8018,7 +7964,6 @@ impl App {
             self.editor.viewport.camera.near = saved.near;
             self.editor.viewport.camera.far = saved.far;
             self.core.current_debug_view = saved.debug_view;
-            self.core.deferred_renderer.set_debug_view(saved.debug_view);
         }
 
         self.core.game_world.send_event(PlayModeChanged {
@@ -8356,11 +8301,7 @@ impl App {
         }
 
         if !gui_result.wants_keyboard && self.play_mode() == PlayMode::Edit {
-            input_handler::handle_debug_views(
-                &input_manager,
-                &mut self.core.deferred_renderer,
-                &mut self.core.current_debug_view,
-            );
+            input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
         }
 
         if !gui_result.wants_pointer && !self.editor.viewport.hovered {

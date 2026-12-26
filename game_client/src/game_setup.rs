@@ -11,6 +11,8 @@ use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Name, Transform};
 use rust_engine::engine::physics::{Collider, RigidBody};
+#[cfg(feature = "editor")]
+use rust_engine::engine::rendering::pipeline_registry::shader_dir;
 use rust_engine::engine::rendering::rendering_3d::mesh::{
     create_primitive, PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
 };
@@ -39,8 +41,10 @@ pub fn setup_asset_system(
     // saved mid-run must not change which frame a reload lands on.
     let mut hot_reload = HotReloadWatcher::new(asset_manager.clone(), reload_tx);
     if watch_files {
-        let content_dir = rust_engine::assets::content_root();
-        hot_reload.watch_directory(&content_dir.to_string_lossy())?;
+        let mut directories = vec![rust_engine::assets::content_root()];
+        // Not there when the editor runs on another machine than it was built on.
+        directories.extend(Some(shader_dir()).filter(|dir| dir.is_dir()));
+        hot_reload.watch(&directories)?;
         let duck_fs_path = rust_engine::assets::asset_source::resolve("models/Duck.glb");
         hot_reload.track_asset(&duck_fs_path.to_string_lossy());
     }

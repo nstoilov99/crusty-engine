@@ -98,12 +98,12 @@ impl DrawRecord {
 struct MaterialOrder(std::collections::HashMap<usize, u32>);
 
 impl MaterialOrder {
-    fn of(&mut self, set: &Arc<DescriptorSet>) -> u32 {
-        self.of_key(Arc::as_ptr(set) as usize)
+    fn of(&mut self, set: Option<&Arc<DescriptorSet>>) -> u32 {
+        self.of_key(set.map_or(0, |set| Arc::as_ptr(set) as usize))
     }
 
-    /// The number for a set identified by `key` (its address): the next
-    /// free one on first use, the same one after.
+    /// The number for a set identified by `key` (its address, 0 for the
+    /// default material): the next free one on first use, the same one after.
     fn of_key(&mut self, key: usize) -> u32 {
         let next = self.0.len() as u32;
         *self.0.entry(key).or_insert(next)
@@ -161,7 +161,6 @@ pub fn prepare_mesh_data(
     transform_cache: &TransformCache,
     skinning: &mut SkinningBackend,
     frame_number: u64,
-    default_material_set: &Arc<vulkano::descriptor_set::DescriptorSet>,
     material_cache: &std::collections::HashMap<String, Arc<vulkano::descriptor_set::DescriptorSet>>,
     want_fingerprint: bool,
 ) -> (SkinnedPaletteFrame, Option<u64>) {
@@ -254,30 +253,30 @@ pub fn prepare_mesh_data(
                     *sum = sum.wrapping_add(seen);
                 }
 
-                // Resolve material descriptor set from cache, falling back to
-                // default. An unset/empty path is normal; a set path missing
-                // from the cache is a broken reference worth one warning.
+                // `None` is the renderer's default material. An unset/empty
+                // path is normal; a set path missing from the cache is a
+                // broken reference worth one warning.
                 let mat_set = match mesh_renderer.material_paths.get(sub_i) {
-                    Some(p) if !p.is_empty() => match material_cache.get(p) {
-                        Some(set) => set.clone(),
-                        None => {
+                    Some(p) if !p.is_empty() => {
+                        let set = material_cache.get(p);
+                        if set.is_none() {
                             warn_once_per_path("material path", p);
-                            default_material_set.clone()
                         }
-                    },
-                    _ => default_material_set.clone(),
+                        set.cloned()
+                    }
+                    _ => None,
                 };
 
                 records.push(DrawRecord {
                     material_index: mesh_renderer.material_index,
                     mesh_idx,
-                    mat_order: material_order.of(&mat_set),
+                    mat_order: material_order.of(mat_set.as_ref()),
                     in_camera,
                     is_skinned,
                     seq: records.len() as u32,
                     model: model_array,
                     palette_base,
-                    mat_set: Some(mat_set),
+                    mat_set,
                 });
             }
         }

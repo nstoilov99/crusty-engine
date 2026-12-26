@@ -329,6 +329,7 @@ impl RenderThread {
         });
 
         let ready_event = RenderEvent::RenderThreadReady {
+            pipelines: deferred_renderer.pipelines().clone(),
             #[cfg(feature = "editor")]
             viewport_texture: viewport_texture.as_ref().map(|vt| vt.image_view()),
             #[cfg(feature = "editor")]
@@ -1250,6 +1251,7 @@ impl Drop for PaletteSlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 
     #[test]
     fn a_swapchain_is_outgrown_when_the_window_has_another_size_now() {
@@ -1321,9 +1323,9 @@ mod tests {
         )
     }
 
-    fn wait_ready(rt: &RenderThread) {
+    fn wait_ready(rt: &RenderThread) -> Arc<PipelineRegistry> {
         match rt.wait_for_ready(std::time::Duration::from_secs(60)) {
-            Ok(RenderEvent::RenderThreadReady { .. }) => {}
+            Ok(RenderEvent::RenderThreadReady { pipelines, .. }) => pipelines,
             Ok(RenderEvent::RenderError { message }) => panic!("render thread: {message}"),
             Ok(_) => panic!("expected RenderThreadReady"),
             Err(e) => panic!("{e}"),
@@ -1336,6 +1338,39 @@ mod tests {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
+        rt.shutdown();
+    }
+
+    /// The main thread rebuilds what this thread draws with, for the file the
+    /// watcher names: one of a pipeline's own, or one that both include.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn a_changed_shader_reaches_the_thread_that_draws() {
+        use crate::engine::rendering::pipeline_registry::{shader_dir, PipelineId};
+        use crate::engine::rendering::shader_compiler::ShaderCompiler;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
+        let pipelines = wait_ready(&rt);
+        let compiler = ShaderCompiler::new().expect("compiler");
+        let rebuilt = |file: &str| {
+            let before = pipelines.get(PipelineId::Geometry);
+            let path = shader_dir().join(file);
+            let results = pipelines.rebuild_for_shader(&path, &compiler, &gpu.device);
+            for result in &results {
+                assert!(result.outcome.is_ok(), "{:?}", result.outcome);
+            }
+            let changed = !Arc::ptr_eq(&before, &pipelines.get(PipelineId::Geometry));
+            (results.len(), changed)
+        };
+        assert_eq!(rebuilt("deferred/gbuffer.frag"), (1, true));
+        assert_eq!(rebuilt("deferred/lighting.frag"), (1, false));
+        assert_eq!(rebuilt("deferred/frame_uniforms.glsl"), (2, true));
+        assert_eq!(rebuilt("deferred/bloom_blur.frag"), (0, false));
+
+        assert!(rt.send(empty_packet(1)).is_ok());
+        rt.wait_frame_finished(1).expect("frame renders");
         rt.shutdown();
     }
 

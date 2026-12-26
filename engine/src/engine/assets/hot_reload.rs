@@ -1,7 +1,7 @@
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::RwLock;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 
@@ -72,8 +72,8 @@ impl HotReloadWatcher {
         }
     }
 
-    /// Start watching a directory for changes
-    pub fn watch_directory(&mut self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    /// Start watching these directories for changes
+    pub fn watch(&mut self, directories: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
         let assets = self.assets.clone();
         let watched_paths = self.watched_paths.clone();
         let reload_sender = self.reload_sender.clone();
@@ -233,9 +233,10 @@ impl HotReloadWatcher {
         // Store watcher to keep it alive
         self._watcher = Some(watcher);
 
-        // Start watching the directory
         if let Some(watcher) = &mut self._watcher {
-            watcher.watch(Path::new(path), RecursiveMode::Recursive)?;
+            for directory in directories {
+                watcher.watch(directory, RecursiveMode::Recursive)?;
+            }
         }
 
         Ok(())
