@@ -1813,7 +1813,7 @@ pub fn check_claw_door(
     speed: f32,
     expected: f32,
 ) -> Result<(), String> {
-    let height = scripts::Door::DoorHeight(seconds, speed);
+    let height = scripts::claw_Door::DoorHeight(seconds, speed);
     if height.to_bits() != expected.to_bits() {
         return Err(format!(
             "DoorHeight({seconds}, {speed}) is {height}, not {expected}"

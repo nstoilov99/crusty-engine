@@ -52,9 +52,9 @@ fn emit_build_id(workspace_root: &Path) {
     println!("cargo:rustc-env=GIT_HASH={build_id}");
 }
 
-/// M21.1: the server's part of every Claw script. `scripts/npc/wolf-2.claw`
-/// becomes the module `npc_wolf_2`. A script with a mistake fails the build
-/// with its file and line.
+/// M21.1: the server's part of every Claw script that has one.
+/// `scripts/npc/wolf-2.claw` becomes the module `claw_npc_wolf_2`. A script
+/// with a mistake fails the build with its file and line.
 #[cfg(feature = "claw")]
 fn emit_scripts(content: &Path) {
     let root = content.join("scripts");
@@ -72,6 +72,7 @@ fn emit_scripts(content: &Path) {
     }
     files.sort();
     let mut out = String::new();
+    let mut names = std::collections::HashMap::new();
     for path in files {
         let source = fs::read_to_string(&path).expect("read a script");
         let script = claw::compile(&source).unwrap_or_else(|errors| {
@@ -80,9 +81,20 @@ fn emit_scripts(content: &Path) {
             }
             std::process::exit(1);
         });
+        if script.server.is_empty() {
+            continue;
+        }
         let name = path.strip_prefix(&root).expect("below its root").with_extension("");
         let name = name.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-        writeln!(out, "pub mod {name} {{\n{}}}", script.server).expect("write to a string");
+        if let Some(other) = names.insert(name.clone(), path.clone()) {
+            println!(
+                "cargo:error={} and {} need names that differ in more than punctuation",
+                other.display(),
+                path.display()
+            );
+            std::process::exit(1);
+        }
+        writeln!(out, "pub mod claw_{name} {{\n{}}}", script.server).expect("write to a string");
     }
     let target = PathBuf::from(env::var("OUT_DIR").unwrap()).join("claw_scripts.rs");
     fs::write(target, out).expect("write the scripts");
