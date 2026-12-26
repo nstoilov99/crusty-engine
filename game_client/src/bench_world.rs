@@ -176,17 +176,47 @@ mod tests {
         world
     }
 
-    /// If this fails, the numbers of the old renderer are not comparable
-    /// with the new ones any more (see the top of this file).
+    const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+    fn fnv1a(hash: &mut u64, bytes: &[u8]) {
+        for byte in bytes {
+            *hash = (*hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+
+    /// If this or the next test fails, the numbers of the old renderer are
+    /// not comparable with the new ones any more (see the top of this file).
+    #[test]
+    fn the_files_are_those_the_old_renderer_was_measured_with() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let mut files: Vec<_> = std::fs::read_dir(format!("{root}/content/scenes/bench"))
+            .expect("the folder")
+            .map(|entry| entry.expect("an entry").path())
+            .filter(|path| {
+                ["scene", "material", "png"]
+                    .iter()
+                    .any(|e| path.extension() == Some(e.as_ref()))
+            })
+            .collect();
+        files.extend(
+            ["10k", "100k"].map(|n| format!("{root}/benchmarks/bench_{n}.camera.ron").into()),
+        );
+        files.sort_by_key(|path| path.file_name().map(ToOwned::to_owned));
+        assert_eq!(files.len(), 43);
+        let mut hash = FNV_START;
+        for file in files {
+            // Git writes other line ends on Windows.
+            let mut bytes = std::fs::read(&file).expect("reads");
+            bytes.retain(|byte| *byte != b'\r');
+            fnv1a(&mut hash, &bytes);
+        }
+        assert_eq!(hash, 0xb35d_0c53_9e9c_cd3f, "{hash:#x}");
+    }
+
     #[test]
     fn the_world_is_the_one_the_old_renderer_was_measured_with() {
-        // FNV-1a.
-        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-        let mut add = |bytes: &[u8]| {
-            for byte in bytes {
-                hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
-            }
-        };
+        let mut hash = FNV_START;
+        let mut add = |bytes: &[u8]| fnv1a(&mut hash, bytes);
         for mesh in 0..MESHES {
             let (vertices, indices) = build_mesh(mesh);
             for v in vertices {
