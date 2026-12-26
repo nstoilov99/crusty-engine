@@ -881,6 +881,12 @@ pub struct EntityRef {
   `ci_local.ps1` runs it on the developer's own GPU, which nobody has done
   yet: a counter that differs there is a counter to fix, not a golden to
   fork.
+- **`visible_fingerprint` says whether the same things are in view.** It is a
+  sum over the entity, mesh path and submesh of everything the camera's
+  culling let through, so neither the draw order nor the way draws are put
+  together changes it. When it changes and nothing in the scene did, culling
+  did. Another component or entity in the scene can change entity ids, and
+  with them the number.
 - **Where images are not compared, a capture must still be drawn.** Off
   Linux `verify` checks that each captured frame has the scenario's size
   and is not one colour. Counters come from the CPU side of the renderer,

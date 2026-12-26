@@ -2718,6 +2718,7 @@ impl App {
             self.core.frame_number,
             self.core.deferred_renderer.default_material_set(),
             &self.core.materials.cache,
+            self.core.output.begin_fingerprint(self.core.frame_number),
         );
         let light_data =
             render_loop::prepare_light_data(self.core.game_world.hecs(), &self.core.renderer);

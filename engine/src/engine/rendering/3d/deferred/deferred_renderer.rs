@@ -1336,6 +1336,9 @@ impl DeferredRenderer {
                 )?;
             }
             counters.draw_calls += 1;
+            counters.shadow_direct_draws += 1;
+            counters.shadow_instances += mesh.instance_count;
+            counters.shadow_triangles += (mesh.index_count / 3) * mesh.instance_count;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -1401,6 +1404,7 @@ impl DeferredRenderer {
             for mesh in mesh_data {
                 counters.visible_entities += mesh.instance_count;
                 counters.draw_calls += 1;
+                counters.geometry_direct_draws += 1;
                 counters.triangles += (mesh.index_count / 3) * mesh.instance_count;
 
                 let mat_set = mesh
