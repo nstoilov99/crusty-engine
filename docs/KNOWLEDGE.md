@@ -871,9 +871,9 @@ pub struct EntityRef {
   included, where it does not compare images. Keep new counters to things
   the engine decides (draws, triangles, logical bytes). The Windows CI job
   runs `verify` on lavapipe, where every counter equals Linux's.
-  `ci_local.ps1` runs it on the developer's own GPU, which nobody has done
-  yet: a counter that differs there is a counter to fix, not a golden to
-  fork.
+  `ci_local.ps1` runs it on the developer's own GPU (equal on an RTX 5080,
+  2026-12-26): a counter that differs there is a counter to fix, not a
+  golden to fork.
 - **Where images are not compared, a capture must still be drawn.** Off
   Linux `verify` checks that each captured frame has the scenario's size
   and is not one colour. Counters come from the CPU side of the renderer,

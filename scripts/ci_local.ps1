@@ -10,6 +10,11 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 Set-Location $RepoRoot
 $env:CARGO_TERM_COLOR = "always"
+# With it set, the build links the SDK's shader compiler (docs/KNOWLEDGE.md).
+Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
+# Git's own bash: the `bash` on PATH can be WSL, which has no cargo and cannot
+# read the CRLF line endings of a Windows checkout.
+$Bash = Join-Path (git --exec-path) "../../../bin/bash.exe"
 
 function Step($Name, [scriptblock]$Body) {
     Write-Host "`n==> $Name" -ForegroundColor Cyan
@@ -22,11 +27,7 @@ Step "clippy (default)" { cargo clippy --workspace --lib --bins --tests -- -D wa
 Step "clippy (editor)"  { cargo clippy --workspace --lib --bins --tests --features editor -- -D warnings }
 Step "clippy (offline)" { cargo clippy -p game_client --bins --tests --no-default-features --features no-net-defaults -- -D warnings }
 
-if (Get-Command bash -ErrorAction SilentlyContinue) {
-    Step "offline dependencies" { bash scripts/lint_offline_deps.sh }
-} else {
-    Write-Host "`n(skipping offline dependencies: bash not found)" -ForegroundColor Yellow
-}
+Step "offline dependencies" { & $Bash scripts/lint_offline_deps.sh }
 
 if ($Quick) { Write-Host "`nQuick gate passed." -ForegroundColor Green; exit 0 }
 
@@ -40,11 +41,7 @@ Step "wasm32 game_shared"   { cargo check -p game_shared --target wasm32-unknown
 Step "wasm32 graph crates"  { cargo check -p node_graph_types -p node_graph_exec -p curve_asset --target wasm32-unknown-unknown }
 Step "SpacetimeDB module"   { cargo build --locked --manifest-path server/game_module/Cargo.toml --target wasm32-unknown-unknown }
 
-if (Get-Command bash -ErrorAction SilentlyContinue) {
-    Step "design lint" { bash scripts/lint_design.sh }
-} else {
-    Write-Host "`n(skipping design lint: bash not found)" -ForegroundColor Yellow
-}
+Step "design lint" { & $Bash scripts/lint_design.sh }
 
 # On this machine's own GPU. Here `verify` compares counters and checks that
 # each capture was drawn; images are compared on Linux, the reference
