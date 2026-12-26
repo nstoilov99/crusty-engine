@@ -1312,6 +1312,13 @@ pub struct EntityRef {
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
+- **`held_intent` is the list of players online**, one row each, dead ones
+  included. Loops about players go through it: `player` keeps everybody who ever
+  played.
+- **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
+  queued or held. Code that moves a player or the ground under one must say so:
+  set `grounded` to false, give a velocity, or reset the row with
+  `clear_input_queue`, which allows a second to settle.
 
 ## Server Gate Gotchas (M13.1)
 
@@ -1340,8 +1347,15 @@ pub struct EntityRef {
   read "nothing measured" there, because no ping comes back in 2 s.
 - **The tick time is a line in the module's log** (`Timing span "move_tick"`),
   and ticks per second are its lines counted: SpacetimeDB skips a tick it is
-  late for. `move_tick` writes none until somebody online has moved, so an idle
+  late for. `move_tick` writes none while nobody is online, so an idle
   server's log does not grow.
+- **"Predictions corrected" compares the client with the server.** The bots run
+  the game's own prediction (`game_client_net::prediction`), one step per input.
+  A state from the server that is more than 1 cm off counts, and "corrected by"
+  is how far the newest predicted position jumped. "Moves without an input" are
+  the usual reason: the input came after its tick, so the server repeated the
+  last one, and at 4 m/s that is a jump of 0.2 m. When the server lags by more
+  than 2 s, as in a hotspot it cannot serve, both read about 100%.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 

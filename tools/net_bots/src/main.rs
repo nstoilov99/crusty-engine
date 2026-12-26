@@ -1,6 +1,6 @@
 //! Headless players for `cargo xtask server-gate`: the real client path
-//! (connection, base and interest subscriptions, 20 Hz inputs, casts) without
-//! an engine around it.
+//! (connection, base and interest subscriptions, 20 Hz inputs with prediction,
+//! casts) without an engine around it.
 //!
 //! One process hosts about 50 bots: an SDK panic on a dead socket ends the
 //! whole process. Its threads share them, and each writes one line to stdout,
@@ -22,7 +22,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use game_client_net::prediction::Prediction;
 use game_client_net::SpacetimeNetClient;
+use game_shared::collision::{manifest_hash, ChunkStore};
+use game_shared::motion::MOVE_DT;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};
 
@@ -45,6 +48,13 @@ const HOTSPOT_SPREAD: f32 = 10.0;
 /// An interest cell ends here; `thrash` paces this far to each side.
 const BORDER: f32 = 64.0;
 const PACE: f32 = 6.0;
+/// A bot that is this close to where it was put has arrived there.
+const ARRIVED: f32 = 2.0;
+
+const COLLISION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../content/collision/greybox"
+);
 
 /// An answer to a ping counts until the client sends the next one.
 const LAST_ANSWERS: Duration = Duration::from_secs(3);
@@ -70,6 +80,25 @@ struct Args {
     to: Instant,
     /// A second one, after the hotspot was told to disperse at `to`.
     recovery: Option<(Instant, Instant)>,
+    /// What the bots predict on, and the hash that the server's must have.
+    collision: Arc<ChunkStore>,
+    collision_hash: u64,
+}
+
+/// The cooked greybox, and the hash of its manifest.
+fn load_collision() -> Result<(Arc<ChunkStore>, u64), String> {
+    let fail = |e: std::io::Error| format!("{COLLISION}: {e}");
+    let manifest = std::fs::read(format!("{COLLISION}/manifest.ron")).map_err(fail)?;
+    let mut store = ChunkStore::new();
+    for entry in std::fs::read_dir(COLLISION).map_err(fail)? {
+        let path = entry.map_err(fail)?.path();
+        if path.extension().is_some_and(|e| e == "ccol") {
+            let bytes = std::fs::read(&path).map_err(fail)?;
+            let inserted = store.insert_chunk(&bytes);
+            inserted.map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok((Arc::new(store), manifest_hash(&manifest)))
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -104,6 +133,7 @@ fn parse_args() -> Result<Args, String> {
         Scenario::Hotspot => Some((moment("--recovery-from")?, moment("--recovery-to")?)),
         _ => None,
     };
+    let (collision, collision_hash) = load_collision()?;
     let args = Args {
         scenario,
         bots: number(take("--bots")?)?,
@@ -115,6 +145,8 @@ fn parse_args() -> Result<Args, String> {
         from,
         to,
         recovery,
+        collision,
+        collision_hash,
     };
     match values.keys().next() {
         Some(unknown) => Err(format!("unknown argument '{unknown}'")),
@@ -182,14 +214,22 @@ struct Bot {
     client: SpacetimeNetClient,
     rng: Rng,
     events: Vec<NetEvent>,
+    prediction: Prediction,
+    /// Reused for the inputs of one step, of which there is one.
+    outgoing: Vec<ClientInput>,
+    /// The last input sent.
+    seq: u32,
+    /// Answers to the inputs after this one show how good the prediction is.
+    /// `None` until the bot has arrived where it was put: the client does not
+    /// know of the way there.
+    compare_after: Option<u32>,
     // The own row, from the server's acks.
     epoch: u32,
-    seq: u32,
     pos: [f32; 3],
     alive: bool,
     in_world: bool,
-    /// Whether it was put at its place since it last appeared in the world.
-    placed: bool,
+    /// Where it was put since it last appeared in the world.
+    placed: Option<[f32; 2]>,
     /// Where it lives; for `hotspot`, where it goes when all disperse.
     home: [f32; 2],
     /// Its place at the hotspot.
@@ -222,6 +262,7 @@ impl Bot {
         let spot = HOTSPOT.map(|center| scatter(center, HOTSPOT_SPREAD));
         let mut client = SpacetimeNetClient::new().without_world_events();
         client.set_net_id(format!("bot-{number}"));
+        client.set_expected_collision_hash(args.collision_hash);
         client.connect(&args.addr);
         // Bots must not all act in the same moment.
         let stagger = |interval: Duration| now + interval.mul_f32(number as f32 * 0.618 % 1.0);
@@ -231,12 +272,15 @@ impl Bot {
             next_flip: now + rng.seconds(10.0, 20.0),
             rng,
             events: Vec::new(),
-            epoch: 0,
+            prediction: Prediction::new(Some(args.collision.clone())),
+            outgoing: Vec::new(),
             seq: 0,
+            compare_after: None,
+            epoch: 0,
             pos: [0.0; 3],
             alive: true,
             in_world: false,
-            placed: false,
+            placed: None,
             home,
             spot,
             next_heading: now,
@@ -277,11 +321,11 @@ impl Bot {
         if !self.in_world {
             return;
         }
-        if !self.placed {
+        if self.placed.is_none() {
             // Dropped from above the terrain.
             let place = self.place(now, args);
             self.client.dev_teleport([place[0], place[1], 30.0]);
-            self.placed = true;
+            self.placed = Some(place);
         }
         if now >= self.next_cast && self.alive {
             self.next_cast = now + self.rng.seconds(3.0, 6.0);
@@ -295,7 +339,7 @@ impl Bot {
     /// Queues the input that is due and returns when it was. Slots that went
     /// by without one are missed.
     fn queue_input(&mut self, now: Instant, args: &Args, windows: &mut Windows) -> Option<Instant> {
-        if !(self.in_world && self.placed && self.alive) {
+        if !(self.in_world && self.placed.is_some() && self.alive) {
             self.next_input = None;
             return None;
         }
@@ -308,15 +352,13 @@ impl Bot {
             }
         }
         let (dir, sprint) = self.steer(now, args);
-        self.seq += 1;
-        self.client.send_input(&ClientInput {
-            epoch: self.epoch, // stamped by the client
-            seq: self.seq,
-            move_dir: dir,
-            yaw: dir[1].atan2(dir[0]),
-            sprint,
-            jump: false,
-        });
+        let yaw = dir[1].atan2(dir[0]);
+        self.prediction
+            .update(MOVE_DT, dir, yaw, sprint, false, &mut self.outgoing);
+        for input in self.outgoing.drain(..) {
+            self.seq = input.seq;
+            self.client.send_input(&input);
+        }
         self.client.set_interest_hint([self.pos[0], self.pos[1]]);
         Some(due)
     }
@@ -333,14 +375,35 @@ impl Bot {
         for event in events.drain(..) {
             match event {
                 NetEvent::OwnStateAck {
-                    epoch, pos, alive, ..
+                    epoch,
+                    seq,
+                    pos,
+                    vel,
+                    yaw,
+                    grounded,
+                    alive,
                 } => {
+                    let check = self
+                        .prediction
+                        .on_ack(epoch, seq, pos, vel, yaw, grounded, alive);
                     // It came into the world, or came back to life at the
                     // spawn point.
                     if epoch != self.epoch {
                         self.epoch = epoch;
                         self.seq = 0;
-                        self.placed = false;
+                        self.placed = None;
+                        self.compare_after = None;
+                    }
+                    if let Some(after) = self.compare_after {
+                        let check = check.filter(|_| seq > after);
+                        if let (Some(check), Some(window)) = (check, windows.at(now)) {
+                            window.ack(check);
+                        }
+                    } else if self
+                        .placed
+                        .is_some_and(|[x, y]| (pos[0] - x).hypot(pos[1] - y) < ARRIVED)
+                    {
+                        self.compare_after = Some(self.seq);
                     }
                     self.pos = pos;
                     self.alive = alive;

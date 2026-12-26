@@ -10,6 +10,7 @@
 pub mod module_bindings;
 
 mod client;
+pub mod prediction;
 
 pub use client::{
     local_time_us, ActiveCastView, OnlinePlayer, OwnCombat, ProjectileView, SpacetimeNetClient,

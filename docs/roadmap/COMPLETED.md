@@ -4078,9 +4078,74 @@ command measured the first two, so its memory limit would never have acted.
 **Deferred ledger**
 
 - **The bots do not report prediction error**, which M13.3 compares: they lack
-  the client's prediction. M13.2 adds it.
+  the client's prediction. *Added in M13.2.*
 - **Server memory grew by 16% in 3 minutes of uniform-250** (720 to 838 MiB).
   The soak allows 10% in 30 minutes, so M13.4 needs an answer to what grows.
+
+### M13.2 Tick cost
+**Status:** ✅ **Complete** (2026-12-25), in
+[#46](https://github.com/nstoilov99/crusty-engine/pull/46).
+
+**Goal:** `move_tick` does work only for players who need it.
+
+**Decisions**
+
+- **D1 The module is built with `opt-level = 3`.** Alone it takes a motion step
+  in WASM from 62 to 13 µs, about what native code needs, and uniform-250 from
+  10 to 20 ticks per second.
+- **D2 `held_intent` is the list of players online.** It had a row per player
+  who ever moved, and is private. Rejected: an `online` column with an index on
+  the public `player` table (a protocol bump, and M13.3 splits that row), and a
+  new table (the same rows twice, and SpacetimeDB cannot remove one again).
+- **D3 A player at rest is not stepped**, by the rule the client's prediction
+  stands still by: grounded, no velocity, no input. Whoever comes online or is
+  put somewhere is stepped for one second all the same, because the ground may
+  have changed.
+- **D4 Collision queries do not allocate, and skip triangles beside the sweep.**
+  Worth 7% of a walking step. Most of the rest is the f64 cast against
+  triangles that are really hit, and that stays.
+- **D5 The bots run the game's prediction**, which moved to `game_client_net`,
+  and not a copy of it.
+
+**Result** on the agent machine, two runs of 3 minutes each:
+
+| | Bar | uniform-250 before | after | hotspot-250 before | after |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 10.1 / 10.0 | **20.0 / 20.0** | 2.5 / 2.8 | 10.8 / 11.4 |
+| `move_tick` p95 | 35 / 40 ms | 62 / 66 ms | **10.6 / 10.2 ms** | 283 / 245 ms | 64 / 64 ms |
+| `move_tick` maximum | 50 ms / none | 72 / 83 ms | **22 / 22 ms** | 330 / 290 ms | 107 / 94 ms |
+| Round trip p50 | 40 / 60 ms | 65 / 74 ms | **38.1 / 39.9 ms** | none in 2 s | the same |
+| Round trip p95 | 80 / 150 ms | 105 / 110 ms | **50.8 / 49.9 ms** | none in 2 s | the same |
+| Predictions corrected | none | | 1.9 / 1.0% | | 100%: 34 s behind |
+
+- **uniform-250 holds every bar**, the round trip p50 by a hair.
+- **hotspot-250 still ends at the memory limit**, now after 70 s: a faster server
+  sends more, and it cannot send that much. That is M13.3's.
+- **For M13.3 to compare:** nearly every correction is a move without an input
+  and is a jump of 0.20 m (p95). uniform-100 has 0.2 / 2.2%, thrash-50
+  0 / 0.9%, churn-100 0.8 / 0.9% (0.54 to 0.59 m, falls after a teleport
+  among them). The share probably depends on how the bots' clocks fall against the
+  tick: two runs of the same server differ by up to two points.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| WASM parity suite and collision battery unchanged | **Pass** |
+| uniform-50 with 2,000 offline players within 10% of none | **Yes**, three alternating runs each: median tick 1.39 against 1.35 ms (+3%), p95 1.85 against 1.71 ms (+8%) |
+| The gate table before and after | Above |
+| All live tests | **20 of 20** |
+
+**Review notes.** A plan challenge (Claude Opus) had 13 findings before any code:
+death would have dropped a player from the list that respawns them, and players
+connected during an update would have frozen. A review of the diff had seven; the
+worst was real: a player put into the ground counted as resting after the first
+step and stayed there.
+
+**Deferred ledger**
+
+- **uniform-250 has a round trip p50 of up to 39.9 ms, with 40 allowed.** M13.3
+  sends less; if that does not lower it, M13.4 has no room.
 
 ---
 

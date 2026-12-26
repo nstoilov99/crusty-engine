@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use game_client_net::prediction::AckCheck;
 use serde::Serialize;
 
 pub const INPUT_INTERVAL: Duration = Duration::from_millis(50); // 20 Hz
@@ -38,6 +39,14 @@ pub struct Window {
     pub staleness: Counts,
     /// Of one bot in one [`SWAP_WINDOW`].
     pub most_swaps: u32,
+    /// States the server sent for a client's own player.
+    pub acks: u64,
+    /// How far each of them that did not match the prediction moved the newest
+    /// predicted position, in millimetres.
+    pub corrections: Counts,
+    /// Those of all `acks` that answered no open input: the server moved the
+    /// player on without one, or lags by more than the 2 s the client keeps.
+    pub acks_off_record: u64,
 }
 
 impl Window {
@@ -49,6 +58,15 @@ impl Window {
     pub fn input(&mut self, late: Duration) {
         self.inputs_due += 1;
         self.inputs_missed += u64::from(late > INPUT_TOLERANCE);
+    }
+
+    pub fn ack(&mut self, check: AckCheck) {
+        self.acks += 1;
+        self.acks_off_record += u64::from(!check.on_record);
+        if let Some(jump) = check.jump {
+            let millimetres = (jump * 1000.0).round() as u64;
+            *self.corrections.entry(millimetres).or_default() += 1;
+        }
     }
 
     pub fn players(&mut self, count: usize, ages_micros: impl Iterator<Item = u64>) {
@@ -98,6 +116,16 @@ mod tests {
         window.input(Duration::from_millis(26));
         window.input(Duration::MAX);
         assert_eq!((window.inputs_due, window.inputs_missed), (4, 2));
+    }
+
+    #[test]
+    fn every_correction_counts() {
+        let mut window = Window::default();
+        for (on_record, jump) in [(true, None), (true, Some(0.25)), (false, Some(9.0))] {
+            window.ack(AckCheck { on_record, jump });
+        }
+        assert_eq!((window.acks, window.acks_off_record), (3, 1));
+        assert_eq!(window.corrections, Counts::from([(250, 1), (9000, 1)]));
     }
 
     #[test]
