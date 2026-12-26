@@ -8,7 +8,8 @@ mod anim_bridge;
 mod app;
 mod asset_resolve;
 mod bench;
-mod benchmark_runner;
+#[cfg(not(feature = "editor"))]
+mod bench_world;
 #[cfg(not(feature = "editor"))]
 mod camera_path;
 mod game_setup;
@@ -29,8 +30,6 @@ mod net;
 mod net_anim_bridge;
 mod net_config;
 mod plugin;
-#[cfg(feature = "net")]
-mod prediction;
 mod render_loop;
 mod replay;
 #[cfg(feature = "net")]
@@ -40,7 +39,7 @@ mod systems;
 mod world_population;
 
 #[cfg(feature = "editor")]
-use app::{App, EditorRuntimeFlags};
+use app::App;
 #[cfg(feature = "editor")]
 use rust_engine::engine::input::action::{GamepadAxisType, GamepadButton, InputSource};
 #[cfg(feature = "editor")]
@@ -64,7 +63,6 @@ struct GameApp {
     window: Option<Arc<Window>>,
     app: Option<App>,
     window_config: WindowConfig,
-    runtime_flags: EditorRuntimeFlags,
     should_exit: bool,
     is_minimized: bool,
     /// When the last frame was pumped — lets window events re-drive frames
@@ -79,12 +77,11 @@ struct GameApp {
 
 #[cfg(feature = "editor")]
 impl GameApp {
-    fn new(window_config: WindowConfig, runtime_flags: EditorRuntimeFlags, smoke: bool) -> Self {
+    fn new(window_config: WindowConfig, smoke: bool) -> Self {
         Self {
             window: None,
             app: None,
             window_config,
-            runtime_flags,
             should_exit: false,
             is_minimized: false,
             last_frame: std::time::Instant::now(),
@@ -148,7 +145,6 @@ impl ApplicationHandler for GameApp {
 
         match App::new(
             headless::Start::Window(window.clone()),
-            self.runtime_flags,
             plugin::client_plugin_set(),
         ) {
             Ok(app) => {
@@ -632,13 +628,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return import_anim_cli(&args, at);
     }
 
+    // It would start the normal game otherwise.
+    if args.iter().any(|arg| arg == "--benchmark") {
+        return Err("--benchmark is gone: use `cargo xtask bench` (docs/FLAGS.md)".into());
+    }
+
     // No window and no event loop: this must work with no display server.
     let smoke = smoke::requested(&args);
     if smoke {
         smoke::check_args(&args)?;
     }
     if let Some(options) = headless::HeadlessOptions::from_args(&args)? {
-        return run_headless(options, &args);
+        return run_headless(options);
     }
     if smoke {
         // No saved window, layout or preferences: the run starts the same
@@ -652,17 +653,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // the app to display refresh even when the swapchain itself isn't VSync-bound.
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
 
-    if let Some(config) = benchmark_runner::parse_benchmark_config(&args) {
-        let mut benchmark_app = benchmark_runner::BenchmarkApp::new(config);
-        event_loop.run_app(&mut benchmark_app)?;
-        return Ok(());
-    }
-
     #[cfg(feature = "editor")]
     let mut game_app = {
         let window_config = WindowConfig::load_or_default();
-        let runtime_flags = EditorRuntimeFlags::from_args(&args);
-        GameApp::new(window_config, runtime_flags, smoke)
+        GameApp::new(window_config, smoke)
     };
 
     #[cfg(not(feature = "editor"))]
@@ -674,12 +668,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Run `options.frames` frames with no window, then return. A failed frame
-/// or a missing capture is an error. `args` carries the editor's flags.
-#[cfg_attr(not(feature = "editor"), allow(unused_variables))]
-fn run_headless(
-    mut options: headless::HeadlessOptions,
-    args: &[String],
-) -> Result<(), Box<dyn std::error::Error>> {
+/// or a missing capture is an error.
+fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn std::error::Error>> {
     use replay::Host;
     // Before anything is built: the replay adds frames to capture.
     let mut replay = options.load_replay()?;
@@ -695,11 +685,7 @@ fn run_headless(
     rust_engine::engine::utils::user_files::ignore();
     let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
-    let mut app = App::new(
-        start,
-        EditorRuntimeFlags::from_args(args),
-        plugin::client_plugin_set(),
-    )?;
+    let mut app = App::new(start, plugin::client_plugin_set())?;
     #[cfg(not(feature = "editor"))]
     let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
     let scripted = replay.is_some() || options.dump_ui.is_some();

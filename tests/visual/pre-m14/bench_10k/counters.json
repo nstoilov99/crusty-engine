@@ -1,0 +1,18 @@
+[
+  {
+    "frame": 1,
+    "counters": {
+      "triangles": 126228,
+      "visible_entities": 3426,
+      "visible_fingerprint": 2202334934595836899
+    }
+  },
+  {
+    "frame": 3,
+    "counters": {
+      "triangles": 163008,
+      "visible_entities": 4398,
+      "visible_fingerprint": 3637228161604149995
+    }
+  }
+]

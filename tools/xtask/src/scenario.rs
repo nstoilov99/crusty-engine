@@ -1,7 +1,7 @@
 //! Visual scenarios: one headless run of the client each, listed in the
 //! `.ron` files of `tests/visual/` (one file per track).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use golden_image::Tolerance;
@@ -29,11 +29,40 @@ pub struct Scenario {
     /// repository root.
     #[serde(default)]
     pub replay: Option<String>,
-    pub size: (u32, u32),
+    /// The size to draw at. Either this or a preset, which has a size.
+    #[serde(default)]
+    pub size: Option<(u32, u32)>,
+    /// A quality preset (`--preset`), by its name in `presets/`.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// More arguments for the client, as they are. Not for what has a field
+    /// here.
+    #[serde(default)]
+    pub args: Vec<String>,
     /// Images must match exactly unless this says otherwise.
     #[serde(default)]
     pub tolerance: Tolerance,
+    /// The most each of these counters may be in a captured frame.
+    /// `--bless` does not lift it.
+    #[serde(default)]
+    pub limits: BTreeMap<String, u64>,
+    /// Another scenario whose golden images this one must draw. It has no
+    /// golden of its own then, and its counters are only held to `limits`.
+    #[serde(default)]
+    pub golden_of: Option<String>,
 }
+
+/// The flags that [`Scenario::client_args`] sets.
+const OWN_FLAGS: [&str; 8] = [
+    "--headless",
+    "--scene",
+    "--frames",
+    "--size",
+    "--preset",
+    "--capture-frames",
+    "--capture",
+    "--replay",
+];
 
 impl Scenario {
     /// The client's arguments for this run, capturing into `out`.
@@ -43,8 +72,14 @@ impl Scenario {
             .map(String::from)
             .to_vec();
         args.push(self.frames.to_string());
-        args.push("--size".into());
-        args.push(format!("{}x{}", self.size.0, self.size.1));
+        if let Some((width, height)) = self.size {
+            args.push("--size".into());
+            args.push(format!("{width}x{height}"));
+        }
+        if let Some(preset) = &self.preset {
+            args.push("--preset".into());
+            args.push(preset.clone());
+        }
         if !frames.is_empty() {
             args.push("--capture-frames".into());
             args.push(frames.join(","));
@@ -55,6 +90,7 @@ impl Scenario {
             args.push("--replay".into());
             args.push(replay.clone());
         }
+        args.extend(self.args.iter().cloned());
         args
     }
 }
@@ -77,12 +113,15 @@ pub fn load_all(dir: &Path) -> Result<Vec<Scenario>, String> {
 }
 
 fn parse(text: &str) -> Result<Vec<Scenario>, String> {
-    ron::from_str(text).map_err(|e| e.to_string())
+    // `size: (960, 540)` instead of `size: Some((960, 540))`.
+    let options =
+        ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
+    options.from_str(text).map_err(|e| e.to_string())
 }
 
 fn validate(scenarios: &[Scenario]) -> Result<(), String> {
     let mut names = HashSet::new();
-    for scenario in scenarios {
+    for (index, scenario) in scenarios.iter().enumerate() {
         let name = &scenario.name;
         let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
         if name.is_empty() || !name.chars().all(plain) {
@@ -93,9 +132,44 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if !names.insert(name) {
             return Err(format!("two scenarios are called {name}"));
         }
-        // A replay captures with its own steps and checks with its asserts.
+        // A replay's own steps may capture. Without one, `verify` fails the run.
         if scenario.capture.is_empty() && scenario.replay.is_none() {
             return Err(format!("scenario {name} captures no frame"));
+        }
+        if scenario.size.is_some() == scenario.preset.is_some() {
+            return Err(format!(
+                "scenario {name} needs a size or a preset, and not both"
+            ));
+        }
+        if scenario.preset.is_some() && scenario.features.iter().any(|f| f == "editor") {
+            return Err(format!("scenario {name}: the editor takes no preset"));
+        }
+        let own = |arg: &&String| OWN_FLAGS.contains(&arg.split('=').next().unwrap_or_default());
+        if let Some(arg) = scenario.args.iter().find(own) {
+            return Err(format!("scenario {name}: {arg} has a field of its own"));
+        }
+        if let Some(other) = &scenario.golden_of {
+            // Earlier in the list and with the same build it also runs
+            // earlier, so `--bless` has written its golden by then.
+            let runs_before = |s: &&Scenario| {
+                s.name == *other && s.golden_of.is_none() && s.features == scenario.features
+            };
+            let Some(other) = scenarios[..index].iter().find(runs_before) else {
+                return Err(format!(
+                    "scenario {name} needs {other} before it, with the same features and a golden"
+                ));
+            };
+            // Said here because only Linux compares the images. Which frames
+            // a replay captures is not known yet.
+            let missing = |frame| !other.capture.contains(frame) && other.replay.is_none();
+            if (scenario.size, &scenario.preset) != (other.size, &other.preset)
+                || scenario.capture.iter().any(missing)
+            {
+                return Err(format!(
+                    "scenario {name} needs the size or preset of {} and frames that it captures",
+                    other.name
+                ));
+            }
         }
         if !(0.0..1.0).contains(&scenario.tolerance.fraction) {
             return Err(format!(
@@ -158,6 +232,22 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_takes_the_place_of_the_size_and_arguments_come_last() {
+        let text = ONE.replace(
+            "size: (960, 540),",
+            r#"preset: "floor", args: ["--dt", "0.5"], limits: {"triangles": 9},"#,
+        );
+        let scenarios = parse(&text).expect("parses");
+        assert_eq!(validate(&scenarios), Ok(()));
+        assert_eq!(scenarios[0].limits["triangles"], 9);
+        assert_eq!(
+            scenarios[0].client_args(Path::new("out/demo")).join(" "),
+            "--headless --scene scenes/demo.scene --frames 30 --preset floor \
+             --capture-frames 0,29 --capture out/demo --dt 0.5"
+        );
+    }
+
+    #[test]
     fn a_replay_drives_the_run_and_may_do_all_the_capturing() {
         let text = ONE.replace(
             "capture: [0, 29],",
@@ -173,6 +263,19 @@ mod tests {
     }
 
     #[test]
+    fn every_flag_a_scenario_sets_is_refused_as_an_argument() {
+        let mut scenario = parse(ONE).expect("parses").remove(0);
+        scenario.preset = Some("floor".into());
+        scenario.replay = Some("demo.replay.ron".into());
+        let mut set = scenario.client_args(Path::new("out/demo"));
+        set.retain(|arg| arg.starts_with("--"));
+        set.sort();
+        let mut refused = OWN_FLAGS;
+        refused.sort();
+        assert_eq!(set, refused);
+    }
+
+    #[test]
     fn bad_lists_are_refused() {
         let scenario = parse(ONE).expect("parses").remove(0);
         let with = |change: fn(&mut Scenario)| {
@@ -185,6 +288,40 @@ mod tests {
         assert!(with(|s| (s.name, s.capture) = ("b".into(), vec![])).contains("captures no frame"));
         assert!(with(|s| (s.name, s.capture) = ("b".into(), vec![30])).contains("only 30 frames"));
         assert!(with(|s| (s.name, s.tolerance.fraction) = ("b".into(), 1.0)).contains("share"));
-        assert_eq!(validate(&[scenario]), Ok(()));
+        assert!(with(|s| (s.name, s.size) = ("b".into(), None)).contains("a size or a preset"));
+        assert!(
+            with(|s| (s.name, s.preset) = ("b".into(), Some("floor".into()))).contains("not both")
+        );
+        assert!(
+            with(|s| (s.name, s.golden_of) = ("b".into(), Some("c".into()))).contains("needs c")
+        );
+        for arg in ["--size", "--frames=9"] {
+            let mut changed = scenario.clone();
+            changed.args = vec![arg.into(), "1".into()];
+            let refused = validate(&[changed]).expect_err("refused");
+            assert!(refused.contains("field of its own"), "{refused}");
+        }
+        // One that is compared with itself has no golden either.
+        assert!(
+            with(|s| (s.name, s.golden_of) = ("b".into(), Some("b".into()))).contains("needs b")
+        );
+
+        let mut other = scenario.clone();
+        (other.name, other.golden_of) = ("b".into(), Some("demo".into()));
+        assert_eq!(validate(&[scenario.clone(), other.clone()]), Ok(()));
+        let refused = validate(&[other.clone(), scenario.clone()]).expect_err("too late");
+        assert!(refused.contains("needs demo before it"), "{refused}");
+        let mut editor = other.clone();
+        editor.features = vec!["editor".into()];
+        let refused = validate(&[scenario.clone(), editor.clone()]).expect_err("refused");
+        assert!(refused.contains("same features"), "{refused}");
+        (editor.size, editor.preset) = (None, Some("floor".into()));
+        let refused = validate(&[editor]).expect_err("refused");
+        assert!(refused.contains("no preset"), "{refused}");
+        for (size, capture) in [((960, 541), vec![0]), ((960, 540), vec![1])] {
+            (other.size, other.capture) = (Some(size), capture);
+            let refused = validate(&[scenario.clone(), other.clone()]).expect_err("refused");
+            assert!(refused.contains("size or preset of demo"), "{refused}");
+        }
     }
 }

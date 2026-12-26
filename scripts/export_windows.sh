@@ -16,7 +16,7 @@ BIN_NAME="game"
 OUTPUT_DIR="build/export"
 PROFILE="release"
 TARGET="standalone"
-SERVER_URI="http://127.0.0.1:3000"
+SERVER_URI="http://127.0.0.1:3100"
 MODULE="rust-engine-dev"
 
 while [[ $# -gt 0 ]]; do

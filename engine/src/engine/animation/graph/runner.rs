@@ -312,9 +312,9 @@ pub struct ArmedIkChain {
 /// transform path accepts. Absent ⇒ no throttling: every machine evaluates
 /// its pose every frame (tests, tools, hosts that never insert it).
 ///
-/// Shadow-frustum note (v1): the directional light's VP is computed at
-/// packet-build time (`prepare_light_data`), *after* this system ran, and
-/// the shadow pass draws every caster unculled — there is no shadow frustum
+/// Shadow-frustum note (v1): the directional light's VP is computed on the
+/// render thread (`shadow_matrix`), *after* this system ran, and the shadow
+/// pass draws every caster unculled — there is no shadow frustum
 /// to test against here. So the significance inputs are camera distance +
 /// camera-frustum visibility, and an off-camera entity never freezes: it
 /// clamps to the slowest bucket so its shadow keeps moving.

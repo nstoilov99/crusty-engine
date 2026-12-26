@@ -2,8 +2,9 @@
 //!
 //! Starts SpacetimeDB unless it is running, publishes the server module and
 //! ends; the server stays until `cargo xtask host --stop`. Its port is not
-//! SpacetimeDB's own 3000: a server there has the user's login, which
-//! `server/publish.ps1` and the editor's listen server count on.
+//! SpacetimeDB's own 3000, where the user may run a server with their login.
+//! `scripts/host_local.ps1` and the editor (Listen Server, and MP Server in
+//! the build dialog) host with it too.
 
 use std::fs;
 use std::path::Path;
@@ -35,7 +36,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--module" => parsed.module = value()?.clone(),
             "--port" => {
                 let port = value()?;
-                parsed.port = port.parse().map_err(|_| format!("'{port}' is no port"))?;
+                let number = port.parse().ok().filter(|port| *port != 0);
+                parsed.port = number.ok_or(format!("'{port}' is no port"))?;
             }
             "--wipe" => parsed.wipe = true,
             "--stop" => parsed.stop = true,
@@ -79,6 +81,18 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let root = crate::project::root();
     // Not under the target directory: `cargo clean` must not delete players.
     let dir = root.join(".spacetime").join(args.port.to_string());
+    fs::create_dir_all(&dir).map_err(at(&dir))?;
+    // The editor can ask for a publish while another one runs. Held until this
+    // program ends.
+    let lock = dir.join("lock");
+    // Not `File::create`: Windows may refuse to truncate a file that is locked.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(at(&lock))?;
+    lock.lock().map_err(|e| format!("cannot lock: {e}"))?;
     let server = Server::new(dir, args.port);
     if args.stop {
         println!(
@@ -121,17 +135,14 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     {
         check(rows)?;
     }
-    server.publish(&root.join("server/game_module"), module, args.wipe)?;
+    server.publish_to_terminal(&root.join("server/game_module"), module, args.wipe)?;
     // The build id has a reducer of its own, because `init` does not run again.
     server.call(module, "set_build_id", &[])?;
     check(protocol()?)?;
     println!("'{module}' is published, protocol {spoken}.");
-    // Clients keep one login per module name, whatever the server. Without a
-    // name of its own this one would replace the login for another server.
-    println!(
-        "  join:  cargo run -p game_client -- --connect {url} {module} --net-id host-{}",
-        args.port
-    );
+    // As somebody else than the editor, which may be playing here too: the
+    // later one of two clients with one login puts the other out.
+    println!("  join:  cargo run -p game_client -- --connect {url} {module} --net-id player2");
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
         "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",
@@ -158,13 +169,31 @@ mod tests {
         assert!(client_protocol(crate::project::root()).expect("found") >= 7);
     }
 
+    /// Everything that names the local server without asking for it here. Not
+    /// project.ron and the layout: the editor saves other choices to them.
+    #[test]
+    fn every_default_is_this_server() {
+        let Args { port, module, .. } = args("").expect("valid");
+        for (file, port) in [
+            (
+                "game_shared/src/net/local.rs",
+                format!("127.0.0.1:{port}\""),
+            ),
+            ("scripts/export_windows.ps1", format!("127.0.0.1:{port}\"")),
+            ("scripts/export_windows.sh", format!("127.0.0.1:{port}\"")),
+            ("scripts/host_local.ps1", format!("$Port = {port}\n")),
+        ] {
+            let text = fs::read_to_string(crate::project::root().join(file)).expect(file);
+            let text = text.replace('\r', "");
+            assert!(text.contains(&port), "{file}: another port");
+            let module = format!("\"{module}\"");
+            assert!(text.contains(&module), "{file}: another database");
+        }
+    }
+
     #[test]
     fn arguments() {
         let default = args("").expect("valid");
-        assert_eq!(
-            (default.module.as_str(), default.port),
-            ("rust-engine-dev", 3100)
-        );
         assert!(!default.wipe && !default.stop);
         let all = args("--module test --port 3200 --wipe").expect("valid");
         assert_eq!(
@@ -174,6 +203,7 @@ mod tests {
         for wrong in [
             "--port",
             "--port x",
+            "--port 0",
             "--wipe --stop",
             "extra",
             "--module --delete-data=always",

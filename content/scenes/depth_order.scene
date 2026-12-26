@@ -1,0 +1,207 @@
+(
+    version: "1.0",
+    name: "Depth order",
+    entities: [
+        (
+            name: "Sun",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0101"),
+            components: [
+                (
+                    type: "DirectionalLight",
+                    direction: (0.4, 0.3, -0.85),
+                    color: (1.0, 1.0, 1.0),
+                    intensity: 1.0,
+                    shadow_enabled: true,
+                    shadow_bias: 0.005,
+                ),
+            ],
+        ),
+        (
+            name: "Main Camera",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0102"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-6.0, 0.0, 3.0),
+                    rotation: (0.0, 0.1736482, 0.0, 0.9848078),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Camera",
+                    fov: 60.0,
+                    near: 0.1,
+                    far: 1000.0,
+                    active: true,
+                    projection: "Perspective",
+                    clear_color: (0.1, 0.1, 0.15),
+                    priority: 0,
+                ),
+            ],
+        ),
+        (
+            name: "Floor",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0103"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, -0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (8.0, 8.0, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.55, 0.55, 0.55, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.8,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+            ],
+        ),
+        (
+            name: "Box",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0104"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.62, 0.5, 0.4, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.8,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+            ],
+        ),
+        (
+            name: "Particle in front",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0105"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-1.5, 0.4, 0.9),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "ParticleEffect",
+                    capacity: 256,
+                    emission_rate: 120.0,
+                    lifetime_min: 1000.0,
+                    lifetime_max: 1000.0,
+                    initial_velocity: (0.0, 0.0, 0.0),
+                    update_modules: [
+                        {"module": "ColorOverLife", "start": (0.04, 0.0, 0.0, 1.0), "end": (0.04, 0.0, 0.0, 1.0)},
+                        {"module": "SizeOverLife", "start": 0.5, "end": 0.5},
+                    ],
+                    soft_fade_distance: 0.0,
+                ),
+            ],
+        ),
+        (
+            name: "Particle behind",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0106"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (1.5, -0.6, 0.9),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "ParticleEffect",
+                    capacity: 256,
+                    emission_rate: 120.0,
+                    lifetime_min: 1000.0,
+                    lifetime_max: 1000.0,
+                    initial_velocity: (0.0, 0.0, 0.0),
+                    update_modules: [
+                        {"module": "ColorOverLife", "start": (0.0, 0.04, 0.0, 1.0), "end": (0.0, 0.04, 0.0, 1.0)},
+                        {"module": "SizeOverLife", "start": 1.2, "end": 1.2},
+                    ],
+                    soft_fade_distance: 0.0,
+                ),
+            ],
+        ),
+        (
+            name: "Soft particle in the floor",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0107"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 2.0, 0.1),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "ParticleEffect",
+                    capacity: 256,
+                    emission_rate: 120.0,
+                    lifetime_min: 1000.0,
+                    lifetime_max: 1000.0,
+                    initial_velocity: (0.0, 0.0, 0.0),
+                    update_modules: [
+                        {"module": "ColorOverLife", "start": (0.0, 0.0, 0.04, 1.0), "end": (0.0, 0.0, 0.04, 1.0)},
+                        {"module": "SizeOverLife", "start": 1.0, "end": 1.0},
+                    ],
+                    soft_fade_distance: 0.5,
+                ),
+            ],
+        ),
+        (
+            name: "Lines on the floor",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0108"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 0.01),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "ParticleEffect",
+                    emission_rate: 0.0,
+                    spawn_shape: {"shape": "Box", "half_extents": (1.5, 1.5, 0.0)},
+                    show_gizmos: true,
+                ),
+            ],
+        ),
+        (
+            name: "Lines under the floor",
+            guid: Some("8a5b7f0e-3c1d-4d0b-9e55-0b1f6f1c0109"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, -0.01),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "ParticleEffect",
+                    emission_rate: 0.0,
+                    spawn_shape: {"shape": "Box", "half_extents": (1.2, 1.2, 0.0)},
+                    show_gizmos: true,
+                ),
+            ],
+        ),
+    ],
+)

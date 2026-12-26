@@ -1,26 +1,29 @@
-# Publish the game module to a SpacetimeDB instance.
-# Prereq (local default): `spacetime start` running in another terminal.
-#   ./publish.ps1                          - incremental publish to local, keeps data
-#   ./publish.ps1 -Wipe                    - publish and clear all dev data
-#   ./publish.ps1 -Server <uri> -Module <name>  - remote/named target (M9 D3)
+# Publish the game module to a SpacetimeDB server elsewhere, with your login
+# (M9 D3). A local server is `cargo xtask host`.
+#   ./publish.ps1 -Server <uri> -Module <name>         - keeps data
+#   ./publish.ps1 -Server <uri> -Module <name> -Wipe   - clears all data
 param(
+    [Parameter(Mandatory)][string]$Server,
     [switch]$Wipe,
-    [string]$Server = "",
     [string]$Module = "rust-engine-dev"
 )
+
+# Not `$ErrorActionPreference = "Stop"`: to Windows PowerShell each line that
+# cargo writes to a piped stderr is an error.
+if (-not (Get-Command spacetime -ErrorAction SilentlyContinue)) {
+    Write-Error "the spacetime CLI is not found (install it: https://spacetimedb.com/install)"
+    exit 1
+}
 
 if ($Module -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') {
     Write-Error "invalid module name '$Module' (must match ^[a-z0-9]+(-[a-z0-9]+)*$)"
     exit 1
 }
 
-# Named even when local: the CLI's own default server can be Maincloud.
-$Target = if ($Server) { $Server } else { "http://127.0.0.1:3000" }
-$modArgs = @("publish", "--server", $Target, "--module-path", "$PSScriptRoot/game_module", $Module)
+# --yes skips the prompts about data loss and about a server that is not local
+# (M9.5: scripted Maincloud publish).
+$modArgs = @("publish", "--server", $Server, "--module-path", "$PSScriptRoot/game_module", $Module, "--yes")
 if ($Wipe) { $modArgs += "--delete-data=always" }
-# --yes: wipe skips the data-destruction prompt; non-local targets skip the
-# "publish to a non-local server?" prompt (M9.5: scripted Maincloud publish).
-if ($Wipe -or $Server) { $modArgs += "--yes" }
 & spacetime @modArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Error "spacetime publish failed (exit $LASTEXITCODE)"
@@ -29,7 +32,7 @@ if ($LASTEXITCODE -ne 0) {
 
 # M9 D4: `init` only runs on the first publish - stamp the build id every
 # time so Config tracks the deployed WASM. Soft stamp: failure is a warning.
-$callArgs = @("call", "--server", $Target, $Module, "set_build_id")
+$callArgs = @("call", "--server", $Server, $Module, "set_build_id")
 & spacetime @callArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Warning "set_build_id call failed (exit $LASTEXITCODE) - Config.build_id may be stale"
@@ -43,5 +46,5 @@ if ($wasm) {
 }
 
 # Explicit success: a warn-only set_build_id failure must not leak its exit
-# code to callers gating on $LASTEXITCODE (scripts/host_local.ps1).
+# code to the build dialog.
 exit 0

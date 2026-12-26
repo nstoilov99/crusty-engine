@@ -1,4 +1,5 @@
 use crate::engine::rendering::common::GpuAllocator;
+use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::format::Format;
@@ -70,4 +71,20 @@ pub fn create_shadow_sampler(
         },
     )
     .map_err(|e| e.into())
+}
+
+/// World to the clip space of the shadow map, for light that falls along
+/// `direction` (Y-up): a box of 100 m around the world's origin.
+pub fn shadow_matrix(direction: Vec3) -> Mat4 {
+    let direction = direction.normalize();
+    let distance = 100.0;
+    let half_size = 50.0;
+    let up = if direction.y.abs() > 0.99 {
+        Vec3::X
+    } else {
+        Vec3::Y
+    };
+    let view = Mat4::look_at_rh(-direction * distance, Vec3::ZERO, up);
+    let proj = Mat4::orthographic_rh(-half_size, half_size, -half_size, half_size, 0.1, 200.0);
+    proj * view
 }

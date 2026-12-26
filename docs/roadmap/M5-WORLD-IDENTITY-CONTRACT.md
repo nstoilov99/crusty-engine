@@ -74,7 +74,7 @@ Rule of thumb: `entity_id` answers "which entity", `generation` answers
 - Any incoming sample or event whose `(entity_id, generation)` is not
   currently live in `NetIndex` is dropped silently. This single rule kills
   the apply-after-despawn and stale-generation bug classes.
-- **Local-player exclusion**: the own player row (identified by
+- **Local-player exclusion**: the client's own `player` row (identified by
   `owner_identity == local Identity`) is NEVER proxied. The cache-diff
   skips it; instead it is *bound* to the pre-existing local player entity
   (which input drives directly in M5). The binding is registered in
@@ -188,7 +188,7 @@ same Identity keep acting. Sessions are therefore **logically revoked**:
   player row already holds a live session **overwrites** `session` with the
   new `ConnectionId` (last-wins). The old connection is not closed by the
   server; it is *revoked*: every session-scoped reducer rejects it (4.4).
-- **Session-replaced signal**: the revoked client observes its own player
+- **Session-replaced signal**: the revoked client observes its own `player`
   row's `session` change to a `ConnectionId` that is not its own (the row
   is in its permanent subscription). On seeing this it MUST stop sending,
   surface "session replaced on another connection", and disconnect itself.
@@ -199,7 +199,7 @@ same Identity keep acting. Sessions are therefore **logically revoked**:
 ### 4.4 Authorization: identity AND session
 
 Every client-callable, player-affecting reducer (`enter_world`,
-`submit_input`, future actions) MUST verify **both**:
+`submit_inputs`, future actions) MUST verify **both**:
 
 1. `ctx.sender == player.owner_identity` (ownership), and
 2. `ctx.connection_id == player.session` (active session)
@@ -228,20 +228,28 @@ them.
 
 ## 5. Input identity: epoch + sequence
 
-- The player row carries `epoch: u32` and `last_input_seq: u32`.
-- A non-idempotent `enter_world` (4.5) increments `epoch` and resets
-  `last_input_seq` to 0. The client learns its current `epoch` from its
-  own player row after the snapshot applies, and MUST NOT send input
+- Three rows make a player since M13.3, all under its `entity_id` and all
+  written in the same transaction when they change together: `player` (who it
+  is, `session`, `epoch`, hp, cell), `player_pos` (where it is, for everybody
+  near) and `own_player` (exact motion state and `last_applied_seq`, for its
+  owner).
+- The number seen last is that of the newest queued input, or
+  `last_applied_seq` when none is queued. A teleport or a death empties the
+  queue, so the numbers dropped with it count as new again.
+- A non-idempotent `enter_world` (4.5) increments `epoch`, empties the queue
+  and resets `last_applied_seq` to 0. The client learns its current `epoch` from its
+  own `player` row after the snapshot applies, and MUST NOT send input
   before then.
 - Client stamps each `ClientInput` with `(epoch, seq)`, `seq` starting at 1
   and strictly increasing within the session. The server accepts iff
-  `epoch` matches the row AND `seq > last_input_seq`; accepted input sets
-  `last_input_seq = seq`. Everything else (stale, duplicate, wrong-epoch)
-  is dropped silently — never an error, never a disconnect.
+  `epoch` matches the row AND `seq` is above the number seen last; an accepted
+  input is queued. Everything else (stale, duplicate, wrong-epoch)
+  is dropped silently — never an error, never a disconnect, and without
+  effect on the other inputs of the same call.
 - Gaps are legal (client coalesces). `u32` cannot wrap at ≤20 Hz within any
   plausible session; wrap is out of contract.
-- Replication of `(epoch, last_input_seq)` on the own-player row IS the
-  ack. M6's prediction buffer keys on it; M5 only displays it.
+- Replication of `player.epoch` and `own_player.last_applied_seq` IS the
+  ack, together with the motion state in `own_player`.
 - A failed reducer call client-side is dropped, not retried; the next
   input supersedes it.
 
@@ -277,7 +285,7 @@ them.
 4. **Names**: auto-generated with optional claim in `enter_world` (§4.2);
    account polish deferred to M9.
 5. **Tables**: `player` and `npc` stay separate (player-only columns:
-   session, epoch, input seq, owner). The shared allocator (§1.2) already
+   session, epoch, owner). The shared allocator (§1.2) already
    guarantees one ID namespace across both.
 
 ## 8. Invariants summary (test targets)
@@ -285,7 +293,7 @@ them.
 1. An `entity_id` is never reused (allocator monotonic, persisted).
 2. A sample stamped `(id, gen)` never mutates an entity whose live
    generation differs.
-3. Proxies never enter `.scene` files, and the own player row never
+3. Proxies never enter `.scene` files, and the client's own `player` row never
    produces a proxy (local-player exclusion, §2.1).
 4. Destroyed vs out-of-scope is always distinguishable within
    `TOMBSTONE_TTL`, generation-aware, even if destruction and tombstone-GC

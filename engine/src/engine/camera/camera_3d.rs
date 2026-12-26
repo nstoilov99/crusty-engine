@@ -1,3 +1,5 @@
+use super::{scene_projection, CameraView};
+use crate::engine::math::Frustum;
 use glam::{Mat4, Vec3};
 
 /// 3D perspective camera
@@ -45,19 +47,29 @@ impl Camera3D {
     }
 
     /// Creates perspective projection matrix (camera → clip space)
-    ///
-    /// Includes Vulkan Y-flip: Vulkan has Y-down in NDC space (Y=0 at top),
-    /// but glam's perspective_rh uses OpenGL conventions (Y=0 at bottom).
     pub fn projection_matrix(&self) -> Mat4 {
-        let mut proj = Mat4::perspective_rh(self.fov, self.aspect_ratio, self.near, self.far);
-        // Vulkan Y-flip: NDC Y is inverted compared to OpenGL
-        proj.y_axis.y *= -1.0;
-        proj
+        scene_projection(self.fov, self.aspect_ratio, self.near, self.far)
     }
 
     /// Combined view-projection matrix (optimization)
     pub fn view_projection_matrix(&self) -> Mat4 {
         self.projection_matrix() * self.view_matrix()
+    }
+
+    /// What the renderer needs of it for one frame
+    pub fn view(&self) -> CameraView {
+        CameraView {
+            position: self.position,
+            view: self.view_matrix(),
+            projection: self.projection_matrix(),
+            near: self.near,
+            far: self.far,
+        }
+    }
+
+    /// What the camera sees, for culling
+    pub fn frustum(&self) -> Frustum {
+        Frustum::from_view_projection(self.view_projection_matrix())
     }
 
     /// Orbits camera around target (for editor-style controls)
@@ -91,5 +103,20 @@ impl Camera3D {
         let offset = right * delta_x + up * delta_y;
         self.position += offset;
         self.target += offset;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frustum_ends_at_near_and_far() {
+        let mut camera = Camera3D::new(1920.0, 1080.0);
+        (camera.position, camera.target) = (Vec3::ZERO, Vec3::NEG_Z);
+        let frustum = camera.frustum();
+        let sees = |distance: f32| frustum.contains_point(Vec3::new(0.0, 0.0, -distance));
+        assert!(sees(0.1001) && sees(999.999));
+        assert!(!sees(0.0999) && !sees(1000.001) && !sees(-1.0));
     }
 }

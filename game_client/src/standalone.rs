@@ -9,7 +9,7 @@ use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{TransformCache, TransformPropagationSystem};
+use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::input::action_state::ActionState;
@@ -44,6 +44,10 @@ pub struct StandaloneApp {
     post_processing: rust_engine::engine::rendering::rendering_3d::PostProcessingSettings,
     /// `--camera-path`, and the seconds one frame advances it by.
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
+    /// `--bench-world`.
+    bench_world: usize,
+    /// `--offset`.
+    offset: glam::Vec2,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub game_world: GameWorld,
@@ -419,6 +423,8 @@ impl StandaloneApp {
             output: start.into_output(&renderer),
             post_processing,
             camera_path,
+            bench_world: headless.map_or(0, |o| o.bench_world),
+            offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
             game_world,
@@ -514,6 +520,17 @@ impl StandaloneApp {
         // resolution below so their paths resolve with the scene's.
         if self.stress_anim > 0 {
             crate::bench::spawn_stress_characters(self.game_world.hecs_mut(), self.stress_anim);
+        }
+        if self.bench_world > 0 {
+            let world = self.game_world.hecs_mut();
+            crate::bench_world::spawn(world, &self.asset_manager, self.bench_world)?;
+        }
+        if self.offset != glam::Vec2::ZERO {
+            // Its cells are baked where they stand.
+            if report.disabled.is_none() {
+                return Err("--offset: cannot move a scene that streams its cells".into());
+            }
+            move_scene(self.game_world.hecs_mut(), self.offset);
         }
 
         // Content moment (39.8 ruling §5.5): physics registration + plugin
@@ -691,11 +708,10 @@ impl StandaloneApp {
         // mesh path culls with; absent ⇒ machines evaluate at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
-            use rust_engine::engine::math::Frustum;
             let cam = &self.renderer.camera_3d;
             self.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: Frustum::from_view_projection(cam.view_projection_matrix()),
+                frustum: cam.frustum(),
             });
         }
 
@@ -852,7 +868,7 @@ impl StandaloneApp {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let palette_frame = render_loop::prepare_mesh_data(
+        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
             self.game_world.hecs(),
             &self.asset_manager,
             &self.renderer,
@@ -863,8 +879,10 @@ impl StandaloneApp {
             self.frame_number,
             &self.default_material_set,
             &self.materials.cache,
+            self.output.captures(self.frame_number),
         );
-        let light_data = render_loop::prepare_light_data(self.game_world.hecs(), &self.renderer);
+        self.output.set_visible_fingerprint(visible_fingerprint);
+        let light_data = render_loop::prepare_light_data(self.game_world.hecs());
 
         {
             let tc = self
@@ -880,18 +898,13 @@ impl StandaloneApp {
             );
         }
 
-        let view_proj = self.renderer.camera_3d.view_projection_matrix();
-        let camera_pos = self.renderer.camera_3d.position;
-
         let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
         let mut packet = FramePacket::build_standalone(
             std::mem::take(&mut self.mesh_data_buffer),
             std::mem::take(&mut self.shadow_caster_buffer),
             light_data,
-            view_proj,
-            camera_pos,
-            (self.renderer.camera_3d.near, self.renderer.camera_3d.far),
+            self.renderer.camera_3d.view(),
             false,
             debug_draw_data,
             [size.width, size.height],
@@ -992,5 +1005,30 @@ impl crate::replay::Host for StandaloneApp {
         return Some(&mut self.hud);
         #[cfg(not(feature = "hud"))]
         None
+    }
+}
+
+/// `--offset`: move everything that stands on its own; what hangs on it
+/// follows.
+fn move_scene(world: &mut hecs::World, by: glam::Vec2) {
+    for (_, transform) in world.query_mut::<&mut Transform>().without::<&Parent>() {
+        transform.position += by.extend(0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Vec2, Vec3};
+
+    #[test]
+    fn an_offset_moves_roots_and_carries_their_children() {
+        let mut world = hecs::World::new();
+        let root = world.spawn((Transform::new(Vec3::ONE),));
+        let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
+        move_scene(&mut world, Vec2::new(4000.0, -8.0));
+        let at = |e| world.get::<&Transform>(e).expect("a transform").position;
+        assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
+        assert_eq!(at(child), Vec3::X);
     }
 }

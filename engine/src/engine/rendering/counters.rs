@@ -3,17 +3,39 @@ use crate::engine::physics::PhysicsWorld;
 use hecs::World;
 use std::sync::Arc;
 
-/// Per-frame rendering statistics collected during the geometry pass.
+/// What one frame drew.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RenderCounters {
-    /// Number of draw calls submitted this frame.
+    /// Draw calls for meshes, of both passes below.
     pub draw_calls: u32,
-    /// Total triangles submitted this frame.
+    /// Triangles that the geometry pass drew.
     pub triangles: u32,
     /// Number of material transitions during geometry submission.
     pub material_changes: u32,
-    /// Number of entities that passed visibility checks and were rendered.
+    /// Instances that the geometry pass drew: what the camera's culling left.
     pub visible_entities: u32,
+    /// Draws of the geometry pass whose arguments the CPU wrote.
+    #[serde(default)]
+    pub geometry_direct_draws: u32,
+    /// Draws of the geometry pass whose arguments the GPU wrote.
+    #[serde(default)]
+    pub geometry_indirect_draws: u32,
+    /// Draws of the shadow pass whose arguments the CPU wrote.
+    #[serde(default)]
+    pub shadow_direct_draws: u32,
+    /// Draws of the shadow pass whose arguments the GPU wrote.
+    #[serde(default)]
+    pub shadow_indirect_draws: u32,
+    /// Instances that the shadow pass drew.
+    #[serde(default)]
+    pub shadow_instances: u32,
+    /// Triangles that the shadow pass drew.
+    #[serde(default)]
+    pub shadow_triangles: u32,
+    /// Which instances the camera saw, and with which meshes: equal for the
+    /// same set in any order. Only a captured frame has it, others have 0.
+    #[serde(default)]
+    pub visible_fingerprint: u64,
     /// Bytes of the buffers and images the engine holds on the GPU.
     #[serde(default)]
     pub gpu_memory_bytes: u64,
@@ -32,6 +54,13 @@ impl RenderCounters {
             "triangles" => self.triangles.into(),
             "material_changes" => self.material_changes.into(),
             "visible_entities" => self.visible_entities.into(),
+            "geometry_direct_draws" => self.geometry_direct_draws.into(),
+            "geometry_indirect_draws" => self.geometry_indirect_draws.into(),
+            "shadow_direct_draws" => self.shadow_direct_draws.into(),
+            "shadow_indirect_draws" => self.shadow_indirect_draws.into(),
+            "shadow_instances" => self.shadow_instances.into(),
+            "shadow_triangles" => self.shadow_triangles.into(),
+            "visible_fingerprint" => self.visible_fingerprint,
             "gpu_memory_bytes" => self.gpu_memory_bytes,
             _ => return None,
         })
@@ -77,6 +106,13 @@ mod tests {
             triangles: 2,
             material_changes: 3,
             visible_entities: 4,
+            geometry_direct_draws: 5,
+            geometry_indirect_draws: 6,
+            shadow_direct_draws: 7,
+            shadow_indirect_draws: 8,
+            shadow_instances: 9,
+            shadow_triangles: 10,
+            visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
         };
         let RenderCounters {
@@ -84,6 +120,13 @@ mod tests {
             triangles,
             material_changes,
             visible_entities,
+            geometry_direct_draws,
+            geometry_indirect_draws,
+            shadow_direct_draws,
+            shadow_indirect_draws,
+            shadow_instances,
+            shadow_triangles,
+            visible_fingerprint,
             gpu_memory_bytes,
         } = counters.clone();
         for (name, value) in [
@@ -91,6 +134,13 @@ mod tests {
             ("triangles", u64::from(triangles)),
             ("material_changes", u64::from(material_changes)),
             ("visible_entities", u64::from(visible_entities)),
+            ("geometry_direct_draws", geometry_direct_draws.into()),
+            ("geometry_indirect_draws", geometry_indirect_draws.into()),
+            ("shadow_direct_draws", shadow_direct_draws.into()),
+            ("shadow_indirect_draws", shadow_indirect_draws.into()),
+            ("shadow_instances", shadow_instances.into()),
+            ("shadow_triangles", shadow_triangles.into()),
+            ("visible_fingerprint", visible_fingerprint),
             ("gpu_memory_bytes", gpu_memory_bytes),
         ] {
             assert_eq!(counters.get(name), Some(value), "{name}");

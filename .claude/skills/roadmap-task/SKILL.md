@@ -23,8 +23,8 @@ A roadmap task runs claim → plan → packages → close-out. Everything lives 
    the status board's **Claimed** column and name any hot-path PR you will
    need.
 
-**If the milestone is still an outline** (M14 and later), expand it first, in
-`ROADMAP.md`, to the level of M11–M13: tasks with goal, scope, out of scope,
+**If the milestone is still an outline** (M15 and later), expand it first, in
+`ROADMAP.md`, to the level of M11–M14: tasks with goal, scope, out of scope,
 dependencies, acceptance and how to verify. Open that as a docs-only PR, run
 the `council` skill on it, and merge it before any code PR. You may tighten a
 gate; loosening or replacing one needs the owner's approval in that PR.

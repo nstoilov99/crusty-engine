@@ -183,6 +183,21 @@ let sun = DirectionalLight {
 };
 ```
 
+### The Scene's Depth Is Reversed (M14.2)
+
+- **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass
+  that tests against it takes `SCENE_DEPTH_NEARER` or
+  `SCENE_DEPTH_NEARER_OR_EQUAL` (`rendering/common`), never `CompareOp::Less`;
+  `DepthState::simple()` is `Less`. A depth bias that pushes away is negative.
+- **Every camera that draws the scene uses `camera::scene_projection`.** With
+  the default planes (0.1 and 1,000 m), a step of the old depth was 15 cm at 500 m, and
+  far boxes were drawn over nearer ones.
+- **In a shader** greater is nearer, and the distance along the view is
+  `near * far / (near + (far - near) * depth)`.
+- **Not reversed,** because nothing else reads their depth: the shadow map, the
+  thumbnails and the mesh, animation and blend-space previews. The transform
+  gizmo has no depth buffer and its library wants a usual projection.
+
 ## Editor Patterns
 
 ### Panel State
@@ -355,6 +370,8 @@ f32. Never "simplify" the cast path back to f32.
 Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
 capsule's contact is measured from its core segment, less the radius, because
 the normal of an overlap is unreliable where triangles meet.
+
+### Character motion: keep a gap (`motion::step`)
 
 **A cast that starts in touch with a surface is blocked at once, in every
 direction**, also away from it. So a character must keep a gap: `motion::step`
@@ -727,8 +744,8 @@ pub struct EntityRef {
   for both feature sets before estimating a lint fix.
 - **Linux cannot lint `cfg(windows)` code.** After fixing a lint, search for
   the same pattern in the Windows-gated files (`editor/desktop_sampler.rs`,
-  `editor/relaunch.rs`, `utils/atomic_file.rs`, the `powershell` blocks in
-  the benchmark code). Only the Windows job proves them.
+  `editor/relaunch.rs`, `utils/atomic_file.rs`). Only the Windows job proves
+  them.
 - **The compiler version is in `rust-toolchain.toml` and nowhere else.** CI
   runs `rustup toolchain install`, which reads it. To upgrade, change
   `channel` in a PR of its own and fix the lints the new clippy adds. Do not
@@ -831,6 +848,11 @@ pub struct EntityRef {
 - **Add a scenario** to your track's file in `tests/visual/`, run
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
+- **`--bless` does not get past everything.** A counter above its scenario's
+  `limits`, an image that differs from the scenario in `golden_of`, and whatever
+  differs from `tests/visual/pre-m14/` still fail. That folder holds what the
+  renderer drew before M14, within 2 per channel and 0.05% of the pixels, and
+  counters that M14 must not change. Nothing writes there.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the
@@ -874,6 +896,12 @@ pub struct EntityRef {
   `ci_local.ps1` runs it on the developer's own GPU (equal on an RTX 5080,
   2026-12-26): a counter that differs there is a counter to fix, not a
   golden to fork.
+- **`visible_fingerprint` says whether the same things are in view.** It is a
+  sum over the entity, mesh path and submesh of everything the camera's
+  culling let through, so neither the draw order nor the way draws are put
+  together changes it. When it changes and nothing in the scene did, culling
+  did. Another component or entity in the scene can change entity ids, and
+  with them the number.
 - **Where images are not compared, a capture must still be drawn.** Off
   Linux `verify` checks that each captured frame has the scenario's size
   and is not one colour. Counters come from the CPU side of the renderer,
@@ -1100,7 +1128,7 @@ pub struct EntityRef {
   quiet, and the process exits by itself. It compares no image and uses the
   real clock, so it says nothing about what was drawn: that is `verify`.
 - **It is not a replay.** `--smoke` refuses `--headless`, `--replay`,
-  `--connect`, `--benchmark` and `--bench-secs`. Input in a window is still tested by
+  `--connect` and `--bench-secs`. Input in a window is still tested by
   hand.
 - **A failure inside the render thread must go through `fault!`.** No
   logger is installed, so a bare `log::error!` there reaches nobody, and
@@ -1183,7 +1211,8 @@ pub struct EntityRef {
 ## Benchmark Gotchas (M11.6)
 
 - **Run it.** `cargo xtask bench` builds the release client (minutes the
-  first time) and runs every scene of `benchmarks/scenes.ron` 15 times. It
+  first time) and runs every scene of `benchmarks/scenes.ron` 15 times, about
+  14 minutes on the RTX 5080. It
   exits 0 when nothing is over a limit or nothing could be compared, 1 when
   something got slower, 2 when it could not measure. `--check` turns "not
   compared" into 2. The raw runs and `report.json` are in `target/bench/`.
@@ -1223,6 +1252,28 @@ pub struct EntityRef {
   update or a changed scene, `--bless` again, in a commit that says so. Only an RTX 5080 can.
 - **A timed run records no UI tree**, so a bench replay can send keys but
   cannot name a widget.
+
+## Renderer Comparison Gotchas (M14.1)
+
+- **The bench worlds are frozen until M14 is closed.** The generator, the
+  files in `content/scenes/bench/`, both camera paths and the generator's
+  fixed `SEED` (not `--seed`) decide what the old renderer's numbers mean. Change one and the
+  comparison is with something else; a test pins the world's hash.
+- **When Mesa changes, `tests/visual/pre-m14/` is made again from the tag
+  `pre-m14`**, never from the current renderer: check the tag out in a
+  worktree, run `cargo xtask verify --bless` there on the new driver, and
+  copy the images of the scenarios that `pre-m14/` holds from that
+  worktree's `golden/`. That bless may end with 1, because the folder it
+  replaces no longer matches. The counters there stay.
+- **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
+  compares it with stored depth, where 0.025 is a long way.
+  `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
+  holds SSAO to something: without it 0.4% of the pixels are off by more than
+  2, eight times the tolerance.
+- **Compare record time in one session.** Build and measure the tag twice
+  beside the new renderer; the committed baseline is for `bench --check`.
+- **A frame of `bench_100k` takes about half a second** in a debug build on
+  lavapipe, most of it shadows. Keep the captured frames few.
 
 ## Build Directory Gotchas (M12.2)
 
@@ -1267,6 +1318,18 @@ pub struct EntityRef {
   GTX 1060 makes at most 4,000 samplers.** `renderer.gpu.caps` has both
   limits. Its texture count is an upper bound: before sizing a bindless array,
   ask `Device::descriptor_set_layout_support` about the real layout.
+- **Memory the CPU writes is not written again while a queued packet or a
+  frame on the GPU can still read it:** uniforms, instances, staging memory,
+  material parameters. Make a new buffer, or a ring of regions. How many depends
+  on who writes. The render thread needs one for each of its 3 fence slots,
+  because it frees a slot before it records into it. The main thread needs one
+  more, like the palette ring's 4: a slot is freed only when the next packet
+  arrives, and with 3 regions the main thread would wait for a packet it has
+  not sent yet. Nothing reports a mistake. The render
+  thread signals a frame finished right after the flush, so vulkano sees no
+  conflict although the GPU still reads, and a headless run waits for each
+  frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
+  or a broken mesh. Test the code that hands out the regions.
 
 ## Local Server Gotchas (M12.5)
 
@@ -1277,13 +1340,19 @@ pub struct EntityRef {
   the checkout; removing a worktree removes it.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
-- **Its server accepts no login of another one.** `server/publish.ps1`,
-  `scripts/host_local.ps1` and the editor's listen server use your normal
-  login and a server on port 3000; against this one they get a 401. Publish
-  again with `cargo xtask host`.
-- **A client keeps one login per module name, whatever the server**, and
-  deletes it when a server refuses it. Join with `--net-id`, as the printed
-  command does, or the login for another server's module of that name is gone.
+- **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
+  Listen Server, and MP Server in the build dialog when its address is this
+  machine. `server/publish.ps1` is for a server elsewhere.
+- **Its server accepts no login of another one.** A `spacetime` command with
+  your normal login gets a 401. An editor layout saved before this may still
+  name port 3000: that starts a second server there, or fails if one of yours
+  is on it. Set the port to 3100 in the play settings.
+- **A client keeps one login per module name and local port**, and one for all
+  servers elsewhere (`credentials_key` in `game_client_net`); `--net-id <name>`
+  keeps a separate one. Two clients with one login put each other out of the
+  world, the editor included: give a second one a `--net-id`. When a server refuses it, the client takes a new one
+  and is a new player there. So two checkouts that take turns on one port lose
+  each other's players: give one of them another `--port`.
 - **On Windows a child inherits handles you never see.** cargo passes its own
   output on beside the copies xtask uses, so a server that is to stay must get
   none of them (`detach` in `spacetime.rs`), or whoever reads the output waits
@@ -1297,14 +1366,95 @@ pub struct EntityRef {
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
   game_client_net/src/module_bindings`.
-- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module` and
-  `game_client_net`, run `cargo update -p spacetimedb --precise <version>` in
-  the first and `-p spacetimedb-sdk` in the root, install that CLI, regenerate
-  the bindings, and run the live tests in
-  `game_client_net/tests/acceptance.rs`.
+- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module`, both
+  modules of `server/idc_check` and `game_client_net`. Run
+  `cargo update -p spacetimedb --precise <version>` in the first three and
+  `-p spacetimedb-sdk` in the root. Install that CLI, regenerate the bindings,
+  and run `cargo xtask idc-check` and the live tests in
+  `game_client_net/tests/acceptance.rs`. An xtask test finds a missed version.
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
+- **Removing or changing a column needs `--wipe`.** SpacetimeDB cannot carry the
+  old rows over and refuses the publish.
+- **`held_intent` is the list of players online**, one row each, dead ones
+  included. Loops about players go through it: `player` keeps everybody who ever
+  played.
+- **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
+  queued or held. Code that moves a player or the ground under one must say so:
+  set `grounded` to false, give a velocity, or reset the row with
+  `stop_and_settle`, which allows a second to settle.
+
+## Replication Cost Gotchas (M13.3)
+
+- **A transaction that changes a public row sends a message to every client that
+  sees the row**, however small the change. In a crowd of 250 that is 250
+  messages. What happens per input must not touch a public row that others
+  subscribe to; what happens per tick belongs in one transaction, `move_tick`.
+- **An update carries the old and the new row in full.** So a player is three
+  rows, by who needs it and how often: `player` (rarely changes), `player_pos`
+  (34 bytes, 20 times a second, for everybody near) and `own_player` (exact
+  motion state, ack, mana, for its owner). A new field goes into the one whose
+  readers need it, and never into `player_pos` without a look at hotspot-250.
+- **The simulation runs on `own_player`, never on `player_pos`**, which is
+  rounded to 1/1024 m. `write_motion` writes both.
+- **`own_player` is not secret.** Clients subscribe to their own row, but could
+  ask for another. Nothing private goes in there.
+- **Join a player's rows inside the row callbacks**, where the client's cache
+  shows exactly the state of that transaction. Joined at the end of a frame, a
+  position from before a respawn gets the new life.
+- **The client turns off two defaults of the SDK.** Compression is done anew for
+  each client and message, and costs a busy area more time than all the rest.
+  "Confirmed reads" hold each update back until it is on the server's disk.
+  Without them a client may have seen the last moment before a server crash,
+  which is then lost; it gets the kept state when it connects again.
+
+## Server Gate Gotchas (M13.1)
+
+- **`cargo xtask server-gate` measures the server.** Each scenario gets a new
+  server on port 3190 with a new database and 2,000 offline players, 60 s to
+  warm up, and one window of 10 minutes. `--minutes 1 uniform-250` is a quick look,
+  `hotspot-150` another crowd, `--offline 0` a database without old players,
+  `--runs 3 --soak` the whole gate. The numbers also go to
+  `<target>/server-gate/report.json`, and the server's and the bots' files of
+  the last run stay beside it in `run/`.
+- **Build nothing beside it**, in no other checkout or session either: a
+  compiler makes the ticks three to five times slower. A run is **void**, and
+  says nothing about the server, when other programs used more than half a core
+  in some minute or the bots sent more than 1% of their inputs late.
+- **"inputs of all bots" falls when the server lets players in slowly** or
+  drops them: a bot has inputs due only while it is alive in the world. Below
+  90% (churn 75%, because it is away part of the time) the run fails, since the
+  server had less to do than the scenario says.
+- **One thread plays five bots.** 50 bots on one thread could not read what a
+  crowd of 250 sends, and that looks like a slow server. For the same reason
+  they take no world events (`SpacetimeNetClient::without_world_events`) and read the
+  client's tables.
+- **A server that cannot send as fast as it must keeps the rest in memory**,
+  without limit: about 13 GiB a minute with 250 players in one place. The
+  command stops a run at 16 GiB, prints what it has and fails it. Round trips
+  read "nothing measured" there, because no ping comes back in 2 s.
+- **The tick time is a line in the module's log** (`Timing span "move_tick"`),
+  and ticks per second are its lines counted: SpacetimeDB skips a tick it is
+  late for. `move_tick` writes none while nobody is online, so an idle
+  server's log does not grow.
+- **"Predictions corrected" compares the client with the server.** The bots run
+  the game's own prediction (`game_client_net::prediction`), one step per input.
+  A state from the server that is more than 1 cm off counts, and "corrected by"
+  is how far the newest predicted position jumped. "Moves without an input" are
+  the usual reason: the input came after its tick, so the server repeated the
+  last one, and at 4 m/s that is a jump of 0.2 m. When the server lags by more
+  than 2 s, as in a hotspot it cannot serve, both read about 100%.
+- **Ticks that get slower over a long run can come from the bots.** Look at where
+  they stand before looking for a leak: when half of them were stuck on slopes, a
+  tick took 9 ms instead of 6, because a blocked step costs twice as much.
+- **To split a tick into our code and the database**, profile the server
+  (`sudo perf record -g -p <pid>`) and take the samples of the thread `wasm-…`. Fold
+  their times over the tick's 50 ms and keep the densest 6 ms: that is the tick, the
+  rest is mostly the players' input calls. Our code is the frames in
+  `perf-<pid>.map`; libc shows as `[unknown]` as well, so go by the file.
+- **`seed_offline_players` works for the database's owner only** and adds
+  players that nobody can log in as. Use it on throwaway databases.
 
 ## Performance Gotchas
 

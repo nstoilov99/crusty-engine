@@ -16,9 +16,8 @@ layout(location = 1) in vec2 frag_uv;
 layout(location = 0) out vec4 out_color;
 
 float linearize_depth(float ndc_z, float near, float far) {
-    // Vulkan forward-Z [0, 1] NDC -> view-space depth.
-    // ndc_z = 0 -> near; ndc_z = 1 -> far.
-    return (near * far) / (far - (far - near) * ndc_z);
+    // Reversed depth -> distance along the view: 1 -> near, 0 -> far.
+    return (near * far) / (near + (far - near) * ndc_z);
 }
 
 void main() {
@@ -32,7 +31,7 @@ void main() {
     // The plankton pass composites into HDR without a hardware depth attachment,
     // so manually reject particles hidden behind opaque G-buffer geometry.
     const float depth_epsilon = 0.00001;
-    if (scene_ndc_z + depth_epsilon < particle_ndc_z) {
+    if (scene_ndc_z > particle_ndc_z + depth_epsilon) {
         discard;
     }
 

@@ -363,6 +363,9 @@ impl RenderThread {
                     break;
                 }
             };
+            // For `record_ms`. An offscreen frame waits for nothing before it is
+            // submitted: no image to acquire, no fence of an older frame.
+            let received = std::time::Instant::now();
             ack.response = matches!(output, Target::Offscreen { .. }).then_some(&response);
             ack.frame_number = packet.frame_number;
             crate::profile_scope!("render_frame");
@@ -575,7 +578,6 @@ impl RenderThread {
                 continue;
             }
 
-            let recording = std::time::Instant::now();
             // Submitted first, so recorded first: it empties the timer.
             let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
                 Ok(start) => start,
@@ -599,10 +601,7 @@ impl RenderThread {
                             &packet.light_data,
                             render_target,
                             packet.grid_visible,
-                            packet.view_proj,
-                            packet.camera_pos,
-                            packet.camera_near,
-                            packet.camera_far,
+                            &packet.camera,
                             &packet.debug_draw,
                             &packet.post_processing,
                             &packet.plankton_emitters,
@@ -665,7 +664,6 @@ impl RenderThread {
                         #[cfg(feature = "editor")]
                         cbs.extend(packet.crusty_preview_cbs.iter().cloned());
                         cbs.extend(ui_cbs);
-                        let recorded = recording.elapsed();
 
                         let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future);
                         for cb in cbs {
@@ -686,7 +684,7 @@ impl RenderThread {
                                 &output,
                                 deferred_renderer.render_counters(),
                                 None,
-                                recorded,
+                                received,
                             );
                             continue;
                         };
@@ -757,10 +755,7 @@ impl RenderThread {
                         &packet.light_data,
                         render_target,
                         packet.grid_visible,
-                        packet.view_proj,
-                        packet.camera_pos,
-                        packet.camera_near,
-                        packet.camera_far,
+                        &packet.camera,
                         &packet.debug_draw,
                         &packet.post_processing,
                         &packet.plankton_emitters,
@@ -817,7 +812,6 @@ impl RenderThread {
                 if let Some(cb) = crusty_cb {
                     cbs.push(cb);
                 }
-                let recorded = recording.elapsed();
 
                 let mut future: Option<Box<dyn GpuFuture>> = Some(acquire_future);
                 for cb in cbs {
@@ -838,7 +832,7 @@ impl RenderThread {
                         &output,
                         deferred_renderer.render_counters(),
                         timer.as_ref(),
-                        recorded,
+                        received,
                     );
                     continue;
                 };
@@ -1035,7 +1029,7 @@ impl FrameAck<'_> {
         output: &Target,
         counters: &RenderCounters,
         timer: Option<&GpuTimer>,
-        record: std::time::Duration,
+        received: std::time::Instant,
     ) {
         let (
             Some(future),
@@ -1052,6 +1046,7 @@ impl FrameAck<'_> {
             let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
             future.then_signal_fence_and_flush()
         };
+        let record = received.elapsed();
         if let Err(e) = fence
             .map_err(|e| format!("flush failed: {:?}", e))
             .and_then(|f| f.wait(None).map_err(|e| format!("wait failed: {:?}", e)))
@@ -1322,8 +1317,7 @@ mod tests {
         FramePacket::build_standalone(
             Vec::new(),
             Vec::new(),
-            crate::engine::rendering::rendering_3d::LightUniformData {
-                camera_position: [0.0; 3],
+            crate::engine::rendering::rendering_3d::SceneLight {
                 shadow_bias: 0.005,
                 directional_light_dir: [0.0, -1.0, -1.0],
                 shadow_enabled: 0.0,
@@ -1331,11 +1325,8 @@ mod tests {
                 directional_light_intensity: 1.0,
                 ambient_color: [0.1; 3],
                 ambient_intensity: 0.3,
-                light_vp: glam::Mat4::IDENTITY.to_cols_array_2d(),
             },
-            glam::Mat4::IDENTITY,
-            glam::Vec3::ZERO,
-            (0.1, 100.0),
+            crate::engine::camera::Camera3D::new(64.0, 48.0).view(),
             false,
             crate::engine::debug_draw::DebugDrawData::empty(),
             [64, 48],

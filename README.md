@@ -20,7 +20,7 @@ cargo run -p game_client --features editor                           # editor
 cargo run -p game_client                                             # standalone game
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene     # standalone, offline scene
 cargo run -p game_client -- --import-anim <src.fbx> <out.anim> --import-scale 0.01
-cargo run -p game_client --release -- --benchmark                    # benchmark runner (docs/FLAGS.md)
+cargo xtask bench                                                    # frame times against the baseline (docs/FLAGS.md)
 ```
 
 Full local CI gate (what GitHub Actions runs on a PR labelled `run-ci`): `pwsh scripts/ci_local.ps1`
@@ -28,7 +28,7 @@ or `bash scripts/ci_local.sh`; `-Quick` / `--quick` for check + clippy + fmt.
 
 Multiplayer: `cargo xtask host` starts a local server and prints how to join
 it. Packaged, on Windows: `scripts/export_windows.ps1` then `scripts/host_local.ps1`
-(another local server, on port 3000 with your own login, + exported client). See `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
+(the same server + the exported client). See `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 
 ## Workspace
 

@@ -10,7 +10,7 @@ cargo run -p game_client --features editor                           # editor
 cargo run -p game_client                                             # standalone (default scene, HUD)
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene     # standalone, offline demo (WASD, Shift, Space, mouse orbit)
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene --stress-anim 300   # 300 animated characters
-cargo run -p game_client --release -- --benchmark --uncapped --warmup=100 --samples=500   # benchmark runner → benchmarks/
+cargo xtask bench                                                    # frame times against the baseline
 ```
 
 Editor demo path: open `scenes/locomotion_demo.scene` → F5 plays, Escape/F1
@@ -18,7 +18,7 @@ releases the mouse. Flags: `docs/FLAGS.md`.
 
 Local server (needs the `spacetime` CLI): `cargo xtask host`, which prints the
 command that joins it. Packaged multiplayer loop on Windows:
-`scripts/export_windows.ps1` then `scripts/host_local.ps1` (publishes the module to a local SpacetimeDB
+`scripts/export_windows.ps1` then `scripts/host_local.ps1` (the same server,
 and launches the exported client); `scripts/smoke_packaged.ps1` is the
 deterministic packaged smoke test. Runbook: `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 

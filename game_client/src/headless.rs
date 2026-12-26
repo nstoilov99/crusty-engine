@@ -19,6 +19,7 @@
 
 use crate::bench::arg_value;
 use crate::replay::Replay;
+use glam::Vec2;
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
 use rust_engine::engine::rendering::frame_packet::FrameOutput;
@@ -35,11 +36,11 @@ use std::time::Instant;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
-/// Flags that mean nothing with a window. `--seed` is not here: the
-/// windowed benchmark (`--benchmark --seed N`) has a flag of that name.
+/// Flags that mean nothing with a window.
 const HEADLESS_ONLY: &[&str] = &[
     "--frames",
     "--dt",
+    "--seed",
     "--size",
     "--capture",
     "--capture-frames",
@@ -48,10 +49,18 @@ const HEADLESS_ONLY: &[&str] = &[
     "--timings",
     "--preset",
     "--camera-path",
+    "--bench-world",
+    "--offset",
 ];
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
-const STANDALONE_ONLY: &[&str] = &["--timings", "--preset", "--camera-path"];
+const STANDALONE_ONLY: &[&str] = &[
+    "--timings",
+    "--preset",
+    "--camera-path",
+    "--bench-world",
+    "--offset",
+];
 
 #[derive(Debug, Clone)]
 pub struct HeadlessOptions {
@@ -81,6 +90,12 @@ pub struct HeadlessOptions {
     /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub camera_path: Option<PathBuf>,
+    /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub bench_world: usize,
+    /// `--offset`: how far to move the scene, in metres along X and Y.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub offset: Vec2,
 }
 
 /// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
@@ -168,6 +183,18 @@ impl HeadlessOptions {
         if timings.is_some() && arg_value(args, "--dump-ui").is_some() {
             return Err("--timings: a timed run records no UI for --dump-ui".into());
         }
+        let offset = match arg_value(args, "--offset") {
+            Some(v) => v
+                .split_once(',')
+                .and_then(|(x, y)| Some(Vec2::new(x.parse().ok()?, y.parse().ok()?)))
+                .filter(|v| v.is_finite())
+                .ok_or(format!("--offset: expected x,y in metres, got '{v}'"))?,
+            None => Vec2::ZERO,
+        };
+        let camera_path = arg_value(args, "--camera-path").map(PathBuf::from);
+        if offset != Vec2::ZERO && camera_path.is_some() {
+            return Err("--offset does not move a --camera-path".into());
+        }
         Ok(Some(Self {
             size,
             frames,
@@ -181,7 +208,9 @@ impl HeadlessOptions {
             capture_names: BTreeMap::new(),
             timings,
             preset,
-            camera_path: arg_value(args, "--camera-path").map(PathBuf::from),
+            camera_path,
+            bench_world: parsed(args, "--bench-world", 0)?,
+            offset,
         }))
     }
 }
@@ -303,6 +332,7 @@ impl<'a> Start<'a> {
                     renderer.gpu.device.physical_device(),
                 )),
                 counters: RenderCounters::default(),
+                visible_fingerprint: 0,
                 timings: TimingSink::new(options, renderer.gpu.device.physical_device())
                     .map(Box::new),
             },
@@ -321,6 +351,10 @@ pub enum Output {
         /// The counters of the frame that finished last, for a replay's
         /// `AssertCounter`.
         counters: RenderCounters,
+        /// `RenderCounters::visible_fingerprint` of the frame being prepared,
+        /// from `set_visible_fingerprint`. The main thread culls, so it is
+        /// not in what the render thread sends.
+        visible_fingerprint: u64,
         /// `--timings`.
         timings: Option<Box<TimingSink>>,
     },
@@ -358,6 +392,26 @@ impl Output {
         }
     }
 
+    /// Whether `frame_number` is captured, so its fingerprint is wanted.
+    pub fn captures(&self, frame_number: u64) -> bool {
+        match self {
+            Output::Window(_) => false,
+            Output::Headless { capture, .. } => capture.wanted.contains(&frame_number),
+        }
+    }
+
+    /// Headless: the fingerprint of the frame being prepared, for its
+    /// counters once the render thread finishes it.
+    pub fn set_visible_fingerprint(&mut self, fingerprint: Option<u64>) {
+        if let Output::Headless {
+            visible_fingerprint,
+            ..
+        } = self
+        {
+            *visible_fingerprint = fingerprint.unwrap_or(0);
+        }
+    }
+
     /// Headless: block until the render thread has finished `frame_number`
     /// and write it if it was requested, so the next frame starts only once
     /// this one is on disk. With a window the render thread runs ahead.
@@ -371,11 +425,13 @@ impl Output {
             Output::Headless {
                 capture,
                 counters,
+                visible_fingerprint,
                 timings,
                 ..
             } => {
                 let main_thread = timings.as_ref().map(|sink| sink.started.elapsed());
                 let mut frame = render_thread.wait_frame_finished(frame_number)?;
+                frame.counters.visible_fingerprint = *visible_fingerprint;
                 if let (Some(sink), Some(cpu)) = (timings, main_thread) {
                     let render = frame.timings.take();
                     sink.frames.push(TimedFrame {
@@ -762,11 +818,29 @@ mod tests {
         }
     }
 
-    /// `--benchmark --seed N` is a windowed run and must stay one.
+    #[cfg(not(feature = "editor"))]
     #[test]
-    fn the_benchmark_keeps_its_seed_flag() {
-        let options = HeadlessOptions::from_args(&args(&["game", "--benchmark", "--seed", "5"]));
-        assert!(options.expect("not an error").is_none());
+    fn a_scene_can_be_filled_and_moved() {
+        let options = |list: &[&str]| {
+            let list: Vec<&str> = ["game", "--headless"].iter().chain(list).copied().collect();
+            HeadlessOptions::from_args(&args(&list)).map(|o| o.expect("headless"))
+        };
+        let given = options(&["--bench-world", "10000", "--offset", "4000,-8.5"]).expect("parses");
+        assert_eq!(given.bench_world, 10_000);
+        assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
+        for (bad, names) in [
+            (vec!["--bench-world", "many"], "--bench-world"),
+            (vec!["--offset", "4000"], "--offset"),
+            (vec!["--offset", "4000,inf"], "--offset"),
+            // The path says where the camera is, and would stay behind.
+            (
+                vec!["--offset", "1,1", "--camera-path", "x"],
+                "--camera-path",
+            ),
+        ] {
+            let error = options(&bad).expect_err("rejected");
+            assert!(error.contains(names), "{error}");
+        }
     }
 
     #[test]
@@ -786,11 +860,18 @@ mod tests {
             triangles: 2,
             material_changes: 3,
             visible_entities: 4,
+            geometry_direct_draws: 5,
+            geometry_indirect_draws: 6,
+            shadow_direct_draws: 7,
+            shadow_indirect_draws: 8,
+            shadow_instances: 9,
+            shadow_triangles: 10,
+            visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 5);
+        assert_eq!(fields.len(), 12);
         for (name, value) in fields {
             assert_eq!(counters.get(name), value.as_u64(), "{name}");
         }
@@ -819,7 +900,10 @@ mod tests {
                         triangles: 100,
                         material_changes: 3,
                         visible_entities: 16,
+                        shadow_instances: 20,
+                        visible_fingerprint: u64::MAX,
                         gpu_memory_bytes: 5_000_000_000,
+                        ..Default::default()
                     },
                 },
                 Captured {
@@ -841,10 +925,18 @@ mod tests {
             "    {\n      \"frame\": 0,\n      \"image\": \"frame_00000.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
             "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
+            "        \"geometry_direct_draws\": 0,\n        \"geometry_indirect_draws\": 0,\n",
+            "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
+            "        \"shadow_instances\": 20,\n        \"shadow_triangles\": 0,\n",
+            "        \"visible_fingerprint\": 18446744073709551615,\n",
             "        \"gpu_memory_bytes\": 5000000000\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
+            "        \"geometry_direct_draws\": 0,\n        \"geometry_indirect_draws\": 0,\n",
+            "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
+            "        \"shadow_instances\": 0,\n        \"shadow_triangles\": 0,\n",
+            "        \"visible_fingerprint\": 0,\n",
             "        \"gpu_memory_bytes\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",

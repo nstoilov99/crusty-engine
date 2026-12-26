@@ -16,10 +16,13 @@ use game_shared::motion::combat::{
     hitscan, projectile_step, HitKind, Projectile as SimProjectile, SweepOutcome,
 };
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
+use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::schema::{accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS};
 use game_shared::world_grid::cell_id_from_position;
 use glam::Vec3;
-use spacetimedb::{reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, Table};
+use spacetimedb::{
+    reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Table,
+};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -74,6 +77,11 @@ const MAX_QUEUE_DEPTH: usize = 8;
 /// (250 ms) before zeroing — bridges ordinary packet gaps without rubber-
 /// banding. Gravity integrates regardless.
 const HELD_INTENT_GRACE_TICKS: u32 = 5;
+/// A player who comes online or is put somewhere is stepped for this many ticks
+/// (1 s) even at rest: the ground may be another one than the player's row
+/// says, and a body inside it is pushed out by 4 cm per step at most. Deeper
+/// than those 80 cm the push does not lead out, however long it goes on.
+const SETTLE_TICKS: u32 = 20;
 
 /// Dev spawn point (Z-up, meters). The world manifest is runtime-loaded RON
 /// the WASM module cannot read; a manifest-driven spawn is deferred.
@@ -159,6 +167,10 @@ pub struct Account {
     created_at_micros: i64,
 }
 
+/// Who a player is, for everybody near. Three rows make a player (contract
+/// §5): what a tick changes is in [`PlayerPos`] and [`OwnPlayer`], because each
+/// write here goes to every client in the area.
+///
 /// `#[unique]` on `owner_identity` and `character_id` make a duplicate
 /// player row structurally impossible (contract §4.5).
 #[table(accessor = player, public)]
@@ -172,6 +184,40 @@ pub struct Player {
     character_id: u64,
     /// Active session; identity+session auth per contract §4.4.
     session: Option<ConnectionId>,
+    // M7 combat state (plan D2). Times are server micros; 0 = unset.
+    hp: f32,
+    hp_max: f32,
+    alive: bool,
+    respawn_at_micros: i64,
+    #[index(btree)]
+    cell_id: u64,
+    epoch: u32,
+}
+
+/// Where a player is, for everybody near: a [`PackedPose`]. Written in every
+/// tick that steps the player, so each byte counts.
+#[table(accessor = player_pos, public)]
+pub struct PlayerPos {
+    #[primary_key]
+    entity_id: u64,
+    #[index(btree)]
+    cell_id: u64,
+    x: u16,
+    y: u16,
+    z: i32,
+    yaw: u16,
+    /// Authoritative timestamp of the state (interpolation base).
+    at_micros: i64,
+}
+
+/// What only the player's own client uses, and the state the server simulates
+/// on. A client subscribes to its own row; nothing in it is secret.
+#[table(accessor = own_player, public)]
+pub struct OwnPlayer {
+    #[primary_key]
+    entity_id: u64,
+    #[unique]
+    owner_identity: Identity,
     x: f32,
     y: f32,
     z: f32,
@@ -179,26 +225,19 @@ pub struct Player {
     vy: f32,
     vz: f32,
     yaw: f32,
-    /// M6: controller grounding, part of the atomic own-state ack.
     grounded: bool,
-    // M7 combat state (plan D2). Times are server micros; 0 = unset.
-    hp: f32,
-    hp_max: f32,
-    mana: f32,
-    mana_max: f32,
-    alive: bool,
-    respawn_at_micros: i64,
-    gcd_until_micros: i64,
-    #[index(btree)]
-    cell_id: u64,
-    epoch: u32,
-    /// Highest *received* seq (acceptance guard, M5 semantics).
-    last_input_seq: u32,
     /// Highest seq *consumed by the movement tick* — what client prediction
     /// reconciles against (M6 D3).
     last_applied_seq: u32,
-    /// Authoritative timestamp of the last state write (interpolation base).
-    last_update_micros: i64,
+    mana: f32,
+    mana_max: f32,
+    gcd_until_micros: i64,
+}
+
+impl OwnPlayer {
+    fn pos(&self) -> Vec3 {
+        Vec3::new(self.x, self.y, self.z)
+    }
 }
 
 /// Accepted-but-not-yet-simulated inputs (M6 D3). Private: never replicated.
@@ -219,8 +258,11 @@ pub struct PendingInput {
     jump: bool,
 }
 
-/// Last consumed move intent per player (M6 D3 grace). Private.
+/// Last consumed move intent per player (M6 D3 grace). Private. It has a row
+/// for exactly the players who are online, dead ones included, so everything
+/// that is about them goes through it: `player` keeps everybody who ever played.
 #[table(accessor = held_intent)]
+#[derive(Clone, PartialEq)]
 pub struct HeldIntent {
     #[primary_key]
     entity_id: u64,
@@ -228,6 +270,9 @@ pub struct HeldIntent {
     move_y: f32,
     yaw: f32,
     sprint: bool,
+    /// Ticks that the player is still stepped without an input: after an input
+    /// with its move (`HELD_INTENT_GRACE_TICKS`), after coming online or being
+    /// put somewhere without one (`SETTLE_TICKS`).
     grace_ticks: u32,
 }
 
@@ -342,7 +387,8 @@ pub struct Tombstone {
 pub struct Metrics {
     #[primary_key]
     id: u32, // always 0
-    player_rows_written: u64,
+    /// By the movement tick; each costs two or three row writes.
+    players_stepped: u64,
     npc_rows_written: u64,
     projectile_rows_written: u64,
     coarse_rows_written: u64,
@@ -422,10 +468,115 @@ fn short_name(identity: &Identity) -> String {
     format!("Player-{}", &hex.as_str()[..8.min(hex.as_str().len())])
 }
 
-/// Drop all queued/held input for a player (epoch bump, teleport, teardown).
-fn clear_input_queue(ctx: &ReducerContext, entity_id: u64) {
+/// No input, and [`SETTLE_TICKS`] steps before the player may rest: before
+/// anything was pressed, or after it no longer counts.
+fn settling(entity_id: u64, yaw: f32) -> HeldIntent {
+    HeldIntent {
+        entity_id,
+        move_x: 0.0,
+        move_y: 0.0,
+        yaw,
+        sprint: false,
+        grace_ticks: SETTLE_TICKS,
+    }
+}
+
+/// A session starts: nothing queued, and the player is listed as online.
+fn go_online(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
+    go_offline(ctx, entity_id);
+    ctx.db.held_intent().insert(settling(entity_id, yaw));
+}
+
+fn go_offline(ctx: &ReducerContext, entity_id: u64) {
     ctx.db.pending_input().entity_id().delete(entity_id);
     ctx.db.held_intent().entity_id().delete(entity_id);
+}
+
+/// To call whenever a player is moved or stopped by something other than their
+/// input (teleport, death, respawn): drops the input and lets them settle.
+/// Without it a grounded player at rest is not stepped where they now are. They
+/// may be offline and must not get on the list by it.
+fn stop_and_settle(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
+    ctx.db.pending_input().entity_id().delete(entity_id);
+    if ctx.db.held_intent().entity_id().find(entity_id).is_some() {
+        ctx.db.held_intent().entity_id().update(settling(entity_id, yaw));
+    }
+}
+
+/// The rows of a player who was moved. `p` is written only if the cell changed.
+fn write_motion(ctx: &ReducerContext, mut p: Player, own: OwnPlayer, now: i64) {
+    let pos = player_pos(&own, now);
+    ctx.db.own_player().entity_id().update(own);
+    if p.cell_id != pos.cell_id {
+        p.cell_id = pos.cell_id;
+        ctx.db.player().entity_id().update(p);
+    }
+    ctx.db.player_pos().entity_id().update(pos);
+}
+
+fn player_pos(own: &OwnPlayer, now: i64) -> PlayerPos {
+    let pose = PackedPose::pack(own.pos(), own.yaw);
+    PlayerPos {
+        entity_id: own.entity_id,
+        cell_id: pose.cell_id,
+        x: pose.x,
+        y: pose.y,
+        z: pose.z,
+        yaw: pose.yaw,
+        at_micros: now,
+    }
+}
+
+fn insert_player(ctx: &ReducerContext, p: Player, own: OwnPlayer) {
+    ctx.db.player().insert(p);
+    ctx.db.player_pos().insert(player_pos(&own, now_micros(ctx)));
+    ctx.db.own_player().insert(own);
+}
+
+/// Everybody who can be hit now: players online and NPCs, if alive.
+fn live_targets(ctx: &ReducerContext) -> Broadphase {
+    let mut bp = Broadphase::new();
+    for held in ctx.db.held_intent().iter() {
+        let id = held.entity_id;
+        if ctx.db.player().entity_id().find(id).is_some_and(|p| p.alive) {
+            if let Some(own) = ctx.db.own_player().entity_id().find(id) {
+                bp.insert(id, own.pos());
+            }
+        }
+    }
+    for n in ctx.db.npc().iter() {
+        if n.alive {
+            bp.insert(n.entity_id, Vec3::new(n.x, n.y, n.z));
+        }
+    }
+    bp
+}
+
+/// Once per start of the module, which is after an update and after a crash.
+/// Both keep the connections, but an update may bring other ground, and older
+/// versions listed a player only after the first input. It leaves whoever moves
+/// alone: they are stepped anyway, and dropping their inputs corrects them.
+fn check_online_list(ctx: &ReducerContext) {
+    static CHECKED: OnceLock<()> = OnceLock::new();
+    CHECKED.get_or_init(|| {
+        for p in ctx.db.player().iter() {
+            let held = ctx.db.held_intent().entity_id().find(p.entity_id);
+            let settle = || {
+                let own = ctx.db.own_player().entity_id().find(p.entity_id);
+                settling(p.entity_id, own.map_or(0.0, |own| own.yaw))
+            };
+            match (p.session, held) {
+                (Some(_), None) => {
+                    ctx.db.held_intent().insert(settle());
+                }
+                (Some(_), Some(held)) if held.grace_ticks == 0 => {
+                    ctx.db.held_intent().entity_id().update(settle());
+                }
+                (None, Some(_)) => go_offline(ctx, p.entity_id),
+                _ => {}
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -469,20 +620,25 @@ pub fn init(ctx: &ReducerContext) {
     );
 }
 
-/// Copies the embedded build id into `Config` (M9 D4). Exists because
-/// `init` only runs on the first publish — `publish.ps1` calls this after
-/// every publish so the stamp tracks the deployed WASM. Owner-only; errors
-/// so a failed stamp fails the `spacetime call` (visible in publish.ps1).
 /// A database without an owner row predates M9 — the protocol v5 bump
 /// already forces those to wipe-publish (which reruns `init`).
-#[reducer]
-pub fn set_build_id(ctx: &ReducerContext) -> Result<(), String> {
+fn require_owner(ctx: &ReducerContext) -> Result<(), String> {
     let Some(owner) = ctx.db.module_owner().id().find(0) else {
-        return Err("set_build_id: no owner recorded (pre-M9 database; wipe-publish)".into());
+        return Err("no owner recorded (pre-M9 database; wipe-publish)".into());
     };
     if ctx.sender() != owner.identity {
-        return Err(format!("set_build_id: rejected non-owner call from {}", ctx.sender()));
+        return Err(format!("only the owner may do this, not {}", ctx.sender()));
     }
+    Ok(())
+}
+
+/// Copies the embedded build id into `Config` (M9 D4). Exists because
+/// `init` only runs on the first publish — `cargo xtask host` and
+/// `publish.ps1` call this after every publish so the stamp tracks the deployed WASM. Owner-only; errors
+/// so a failed stamp fails the `spacetime call` (visible there).
+#[reducer]
+pub fn set_build_id(ctx: &ReducerContext) -> Result<(), String> {
+    require_owner(ctx)?;
     if let Some(mut cfg) = ctx.db.config().id().find(0) {
         if cfg.build_id != BUILD_ID {
             log::info!("build id: {} -> {BUILD_ID}", cfg.build_id);
@@ -518,7 +674,7 @@ pub fn client_disconnected(ctx: &ReducerContext) {
             p.session = None;
             let entity_id = p.entity_id;
             ctx.db.player().entity_id().update(p);
-            clear_input_queue(ctx, entity_id);
+            go_offline(ctx, entity_id);
             // M7 D3: disconnect teardown deletes any in-progress cast.
             ctx.db.active_cast().entity_id().delete(entity_id);
         }
@@ -551,12 +707,14 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
             }
             p.session = Some(conn);
             p.epoch += 1;
-            p.last_input_seq = 0;
-            p.last_applied_seq = 0;
-            p.last_update_micros = now_micros(ctx);
             let entity_id = p.entity_id;
             ctx.db.player().entity_id().update(p);
-            clear_input_queue(ctx, entity_id);
+            let own = ctx.db.own_player().entity_id().find(entity_id);
+            let mut own = own.ok_or("own row missing")?;
+            own.last_applied_seq = 0;
+            let yaw = own.yaw;
+            ctx.db.own_player().entity_id().update(own);
+            go_online(ctx, entity_id, yaw);
         }
         None => {
             let entity_id = alloc_entity_id(ctx);
@@ -570,97 +728,147 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
                 PLAYER_SPAWN_Z,
                 now_micros(ctx),
             );
-            ctx.db.player().insert(Player {
-                entity_id,
-                generation: 1,
-                owner_identity: ctx.sender(),
-                character_id: account.character_id,
-                session: Some(conn),
-                x: SPAWN_POINT[0],
-                y: SPAWN_POINT[1],
-                z: PLAYER_SPAWN_Z,
-                vx: 0.0,
-                vy: 0.0,
-                vz: 0.0,
-                yaw: 0.0,
-                grounded: false,
-                hp: PLAYER_HP_MAX,
-                hp_max: PLAYER_HP_MAX,
-                mana: PLAYER_MANA_MAX,
-                mana_max: PLAYER_MANA_MAX,
-                alive: true,
-                respawn_at_micros: 0,
-                gcd_until_micros: 0,
-                cell_id: cell_id_from_position(SPAWN_POINT[0], SPAWN_POINT[1]),
-                epoch: 1,
-                last_input_seq: 0,
-                last_applied_seq: 0,
-                last_update_micros: now_micros(ctx),
-            });
+            let (mut p, own) = new_player(entity_id, ctx.sender(), account.character_id);
+            p.session = Some(conn);
+            insert_player(ctx, p, own);
+            go_online(ctx, entity_id, 0.0);
         }
     }
     Ok(())
 }
 
-/// Contract §5 + §4.4: session-scoped input. Anything not acceptable is
-/// dropped silently — never an error (stale/duplicate/wrong-epoch input is
-/// normal during reconnect churn).
-///
-/// M6 (D3): intent-only. Accepted inputs are queued for the movement tick;
-/// this reducer moves nothing. `last_input_seq` advances at acceptance
-/// (reorder/replay guard); `last_applied_seq` advances when the tick
-/// consumes the input.
+/// An offline player at the spawn point, as `enter_world` creates it.
+fn new_player(
+    entity_id: u64,
+    owner_identity: Identity,
+    character_id: u64,
+) -> (Player, OwnPlayer) {
+    let [x, y, _] = SPAWN_POINT;
+    let player = Player {
+        entity_id,
+        generation: 1,
+        owner_identity,
+        character_id,
+        session: None,
+        hp: PLAYER_HP_MAX,
+        hp_max: PLAYER_HP_MAX,
+        alive: true,
+        respawn_at_micros: 0,
+        cell_id: cell_id_from_position(x, y),
+        epoch: 1,
+    };
+    let own = OwnPlayer {
+        entity_id,
+        owner_identity,
+        x,
+        y,
+        z: PLAYER_SPAWN_Z,
+        vx: 0.0,
+        vy: 0.0,
+        vz: 0.0,
+        yaw: 0.0,
+        grounded: false,
+        last_applied_seq: 0,
+        mana: PLAYER_MANA_MAX,
+        mana_max: PLAYER_MANA_MAX,
+        gcd_until_micros: 0,
+    };
+    (player, own)
+}
+
+/// For `cargo xtask server-gate`, owner only: `count` players who have logged
+/// out, spread evenly over the square of `2 × extent` meters around the
+/// origin. Each leaves what a real one does, its player rows and a coarse row.
 #[reducer]
-pub fn submit_input(
-    ctx: &ReducerContext,
-    epoch: u32,
+pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Result<(), String> {
+    require_owner(ctx)?;
+    // The plastic number's two powers: a sequence that fills a square evenly.
+    const STEP: [f64; 2] = [0.754_877_666_246_693, 0.569_840_290_998_053_2];
+    for _ in 0..count {
+        let entity_id = alloc_entity_id(ctx);
+        let character_id = alloc_character_id(ctx);
+        let [x, y] = STEP.map(|step| {
+            let unit = (entity_id as f64 * step).fract() as f32;
+            (2.0 * unit - 1.0) * extent
+        });
+        // Nobody logs in with it: a real identity starts with the bytes c200.
+        let mut owner = [0; 32];
+        owner[..8].copy_from_slice(&character_id.to_le_bytes());
+        let owner = Identity::from_byte_array(owner);
+        let (mut p, mut own) = new_player(entity_id, owner, character_id);
+        (own.x, own.y) = (x, y);
+        p.cell_id = cell_id_from_position(x, y);
+        write_coarse(ctx, entity_id, 1, COARSE_KIND_PLAYER, x, y, own.z, now_micros(ctx));
+        insert_player(ctx, p, own);
+    }
+    Ok(())
+}
+
+/// What a player pressed in one prediction step of the client.
+#[derive(SpacetimeType)]
+pub struct InputSample {
     seq: u32,
     move_x: f32,
     move_y: f32,
     yaw: f32,
     sprint: bool,
     jump: bool,
-) -> Result<(), String> {
-    let Some(mut p) = ctx.db.player().owner_identity().find(ctx.sender()) else {
-        return Ok(());
+}
+
+/// Contract §5 + §4.4: session-scoped inputs, usually one, and more when the
+/// client catches up after a slow frame. Anything not acceptable is dropped
+/// silently — never an error (stale/duplicate/wrong-epoch input is normal
+/// during reconnect churn), and without effect on the others.
+///
+/// M6 (D3): intent-only. Accepted inputs are queued for the movement tick;
+/// this reducer moves nothing, and nothing it writes is visible to a client.
+/// `last_applied_seq` advances when the tick consumes the input.
+#[reducer]
+pub fn submit_inputs(ctx: &ReducerContext, epoch: u32, inputs: Vec<InputSample>) {
+    let Some(p) = ctx.db.player().owner_identity().find(ctx.sender()) else {
+        return;
     };
     // §4.4: only the active session may act.
     if p.session.is_none() || p.session != ctx.connection_id() {
-        return Ok(());
+        return;
     }
     // M7 D5: corpses don't move — dropped silently like any stale input.
     if !p.alive {
-        return Ok(());
+        return;
     }
-    if !accept_input(p.epoch, p.last_input_seq, epoch, seq) {
-        return Ok(());
-    }
-    if ![move_x, move_y, yaw].iter().all(|v| v.is_finite()) {
-        return Ok(());
-    }
-    p.last_input_seq = seq;
-    let entity_id = p.entity_id;
-    ctx.db.player().entity_id().update(p);
-
-    ctx.db.pending_input().insert(PendingInput {
-        id: 0, // auto_inc
-        entity_id,
-        seq,
-        move_x,
-        move_y,
-        yaw,
-        sprint,
-        jump,
+    let mut queued: Vec<PendingInput> =
+        ctx.db.pending_input().entity_id().filter(p.entity_id).collect();
+    queued.sort_by_key(|i| i.seq);
+    let mut last_seen = match queued.last() {
+        Some(newest) => newest.seq,
+        None => ctx.db.own_player().entity_id().find(p.entity_id).map_or(0, |own| own.last_applied_seq),
+    };
+    let mut accepted = inputs;
+    accepted.retain(|i| {
+        let finite = [i.move_x, i.move_y, i.yaw].iter().all(|v| v.is_finite());
+        let accept = finite && accept_input(p.epoch, last_seen, epoch, i.seq);
+        if accept {
+            last_seen = i.seq;
+        }
+        accept
     });
     // Depth cap: drop oldest — reconciliation snaps the client past the gap.
-    let mut queued: Vec<PendingInput> = ctx.db.pending_input().entity_id().filter(entity_id).collect();
-    if queued.len() > MAX_QUEUE_DEPTH {
-        queued.sort_by_key(|i| i.seq);
-        for stale in &queued[..queued.len() - MAX_QUEUE_DEPTH] {
-            ctx.db.pending_input().id().delete(stale.id);
-        }
+    let excess = (queued.len() + accepted.len()).saturating_sub(MAX_QUEUE_DEPTH);
+    for stale in queued.iter().take(excess) {
+        ctx.db.pending_input().id().delete(stale.id);
     }
-    Ok(())
+    for i in accepted.into_iter().skip(excess.saturating_sub(queued.len())) {
+        ctx.db.pending_input().insert(PendingInput {
+            id: 0, // auto_inc
+            entity_id: p.entity_id,
+            seq: i.seq,
+            move_x: i.move_x,
+            move_y: i.move_y,
+            yaw: i.yaw,
+            sprint: i.sprint,
+            jump: i.jump,
+        });
+    }
 }
 
 /// Dev/test reducer (unauthenticated like `despawn_npc`): teleports the
@@ -668,29 +876,28 @@ pub fn submit_input(
 /// deterministically without simulating walks.
 #[reducer]
 pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), String> {
-    let mut p = ctx
+    let p = ctx
         .db
         .player()
         .owner_identity()
         .find(ctx.sender())
         .ok_or("no player for caller")?;
+    let (entity_id, generation) = (p.entity_id, p.generation);
+    let own = ctx.db.own_player().entity_id().find(entity_id);
+    let mut own = own.ok_or("own row missing")?;
     if ![x, y, z].iter().all(|v| v.is_finite()) {
         return Err("non-finite position".into());
     }
-    p.x = x;
-    p.y = y;
-    p.z = z;
-    (p.vx, p.vy, p.vz) = (0.0, 0.0, 0.0);
+    (own.x, own.y, own.z) = (x, y, z);
+    (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
     // M6: stale queued intent must not walk the player away from the target;
-    // grounding is re-established by the next movement tick. Seq counters
-    // stay intact (the session did not restart).
-    p.grounded = false;
-    p.cell_id = cell_id_from_position(x, y);
-    p.last_update_micros = now_micros(ctx);
-    let (entity_id, generation) = (p.entity_id, p.generation);
-    ctx.db.player().entity_id().update(p);
-    write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now_micros(ctx));
-    clear_input_queue(ctx, entity_id);
+    // grounding is re-established by the next movement tick. The ack stays
+    // (the session did not restart), so the numbers dropped here count as new.
+    own.grounded = false;
+    let (now, yaw) = (now_micros(ctx), own.yaw);
+    write_motion(ctx, p, own, now);
+    write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
+    stop_and_settle(ctx, entity_id, yaw);
     Ok(())
 }
 
@@ -785,15 +992,15 @@ fn maybe_coarse(
     true
 }
 
-/// M8 D4: cumulative per-table row-write counters for the load harness.
+/// M8 D4: cumulative counters of players stepped and rows written, for the load harness.
 /// Written only on change, so an idle population costs zero metric writes.
-fn bump_metrics(ctx: &ReducerContext, player: u64, npc: u64, projectile: u64, coarse: u64) {
-    if player + npc + projectile + coarse == 0 {
+fn bump_metrics(ctx: &ReducerContext, players_stepped: u64, npc: u64, projectile: u64, coarse: u64) {
+    if players_stepped + npc + projectile + coarse == 0 {
         return;
     }
     match ctx.db.metrics().id().find(0) {
         Some(mut m) => {
-            m.player_rows_written += player;
+            m.players_stepped += players_stepped;
             m.npc_rows_written += npc;
             m.projectile_rows_written += projectile;
             m.coarse_rows_written += coarse;
@@ -802,7 +1009,7 @@ fn bump_metrics(ctx: &ReducerContext, player: u64, npc: u64, projectile: u64, co
         None => {
             ctx.db.metrics().insert(Metrics {
                 id: 0,
-                player_rows_written: player,
+                players_stepped,
                 npc_rows_written: npc,
                 projectile_rows_written: projectile,
                 coarse_rows_written: coarse,
@@ -847,13 +1054,14 @@ struct ResolvedTarget {
 
 fn resolve_target(ctx: &ReducerContext, entity_id: u64) -> Option<ResolvedTarget> {
     if let Some(p) = ctx.db.player().entity_id().find(entity_id) {
+        let own = ctx.db.own_player().entity_id().find(entity_id)?;
         return Some(ResolvedTarget {
             view: TargetView {
                 entity_id,
                 alive: p.alive,
                 connected: p.session.is_some(),
             },
-            pos: Vec3::new(p.x, p.y, p.z),
+            pos: own.pos(),
         });
     }
     ctx.db.npc().entity_id().find(entity_id).map(|n| ResolvedTarget {
@@ -912,13 +1120,15 @@ fn damage_entity(ctx: &ReducerContext, entity_id: u64, amount: f32, now: i64) {
             return;
         }
         p.hp = (p.hp - amount).max(0.0);
-        p.last_update_micros = now;
         if p.hp <= 0.0 {
             p.alive = false;
             p.respawn_at_micros = now + combat::micros(combat::RESPAWN_SECS) as i64;
-            (p.vx, p.vy, p.vz) = (0.0, 0.0, 0.0);
             upsert_tombstone(ctx, entity_id, p.generation, now);
-            clear_input_queue(ctx, entity_id);
+            if let Some(mut own) = ctx.db.own_player().entity_id().find(entity_id) {
+                (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
+                stop_and_settle(ctx, entity_id, own.yaw);
+                ctx.db.own_player().entity_id().update(own);
+            }
             ctx.db.active_cast().entity_id().delete(entity_id);
             // M8 D3: far observers see the corpse vanish.
             ctx.db.entity_coarse().entity_id().delete(entity_id);
@@ -945,27 +1155,28 @@ fn damage_entity(ctx: &ReducerContext, entity_id: u64, amount: f32, now: i64) {
 /// path) and `epoch += 1` (the own client restarts prediction exactly like a
 /// reconnect).
 fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
-    p.x = SPAWN_POINT[0];
-    p.y = SPAWN_POINT[1];
-    p.z = PLAYER_SPAWN_Z;
-    (p.vx, p.vy, p.vz) = (0.0, 0.0, 0.0);
-    p.grounded = false;
+    let Some(mut own) = ctx.db.own_player().entity_id().find(p.entity_id) else {
+        return;
+    };
+    let [x, y, _] = SPAWN_POINT;
+    let z = PLAYER_SPAWN_Z;
+    (own.x, own.y, own.z) = (x, y, z);
+    (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
+    own.grounded = false;
+    own.last_applied_seq = 0;
+    own.mana = own.mana_max;
+    own.gcd_until_micros = 0;
     p.hp = p.hp_max;
-    p.mana = p.mana_max;
     p.alive = true;
     p.respawn_at_micros = 0;
-    p.gcd_until_micros = 0;
     p.generation += 1;
     p.epoch += 1;
-    p.last_input_seq = 0;
-    p.last_applied_seq = 0;
-    p.cell_id = cell_id_from_position(p.x, p.y);
-    p.last_update_micros = now;
-    let (entity_id, generation) = (p.entity_id, p.generation);
-    let (x, y, z) = (p.x, p.y, p.z);
-    ctx.db.player().entity_id().update(p);
+    p.cell_id = cell_id_from_position(x, y);
+    let (entity_id, generation, yaw) = (p.entity_id, p.generation, own.yaw);
+    let p = ctx.db.player().entity_id().update(p);
+    write_motion(ctx, p, own, now);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
-    clear_input_queue(ctx, entity_id);
+    stop_and_settle(ctx, entity_id, yaw);
 }
 
 fn cast_err(e: combat::CastError) -> String {
@@ -1002,7 +1213,7 @@ pub fn cast_ability(
     ability_id: u16,
     target_entity_id: u64,
 ) -> Result<(), String> {
-    let mut caster = ctx
+    let caster = ctx
         .db
         .player()
         .owner_identity()
@@ -1012,6 +1223,8 @@ pub fn cast_ability(
     if caster.session.is_none() || caster.session != ctx.connection_id() {
         return Err("not the active session".into());
     }
+    let own = ctx.db.own_player().entity_id().find(caster.entity_id);
+    let mut own = own.ok_or("own row missing")?;
     let now = now_micros(ctx);
     let def = combat::ability(AbilityId(ability_id)).ok_or("unknown ability")?;
     let ready_at = ctx
@@ -1023,9 +1236,9 @@ pub fn cast_ability(
     combat::can_cast(
         def,
         now.max(0) as u64,
-        caster.gcd_until_micros.max(0) as u64,
+        own.gcd_until_micros.max(0) as u64,
         ready_at.max(0) as u64,
-        caster.mana,
+        own.mana,
         caster.alive,
     )
     .map_err(cast_err)?;
@@ -1038,7 +1251,7 @@ pub fn cast_ability(
     combat::target_legal(def.kind, caster.entity_id, target.as_ref().map(|t| &t.view))
         .map_err(cast_err)?;
 
-    let caster_pos = Vec3::new(caster.x, caster.y, caster.z);
+    let caster_pos = own.pos();
     if def.kind.hostile_targeted() {
         let t = target.as_ref().expect("target_legal enforced presence");
         if caster_pos.distance(t.pos) > def.range_m {
@@ -1050,7 +1263,7 @@ pub fn cast_ability(
         }
     }
 
-    caster.gcd_until_micros = now + combat::micros(combat::GCD_SECS) as i64;
+    own.gcd_until_micros = now + combat::micros(combat::GCD_SECS) as i64;
 
     if def.cast_secs > 0.0 {
         upsert_active_cast(
@@ -1064,7 +1277,7 @@ pub fn cast_ability(
                 finish_micros: now + combat::micros(def.cast_secs) as i64,
             },
         );
-        ctx.db.player().entity_id().update(caster);
+        ctx.db.own_player().entity_id().update(own);
         return Ok(());
     }
 
@@ -1076,29 +1289,20 @@ pub fn cast_ability(
             if !hits_target(&MotionConfig::default(), store, caster_pos, t) {
                 return Err(cast_err(combat::CastError::NoLineOfSight));
             }
-            caster.mana -= def.mana_cost;
+            own.mana -= def.mana_cost;
             upsert_cooldown(ctx, caster.entity_id, def, now);
-            ctx.db.player().entity_id().update(caster);
+            ctx.db.own_player().entity_id().update(own);
             damage_entity(ctx, t.view.entity_id, def.amount, now);
         }
         AbilityKind::NovaAoe => {
-            // Per-transaction broadphase over live players + NPCs (caster
-            // excluded — nothing hits itself), then a true radius filter.
-            let mut bp = Broadphase::new();
-            for p in ctx.db.player().iter() {
-                if p.session.is_some() && p.alive && p.entity_id != caster.entity_id {
-                    bp.insert(p.entity_id, Vec3::new(p.x, p.y, p.z));
-                }
-            }
-            for n in ctx.db.npc().iter() {
-                if n.alive {
-                    bp.insert(n.entity_id, Vec3::new(n.x, n.y, n.z));
-                }
-            }
-            caster.mana -= def.mana_cost;
+            // A broadphase over live players + NPCs (caster excluded —
+            // nothing hits itself), then a true radius filter.
+            let bp = live_targets(ctx);
+            own.mana -= def.mana_cost;
             upsert_cooldown(ctx, caster.entity_id, def, now);
-            ctx.db.player().entity_id().update(caster);
-            for id in bp.aoe_candidates(caster_pos, def.range_m) {
+            ctx.db.own_player().entity_id().update(own);
+            let candidates = bp.aoe_candidates(caster_pos, def.range_m).into_iter();
+            for id in candidates.filter(|id| *id != caster.entity_id) {
                 if let Some(t) = resolve_target(ctx, id) {
                     if caster_pos.distance(t.pos) <= def.range_m {
                         damage_entity(ctx, id, def.amount, now);
@@ -1128,15 +1332,18 @@ fn complete_cast(
     let Some(mut caster) = ctx.db.player().entity_id().find(cast.entity_id) else {
         return;
     };
-    if !caster.alive || caster.session.is_none() || caster.mana < def.mana_cost {
+    let Some(mut own) = ctx.db.own_player().entity_id().find(cast.entity_id) else {
+        return;
+    };
+    if !caster.alive || caster.session.is_none() || own.mana < def.mana_cost {
         return;
     }
-    let caster_pos = Vec3::new(caster.x, caster.y, caster.z);
+    let caster_pos = own.pos();
     match def.kind {
         AbilityKind::Heal => {
-            caster.mana -= def.mana_cost;
+            own.mana -= def.mana_cost;
+            ctx.db.own_player().entity_id().update(own);
             caster.hp = (caster.hp + def.amount).min(caster.hp_max);
-            caster.last_update_micros = now;
             upsert_cooldown(ctx, cast.entity_id, def, now);
             ctx.db.player().entity_id().update(caster);
         }
@@ -1151,10 +1358,10 @@ fn complete_cast(
             {
                 return;
             }
-            caster.mana -= def.mana_cost;
+            own.mana -= def.mana_cost;
+            ctx.db.own_player().entity_id().update(own);
             upsert_cooldown(ctx, cast.entity_id, def, now);
             let cell_id = caster.cell_id;
-            ctx.db.player().entity_id().update(caster);
             // Dumb-fire eye-to-eye (D4): aim above the target eye by ½·g·t²
             // (first-order gravity compensation over the straight-line flight
             // time). No homing — the target can outrun or dodge it.
@@ -1202,15 +1409,16 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
     ctx.db.clock().id().update(clock);
 
     // M7 D3: mana regen for live players; expired-cooldown GC.
-    let thirsty: Vec<Player> = ctx
-        .db
-        .player()
-        .iter()
-        .filter(|p| p.session.is_some() && p.alive && p.mana < p.mana_max)
-        .collect();
-    for mut p in thirsty {
-        p.mana = (p.mana + combat::MANA_REGEN_PER_SEC * elapsed_secs).min(p.mana_max);
-        ctx.db.player().entity_id().update(p);
+    for held in ctx.db.held_intent().iter() {
+        let id = held.entity_id;
+        let own = ctx.db.own_player().entity_id().find(id);
+        let Some(mut own) = own.filter(|own| own.mana < own.mana_max) else {
+            continue;
+        };
+        if ctx.db.player().entity_id().find(id).is_some_and(|p| p.alive) {
+            own.mana = (own.mana + combat::MANA_REGEN_PER_SEC * elapsed_secs).min(own.mana_max);
+            ctx.db.own_player().entity_id().update(own);
+        }
     }
     let expired_cd: Vec<u64> = ctx
         .db
@@ -1303,33 +1511,38 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
 /// Movement authority (M6 D3): one transaction per 50 ms tick. Per player
 /// with a live session: pop queued inputs in seq order (bounded), one
 /// `motion::step` per input; empty queue runs a held/zero intent step so
-/// gravity always integrates. One row write per player carries the complete
-/// atomic ack `(epoch, last_applied_seq, pos, vel, yaw, grounded)`.
+/// gravity always integrates, unless the player stands still. One write of
+/// `own_player` carries the complete atomic ack `(last_applied_seq, pos, vel,
+/// yaw, grounded)`, and one of `player_pos` tells the others.
 #[reducer]
 pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> {
     if ctx.sender() != ctx.database_identity() {
         return Err("move_tick may only be invoked by the scheduler".into());
     }
+    check_online_list(ctx);
+    // The whole body; `cargo xtask server-gate` reads the durations from the
+    // module log and counts them as the simulation rate. A server without
+    // players must not fill its log, and a stopwatch cannot be cancelled, so it
+    // is asked first whether anybody is online.
+    let _watch = (ctx.db.held_intent().count() > 0)
+        .then(|| spacetimedb::log_stopwatch::LogStopwatch::new("move_tick"));
     let Some(store) = collision_store() else {
         return Ok(()); // load failure already logged; never panic per tick
     };
     let cfg = MotionConfig::default();
     let now = now_micros(ctx);
 
-    let players: Vec<Player> = ctx
-        .db
-        .player()
-        .iter()
-        .filter(|p| p.session.is_some())
-        .collect();
-    // Per-tick duration lands in the module log; p95/p99 are aggregated from
-    // there (no in-module clock). Only ticks that simulate someone are timed.
-    let _watch = (!players.is_empty())
-        .then(|| spacetimedb::log_stopwatch::LogStopwatch::new("move_tick"));
-    let mut player_writes = 0u64;
+    // Both tables once, not per player: a call into the database is not free.
+    let mut inputs: Vec<PendingInput> = ctx.db.pending_input().iter().collect();
+    inputs.sort_by_key(|i| (i.entity_id, i.seq));
+    let online: Vec<HeldIntent> = ctx.db.held_intent().iter().collect();
+    let mut players_stepped = 0u64;
     let mut projectile_writes = 0u64;
     let mut coarse_writes = 0u64;
-    for mut p in players {
+    for held in online {
+        let Some(p) = ctx.db.player().entity_id().find(held.entity_id) else {
+            continue;
+        };
         // M7 D5: dead rows are inert (no gravity for corpses) until the
         // respawn timer fires.
         if !p.alive {
@@ -1338,29 +1551,38 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
             }
             continue;
         }
+        let Some(mut own) = ctx.db.own_player().entity_id().find(held.entity_id) else {
+            continue;
+        };
         let mut state = MotionState {
-            pos: Vec3::new(p.x, p.y, p.z),
-            vel: Vec3::new(p.vx, p.vy, p.vz),
-            yaw: p.yaw,
-            grounded: p.grounded,
+            pos: own.pos(),
+            vel: Vec3::new(own.vx, own.vy, own.vz),
+            yaw: own.yaw,
+            grounded: own.grounded,
             ground_ref: None,
         };
-        let before = (state, p.last_applied_seq);
+        let before = (state, own.last_applied_seq);
 
-        let mut queued: Vec<PendingInput> =
-            ctx.db.pending_input().entity_id().filter(p.entity_id).collect();
-        queued.sort_by_key(|i| i.seq);
-        let consumed = queued.len().min(MAX_STEPS_PER_TICK);
+        let first = inputs.partition_point(|i| i.entity_id < p.entity_id);
+        let queued = inputs[first..].iter().take(MAX_STEPS_PER_TICK);
+        let consumed = queued.take_while(|i| i.entity_id == p.entity_id).count();
+        let queued = &inputs[first..first + consumed];
+        // Standing still, by the rule of the client's prediction. The world
+        // does not move either, so there is nothing to step. Whoever just came
+        // online or was put here has ticks to settle first.
+        if queued.is_empty() && held.grace_ticks == 0 && own.grounded && state.vel == Vec3::ZERO {
+            continue;
+        }
         // M7 D3: movement interrupts casting — any consumed input with real
         // intent cancels, BEFORE due casts resolve below (cancel wins the
         // same-tick tie by construction).
-        if queued[..consumed]
+        if queued
             .iter()
             .any(|i| i.jump || i.move_x != 0.0 || i.move_y != 0.0)
         {
             ctx.db.active_cast().entity_id().delete(p.entity_id);
         }
-        for input in &queued[..consumed] {
+        for input in queued {
             let intent = MoveIntent {
                 move_dir: [input.move_x, input.move_y],
                 yaw: input.yaw,
@@ -1368,67 +1590,51 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 jump: input.jump,
             };
             state = motion::step(&cfg, &state, &intent, store);
-            p.last_applied_seq = input.seq;
+            own.last_applied_seq = input.seq;
             ctx.db.pending_input().id().delete(input.id);
         }
 
-        if consumed > 0 {
-            let last = &queued[consumed - 1];
-            upsert_held_intent(
-                ctx,
-                HeldIntent {
-                    entity_id: p.entity_id,
-                    move_x: last.move_x,
-                    move_y: last.move_y,
-                    yaw: last.yaw,
-                    sprint: last.sprint,
-                    grace_ticks: HELD_INTENT_GRACE_TICKS,
-                },
-            );
+        let mut intent = held.clone();
+        if let Some(last) = queued.last() {
+            intent = HeldIntent {
+                entity_id: p.entity_id,
+                move_x: last.move_x,
+                move_y: last.move_y,
+                yaw: last.yaw,
+                sprint: last.sprint,
+                grace_ticks: HELD_INTENT_GRACE_TICKS,
+            };
         } else {
             // No input this tick: held intent inside the grace window, else
             // zero move. Advances no seq; gravity always integrates.
-            let mut intent = MoveIntent {
+            let mut step = MoveIntent {
                 yaw: state.yaw,
                 ..MoveIntent::IDLE
             };
-            if let Some(mut held) = ctx.db.held_intent().entity_id().find(p.entity_id) {
-                if held.grace_ticks > 0 {
-                    held.grace_ticks -= 1;
-                    intent.move_dir = [held.move_x, held.move_y];
-                    intent.yaw = held.yaw;
-                    intent.sprint = held.sprint;
-                    ctx.db.held_intent().entity_id().update(held);
-                }
+            if intent.grace_ticks > 0 {
+                intent.grace_ticks -= 1;
+                step.move_dir = [intent.move_x, intent.move_y];
+                step.yaw = intent.yaw;
+                step.sprint = intent.sprint;
             }
-            state = motion::step(&cfg, &state, &intent, store);
+            state = motion::step(&cfg, &state, &step, store);
+        }
+        if intent != held {
+            ctx.db.held_intent().entity_id().update(intent);
         }
 
-        if (state, p.last_applied_seq) != before {
-            p.x = state.pos.x;
-            p.y = state.pos.y;
-            p.z = state.pos.z;
-            p.vx = state.vel.x;
-            p.vy = state.vel.y;
-            p.vz = state.vel.z;
-            p.yaw = state.yaw;
-            p.grounded = state.grounded;
-            p.cell_id = cell_id_from_position(p.x, p.y);
-            p.last_update_micros = now;
-            if maybe_coarse(
-                ctx,
-                p.entity_id,
-                p.generation,
-                COARSE_KIND_PLAYER,
-                p.x,
-                p.y,
-                p.z,
-                now,
-            ) {
+        if (state, own.last_applied_seq) != before {
+            let (pos, vel) = (state.pos, state.vel);
+            (own.x, own.y, own.z) = (pos.x, pos.y, pos.z);
+            (own.vx, own.vy, own.vz) = (vel.x, vel.y, vel.z);
+            own.yaw = state.yaw;
+            own.grounded = state.grounded;
+            let (id, generation) = (p.entity_id, p.generation);
+            if maybe_coarse(ctx, id, generation, COARSE_KIND_PLAYER, pos.x, pos.y, pos.z, now) {
                 coarse_writes += 1;
             }
-            ctx.db.player().entity_id().update(p);
-            player_writes += 1;
+            write_motion(ctx, p, own, now);
+            players_stepped += 1;
         }
     }
 
@@ -1437,17 +1643,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     // their first step next tick (never in their spawn transaction).
     let projectiles: Vec<Projectile> = ctx.db.projectile().iter().collect();
     if !projectiles.is_empty() {
-        let mut bp = Broadphase::new();
-        for p in ctx.db.player().iter() {
-            if p.session.is_some() && p.alive {
-                bp.insert(p.entity_id, Vec3::new(p.x, p.y, p.z));
-            }
-        }
-        for n in ctx.db.npc().iter() {
-            if n.alive {
-                bp.insert(n.entity_id, Vec3::new(n.x, n.y, n.z));
-            }
-        }
+        let bp = live_targets(ctx);
         let lifetime = combat::micros(combat::PROJECTILE_LIFETIME_SECS) as i64;
         // Caster transparency window: the bolt spawns at the caster's eye,
         // inside their own capsule — ignore caster hits for two ticks.
@@ -1516,16 +1712,8 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         ctx.db.active_cast().entity_id().delete(cast.entity_id);
         complete_cast(ctx, &cfg, store, &cast, now);
     }
-    bump_metrics(ctx, player_writes, 0, projectile_writes, coarse_writes);
+    bump_metrics(ctx, players_stepped, 0, projectile_writes, coarse_writes);
     Ok(())
-}
-
-fn upsert_held_intent(ctx: &ReducerContext, row: HeldIntent) {
-    if ctx.db.held_intent().entity_id().find(row.entity_id).is_some() {
-        ctx.db.held_intent().entity_id().update(row);
-    } else {
-        ctx.db.held_intent().insert(row);
-    }
 }
 
 fn seed_npcs(ctx: &ReducerContext, now: i64) {

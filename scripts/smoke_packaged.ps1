@@ -58,10 +58,6 @@ if (-not (Test-Path $Exe)) {
     exit 1
 }
 
-# A new identity for every run: the server's keys differ between checkouts, and
-# it refuses a login that another one gave out.
-$NetId = "smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
-
 # Data rows of `select entity_id, session from player` (skips header/rule).
 function Get-PlayerRows {
     $out = spacetime --config-path $CliConfig sql --server $ServerUri $Module "select entity_id, session from player" 2>$null | Out-String
@@ -77,7 +73,7 @@ function Read-ClientLog {
 
 Write-Host "Launching client -> $ServerUri / $Module" -ForegroundColor Green
 $proc = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) `
-    -ArgumentList @("--connect", $ServerUri, $Module, "--net-id", $NetId) `
+    -ArgumentList @("--connect", $ServerUri, $Module) `
     -RedirectStandardOutput $ClientLog -RedirectStandardError $ClientErr -PassThru
 
 $failures = @()
@@ -151,6 +147,8 @@ if (-not $proc.HasExited) {
     } else {
         $failures += "session not cleared within 15s of client kill"
     }
+} elseif ($spawned) {
+    $failures += "client exited by itself after it had joined (code $($proc.ExitCode))"
 }
 
 # --- Report ---------------------------------------------------------------

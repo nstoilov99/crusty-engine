@@ -8,8 +8,8 @@ use rust_engine::engine::ecs::components::Transform;
 use rust_engine::engine::ecs::hierarchy::Parent;
 
 use crate::anim_bridge::{apply, AliveEdge, CharacterRig, LocalDeriver, ParamWrites};
-use crate::prediction::Prediction;
 use crate::replication::{NetLocalPlayer, Replication};
+use game_client_net::prediction::Prediction;
 use game_shared::components::NetProxy;
 
 /// Smoothing time constant for the remote speed estimate — long enough to

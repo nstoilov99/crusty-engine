@@ -1,8 +1,8 @@
 //! Rendering orchestration for the game loop
 //!
-//! Handles mesh/light data preparation, swapchain management, and frame rendering.
+//! Prepares mesh and light data for the render thread.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use hecs::World;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
@@ -14,23 +14,16 @@ use rust_engine::engine::ecs::components::{
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::math::{Aabb, Frustum};
+use rust_engine::engine::math::Aabb;
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    DeferredRenderer, LightUniformData, MeshRenderData, SkinnedPaletteFrame, SkinningBackend,
+    MeshRenderData, SceneLight, SkinnedPaletteFrame, SkinningBackend,
 };
 use rust_engine::Renderer;
 use std::sync::Arc;
 use vulkano::descriptor_set::DescriptorSet;
-use vulkano::image::Image;
-use vulkano::swapchain::acquire_next_image;
-use vulkano::sync::{self, GpuFuture};
-use vulkano::{Validated, VulkanError};
-
-/// Result type for swapchain image acquisition.
-type AcquireResult = Result<(u32, Arc<Image>, Box<dyn GpuFuture>), SwapchainError>;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
 /// runs every frame — without the seen-set a single broken path would spam
@@ -134,9 +127,8 @@ fn sort_draw_records(records: &mut [DrawRecord]) {
 }
 
 thread_local! {
-    /// Reusable phase-1 scratch — `prepare_mesh_data` runs on one thread per
-    /// host (main thread, or `benchmark_runner`'s); a fresh Vec per frame
-    /// would be a steady-state allocation on the hot path (review F1).
+    /// Reusable phase-1 scratch — `prepare_mesh_data` runs on the main
+    /// thread; a fresh Vec per frame would be a steady-state allocation on the hot path (review F1).
     static DRAW_RECORDS: std::cell::RefCell<Vec<DrawRecord>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// Reused like `DRAW_RECORDS`; cleared at the start of every frame.
@@ -155,8 +147,10 @@ thread_local! {
 /// `MeshRenderData` per batch, instances contiguous in the frame's
 /// instance-metadata ring region — and returns the frame's ring regions for
 /// the `FramePacket`. The caller's fence ring must release ring slots via
-/// `skinning.sync()` (the render thread does; `benchmark_runner` does it
-/// inline).
+/// `skinning.sync()` (the render thread does).
+///
+/// With `want_fingerprint`, also returns `RenderCounters::visible_fingerprint`
+/// for this frame.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -169,8 +163,10 @@ pub fn prepare_mesh_data(
     frame_number: u64,
     default_material_set: &Arc<vulkano::descriptor_set::DescriptorSet>,
     material_cache: &std::collections::HashMap<String, Arc<vulkano::descriptor_set::DescriptorSet>>,
-) -> SkinnedPaletteFrame {
+    want_fingerprint: bool,
+) -> (SkinnedPaletteFrame, Option<u64>) {
     rust_engine::profile_scope!("prepare_mesh_data");
+    let mut visible_fingerprint = want_fingerprint.then_some(0u64);
 
     // Task 41.5 P0 bench hooks — inert (one atomic load) unless --bench-secs
     // armed them in the standalone build.
@@ -184,11 +180,7 @@ pub fn prepare_mesh_data(
     // previous occupant — is marked done via fence reclaim or guard).
     skinning.begin_frame(frame_number);
 
-    let view_matrix = renderer.camera_3d.view_matrix();
-    let projection_matrix = renderer.camera_3d.projection_matrix();
-    let view_projection = projection_matrix * view_matrix;
-
-    let camera_frustum = Frustum::from_view_projection(view_projection);
+    let camera_frustum = renderer.camera_3d.frustum();
 
     // Phase 1: one DrawRecord per (entity, submesh). Palette writes happen
     // here, in entity iteration order — the ring's upload gate (R6) keys on
@@ -257,6 +249,10 @@ pub fn prepare_mesh_data(
                 let local_aabb = Aabb::new(gpu_mesh.aabb_min, gpu_mesh.aabb_max);
                 let world_aabb = local_aabb.transformed(&model_matrix);
                 let in_camera = camera_frustum.contains_aabb(world_aabb.min, world_aabb.max);
+                if let Some(sum) = visible_fingerprint.as_mut().filter(|_| in_camera) {
+                    let seen = seen_hash(entity.id(), &mesh_renderer.mesh_path, sub_i);
+                    *sum = sum.wrapping_add(seen);
+                }
 
                 // Resolve material descriptor set from cache, falling back to
                 // default. An unset/empty path is normal; a set path missing
@@ -364,30 +360,23 @@ pub fn prepare_mesh_data(
     DRAW_RECORDS.with(|r| *r.borrow_mut() = records);
     MATERIAL_ORDER.with(|m| *m.borrow_mut() = material_order);
 
-    skinning.end_frame()
+    (skinning.end_frame(), visible_fingerprint)
 }
 
-fn compute_light_vp(light_dir_render: Vec3) -> Mat4 {
-    let dir = light_dir_render.normalize();
-    let distance = 100.0;
-    let half_size = 50.0;
-    let light_pos = Vec3::ZERO - dir * distance;
-
-    let up = if dir.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
-
-    let view = Mat4::look_at_rh(light_pos, Vec3::ZERO, up);
-    let proj = Mat4::orthographic_rh(-half_size, half_size, -half_size, half_size, 0.1, 200.0);
-    proj * view
+/// One visible submesh's share of the fingerprint. By the mesh's path, since
+/// its slot on the GPU is the renderer's business.
+fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
+    use game_shared::hash::fnv1a_64;
+    use rust_engine::engine::utils::run_seed::splitmix64;
+    let hash = splitmix64(u64::from(entity)) ^ fnv1a_64(mesh_path.as_bytes());
+    splitmix64(splitmix64(hash) ^ submesh as u64)
 }
 
-/// Prepare light uniform data from ECS world
-pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformData {
+/// The scene's light from the ECS world
+pub fn prepare_light_data(world: &World) -> SceneLight {
     rust_engine::profile_scope!("prepare_light_data");
 
-    let identity: [[f32; 4]; 4] = Mat4::IDENTITY.to_cols_array_2d();
-    let camera_pos = renderer.camera_3d.position;
-    let mut light_data = LightUniformData {
-        camera_position: [camera_pos.x, camera_pos.y, camera_pos.z],
+    let mut light_data = SceneLight {
         shadow_bias: 0.005,
         directional_light_dir: [0.0, -1.0, -1.0],
         shadow_enabled: 0.0,
@@ -395,7 +384,6 @@ pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformDat
         directional_light_intensity: 1.0,
         ambient_color: [0.1, 0.1, 0.15],
         ambient_intensity: 0.3,
-        light_vp: identity,
     };
 
     if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
@@ -408,87 +396,9 @@ pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformDat
         light_data.directional_light_intensity = dir_light.intensity;
         light_data.shadow_bias = dir_light.shadow_bias;
         light_data.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
-        light_data.light_vp = compute_light_vp(direction).to_cols_array_2d();
     }
 
     light_data
-}
-
-/// Handle swapchain recreation when window is resized
-pub fn handle_swapchain_recreation(
-    renderer: &mut Renderer,
-    deferred_renderer: &mut DeferredRenderer,
-) -> Result<bool, Box<dyn std::error::Error>> {
-    use rust_engine::engine::core::swapchain::recreate_swapchain;
-
-    let device = renderer.gpu.device.clone();
-    let state = renderer.swapchain_mut()?;
-    match recreate_swapchain(device, state.surface.clone(), state.swapchain.clone()) {
-        Ok((new_swapchain, new_images)) => {
-            // Check if window is minimized
-            if new_images.is_empty() {
-                state.recreate_swapchain = false;
-                return Ok(false);
-            }
-
-            state.swapchain = new_swapchain;
-            state.images = new_images.clone();
-
-            // NOTE: Do NOT update camera aspect ratio here!
-            // The camera should use VIEWPORT PANEL dimensions, not window dimensions.
-            // Camera aspect ratio is updated in app.rs when viewport_size changes.
-
-            // Clear the deferred renderer's framebuffer cache (output framebuffers changed)
-            // NOTE: We do NOT recreate the DeferredRenderer here because:
-            // - The G-Buffer should match the VIEWPORT size, not the window size
-            // - The viewport resize logic in app.rs handles G-Buffer resizing
-            // - Recreating at window size caused stretching after minimize/restore
-            deferred_renderer.clear_framebuffer_cache();
-
-            state.recreate_swapchain = false;
-            Ok(true)
-        }
-        Err(e) => {
-            eprintln!("Failed to recreate swapchain: {}", e);
-            Err(e)
-        }
-    }
-}
-
-/// Acquire next swapchain image
-pub fn acquire_swapchain_image(renderer: &mut Renderer) -> AcquireResult {
-    rust_engine::profile_scope!("acquire_swapchain_image");
-
-    let state = renderer
-        .swapchain_mut()
-        .map_err(|e| SwapchainError::AcquireFailed(e.to_string()))?;
-    match acquire_next_image(state.swapchain.clone(), None) {
-        Ok((image_index, suboptimal, acquire_future)) => {
-            if suboptimal {
-                state.recreate_swapchain = true;
-            }
-            let target_image = state.images[image_index as usize].clone();
-            Ok((image_index, target_image, acquire_future.boxed()))
-        }
-        Err(e) => match e {
-            Validated::Error(VulkanError::OutOfDate) => {
-                state.recreate_swapchain = true;
-                Err(SwapchainError::OutOfDate)
-            }
-            _ => Err(SwapchainError::AcquireFailed(format!("{:?}", e))),
-        },
-    }
-}
-
-#[allow(dead_code)]
-pub enum SwapchainError {
-    OutOfDate,
-    AcquireFailed(String),
-}
-
-/// Create a "now" future for synchronization after errors
-pub fn create_now_future(renderer: &Renderer) -> Box<dyn GpuFuture> {
-    sync::now(renderer.gpu.device.clone()).boxed()
 }
 
 /// Prepare debug draw GPU data from the debug draw buffer.
@@ -692,6 +602,26 @@ mod tests {
             model: [[0.0; 4]; 4],
             palette_base: 0,
             mat_set: None,
+        }
+    }
+
+    /// The sum of these is the fingerprint: another instance, mesh or submesh
+    /// must change it, and so must two instances that swap their meshes.
+    #[test]
+    fn a_fingerprint_tells_what_is_visible_and_not_in_which_order() {
+        let print = |seen: &[(u32, &str, usize)]| {
+            let hashes = seen.iter().map(|(e, m, s)| seen_hash(*e, m, *s));
+            hashes.fold(0, u64::wrapping_add)
+        };
+        let seen = print(&[(1, "a.mesh", 0), (2, "b.mesh", 0)]);
+        assert_eq!(seen, print(&[(2, "b.mesh", 0), (1, "a.mesh", 0)]));
+        for other in [
+            [(1, "a.mesh", 0), (3, "b.mesh", 0)],
+            [(1, "a.mesh", 0), (2, "c.mesh", 0)],
+            [(1, "a.mesh", 0), (2, "b.mesh", 1)],
+            [(1, "b.mesh", 0), (2, "a.mesh", 0)],
+        ] {
+            assert_ne!(seen, print(&other), "{other:?}");
         }
     }
 

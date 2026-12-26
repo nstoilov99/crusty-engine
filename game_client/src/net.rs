@@ -6,9 +6,11 @@ use crate::interp::NetClock;
 use crate::net_anim_bridge::AnimBridge;
 #[cfg(not(feature = "editor"))]
 use crate::net_config;
-use crate::prediction::Prediction;
 use crate::replication::Replication;
+use game_client_net::prediction::Prediction;
 use game_client_net::{local_time_us, SpacetimeNetClient};
+use game_shared::collision::format::CollisionManifest;
+use game_shared::collision::ChunkStore;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::traits::{ConnectionState, NetClient, NetEvent};
@@ -19,6 +21,7 @@ use rust_engine::engine::input::action::KeyCode;
 use rust_engine::engine::input::InputManager;
 use rust_engine::engine::rendering::rendering_3d::mesh::PRIMITIVE_SPHERE;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub struct NetSession {
@@ -88,7 +91,8 @@ impl NetSession {
         println!("net: connecting to {} / {}", addr.host, addr.module);
         let mut client = SpacetimeNetClient::new();
         // `--net-id <name>`: distinct identity per name for local multi-
-        // instance testing (default: one shared identity per module).
+        // instance testing (default: one shared identity per module, and
+        // one more per port of this machine).
         if let Some(i) = args.iter().position(|a| a == "--net-id") {
             if let Some(id) = args.get(i + 1).filter(|a| !a.starts_with("--")) {
                 println!("net: using identity slot '{id}'");
@@ -110,7 +114,7 @@ impl NetSession {
             events: Vec::new(),
             replication: Replication::default(),
             clock: NetClock::default(),
-            prediction: Prediction::new(),
+            prediction: Prediction::new(load_store()),
             anim: AnimBridge::default(),
             outgoing: Vec::new(),
             last_update: None,
@@ -402,4 +406,33 @@ fn read_move_keys(im: &InputManager) -> ([f32; 2], bool, bool) {
         im.is_key_pressed(KeyCode::ShiftLeft),
         im.is_key_pressed(KeyCode::Space),
     )
+}
+
+/// Load the cooked greybox collision content prediction simulates against —
+/// the same chunk set whose manifest hash gated the connection (M6 D1).
+fn load_store() -> Option<Arc<ChunkStore>> {
+    use rust_engine::assets::asset_source;
+    let manifest = asset_source::read_string("collision/greybox/manifest.ron")
+        .ok()
+        .and_then(|s| ron::from_str::<CollisionManifest>(&s).ok())?;
+    let mut store = ChunkStore::new();
+    for chunk in &manifest.chunks {
+        let rel = format!(
+            "collision/greybox/{}_{}.ccol",
+            chunk.coord[0], chunk.coord[1]
+        );
+        match asset_source::read_bytes(&rel) {
+            Ok(bytes) => {
+                if let Err(e) = store.insert_chunk(&bytes) {
+                    println!("net: prediction chunk {rel} failed to load: {e:?}");
+                }
+            }
+            Err(e) => println!("net: prediction chunk {rel} unreadable: {e}"),
+        }
+    }
+    println!(
+        "net: prediction collision store ready ({} chunks)",
+        store.len()
+    );
+    Some(Arc::new(store))
 }

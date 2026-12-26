@@ -3,6 +3,7 @@
 //! Provides `DebugDrawPass` (two Vulkan line-list pipelines) and
 //! `DebugDrawData` (vertex buffers ready for rendering).
 
+use crate::engine::rendering::common::SCENE_DEPTH_NEARER_OR_EQUAL;
 use crate::engine::rendering::rendering_3d::deferred::pass_pipeline::PassPipelineBuilder;
 use std::sync::Arc;
 use vulkano::buffer::Subbuffer;
@@ -136,9 +137,9 @@ impl DebugDrawPass {
                 .build()
         };
 
-        // Depth-tested pipeline: CompareOp::LessOrEqual, write_enable: false
+        // Depth-tested pipeline: no depth writes
         let (depth_pipeline, layout) = line_pipeline(DepthState {
-            compare_op: CompareOp::LessOrEqual,
+            compare_op: SCENE_DEPTH_NEARER_OR_EQUAL,
             write_enable: false,
         })?;
 

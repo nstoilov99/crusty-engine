@@ -1,0 +1,46 @@
+// Visual scenarios of the Render/World track (the format: infra.ron).
+//
+// What the renderer drew before M14 is in tests/visual/pre-m14/, and these
+// are compared with it too: images of the reference scene, and for the bench
+// worlds what was visible and how much of it was drawn.
+[
+    // 10,000 and 100,000 boxes from places on the camera's path. A step of
+    // four seconds takes a few frames all along it.
+    (
+        name: "bench_10k",
+        scene: "scenes/bench/bench.scene",
+        frames: 4,
+        capture: [1, 3],
+        preset: "floor",
+        args: ["--bench-world", "10000", "--camera-path", "benchmarks/bench_10k.camera.ron", "--dt", "4"],
+        limits: {"gpu_memory_bytes": 3000000000},
+    ),
+    (
+        name: "bench_100k",
+        scene: "scenes/bench/bench.scene",
+        frames: 4,
+        capture: [3],
+        preset: "floor",
+        args: ["--bench-world", "100000", "--camera-path", "benchmarks/bench_100k.camera.ron", "--dt", "4"],
+        limits: {"gpu_memory_bytes": 3000000000},
+    ),
+    // The reference scene with ambient occlusion.
+    (
+        name: "reference_ssao",
+        scene: "scenes/locomotion_demo.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor_ssao",
+    ),
+    // What tests against the depth buffer besides meshes: a particle in front
+    // of a box, one behind it, one that fades into the floor, and debug lines
+    // 1 cm above the floor; those 1 cm under it must not show.
+    (
+        name: "depth_order",
+        scene: "scenes/depth_order.scene",
+        features: ["editor"],
+        frames: 12,
+        capture: [11],
+        size: (1280, 720),
+    ),
+]

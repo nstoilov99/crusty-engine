@@ -3,14 +3,15 @@ use super::composite_pass::{CompositePass, CompositePushConstants};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::{GridPass, GridPushConstants};
-use super::lighting_pass::LightingPass;
+use super::lighting_pass::{LightingPass, LightingPushConstants};
 use super::luminance_pass::{LuminancePass, LuminancePush};
 use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::plankton::PlanktonSystem;
 use super::shadow_pass::ShadowPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
+use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
-use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::gpu_timer::GpuTimer;
@@ -21,6 +22,7 @@ use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
     DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
 };
+use crate::engine::rendering::rendering_3d::shadow::shadow_matrix;
 use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
 use glam::{Mat4, Vec3, Vec4};
 use smallvec::smallvec;
@@ -856,7 +858,7 @@ impl DeferredRenderer {
         &mut self,
         palette: Option<&SkinnedPaletteFrame>,
         camera_vp: Mat4,
-        light_vp: [[f32; 4]; 4],
+        light_vp: Mat4,
     ) -> Result<(Arc<DescriptorSet>, Arc<DescriptorSet>), Box<dyn std::error::Error>> {
         let (region, instances, slot) = match palette {
             Some(p) => {
@@ -897,7 +899,7 @@ impl DeferredRenderer {
             slot,
             &region,
             &instances,
-            light_vp,
+            light_vp.to_cols_array_2d(),
         )?;
         Ok((geom_set, shadow_set))
     }
@@ -907,13 +909,10 @@ impl DeferredRenderer {
         &mut self,
         mesh_data: &[MeshRenderData],
         shadow_caster_data: &[MeshRenderData],
-        light_data: &LightUniformData,
+        light: &SceneLight,
         target: RenderTarget,
         grid_visible: bool,
-        view_proj: Mat4,
-        camera_pos: Vec3,
-        camera_near: f32,
-        camera_far: f32,
+        camera: &CameraView,
         debug_draw: &DebugDrawData,
         settings: &PostProcessingSettings,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
@@ -924,8 +923,15 @@ impl DeferredRenderer {
 
         self.render_counters.reset();
 
+        let camera_pos = camera.position;
+        let view_proj = camera.view_projection();
+        let shadow_vp = if light.shadow_enabled > 0.5 {
+            shadow_matrix(light.directional_light_dir.into())
+        } else {
+            Mat4::IDENTITY
+        };
         let (geom_skin_set, shadow_skin_set) =
-            self.prepare_skinning_binds(palette, view_proj, light_data.light_vp)?;
+            self.prepare_skinning_binds(palette, view_proj, shadow_vp)?;
 
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
@@ -966,8 +972,8 @@ impl DeferredRenderer {
                 &vp_cols,
                 cam_right.into(),
                 cam_up.into(),
-                camera_near,
-                camera_far,
+                camera.near,
+                camera.far,
             )?;
             if let Some(timer) = timer.as_deref_mut() {
                 timer.mark(&mut builder, "plankton_simulate")?;
@@ -979,8 +985,8 @@ impl DeferredRenderer {
                 &[[0.0; 4]; 4],
                 [0.0; 3],
                 [0.0; 3],
-                camera_near,
-                camera_far,
+                camera.near,
+                camera.far,
             )?;
         }
 
@@ -1051,7 +1057,7 @@ impl DeferredRenderer {
                 },
             );
 
-            if light_data.shadow_enabled > 0.5 {
+            if light.shadow_enabled > 0.5 {
                 graph.add_pass_with(
                     "shadow",
                     |b| {
@@ -1125,7 +1131,13 @@ impl DeferredRenderer {
                         ctx.mark_read(ssao_blurred_res);
                     }
                     ctx.mark_write(hdr_res);
-                    this.record_lighting_pass(ctx.builder, light_data, ssao_enabled)
+                    this.record_lighting_pass(
+                        ctx.builder,
+                        light,
+                        camera_pos,
+                        shadow_vp,
+                        ssao_enabled,
+                    )
                 },
             );
 
@@ -1336,6 +1348,9 @@ impl DeferredRenderer {
                 )?;
             }
             counters.draw_calls += 1;
+            counters.shadow_direct_draws += 1;
+            counters.shadow_instances += mesh.instance_count;
+            counters.shadow_triangles += (mesh.index_count / 3) * mesh.instance_count;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -1371,7 +1386,7 @@ impl DeferredRenderer {
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 0.0].into()), // emissive
-                        Some(1.0.into()),
+                        Some(SCENE_DEPTH_CLEAR.into()),
                     ],
                     ..RenderPassBeginInfo::framebuffer(self.gbuffer.framebuffer.clone())
                 },
@@ -1401,6 +1416,7 @@ impl DeferredRenderer {
             for mesh in mesh_data {
                 counters.visible_entities += mesh.instance_count;
                 counters.draw_calls += 1;
+                counters.geometry_direct_draws += 1;
                 counters.triangles += (mesh.index_count / 3) * mesh.instance_count;
 
                 let mat_set = mesh
@@ -1441,10 +1457,24 @@ impl DeferredRenderer {
     fn record_lighting_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        light_data: &LightUniformData,
+        light: &SceneLight,
+        camera_pos: Vec3,
+        shadow_vp: Mat4,
         ssao_enabled: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("lighting_pass");
+
+        let push = LightingPushConstants {
+            camera_position: camera_pos.into(),
+            shadow_bias: light.shadow_bias,
+            directional_light_dir: light.directional_light_dir,
+            shadow_enabled: light.shadow_enabled,
+            directional_light_color: light.directional_light_color,
+            directional_light_intensity: light.directional_light_intensity,
+            ambient_color: light.ambient_color,
+            ambient_intensity: light.ambient_intensity,
+            light_vp: shadow_vp.to_cols_array_2d(),
+        };
 
         let hdr_framebuffer = self
             .lighting_pass
@@ -1512,7 +1542,7 @@ impl DeferredRenderer {
                 2,
                 ssao_set,
             )?
-            .push_constants(self.lighting_pass.layout(), 0, *light_data)?;
+            .push_constants(self.lighting_pass.layout(), 0, push)?;
         unsafe {
             builder.draw(3, 1, 0, 0)?;
         }
@@ -2113,10 +2143,10 @@ pub struct MeshRenderData {
     pub material_descriptor_set: Option<Arc<DescriptorSet>>,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct LightUniformData {
-    pub camera_position: [f32; 3],
+/// The scene's light for one frame. Y-up render space; the light falls along
+/// the direction, which need not have unit length.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneLight {
     pub shadow_bias: f32,
     pub directional_light_dir: [f32; 3],
     pub shadow_enabled: f32,
@@ -2124,11 +2154,7 @@ pub struct LightUniformData {
     pub directional_light_intensity: f32,
     pub ambient_color: [f32; 3],
     pub ambient_intensity: f32,
-    pub light_vp: [[f32; 4]; 4],
 }
-
-unsafe impl bytemuck::Pod for LightUniformData {}
-unsafe impl bytemuck::Zeroable for LightUniformData {}
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ExposureMode {
@@ -2195,7 +2221,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn light_uniform_data_size() {
-        assert_eq!(std::mem::size_of::<LightUniformData>(), 128);
+    fn lighting_push_constants_size() {
+        assert_eq!(std::mem::size_of::<LightingPushConstants>(), 128);
     }
 }

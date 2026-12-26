@@ -11,9 +11,6 @@ use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
-use rust_engine::engine::benchmark::{
-    load_or_create_benchmark_scene, BenchmarkConfig, BENCHMARK_SCENE_RELATIVE,
-};
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
@@ -68,19 +65,6 @@ use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EditorRuntimeFlags {
-    pub benchmark_tools_enabled: bool,
-}
-
-impl EditorRuntimeFlags {
-    pub fn from_args(args: &[String]) -> Self {
-        Self {
-            benchmark_tools_enabled: args.iter().any(|arg| arg == "--editor-benchmark-tools"),
-        }
-    }
-}
 
 /// Saved editor state for restoring after play mode ends.
 pub(crate) struct PrePlayCameraState {
@@ -313,7 +297,6 @@ pub struct EditorApp {
 pub struct App {
     pub core: CoreApp,
     pub editor: EditorApp,
-    runtime_flags: EditorRuntimeFlags,
     /// VSync mode last written to `window_config.ron`.
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
@@ -569,7 +552,6 @@ impl App {
     /// layout, preferences and key map are the built-in ones.
     pub fn new(
         start: crate::headless::Start<'_>,
-        runtime_flags: EditorRuntimeFlags,
         mut plugin_set: rust_engine::engine::plugins::PluginSet,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         println!("Rust Game Engine - Starting up...");
@@ -935,9 +917,6 @@ impl App {
         let mut asset_browser =
             AssetBrowserPanel::new(std::path::PathBuf::from("content"), Some(gpu_ctx));
         asset_browser.thumbnails.synchronous = headless.is_some();
-        if !runtime_flags.benchmark_tools_enabled {
-            asset_browser.set_hidden_paths([std::path::PathBuf::from(BENCHMARK_SCENE_RELATIVE)]);
-        }
 
         let crusty_dock =
             rust_engine::engine::editor::dock_crusty::CrustyDockLayout::load_or_default();
@@ -1068,7 +1047,6 @@ impl App {
         let mut app = Self {
             core,
             editor,
-            runtime_flags,
             vsync_saved: window_config.vsync,
             vsync_active: window_config.vsync,
             // M9.6 P3: in the editor a net session exists only between
@@ -1988,11 +1966,10 @@ impl App {
         // viewport camera during render; absent ⇒ machines run at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
-            use rust_engine::engine::math::Frustum;
             let cam = &self.core.renderer.camera_3d;
             self.core.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: Frustum::from_view_projection(cam.view_projection_matrix()),
+                frustum: cam.frustum(),
             });
         }
 
@@ -2722,6 +2699,8 @@ impl App {
         self.core.renderer.camera_3d.target = self.editor.viewport.camera.target;
         self.core.renderer.camera_3d.up = self.editor.viewport.camera.up;
         self.core.renderer.camera_3d.fov = self.editor.viewport.camera.fov;
+        self.core.renderer.camera_3d.near = self.editor.viewport.camera.near;
+        self.core.renderer.camera_3d.far = self.editor.viewport.camera.far;
         self.core.renderer.camera_3d.aspect_ratio = self.editor.viewport.camera.aspect_ratio;
 
         let transform_cache = self
@@ -2729,7 +2708,7 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let palette_frame = render_loop::prepare_mesh_data(
+        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
             &self.core.renderer,
@@ -2740,9 +2719,12 @@ impl App {
             self.core.frame_number,
             self.core.deferred_renderer.default_material_set(),
             &self.core.materials.cache,
+            self.core.output.captures(self.core.frame_number),
         );
-        let light_data =
-            render_loop::prepare_light_data(self.core.game_world.hecs(), &self.core.renderer);
+        self.core
+            .output
+            .set_visible_fingerprint(visible_fingerprint);
+        let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
 
         {
             let tc = self
@@ -2786,9 +2768,6 @@ impl App {
                 .camera_3d
                 .set_viewport_size(vp_width as f32, vp_height as f32);
         }
-
-        let view_proj = self.editor.viewport.camera.view_projection_matrix();
-        let camera_pos = self.editor.viewport.camera.position;
 
         let is_editing = self.play_mode() == PlayMode::Edit;
 
@@ -2861,6 +2840,7 @@ impl App {
             }
             if collision.debug_draw_chunks {
                 use rust_engine::engine::utils::coords::convert_position_yup_to_zup;
+                let camera_pos = self.editor.viewport.camera.position;
                 let origin = convert_position_yup_to_zup(camera_pos);
                 let dir = convert_position_yup_to_zup(
                     (self.editor.viewport.camera.target - camera_pos).normalize_or_zero(),
@@ -2912,14 +2892,7 @@ impl App {
             std::mem::take(&mut self.core.mesh_data_buffer),
             std::mem::take(&mut self.core.shadow_caster_buffer),
             light_data,
-            view_proj,
-            camera_pos,
-            // Must match `view_proj`, which is built from the viewport camera
-            // (renderer.camera_3d never receives its near/far).
-            (
-                self.editor.viewport.camera.near,
-                self.editor.viewport.camera.far,
-            ),
+            self.editor.viewport.camera.view(),
             self.editor.viewport.grid_visible && is_editing,
             debug_draw_data,
             [window_size.width, window_size.height],
@@ -3060,8 +3033,6 @@ impl App {
                 let _ = self.editor.ui.crusty_dock.save_to_default();
                 println!("All layouts reset to default");
             }
-            MenuAction::LoadBenchmarkScene => self.load_benchmark_scene(),
-            MenuAction::RunBenchmark => self.run_benchmark(),
             MenuAction::Play => self.enter_play_mode(),
             MenuAction::Pause => self.pause_play_mode(),
             MenuAction::Resume => self.resume_play_mode(),
@@ -3134,16 +3105,6 @@ impl App {
                             if self.play_mode() != PlayMode::Edit {
                                 self.editor.console.messages.push(LogMessage::warning(
                                     "Stop play mode before loading a scene".to_string(),
-                                ));
-                                continue;
-                            }
-
-                            if meta_path.as_path() == std::path::Path::new(BENCHMARK_SCENE_RELATIVE)
-                                && !self.runtime_flags.benchmark_tools_enabled
-                            {
-                                self.editor.console.messages.push(LogMessage::warning(
-                                    "Benchmark scene access is locked behind --editor-benchmark-tools"
-                                        .to_string(),
                                 ));
                                 continue;
                             }
@@ -4264,7 +4225,6 @@ impl App {
             let script_error = &mut self.script_error;
             let headless = self.core.output.is_headless();
             let build_dialog = &mut self.editor.play.build_dialog;
-            let benchmark_tools = self.runtime_flags.benchmark_tools_enabled;
             let status_error_count = console.messages.counts().2;
             let project_dirty = self.editor.ui.settings.project_dirty();
             let unsaved_count = dirty_tabs.len()
@@ -4305,7 +4265,6 @@ impl App {
                         play_mode: current_play_mode,
                         build_dialog,
                         console_messages: &mut console.messages,
-                        show_benchmark_tools: benchmark_tools,
                         icons,
                         theme: &theme,
                         has_selection,
@@ -5050,7 +5009,7 @@ impl App {
                 .collect();
         }
 
-        // CRITICAL: re-sync the viewport dimensions and view_projection with the size
+        // CRITICAL: re-sync the viewport dimensions and the camera with the size
         // the UI layout just produced (it ran *after* the initial packet build above
         // and updated `viewport.size` to the current available rect). Without this,
         // the 3D scene is rendered at the previous frame's size while the UI paints
@@ -5068,7 +5027,7 @@ impl App {
                 .camera_3d
                 .set_viewport_size(vp_w_now as f32, vp_h_now as f32);
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
-            packet.view_proj = self.editor.viewport.camera.view_projection_matrix();
+            packet.camera = self.editor.viewport.camera.view();
         }
 
         let frame_number = packet.frame_number;
@@ -7812,104 +7771,6 @@ impl App {
         }
     }
 
-    fn load_benchmark_scene(&mut self) {
-        if !self.runtime_flags.benchmark_tools_enabled {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Benchmark tools are disabled. Launch the editor with --editor-benchmark-tools"
-                    .to_string(),
-            ));
-            return;
-        }
-
-        if self.play_mode() != PlayMode::Edit {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Stop play mode before loading the benchmark scene".to_string(),
-            ));
-            return;
-        }
-
-        // The benchmark scene replaces the active world's contents.
-        self.flush_streaming();
-        self.core.world_streamer.clear();
-
-        self.core.game_world.reset_transients(false);
-        self.editor.scene.selection.clear();
-        let mut pw = self
-            .core
-            .game_world
-            .resources_mut()
-            .remove::<PhysicsWorld>()
-            .unwrap_or_default();
-        let roots = match load_or_create_benchmark_scene(
-            self.core.game_world.hecs_mut(),
-            &mut pw,
-            &BenchmarkConfig::default(),
-            self.core.cube_mesh_index,
-        ) {
-            Ok(roots) => roots,
-            Err(error) => {
-                self.core.game_world.resources_mut().insert(pw);
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to load benchmark scene: {}",
-                    error
-                )));
-                return;
-            }
-        };
-        self.core.game_world.resources_mut().insert(pw);
-        // Content moment. `load_or_create_benchmark_scene` already registered
-        // bodies; the helper clears first, so this re-registers rather than
-        // doubling them.
-        self.run_world_population_hooks();
-        self.editor.scene.hierarchy_panel.set_root_order(roots);
-        self.editor.scene.current_scene_relative = BENCHMARK_SCENE_RELATIVE.to_string();
-        self.editor.scene.current_scene_name = "Benchmark Scene".to_string();
-        {
-            self.core
-                .game_world
-                .resources_mut()
-                .remove::<TransformCache>();
-            let mut tc = TransformCache::new();
-            tc.propagate(self.core.game_world.hecs_mut());
-            self.core.game_world.resources_mut().insert(tc);
-        }
-
-        self.editor
-            .console
-            .messages
-            .push(LogMessage::info("Loaded benchmark scene".to_string()));
-    }
-
-    fn run_benchmark(&mut self) {
-        if !self.runtime_flags.benchmark_tools_enabled {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Benchmark tools are disabled. Launch the editor with --editor-benchmark-tools"
-                    .to_string(),
-            ));
-            return;
-        }
-
-        match std::env::current_exe() {
-            Ok(exe_path) => {
-                let result = std::process::Command::new(&exe_path)
-                    .args(["--benchmark", "--uncapped"])
-                    .spawn();
-                match result {
-                    Ok(_) => self.editor.console.messages.push(LogMessage::info(format!(
-                        "Launched uncapped benchmark runner: {}",
-                        exe_path.display()
-                    ))),
-                    Err(error) => self.editor.console.messages.push(LogMessage::error(format!(
-                        "Failed to launch benchmark runner: {error}"
-                    ))),
-                }
-            }
-            Err(error) => self.editor.console.messages.push(LogMessage::error(format!(
-                "Failed to resolve current executable: {error}"
-            ))),
-        }
-    }
-
     fn rebuild_all_shaders(&mut self) {
         use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 
@@ -7970,7 +7831,7 @@ impl App {
         {
             let ps = &self.editor.ui.settings.prefs.play;
             if ps.mode == rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer
-                && !crate::listen_server::is_local_host(&ps.host)
+                && game_shared::net::local::local_port(&ps.host).is_none()
             {
                 self.editor.console.messages.push(LogMessage::error(format!(
                     "Listen Server requires a local host (got '{}') — use Play As Client \
@@ -8073,10 +7934,8 @@ impl App {
                     "Listen Server: ensuring local SpacetimeDB + publishing '{}'…",
                     ps.module
                 )));
-                self.listen_server_rx = Some(crate::listen_server::spawn_launcher(
-                    ps.host.clone(),
-                    ps.module.clone(),
-                ));
+                self.listen_server_rx = game_shared::net::local::local_port(&ps.host)
+                    .map(|port| crate::listen_server::spawn_launcher(port, ps.module.clone()));
                 self.editor.play.net_scene_warned = false;
             }
             rust_engine::engine::editor::play_settings::NetPlayMode::Standalone => {}

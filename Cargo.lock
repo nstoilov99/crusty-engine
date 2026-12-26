@@ -2796,6 +2796,8 @@ version = "0.1.0"
 dependencies = [
  "game_client_net",
  "game_shared",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

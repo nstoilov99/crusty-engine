@@ -48,7 +48,7 @@
     ),
     play_settings: (
         mode: ListenServer,
-        host: "http://127.0.0.1:3000",
+        host: "http://127.0.0.1:3100",
         module: "rust-engine-dev",
         player_count: 2,
     ),

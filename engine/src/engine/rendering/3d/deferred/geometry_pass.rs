@@ -11,8 +11,14 @@ use vulkano::pipeline::GraphicsPipeline;
 use vulkano::render_pass::RenderPass;
 
 use super::pass_pipeline::PassPipelineBuilder;
+use crate::engine::rendering::common::SCENE_DEPTH_NEARER;
 use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
 use crate::engine::rendering::rendering_3d::Vertex3D;
+
+const SCENE_DEPTH: DepthState = DepthState {
+    write_enable: true,
+    compare_op: SCENE_DEPTH_NEARER,
+};
 
 // G-Buffer shaders (compile-time SPIR-V for initial pipeline creation)
 pub mod gbuffer_vs {
@@ -67,7 +73,7 @@ impl GeometryPass {
 
         let (pipeline, layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
             .vertex_input(vertex_input_state)
-            .depth(DepthState::simple())
+            .depth(SCENE_DEPTH)
             .build()?;
 
         Ok((pipeline, layout))
@@ -107,7 +113,7 @@ impl GeometryPass {
 
         let (pipeline, _layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
             .vertex_input(vertex_input_state)
-            .depth(DepthState::simple())
+            .depth(SCENE_DEPTH)
             .build()?;
 
         Ok(pipeline)

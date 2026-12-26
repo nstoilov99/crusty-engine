@@ -142,7 +142,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
 2. Build Render Graph
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
-   │   ├── geometry: writes gbuffer (position, normal, albedo, material, depth)
+   │   ├── geometry: writes gbuffer (position, normal, albedo, material, reversed depth)
    │   ├── lighting: reads gbuffer, writes target
    │   ├── grid (optional): reads depth, modifies target
    │   └── debug_draw (optional): reads depth, modifies target
@@ -629,9 +629,9 @@ hole (absent, disabled, or itself failed) fails the dependent with
 
 Registration alone is not enough — some plugin work happens at *content*
 moments. `ctx.on_world_loaded(cb)` runs after **every** world population, and
-all five moments funnel through one helper
+all four moments funnel through one helper
 (`game_client/src/world_population.rs`): editor startup, editor scene open,
-standalone `load_world`, benchmark load, play-mode stop. Play-mode *enter* is
+standalone `load_world`, play-mode stop. Play-mode *enter* is
 deliberately not one — nothing is loaded there; it resyncs Rapier with
 edit-mode transform edits.
 
@@ -757,7 +757,7 @@ element 0 of every palette region).
   draws `(first_instance, total)` (shadow stays unculled, as before).
 - **No push constants** in these passes: `view_projection` lives in a
   per-pass UBO (set 0 binding 1, one per ring slot, rewritten by the
-  renderer — camera VP from `packet.view_proj`, shadow VP from the light).
+  renderer — camera VP from `packet.camera`, shadow VP from the light).
   Set 0 is `{palette region, VP UBO, instance region}`, bound once per pass;
   descriptor sets are cached per slot and rebuilt only on ring growth. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
@@ -1528,8 +1528,10 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 |---|---|---|
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
 | Local server | `xtask::spacetime`; `cargo xtask host`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
-| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size`, optional `tolerance`. |
+| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). |
+| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, and `golden_of`, another scenario to compare with. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
+| What M14 must keep | `tests/visual/pre-m14/<name>/` | Images and counters of the renderer before M14, compared in addition to the golden and never written by `--bless`. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
 | Comparison | `crates/golden_image` | `compare(actual, golden, tolerance)` counts the pixels that differ and draws them in red over a dimmed golden. The `crusty-gui` snapshot tests use the same crate with their own tolerance. |
 | Output | `<cargo target dir>/visual/<name>/` | The captures of the last run. CI uploads the folder as the `visual` artifact when `verify` fails. |
@@ -1567,7 +1569,7 @@ replay step ──► Replay::before_frame ─────────┘      �
 | Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app: input, a dropped file, the camera, the counters, the UI, and `take_script_error`, by which the app stops a run that did what a headless run cannot. |
 | Drop targets | `crates/crusty-gui/src/dock/area.rs` | While a tab is carried, `record_drop_targets` lists where it can be dropped as `dock/drop/<leaf>/<zone>`, and the carried panel is drawn under `dock/ghost/<tab>`. |
 | Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. A run its script stops exits with code 3 (`ScriptFailed`). |
-| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: Some("…")` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
+| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: "…"` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
 | Panel names | `game_client/tests/replay.rs` | One test per group of surfaces walks to each and checks it with the `AssertNamed` step: the default layout, the Inspector's sections, the Assets tab, the graph and animation canvases, the other document editors, the settings windows, the dialogs and the popups. |
 
 The dock scopes every panel as `dock/<tab id>`, so the paths of a panel's
@@ -1617,7 +1619,7 @@ cargo xtask smoke ──► one build per feature set (as verify)
 | The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
 
 A windowed game or editor that cannot start now exits 1, with or without
-`--smoke` (the benchmark runner's window is unchanged), and
+`--smoke`, and
 `RenderThread::shutdown` drops the response channel before it joins the
 thread: a render thread blocked on a full channel no longer keeps the
 process from exiting.
@@ -1654,7 +1656,7 @@ cargo xtask bench ──► one release build of the standalone client
   game --headless --scene … --preset floor --timings <target>/bench/<scene>_<round>.json
         │                            │
         │        main thread:  begin_frame … packet sent      = cpu_ms
-        │        render thread: recording the command buffers = record_ms
+        │        render thread: packet received … submitted  = record_ms
         │        GPU: [start] [plankton + graph passes, a mark each] [UI, mark]
         ▼                            ▼
   frame N = mean of the fastest 2 of its 15 times,
@@ -1671,12 +1673,13 @@ cargo xtask bench ──► one release build of the standalone client
 | The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
 | The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
 | Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
+| Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset` and `--camera-path` work in the standalone build and
-with `--headless` only.
+`--timings`, `--preset`, `--camera-path`, `--bench-world` and `--offset` work
+in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 

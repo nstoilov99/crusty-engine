@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::net::local::local_port;
+use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
     ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr, WorldSnapshot,
 };
@@ -18,15 +20,16 @@ use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, Net
 use game_shared::world_grid::{cell_key, chunk_coord, far_cells, near_cells, re_anchor};
 use glam::{IVec2, Vec2, Vec3};
 use spacetimedb_sdk::{
-    credentials, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
+    credentials, Compression, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
 };
 
 use crate::module_bindings::{
     cast_ability, despawn_npc, dev_damage, dev_teleport, enter_world, ping, run_parity_trace,
-    submit_input, AbilityCooldownTableAccess, ActiveCastTableAccess, ConfigTableAccess,
-    DbConnection, EntityCoarseTableAccess, Npc, NpcTableAccess, ParityResultTableAccess,
-    PingResultTableAccess, Player, PlayerTableAccess, ProjectileTableAccess, SubscriptionHandle,
-    TombstoneTableAccess,
+    submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, ConfigTableAccess,
+    DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer,
+    OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos,
+    PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
+    SubscriptionHandle, TombstoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -54,6 +57,15 @@ pub struct ProjectileView {
     pub entity_id: u64,
     pub pos: [f32; 3],
     pub vel: [f32; 3],
+    pub server_time_us: u64,
+}
+
+/// See [`SpacetimeNetClient::online_players`].
+#[derive(Debug, Clone, Copy)]
+pub struct OnlinePlayer {
+    pub entity_id: u64,
+    pub alive: bool,
+    /// When the server last moved this player.
     pub server_time_us: u64,
 }
 
@@ -91,8 +103,6 @@ struct Flags {
     /// Replicated rows changed since the last snapshot (plan D3: callbacks
     /// only mark dirty; the cache-diff is the sole spawn/despawn authority).
     cache_dirty: AtomicBool,
-    /// The presented stored token was rejected (contract §4.1: delete it).
-    auth_rejected: AtomicBool,
     /// Tombstone evidence observed by row callbacks (contract §3.2).
     tombstones: Mutex<Vec<(u64, u32)>>,
     /// Interpolation samples queued by player/NPC row callbacks (plan D6);
@@ -195,6 +205,9 @@ pub struct SpacetimeNetClient {
     /// the caller). Drained in `poll`; cleared on epoch change so a rejoin
     /// can never send stale-seq inputs under the new epoch.
     pending_inputs: Vec<ClientInput>,
+    inputs_sent: u64,
+    /// See [`Self::without_world_events`].
+    world_events: bool,
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -205,8 +218,6 @@ pub struct SpacetimeNetClient {
     /// In-flight ping: (nonce, send_local_us). One at a time; a new ping
     /// abandons an unanswered one (stale pongs are nonce-rejected).
     pending_ping: Option<(u64, u64)>,
-    /// Credentials file key of the current connection (token cleanup).
-    credentials_key: Option<String>,
     /// Extra key suffix so multiple local instances get distinct identities.
     net_id: Option<String>,
     /// Overridable for acceptance tests (version-mismatch path).
@@ -239,18 +250,27 @@ impl SpacetimeNetClient {
             limiter: RateLimiter::new(),
             enter_world_sent: false,
             pending_inputs: Vec::new(),
+            inputs_sent: 0,
+            world_events: true,
             input_epoch: 0,
             last_own_state: None,
             last_ping: None,
             ping_nonce: 0,
             pending_ping: None,
-            credentials_key: None,
             net_id: None,
             client_version: PROTOCOL_VERSION,
             expected_collision_hash: None,
             expected_build_id: None,
             handshake_deadline: None,
         }
+    }
+
+    /// For the load harness, before `connect`: no `Snapshot` and no
+    /// `StateUpdate`. The rows arrive all the same, but listing the world for
+    /// nobody took a third of a bot's time.
+    pub fn without_world_events(mut self) -> Self {
+        self.world_events = false;
+        self
     }
 
     /// Gate the connection on the server's collision manifest hash matching
@@ -315,8 +335,7 @@ impl SpacetimeNetClient {
     /// `None` until the own row is in the cache.
     pub fn own_combat(&self) -> Option<OwnCombat> {
         let conn = self.conn.as_ref()?;
-        let identity = conn.try_identity()?;
-        let p = conn.db.player().owner_identity().find(&identity)?;
+        let (p, own) = Self::own_rows(conn)?;
         let cooldowns = conn
             .db
             .ability_cooldown()
@@ -338,10 +357,10 @@ impl SpacetimeNetClient {
         Some(OwnCombat {
             hp: p.hp,
             hp_max: p.hp_max,
-            mana: p.mana,
-            mana_max: p.mana_max,
+            mana: own.mana,
+            mana_max: own.mana_max,
             alive: p.alive,
-            gcd_until_us: p.gcd_until_micros.max(0) as u64,
+            gcd_until_us: own.gcd_until_micros.max(0) as u64,
             respawn_at_us: p.respawn_at_micros.max(0) as u64,
             cooldowns,
             active_cast,
@@ -363,14 +382,21 @@ impl SpacetimeNetClient {
             })
     }
 
-    /// Dev/test hook: raw `submit_input` with caller-controlled epoch AND
-    /// seq, bypassing the own-row epoch stamping — the exploit battery
-    /// forges stale and foreign values through this.
-    pub fn dev_submit_input_raw(&mut self, epoch: u32, seq: u32, move_dir: [f32; 2], yaw: f32) {
+    /// Dev/test hook: raw `submit_inputs`, one per number in `seqs`, with
+    /// caller-controlled epoch AND seq, bypassing the own-row epoch stamping —
+    /// the exploit battery forges stale and foreign values through this.
+    pub fn dev_submit_inputs_raw(&mut self, epoch: u32, seqs: &[u32], move_dir: [f32; 2]) {
         if let Some(conn) = &self.conn {
-            let _ =
-                conn.reducers
-                    .submit_input(epoch, seq, move_dir[0], move_dir[1], yaw, false, false);
+            let sample = |&seq| InputSample {
+                seq,
+                move_x: move_dir[0],
+                move_y: move_dir[1],
+                yaw: 0.0,
+                sprint: false,
+                jump: false,
+            };
+            let inputs = seqs.iter().map(sample).collect();
+            let _ = conn.reducers.submit_inputs(epoch, inputs);
         }
     }
 
@@ -391,6 +417,39 @@ impl SpacetimeNetClient {
                 server_time_us: p.last_update_micros.max(0) as u64,
             })
             .collect()
+    }
+
+    /// The other players in full detail who are logged in, the dead included,
+    /// for the load harness.
+    pub fn online_players(&self) -> Vec<OnlinePlayer> {
+        let Some(conn) = &self.conn else {
+            return Vec::new();
+        };
+        let own = conn.try_identity();
+        conn.db
+            .player()
+            .iter()
+            .filter(|p| p.session.is_some() && Some(p.owner_identity) != own)
+            .filter_map(|p| {
+                let pos = conn.db.player_pos().entity_id().find(&p.entity_id)?;
+                Some(OnlinePlayer {
+                    entity_id: p.entity_id,
+                    alive: p.alive,
+                    server_time_us: pos.at_micros.max(0) as u64,
+                })
+            })
+            .collect()
+    }
+
+    /// Pings sent so far; a returned one arrives as `NetEvent::ClockSample`.
+    pub fn pings_sent(&self) -> u64 {
+        self.ping_nonce
+    }
+
+    /// Inputs handed to the connection so far, without those a new epoch
+    /// dropped or the rate limit still holds back.
+    pub fn inputs_sent(&self) -> u64 {
+        self.inputs_sent
     }
 
     /// Dev/test hook: replay the embedded parity trace inside the WASM
@@ -419,11 +478,18 @@ impl SpacetimeNetClient {
             .map(|id| id.to_hex().to_string())
     }
 
-    fn credentials_key(&self, module: &str) -> String {
-        match &self.net_id {
-            Some(id) => format!("rust-engine-{module}-{id}"),
-            None => format!("rust-engine-{module}"),
+    /// A server on this machine has logins of its own: it refuses the ones of
+    /// another server, and a refused one is deleted. The port comes after a `@`
+    /// and a `--net-id` after a `-`, so none can be mistaken for a port.
+    fn credentials_key(&self, addr: &ModuleAddr) -> String {
+        let mut key = format!("rust-engine-{}", addr.module);
+        if let Some(port) = local_port(&addr.host) {
+            key += &format!("@{port}");
         }
+        if let Some(id) = &self.net_id {
+            key += &format!("-{id}");
+        }
+        key
     }
 
     /// The SDK has no delete API; remove the token file it writes under
@@ -436,6 +502,73 @@ impl SpacetimeNetClient {
                 .join(".spacetimedb_client_credentials")
                 .join(key);
             let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Connects with a stored login, or as somebody new without one. The login
+    /// the server hands out is stored under `key`.
+    ///
+    /// The server refuses a login in the handshake, so a refusal is an error of
+    /// `build()` and never reaches `on_connect_error`. The login is deleted
+    /// then, and somebody new connects.
+    fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
+        self.flags = Arc::new(Flags::default());
+        self.pending.clear();
+        let presented_token = token.is_some();
+        let stored = key.clone();
+
+        let on_connect = self.flags.clone();
+        let on_conn_err = self.flags.clone();
+        let on_disc = self.flags.clone();
+        let result = DbConnection::builder()
+            .with_uri(addr.host.clone())
+            .with_database_name(addr.module.clone())
+            .with_token(token)
+            // The defaults compress every message for every client and hold it
+            // back until the transaction is on the server's disk. Both cost a
+            // moving crowd far more time than they are worth (KNOWLEDGE.md ▸
+            // Replication Cost Gotchas).
+            .with_compression(Compression::None)
+            .with_confirmed_reads(false)
+            .on_connect(move |_conn, _identity, tok| {
+                if let Err(e) = credentials::File::new(stored).save(tok) {
+                    log::warn!("failed to persist credentials: {e}");
+                }
+                on_connect.connected.store(true, Ordering::Release);
+            })
+            .on_connect_error(move |_ctx, err| {
+                on_conn_err.set_error(format!("connect failed: {err}"));
+                on_conn_err.disconnected.store(true, Ordering::Release);
+            })
+            .on_disconnect(move |_ctx, err| {
+                if let Some(err) = err {
+                    on_disc.set_error(err.to_string());
+                }
+                on_disc.disconnected.store(true, Ordering::Release);
+            })
+            .build();
+
+        match result {
+            Ok(conn) => {
+                Self::register_row_callbacks(&conn, &self.flags, self.world_events);
+                self.conn = Some(conn);
+                self.state = ConnectionState::Connecting;
+                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+            }
+            // Contract §4.1. The second attempt has no token, so there is no
+            // third, even when the file cannot be deleted.
+            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
+                log::warn!("stored login refused; connecting with a new one");
+                Self::delete_credentials(&key);
+                self.connect_as(addr, key, None);
+            }
+            Err(e) => {
+                self.state = ConnectionState::Disconnected;
+                self.pending
+                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
+                        format!("connect failed: {e}"),
+                    )));
+            }
         }
     }
 
@@ -478,6 +611,7 @@ impl SpacetimeNetClient {
             "SELECT * FROM tombstone".to_string(),
             format!("SELECT * FROM account WHERE identity = 0x{hex}"),
             format!("SELECT * FROM player WHERE owner_identity = 0x{hex}"),
+            format!("SELECT * FROM own_player WHERE owner_identity = 0x{hex}"),
             format!("SELECT * FROM ping_result WHERE identity = 0x{hex}"),
             // Dev/test only (≤10 tiny rows): WASM parity replay results.
             "SELECT * FROM parity_result".to_string(),
@@ -543,17 +677,18 @@ impl SpacetimeNetClient {
             .conn
             .as_ref()
             .expect("start_interest_sub requires a connection");
-        let mut queries = Vec::with_capacity(9 * 4 + 40 + 1);
+        let mut queries = Vec::with_capacity(9 * 5 + 40 + 1);
         for cell in near_cells(anchor) {
             let key = cell_key(cell);
             queries.push(format!("SELECT * FROM player WHERE cell_id = {key}"));
+            queries.push(format!("SELECT * FROM player_pos WHERE cell_id = {key}"));
             queries.push(format!("SELECT * FROM npc WHERE cell_id = {key}"));
             queries.push(format!("SELECT * FROM projectile WHERE cell_id = {key}"));
             // M7 D6: in-scope cast bars (rows carry the caster's cell).
             queries.push(format!("SELECT * FROM active_cast WHERE cell_id = {key}"));
         }
         // M8 D3: far ring gets coarse position rows only. The query-set size
-        // (~77) is the acknowledged risk the package-5 harness measures.
+        // (~86) is the acknowledged risk the package-5 harness measures.
         for cell in far_cells(anchor) {
             let key = cell_key(cell);
             queries.push(format!("SELECT * FROM entity_coarse WHERE cell_id = {key}"));
@@ -591,38 +726,67 @@ impl SpacetimeNetClient {
     /// Row callbacks mark dirty / record tombstone evidence / queue
     /// interpolation samples; all spawn/despawn decisions still belong to
     /// the cache-diff (plan D3).
-    fn register_row_callbacks(conn: &DbConnection, flags: &Arc<Flags>) {
+    ///
+    /// Two rows make a player's sample. They are joined here, where the cache
+    /// is as the row's own transaction left it: one poll may hold a player's
+    /// last step, death and respawn, and later the old position would get the
+    /// new generation.
+    fn register_row_callbacks(conn: &DbConnection, flags: &Arc<Flags>, world_events: bool) {
         macro_rules! sample_on {
             ($table:expr, $to_state:expr) => {{
                 let f = flags.clone();
-                $table.on_insert(move |_, row| {
-                    f.push_sample($to_state(row));
+                $table.on_insert(move |ctx, row| {
+                    if let Some(state) = $to_state(&ctx.db, row) {
+                        f.push_sample(state);
+                    }
                     f.mark_dirty();
                 });
                 let f = flags.clone();
-                $table.on_update(move |_, _, row| {
-                    f.push_sample($to_state(row));
+                $table.on_update(move |ctx, _, row| {
+                    if let Some(state) = $to_state(&ctx.db, row) {
+                        f.push_sample(state);
+                    }
                     f.mark_dirty();
                 });
                 let f = flags.clone();
                 $table.on_delete(move |_, _| f.mark_dirty());
             }};
         }
-        sample_on!(conn.db.player(), Self::player_state);
-        sample_on!(conn.db.npc(), Self::npc_state);
-        // Coarse rows only dirty the snapshot — no interp samples (M8 D3).
-        let f = flags.clone();
-        conn.db
-            .entity_coarse()
-            .on_insert(move |_, _| f.mark_dirty());
-        let f = flags.clone();
-        conn.db
-            .entity_coarse()
-            .on_update(move |_, _, _| f.mark_dirty());
-        let f = flags.clone();
-        conn.db
-            .entity_coarse()
-            .on_delete(move |_, _| f.mark_dirty());
+        if world_events {
+            sample_on!(conn.db.player(), |db: &RemoteTables, p: &Player| {
+                let pos = db.player_pos().entity_id().find(&p.entity_id)?;
+                Some(Self::player_state(p, &pos))
+            });
+            sample_on!(
+                conn.db.player_pos(),
+                |db: &RemoteTables, pos: &PlayerPos| {
+                    let p = db.player().entity_id().find(&pos.entity_id)?;
+                    Some(Self::player_state(&p, pos))
+                }
+            );
+            sample_on!(conn.db.npc(), |_: &RemoteTables, n: &Npc| Some(
+                Self::npc_state(n)
+            ));
+            let f = flags.clone();
+            conn.db.own_player().on_insert(move |_, _| f.mark_dirty());
+            let f = flags.clone();
+            conn.db
+                .own_player()
+                .on_update(move |_, _, _| f.mark_dirty());
+            // Coarse rows only dirty the snapshot — no interp samples (M8 D3).
+            let f = flags.clone();
+            conn.db
+                .entity_coarse()
+                .on_insert(move |_, _| f.mark_dirty());
+            let f = flags.clone();
+            conn.db
+                .entity_coarse()
+                .on_update(move |_, _, _| f.mark_dirty());
+            let f = flags.clone();
+            conn.db
+                .entity_coarse()
+                .on_delete(move |_, _| f.mark_dirty());
+        }
         let f = flags.clone();
         conn.db.tombstone().on_insert(move |_, row| {
             f.push_tombstone(row.entity_id, row.generation);
@@ -641,19 +805,50 @@ impl SpacetimeNetClient {
         });
     }
 
-    fn player_state(p: &Player) -> EntityState {
+    /// This client's player, once the server has let it in.
+    fn own_rows(conn: &DbConnection) -> Option<(Player, OwnPlayer)> {
+        let identity = conn.try_identity()?;
+        let p = conn.db.player().owner_identity().find(&identity)?;
+        let own = conn.db.own_player().owner_identity().find(&identity)?;
+        Some((p, own))
+    }
+
+    fn player_state(p: &Player, pos: &PlayerPos) -> EntityState {
+        let pose = PackedPose {
+            cell_id: pos.cell_id,
+            x: pos.x,
+            y: pos.y,
+            z: pos.z,
+            yaw: pos.yaw,
+        };
+        let (at, yaw) = pose.unpack();
         EntityState {
             entity_id: p.entity_id,
             generation: p.generation,
             kind: EntityKind::Player,
-            pos: [p.x, p.y, p.z],
-            vel: [p.vx, p.vy, p.vz],
-            yaw: p.yaw,
+            pos: at.to_array(),
+            yaw,
+            cell_id: pos.cell_id,
+            hp: p.hp,
+            hp_max: p.hp_max,
+            alive: p.alive,
+            server_time_us: pos.at_micros.max(0) as u64,
+        }
+    }
+
+    /// Exact, and there even while the area around the player is not.
+    fn own_state(p: &Player, own: &OwnPlayer) -> EntityState {
+        EntityState {
+            entity_id: p.entity_id,
+            generation: p.generation,
+            kind: EntityKind::Player,
+            pos: [own.x, own.y, own.z],
+            yaw: own.yaw,
             cell_id: p.cell_id,
             hp: p.hp,
             hp_max: p.hp_max,
             alive: p.alive,
-            server_time_us: p.last_update_micros.max(0) as u64,
+            server_time_us: 0, // the own player is predicted, not interpolated
         }
     }
 
@@ -663,7 +858,6 @@ impl SpacetimeNetClient {
             generation: n.generation,
             kind: EntityKind::Npc,
             pos: [n.x, n.y, n.z],
-            vel: [0.0; 3],
             yaw: n.yaw,
             cell_id: n.cell_id,
             hp: n.hp,
@@ -674,14 +868,15 @@ impl SpacetimeNetClient {
     }
 
     fn build_snapshot(conn: &DbConnection) -> WorldSnapshot {
-        let own_identity = conn.try_identity();
+        let own = Self::own_rows(conn);
+        let own_entity_id = own.as_ref().map(|(p, _)| p.entity_id);
         let mut entities = Vec::new();
-        let mut own_entity_id = None;
-        for p in conn.db.player().iter() {
-            if own_identity == Some(p.owner_identity) {
-                own_entity_id = Some(p.entity_id);
+        entities.extend(own.map(|(p, own)| Self::own_state(&p, &own)));
+        for pos in conn.db.player_pos().iter() {
+            if Some(pos.entity_id) != own_entity_id {
+                let p = conn.db.player().entity_id().find(&pos.entity_id);
+                entities.extend(p.map(|p| Self::player_state(&p, &pos)));
             }
-            entities.push(Self::player_state(&p));
         }
         for n in conn.db.npc().iter() {
             entities.push(Self::npc_state(&n));
@@ -721,11 +916,7 @@ impl NetClient for SpacetimeNetClient {
         if self.conn.is_some() {
             return;
         }
-        self.flags = Arc::new(Flags::default());
-        self.pending.clear();
-
-        let key = self.credentials_key(&addr.module);
-        self.credentials_key = Some(key.clone());
+        let key = self.credentials_key(addr);
         let token = match credentials::File::new(key.clone()).load() {
             Ok(t) => t,
             Err(e) => {
@@ -733,55 +924,7 @@ impl NetClient for SpacetimeNetClient {
                 None
             }
         };
-        let presented_token = token.is_some();
-
-        let on_connect = self.flags.clone();
-        let on_conn_err = self.flags.clone();
-        let on_disc = self.flags.clone();
-        let result = DbConnection::builder()
-            .with_uri(addr.host.clone())
-            .with_database_name(addr.module.clone())
-            .with_token(token)
-            .on_connect(move |_conn, _identity, tok| {
-                if let Err(e) = credentials::File::new(key).save(tok) {
-                    log::warn!("failed to persist credentials: {e}");
-                }
-                on_connect.connected.store(true, Ordering::Release);
-            })
-            .on_connect_error(move |_ctx, err| {
-                let msg = format!("connect failed: {err}");
-                // Contract §4.1: a rejected stored token is deleted so the
-                // next attempt connects fresh.
-                let lower = msg.to_lowercase();
-                if presented_token && (lower.contains("token") || lower.contains("auth")) {
-                    on_conn_err.auth_rejected.store(true, Ordering::Release);
-                }
-                on_conn_err.set_error(msg);
-                on_conn_err.disconnected.store(true, Ordering::Release);
-            })
-            .on_disconnect(move |_ctx, err| {
-                if let Some(err) = err {
-                    on_disc.set_error(err.to_string());
-                }
-                on_disc.disconnected.store(true, Ordering::Release);
-            })
-            .build();
-
-        match result {
-            Ok(conn) => {
-                Self::register_row_callbacks(&conn, &self.flags);
-                self.conn = Some(conn);
-                self.state = ConnectionState::Connecting;
-                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
-            }
-            Err(e) => {
-                self.state = ConnectionState::Disconnected;
-                self.pending
-                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
-                        format!("connect failed: {e}"),
-                    )));
-            }
-        }
+        self.connect_as(addr, key, token);
     }
 
     fn disconnect(&mut self) {
@@ -825,12 +968,6 @@ impl NetClient for SpacetimeNetClient {
         }
 
         if self.flags.disconnected.load(Ordering::Acquire) {
-            if self.flags.auth_rejected.load(Ordering::Acquire) {
-                if let Some(key) = &self.credentials_key {
-                    log::warn!("stored auth token rejected; deleting credentials '{key}'");
-                    Self::delete_credentials(key);
-                }
-            }
             let msg = self
                 .flags
                 .take_error()
@@ -949,17 +1086,12 @@ impl NetClient for SpacetimeNetClient {
                 // stale row from a previous connection would otherwise trip
                 // the InWorld session-replaced check before our own
                 // `enter_world` round-trips.
-                let own = conn
-                    .try_identity()
-                    .and_then(|id| conn.db.player().owner_identity().find(&id));
-                let own_session_live = own
-                    .as_ref()
-                    .is_some_and(|p| p.session.is_some() && p.session == conn.try_connection_id());
-                if own_session_live {
+                let own = Self::own_rows(conn)
+                    .filter(|(p, _)| p.session.is_some() && p.session == conn.try_connection_id());
+                if let Some((_, own)) = own {
                     // The own row carries the authoritative position, so the
                     // first interest subscription can only start here.
-                    let p = own.expect("session live implies own row");
-                    self.pump_interest([p.x, p.y]);
+                    self.pump_interest([own.x, own.y]);
                     if self.repl_anchor.is_some() {
                         self.state = ConnectionState::InWorld;
                         self.handshake_deadline = None;
@@ -972,11 +1104,9 @@ impl NetClient for SpacetimeNetClient {
                 // Session revocation (contract §4.3): our own row's session
                 // no longer names this connection → another connection of
                 // the same identity took over.
-                let own = conn
-                    .try_identity()
-                    .and_then(|id| conn.db.player().owner_identity().find(&id));
-                if let (Some(own), Some(my_conn)) = (&own, conn.try_connection_id()) {
-                    if own.session != Some(my_conn) {
+                let own = Self::own_rows(conn);
+                if let (Some((p, _)), Some(my_conn)) = (&own, conn.try_connection_id()) {
+                    if p.session != Some(my_conn) {
                         self.fail(out, DisconnectReason::SessionReplaced);
                         return;
                     }
@@ -984,7 +1114,7 @@ impl NetClient for SpacetimeNetClient {
 
                 // Snapshot before samples so a sample can never reach the
                 // game before the proxy it belongs to exists (plan D6).
-                if self.flags.cache_dirty.swap(false, Ordering::AcqRel) {
+                if self.flags.cache_dirty.swap(false, Ordering::AcqRel) && self.world_events {
                     out.push(NetEvent::Snapshot(Self::build_snapshot(conn)));
                 }
                 if let Ok(mut samples) = self.flags.samples.lock() {
@@ -993,25 +1123,25 @@ impl NetClient for SpacetimeNetClient {
                     }
                 }
 
-                if let Some(own) = &own {
+                if let Some((p, own)) = &own {
                     // Row epoch change (rejoin) restarts the sequence space
                     // (contract §5). Drop queued inputs — their seqs belong
                     // to the old epoch.
-                    if own.epoch != self.input_epoch {
-                        self.input_epoch = own.epoch;
+                    if p.epoch != self.input_epoch {
+                        self.input_epoch = p.epoch;
                         self.pending_inputs.clear();
                     }
-                    // Replication of the own row IS the ack (M6 D4): emit
-                    // whenever its simulated state or counters change,
-                    // including the first time the row is seen.
+                    // Replication of the own rows IS the ack (M6 D4): emit
+                    // whenever their simulated state or counters change,
+                    // including the first time they are seen.
                     let state: OwnState = (
-                        own.epoch,
+                        p.epoch,
                         own.last_applied_seq,
                         [own.x, own.y, own.z],
                         [own.vx, own.vy, own.vz],
                         own.yaw,
                         own.grounded,
-                        own.alive,
+                        p.alive,
                     );
                     if self.last_own_state != Some(state) {
                         self.last_own_state = Some(state);
@@ -1026,22 +1156,24 @@ impl NetClient for SpacetimeNetClient {
                         });
                     }
 
-                    // Forward queued input samples without re-stamping or
-                    // coalescing (M6 D4). A failed call is dropped, never
-                    // retried (contract §5).
-                    for input in self.pending_inputs.drain(..) {
-                        if !self.limiter.allow() {
-                            break;
+                    // Forward the queued input samples in one call, without
+                    // re-stamping or coalescing (M6 D4). A failed call is
+                    // dropped, never retried (contract §5).
+                    if !self.pending_inputs.is_empty() && self.limiter.allow() {
+                        let sample = |input: ClientInput| InputSample {
+                            seq: input.seq,
+                            move_x: input.move_dir[0],
+                            move_y: input.move_dir[1],
+                            yaw: input.yaw,
+                            sprint: input.sprint,
+                            jump: input.jump,
+                        };
+                        let inputs: Vec<_> = self.pending_inputs.drain(..).map(sample).collect();
+                        let count = inputs.len() as u64;
+                        let sent = conn.reducers.submit_inputs(self.input_epoch, inputs);
+                        if sent.is_ok() {
+                            self.inputs_sent += count;
                         }
-                        let _ = conn.reducers.submit_input(
-                            self.input_epoch,
-                            input.seq,
-                            input.move_dir[0],
-                            input.move_dir[1],
-                            input.yaw,
-                            input.sprint,
-                            input.jump,
-                        );
                     }
                 }
 
@@ -1079,11 +1211,37 @@ impl NetClient for SpacetimeNetClient {
 
                 // Interest anchored on the predicted position (hint) with
                 // the authoritative own row as fallback.
-                if let Some(pos) = own.map(|p| [p.x, p.y]) {
+                if let Some(pos) = own.map(|(_, own)| [own.x, own.y]) {
                     self.pump_interest(pos);
                 }
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two local servers must not take each other's logins, for a named
+    /// player either.
+    #[test]
+    fn each_local_port_has_logins_of_its_own() {
+        let key = |host: &str, id: Option<&str>| {
+            let mut client = SpacetimeNetClient::new();
+            client.net_id = id.map(String::from);
+            client.credentials_key(&ModuleAddr {
+                host: host.into(),
+                module: "m".into(),
+            })
+        };
+        let (one, two) = ("http://127.0.0.1:3100", "http://127.0.0.1:3101");
+        assert_eq!(key(one, None), "rust-engine-m@3100");
+        assert_eq!(key(one, Some("p1")), "rust-engine-m@3100-p1");
+        assert_eq!(key(two, Some("p1")), "rust-engine-m@3101-p1");
+        let elsewhere = "https://maincloud.spacetimedb.com";
+        assert_eq!(key(elsewhere, None), "rust-engine-m");
+        assert_eq!(key(elsewhere, Some("p1")), "rust-engine-m-p1");
     }
 }

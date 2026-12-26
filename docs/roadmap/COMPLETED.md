@@ -3911,8 +3911,8 @@ client, not the server.
 | The WASM parity suite passes | **Verified live**, with the other 17 tests against a live server |
 | An asynchronous call between two databases works | **Verified live**: `cargo xtask idc-check`, three calls delivered, one refused, all four results back at the sender |
 | `net_bots` stays within the bars | **Verified live**, see the table |
-| `scripts/smoke_packaged.ps1` on Windows | At `3f594a9` with `-Export`, on the owner's PC: login, spawn, log markers and the cleanup after a kill passed; **the build stamp check failed**, because the export makes the tree dirty between the two builds. The script now publishes before it exports; **not run since** |
-| `server/publish.ps1` | Changed (names the local server), **not run** |
+| `scripts/smoke_packaged.ps1` on Windows | **Verified live** at `dea627f` on the owner's PC, with `-Export` and then without: login, spawn, log markers, build stamp and the cleanup after a kill. Without `-Export` on a clean checkout it fails, because the client in `build/export` in git is from before networking |
+| `server/publish.ps1` | **Verified live** in Windows PowerShell 5.1 up to the server's refusal of a foreign login, which it reports with exit code 1. A publish that succeeds: **not run** |
 | `cargo xtask host` on Ubuntu and Windows | Ubuntu **verified live**: start, reuse, an old database, a wipe, a foreign server on the port beside a leftover pid file, a wrong CLI version, stop. Windows **verified live** at `1f37d85`: start with the output redirected in three ways, reuse, data kept over a restart, a wipe, a wrong CLI version, stop, and `idc-check` |
 
 **Review notes.** A plan challenge (Claude Opus) before any code tried the
@@ -3937,11 +3937,10 @@ server's pid file, which Windows locks.
 
 **Deferred ledger**
 
-- **Two ways to host locally.** `scripts/host_local.ps1`, the editor's listen
-  server (`game_client/src/listen_server.rs`, Windows only) and its publish
-  dialog still use `server/publish.ps1` with the user's own login, which the
-  server of `cargo xtask host` refuses. They share the script, so they move to
-  `cargo xtask host` together, in a PR of its own with a run on Windows.
+- **Two ways to host locally.** `scripts/host_local.ps1`, the editor's Listen
+  Server and its publish dialog used `server/publish.ps1` and a server with the
+  user's own login. *Fixed in a PR of its own before M13: all three run
+  `cargo xtask host`, and `publish.ps1` is for servers elsewhere.*
 - **`wasm-opt` is not installed on the agent machine**, so the module is
   published without that optimisation.
 
@@ -3996,7 +3995,7 @@ the agent machine, against the state before #36:
 | No system receives `&mut World` | **Proven by the compiler**: the trait's signature |
 | Golden images unchanged, all tests pass | **Verified live**: `cargo xtask verify` without a re-bless, `cargo xtask smoke` |
 | Schedule validation runs in CI | **Proven by tests**: `gameplay_systems_validate_against_the_host_schedule`; the smoke run starts both hosts, which validate too |
-| Schedule time within 5% with `--stress-anim 300` | **With 40 characters**, because the software renderer needs seconds per frame for 300. The run with 300 on a real GPU: **pending**, an open follow-up in ROADMAP.md |
+| Schedule time within 5% with `--stress-anim 300` | **Verified live** on the RTX 5080, three runs each in turn: median 484.0 µs before (`2ff6f6b`), 485.2 µs after (`9ce76d8`), +0.2%; 90% of frames below 569 and 571 µs |
 
 **Review notes.** Reviewed by an independent agent (GPT Sol), once per PR; no
 blocker. It found descriptors that had been incomplete since before this task,
@@ -4009,6 +4008,414 @@ read `EditorState`, input writes its events, audio reads the asset manager.
   access per resource first. The descriptors list it, but nothing checks the
   lists, and `EnhancedInputSystem` takes the resources it declares as read out
   of `Resources` for the length of its run.
+
+### M13.1 One command measures the gate
+**Status:** ✅ **Complete** (2026-12-25), in
+[#40](https://github.com/nstoilov99/crusty-engine/pull/40).
+
+**Goal:** every number of the M13 gate comes from one repeatable command,
+before anything is optimised.
+
+`cargo xtask server-gate` starts a new local server with 2,000 offline players
+for each scenario, plays it with bots, and prints the gate table with a verdict
+on each line. How to use and read it: `KNOWLEDGE.md` ▸ Server Gate Gotchas.
+
+**Decisions**
+
+- **D1 Tick time and rate come from the module's log.** Rejected: the host's
+  `/v1/metrics`, whose histogram steps are 25, 50 and 100 ms and which has no
+  maximum. The roadmap wanted the rate from the bots, but a bot cannot see a
+  tick that moves nobody.
+- **D2 One window of wall-clock time for all.** Server and bots share the
+  machine, so a player's age needs no estimate of the clock offset.
+- **D3 A run is void when the machine was not its own:** the bots sent more
+  than 1% of their inputs late, or other programs used more than half a core in
+  some minute. The second rule came from the first baseline: another session
+  compiled beside it, and ticks took three to five times as long.
+- **D4 The server is stopped at 16 GiB.** Today it queues without limit what it
+  cannot send, about 13 GiB a minute in the hotspot.
+- **D5 Bots must have at least 90% of their inputs due (churn 75%).** A server
+  that is slow to let players in has less to do, and would pass for that.
+- **D6 `run_scenarios.ps1` and `tick_stats.ps1` are gone.** The command does
+  both, on Linux too.
+
+**Baseline** on the agent machine (Ryzen 7 9700X, 8 cores), two runs of
+3 minutes each with nothing else running, both shown:
+
+| | Bar | uniform-250 | hotspot-250 |
+|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | **10.1 / 10.0** | **2.5 / 2.8** |
+| `move_tick` p95 | 35 / 40 ms | **62 / 66 ms** | **283 / 245 ms** |
+| `move_tick` maximum | 50 ms / none | **72 / 83 ms** | 330 / 290 ms |
+| Round trip p50 | 40 / 60 ms | **65 / 74 ms** | **no ping answered in 2 s** |
+| Round trip p95 | 80 / 150 ms | **105 / 110 ms** | **the same** |
+| Age of visible players p95 | none / 250 ms | 171 / 174 ms | **38 / 37 s** |
+| Server CPU | none | 2.4 / 2.4 cores | 5.5 / 5.6 cores |
+| Bot CPU | none | 6.1 / 6.1 cores | 10.0 / 10.0 cores |
+
+- **uniform-250:** a tick takes a little more than its 50 ms, so every second one
+  is skipped. When other programs take cores as well, the rate falls to 2: a
+  late tick applies up to four inputs of each player, and so is later still.
+- **hotspot-250** ended at the memory limit after 80 to 90 s. Bots and server
+  together fill the machine there: about 1% of the inputs were late.
+- **Regression scenarios pass:** churn-100 round trip p50 10.3 / 12.3 ms (43 ms
+  allowed), thrash-50 at most 2 swaps (3 allowed). So does uniform-100, which is
+  not part of the gate: 20 ticks/s, p95 12 ms.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| Runs unattended on Ubuntu and prints the full table, today's failures in it | **Verified live** |
+| The same on Windows | **Verified live** on the owner's PC (`cbae781`), with short runs: uniform-50, churn-20 and hotspot-30 for a minute each, a process of bots that is killed, and nothing left behind. Every bar held but one: the runs count as **void**, because that PC's background programs use 1.3 cores when nothing runs, and 0.5 are allowed. So the gate itself runs on the Ubuntu machine |
+| Two runs agree within noise | **Yes**, for undisturbed runs: ticks per second within 2%, `move_tick` p95 within 7%, round trip p50 within 4 ms at up to 100 players and 10 ms at 250. In hotspot-250, which ends at the memory limit, they differ by 10% and 15%. Runs disturbed by other programs were void |
+
+**Review notes.** A plan challenge (GPT Sol) before any code had 11 findings. A
+review of the diff (Claude Opus) had 14, and four more on the fixes; all are
+fixed. The worst: on Windows the server is the third process of a chain, and the
+command measured the first two, so its memory limit would never have acted.
+
+**Deferred ledger**
+
+- **The bots do not report prediction error**, which M13.3 compares: they lack
+  the client's prediction. *Added in M13.2.*
+- **Server memory grew by 16% in 3 minutes of uniform-250** (720 to 838 MiB).
+  The soak allows 10% in 30 minutes, so M13.4 needs an answer to what grows.
+
+### M13.2 Tick cost
+**Status:** ✅ **Complete** (2026-12-25), in
+[#46](https://github.com/nstoilov99/crusty-engine/pull/46).
+
+**Goal:** `move_tick` does work only for players who need it.
+
+**Decisions**
+
+- **D1 The module is built with `opt-level = 3`.** Alone it takes a motion step
+  in WASM from 62 to 13 µs, about what native code needs, and uniform-250 from
+  10 to 20 ticks per second.
+- **D2 `held_intent` is the list of players online.** It had a row per player
+  who ever moved, and is private. Rejected: an `online` column with an index on
+  the public `player` table (a protocol bump, and M13.3 splits that row), and a
+  new table (the same rows twice, and SpacetimeDB cannot remove one again).
+- **D3 A player at rest is not stepped**, by the rule the client's prediction
+  stands still by: grounded, no velocity, no input. Whoever comes online or is
+  put somewhere is stepped for one second all the same, because the ground may
+  have changed.
+- **D4 Collision queries do not allocate, and skip triangles beside the sweep.**
+  Worth 7% of a walking step. Most of the rest is the f64 cast against
+  triangles that are really hit, and that stays.
+- **D5 The bots run the game's prediction**, which moved to `game_client_net`,
+  and not a copy of it.
+
+**Result** on the agent machine, two runs of 3 minutes each:
+
+| | Bar | uniform-250 before | after | hotspot-250 before | after |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 10.1 / 10.0 | **20.0 / 20.0** | 2.5 / 2.8 | 10.8 / 11.4 |
+| `move_tick` p95 | 35 / 40 ms | 62 / 66 ms | **10.6 / 10.2 ms** | 283 / 245 ms | 64 / 64 ms |
+| `move_tick` maximum | 50 ms / none | 72 / 83 ms | **22 / 22 ms** | 330 / 290 ms | 107 / 94 ms |
+| Round trip p50 | 40 / 60 ms | 65 / 74 ms | **38.1 / 39.9 ms** | none in 2 s | the same |
+| Round trip p95 | 80 / 150 ms | 105 / 110 ms | **50.8 / 49.9 ms** | none in 2 s | the same |
+| Predictions corrected | none | | 1.9 / 1.0% | | 100%: 34 s behind |
+
+- **uniform-250 holds every bar**, the round trip p50 by a hair.
+- **hotspot-250 still ends at the memory limit**, now after 70 s: a faster server
+  sends more, and it cannot send that much. That is M13.3's.
+- **For M13.3 to compare:** nearly every correction is a move without an input
+  and is a jump of 0.20 m (p95). uniform-100 has 0.2 / 2.2%, thrash-50
+  0 / 0.9%, churn-100 0.8 / 0.9% (0.54 to 0.59 m, falls after a teleport
+  among them). The share probably depends on how the bots' clocks fall against the
+  tick: two runs of the same server differ by up to two points.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| WASM parity suite and collision battery unchanged | **Pass** |
+| uniform-50 with 2,000 offline players within 10% of none | **Yes**, three alternating runs each: median tick 1.39 against 1.35 ms (+3%), p95 1.85 against 1.71 ms (+8%) |
+| The gate table before and after | Above |
+| All live tests | **20 of 20** |
+
+**Review notes.** A plan challenge (Claude Opus) had 13 findings before any code:
+death would have dropped a player from the list that respawns them, and players
+connected during an update would have frozen. A review of the diff had seven; the
+worst was real: a player put into the ground counted as resting after the first
+step and stayed there.
+
+**Deferred ledger**
+
+- **uniform-250 has a round trip p50 of up to 39.9 ms, with 40 allowed.** M13.3
+  sends less; if that does not lower it, M13.4 has no room.
+
+### M13.3 Replication writes
+**Status:** ✅ **Complete** (2026-12-25), in
+[#47](https://github.com/nstoilov99/crusty-engine/pull/47).
+
+**Goal:** a player's input costs the server one small private write, and each
+subscriber receives only what it can use.
+
+**Decisions**
+
+- **D1 An input is one insert into a private table.** It used to rewrite the
+  public `player` row, and so was a message to everybody near: in a crowd of 250,
+  1.25 million messages a second. `submit_inputs` takes all inputs a client has at
+  the moment. Rejected: collecting two or three on purpose, which saves calls and
+  adds 50 to 100 ms to each input.
+- **D2 A player is three rows** (protocol 8): `player` (who it is, hp; rarely
+  changes), `player_pos` (34 bytes, each tick, for everybody near) and
+  `own_player` (exact motion state, ack, mana; for its owner). Positions are
+  rounded to 1/1024 m, the simulation stays exact.
+- **D3 The client turns compression and "confirmed reads" off**, both defaults of
+  the SDK. Compression alone cost uniform-250 two thirds of its round trip.
+- **D4 The far tier stays.** The roadmap wanted 5 to 10 Hz; it has been slower
+  since M8, at most once a second and only after 2 m.
+- **D5 Not needed: `player_pos` as an event table, or one row per cell and tick.**
+  Both send less and were held ready for the hotspot, which holds without them.
+
+**Result** on the agent machine, runs of 3 minutes each, all shown:
+
+| | Bar | uniform-250 after M13.2 | now | hotspot-250 after M13.2 | now |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 / 20.0 | 20.0 / 20.0 / 20.0 | 10.8 / 11.4 | **20.0 / 20.0** |
+| `move_tick` p95 | 35 / 40 ms | 10.6 / 10.2 ms | 6.7 / 6.7 / 6.9 ms | 64 / 64 ms | **5.9 / 6.0 ms** |
+| `move_tick` maximum | 50 ms / none | 22 / 22 ms | 7.4 / 7.4 / 7.5 ms | 107 / 94 ms | 6.7 / 6.5 ms |
+| Round trip p50 | 40 / 60 ms | 38.1 / 39.9 ms | **4.1 / 4.1 / 4.1 ms** | none in 2 s | **4.1 / 4.1 ms** |
+| Round trip p95 | 80 / 150 ms | 50.8 / 49.9 ms | **10.5 / 10.6 / 10.5 ms** | none in 2 s | **10.6 / 10.6 ms** |
+| Others each client has | none / 200 | 44 | 44 | | 249 |
+| Age of visible players p95 | none / 250 ms | | 56 ms | | 55 ms |
+| Predictions corrected | none | 1.9 / 1.0% | 0.3 / 0.5 / 0.1% | 100% | 0.1 / 0.2% |
+| Server CPU | none | 3.0 cores | 0.6 cores | | 0.6 cores |
+
+- **Every bar holds in all 11 runs.** These are shorter looks: M13.4 decides.
+- **About 4 ms is the least the bots can measure**, since they look every 2 ms.
+- After dispersing, hotspot-250 holds the uniform bars.
+- churn-100: round trip p50 4.1 ms (43 allowed), 0.8% corrected. thrash-50: 1 swap
+  (3 allowed), 0.8 / 0.0%. uniform-100: 0.8 / 1.6%, before 2.2 / 0.2%.
+- Server memory in uniform-250 changed by +4, -4 and +5% in 3 minutes, before
+  +14 and +17%.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| Two clients play together: movement, combat, respawn | **Verified live with two standalone clients** on Linux, software rendering, by script: one walked and was seen by the other, killed it with four Firebolts, and both showed hp, death and the respawn. **Not run with packaged clients on Windows** |
+| Prediction error does not rise against M13.2 | **Lower**: 0.1 to 0.5% against 1.0 to 1.9% |
+| The gate table before and after | Above |
+| All live tests | **23 of 23**, three of them new |
+
+**Review notes.** A plan challenge (Claude Opus) had 12 findings before any code:
+positions joined to their player too late would have shown a dead player alive, and
+the own player would have vanished after a teleport. A review of the diff (Claude
+Opus) had seven, all fixed: the guard against repeated inputs was right, but no
+test proved it. The two-client check found that a standalone game never drew the
+characters of players, on `main` too; that is fixed in [#48](https://github.com/nstoilov99/crusty-engine/pull/48).
+
+**Deferred ledger**
+
+- **A client in a crowd of 250 receives about 340 KB/s** (computed), uncompressed.
+  Fine on a local network, much for the internet. An event table for positions
+  would halve it.
+- **`own_player` can be read by others**, who have to ask for it. The module's row
+  filters are still marked unstable.
+- **One call may carry up to 32 MiB of inputs.** Eight are kept, but reading the
+  rest stalls the tick. A limit belongs in front of the module, before it is
+  public.
+- **An existing database must be wiped** (`--wipe`): columns were removed.
+
+### M13.4 The gate
+**Status:** ✅ **Complete** (2026-12-26), in
+[#49](https://github.com/nstoilov99/crusty-engine/pull/49).
+
+**Goal:** a decision, written down.
+
+**Decision: go.** One SpacetimeDB database holds 250 players, and shows all of
+them to each other in one place. Every bar holds in every run. So:
+
+- **An area holds 250 players.** No crowd has to be split by layering, the far
+  tier stays as it is, and M17 keeps its place after M13.
+- **No native movement worker.** The roadmap asks for one only if a bar fails.
+  Our code in WASM is still the largest part of a tick, 57 and 63% of it in two
+  profiles of uniform-250. But a tick takes 6 of its 50 ms, so there is little
+  to gain now.
+- **250 is what was decided on, not where it ends.** With 500 players
+  uniform and hotspot held their bars too, in one run of 3 minutes each. That is
+  a look and no gate.
+
+**The bars** are defined in `tools/xtask/src/server_gate.rs`. The tables below
+record them as they were for this run.
+
+**Setup:** the Ubuntu agent machine (Ryzen 7 9700X), server and bots on the same
+machine, 50 bots per process, production collision, inputs at 20 Hz, a new
+database with 2,000 offline players for each run. Runs of 10 minutes after 60 s
+to warm up. Every bar must hold in all three; nothing is averaged.
+
+| uniform-250 | Bar | Run 1 | Run 2 | Run 3 | Soak, 30 min |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 | 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 35 ms | 6.3 ms | 6.4 ms | 6.3 ms | 6.3 ms |
+| `move_tick` maximum | 50 ms | 7.5 ms | 7.1 ms | 7.0 ms | 7.2 ms |
+| Round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| Round trip p95 | 80 ms | 10.5 ms | 10.5 ms | 10.5 ms | 10.5 ms |
+| Memory growth | 10% (soak only) | 8.9% | 3.1% | 10.9% | 7.1% |
+
+| hotspot-250 | Bar | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 40 ms | 5.7 ms | 5.7 ms | 5.8 ms |
+| Round trip p50 | 60 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| Round trip p95 | 150 ms | 10.3 ms | 10.4 ms | 10.4 ms |
+| Others each client has, least | min(N − 1, 200) | 249 | 249 | 249 |
+| Their age p95 | 250 ms | 55 ms | 55 ms | 55 ms |
+| 20 s after dispersing: ticks per second | 19.5 | 20.0 | 20.0 | 20.0 |
+| 20 s after dispersing: `move_tick` p95 | 35 ms | 6.3 ms | 6.8 ms | 6.5 ms |
+| 20 s after dispersing: `move_tick` maximum | 50 ms | 6.8 ms | 7.2 ms | 6.9 ms |
+| 20 s after dispersing: round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| 20 s after dispersing: round trip p95 | 80 ms | 10.0 ms | 10.6 ms | 10.5 ms |
+
+| Others | Bar | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| churn-100, round trip p50 | 43 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| thrash-50, most interest swaps in 2 min | 3 | 1 | 1 | 1 |
+| Unexpected disconnects, all scenarios | 0 | 0 | 0 | 0 |
+| Pings returned, all scenarios | 99% | 100% | 100% | 100% |
+
+- Run 3 of churn-100 and thrash-50 was taken again. Another session compiled on
+  the machine, so the command declared both void and ended with `FAILED`, though
+  both had held their bars. No other run of this gate was repeated.
+- **Memory: no steady leak, and what grows is not known.** The figure compares
+  two single samples of a value that jumps by 25 MiB within 30 s, so a short run
+  can read above 10%, as run 3 does. An hour of uniform-250 says more: from 444 to 494
+  MiB in the first five minutes, and after that the mean of every ten minutes is
+  between 467 and 481 MiB, a little higher at the end than in the middle. No 30
+  minutes of that part grew by more than 5%. The ticks stay the same from the first minute
+  to the last (median 5.7 to 6.0 ms).
+- With 500 players: `move_tick` p95 13.4 ms spread out and 12.1 ms in one
+  place, round trip p95 24.6 and 31.2 ms, 499 others visible.
+
+**Found by the soak: players got stuck.** The first full gate held every bar as
+well, but its ticks rose from 6 to 9 ms in 30 minutes. The server was not the
+reason: half of the bots stood still, stuck on slopes for good, and a blocked step
+costs twice as much. That was a bug of the shared movement code, older than M13,
+and is fixed in [#50](https://github.com/nstoilov99/crusty-engine/pull/50). The
+tables above are from the gate that was run again after it.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| The three-run tables, the soak result and the decision | **Verified live**, above |
+
+The tables were measured at commit `0f50fd2`. What came later does no extra work
+in a normal tick: the check of who is online keeps the inputs of walking players
+and runs once, in the first tick after a start (#46); the push that frees a
+sunk player ends earlier (#50); the bots stop on a panic and are passed the size
+of their square. The final tree passed the 23 live tests, and short runs of uniform-50 and
+hotspot-50 passed after the last change to the bots.
+
+**Review notes.** An independent agent (Opus) compared every number with the raw
+output, found the tables right and the decision to follow, and found these, all
+fixed: the WASM share was given as 60 to 68%, because frames of libc, which have
+no symbols, were counted as ours; the memory of the single runs was left out;
+some bars after dispersing were missing here, where they now stand; and
+ARCHITECTURE.md still named the roadmap section that this task removed.
+
+**Deferred ledger**
+
+- **Server and bots share one machine, so the network is not in these numbers.**
+  Round trips of real players add their own way to the server. Hosting is
+  chosen at the end of M17.
+- **What makes the server's memory rise in its first minutes** is not known. It
+  matters again when a server runs for days (M17).
+- **The gate runs on the Ubuntu machine only.** The owner's PC has background
+  programs that use 1.3 cores, and the command allows 0.5.
+- **An existing database must be wiped** (`--wipe`): a column of `metrics` got a
+  new name.
+
+---
+
+## M14: Renderer foundation and GPU-driven rendering
+
+### M14.1 Scenes and numbers of the old renderer
+**Status:** ✅ **Complete** (2026-12-26), in [#52](https://github.com/nstoilov99/crusty-engine/pull/52) (the windowed benchmark
+goes), [#53](https://github.com/nstoilov99/crusty-engine/pull/53) (scenario fields), [#54](https://github.com/nstoilov99/crusty-engine/pull/54) (bench worlds), [#55](https://github.com/nstoilov99/crusty-engine/pull/55) (counters)
+and [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (scenes, goldens, baseline).
+
+**Goal:** the gate can be measured, and what it compares with exists before
+anything is replaced. Nothing is drawn differently, but for what stood in the
+last 7 cm of the view (below).
+
+**The old renderer on the RTX 5080** (floor preset, 1080p; `reference_ssao` with
+`floor_ssao`). The numbers `bench --check` compares with are in
+`benchmarks/baseline-5080.json`.
+
+| p50 / p99 in ms | `bench_10k` | `bench_100k` | `reference_ssao` | `bench_empty` |
+|---|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.74 / 7.11 | 77.77 / 79.75 | 0.202 / 0.232 | 0.137 / 0.166 |
+| Recording (`record_ms`) | 4.02 / 5.51 | 6.34 / 6.92 | 0.195 / 0.214 | 0.144 / 0.168 |
+| GPU, whole frame | 0.241 / 0.256 | 1.25 / 1.35 | 0.559 / 0.632 | 0.141 / 0.141 |
+| GPU geometry | 0.080 / 0.096 | 0.418 / 0.514 | 0.051 / 0.064 | 0.008 / 0.008 |
+| GPU shadow | 0.034 / 0.034 | 0.697 / 0.699 | 0.004 / 0.004 | 0.003 / 0.003 |
+| GPU ssao | none | none | 0.344 / 0.404 | none |
+| GPU ssao_blur | none | none | 0.031 / 0.031 | none |
+| GPU lighting | 0.064 / 0.065 | 0.068 / 0.069 | 0.066 / 0.067 | 0.067 / 0.067 |
+| GPU bloom | 0.047 / 0.047 | 0.049 / 0.050 | 0.047 / 0.047 | 0.048 / 0.048 |
+| GPU composite | 0.009 / 0.009 | 0.009 / 0.009 | 0.009 / 0.009 | 0.009 / 0.009 |
+| GPU ui | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 |
+
+| Per frame, along the measured path | `bench_10k` | `bench_100k` | `reference_ssao` |
+|---|---|---|---|
+| Draw calls | 1,882 to 1,997 | 2,000 | 6 |
+| In the camera's view: instances | 2,250 to 5,231 | 22,371 to 51,278 | 16 |
+| In the camera's view: triangles | 81,540 to 194,832 | 819,384 to 1,895,388 | 49,280 |
+| In the shadow map: instances | 10,000 | 100,000 | 25 |
+| In the shadow map: triangles | 369,864 | 3,693,036 | 49,388 |
+| GPU memory in `verify` | 152 MB | 189 MB | 134 MB |
+
+- **The gate can be met.** A frame without instances costs 3.6% of
+  `bench_10k`'s record time. The owner would have been asked at 15%; M14.5 has
+  to come below 25%.
+- **The main thread is the larger cost at 100,000 instances:** it culls and sorts
+  every one. M14.5 takes both off it.
+- **`record_ms` has the submission in it now**, where vulkano checks every
+  resource again. That adds about 0.05 ms to the small scenes (`locomotion` p50
+  from 0.137 to 0.182 ms).
+
+**Decisions**
+
+- **The worlds are generated,** not files: 100,000 entities in a scene file would
+  be megabytes that nobody reads. Tests pin the generator, its files and the
+  camera paths.
+- **Culling reaches the far plane.** It was the difference of two nearly equal
+  floats and lay at 999.93 m instead of 1,000, so 7 of 42,468 instances were
+  missing in the captured frame of `bench_100k`. Fixed here, before the tag, so
+  that M14 is not compared with a rounding error. The times above were measured
+  just before that.
+- **SSAO in `floor_ssao` has a bias of 0.0005.** With the default, 0.025, it
+  changes not one pixel, and the golden would have held it to nothing. The
+  review found it.
+- **`tests/visual/pre-m14/` stands beside the goldens** and is not a field of a
+  scenario: a task cannot drop the comparison by editing its own scenario.
+- **`bench_100k` has 320 frames,** a third of the others. With 960 the whole
+  bench took 31 minutes, 20 of them on this scene.
+
+| Acceptance | |
+|---|---|
+| `verify` passes with the new scenarios, existing images unchanged | ✅ Verified live on lavapipe: 35 images identical |
+| The old renderer's numbers | ✅ Above |
+| The old renderer fails the 4 km comparison | ✅ Verified live: 1.92% of the pixels are off by more than 2, the limit is 0.05%. That is not precision alone: the shadow box is ±50 m around the world's origin, so 4 km away nothing has a shadow. At 8 m it is 0.29%, because the shadow map's texels fall elsewhere |
+| A counter above its limit fails, with and without `--bless` | ✅ Test |
+| The counters are the same on Windows | ✅ Verified live on the RTX 5080 under Windows: every counter of the three new scenarios and `greybox`, the fingerprint among them |
+
+**Review:** an independent agent read all five branches before they were opened,
+and the PRs had the usual three reviewers.
+
+**Deferred ledger**
+
+- **SSAO at its default bias does nothing** beyond 1.5 m, for everyone who turns
+  it on. In *Open follow-ups*, for M15.
+- **What `tests/visual/pre-m14/` holds is not itself checked:** a deleted image is
+  seen only in the diff of the PR that deletes it.
+- **Off Linux the size of a capture is not checked** when a scenario has a preset.
 
 ---
 
