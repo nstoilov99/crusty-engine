@@ -42,6 +42,10 @@ struct Bot {
     /// Last own-row ack `(epoch, last_applied_seq)` — the exploit battery
     /// forges inputs relative to these.
     ack: Option<(u32, u32)>,
+    /// From the same ack.
+    grounded: bool,
+    /// Every sample of a player or NPC in full detail, newest last.
+    samples: Vec<EntityState>,
 }
 
 impl Bot {
@@ -60,6 +64,8 @@ impl Bot {
             snapshots: Vec::new(),
             tombstones: Vec::new(),
             ack: None,
+            grounded: false,
+            samples: Vec::new(),
         };
         bot.wait("InWorld with a snapshot", |b| {
             b.in_world && !b.snapshots.is_empty()
@@ -79,7 +85,16 @@ impl Bot {
                     entity_id,
                     generation,
                 } => self.tombstones.push((entity_id, generation)),
-                NetEvent::OwnStateAck { epoch, seq, .. } => self.ack = Some((epoch, seq)),
+                NetEvent::OwnStateAck {
+                    epoch,
+                    seq,
+                    grounded,
+                    ..
+                } => {
+                    self.ack = Some((epoch, seq));
+                    self.grounded = grounded;
+                }
+                NetEvent::StateUpdate(state) => self.samples.push(state),
                 _ => {}
             }
         }
@@ -647,7 +662,7 @@ fn movement_input_interrupts_cast() {
     a.wait("heal cast started", |a| a.combat().active_cast.is_some());
     let (epoch, seq) = a.ack.expect("own-row ack seen");
     a.client
-        .dev_submit_input_raw(epoch, seq + 1, [1.0, 0.0], 0.0);
+        .dev_submit_inputs_raw(epoch, &[seq + 1], [1.0, 0.0]);
     a.wait("movement cancels the cast", |a| {
         a.combat().active_cast.is_none()
     });
@@ -670,7 +685,7 @@ fn forged_inputs_do_not_move() {
 
     // Foreign epoch: dropped before simulation.
     a.client
-        .dev_submit_input_raw(epoch + 7, seq + 1, [1.0, 0.0], 0.0);
+        .dev_submit_inputs_raw(epoch + 7, &[seq + 1], [1.0, 0.0]);
     a.settle_secs(1.0);
     let p1 = a.own_pos();
     assert!(
@@ -679,13 +694,53 @@ fn forged_inputs_do_not_move() {
     );
 
     // Replayed (already-consumed) seq under the right epoch: also dropped.
-    a.client.dev_submit_input_raw(epoch, seq, [1.0, 0.0], 0.0);
+    a.client.dev_submit_inputs_raw(epoch, &[seq], [1.0, 0.0]);
     a.settle_secs(1.0);
     let p2 = a.own_pos();
     assert!(
         (p2[0] - p0[0]).abs() < 0.05 && (p2[1] - p0[1]).abs() < 0.05,
         "replayed-seq input moved the player: {p0:?} -> {p2:?}"
     );
+    a.leave();
+}
+
+/// Each input of a call is judged on its own, and the queue holds the newest 8.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn several_inputs_in_one_call() {
+    let mut a = Bot::enter("acc-batch");
+    a.teleport_and_settle([70.0, 70.0, 9.0]);
+    a.settle_secs(2.0);
+    let (epoch, seq) = a.ack.expect("own-row ack seen");
+
+    // An old number and a repeated one, between two that count.
+    let x = a.own_pos()[0];
+    let batch = [seq, seq + 1, seq + 1, seq + 2];
+    a.client.dev_submit_inputs_raw(epoch, &batch, [1.0, 0.0]);
+    a.wait("both applied", |a| a.ack == Some((epoch, seq + 2)));
+    a.settle_secs(1.0);
+
+    // Used up and no longer in the queue, they are still old.
+    let x2 = a.own_pos()[0];
+    a.client
+        .dev_submit_inputs_raw(epoch, &[seq + 1], [1.0, 0.0]);
+    a.client
+        .dev_submit_inputs_raw(epoch, &[seq + 2], [1.0, 0.0]);
+    a.settle_secs(1.0);
+    assert_eq!(a.ack, Some((epoch, seq + 2)));
+    let again = (a.own_pos()[0] - x2).abs();
+    assert!(again < 0.05, "used inputs moved the player {again} m");
+    // Two steps, and then the 5 ticks the server repeats the last input for.
+    let walked = a.own_pos()[0] - x;
+    assert!((0.5..1.5).contains(&walked), "walked {walked} m");
+
+    let x = a.own_pos()[0];
+    let batch: Vec<u32> = (seq + 3..seq + 103).collect();
+    a.client.dev_submit_inputs_raw(epoch, &batch, [1.0, 0.0]);
+    a.wait("the newest applied", |a| a.ack == Some((epoch, seq + 102)));
+    a.settle_secs(1.0);
+    let walked = a.own_pos()[0] - x;
+    assert!((1.0..3.0).contains(&walked), "walked {walked} m");
     a.leave();
 }
 
@@ -708,8 +763,7 @@ fn idle_players_produce_no_deliveries() {
     b.teleport_and_settle([-248.0, -250.0, 30.0]);
     // Rows persist across runs, so the pre-teleport row can already sit at
     // the target XY: first confirm the drop row (z ≈ 30) was seen, then wait
-    // for the fall to finish (teleport rows have zero velocity too, hence
-    // the z bound rather than a velocity-only check).
+    // for the fall to finish.
     for bot in [&mut a, &mut b] {
         bot.wait("drop row airborne", |b| {
             let own = b.own_id();
@@ -717,8 +771,7 @@ fn idle_players_produce_no_deliveries() {
         });
         bot.wait("own row grounded", |b| {
             let own = b.own_id();
-            b.entity(own)
-                .is_some_and(|e| e.vel == [0.0; 3] && e.pos[2] < 25.0)
+            b.grounded && b.entity(own).is_some_and(|e| e.pos[2] < 25.0)
         });
     }
 
@@ -768,6 +821,74 @@ fn idle_players_produce_no_deliveries() {
     k.leave();
 }
 
+/// Mana changes ten times a second after a cast, and is nobody else's business.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn a_neighbour_does_not_hear_of_mana() {
+    let mut a = Bot::enter("acc-mana-a");
+    let mut b = Bot::enter("acc-mana-b");
+    a.teleport_and_settle([-250.0, -230.0, 30.0]);
+    b.teleport_and_settle([-248.0, -230.0, 30.0]);
+    let other = b.own_id();
+    a.wait("the other in scope", |a| a.sees(other));
+    b.wait_mana_full();
+    b.client.cast_ability(HEAL, 0);
+    b.wait("mana spent", |b| {
+        let own = b.combat();
+        own.mana < own.mana_max - 5.0
+    });
+    b.settle_secs(0.2);
+    a.settle_secs(0.2);
+    a.samples.clear();
+    let before = b.combat().mana;
+    b.settle_secs(0.5);
+    a.settle_secs(0.2);
+    assert!(b.combat().mana > before, "mana does not come back");
+    let heard = a.samples.iter().filter(|s| s.entity_id == other).count();
+    assert_eq!(heard, 0, "samples of a player who only waits");
+    a.leave();
+    b.leave();
+}
+
+/// A client that did not look for a while gets a player's last steps, death
+/// and respawn at once. Each sample must be of the life its position is from.
+#[test]
+#[ignore = "needs local spacetime standalone + published module"]
+fn a_life_missed_keeps_its_samples_apart() {
+    let mut a = Bot::enter("acc-late-a");
+    let mut b = Bot::enter("acc-late-b");
+    let place = [70.0, 70.0, 12.0];
+    a.teleport_and_settle(place);
+    b.teleport_and_settle(place);
+    b.settle_secs(2.0);
+    let other = b.own_id();
+    a.wait("the other in scope", |a| {
+        a.entity(other).is_some_and(|e| e.pos[0] > 60.0 && e.alive)
+    });
+    let life = a.entity(other).expect("in scope").generation;
+    a.settle_secs(0.5);
+    a.samples.clear();
+
+    let (epoch, seq) = b.ack.expect("an ack");
+    b.client
+        .dev_submit_inputs_raw(epoch, &[seq + 1], [1.0, 0.0]);
+    b.settle_secs(0.5);
+    b.client.dev_damage(other, 1000.0);
+    b.wait("dead", |b| b.entity(other).is_some_and(|e| !e.alive));
+    b.wait("respawned", |b| b.entity(other).is_some_and(|e| e.alive));
+    b.settle_secs(0.2);
+
+    a.pump();
+    let near = |s: &EntityState| (s.pos[0] - place[0]).hypot(s.pos[1] - place[1]) < 5.0;
+    let samples = a.samples.iter().filter(|s| s.entity_id == other);
+    let (old, new): (Vec<&EntityState>, Vec<_>) = samples.partition(|s| s.generation == life);
+    assert!(old.iter().any(|s| s.alive) && old.iter().any(|s| !s.alive));
+    assert!(old.iter().all(|s| near(s)), "{old:?}");
+    assert!(!new.is_empty() && new.iter().all(|s| s.alive && !near(s)));
+    a.leave();
+    b.leave();
+}
+
 /// The server does not step a player who stands still, and knows who is online
 /// from a list of its own. Whatever happens to a resting player must still
 /// happen, and an offline one must not get on that list.
@@ -782,8 +903,7 @@ fn a_resting_player_is_not_forgotten() {
             b.entity(own).is_some_and(|e| e.pos[2] > 30.0)
         });
         b.wait("own row grounded", |b| {
-            b.entity(own)
-                .is_some_and(|e| e.vel == [0.0; 3] && e.pos[2] < 25.0)
+            b.grounded && b.entity(own).is_some_and(|e| e.pos[2] < 25.0)
         });
         b.settle_secs(0.5);
     };
@@ -817,7 +937,7 @@ fn a_resting_player_is_not_forgotten() {
     let x = b.own_pos()[0];
     for i in 1..=10 {
         b.client
-            .dev_submit_input_raw(epoch, seq + i, [1.0, 0.0], 0.0);
+            .dev_submit_inputs_raw(epoch, &[seq + i], [1.0, 0.0]);
         b.settle_secs(0.05);
     }
     b.wait("moved by its inputs", |b| (b.own_pos()[0] - x).abs() > 1.0);

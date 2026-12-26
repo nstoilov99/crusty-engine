@@ -4147,6 +4147,81 @@ step and stayed there.
 - **uniform-250 has a round trip p50 of up to 39.9 ms, with 40 allowed.** M13.3
   sends less; if that does not lower it, M13.4 has no room.
 
+### M13.3 Replication writes
+**Status:** ✅ **Complete** (2026-12-25), in
+[#47](https://github.com/nstoilov99/crusty-engine/pull/47).
+
+**Goal:** a player's input costs the server one small private write, and each
+subscriber receives only what it can use.
+
+**Decisions**
+
+- **D1 An input is one insert into a private table.** It used to rewrite the
+  public `player` row, and so was a message to everybody near: in a crowd of 250,
+  1.25 million messages a second. `submit_inputs` takes all inputs a client has at
+  the moment. Rejected: collecting two or three on purpose, which saves calls and
+  adds 50 to 100 ms to each input.
+- **D2 A player is three rows** (protocol 8): `player` (who it is, hp; rarely
+  changes), `player_pos` (34 bytes, each tick, for everybody near) and
+  `own_player` (exact motion state, ack, mana; for its owner). Positions are
+  rounded to 1/1024 m, the simulation stays exact.
+- **D3 The client turns compression and "confirmed reads" off**, both defaults of
+  the SDK. Compression alone cost uniform-250 two thirds of its round trip.
+- **D4 The far tier stays.** The roadmap wanted 5 to 10 Hz; it has been slower
+  since M8, at most once a second and only after 2 m.
+- **D5 Not needed: `player_pos` as an event table, or one row per cell and tick.**
+  Both send less and were held ready for the hotspot, which holds without them.
+
+**Result** on the agent machine, runs of 3 minutes each, all shown:
+
+| | Bar | uniform-250 after M13.2 | now | hotspot-250 after M13.2 | now |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 / 20.0 | 20.0 / 20.0 / 20.0 | 10.8 / 11.4 | **20.0 / 20.0** |
+| `move_tick` p95 | 35 / 40 ms | 10.6 / 10.2 ms | 6.7 / 6.7 / 6.9 ms | 64 / 64 ms | **5.9 / 6.0 ms** |
+| `move_tick` maximum | 50 ms / none | 22 / 22 ms | 7.4 / 7.4 / 7.5 ms | 107 / 94 ms | 6.7 / 6.5 ms |
+| Round trip p50 | 40 / 60 ms | 38.1 / 39.9 ms | **4.1 / 4.1 / 4.1 ms** | none in 2 s | **4.1 / 4.1 ms** |
+| Round trip p95 | 80 / 150 ms | 50.8 / 49.9 ms | **10.5 / 10.6 / 10.5 ms** | none in 2 s | **10.6 / 10.6 ms** |
+| Others each client has | none / 200 | 44 | 44 | | 249 |
+| Age of visible players p95 | none / 250 ms | | 56 ms | | 55 ms |
+| Predictions corrected | none | 1.9 / 1.0% | 0.3 / 0.5 / 0.1% | 100% | 0.1 / 0.2% |
+| Server CPU | none | 3.0 cores | 0.6 cores | | 0.6 cores |
+
+- **Every bar holds in all 11 runs.** These are shorter looks: M13.4 decides.
+- **About 4 ms is the least the bots can measure**, since they look every 2 ms.
+- After dispersing, hotspot-250 holds the uniform bars.
+- churn-100: round trip p50 4.1 ms (43 allowed), 0.8% corrected. thrash-50: 1 swap
+  (3 allowed), 0.8 / 0.0%. uniform-100: 0.8 / 1.6%, before 2.2 / 0.2%.
+- Server memory in uniform-250 changed by +4, -4 and +5% in 3 minutes, before
+  +14 and +17%.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| Two clients play together: movement, combat, respawn | **Verified live with two standalone clients** on Linux, software rendering, by script: one walked and was seen by the other, killed it with four Firebolts, and both showed hp, death and the respawn. **Not run with packaged clients on Windows** |
+| Prediction error does not rise against M13.2 | **Lower**: 0.1 to 0.5% against 1.0 to 1.9% |
+| The gate table before and after | Above |
+| All live tests | **23 of 23**, three of them new |
+
+**Review notes.** A plan challenge (Claude Opus) had 12 findings before any code:
+positions joined to their player too late would have shown a dead player alive, and
+the own player would have vanished after a teleport. A review of the diff (Claude
+Opus) had seven, all fixed: the guard against repeated inputs was right, but no
+test proved it. The two-client check found that a standalone game never drew the
+characters of players, on `main` too; that is fixed in [#48](https://github.com/nstoilov99/crusty-engine/pull/48).
+
+**Deferred ledger**
+
+- **A client in a crowd of 250 receives about 340 KB/s** (computed), uncompressed.
+  Fine on a local network, much for the internet. An event table for positions
+  would halve it.
+- **`own_player` can be read by others**, who have to ask for it. The module's row
+  filters are still marked unstable.
+- **One call may carry up to 32 MiB of inputs.** Eight are kept, but reading the
+  rest stalls the tick. A limit belongs in front of the module, before it is
+  public.
+- **An existing database must be wiped** (`--wipe`): columns were removed.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

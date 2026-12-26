@@ -1,8 +1,9 @@
 //! Wire/row shapes as plain Rust types (backend-neutral).
 //!
 //! All positions are Z-up world space in meters, matching `world_grid`.
-//! Server table rows mirror these field-for-field inside the module crate
-//! (rows must derive SpacetimeDB traits; this crate stays backend-free).
+//! Server table rows live in the module crate (rows must derive SpacetimeDB
+//! traits; this crate stays backend-free), and the client builds these types
+//! from them: a player's state is joined from two rows.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,16 +21,15 @@ pub enum EntityKind {
     Npc,
 }
 
-/// One replicated state sample. `server_time_us` is the authoritative
-/// timestamp stamped by the reducer that produced it — the interpolation
-/// time base (plan D5/D6).
+/// One replicated state sample. `server_time_us` is when the server moved the
+/// entity last — the interpolation time base (plan D5/D6). A change of a
+/// player's hp alone keeps it. 0 for the own player, who is predicted.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntityState {
     pub entity_id: u64,
     pub generation: u32,
     pub kind: EntityKind,
     pub pos: [f32; 3],
-    pub vel: [f32; 3],
     pub yaw: f32,
     pub cell_id: u64,
     /// M7: latest-value combat state — never interpolated (rides alongside

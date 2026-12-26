@@ -78,7 +78,7 @@ only its own milestone's row and section.
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
-| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.2 done | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
+| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.4 | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
@@ -300,43 +300,15 @@ place.
 **Demo:** one command runs the gate and prints the table below with a pass
 or fail on each line.
 
-**What limits it now:** each input is its own reducer and rewrites the public
-`player` row to bump `last_input_seq`, so every input fans out to every
-subscriber. A crowd in one place gets more than the server can send, and it
-runs out of memory (M13.3). The cost of the tick itself, the other half of
-the 2026-11 audit, is gone since M13.2.
+**What limited it** until M13.2 and M13.3: the cost of a tick, and every input
+being sent to everybody near. Both are gone, and 250 players in one place hold
+every bar of the table below in runs of 3 minutes. The gate itself, with longer
+runs and a soak, is still to be run.
 
 **Done:** M13.1 One command measures the gate
 ([close-out](COMPLETED.md#m131-one-command-measures-the-gate)); M13.2 Tick cost
-([close-out](COMPLETED.md#m132-tick-cost), with the numbers to compare M13.3
-with).
-
-### M13.3 Replication writes
-
-**Goal:** a player's input costs the server one small private write, and
-each subscriber receives only what it can use.
-
-**Scope:**
-- Inputs stop rewriting the public `player` row. The input sequence
-  acknowledgement moves to a row only its owner receives.
-- Split the wide `player` row into a narrow, quantised position row that
-  changes every tick and a row for everything that changes rarely.
-- Clients may send two or three inputs in one call.
-- The far tier updates at a reduced rate (5 to 10 Hz).
-- Client prediction and reconciliation follow the new rows; the protocol
-  version is bumped.
-
-**Out of scope:** more than one database (M17).
-
-**Depends on:** M13.2.
-
-**Acceptance:**
-- Two packaged clients play together as before: movement, combat, respawn.
-- Prediction error in the bot report does not rise against M13.2.
-- The PR shows the gate table before and after.
-
-**Verify:** `cargo xtask server-gate`; the packaged smoke test; the two
-client check is listed as verified live or not run.
+([close-out](COMPLETED.md#m132-tick-cost)); M13.3 Replication writes
+([close-out](COMPLETED.md#m133-replication-writes)).
 
 ### M13.4 The gate
 

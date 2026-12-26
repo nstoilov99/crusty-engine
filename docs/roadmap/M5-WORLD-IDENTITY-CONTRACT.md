@@ -199,7 +199,7 @@ same Identity keep acting. Sessions are therefore **logically revoked**:
 ### 4.4 Authorization: identity AND session
 
 Every client-callable, player-affecting reducer (`enter_world`,
-`submit_input`, future actions) MUST verify **both**:
+`submit_inputs`, future actions) MUST verify **both**:
 
 1. `ctx.sender == player.owner_identity` (ownership), and
 2. `ctx.connection_id == player.session` (active session)
@@ -228,20 +228,28 @@ them.
 
 ## 5. Input identity: epoch + sequence
 
-- The player row carries `epoch: u32` and `last_input_seq: u32`.
-- A non-idempotent `enter_world` (4.5) increments `epoch` and resets
-  `last_input_seq` to 0. The client learns its current `epoch` from its
+- Three rows make a player since M13.3, all under its `entity_id` and all
+  written in the same transaction when they change together: `player` (who it
+  is, `session`, `epoch`, hp, cell), `player_pos` (where it is, for everybody
+  near) and `own_player` (exact motion state and `last_applied_seq`, for its
+  owner). "Own player row" elsewhere in this contract is `player`.
+- The number seen last is that of the newest queued input, or
+  `last_applied_seq` when none is queued. A teleport or a death empties the
+  queue, so the numbers dropped with it count as new again.
+- A non-idempotent `enter_world` (4.5) increments `epoch`, empties the queue
+  and resets `last_applied_seq` to 0. The client learns its current `epoch` from its
   own player row after the snapshot applies, and MUST NOT send input
   before then.
 - Client stamps each `ClientInput` with `(epoch, seq)`, `seq` starting at 1
   and strictly increasing within the session. The server accepts iff
-  `epoch` matches the row AND `seq > last_input_seq`; accepted input sets
-  `last_input_seq = seq`. Everything else (stale, duplicate, wrong-epoch)
-  is dropped silently — never an error, never a disconnect.
+  `epoch` matches the row AND `seq` is above the number seen last; an accepted
+  input is queued. Everything else (stale, duplicate, wrong-epoch)
+  is dropped silently — never an error, never a disconnect, and without
+  effect on the other inputs of the same call.
 - Gaps are legal (client coalesces). `u32` cannot wrap at ≤20 Hz within any
   plausible session; wrap is out of contract.
-- Replication of `(epoch, last_input_seq)` on the own-player row IS the
-  ack. M6's prediction buffer keys on it; M5 only displays it.
+- Replication of `player.epoch` and `own_player.last_applied_seq` IS the
+  ack, together with the motion state in `own_player`.
 - A failed reducer call client-side is dropped, not retried; the next
   input supersedes it.
 
@@ -277,7 +285,7 @@ them.
 4. **Names**: auto-generated with optional claim in `enter_world` (§4.2);
    account polish deferred to M9.
 5. **Tables**: `player` and `npc` stay separate (player-only columns:
-   session, epoch, input seq, owner). The shared allocator (§1.2) already
+   session, epoch, owner). The shared allocator (§1.2) already
    guarantees one ID namespace across both.
 
 ## 8. Invariants summary (test targets)
