@@ -16,9 +16,13 @@ log = "0.4"
 glam = "0.29"
 game_shared = { path = "../../game_shared" }
 
+[features]
+# The `[Shared]` and `[Server]` functions of `content/scripts` (M21.1). Off
+# while Claw is a prototype, so that a script cannot break the module.
+claw = ["dep:claw"]
+
 [build-dependencies]
-# Turns the `[Shared]` and `[Server]` functions of `content/scripts` into Rust.
-claw = { path = "../../crates/claw" }
+claw = { path = "../../crates/claw", optional = true }
 
 [profile.release]
 opt-level = 3

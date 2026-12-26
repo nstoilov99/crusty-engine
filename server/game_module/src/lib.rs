@@ -32,6 +32,7 @@ mod collision_registry {
 }
 
 /// The server's part of the Claw scripts in `content/scripts` (`build.rs`).
+#[cfg(feature = "claw")]
 #[allow(non_snake_case, unused_imports)]
 mod scripts {
     include!(concat!(env!("OUT_DIR"), "/claw_scripts.rs"));
@@ -1802,7 +1803,9 @@ pub fn run_parity_trace(ctx: &ReducerContext, trace_id: String) -> Result<(), St
 }
 
 /// Dev/test reducer (M21.1): fails unless `DoorHeight` of `Door.claw` gives the
-/// same bits here, in WASM, as the caller got from the same script.
+/// same bits here, in WASM, as the caller got from the same script. Called by
+/// hand: `docs/CLAW.md` ▸ Results.
+#[cfg(feature = "claw")]
 #[reducer]
 pub fn check_claw_door(
     _ctx: &ReducerContext,
