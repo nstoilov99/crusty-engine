@@ -2379,10 +2379,10 @@ impl App {
         }
     }
 
-    /// Build mesh-preview command buffers for all active mesh editors.
+    /// Build the previews of all active mesh editors.
     ///
     /// Must be called **before** the secondary-window render loop so each
-    /// CB can be chained with its window's acquire → UI → present chain.
+    /// preview can be chained with its window's acquire → UI → present chain.
     /// This keeps the preview render and the UI sample in the **same**
     /// Vulkan submission, eliminating cross-submission layout/memory issues.
     pub fn build_mesh_previews(&mut self) -> Vec<(String, PreviewPass)> {
@@ -2474,7 +2474,7 @@ impl App {
                     // AutoCommandBufferBuilder in the UI CB correctly tracks
                     // the image layout transition and inserts a proper barrier
                     // with memory-visibility flags.  Rendering only when dirty
-                    // leaves frames without a preview CB, and the UI builder
+                    // leaves frames without a preview, and the UI builder
                     // then inserts an Undefined→ShaderReadOnlyOptimal barrier
                     // that can discard content (white square).
                     if !preview.mesh_indices.is_empty() && pw > 0 && ph > 0 {
@@ -2496,8 +2496,8 @@ impl App {
                                     vp,
                                     None,
                                 ) {
-                                    Ok(cb) => {
-                                        result.push((key.clone(), cb));
+                                    Ok(preview) => {
+                                        result.push((key.clone(), preview));
                                         data.preview_dirty = false;
                                     }
                                     Err(e) => {
@@ -2513,10 +2513,10 @@ impl App {
         result
     }
 
-    /// Build the blend space tabs' preview command buffers (ticket 08):
+    /// Build the blend space tabs' previews (ticket 08):
     /// `build_mesh_previews` for the other embedded viewport. Keys are
-    /// the tab ids (`blendspace:<path>`), so `main.rs` routes each CB to the
-    /// window hosting the tab. The pose was evaluated on the main thread by
+    /// the tab ids (`blendspace:<path>`), so `main.rs` routes each preview
+    /// to the window hosting the tab. The pose was evaluated on the main thread by
     /// the panel; here it becomes a fresh palette set and a recorded pass.
     pub fn build_blend_space_previews(&mut self) -> Vec<(String, PreviewPass)> {
         let Some(renderer) = self.editor.mesh_preview_renderer.as_ref() else {
@@ -2541,19 +2541,21 @@ impl App {
                 skeleton: pv.skeleton.as_ref(),
                 what: "Blend space preview",
             };
-            if let Some(cb) = record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target) {
-                result.push((format!("blendspace:{key}"), cb));
+            if let Some(preview) =
+                record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target)
+            {
+                result.push((format!("blendspace:{key}"), preview));
             }
         }
         result
     }
 
-    /// The Anim Preview panel's command buffer (doc-layouts ticket 03), keyed
-    /// by the panel's tab id so `main.rs` routes it like a blend space tab's.
+    /// The Anim Preview panel's preview (doc-layouts ticket 03), keyed by
+    /// the panel's tab id so `main.rs` routes it like a blend space tab's.
     /// Runs first in the frame: it prunes the previews the panel did not
     /// draw last frame, so what remains is the one the panel shows — the
-    /// one CB under the one key, and the one target the packet build and
-    /// the float pass register. (A second entry only ever exists between
+    /// one preview under the one key, and the one target the packet build
+    /// and the float pass register. (A second entry only ever exists between
     /// the panel's draw and this prune.)
     pub fn build_anim_previews(&mut self) -> Vec<(String, PreviewPass)> {
         self.prune_anim_previews();
@@ -2575,8 +2577,10 @@ impl App {
                 skeleton: pv.skeleton.as_ref(),
                 what: "Anim preview",
             };
-            if let Some(cb) = record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target) {
-                result.push((ANIM_PREVIEW_TAB.to_string(), cb));
+            if let Some(preview) =
+                record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target)
+            {
+                result.push((ANIM_PREVIEW_TAB.to_string(), preview));
                 break;
             }
         }
@@ -4852,13 +4856,13 @@ impl App {
                     continue;
                 }
                 // Only (re)bind a view in a frame whose packet also carries
-                // this key's preview render CB: a freshly created/resized
-                // target is in Undefined layout, and the render thread
-                // sampling it without the CB chained in the same submission
-                // is a validation panic (e.g. while the CB is routed to a
-                // float window during a tab tear-off).
-                let has_cb = self.crusty_docked_previews.iter().any(|(k, _)| k == key);
-                if !has_cb {
+                // this key's preview: a freshly created/resized target is in
+                // Undefined layout, and the render thread sampling it without
+                // the preview chained in the same submission is a validation
+                // panic (e.g. while the preview is routed to a float window
+                // during a tab tear-off).
+                let has_preview = self.crusty_docked_previews.iter().any(|(k, _)| k == key);
+                if !has_preview {
                     continue;
                 }
                 let view = preview.texture.image_view();
@@ -4941,18 +4945,18 @@ impl App {
                 .find_map(|pv| pv.gpu.as_ref().filter(|g| !g.mesh_indices.is_empty()))
                 .filter(|_| anim_docked)
                 .map(|g| g.texture.image_view());
-            let anim_has_cb = self
+            let anim_has_preview = self
                 .crusty_docked_previews
                 .iter()
                 .any(|(k, _)| k == ANIM_PREVIEW_TAB);
             match (anim_view, self.crusty_anim_texture.as_mut()) {
-                (Some(view), None) if anim_has_cb => {
+                (Some(view), None) if anim_has_preview => {
                     packet
                         .crusty_native_registrations
                         .push((ANIM_PREVIEW_TAB.to_string(), view.clone()));
                     self.crusty_anim_texture = Some(CrustyMeshTexture { id: None, view });
                 }
-                (Some(view), Some(entry)) if anim_has_cb => {
+                (Some(view), Some(entry)) if anim_has_preview => {
                     if !std::sync::Arc::ptr_eq(&entry.view, &view) {
                         if let Some(id) = entry.id {
                             packet.crusty_native_updates.push((id, view.clone()));
@@ -6438,15 +6442,15 @@ impl App {
 
             // Mesh + blend space previews hosted here: drop stale textures,
             // register this window's registry-local ids, claim this window's
-            // preview CBs. Mesh previews key by mesh path, blend space
+            // previews. Mesh previews key by mesh path, blend space
             // previews by their full tab id (`blendspace:<path>`).
             fw.prune_mesh_textures(|k| tabs.iter().any(|t| t == &format!("mesh:{k}") || t == k));
             let mut previews = Vec::new();
-            let mut cb_keys = Vec::new();
+            let mut preview_keys = Vec::new();
             float_previews.retain(|(k, preview)| {
                 if tabs.iter().any(|t| t == &format!("mesh:{k}") || t == k) {
                     previews.push(preview.clone());
-                    cb_keys.push(k.clone());
+                    preview_keys.push(k.clone());
                     false
                 } else {
                     true
@@ -6457,10 +6461,12 @@ impl App {
                 if let Some(key) = tab.strip_prefix("mesh:") {
                     if let Some(preview) = mesh_editors.get(key).and_then(|d| d.preview.as_ref()) {
                         if !preview.mesh_indices.is_empty() {
-                            let has_cb = cb_keys.iter().any(|k| k == key);
-                            if let Some(id) =
-                                fw.ensure_mesh_texture(key, preview.texture.image_view(), has_cb)
-                            {
+                            let has_preview = preview_keys.iter().any(|k| k == key);
+                            if let Some(id) = fw.ensure_mesh_texture(
+                                key,
+                                preview.texture.image_view(),
+                                has_preview,
+                            ) {
                                 mesh_tex.insert(key.to_string(), id);
                             }
                         }
@@ -6470,9 +6476,9 @@ impl App {
                         .get(key)
                         .and_then(|s| s.preview.gpu.as_ref());
                     if let Some(gpu) = gpu.filter(|g| !g.mesh_indices.is_empty()) {
-                        let has_cb = cb_keys.iter().any(|k| k == tab);
+                        let has_preview = preview_keys.iter().any(|k| k == tab);
                         if let Some(id) =
-                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_cb)
+                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_preview)
                         {
                             mesh_tex.insert(tab.clone(), id);
                         }
@@ -6484,9 +6490,9 @@ impl App {
                         .values()
                         .find_map(|pv| pv.gpu.as_ref().filter(|g| !g.mesh_indices.is_empty()));
                     if let Some(gpu) = gpu {
-                        let has_cb = cb_keys.iter().any(|k| k == tab);
+                        let has_preview = preview_keys.iter().any(|k| k == tab);
                         if let Some(id) =
-                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_cb)
+                            fw.ensure_mesh_texture(tab, gpu.texture.image_view(), has_preview)
                         {
                             mesh_tex.insert(tab.clone(), id);
                         }
