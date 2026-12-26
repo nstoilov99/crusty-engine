@@ -31,6 +31,8 @@ dev_nodes = ["rust_engine/dev_nodes"]
 # graph_scripting plugin. Default-on; turning it off strips the interpreter
 # from the binary entirely (the export policy relies on that being true).
 graph-scripting = ["rust_engine/graph-scripting"]
+# Claw scripts, a prototype (M21.1).
+claw = ["graph-scripting", "rust_engine/claw"]
 tracy = ["rust_engine/tracy"]
 
 [dependencies]

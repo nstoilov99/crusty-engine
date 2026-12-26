@@ -64,7 +64,12 @@ impl GraphLogEntry {
     /// *not* in the text: it becomes the row's severity, which is what colours
     /// it and what the console's filter counts.
     pub fn line(&self) -> String {
-        format!("[graph {} on {}] {}", self.graph, self.entity, self.text)
+        let kind = if self.graph.ends_with(".claw") {
+            "script"
+        } else {
+            "graph"
+        };
+        format!("[{kind} {} on {}] {}", self.graph, self.entity, self.text)
     }
 }
 

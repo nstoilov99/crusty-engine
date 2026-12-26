@@ -467,6 +467,13 @@ impl GraphScriptRunnerSystem {
             content_root: content_root.into(),
         }
     }
+
+    /// Nodes beyond the standard library: the ones scripts offer.
+    #[cfg(feature = "claw")]
+    pub fn with_node(mut self, type_id: &str, node: node_graph_exec::NodeImpl) -> Self {
+        self.impls.insert(type_id, node);
+        self
+    }
 }
 
 /// A spawn the runner still has to perform, collected while the world is
@@ -901,6 +908,30 @@ fn apply(
             if let Some(e) = resolve(world, *entity) {
                 despawns.push(e);
             }
+        }
+        Effect::CallScript {
+            entity,
+            component,
+            function,
+            args,
+        } => {
+            #[cfg(feature = "claw")]
+            if let Some(entity) = resolve(world, *entity) {
+                let call = super::claw::ScriptCall {
+                    entity,
+                    component: component.clone(),
+                    function: function.clone(),
+                    args: args.clone(),
+                };
+                commands.custom(move |_, resources| {
+                    if let Some(rt) = resources.get_mut::<super::claw::ClawRuntime>() {
+                        rt.call(call);
+                    }
+                });
+            }
+            // No node emits it in a build without scripts.
+            #[cfg(not(feature = "claw"))]
+            let _ = (entity, component, function, args);
         }
         // The core already queued this on the emitting instance
         // (same-entity scope, resolved question 3). Delivering it again

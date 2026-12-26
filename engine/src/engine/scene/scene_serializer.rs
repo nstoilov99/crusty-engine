@@ -178,6 +178,14 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
         });
     }
 
+    // The attached Claw script, likewise unconditional.
+    if let Ok(script) = world.get::<&crate::engine::scripting::ClawScript>(entity) {
+        components.push(ComponentData::ClawScript {
+            script: script.script.clone(),
+            enabled: script.enabled,
+        });
+    }
+
     // Task 41: the attached animation graph, on the same terms.
     if let Ok(runner) = world.get::<&crate::engine::animation::graph::AnimGraphRunner>(entity) {
         components.push(ComponentData::AnimGraphRunner {
@@ -644,6 +652,12 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
             ComponentData::GraphRunner { graph, enabled } => {
                 builder.add(crate::engine::scripting::GraphRunner {
                     graph: crate::engine::scripting::normalize_graph_path(graph),
+                    enabled: *enabled,
+                });
+            }
+            ComponentData::ClawScript { script, enabled } => {
+                builder.add(crate::engine::scripting::ClawScript {
+                    script: crate::engine::scripting::normalize_graph_path(script),
                     enabled: *enabled,
                 });
             }

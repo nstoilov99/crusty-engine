@@ -25,6 +25,9 @@ dev_nodes = []
 # build. The `GraphRunner` *component* is unconditional (scenes must round-trip
 # either way); only the runtime is gated.
 graph-scripting = ["dep:node_graph_exec"]
+# Claw scripts (M21.1, a prototype and so off by default): compiled with the
+# machine's own `rustc` and reloaded while the game runs.
+claw = ["graph-scripting", "dep:claw", "dep:libloading"]
 tracy = ["tracy-client"]
 
 [dependencies]
@@ -112,6 +115,9 @@ game_shared = { path = "../game_shared" }
 node_graph_macros = { path = "../crates/node_graph_macros" }
 node_graph_types = { path = "../crates/node_graph_types" }
 node_graph_exec = { path = "../crates/node_graph_exec", optional = true }
+claw = { path = "../crates/claw", optional = true }
+# Loads compiled scripts. Already in the build through Vulkano.
+libloading = { version = "0.8", optional = true }
 # 45-A P8: `.curve` assets — the engine owns file IO and AssetType, the crate
 # owns the data and its evaluation. Unconditional since P8b: the curve editor
 # is an `editor` concern and the descriptor resolver in `node_graph_types`
@@ -132,3 +138,7 @@ windows-sys = { version = "0.52", optional = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
 ] }
+
+[[example]]
+name = "claw_bench"
+required-features = ["claw"]

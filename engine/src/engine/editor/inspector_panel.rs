@@ -44,6 +44,7 @@ impl ComponentPresence {
     pub(crate) const CHARACTER_MOVEMENT: u32 = 1 << 16;
     pub(crate) const PLAYER_INPUT: u32 = 1 << 17;
     pub(crate) const ORBIT_CAMERA: u32 = 1 << 18;
+    pub(crate) const CLAW_SCRIPT: u32 = 1 << 19;
 
     pub(crate) fn probe(world: &World, entity: Entity) -> Self {
         let mut bits = 0u32;
@@ -64,6 +65,12 @@ impl ComponentPresence {
             .is_ok()
         {
             bits |= Self::ANIM_GRAPH_RUNNER;
+        }
+        if world
+            .get::<&crate::engine::scripting::ClawScript>(entity)
+            .is_ok()
+        {
+            bits |= Self::CLAW_SCRIPT;
         }
         if world.get::<&Camera>(entity).is_ok() {
             bits |= Self::CAMERA;

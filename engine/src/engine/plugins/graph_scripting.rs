@@ -118,6 +118,16 @@ impl EnginePlugin for GraphScriptingPlugin {
             ctx.register_node(desc);
         }
 
+        #[allow(unused_mut)]
+        let mut runner = GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone());
+        // The `[Node]` functions of the project's scripts. Read once, here: a
+        // function added later is a node after the next start.
+        #[cfg(feature = "claw")]
+        for (descriptor, node) in script_nodes(&self.content_root) {
+            runner = runner.with_node(&descriptor.id, node_graph_exec::NodeImpl::impure(node));
+            ctx.register_node(descriptor);
+        }
+
         // 2. The compiled-plan cache. One per app: two entities running the
         //    same graph share a compilation.
         ctx.insert_resource(GraphPlanCache::new());
@@ -153,7 +163,7 @@ impl EnginePlugin for GraphScriptingPlugin {
         //    bodies, despawn a subtree) is `structural()`: it happens when no
         //    other system runs, and no list could name it.
         ctx.add_system_with_criteria(
-            GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone()),
+            runner,
             Stage::Update,
             SystemDescriptor::new("GraphScriptRunnerSystem")
                 .structural()
@@ -187,6 +197,66 @@ impl EnginePlugin for GraphScriptingPlugin {
 
         Ok(())
     }
+}
+
+/// A node for each `[Node]` function, `claw.Door.Lock`.
+#[cfg(feature = "claw")]
+fn script_nodes(
+    content_root: &std::path::Path,
+) -> Vec<(
+    node_graph_types::NodeDescriptor,
+    node_graph_exec::nodes::CallScript,
+)> {
+    use node_graph_types::{
+        NodeDescriptor, NodeRealm, PinDescriptor, PinType, EXEC_IN_PIN, EXEC_OUT_PIN,
+    };
+    let mut out = Vec::new();
+    for script in crate::engine::scripting::claw::scan(content_root) {
+        let Some(component) = script.component else {
+            continue;
+        };
+        for f in script.nodes {
+            let entity = PinDescriptor::new("entity", "Entity", PinType::Entity)
+                .with_doc("Whose script to call. Left open, the graph's own entity.");
+            let mut inputs = vec![
+                PinDescriptor::new(EXEC_IN_PIN, "Exec", PinType::Exec),
+                entity,
+            ];
+            let mut pins = Vec::new();
+            for (name, ty) in &f.params {
+                let ty = match ty {
+                    claw::Ty::Int => PinType::Int,
+                    claw::Ty::Bool => PinType::Bool,
+                    claw::Ty::Vec3 => PinType::Vec3,
+                    _ => PinType::Float,
+                };
+                // Prefixed, or a parameter named `entity` would be two pins.
+                let slug = format!("arg_{name}");
+                inputs.push(PinDescriptor::new(&slug, name, ty));
+                pins.push(slug);
+            }
+            let descriptor = NodeDescriptor {
+                id: format!("claw.{component}.{}", f.name),
+                name: format!("{component}: {}", f.name),
+                category: "Scripts".into(),
+                version: 1,
+                inputs,
+                outputs: vec![PinDescriptor::new(EXEC_OUT_PIN, "Exec", PinType::Exec)],
+                pure: false,
+                realm: NodeRealm::Client,
+                deterministic: false,
+                doc: Some(format!("Calls `{}` of the {component} script.", f.name)),
+                preview: None,
+            };
+            let node = node_graph_exec::nodes::CallScript {
+                component: component.clone(),
+                function: f.signature(),
+                pins,
+            };
+            out.push((descriptor, node));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

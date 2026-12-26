@@ -999,6 +999,30 @@ impl ImpureNode for SetTransform {
     }
 }
 
+/// Calls a script function. One per `[Node]` function: the host builds them
+/// from its scripts, so they are not in [`std_impls`].
+pub struct CallScript {
+    pub component: String,
+    /// With its parameter types, `Lock(bool)`.
+    pub function: String,
+    /// Input pins, in parameter order.
+    pub pins: Vec<String>,
+}
+
+impl ImpureNode for CallScript {
+    fn fire(&self, ctx: &mut FireCtx<'_>) -> FireResult {
+        let args = self.pins.iter().map(|p| ctx.input(p).clone()).collect();
+        let entity = entity_of(ctx);
+        ctx.emit(Effect::CallScript {
+            entity,
+            component: self.component.clone(),
+            function: self.function.clone(),
+            args,
+        });
+        FireResult::Continue(EXEC_OUT_PIN)
+    }
+}
+
 /// The one entry point a consumer needs: `let mut impls = std_impls();`
 pub fn std_impls() -> NodeImpls {
     let mut impls = NodeImpls::new();
