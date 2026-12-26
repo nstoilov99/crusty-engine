@@ -417,8 +417,6 @@ The gate is measured in M14.5 and once more at the end of M14.6.
   swapchain).
 - Vulkano's checked draws need every allocated slot of a texture array
   written, and record every texture in the set again for each draw.
-- The main thread keeps a second `DeferredRenderer` for descriptor layouts and
-  the default material. Shader hot reload acts on that one, which draws nothing.
 
 **Memory the CPU writes for the GPU** follows one rule in every task
 (`docs/KNOWLEDGE.md` ▸ Vulkan Device Gotchas), and the code that hands out
@@ -457,8 +455,8 @@ Shared geometry ([close-out](COMPLETED.md#m143-shared-geometry)).
 - `PassPipelineBuilder` accepts a given descriptor layout; reflection cannot
   describe the array. A reloaded shader uses the same one.
 - A reloaded texture and a changed `.matinst` reach the screen.
-- The main thread's `DeferredRenderer` goes, and shader hot reload acts on the
-  render thread's.
+- ~~The main thread's `DeferredRenderer` goes, and shader hot reload acts on the
+  render thread's.~~ Done, in a PR of its own.
 
 **Out of scope:** compressed textures and mips (M16), a material editor, alpha
 test and transparency, debug views.

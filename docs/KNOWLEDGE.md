@@ -222,6 +222,21 @@ let sun = DirectionalLight {
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy.
 
+### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
+
+The editor recompiles the G-buffer and the lighting shaders when their files
+change; the other passes need a build.
+
+- There is one `DeferredRenderer`, on the render thread. The main thread gets
+  its `Arc<PipelineRegistry>` with `RenderEvent::RenderThreadReady`, builds the
+  new pipeline and puts it in; the next frame recorded uses it.
+- A shader with an error changes nothing: the last good pipeline draws on, and
+  the message is in the Console.
+- A rebuilt pipeline must fit the vertex, instance and set data the running
+  binary writes. Changing one of those needs a build.
+- The files watched are those of the checkout the editor was **built** in
+  (`pipeline_registry::shader_dir`), not those of the current directory.
+
 ## Editor Patterns
 
 ### Panel State
