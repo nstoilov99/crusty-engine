@@ -1447,6 +1447,7 @@ pub struct EntityRef {
 - **A camera that jumps needs `GameWorld::cut()`:** a teleport, a respawn, a
   cut in a cutscene. Without it the target holds a jump of half the screen as
   motion. Another camera entity and new contents are cuts by themselves.
+  A respawn of the own player does not cut yet.
 - **`InstanceData::last` counts in the frame before's region**
   (`SkinnedPaletteFrame::last`), which can be in another buffer. Only the
   geometry pass has it bound.
@@ -1454,6 +1455,8 @@ pub struct EntityRef {
   region of two frames ago makes it 6, and one more gate in `begin_frame`.
 - **Where depth is 0 the velocity is 0,** also while the camera turns. Whoever
   reads the target rebuilds that motion from the camera.
+- **Do not test a velocity for exactly 0.** It is the difference of two
+  projections, and a driver may round one of them differently.
 - **Particles, the grid and debug lines write no velocity.** Grid and debug lines
   are drawn over the finished picture, with the jitter in it.
 

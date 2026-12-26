@@ -17,7 +17,7 @@ use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
-    despawn_recursive, TransformCache, TransformPropagationSystem,
+    despawn_recursive, get_world_transform, TransformCache, TransformPropagationSystem,
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -1717,13 +1717,10 @@ impl App {
                     return;
                 };
                 let world = self.core.game_world.hecs();
-                let transform = world.get::<&Transform>(entity).map(|t| *t);
-                if let Ok(transform) = transform {
-                    let center = glam::Vec3::new(
-                        transform.position.x,
-                        transform.position.y,
-                        transform.position.z,
-                    );
+                if world.satisfies::<&Transform>(entity).unwrap_or(false) {
+                    let place = get_world_transform(world, entity).w_axis.truncate();
+                    let center =
+                        rust_engine::engine::adapters::render_adapter::position_to_render(&place);
                     self.editor.viewport.camera.focus_on(center, 2.0);
                     self.core.game_world.cut();
                 }
@@ -4933,7 +4930,16 @@ impl App {
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
         }
-        packet.camera.shot = shot;
+        // The interface can cut too (Focus Selection, Stop). Then the camera is
+        // from after the cut and the meshes are from before it, so the next
+        // frame starts again as well.
+        packet.camera.shot = Shot {
+            world: self.core.game_world.shot(),
+            ..shot
+        };
+        if packet.camera.shot != shot {
+            self.core.game_world.cut();
+        }
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {

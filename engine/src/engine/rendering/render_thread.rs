@@ -260,9 +260,9 @@ impl RenderThread {
         // Slot index = `frame_number % 3`. Each entry carries the
         // packet of the submitted frame; reclaiming a slot's fence
         // publishes that frame as done (`palette_sync`), which releases its
-        // palette ring region (regions rotate `frame_number % 4` — one slack
-        // region over the fence ring because this reclaim is lazy: frame
-        // N-3's fence is taken here, at the start of frame N).
+        // palette ring region. That ring has more regions than this one has
+        // slots (`PALETTE_RING_REGIONS`), because this reclaim is lazy: frame
+        // N-3's fence is taken here, at the start of frame N.
         let mut fence_slots: [Option<InFlight<FramePacket>>; 3] = [None, None, None];
         let mut presents = Presents::default();
         let mut needs_recreate = false;
@@ -716,7 +716,8 @@ impl RenderThread {
                                 None,
                                 received,
                             );
-                            last_drawn = deferred.is_some().then_some(packet.frame_number);
+                            let drawn = deferred.is_some() && ack.error.is_none();
+                            last_drawn = drawn.then_some(packet.frame_number);
                             continue;
                         };
                         let submit_guard =
@@ -868,7 +869,7 @@ impl RenderThread {
                         timer.as_ref(),
                         received,
                     );
-                    last_drawn = Some(packet.frame_number);
+                    last_drawn = ack.error.is_none().then_some(packet.frame_number);
                     continue;
                 };
 

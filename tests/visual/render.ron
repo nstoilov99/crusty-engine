@@ -56,4 +56,14 @@
         capture: [11],
         size: (1280, 720),
     ),
+    // The camera jumps in the middle of a frame. That frame has no last one, by
+    // its counter, and two frames later there is one again.
+    (
+        name: "editor_focus",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 24,
+        replay: "tests/visual/replays/editor_focus.replay.ron",
+        size: (1280, 720),
+    ),
 ]

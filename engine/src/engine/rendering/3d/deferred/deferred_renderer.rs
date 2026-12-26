@@ -2502,7 +2502,7 @@ mod tests {
                 true,
             ),
         ];
-        let [entity] = some_entities();
+        let [entity, other] = some_entities();
         for (what, mesh, places, cameras, middle, joint, moves) in cases {
             for (camera, (model, palette)) in cameras.iter().zip(places) {
                 let thing = Thing {
@@ -2511,7 +2511,16 @@ mod tests {
                     model,
                     palette,
                 };
-                stage.draw(&camera.view(), &[thing]);
+                let beside = Thing {
+                    entity: other,
+                    model: Mat4::from_translation(PLACE - Vec3::X * 4.0),
+                    ..thing
+                };
+                // They change places, so that neither has its last index.
+                match stage.frame % 2 {
+                    0 => stage.draw(&camera.view(), &[beside, thing]),
+                    _ => stage.draw(&camera.view(), &[thing, beside]),
+                }
             }
             let velocity = stage.velocity();
             for corner in [
@@ -2540,6 +2549,42 @@ mod tests {
             // The next case is another scene.
             stage.renderer.forget_last_frame();
         }
+    }
+
+    #[test]
+    fn a_point_behind_or_at_the_last_camera_has_a_velocity_that_can_be_used() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [entity] = some_entities();
+        let thing = Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE),
+            palette: &[],
+        };
+        let mut velocity_after = |last: Camera3D| {
+            stage.renderer.forget_last_frame();
+            stage.draw(&last.view(), &[thing]);
+            stage.draw(&front().view(), &[thing]);
+            assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
+            assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
+            stage.velocity()
+        };
+
+        let mut away = front();
+        away.target = away.position + Vec3::Z;
+        assert!(velocity_after(away).iter().all(|v| *v == Vec2::ZERO));
+
+        // The front of the cube was half a millimetre before the camera and 5 m
+        // to its side: millions of pixels, more than a half float holds.
+        let mut close = front();
+        close.position = PLACE + Vec3::new(5.0, 0.0, 0.5005);
+        close.target = close.position - Vec3::Z;
+        let velocity = velocity_after(close);
+        let longest = velocity.iter().map(|v| v.abs().max_element());
+        assert_eq!(longest.fold(0.0, f32::max), 65504.0);
     }
 
     /// Each time something moves, so a velocity would show.
@@ -2593,6 +2638,13 @@ mod tests {
         assert!(!still(&moves(&mut stage, &camera, &both)));
         stage.renderer.forget_last_frame();
         assert!(still(&moves(&mut stage, &camera, &both)), "a lost frame");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+        // One that the renderer was not told about.
+        let fence_slot = (stage.frame % PALETTE_RING_SLOTS as u64) as usize;
+        stage.skinning.sync().mark_done(fence_slot, stage.frame);
+        stage.frame += 1;
+        assert!(still(&moves(&mut stage, &camera, &both)), "a gap");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
 
         // A new one in the upper row; the lower one goes on.
         let (has_last, rows) = moves(&mut stage, &camera, &[entity, late]);

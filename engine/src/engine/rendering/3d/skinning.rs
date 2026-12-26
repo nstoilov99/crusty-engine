@@ -698,7 +698,7 @@ mod tests {
     }
 
     /// The shader-side std430 `InstanceData` stride is 96 B; the Rust struct
-    /// must match exactly (explicit tail padding, no compiler surprises).
+    /// must match exactly (padded by its alignment).
     #[test]
     fn instance_data_layout() {
         assert_eq!(std::mem::size_of::<InstanceData>(), 96);
