@@ -4283,8 +4283,7 @@ impl App {
                 // Global palette hotkey — Ctrl+Shift+P opens the command palette.
                 {
                     let input = &ui.ctx().input;
-                    if keys_are_free
-                        && input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
+                    if input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
                         && input.key_pressed(CKey::Char('P'))
                     {
                         command_palette.open();
