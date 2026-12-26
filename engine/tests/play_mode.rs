@@ -184,8 +184,8 @@ fn restore_then_rebuild_registers_bodies_exactly_once() {
         "the PhysBox entity should have exactly one rigid body"
     );
 
-    // The benchmark loader registers bodies before the helper runs; the
-    // helper must therefore be safe to run over an already-populated world.
+    // A loader may register bodies before the helper runs; the helper must
+    // therefore be safe to run over an already-populated world.
     rebuild_bodies_from_world(&mut physics, game_world.hecs_mut());
     assert_eq!(
         physics.rigid_body_set.len(),

@@ -47,7 +47,6 @@ pub struct MenuBarCtx<'a> {
     pub play_mode: PlayMode,
     pub build_dialog: &'a mut BuildDialog,
     pub console_messages: &'a mut ConsoleLog,
-    pub show_benchmark_tools: bool,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
     pub has_selection: bool,
@@ -98,7 +97,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         edit_override,
         play_mode,
         build_dialog,
-        show_benchmark_tools,
         icons,
         theme,
         has_selection,
@@ -162,17 +160,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
                 if ui.menu_item("Cook Collision") {
                     action = MenuAction::CookCollision;
-                }
-                if show_benchmark_tools {
-                    ui.separator();
-                    ui.submenu("Benchmark", |ui| {
-                        if ui.menu_item("Load Benchmark Scene") {
-                            action = MenuAction::LoadBenchmarkScene;
-                        }
-                        if ui.menu_item("Run CPU Benchmark") {
-                            action = MenuAction::RunBenchmark;
-                        }
-                    });
                 }
                 ui.separator();
                 ui.submenu_width("Build Game", 260.0 * s, |ui| {

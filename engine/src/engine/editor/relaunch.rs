@@ -84,7 +84,7 @@ pub fn spawn_replacement() -> std::io::Result<u32> {
     let cwd = std::env::current_dir()?;
 
     // Carry the original arguments across so a relaunch preserves how the
-    // editor was launched (`--editor-benchmark-tools`, `--connect …`), minus
+    // editor was launched (`--validate`, `--connect …`), minus
     // any wait-parent pair from a previous relaunch.
     let mut forwarded: Vec<String> = Vec::new();
     let original: Vec<String> = std::env::args().skip(1).collect();
@@ -123,19 +123,14 @@ mod tests {
             Some(4321)
         );
         assert_eq!(
-            parse_wait_parent(&args(
-                ["--editor-benchmark-tools", "--wait-parent", "7"].as_slice()
-            )),
+            parse_wait_parent(&args(["--validate", "--wait-parent", "7"].as_slice())),
             Some(7)
         );
     }
 
     #[test]
     fn absent_or_malformed_wait_parent_is_none() {
-        assert_eq!(
-            parse_wait_parent(&args(&["--editor-benchmark-tools"])),
-            None
-        );
+        assert_eq!(parse_wait_parent(&args(&["--validate"])), None);
         assert_eq!(parse_wait_parent(&args(&["--wait-parent"])), None);
         assert_eq!(
             parse_wait_parent(&args(&["--wait-parent", "not-a-pid"])),

@@ -629,9 +629,9 @@ hole (absent, disabled, or itself failed) fails the dependent with
 
 Registration alone is not enough — some plugin work happens at *content*
 moments. `ctx.on_world_loaded(cb)` runs after **every** world population, and
-all five moments funnel through one helper
+all four moments funnel through one helper
 (`game_client/src/world_population.rs`): editor startup, editor scene open,
-standalone `load_world`, benchmark load, play-mode stop. Play-mode *enter* is
+standalone `load_world`, play-mode stop. Play-mode *enter* is
 deliberately not one — nothing is loaded there; it resyncs Rapier with
 edit-mode transform edits.
 
@@ -1618,7 +1618,7 @@ cargo xtask smoke ──► one build per feature set (as verify)
 | The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
 
 A windowed game or editor that cannot start now exits 1, with or without
-`--smoke` (the benchmark runner's window is unchanged), and
+`--smoke`, and
 `RenderThread::shutdown` drops the response channel before it joins the
 thread: a render thread blocked on a full channel no longer keeps the
 process from exiting.

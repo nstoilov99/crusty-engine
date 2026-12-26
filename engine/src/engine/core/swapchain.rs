@@ -67,7 +67,7 @@ pub fn create_swapchain_with_present_mode(
         .ok_or("No composite alpha modes supported")?;
 
     // Use the requested present mode when possible. Immediate is useful for
-    // uncapped benchmark runs; the default path preserves existing behavior.
+    // uncapped runs (`--bench-secs`); the default path preserves existing behavior.
     let present_modes = device
         .physical_device()
         .surface_present_modes(&surface, Default::default())?;

@@ -21,7 +21,7 @@ use crate::engine::node_graph::registry::{NodeDescriptor, StagedRegistry};
 use crate::engine::plugins::PluginError;
 
 /// A callback run after any world population (editor initial scene, scene
-/// open, standalone `load_world`, benchmark load, play-mode reset).
+/// open, standalone `load_world`, play-mode reset).
 ///
 /// `FnMut` because a plugin's content hook legitimately keeps state between
 /// loads (Rapier's handle bookkeeping, for one). Fallible because a content

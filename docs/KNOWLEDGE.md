@@ -729,8 +729,8 @@ pub struct EntityRef {
   for both feature sets before estimating a lint fix.
 - **Linux cannot lint `cfg(windows)` code.** After fixing a lint, search for
   the same pattern in the Windows-gated files (`editor/desktop_sampler.rs`,
-  `editor/relaunch.rs`, `utils/atomic_file.rs`, the `powershell` blocks in
-  the benchmark code). Only the Windows job proves them.
+  `editor/relaunch.rs`, `utils/atomic_file.rs`). Only the Windows job proves
+  them.
 - **The compiler version is in `rust-toolchain.toml` and nowhere else.** CI
   runs `rustup toolchain install`, which reads it. To upgrade, change
   `channel` in a PR of its own and fix the lints the new clippy adds. Do not
@@ -1102,7 +1102,7 @@ pub struct EntityRef {
   quiet, and the process exits by itself. It compares no image and uses the
   real clock, so it says nothing about what was drawn: that is `verify`.
 - **It is not a replay.** `--smoke` refuses `--headless`, `--replay`,
-  `--connect`, `--benchmark` and `--bench-secs`. Input in a window is still tested by
+  `--connect` and `--bench-secs`. Input in a window is still tested by
   hand.
 - **A failure inside the render thread must go through `fault!`.** No
   logger is installed, so a bare `log::error!` there reaches nobody, and

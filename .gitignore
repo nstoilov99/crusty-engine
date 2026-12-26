@@ -40,7 +40,6 @@ Thumbs.db
 *.profraw
 *.profdata
 perf.data*
-/benchmarks/baseline_*.ron
 
 # Documentation build
 /target/doc/

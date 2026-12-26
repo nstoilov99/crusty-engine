@@ -1,8 +1,8 @@
 //! The single world-population seam (Task 39.8 P2, ruling §5.5).
 //!
-//! Five moments populate the ECS world — editor startup, editor scene open,
-//! standalone `load_world`, benchmark load, and play-mode stop — and every one
-//! of them must afterwards re-register physics bodies and run each plugin's
+//! Four moments populate the ECS world — editor startup, editor scene open,
+//! standalone `load_world`, and play-mode stop — and every one of them must
+//! afterwards re-register physics bodies and run each plugin's
 //! `on_world_loaded` callback. Before P2 those steps were copy-pasted (and, at
 //! scene open, simply missing). They now live here, once.
 //!
@@ -34,7 +34,7 @@ pub fn after_world_populated(
     // `RapierPhysicsPlugin`'s `on_world_loaded`, so with that plugin disabled
     // no handles are created here at all — which is the whole point of D7.
     // The rebuild it performs clears first, so a loader that already
-    // registered (the benchmark scene does) cannot end up with doubled bodies.
+    // registered bodies cannot end up with doubled ones.
     plugin_set.run_world_loaded(world, resources)
 }
 
