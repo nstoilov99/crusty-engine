@@ -467,6 +467,13 @@ fn play(args: &Args, numbers: std::ops::Range<u64>, stop: &AtomicBool) -> Report
 }
 
 fn main() -> Result<(), String> {
+    // By default a panic ends its thread only, and the others would measure
+    // a scenario with too few bots to the end.
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        print(panic);
+        std::process::exit(101);
+    }));
     let args = parse_args()?;
     let end = args.first + args.bots;
     let stop = Arc::new(AtomicBool::new(false));
