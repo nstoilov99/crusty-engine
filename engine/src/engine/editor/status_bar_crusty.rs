@@ -52,7 +52,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     let chips = [
         (EditorTab::Console, "Console", "list-view"),
         (EditorTab::AssetBrowser, "Assets", "grid-view"),
-        (EditorTab::Profiler, "Profiler", "camera-speed"),
+        (EditorTab::Profiler, "Profiler", "profiler"),
     ];
     for (tab, label, icon) in chips {
         let errors = if tab == EditorTab::Console {
