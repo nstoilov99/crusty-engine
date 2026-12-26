@@ -72,10 +72,11 @@ impl SaveAsDialog {
     }
 
     /// Content-relative path of the scene file the filename stands for;
-    /// `None` while it is blank.
+    /// `None` while it is blank, or only dots, which name directories.
     pub fn relative_path(&self) -> Option<String> {
         let name = self.filename.trim();
-        (!name.is_empty()).then(|| format!("scenes/{name}.scene"))
+        let file = name.rsplit(['/', '\\']).next()?;
+        (!file.trim_matches('.').is_empty()).then(|| format!("scenes/{name}.scene"))
     }
 
     /// The conflict to show; another filename puts it aside.

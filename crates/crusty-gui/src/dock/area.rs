@@ -30,6 +30,13 @@ pub struct DockState {
     pub focused_tab: Option<TabId>,
 }
 
+impl DockState {
+    /// True while a tab is moved, in its bar or just out of it.
+    pub fn is_dragging_tab(&self) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.activated)
+    }
+}
+
 struct DragState {
     /// The tab the user picked up.
     tab_id: TabId,

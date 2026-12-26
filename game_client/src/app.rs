@@ -4243,12 +4243,14 @@ impl App {
                     }
                 }
                 // A bare letter bound to it is text while a field has the keyboard.
-                let typing = ui.ctx().text_focused()
+                let typing = ui.ctx().memory.focused_widget.is_some()
                     && !(ui.ctx().input.modifiers).intersects(CMods::CTRL | CMods::ALT);
                 let keys_are_free = !game_has_keys
                     && !typing
-                    // The carried tab would open a second time.
+                    // The carried tab would open a second time, and one that is
+                    // moved in its bar would lose the bar.
                     && dock_drag.is_none()
+                    && !crusty_dock.state.is_dragging_tab()
                     && !settings.is_capturing_shortcut()
                     && !command_palette.open
                     && !ui.ctx().modal_any_open()

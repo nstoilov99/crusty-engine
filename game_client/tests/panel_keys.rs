@@ -149,6 +149,55 @@ fn the_panel_does_not_open_while_its_last_tab_is_carried() {
     );
 }
 
+/// Nor does the panel close under a tab that is moved within its bar.
+#[test]
+fn the_panel_stays_while_its_tabs_are_reordered() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-reorder", &[]);
+    run(
+        &dir,
+        &[
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/tabs/profiler"))"#,
+            HIDE_THE_PANEL,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
+            r#"AssertWidget(widget: "dock/tabs/assets")"#,
+        ],
+    );
+}
+
+/// Bound to a bare letter, the key is text while a field is typed in.
+#[test]
+fn a_letter_bound_to_the_panel_is_text_in_a_field() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-letter", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "menu/Edit")"#,
+            r#"Click(widget: "menu/Edit/Keyboard Shortcuts…")"#,
+            r#"Click(widget: "Editor Preferences/search")"#,
+            r#"Type("Bottom Panel")"#,
+            r#"Click(widget: "Editor Preferences/view.toggle_bottom_panel")"#,
+            r#"Tap(key: KeyJ)"#,
+            r#"Tap(key: Escape)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Tap(key: KeyJ)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/search", value: "j")"#,
+            r#"AssertWidget(widget: "dock/tabs/assets")"#,
+            r#"Click(widget: "dock/tabs/assets")"#,
+            r#"Tap(key: KeyJ)"#,
+            r#"AssertWidget(widget: "dock/tabs/assets", exists: false)"#,
+        ],
+    );
+}
+
 /// A field that was reached with Tab gives the keyboard up with its panel.
 #[test]
 fn a_hidden_field_does_not_keep_the_keyboard() {
@@ -247,4 +296,28 @@ fn a_cook_leaves_the_other_scenes_alone() {
     );
     assert!(dir.join("content/collision/demo/manifest.ron").exists());
     assert!(other.join("manifest.ron").exists());
+}
+
+/// Those names stand for directories, and a cook replaces its directory.
+#[test]
+fn a_scene_cannot_be_saved_as_dots() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-dots", &[]);
+    for name in [".", ".."] {
+        run(
+            &dir,
+            &[
+                r#"Click(widget: "dock/new tab")"#,
+                r#"Tap(key: KeyS, with: [ControlLeft])"#,
+                r#"Tap(key: KeyA, with: [ControlLeft])"#,
+                &format!("Type({name:?})"),
+                r#"AssertWidget(widget: "Save Scene As/Save", enabled: false)"#,
+                r#"Tap(key: Enter)"#,
+            ],
+        );
+        assert!(dir.join("content/scenes/demo.scene").exists());
+        assert!(!dir.join("content/collision").exists());
+    }
 }

@@ -4,6 +4,7 @@
 //! `<x>_<y>.ccol` files plus a `manifest.ron`. The directory is owned by the
 //! cooker and fully replaced on each cook.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,12 +27,17 @@ pub fn scene_stem(scene_relative: &str) -> String {
 }
 
 /// Cooked-collision output directory for a scene under the active content
-/// root. `None` if no content root has been initialized, and for a path that
-/// names no file: a cook replaces its directory, and without a name that would
-/// be the one that holds every scene's.
+/// root. `None` if no content root has been initialized, and for a path whose
+/// stem names no directory of its own (none, `.` or `..`): a cook replaces its
+/// directory, which would then be one that holds every scene's, or all content.
 pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
+    let own = own_directory(scene_relative)?;
+    asset_source::content_root_path().map(|root| root.join("collision").join(own))
+}
+
+fn own_directory(scene_relative: &str) -> Option<&OsStr> {
     let stem = Path::new(scene_relative).file_stem()?;
-    asset_source::content_root_path().map(|root| root.join("collision").join(stem))
+    (stem != "." && stem != "..").then_some(stem)
 }
 
 /// Headless model resolution for cooking: content-relative `mesh_path` →
@@ -171,6 +177,7 @@ pub fn cook_is_current(scene_relative: &str) -> bool {
 /// Returns (chunk count, cook warnings). Used by build/export paths that must
 /// guarantee current collision before packing.
 pub fn cook_scene_headless(scene_relative: &str) -> Result<(usize, Vec<String>), String> {
+    let hash = scene_content_hash(scene_relative);
     let mut world = crate::engine::ecs::World::new();
     crate::engine::scene::scene_serializer::load_scene(&mut world, scene_relative)
         .map_err(|e| format!("load '{scene_relative}': {e}"))?;
@@ -178,7 +185,10 @@ pub fn cook_scene_headless(scene_relative: &str) -> Result<(usize, Vec<String>),
     let cells = manifest_cell_sources(scene_relative);
     let mut loader = load_model_from_content;
     let mut cooked = super::cook::cook_scene(&world, &stem, &cells, &mut loader);
-    cooked.manifest.scene_hash = scene_content_hash(scene_relative).unwrap_or(0);
+    if scene_content_hash(scene_relative) != hash {
+        return Err(format!("'{scene_relative}' changed while it was cooked"));
+    }
+    cooked.manifest.scene_hash = hash.unwrap_or(0);
     let dir = collision_dir_for_scene(scene_relative)
         .ok_or_else(|| "no content root, or a scene with no name".to_string())?;
     write_cooked_scene(&dir, &cooked).map_err(|e| format!("write '{}': {e}", dir.display()))?;
@@ -213,9 +223,13 @@ mod tests {
 
     #[test]
     fn a_scene_with_no_name_has_no_directory_of_its_own() {
-        for nameless in ["", "/", ".."] {
-            assert_eq!(super::collision_dir_for_scene(nameless), None);
+        for nameless in ["", "/", "..", "scenes/..scene", "scenes/...scene"] {
+            assert_eq!(super::own_directory(nameless), None, "{nameless}");
         }
+        assert_eq!(
+            super::own_directory("scenes/a.b.scene"),
+            Some("a.b".as_ref())
+        );
     }
 
     #[test]
