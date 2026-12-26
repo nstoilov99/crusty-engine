@@ -30,7 +30,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             # GitHub can take a moment to list the PR of a fresh merge commit.
             for _ in 1 2 3 4 5 6; do
-              prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls")
+              prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" || echo '[]')
               [ "$(jq length <<<"$prs")" -gt 0 ] && break
               sleep 5
             done

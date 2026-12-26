@@ -14,6 +14,8 @@ $env:CARGO_TERM_COLOR = "always"
 Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
 # CMake 4 refuses shaderc-sys' bundled glslang sources without this (see ci.yml).
 if (-not $env:CMAKE_POLICY_VERSION_MINIMUM) { $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5" }
+# As in CI: without a Vulkan device or the validation layer the headless tests fail, not skip.
+$env:CRUSTY_REQUIRE_GPU_TESTS = "1"
 # Git's own bash: the `bash` on PATH can be WSL, which has no cargo and cannot
 # read the CRLF line endings of a Windows checkout.
 $Bash = Join-Path (git --exec-path) "../../../bin/bash.exe"
