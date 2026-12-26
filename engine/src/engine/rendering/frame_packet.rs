@@ -9,7 +9,7 @@ use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::{
-    MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
+    MaterialTable, MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
 };
 use std::sync::Arc;
 #[cfg(feature = "editor")]
@@ -86,6 +86,8 @@ pub struct FramePacket {
     /// casters must still render into the shadow map or their shadows
     /// pop in/out as the camera turns.
     pub shadow_caster_data: Vec<MeshRenderData>,
+    /// What the instances' material indices count in.
+    pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
     pub camera: CameraView,
     pub grid_visible: bool,
@@ -178,7 +180,7 @@ pub struct CapturedFrame {
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
-        /// What the thread draws with: the layout materials have to fit, and
+        /// What the thread draws with: the layout for the `MaterialStore`, and
         /// where the editor puts a pipeline whose shader has changed.
         pipelines: Arc<PipelineRegistry>,
         #[cfg(feature = "editor")]
@@ -221,6 +223,7 @@ impl FramePacket {
     pub fn build_standalone(
         mesh_data: Vec<MeshRenderData>,
         shadow_caster_data: Vec<MeshRenderData>,
+        materials: Arc<MaterialTable>,
         light_data: SceneLight,
         camera: CameraView,
         grid_visible: bool,
@@ -232,6 +235,7 @@ impl FramePacket {
         Self {
             mesh_data,
             shadow_caster_data,
+            materials,
             light_data,
             camera,
             grid_visible,
@@ -265,6 +269,7 @@ impl FramePacket {
     pub fn build_editor(
         mesh_data: Vec<MeshRenderData>,
         shadow_caster_data: Vec<MeshRenderData>,
+        materials: Arc<MaterialTable>,
         light_data: SceneLight,
         camera: CameraView,
         grid_visible: bool,
@@ -277,6 +282,7 @@ impl FramePacket {
         Self {
             mesh_data,
             shadow_caster_data,
+            materials,
             light_data,
             camera,
             grid_visible,

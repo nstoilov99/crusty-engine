@@ -611,6 +611,7 @@ impl RenderThread {
                         match deferred_renderer.render(
                             &packet.mesh_data,
                             &packet.shadow_caster_data,
+                            &packet.materials,
                             &packet.light_data,
                             render_target,
                             packet.grid_visible,
@@ -765,6 +766,7 @@ impl RenderThread {
                     match deferred_renderer.render(
                         &packet.mesh_data,
                         &packet.shadow_caster_data,
+                        &packet.materials,
                         &packet.light_data,
                         render_target,
                         packet.grid_visible,
@@ -1249,6 +1251,11 @@ impl Drop for PaletteSlotGuard<'_> {
 mod tests {
     use super::*;
     use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+    use crate::engine::rendering::rendering_3d::MaterialStore;
+
+    fn materials(gpu: &Arc<GpuContext>, pipelines: &PipelineRegistry) -> MaterialStore {
+        MaterialStore::new(gpu.clone(), pipelines.material_layout()).expect("materials")
+    }
 
     #[test]
     fn a_swapchain_is_outgrown_when_the_window_has_another_size_now() {
@@ -1298,10 +1305,11 @@ mod tests {
         }
     }
 
-    fn empty_packet(frame_number: u64) -> FramePacket {
+    fn empty_packet(materials: &MaterialStore, frame_number: u64) -> FramePacket {
         FramePacket::build_standalone(
             Vec::new(),
             Vec::new(),
+            materials.table().clone(),
             crate::engine::rendering::rendering_3d::SceneLight {
                 shadow_bias: 0.005,
                 directional_light_dir: [0.0, -1.0, -1.0],
@@ -1370,17 +1378,15 @@ mod tests {
         let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
         assert_eq!(rebuilt(&both), (1, true));
 
-        let mut packet = empty_packet(1);
+        let mut packet = empty_packet(&materials(&gpu, &pipelines), 1);
         packet.mesh_data.push(MeshRenderData {
             geometry: gpu
                 .geometry
                 .add(&[Vertex3D::default(); 3], &[0, 1, 2])
                 .expect("a mesh"),
             mesh_index: 0,
-            material_index: 0,
             first_instance: 0,
             instance_count: 1,
-            material_descriptor_set: None,
         });
         assert!(rt.send(packet).is_ok());
         let frame = rt.wait_frame_finished(1).expect("frame renders");
@@ -1406,12 +1412,12 @@ mod tests {
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
-        let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
-        wait_ready(&rt);
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), vec![0, 2]));
+        let materials = materials(&gpu, &wait_ready(&rt));
 
         let mut captures = Vec::new();
         for frame_number in 0..3 {
-            rt.send(empty_packet(frame_number))
+            rt.send(empty_packet(&materials, frame_number))
                 .unwrap_or_else(|_| panic!("render thread stopped"));
             let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
             assert_eq!(frame.capture.is_some(), frame_number != 1);
@@ -1436,6 +1442,99 @@ mod tests {
         rt.shutdown();
     }
 
+    /// A frame shows its materials as they were when it was sent, also if one
+    /// has got another texture or factor by the time it is drawn.
+    #[test]
+    fn a_queued_frame_keeps_its_materials() {
+        use crate::engine::rendering::rendering_3d::material::create_default_texture_with_format;
+        use crate::engine::rendering::rendering_3d::{
+            Material, MeshRenderData, SkinningBackend, Vertex3D,
+        };
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut skinning = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+        let mut config = test_config(gpu.clone(), vec![0, 1, 2]);
+        config.palette_sync = skinning.sync().clone();
+        let mut rt = RenderThread::spawn(config);
+        let mut store = materials(&gpu, &wait_ready(&rt));
+
+        let camera = crate::engine::camera::Camera3D::new(64.0, 48.0);
+        let forward = (camera.target - camera.position).normalize();
+        let (u, v) = forward.any_orthonormal_pair();
+        let corner = |a: f32, b: f32| Vertex3D {
+            position: (camera.target + (u * a + v * b) * 100.0).into(),
+            normal: (-forward).into(),
+            tangent: u.extend(1.0).into(),
+            joint_weights: [1.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let corners = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        let wall = gpu
+            .geometry
+            .add(&corners, &[0, 1, 2, 0, 2, 3])
+            .expect("a mesh");
+        let one_color = |rgba: [u8; 4]| {
+            create_default_texture_with_format(
+                gpu.memory_allocator.clone(),
+                gpu.command_buffer_allocator.clone(),
+                gpu.queue.clone(),
+                rgba,
+                vulkano::format::Format::R8G8B8A8_SRGB,
+            )
+            .expect("a texture")
+        };
+
+        let red_file = one_color([255, 0, 0, 255]);
+        let green_file = one_color([0, 255, 0, 255]);
+        let looks = [
+            (red_file, [1.0; 4]),
+            (green_file, [1.0; 4]),
+            (store.fallback().albedo.clone(), [0.0, 0.0, 1.0, 1.0]),
+        ];
+        for (frame_number, (albedo, base_color_factor)) in (0..).zip(looks) {
+            let material = Material {
+                albedo,
+                base_color_factor,
+                ..store.fallback().clone()
+            };
+            store.insert("wall", Some(material), Vec::new());
+            store.update().expect("a table");
+            let material = store.index("wall").expect("in the table");
+
+            skinning.begin_frame(frame_number);
+            let first_instance = skinning
+                .write_instance(glam::Mat4::IDENTITY.to_cols_array_2d(), 0, material)
+                .expect("an instance");
+            let mut packet = empty_packet(&store, frame_number);
+            packet.palette = Some(skinning.end_frame());
+            packet.light_data.ambient_color = [1.0; 3];
+            packet.light_data.ambient_intensity = 1.0;
+            packet.mesh_data.push(MeshRenderData {
+                geometry: wall.clone(),
+                mesh_index: 0,
+                first_instance,
+                instance_count: 1,
+            });
+            assert!(rt.send(packet).is_ok());
+        }
+        for frame_number in 0..3 {
+            let frame = rt.wait_frame_finished(frame_number).expect("a frame");
+            assert_eq!(frame.counters.material_changes, 1);
+            let capture = frame.capture.expect("captured");
+            let middle = (24 * 64 + 32) * 4;
+            let rgb = &capture.rgba[middle..middle + 3];
+            let shown = (0..3).max_by_key(|&i| rgb[i]).expect("a channel");
+            assert_eq!(shown as u64, frame_number, "{rgb:?}");
+        }
+        rt.shutdown();
+    }
+
     /// Every pass of the frame has a time, once and in the order it ran,
     /// and a run that did not ask gets none.
     #[test]
@@ -1449,10 +1548,10 @@ mod tests {
                 offscreen.timings = timings;
             }
             let mut rt = RenderThread::spawn(config);
-            wait_ready(&rt);
+            let materials = materials(&gpu, &wait_ready(&rt));
             let mut frames = Vec::new();
             for frame_number in 0..2 {
-                rt.send(empty_packet(frame_number))
+                rt.send(empty_packet(&materials, frame_number))
                     .unwrap_or_else(|_| panic!("render thread stopped"));
                 let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
                 frames.push(frame.timings);
@@ -1479,13 +1578,13 @@ mod tests {
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
-        let mut config = test_config(gpu, Vec::new());
+        let mut config = test_config(gpu.clone(), Vec::new());
         if let RenderOutput::Offscreen(offscreen) = &mut config.output {
             offscreen.timings = true;
         }
         let mut rt = RenderThread::spawn(config);
-        wait_ready(&rt);
-        let mut packet = empty_packet(0);
+        let materials = materials(&gpu, &wait_ready(&rt));
+        let mut packet = empty_packet(&materials, 0);
         packet.render_mode = RenderMode::Editor;
         rt.send(packet)
             .unwrap_or_else(|_| panic!("render thread stopped"));

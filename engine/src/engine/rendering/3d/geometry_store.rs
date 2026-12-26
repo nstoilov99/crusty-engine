@@ -95,6 +95,20 @@ impl MeshGeometry {
         self.uploaded.load(Ordering::Acquire)
     }
 
+    fn bind(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        bound: &mut BoundBlock,
+    ) -> Result<(), Box<dyn Error>> {
+        let range = &self.range;
+        if bound.0.replace(range.block_number) != Some(range.block_number) {
+            builder
+                .bind_vertex_buffers(0, range.block.vertices.clone())?
+                .bind_index_buffer(range.block.indices.clone())?;
+        }
+        Ok(())
+    }
+
     /// Records the draw. `bound` is what `builder` has bound so far: a fresh
     /// [`BoundBlock`] at the start of a pass.
     pub fn draw(
@@ -104,12 +118,8 @@ impl MeshGeometry {
         instance_count: u32,
         first_instance: u32,
     ) -> Result<(), Box<dyn Error>> {
+        self.bind(builder, bound)?;
         let range = &self.range;
-        if bound.0.replace(range.block_number) != Some(range.block_number) {
-            builder
-                .bind_vertex_buffers(0, range.block.vertices.clone())?
-                .bind_index_buffer(range.block.indices.clone())?;
-        }
         // SAFETY: the range is inside the bound buffers, and a mesh's indices
         // count from its own first vertex.
         unsafe {
@@ -120,6 +130,34 @@ impl MeshGeometry {
                 range.first_vertex as i32,
                 first_instance,
             )?;
+        }
+        Ok(())
+    }
+
+    /// [`draw`](Self::draw) with a set that vulkano's check refuses, such as
+    /// that of a `MaterialTable`.
+    ///
+    /// # Safety
+    /// `builder` is in a render pass, and has bound a pipeline that reads
+    /// [`Vertex3D`] and all it needs but the mesh.
+    pub unsafe fn draw_unchecked(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        bound: &mut BoundBlock,
+        instance_count: u32,
+        first_instance: u32,
+    ) -> Result<(), Box<dyn Error>> {
+        self.bind(builder, bound)?;
+        let range = &self.range;
+        // SAFETY: as in `draw`, and the caller answers for the rest.
+        unsafe {
+            builder.draw_indexed_unchecked(
+                range.index_count,
+                instance_count,
+                range.first_index,
+                range.first_vertex as i32,
+                first_instance,
+            );
         }
         Ok(())
     }

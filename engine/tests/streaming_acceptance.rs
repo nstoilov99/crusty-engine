@@ -469,12 +469,12 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::debug_draw::DebugDrawData;
     use rust_engine::engine::rendering::common::Renderer;
-    use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderMode};
+    use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent, RenderMode};
     use rust_engine::engine::rendering::render_thread::{
         OffscreenConfig, RenderOutput, RenderThread, RenderThreadConfig,
     };
     use rust_engine::engine::rendering::rendering_3d::{
-        MeshRenderData, PaletteRingSync, SceneLight,
+        MaterialStore, MeshRenderData, PaletteRingSync, SceneLight,
     };
 
     const SIZE: [u32; 2] = [64, 48];
@@ -501,9 +501,14 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         #[cfg(any(feature = "editor", feature = "hud"))]
         crusty_text: None,
     });
-    thread
+    let ready = thread
         .wait_for_ready(Duration::from_secs(60))
         .expect("the render thread starts");
+    let RenderEvent::RenderThreadReady { pipelines, .. } = ready else {
+        panic!("the render thread failed");
+    };
+    let materials = MaterialStore::new(renderer.gpu.clone(), pipelines.material_layout())
+        .expect("the materials");
 
     let mut frame = 0;
     // Draws every mesh there is, and returns the triangles and the memory.
@@ -513,15 +518,14 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             .map(|mesh| MeshRenderData {
                 geometry: mesh.geometry.clone(),
                 mesh_index: 0,
-                material_index: 0,
                 first_instance: 0,
                 instance_count: 1,
-                material_descriptor_set: None,
             })
             .collect();
         let packet = FramePacket::build_standalone(
             batches.clone(),
             batches,
+            materials.table().clone(),
             SceneLight {
                 directional_light_dir: [0.0, -1.0, 0.0],
                 shadow_bias: 0.005,

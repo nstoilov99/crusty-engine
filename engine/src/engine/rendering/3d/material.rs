@@ -1,291 +1,199 @@
+//! Materials on the GPU: one descriptor set with every texture and every
+//! material's parameters. An instance names its material by index.
+
+use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::GpuAllocator;
+use std::collections::HashMap;
+use std::error::Error;
 use std::sync::Arc;
-use uuid::Uuid;
-use vulkano::buffer::Subbuffer;
+use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
+use vulkano::descriptor_set::allocator::{
+    StandardDescriptorSetAllocator, StandardDescriptorSetAllocatorCreateInfo,
+};
+use vulkano::descriptor_set::layout::{
+    DescriptorBindingFlags, DescriptorSetLayout, DescriptorSetLayoutBinding,
+    DescriptorSetLayoutCreateInfo, DescriptorType,
+};
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::{Device, Queue};
-use vulkano::image::sampler::Sampler;
+use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
-use vulkano::pipeline::PipelineLayout;
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
+use vulkano::shader::ShaderStages;
 
 /// Default 1×1 fallback colors (RGBA8).
-pub const DEFAULT_ALBEDO_RGBA: [u8; 4] = [255, 255, 255, 255];
+const DEFAULT_ALBEDO_RGBA: [u8; 4] = [255, 255, 255, 255];
 /// Tangent-space "flat" normal (pointing straight out).
-pub const DEFAULT_NORMAL_RGBA: [u8; 4] = [128, 128, 255, 255];
+const DEFAULT_NORMAL_RGBA: [u8; 4] = [128, 128, 255, 255];
 /// glTF convention: G = roughness = 1, B = metallic = 0.
-pub const DEFAULT_METALLIC_ROUGHNESS_RGBA: [u8; 4] = [0, 255, 0, 255];
+const DEFAULT_METALLIC_ROUGHNESS_RGBA: [u8; 4] = [0, 255, 0, 255];
 /// Full ambient occlusion (no darkening).
-pub const DEFAULT_AO_RGBA: [u8; 4] = [255, 255, 255, 255];
-/// Black emissive (reserved for completeness; not used as a binding in v1).
-pub const DEFAULT_EMISSIVE_RGBA: [u8; 4] = [0, 0, 0, 255];
+const DEFAULT_AO_RGBA: [u8; 4] = [255, 255, 255, 255];
 
-/// GPU-side material parameters, uploaded as a uniform buffer (Set 1, binding 4).
-///
-/// Layout matches `MaterialParams` in `gbuffer.frag`.
+/// The set of `gbuffer.frag` that holds the materials, and its bindings.
+pub const MATERIAL_SET: usize = 1;
+const SAMPLER: u32 = 0;
+const PARAMS: u32 = 1;
+const TEXTURES: u32 = 2;
+
+/// The most textures all materials together may use. The layout's upper bound:
+/// a table takes as many slots as it has textures.
+const MAX_TEXTURES: u32 = 4096;
+
+/// The layout of [`MATERIAL_SET`]. Reflection cannot describe it: the shader
+/// does not say how long its array of textures is.
+pub(crate) fn material_set_layout(
+    device: &Arc<Device>,
+) -> Result<DescriptorSetLayoutCreateInfo, Box<dyn Error>> {
+    let binding = |descriptor_type| DescriptorSetLayoutBinding {
+        stages: ShaderStages::FRAGMENT,
+        ..DescriptorSetLayoutBinding::descriptor_type(descriptor_type)
+    };
+    let textures = DescriptorSetLayoutBinding {
+        binding_flags: DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
+        descriptor_count: MAX_TEXTURES,
+        ..binding(DescriptorType::SampledImage)
+    };
+    let info = DescriptorSetLayoutCreateInfo {
+        bindings: [
+            (SAMPLER, binding(DescriptorType::Sampler)),
+            (PARAMS, binding(DescriptorType::StorageBuffer)),
+            (TEXTURES, textures),
+        ]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    let support = device.descriptor_set_layout_support(&info)?;
+    if !support.is_some_and(|s| s.max_variable_descriptor_count >= MAX_TEXTURES) {
+        return Err(format!("the GPU cannot have {MAX_TEXTURES} textures in one set").into());
+    }
+    Ok(info)
+}
+
+/// What a surface looks like: the textures, and what they are multiplied by.
+#[derive(Clone)]
+pub struct Material {
+    pub albedo: Arc<ImageView>,
+    pub normal: Arc<ImageView>,
+    pub metallic_roughness: Arc<ImageView>,
+    pub ao: Arc<ImageView>,
+    pub base_color_factor: [f32; 4],
+    pub metallic_factor: f32,
+    pub roughness_factor: f32,
+    pub emissive_factor: [f32; 3],
+}
+
+impl Material {
+    /// White, for a mesh without a material. Its textures also stand in for
+    /// those another material lacks.
+    fn fallback(gpu: &GpuContext) -> Result<Self, Box<dyn Error>> {
+        use vulkano::format::Format;
+        let texture = |color, format| {
+            create_default_texture_with_format(
+                gpu.memory_allocator.clone(),
+                gpu.command_buffer_allocator.clone(),
+                gpu.queue.clone(),
+                color,
+                format,
+            )
+        };
+        Ok(Self {
+            // A color is decoded, the others are data.
+            albedo: texture(DEFAULT_ALBEDO_RGBA, Format::R8G8B8A8_SRGB)?,
+            normal: texture(DEFAULT_NORMAL_RGBA, Format::R8G8B8A8_UNORM)?,
+            metallic_roughness: texture(DEFAULT_METALLIC_ROUGHNESS_RGBA, Format::R8G8B8A8_UNORM)?,
+            ao: texture(DEFAULT_AO_RGBA, Format::R8G8B8A8_UNORM)?,
+            base_color_factor: [1.0; 4],
+            metallic_factor: 1.0,
+            roughness_factor: 0.5,
+            emissive_factor: [0.0; 3],
+        })
+    }
+}
+
+/// `Material` in `gbuffer.frag` (std430). The textures are slots of the array.
+#[derive(Clone, Copy, BufferContents)]
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct MaterialParamsGpu {
-    pub base_color_factor: [f32; 4], // 16
-    pub metallic_factor: f32,        //  4
-    pub roughness_factor: f32,       //  4
-    pub _pad0: [f32; 2],             //  8 (align emissive_factor to 16)
-    pub emissive_factor: [f32; 3],   // 12
-    pub _pad1: f32,                  //  4  (total 48 B)
+pub(crate) struct MaterialParams {
+    pub base_color_factor: [f32; 4],
+    pub emissive_factor: [f32; 3],
+    pub metallic_factor: f32,
+    pub roughness_factor: f32,
+    pub albedo: u32,
+    pub normal: u32,
+    pub metallic_roughness: u32,
+    pub ao: u32,
+    _pad: [u32; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<MaterialParamsGpu>() == 48);
-
-/// PBR material with all texture maps, per-material UBO, and pre-built descriptor set.
-pub struct PbrMaterial {
-    pub albedo: Arc<ImageView>,
-    pub normal: Arc<ImageView>,
-    pub metallic_roughness: Arc<ImageView>,
-    pub ao: Arc<ImageView>,
-    pub params_buffer: Subbuffer<MaterialParamsGpu>,
-    pub descriptor_set: Arc<DescriptorSet>,
+/// All materials as one frame sees them. Never changed: a new material makes a
+/// new table, and frames in flight keep the one they came with.
+pub struct MaterialTable {
+    set: Arc<DescriptorSet>,
+    len: u32,
+    /// What the set's array points at. vulkano does not know: listing every
+    /// texture again for every draw took it 14 ms for 64 draws and 1,000
+    /// textures.
+    _textures: Vec<Arc<ImageView>>,
 }
 
-impl PbrMaterial {
-    /// Start building a material from its texture set. Factor overrides are
-    /// optional (defaults: white base color, metallic 1.0, roughness 0.5, no
-    /// emissive); GPU plumbing is supplied at [`PbrMaterialBuilder::build`].
-    pub fn builder(
-        albedo: Arc<ImageView>,
-        normal: Arc<ImageView>,
-        metallic_roughness: Arc<ImageView>,
-        ao: Arc<ImageView>,
-        sampler: Arc<Sampler>,
-    ) -> PbrMaterialBuilder {
-        PbrMaterialBuilder {
-            albedo,
-            normal,
-            metallic_roughness,
-            ao,
-            sampler,
-            base_color_factor: [1.0, 1.0, 1.0, 1.0],
-            metallic_factor: 1.0,
-            roughness_factor: 0.5,
-            emissive_factor: [0.0, 0.0, 0.0],
-        }
-    }
-
-    /// Create a new PBR material with textures, factors, and a pre-built Set 1 descriptor set.
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        albedo: Arc<ImageView>,
-        normal: Arc<ImageView>,
-        metallic_roughness: Arc<ImageView>,
-        ao: Arc<ImageView>,
-        sampler: Arc<Sampler>,
-        base_color_factor: [f32; 4],
-        metallic_factor: f32,
-        roughness_factor: f32,
-        emissive_factor: [f32; 3],
-        allocator: Arc<GpuAllocator>,
-        descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-        geom_pipeline_layout: Arc<PipelineLayout>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-        use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-
-        let params = MaterialParamsGpu {
-            base_color_factor,
-            metallic_factor,
-            roughness_factor,
-            _pad0: [0.0; 2],
-            emissive_factor,
-            _pad1: 0.0,
-        };
-
-        let params_buffer = Buffer::from_data(
-            allocator,
-            BufferCreateInfo {
-                usage: BufferUsage::UNIFORM_BUFFER,
-                ..Default::default()
-            },
-            AllocationCreateInfo {
-                memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
-                    | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                ..Default::default()
-            },
-            params,
-        )?;
-
-        // Set 1 layout: 4 textures + 1 UBO
-        let set_layout = geom_pipeline_layout
-            .set_layouts()
-            .get(1)
-            .ok_or("Missing Set 1 layout on geometry pipeline")?;
-
-        let descriptor_set = DescriptorSet::new(
-            descriptor_set_allocator,
-            set_layout.clone(),
-            [
-                WriteDescriptorSet::image_view_sampler(0, albedo.clone(), sampler.clone()),
-                WriteDescriptorSet::image_view_sampler(1, normal.clone(), sampler.clone()),
-                WriteDescriptorSet::image_view_sampler(
-                    2,
-                    metallic_roughness.clone(),
-                    sampler.clone(),
-                ),
-                WriteDescriptorSet::image_view_sampler(3, ao.clone(), sampler),
-                WriteDescriptorSet::buffer(4, params_buffer.clone()),
-            ],
-            [],
-        )?;
-
-        Ok(Self {
-            albedo,
-            normal,
-            metallic_roughness,
-            ao,
-            params_buffer,
-            descriptor_set,
-        })
+impl MaterialTable {
+    /// Bound as [`MATERIAL_SET`]. The array's slots look empty to vulkano, so
+    /// its checked draws refuse the set.
+    ///
+    /// Whoever submits a draw with it keeps the table until the GPU is done.
+    pub fn set(&self) -> &Arc<DescriptorSet> {
+        &self.set
     }
 }
 
-/// Builder for [`PbrMaterial`] — see [`PbrMaterial::builder`].
-pub struct PbrMaterialBuilder {
-    albedo: Arc<ImageView>,
-    normal: Arc<ImageView>,
-    metallic_roughness: Arc<ImageView>,
-    ao: Arc<ImageView>,
+/// Makes the tables.
+struct TableBuilder {
+    gpu: Arc<GpuContext>,
+    layout: Arc<DescriptorSetLayout>,
+    /// Of its own, since vulkano sizes a pool for so many sets of the layout's
+    /// upper bound, 32 by default.
+    sets: Arc<StandardDescriptorSetAllocator>,
     sampler: Arc<Sampler>,
-    base_color_factor: [f32; 4],
-    metallic_factor: f32,
-    roughness_factor: f32,
-    emissive_factor: [f32; 3],
 }
 
-impl PbrMaterialBuilder {
-    pub fn base_color_factor(mut self, factor: [f32; 4]) -> Self {
-        self.base_color_factor = factor;
-        self
-    }
-
-    pub fn metallic_factor(mut self, factor: f32) -> Self {
-        self.metallic_factor = factor;
-        self
-    }
-
-    pub fn roughness_factor(mut self, factor: f32) -> Self {
-        self.roughness_factor = factor;
-        self
-    }
-
-    pub fn emissive_factor(mut self, factor: [f32; 3]) -> Self {
-        self.emissive_factor = factor;
-        self
-    }
-
-    pub fn build(
-        self,
-        allocator: Arc<GpuAllocator>,
-        descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-        geom_pipeline_layout: Arc<PipelineLayout>,
-    ) -> Result<PbrMaterial, Box<dyn std::error::Error>> {
-        PbrMaterial::new(
-            self.albedo,
-            self.normal,
-            self.metallic_roughness,
-            self.ao,
-            self.sampler,
-            self.base_color_factor,
-            self.metallic_factor,
-            self.roughness_factor,
-            self.emissive_factor,
-            allocator,
-            descriptor_set_allocator,
-            geom_pipeline_layout,
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// MaterialBase / MaterialInstance split
-// ---------------------------------------------------------------------------
-
-/// Unique identifier for a material base (shared texture set).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct MaterialBaseId(pub Uuid);
-
-impl Default for MaterialBaseId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl MaterialBaseId {
-    pub fn new() -> Self {
-        Self(crate::engine::utils::run_seed::new_uuid())
-    }
-}
-
-/// Shared, immutable texture set. Multiple `MaterialInstance`s can reference
-/// the same base to share GPU texture memory.
-pub struct MaterialBase {
-    pub id: MaterialBaseId,
-    pub albedo: Arc<ImageView>,
-    pub normal: Arc<ImageView>,
-    pub metallic_roughness: Arc<ImageView>,
-    pub ao: Arc<ImageView>,
-    pub sampler: Arc<Sampler>,
-}
-
-/// Per-instance material overrides.  Owns a UBO with factor values and a
-/// descriptor set that combines the base's textures with this instance's UBO.
-pub struct MaterialInstance {
-    pub base_id: MaterialBaseId,
-    pub params: MaterialParamsGpu,
-    pub params_buffer: Subbuffer<MaterialParamsGpu>,
-    pub descriptor_set: Arc<DescriptorSet>,
-}
-
-impl MaterialInstance {
-    /// Start building an instance over a shared [`MaterialBase`]. Factor
-    /// overrides are optional (same defaults as [`PbrMaterial::builder`]);
-    /// GPU plumbing is supplied at [`MaterialInstanceBuilder::build`].
-    pub fn builder(base: &MaterialBase) -> MaterialInstanceBuilder<'_> {
-        MaterialInstanceBuilder {
-            base,
-            base_color_factor: [1.0, 1.0, 1.0, 1.0],
-            metallic_factor: 1.0,
-            roughness_factor: 0.5,
-            emissive_factor: [0.0, 0.0, 0.0],
-        }
-    }
-
-    /// Create a new instance from a `MaterialBase` and per-instance factor overrides.
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        base: &MaterialBase,
-        base_color_factor: [f32; 4],
-        metallic_factor: f32,
-        roughness_factor: f32,
-        emissive_factor: [f32; 3],
-        allocator: Arc<GpuAllocator>,
-        descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-        geom_pipeline_layout: Arc<PipelineLayout>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-        use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-
-        let params = MaterialParamsGpu {
-            base_color_factor,
-            metallic_factor,
-            roughness_factor,
-            _pad0: [0.0; 2],
-            emissive_factor,
-            _pad1: 0.0,
+impl TableBuilder {
+    fn build(&self, materials: &[Material]) -> Result<Arc<MaterialTable>, Box<dyn Error>> {
+        let mut textures = Vec::new();
+        let mut slots = HashMap::new();
+        let mut slot = |view: &Arc<ImageView>| {
+            *slots.entry(Arc::as_ptr(view)).or_insert_with(|| {
+                textures.push(view.clone());
+                textures.len() as u32 - 1
+            })
         };
-
-        let params_buffer = Buffer::from_data(
-            allocator,
+        let params: Vec<_> = materials
+            .iter()
+            .map(|material| MaterialParams {
+                base_color_factor: material.base_color_factor,
+                emissive_factor: material.emissive_factor,
+                metallic_factor: material.metallic_factor,
+                roughness_factor: material.roughness_factor,
+                albedo: slot(&material.albedo),
+                normal: slot(&material.normal),
+                metallic_roughness: slot(&material.metallic_roughness),
+                ao: slot(&material.ao),
+                _pad: [0; 3],
+            })
+            .collect();
+        let count = textures.len() as u32;
+        if count > MAX_TEXTURES {
+            return Err(format!(
+                "the materials use {count} textures, and {MAX_TEXTURES} is the most"
+            )
+            .into());
+        }
+        let params = Buffer::from_iter(
+            self.gpu.memory_allocator.clone(),
             BufferCreateInfo {
-                usage: BufferUsage::UNIFORM_BUFFER,
+                usage: BufferUsage::STORAGE_BUFFER,
                 ..Default::default()
             },
             AllocationCreateInfo {
@@ -295,120 +203,163 @@ impl MaterialInstance {
             },
             params,
         )?;
-
-        let set_layout = geom_pipeline_layout
-            .set_layouts()
-            .get(1)
-            .ok_or("Missing Set 1 layout on geometry pipeline")?;
-
-        let descriptor_set = DescriptorSet::new(
-            descriptor_set_allocator,
-            set_layout.clone(),
+        let set = DescriptorSet::new_variable(
+            self.sets.clone(),
+            self.layout.clone(),
+            count,
             [
-                WriteDescriptorSet::image_view_sampler(
-                    0,
-                    base.albedo.clone(),
-                    base.sampler.clone(),
-                ),
-                WriteDescriptorSet::image_view_sampler(
-                    1,
-                    base.normal.clone(),
-                    base.sampler.clone(),
-                ),
-                WriteDescriptorSet::image_view_sampler(
-                    2,
-                    base.metallic_roughness.clone(),
-                    base.sampler.clone(),
-                ),
-                WriteDescriptorSet::image_view_sampler(3, base.ao.clone(), base.sampler.clone()),
-                WriteDescriptorSet::buffer(4, params_buffer.clone()),
+                WriteDescriptorSet::sampler(SAMPLER, self.sampler.clone()),
+                WriteDescriptorSet::buffer(PARAMS, params),
             ],
             [],
         )?;
+        let array = WriteDescriptorSet::image_view_array(TEXTURES, 0, textures.iter().cloned());
+        // SAFETY: the set is new, so nobody uses it, and the table holds the
+        // textures as long as the set.
+        unsafe { set.as_raw().update(&[array], &[]) }?;
+        Ok(Arc::new(MaterialTable {
+            set,
+            len: materials.len() as u32,
+            _textures: textures,
+        }))
+    }
+}
 
+struct Loaded {
+    index: u32,
+    /// What it was read from, relative to the content root.
+    files: Vec<String>,
+    outdated: bool,
+}
+
+/// The materials by the path that entities name them by.
+///
+/// A material keeps its index for good, so an index fits every table made after
+/// the material was added.
+pub struct MaterialStore {
+    builder: TableBuilder,
+    by_path: HashMap<String, Loaded>,
+    /// By index. The first is the fallback.
+    materials: Vec<Material>,
+    table: Arc<MaterialTable>,
+    changed: bool,
+}
+
+impl MaterialStore {
+    /// `layout` is that of [`MATERIAL_SET`] in the geometry pass.
+    pub fn new(
+        gpu: Arc<GpuContext>,
+        layout: Arc<DescriptorSetLayout>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let materials = vec![Material::fallback(&gpu)?];
+        let builder = TableBuilder {
+            sets: Arc::new(StandardDescriptorSetAllocator::new(
+                gpu.device.clone(),
+                StandardDescriptorSetAllocatorCreateInfo {
+                    set_count: 1,
+                    ..Default::default()
+                },
+            )),
+            sampler: Sampler::new(
+                gpu.device.clone(),
+                SamplerCreateInfo {
+                    mag_filter: Filter::Linear,
+                    min_filter: Filter::Linear,
+                    address_mode: [SamplerAddressMode::Repeat; 3],
+                    ..Default::default()
+                },
+            )?,
+            layout,
+            gpu,
+        };
         Ok(Self {
-            base_id: base.id,
-            params,
-            params_buffer,
-            descriptor_set,
+            table: builder.build(&materials)?,
+            builder,
+            by_path: HashMap::new(),
+            materials,
+            changed: false,
         })
     }
+
+    /// What a mesh without a material is drawn with.
+    pub fn fallback(&self) -> &Material {
+        &self.materials[0]
+    }
+
+    /// Loaded, and none of its files has changed since.
+    pub fn is_current(&self, path: &str) -> bool {
+        self.by_path
+            .get(path)
+            .is_some_and(|loaded| !loaded.outdated)
+    }
+
+    /// Adds the material of `path`, read from `files`, or puts it in the place
+    /// of the one that was loaded before. `None`, for one that cannot be read,
+    /// keeps that one, or stands for the fallback. Either way it is current
+    /// until one of `files` changes.
+    pub fn insert(&mut self, path: &str, material: Option<Material>, files: Vec<String>) {
+        let known = self.by_path.get(path).map(|loaded| loaded.index);
+        let index = match (known, material) {
+            (Some(index), Some(material)) => {
+                self.materials[index as usize] = material;
+                index
+            }
+            (Some(index), None) => index,
+            (None, material) => {
+                let material = material.unwrap_or_else(|| self.fallback().clone());
+                self.materials.push(material);
+                self.materials.len() as u32 - 1
+            }
+        };
+        self.changed = true;
+        self.by_path.insert(
+            path.to_string(),
+            Loaded {
+                index,
+                files,
+                outdated: false,
+            },
+        );
+    }
+
+    /// Marks the materials that were read from `file`, relative to the content
+    /// root. False if there are none.
+    pub fn file_changed(&mut self, file: &str) -> bool {
+        let mut any = false;
+        for loaded in self.by_path.values_mut() {
+            if loaded.files.iter().any(|f| f == file) {
+                loaded.outdated = true;
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// The index for an instance. `None` if nobody loaded `path`, or if no
+    /// table could be made with it.
+    pub fn index(&self, path: &str) -> Option<u32> {
+        let index = self.by_path.get(path)?.index;
+        (index < self.table.len).then_some(index)
+    }
+
+    /// Makes a new table if a material was added or replaced. After an error
+    /// the old one stays in use.
+    pub fn update(&mut self) -> Result<(), Box<dyn Error>> {
+        if std::mem::take(&mut self.changed) {
+            self.table = self.builder.build(&self.materials)?;
+        }
+        Ok(())
+    }
+
+    /// For the packet whose instances have indices from this store.
+    pub fn table(&self) -> &Arc<MaterialTable> {
+        &self.table
+    }
 }
 
-/// Builder for [`MaterialInstance`] — see [`MaterialInstance::builder`].
-pub struct MaterialInstanceBuilder<'a> {
-    base: &'a MaterialBase,
-    base_color_factor: [f32; 4],
-    metallic_factor: f32,
-    roughness_factor: f32,
-    emissive_factor: [f32; 3],
-}
-
-impl MaterialInstanceBuilder<'_> {
-    pub fn base_color_factor(mut self, factor: [f32; 4]) -> Self {
-        self.base_color_factor = factor;
-        self
-    }
-
-    pub fn metallic_factor(mut self, factor: f32) -> Self {
-        self.metallic_factor = factor;
-        self
-    }
-
-    pub fn roughness_factor(mut self, factor: f32) -> Self {
-        self.roughness_factor = factor;
-        self
-    }
-
-    pub fn emissive_factor(mut self, factor: [f32; 3]) -> Self {
-        self.emissive_factor = factor;
-        self
-    }
-
-    pub fn build(
-        self,
-        allocator: Arc<GpuAllocator>,
-        descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-        geom_pipeline_layout: Arc<PipelineLayout>,
-    ) -> Result<MaterialInstance, Box<dyn std::error::Error>> {
-        MaterialInstance::new(
-            self.base,
-            self.base_color_factor,
-            self.metallic_factor,
-            self.roughness_factor,
-            self.emissive_factor,
-            allocator,
-            descriptor_set_allocator,
-            geom_pipeline_layout,
-        )
-    }
-}
-
-/// Creates a 1×1 solid-color texture with proper pixel data upload.
-///
-/// Uses a staging buffer + one-shot command buffer, matching the pattern
-/// in `TextureManager::load_texture_from_disk` and `create_ssao_fallback`.
-///
-/// Use `R8G8B8A8_SRGB` for albedo/color textures and `R8G8B8A8_UNORM`
-/// for data textures (normals, metallic-roughness, AO) to avoid
-/// unwanted sRGB-to-linear conversion.
-pub fn create_default_texture(
-    _device: Arc<Device>,
-    allocator: Arc<GpuAllocator>,
-    command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
-    queue: Arc<Queue>,
-    color: [u8; 4],
-) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-    create_default_texture_with_format(
-        allocator,
-        command_buffer_allocator,
-        queue,
-        color,
-        vulkano::format::Format::R8G8B8A8_SRGB,
-    )
-}
-
-/// Creates a 1×1 solid-color texture with an explicit Vulkan format.
+/// Creates a 1×1 solid-color texture. `R8G8B8A8_SRGB` for colors, and
+/// `R8G8B8A8_UNORM` for data (normals, metallic-roughness, AO), which must not
+/// be decoded.
 pub fn create_default_texture_with_format(
     allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
@@ -416,12 +367,10 @@ pub fn create_default_texture_with_format(
     color: [u8; 4],
     format: vulkano::format::Format,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::command_buffer::{
         AutoCommandBufferBuilder, CopyBufferToImageInfo, PrimaryCommandBufferAbstract,
     };
     use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-    use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
     use vulkano::sync::GpuFuture;
 
     let image = Image::new(
@@ -466,4 +415,86 @@ pub fn create_default_texture_with_format(
 
     let view = ImageView::new_default(image)?;
     Ok(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Option<MaterialStore> {
+        let gpu = GpuContext::for_tests()?;
+        let layout = material_set_layout(&gpu.device).expect("a layout");
+        let layout = DescriptorSetLayout::new(gpu.device.clone(), layout).expect("a layout");
+        Some(MaterialStore::new(gpu, layout).expect("a store"))
+    }
+
+    fn rough(store: &MaterialStore, roughness_factor: f32) -> Option<Material> {
+        Some(Material {
+            roughness_factor,
+            ..store.fallback().clone()
+        })
+    }
+
+    #[test]
+    fn a_material_keeps_its_index_when_its_file_changes() {
+        let Some(mut store) = store() else { return };
+        assert_eq!(store.index("a"), None);
+        store.insert("a", rough(&store, 0.1), vec!["a.material".into()]);
+        let of_b = vec!["b.matinst".into(), "a.material".into()];
+        store.insert("b", rough(&store, 0.2), of_b);
+        assert_eq!(store.index("a"), None, "in no table yet");
+        store.update().expect("a table");
+        let first = store.table().clone();
+        assert_eq!((store.index("a"), store.index("b")), (Some(1), Some(2)));
+
+        assert!(!store.file_changed("c.png"));
+        assert!(store.is_current("a") && store.is_current("b"));
+        assert!(store.file_changed("b.matinst"));
+        assert!(store.is_current("a") && !store.is_current("b"));
+        assert!(store.file_changed("a.material"));
+        assert!(!store.is_current("a"));
+
+        // `a` was saved half finished: it stays as it was, until it changes.
+        store.insert("a", None, vec!["a.material".into()]);
+        store.insert("b", rough(&store, 0.3), vec!["b.matinst".into()]);
+        store.update().expect("a table");
+        assert!(store.is_current("a") && store.is_current("b"));
+        assert_eq!((store.index("a"), store.index("b")), (Some(1), Some(2)));
+        let factors: Vec<f32> = store.materials.iter().map(|m| m.roughness_factor).collect();
+        assert_eq!(factors, [0.5, 0.1, 0.3]);
+        assert!(!Arc::ptr_eq(&first, store.table()));
+
+        let table = store.table().clone();
+        store.update().expect("nothing to do");
+        assert!(Arc::ptr_eq(&table, store.table()));
+    }
+
+    #[test]
+    fn materials_share_the_slot_of_a_shared_texture() {
+        let Some(mut store) = store() else { return };
+        assert_eq!(store.table()._textures.len(), 4);
+        store.insert("a", rough(&store, 0.1), Vec::new());
+        store.update().expect("a table");
+        assert_eq!(store.table()._textures.len(), 4);
+    }
+
+    #[test]
+    fn too_many_textures_are_an_error_and_the_old_table_stays() {
+        let Some(mut store) = store() else { return };
+        store.insert("a", rough(&store, 0.1), Vec::new());
+        store.update().expect("a table");
+        let image = store.fallback().albedo.image().clone();
+        for i in 0..MAX_TEXTURES {
+            let albedo = ImageView::new_default(image.clone()).expect("a view");
+            let material = Material {
+                albedo,
+                ..store.fallback().clone()
+            };
+            store.insert(&i.to_string(), Some(material), Vec::new());
+        }
+        let error = store.update().expect_err("too many").to_string();
+        assert!(error.contains("4100 textures"), "{error}");
+        assert_eq!(store.index("a"), Some(1));
+        assert_eq!(store.index("0"), None, "it is not in the table");
+    }
 }

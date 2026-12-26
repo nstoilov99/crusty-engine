@@ -52,7 +52,9 @@ use rust_engine::engine::rendering::frame_packet::PreviewPass;
 use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{MeshRenderData, SkinningBackend};
+use rust_engine::engine::rendering::rendering_3d::{
+    MaterialStore, MeshRenderData, SkinningBackend,
+};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::{load_scene, save_scene, scene_serializer, EntityData};
@@ -110,7 +112,7 @@ pub struct CoreApp {
     frame_number: u64,
     pub render_thread: Option<RenderThread>,
     /// Material descriptor-set cache and `.matinst` bookkeeping.
-    pub materials: crate::asset_resolve::MaterialStore,
+    pub materials: MaterialStore,
     #[cfg(debug_assertions)]
     pub debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer,
     /// Cached collision-wireframe GPU lines, keyed by (collision generation,
@@ -840,6 +842,7 @@ impl App {
             }
         };
 
+        let materials = MaterialStore::new(renderer.gpu.clone(), pipelines.material_layout())?;
         let core = CoreApp {
             output: start.into_output(&renderer),
             renderer,
@@ -862,7 +865,7 @@ impl App {
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,
             render_thread: Some(render_thread),
-            materials: crate::asset_resolve::MaterialStore::default(),
+            materials,
             #[cfg(debug_assertions)]
             debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer::new(),
             #[cfg(debug_assertions)]
@@ -1926,7 +1929,7 @@ impl App {
         }
         self.update_world_streaming();
         self.resolve_mesh_paths();
-        self.resolve_material_sets();
+        self.resolve_materials();
 
         let delta_time = self.core.game_loop.tick();
 
@@ -2060,31 +2063,22 @@ impl App {
         );
     }
 
-    fn material_gpu(&self) -> crate::asset_resolve::MaterialGpu {
-        crate::asset_resolve::MaterialGpu {
-            allocator: self.core.renderer.gpu.memory_allocator.clone(),
-            ds_allocator: self.core.renderer.gpu.descriptor_set_allocator.clone(),
-            cmd_allocator: self.core.renderer.gpu.command_buffer_allocator.clone(),
-            queue: self.core.renderer.gpu.queue.clone(),
-            device: self.core.renderer.gpu.device.clone(),
-            geom_layout: self.core.pipelines.geometry_layout(),
-        }
-    }
-
-    /// Load `.material` / `.matinst` files referenced by MeshRenderers and cache their
-    /// GPU descriptor sets so `prepare_mesh_data` can bind them.
-    fn resolve_material_sets(&mut self) {
-        let gpu = self.material_gpu();
-        crate::asset_resolve::resolve_material_sets(
-            self.core.game_world.hecs_mut(),
+    /// Load the materials that entities name, so `prepare_mesh_data` finds them.
+    fn resolve_materials(&mut self) {
+        let errors = crate::asset_resolve::resolve_materials(
+            self.core.game_world.hecs(),
             &self.core.asset_manager,
-            &gpu,
             &mut self.core.materials,
         );
+        for error in errors {
+            eprintln!("{error}");
+            self.editor.console.messages.push(LogMessage::error(error));
+        }
     }
 
     fn process_hot_reload(&mut self) {
         let mut changed_shaders = std::collections::BTreeSet::new();
+        let mut changed_materials = std::collections::BTreeSet::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 ReloadEvent::ModelChanged {
@@ -2106,9 +2100,6 @@ impl App {
                     }
                     println!("Auto-reload complete: {}", path);
                 }
-                ReloadEvent::TextureChanged { path } => {
-                    println!("Texture auto-reloaded: {}", path);
-                }
                 ReloadEvent::AudioChanged { path } => {
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     if let Some(queue) = self.core.game_world.resource_mut::<AudioReloadQueue>() {
@@ -2119,31 +2110,13 @@ impl App {
                 ReloadEvent::ReloadFailed { path, error } => {
                     eprintln!("Auto-reload failed for {}: {}", path, error);
                 }
-                ReloadEvent::MaterialInstanceChanged { path } => {
-                    // Evict the instance; resolve_material_sets rebuilds it
-                    // next frame from the changed file. Watcher paths are
-                    // absolute with forward slashes, cache keys are
-                    // content-relative and may use backslashes.
-                    let matches_event = |key: &str| path.ends_with(&key.replace('\\', "/"));
-                    let stale: Vec<String> = self
-                        .core
-                        .materials
-                        .matinst_ids
-                        .keys()
-                        .filter(|k| matches_event(k))
-                        .cloned()
-                        .collect();
-                    for key in &stale {
-                        if let Some(id) = self.core.materials.matinst_ids.remove(key) {
-                            self.core.materials.manager.remove_instance(id);
-                        }
-                        self.core.materials.cache.remove(key);
+                // `resolve_materials` loads what shows the file again, in this
+                // frame.
+                ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
+                    let file = asset_source::to_content_relative(&path);
+                    if self.core.materials.file_changed(&file) {
+                        changed_materials.insert(file);
                     }
-                    println!("Material instance changed: {}", path);
-                    self.editor.console.messages.push(LogMessage::info(format!(
-                        "Material instance reloaded: {}",
-                        path,
-                    )));
                 }
                 ReloadEvent::GraphChanged { path } => {
                     #[cfg(feature = "editor")]
@@ -2185,6 +2158,13 @@ impl App {
             }
         }
         // One save is several events.
+        for file in changed_materials {
+            println!("Material reloaded: {file}");
+            self.editor
+                .console
+                .messages
+                .push(LogMessage::info(format!("Material reloaded: {file}")));
+        }
         if !changed_shaders.is_empty() {
             self.rebuild_shaders(|pipelines, compiler, device| {
                 let paths = changed_shaders.iter().map(|path| path.as_ref());
@@ -2639,7 +2619,7 @@ impl App {
             transform_cache,
             &mut self.core.skinning,
             self.core.frame_number,
-            &self.core.materials.cache,
+            &self.core.materials,
             self.core.output.captures(self.core.frame_number),
         );
         self.core
@@ -2812,6 +2792,7 @@ impl App {
         let mut packet = FramePacket::build_editor(
             std::mem::take(&mut self.core.mesh_data_buffer),
             std::mem::take(&mut self.core.shadow_caster_buffer),
+            self.core.materials.table().clone(),
             light_data,
             self.editor.viewport.camera.view(),
             self.editor.viewport.grid_visible && is_editing,

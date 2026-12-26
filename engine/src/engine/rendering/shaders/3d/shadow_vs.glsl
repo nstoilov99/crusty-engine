@@ -24,9 +24,9 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
 struct InstanceData {
     mat4 model;
     uint palette_base;
+    uint material;
     uint _pad0;
     uint _pad1;
-    uint _pad2;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];

@@ -64,9 +64,13 @@ impl TextureManager {
         Ok(Handle::new(id, texture))
     }
 
-    /// Reload texture from disk (updates cache)
-    pub fn reload(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    /// Reload texture from disk (updates cache). Does nothing for one that
+    /// nobody has loaded.
+    pub fn reload_if_loaded(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
         let id = AssetId::from_path(path);
+        if !self.cache.read().contains_key(&id) {
+            return Ok(());
+        }
 
         println!("Reloading texture: {}", path);
         let texture = self.load_texture_from_disk(path)?;

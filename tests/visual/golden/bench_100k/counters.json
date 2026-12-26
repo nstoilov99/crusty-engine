@@ -2,12 +2,12 @@
   {
     "frame": 3,
     "counters": {
-      "draw_calls": 2000,
-      "geometry_direct_draws": 1000,
+      "draw_calls": 100,
+      "geometry_direct_draws": 50,
       "geometry_indirect_draws": 0,
-      "gpu_memory_bytes": 196810279,
-      "material_changes": 1000,
-      "shadow_direct_draws": 1000,
+      "gpu_memory_bytes": 196810375,
+      "material_changes": 1,
+      "shadow_direct_draws": 50,
       "shadow_indirect_draws": 0,
       "shadow_instances": 100000,
       "shadow_triangles": 3693036,

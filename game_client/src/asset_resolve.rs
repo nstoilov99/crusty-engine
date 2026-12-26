@@ -2,39 +2,18 @@
 //!
 //! After a scene loads, `MeshRenderer` components only carry asset *paths*.
 //! These helpers load the referenced meshes onto the GPU, sync material slots
-//! from `.mesh.ron` sidecars, and build the material descriptor-set cache that
-//! `render_loop::prepare_mesh_data` binds from.
+//! from `.mesh.ron` sidecars, and load the materials into the store that
+//! `render_loop::prepare_mesh_data` looks them up in.
 
 use hecs::World;
 use rust_engine::assets::AssetManager;
+use rust_engine::engine::assets::mesh_import::load_material_ron;
 use rust_engine::engine::ecs::components::MeshRenderer;
-use rust_engine::engine::rendering::rendering_3d::material::MaterialBaseId;
-use rust_engine::engine::rendering::rendering_3d::{
-    MaterialInstanceDef, MaterialInstanceId, MaterialManager,
-};
-use std::collections::HashMap;
+use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
-use vulkano::descriptor_set::DescriptorSet;
-
-/// GPU handles needed to create material textures and descriptor sets.
-pub struct MaterialGpu {
-    pub allocator: Arc<rust_engine::engine::rendering::common::GpuAllocator>,
-    pub ds_allocator: Arc<vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator>,
-    pub cmd_allocator: Arc<vulkano::command_buffer::allocator::StandardCommandBufferAllocator>,
-    pub queue: Arc<vulkano::device::Queue>,
-    pub device: Arc<vulkano::device::Device>,
-    pub geom_layout: Arc<vulkano::pipeline::PipelineLayout>,
-}
-
-/// Material descriptor-set cache plus the instance bookkeeping behind it.
-#[derive(Default)]
-pub struct MaterialStore {
-    /// Descriptor sets keyed by content-relative material path.
-    pub cache: HashMap<String, Arc<DescriptorSet>>,
-    pub manager: MaterialManager,
-    pub base_ids: HashMap<String, MaterialBaseId>,
-    pub matinst_ids: HashMap<String, MaterialInstanceId>,
-}
+use vulkano::image::view::ImageView;
 
 /// Whether the mesh's sidecar names the materials, because the entity does not.
 fn needs_sidecar(mr: &MeshRenderer) -> bool {
@@ -51,7 +30,7 @@ fn needs_sidecar(mr: &MeshRenderer) -> bool {
 pub fn unresolved_paths<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
-    store: &MaterialStore,
+    has_material: impl Fn(&str) -> bool,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
     use rust_engine::engine::world::StreamedCell;
@@ -61,7 +40,7 @@ pub fn unresolved_paths<T>(
         let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
         let mesh = (!loaded || needs_sidecar(mr)).then_some(&mr.mesh_path);
         let materials = mr.material_paths.iter();
-        let materials = materials.filter(|p| !store.cache.contains_key(*p));
+        let materials = materials.filter(|p| !has_material(p));
         unresolved.extend(
             mesh.into_iter()
                 .chain(materials)
@@ -162,248 +141,118 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     }
 }
 
-/// Load `.material` / `.matinst` files referenced by MeshRenderers and cache their
-/// GPU descriptor sets so `prepare_mesh_data` can bind them.
-pub fn resolve_material_sets(
-    world: &mut World,
-    asset_manager: &Arc<AssetManager>,
-    gpu: &MaterialGpu,
+/// Loads the `.material` / `.matinst` files that entities name into `store`:
+/// new ones, and those whose files have changed. Returns what went wrong.
+pub fn resolve_materials(
+    world: &World,
+    asset_manager: &AssetManager,
     store: &mut MaterialStore,
-) {
-    use rust_engine::engine::assets::mesh_import::load_material_ron;
-    use rust_engine::engine::rendering::rendering_3d::material::{
-        create_default_texture_with_format, PbrMaterial, DEFAULT_AO_RGBA,
-        DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
-    };
-    use vulkano::format::Format;
-    use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
-
-    // Collect unique material paths that aren't cached yet
-    let mut uncached: Vec<String> = Vec::new();
-    for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
-        for mp in &mr.material_paths {
-            if !mp.is_empty() && !store.cache.contains_key(mp) {
-                uncached.push(mp.clone());
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut paths = BTreeSet::new();
+    for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
+        let materials = mr.material_paths.iter();
+        for path in materials.filter(|p| !p.is_empty() && !store.is_current(p)) {
+            if !paths.contains(path) {
+                paths.insert(path.clone());
             }
         }
     }
-    uncached.sort();
-    uncached.dedup();
-
-    if uncached.is_empty() {
-        return;
+    if paths.is_empty() {
+        return errors;
     }
-
-    let content_root = match rust_engine::engine::assets::asset_source::content_root_path() {
-        Some(r) => r,
-        None => return,
+    let Some(content_root) = rust_engine::engine::assets::asset_source::content_root_path() else {
+        return errors;
     };
-
-    let sampler = match Sampler::new(
-        gpu.device.clone(),
-        SamplerCreateInfo {
-            mag_filter: Filter::Linear,
-            min_filter: Filter::Linear,
-            address_mode: [SamplerAddressMode::Repeat; 3],
-            ..Default::default()
-        },
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            log::warn!("Failed to create material sampler: {}", e);
-            return;
-        }
-    };
-
-    for mat_path in &uncached {
-        // `.matinst` assets resolve through the MaterialManager: the base
-        // material supplies the textures, the instance supplies factors.
-        let norm = mat_path.replace('\\', "/");
-        if norm.ends_with(".material.ron") || norm.ends_with(".matinst.ron") {
-            log::warn!(
-                "Legacy '.ron'-suffixed material path: {} — rename via tools/migrate_asset_extensions",
-                mat_path
-            );
-        }
-        let inst_def = if norm.ends_with(".matinst.ron") || norm.ends_with(".matinst") {
-            match MaterialInstanceDef::load(&content_root.join(mat_path)) {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    log::warn!("Failed to load material instance '{}': {}", mat_path, e);
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-
-        // The file whose textures get loaded: the base material for instances.
-        let base_rel = inst_def
-            .as_ref()
-            .map(|d| d.base_material.clone())
-            .unwrap_or_else(|| mat_path.clone());
-
-        // Instance whose base is already registered: skip texture loading.
-        if let Some(inst) = &inst_def {
-            if let Some(&base_id) = store.base_ids.get(&base_rel) {
-                cache_material_instance(mat_path, base_id, inst, gpu, store);
-                continue;
-            }
-        }
-
-        let mat_ron_path = content_root.join(&base_rel);
-        let mat_dir = mat_ron_path.parent().unwrap_or(&content_root);
-
-        let def = match load_material_ron(&mat_ron_path) {
-            Ok(d) => d,
-            Err(e) => {
-                log::warn!("Failed to load material '{}': {}", base_rel, e);
-                continue;
-            }
-        };
-
-        // Helper: load a texture relative to the material file's directory,
-        // or return a 1×1 fallback.
-        let load_tex = |filename: &str,
-                        fallback: [u8; 4],
-                        format: Format|
-         -> Result<
-            Arc<vulkano::image::view::ImageView>,
-            Box<dyn std::error::Error>,
-        > {
-            if filename.is_empty() {
-                return create_default_texture_with_format(
-                    gpu.allocator.clone(),
-                    gpu.cmd_allocator.clone(),
-                    gpu.queue.clone(),
-                    fallback,
-                    format,
-                );
-            }
-            // Try to find the texture relative to the material file
-            let tex_path = mat_dir.join(filename);
-            if tex_path.exists() {
-                // Convert to content-relative for TextureManager
-                let content_relative = tex_path
-                    .strip_prefix(&content_root)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| filename.to_string());
-                match asset_manager.textures.load(&content_relative) {
-                    Ok(handle) => Ok(handle.get_arc()),
-                    Err(e) => {
-                        log::warn!("Failed to load texture '{}': {}", content_relative, e);
-                        create_default_texture_with_format(
-                            gpu.allocator.clone(),
-                            gpu.cmd_allocator.clone(),
-                            gpu.queue.clone(),
-                            fallback,
-                            format,
-                        )
-                    }
-                }
-            } else {
-                log::warn!("Material texture not found: {}", tex_path.display());
-                create_default_texture_with_format(
-                    gpu.allocator.clone(),
-                    gpu.cmd_allocator.clone(),
-                    gpu.queue.clone(),
-                    fallback,
-                    format,
-                )
-            }
-        };
-
-        let albedo = match load_tex(
-            &def.albedo_texture,
-            [255, 255, 255, 255],
-            Format::R8G8B8A8_SRGB,
-        ) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let normal = match load_tex(
-            &def.normal_texture,
-            DEFAULT_NORMAL_RGBA,
-            Format::R8G8B8A8_UNORM,
-        ) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let mr = match load_tex(
-            &def.metallic_roughness_texture,
-            DEFAULT_METALLIC_ROUGHNESS_RGBA,
-            Format::R8G8B8A8_UNORM,
-        ) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let ao = match load_tex(&def.ao_texture, DEFAULT_AO_RGBA, Format::R8G8B8A8_UNORM) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-
-        if let Some(inst) = &inst_def {
-            let base_id = store
-                .manager
-                .register_base(albedo, normal, mr, ao, sampler.clone());
-            store.base_ids.insert(base_rel.clone(), base_id);
-            cache_material_instance(mat_path, base_id, inst, gpu, store);
-            continue;
-        }
-
-        match PbrMaterial::builder(albedo, normal, mr, ao, sampler.clone())
-            .base_color_factor(def.base_color_factor)
-            .metallic_factor(def.metallic_factor)
-            .roughness_factor(def.roughness_factor)
-            .emissive_factor(def.emissive_factor)
-            .build(
-                gpu.allocator.clone(),
-                gpu.ds_allocator.clone(),
-                gpu.geom_layout.clone(),
-            ) {
-            Ok(mat) => {
-                println!("✅ Loaded material: {}", mat_path);
-                store.cache.insert(mat_path.clone(), mat.descriptor_set);
-            }
-            Err(e) => {
-                log::warn!("Failed to create PbrMaterial for '{}': {}", mat_path, e);
-            }
-        }
+    for path in &paths {
+        let mut files = Vec::new();
+        let material = load_material(
+            &content_root,
+            path,
+            asset_manager,
+            store.fallback(),
+            &mut files,
+        )
+        .inspect(|_| println!("✅ Loaded material: {path}"))
+        .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
+        .ok();
+        store.insert(path, material, files);
     }
+    if let Err(e) = store.update() {
+        errors.push(format!("Failed to upload the materials: {e}"));
+    }
+    errors
 }
 
-/// Create a `MaterialInstance` from a registered base and cache its
-/// descriptor set under the instance's asset path.
-fn cache_material_instance(
-    mat_path: &str,
-    base_id: MaterialBaseId,
-    def: &MaterialInstanceDef,
-    gpu: &MaterialGpu,
-    store: &mut MaterialStore,
-) {
-    match store.manager.create_instance(
-        base_id,
-        def.base_color_factor,
-        def.metallic_factor,
-        def.roughness_factor,
-        def.emissive_factor,
-        gpu.allocator.clone(),
-        gpu.ds_allocator.clone(),
-        gpu.geom_layout.clone(),
-    ) {
-        Ok(id) => {
-            if let Some(inst) = store.manager.get_instance(id) {
-                store.matinst_ids.insert(mat_path.to_string(), id);
-                store
-                    .cache
-                    .insert(mat_path.to_string(), inst.descriptor_set.clone());
-                println!("✅ Loaded material instance: {}", mat_path);
-            }
-        }
-        Err(e) => {
-            log::warn!("Failed to create material instance '{}': {}", mat_path, e);
-        }
+/// Reads one material. `files` gets every file it depends on, also after an
+/// error: a change to any of them is a reason to try again.
+fn load_material(
+    content_root: &Path,
+    path: &str,
+    asset_manager: &AssetManager,
+    fallback: &Material,
+    files: &mut Vec<String>,
+) -> Result<Material, Box<dyn std::error::Error>> {
+    let path = path.replace('\\', "/");
+    if path.ends_with(".material.ron") || path.ends_with(".matinst.ron") {
+        eprintln!(
+            "Legacy '.ron'-suffixed material path: {path} — rename via tools/migrate_asset_extensions"
+        );
     }
+    files.push(path.clone());
+    // An instance has the textures of its base, and factors of its own.
+    let instance = if path.ends_with(".matinst") || path.ends_with(".matinst.ron") {
+        Some(MaterialInstanceDef::load(&content_root.join(&path))?)
+    } else {
+        None
+    };
+    let base = match &instance {
+        Some(instance) => {
+            let base = instance.base_material.replace('\\', "/");
+            files.push(base.clone());
+            base
+        }
+        None => path,
+    };
+    let def = load_material_ron(&content_root.join(&base))?;
+
+    // Textures are named relative to the material's file.
+    let dir = Path::new(&base).parent().unwrap_or(Path::new(""));
+    let mut texture = |name: &str, fallback: &Arc<ImageView>| {
+        if name.is_empty() {
+            return fallback.clone();
+        }
+        let file = dir.join(name).to_string_lossy().replace('\\', "/");
+        let view = asset_manager.textures.load(&file).map(|t| t.get_arc());
+        files.push(file);
+        view.unwrap_or_else(|e| {
+            eprintln!("Failed to load texture '{name}' of '{base}': {e}");
+            fallback.clone()
+        })
+    };
+    let material = Material {
+        albedo: texture(&def.albedo_texture, &fallback.albedo),
+        normal: texture(&def.normal_texture, &fallback.normal),
+        metallic_roughness: texture(
+            &def.metallic_roughness_texture,
+            &fallback.metallic_roughness,
+        ),
+        ao: texture(&def.ao_texture, &fallback.ao),
+        base_color_factor: def.base_color_factor,
+        metallic_factor: def.metallic_factor,
+        roughness_factor: def.roughness_factor,
+        emissive_factor: def.emissive_factor,
+    };
+    Ok(match instance {
+        Some(instance) => Material {
+            base_color_factor: instance.base_color_factor,
+            metallic_factor: instance.metallic_factor,
+            roughness_factor: instance.roughness_factor,
+            emissive_factor: instance.emissive_factor,
+            ..material
+        },
+        None => material,
+    })
 }
 
 #[cfg(all(test, not(feature = "editor")))]
@@ -416,7 +265,6 @@ mod tests {
     fn what_is_spawned_later_is_missing_until_it_is_loaded() {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
-        let store = MaterialStore::default();
         let none = Default::default();
         meshes.insert_streamed("__primitive__/cube", vec![1]);
         let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
@@ -427,26 +275,102 @@ mod tests {
         // Neither an unset mesh nor an unset material is missing.
         world.spawn((renderer("__primitive__/cube", &[""]),));
         world.spawn((renderer("", &[]),));
-        assert!(unresolved_paths(&world, &meshes, &store, &none).is_empty());
+        assert!(unresolved_paths(&world, &meshes, |_| false, &none).is_empty());
 
         world.spawn((renderer("hero.mesh", &["hero.material"]),));
-        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
         assert_eq!(missing.len(), 2);
         assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
-        assert!(unresolved_paths(&world, &meshes, &store, &missing).is_empty());
+        assert!(unresolved_paths(&world, &meshes, |_| false, &missing).is_empty());
 
         meshes.insert_streamed("hero.mesh", vec![2]);
-        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
         assert!(!missing.contains("hero.mesh"));
 
         // The streamer looks after its cells.
         let coord = glam::IVec2::ZERO;
         world.spawn((renderer("cell.mesh", &[]), StreamedCell { coord }));
-        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
         assert!(!missing.contains("cell.mesh"));
 
         // Loaded, but its materials are still to be read from the sidecar.
         world.spawn((renderer("hero.mesh", &[]),));
-        assert!(unresolved_paths(&world, &meshes, &store, &none).contains("hero.mesh"));
+        assert!(unresolved_paths(&world, &meshes, |_| false, &none).contains("hero.mesh"));
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_texture_is_the_fallback_and_is_waited_for() {
+        let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
+            Ok(renderer) => renderer,
+            Err(e) => return eprintln!("skipping: {e}"),
+        };
+        let asset_manager = AssetManager::new(&renderer.gpu);
+        let view = || {
+            use rust_engine::engine::rendering::rendering_3d::material as m;
+            m::create_default_texture_with_format(
+                renderer.gpu.memory_allocator.clone(),
+                renderer.gpu.command_buffer_allocator.clone(),
+                renderer.gpu.queue.clone(),
+                [255; 4],
+                vulkano::format::Format::R8G8B8A8_UNORM,
+            )
+            .expect("a texture")
+        };
+        let fallback = Material {
+            albedo: view(),
+            normal: view(),
+            metallic_roughness: view(),
+            ao: view(),
+            base_color_factor: [1.0; 4],
+            metallic_factor: 1.0,
+            roughness_factor: 0.5,
+            emissive_factor: [0.0; 3],
+        };
+        let root = std::env::temp_dir().join(format!("crusty_materials_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("walls")).expect("a directory");
+        rust_engine::assets::asset_source::init_filesystem_if_unset(root.clone());
+        let write = |file: &str, text: &str| std::fs::write(root.join(file), text).expect(file);
+        write(
+            "walls/brick.material",
+            r#"(name: "brick", base_color_factor: (1.0, 0.0, 0.0, 1.0), metallic_factor: 0.0,
+                roughness_factor: 0.9, albedo_texture: "gone.png", normal_texture: "",
+                metallic_roughness_texture: "", ao_texture: "")"#,
+        );
+        write(
+            "wet.matinst",
+            r#"(base_material: "walls\\brick.material", roughness_factor: 0.1)"#,
+        );
+        write("broken.material", "(name: ");
+        let load = |path: &str| {
+            let mut files = Vec::new();
+            let material = load_material(&root, path, &asset_manager, &fallback, &mut files);
+            (material, files)
+        };
+
+        let (brick, files) = load("walls\\brick.material");
+        let brick = brick.expect("a material");
+        assert_eq!(files, ["walls/brick.material", "walls/gone.png"]);
+        assert!(Arc::ptr_eq(&brick.albedo, &fallback.albedo));
+        assert_eq!(brick.base_color_factor, [1.0, 0.0, 0.0, 1.0]);
+
+        // An instance takes nothing but the textures from its base.
+        let (wet, files) = load("wet.matinst");
+        let wet = wet.expect("a material");
+        assert_eq!(
+            files,
+            ["wet.matinst", "walls/brick.material", "walls/gone.png"]
+        );
+        assert_eq!(wet.base_color_factor, [1.0; 4]);
+        assert_eq!(wet.roughness_factor, 0.1);
+
+        let (broken, files) = load("broken.material");
+        assert!(broken.is_err());
+        assert_eq!(files, ["broken.material"]);
+        std::fs::remove_dir_all(&root).expect("removed");
     }
 }

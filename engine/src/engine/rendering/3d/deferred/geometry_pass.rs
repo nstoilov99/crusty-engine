@@ -3,13 +3,14 @@
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::pipeline::graphics::vertex_input::{Vertex as VertexTrait, VertexDefinition};
-use vulkano::pipeline::layout::PipelineLayout;
-use vulkano::pipeline::GraphicsPipeline;
+use vulkano::pipeline::layout::{PipelineDescriptorSetLayoutCreateInfo, PipelineLayout};
+use vulkano::pipeline::{GraphicsPipeline, PipelineShaderStageCreateInfo};
 use vulkano::render_pass::RenderPass;
 
 use super::pass_pipeline::PassPipelineBuilder;
 use crate::engine::rendering::common::SCENE_DEPTH_WRITE;
 use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
+use crate::engine::rendering::rendering_3d::material::{material_set_layout, MATERIAL_SET};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 
 // G-Buffer shaders (compile-time SPIR-V for initial pipeline creation)
@@ -62,8 +63,18 @@ impl GeometryPass {
             .unwrap();
 
         let vertex_input_state = Vertex3D::per_vertex().definition(&vs)?;
+        let mut layout = PipelineDescriptorSetLayoutCreateInfo::from_stages(&[
+            PipelineShaderStageCreateInfo::new(vs.clone()),
+            PipelineShaderStageCreateInfo::new(fs.clone()),
+        ]);
+        layout.set_layouts[MATERIAL_SET] = material_set_layout(&device)?;
+        let layout = PipelineLayout::new(
+            device.clone(),
+            layout.into_pipeline_layout_create_info(device.clone())?,
+        )?;
 
         let (pipeline, layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
+            .layout(layout)
             .vertex_input(vertex_input_state)
             .depth(SCENE_DEPTH_WRITE)
             .build()?;

@@ -82,7 +82,7 @@ const IDENTITY_MAT: [f32; 16] = [
 ///
 /// std430 layout — must match the shader-side `InstanceData` struct exactly:
 /// `mat4 model` (64 B, offset 0) + `uint palette_base` (4 B, offset 64) +
-/// 12 B explicit padding = **80 B stride** (std430 rounds the struct to the
+/// `uint material` (4 B, offset 68) + 8 B explicit padding = **80 B stride** (std430 rounds the struct to the
 /// mat4's 16-byte alignment).
 #[derive(Clone, Copy, vulkano::buffer::BufferContents)]
 #[repr(C)]
@@ -92,8 +92,10 @@ pub struct InstanceData {
     /// Flat index of this instance's palette in the frame's palette region
     /// (0 = identity, static meshes).
     pub palette_base: u32,
+    /// The material's index in the packet's `MaterialTable`.
+    pub material: u32,
     /// Explicit std430 tail padding.
-    pub _pad: [u32; 3],
+    pub _pad: [u32; 2],
 }
 
 /// Cross-thread release markers for the palette ring.
@@ -435,6 +437,7 @@ impl SkinningBackend {
         &mut self,
         model: [[f32; 4]; 4],
         palette_base: u32,
+        material: u32,
     ) -> Result<u32, Box<dyn std::error::Error>> {
         if self.inst_cursor + 1 > self.inst_capacity {
             self.grow_instances(self.inst_cursor + 1)?;
@@ -447,7 +450,8 @@ impl SkinningBackend {
             guard[0] = InstanceData {
                 model,
                 palette_base,
-                _pad: [0; 3],
+                material,
+                _pad: [0; 2],
             };
         }
         self.inst_cursor += 1;

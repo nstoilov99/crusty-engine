@@ -140,9 +140,11 @@ fn create_gbuffer_render_pass(
 ) -> Result<Arc<RenderPass>, Box<dyn std::error::Error>> {
     use vulkano::image::SampleCount;
     use vulkano::render_pass::{
-        AttachmentDescription, AttachmentReference, RenderPassCreateInfo, SubpassDescription,
+        AttachmentDescription, AttachmentReference, RenderPassCreateInfo, SubpassDependency,
+        SubpassDescription,
     };
     use vulkano::render_pass::{AttachmentLoadOp, AttachmentStoreOp};
+    use vulkano::sync::{AccessFlags, PipelineStages};
 
     let attachments = vec![
         // Attachment 0: Normal (RGB16F)
@@ -233,11 +235,38 @@ fn create_gbuffer_render_pass(
         ..Default::default()
     };
 
+    let everything = SubpassDependency {
+        src_stages: PipelineStages::ALL_COMMANDS,
+        dst_stages: PipelineStages::ALL_COMMANDS,
+        src_access: AccessFlags::MEMORY_WRITE,
+        dst_access: AccessFlags::MEMORY_READ | AccessFlags::MEMORY_WRITE,
+        ..Default::default()
+    };
     Ok(RenderPass::new(
         device,
         RenderPassCreateInfo {
             attachments,
             subpasses: vec![subpass],
+            dependencies: vec![
+                // vulkano does not know the materials' textures
+                // (`MaterialTable`), so it has no barrier between their upload
+                // and this pass. The attachments' first transition waits for
+                // the frame before, as it does without a dependency.
+                SubpassDependency {
+                    src_subpass: None,
+                    dst_subpass: Some(0),
+                    dst_stages: PipelineStages::ALL_GRAPHICS,
+                    ..everything
+                },
+                // The passes that sample the attachments wait for their last
+                // transition. The barrier of vulkano's does not reach it.
+                SubpassDependency {
+                    src_subpass: Some(0),
+                    src_stages: PipelineStages::ALL_GRAPHICS,
+                    dst_subpass: None,
+                    ..everything
+                },
+            ],
             ..Default::default()
         },
     )?)

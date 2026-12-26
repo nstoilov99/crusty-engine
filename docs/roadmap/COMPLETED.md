@@ -4559,6 +4559,60 @@ PRs had the usual three reviewers.
 - **Gaps are not closed.** A block with one small mesh left in it stays. Out of
   scope for M14; `verify`'s memory counter would show it.
 
+### M14.4 Bindless materials
+**Status:** ✅ **Complete** (2026-12-26), in @@PR1@@ (one renderer) and @@PR2@@ (the
+material table).
+
+**Goal:** changing the material is an index, not a descriptor set.
+
+**What changed**
+
+- **One descriptor set holds all materials:** a sampler, a buffer of
+  parameters and an array of textures. An instance carries its material's index,
+  so there is one draw for each mesh. `bench_10k` went from about 2,000 draws to
+  100.
+- **The set is never changed.** A new, changed or reloaded material makes a new
+  one, and each packet carries the set its indices belong to.
+- **Texture, `.material` and `.matinst` changes reach the viewport.** They did
+  not before. A file that cannot be read leaves the material as it was, with a
+  message in the Console.
+- **Shader reload reaches the viewport.** The editor had two renderers, and a
+  changed shader went to the one that does not draw. That one is gone, with
+  its GPU memory: about 37 MB in the editor's scenarios.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+@@PC@@
+
+**Decisions**
+
+- **vulkano does not know the table's textures.** Its checked draws list every
+  texture of a set again for each draw: 14 ms for 64 draws and 1,000 textures,
+  measured before the rest was built. So the table is written past vulkano's
+  checks and holds the textures itself, the draw that uses it is `unsafe`,
+  and the G-buffer pass states the barrier that vulkano would have made.
+- **At most 4,096 textures.** More are an error with a message, and the
+  materials that no longer fit show the fallback.
+
+| Acceptance | |
+|---|---|
+| Images unchanged, byte for byte | ✅ All scenarios |
+| `bench_10k` binds one material set in the geometry pass | ✅ Counter: 970 to 988 before, 1 now |
+| A texture replaced and a factor changed while a frame that shows it is queued; a missing texture shows the fallback | ✅ Tests |
+| Editor: a changed shader, a reloaded texture and a changed `.matinst` appear in the viewport | ✅ Live, with captures in the PRs |
+| Editor GPU memory falls by the second renderer's targets | ✅ Memory counters of the editor scenarios |
+| Record time of `bench_10k` not above M14.1's | @@PCV@@ |
+
+**Found on the way:** a run with the validation layer's synchronisation checks,
+which no gate does, showed that the lighting pass did not wait for the last
+layout transition of the G-buffer it samples. Fixed here, in the render pass.
+
+**Deferred ledger**
+
+- A loaded material and its textures stay loaded. M16.
+- Exported games probably show the fallback for every material. In the roadmap's
+  ledger.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

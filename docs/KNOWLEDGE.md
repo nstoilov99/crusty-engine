@@ -161,15 +161,14 @@ entity.insert(MeshRenderer {
 
 ### Material Setup
 
+An entity names a `.material` or `.matinst` by path. `asset_resolve` loads it
+into the `MaterialStore`, and the frame's instances carry the index.
+
 ```rust
-// Materials are indexed, not stored in components
-let material = PbrMaterial {
-    albedo: [1.0, 0.0, 0.0, 1.0],  // Red
-    metallic: 0.0,
-    roughness: 0.5,
-    ..Default::default()
-};
-let material_index = material_manager.add(material);
+store.insert("materials/red.material", Some(material), files); // `files` it was read from
+store.update()?;                                // a new table, if anything changed
+let index = store.index("materials/red.material"); // stays the same after a reload
+let table = store.table().clone();              // goes in the packet with the indices
 ```
 
 ### Light Direction Convention
@@ -845,8 +844,8 @@ pub struct EntityRef {
 - **New random ids go through `utils::run_seed::new_uuid()`**, not
   `Uuid::new_v4()`.
 - **Never sort or batch by an address.** `Arc::as_ptr` differs between runs.
-  `render_loop.rs` numbers materials by first use in the frame
-  (`MaterialOrder`); do the same for any new key.
+  Number things by their first use, or by an index that stays, as
+  `render_loop.rs` does with submeshes.
 - **A new user file needs the `user_files::ignored()` check** in both its
   loader (return the default) and its saver (return `Ok(())`). Otherwise a
   headless run reads someone's settings or rewrites a tracked file.
@@ -1384,6 +1383,36 @@ pub struct EntityRef {
   the queue. That holds for what vulkano records and tracks itself; it does not
   order the CPU's writes, which the rule above is about.
 
+## Material Table and Synchronisation Gotchas (M14.4)
+
+- **A draw with the material set is `unsafe`** (`MeshGeometry::draw_unchecked`).
+  The array's slots look empty to vulkano, so its checked draws refuse the set.
+  What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
+  until the GPU is done (the packet does), and an index comes from the same
+  store as the table.
+- **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
+  at start. With more, new materials show the fallback and the Console says so.
+- **A render pass that states one external dependency loses the implicit one**
+  for that direction. One written only for the textures left the attachments'
+  first transition waiting for nothing. State what the attachments need, too.
+- **Nothing in the gate checks synchronisation.** lavapipe runs one thing after
+  another, so a missing barrier shows only on a real GPU, and not reliably. After
+  a change to render passes, uploads or anything vulkano does not track, run the
+  client once with the layer's synchronisation checks:
+
+  ```bash
+  mkdir -p .scratch/sync && cat > .scratch/sync/vk_layer_settings.txt <<'EOF'
+  khronos_validation.validate_sync = true
+  khronos_validation.sync_queue_submit = true
+  EOF
+  VK_LAYER_SETTINGS_PATH=$PWD/.scratch/sync VK_LOADER_DRIVERS_SELECT='*lvp*' \
+    xvfb-run -a cargo run -p game_client -- --smoke --validate --scene scenes/greybox.scene
+  ```
+
+  It reports a `PRESENT-AFTER-WRITE` for each presented frame, which nobody has
+  looked into, and should report nothing else. It does not see textures in the
+  material table's array.
+
 ## Local Server Gotchas (M12.5)
 
 - **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3100 unless it
@@ -1550,11 +1579,11 @@ for entity in entities {
     draw(entity);
 }
 
-// GOOD: Sort by material, batch
-entities.sort_by_key(|e| e.material_index);
-for (material, group) in entities.group_by(|e| e.material_index) {
-    bind_material(material);
-    draw_batch(group);
+// GOOD: sort by mesh, one draw per mesh. The material is an index in the
+// instance's data, so it does not split a batch.
+instances.sort_by_key(|i| i.mesh_index);
+for (mesh, group) in instances.group_by(|i| i.mesh_index) {
+    draw_instanced(mesh, group);
 }
 ```
 

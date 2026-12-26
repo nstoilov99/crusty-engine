@@ -57,7 +57,7 @@ src/engine/
 │   └── 3d/             # 3D deferred rendering
 │       ├── deferred.rs     # G-buffer and deferred pipeline
 │       ├── light.rs        # Light types and calculations
-│       ├── material.rs     # PBR material system
+│       ├── material.rs     # All materials in one descriptor set
 │       ├── mesh.rs         # Mesh primitives (cube, plane)
 │       ├── mesh_manager.rs # Mesh slots, by index
 │       ├── geometry_pool.rs  # Hands out ranges of the shared vertex and index blocks
@@ -725,8 +725,9 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   every packet consumed *without* a stored fence (no swapchain, recreate,
   acquire fail, render error), so the ring never stalls on an error path.
 - **A fence slot owns its packet** (`InFlight` in `gpu_context.rs`). Whatever
-  the packet holds by `Arc`, its meshes above all, lives until the GPU is done
-  with the frame. A float window does the same with its previews.
+  the packet holds by `Arc`, its meshes and its material table above all, lives
+  until the GPU is done with the frame. A float window does the same with its
+  previews.
 - **Uploads cross outside the packet** (`GeometryStore`, one of the few
   pieces of state the two threads share through a mutex, with
   `SharedTextRenderer` and `RenderHealth`): the main thread adds a mesh, the
@@ -753,15 +754,15 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
 Skinned and unskinned meshes share the gbuffer/shadow vertex shaders, so
 both ride one instanced path. A second SSBO ring (parallel cursor in
 `SkinningBackend`, same 4 regions, same handshake) carries per-instance
-`InstanceData { model, palette_base }` (80 B std430) addressed by
+`InstanceData { model, palette_base, material }` (80 B std430) addressed by
 `gl_InstanceIndex`; unskinned meshes use `palette_base = 0` (identity at
 element 0 of every palette region).
 
 - **Batching** (`render_loop::prepare_mesh_data`): per (entity, submesh)
-  records, stable-sorted and grouped by `(material_index, submesh index,
-  material-set Arc ptr)` — one `draw_indexed(.., instance_count, ..,
-  first_instance)` per batch. 300 characters × 2 submeshes collapse from
-  ~600 draws per pass to single digits.
+  records, stable-sorted and grouped by submesh index — one
+  `draw_indexed(.., instance_count, .., first_instance)` per batch. The
+  material does not split a batch: the instance carries its index. 300
+  characters × 2 submeshes collapse from ~600 draws per pass to single digits.
 - **Per-pass ranges via visible prefix** (ruling R15): camera-visible
   instances sort first within a batch, so one contiguous metadata span
   serves both passes — camera draws `(first_instance, visible)`, shadow
@@ -775,6 +776,28 @@ element 0 of every palette region).
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.
+
+### Material table
+
+Set 1 of the geometry pass holds every material (`3d/material.rs`): one
+sampler, a storage buffer of `MaterialParams` (factors and texture slots), and
+an array of textures with as many slots as are in use. It is bound once per
+pass.
+
+- **`MaterialStore`** (main thread) knows the materials by path. A material
+  keeps its index for good; index 0 is the fallback. `asset_resolve` loads
+  what a new `MeshRenderer` names, once.
+- **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
+  set and buffer, when a material was added or replaced, and the packet carries
+  the table its instances' indices belong to. Frames in flight keep theirs.
+- **Reload goes by file.** A material remembers the files it was read from:
+  the `.matinst`, its parent, the textures. When one changes, it is read again
+  into its place. If that fails, it stays as it was, and the message is in the
+  Console.
+- **vulkano does not know the textures of the set.** It would list every one of
+  them again for each draw: 14 ms for 64 draws and 1,000 textures. The table
+  holds them instead, and the G-buffer render pass has the memory dependency
+  that vulkano would have made.
 
 ### Two-phase FK, retained model space
 
