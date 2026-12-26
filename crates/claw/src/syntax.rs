@@ -196,12 +196,14 @@ pub enum StmtKind {
 pub struct TypeRef {
     pub name: String,
     pub optional: bool,
+    pub line: u32,
 }
 
 #[derive(Debug, Clone)]
 pub struct Function {
     pub line: u32,
-    pub marks: Vec<String>,
+    /// With their lines.
+    pub marks: Vec<(String, u32)>,
     pub ret: TypeRef,
     pub name: String,
     pub params: Vec<(TypeRef, String)>,
@@ -212,7 +214,8 @@ pub struct Function {
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub line: u32,
-    pub marks: Vec<String>,
+    /// With their lines.
+    pub marks: Vec<(String, u32)>,
     pub ty: TypeRef,
     pub name: String,
     pub default: Option<Expr>,
@@ -243,10 +246,11 @@ pub fn parse(src: &str) -> Result<File, Error> {
     let mut file = File::default();
     while p.peek() != &Tok::End {
         let marks = p.marks()?;
+        p.no_habit()?;
         if p.is_ident("component") {
             let c = p.component()?;
-            if let Some(m) = marks.first() {
-                return Err(Error::new(c.line, format!("[{m}] cannot mark a component")));
+            if let Some((m, line)) = marks.first() {
+                return Err(Error::new(*line, format!("[{m}] cannot mark a component")));
             }
             if file.component.is_some() {
                 return Err(Error::new(
@@ -258,6 +262,7 @@ pub fn parse(src: &str) -> Result<File, Error> {
         } else {
             let line = p.line();
             p.eat_ident("public");
+            p.no_habit()?;
             let ty = p.type_ref()?;
             let name = p.ident("a name")?;
             if p.peek() != &Tok::Sym("(") {
@@ -293,6 +298,27 @@ const MAX_DEPTH: u32 = 100;
 /// The same for `a + b + c + …`, which grows a tree without recursing here.
 /// Counted over a whole expression, or long chains nest in one another.
 const MAX_CHAIN: u32 = 200;
+
+/// What to write instead of a word that C# has and Claw does not. These words
+/// are not names either, so the hint can come wherever one is found.
+pub fn habit(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "private" | "protected" | "internal" | "static" | "readonly" | "override" | "virtual"
+        | "abstract" | "sealed" | "partial" | "const" => "leave it out",
+        "switch" | "case" => "use `if` and `else if`",
+        "foreach" => "there are no lists yet; count with `for (int i = 0; i < n; i++)`",
+        "do" => "use `while (true)` and `break`",
+        "try" | "catch" | "throw" => {
+            "an error stops only this script, and `Fail(\"why\")` stops it on purpose"
+        }
+        "class" => "write `component Name { … }`",
+        "struct" | "enum" | "interface" => "it comes later",
+        "namespace" | "using" => "nothing has to be imported yet",
+        "new" => "leave it out, as in `Vec3(1, 2, 3)`",
+        "async" | "await" | "yield" => "waiting comes later; add up `dt` in `Update` until then",
+        _ => return None,
+    })
+}
 
 struct Parser {
     toks: Vec<(Tok, u32)>,
@@ -335,7 +361,27 @@ impl Parser {
         }
         hit
     }
+    fn no_habit(&self) -> Result<(), Error> {
+        if let Tok::Ident(word) = self.peek() {
+            if let Some(hint) = habit(word) {
+                let what = format!("Claw has no `{word}`; {hint}");
+                return Err(Error::new(self.line(), what));
+            }
+        }
+        Ok(())
+    }
+    /// For the end of the file inside a `{` from `line`.
+    fn still_open(&self, line: u32) -> Result<(), Error> {
+        if self.peek() == &Tok::End {
+            return Err(Error::new(line, "this `{` is never closed with `}`"));
+        }
+        Ok(())
+    }
     fn unexpected(&self, wanted: &str, got: &Tok) -> Error {
+        if let Tok::Sym(s @ ("++" | "--")) = got {
+            let what = format!("`{s}` works only in a line of its own, after the name: `n{s};`");
+            return Error::new(self.line(), what);
+        }
         let got = match got {
             Tok::Ident(s) => format!("`{s}`"),
             Tok::Sym(s) => format!("`{s}`"),
@@ -375,11 +421,12 @@ impl Parser {
         r
     }
 
-    fn marks(&mut self) -> Result<Vec<String>, Error> {
+    fn marks(&mut self) -> Result<Vec<(String, u32)>, Error> {
         let mut out = Vec::new();
         while self.eat("[") {
             loop {
-                out.push(self.ident("a mark such as Edit or Node")?);
+                let line = self.line();
+                out.push((self.ident("a mark such as Edit or Node")?, line));
                 if !self.eat(",") {
                     break;
                 }
@@ -389,9 +436,14 @@ impl Parser {
         Ok(out)
     }
     fn type_ref(&mut self) -> Result<TypeRef, Error> {
+        let line = self.line();
         let name = self.ident("a type")?;
         let optional = self.eat("?");
-        Ok(TypeRef { name, optional })
+        Ok(TypeRef {
+            name,
+            optional,
+            line,
+        })
     }
 
     fn component(&mut self) -> Result<Component, Error> {
@@ -404,11 +456,14 @@ impl Parser {
             fields: Vec::new(),
             methods: Vec::new(),
         };
+        let open = self.line();
         self.expect("{")?;
         while !self.eat("}") {
+            self.still_open(open)?;
             let marks = self.marks()?;
             let line = self.line();
             self.eat_ident("public");
+            self.no_habit()?;
             let ty = self.type_ref()?;
             let name = self.ident("a name")?;
             if self.peek() == &Tok::Sym("(") {
@@ -435,7 +490,7 @@ impl Parser {
     fn function(
         &mut self,
         line: u32,
-        marks: Vec<String>,
+        marks: Vec<(String, u32)>,
         ret: TypeRef,
         name: String,
     ) -> Result<Function, Error> {
@@ -464,8 +519,10 @@ impl Parser {
 
     /// After the `{`, up to and with the `}`.
     fn block(&mut self) -> Result<Vec<Stmt>, Error> {
+        let open = self.toks[self.at - 1].1;
         let mut out = Vec::new();
         while !self.eat("}") {
+            self.still_open(open)?;
             out.push(self.stmt()?);
         }
         Ok(out)
@@ -477,6 +534,7 @@ impl Parser {
     fn stmt_inner(&mut self) -> Result<Stmt, Error> {
         let line = self.line();
         let done = |kind| Ok(Stmt { line, kind });
+        self.no_habit()?;
         if self.eat("{") {
             return done(StmtKind::Block(self.block()?));
         }
@@ -542,6 +600,10 @@ impl Parser {
             let name = self.ident("a name")?;
             self.expect("=")?;
             let value = self.expr()?;
+            if ty.name == "var" && ty.optional {
+                let what = format!("name the type of what may be missing: `Entity? {name} = …`");
+                return Err(Error::new(line, what));
+            }
             let ty = (ty.name != "var").then_some(ty);
             return Ok(Stmt {
                 line,
@@ -695,6 +757,7 @@ impl Parser {
         }
     }
     fn atom(&mut self) -> Result<Expr, Error> {
+        self.no_habit()?;
         let line = self.line();
         let kind = match self.peek().clone() {
             Tok::Int(v) => {

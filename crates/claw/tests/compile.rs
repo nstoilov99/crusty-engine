@@ -94,6 +94,80 @@ fn mistakes_name_their_line_and_the_way_out() {
         assert!(m.contains(says), "{body}: {m}");
         assert_eq!(l, line, "{body}: {m}");
     }
+    for (body, line, says) in [
+        ("switch (n) { case 1: break; }", 1, "use `if`"),
+        ("foreach (var x in y) {}", 1, "there are no lists yet"),
+        ("const float s = 5;", 1, "leave it out"),
+        ("\nPosition = new Vec3(1, 2, 3);", 2, "leave it out"),
+        ("Position = Vector3(1, 2, 3);", 1, "it is `Vec3` here"),
+        ("var i = n++;", 1, "a line of its own"),
+        ("++n;", 1, "a line of its own"),
+        ("if (n++ == 0) {}", 1, "a line of its own"),
+        ("transform.position.y += dt;", 1, "`Position`"),
+        ("Debug.Log(\"hi\");", 1, "`Print("),
+        ("a = Mathf.Sqrt(2);", 1, "no prefix"),
+        ("a = Time.deltaTime;", 1, "`dt`"),
+        ("string s = \"hi\";", 1, "in a `var`"),
+        ("var s = \"a\"; s += \"b\";", 1, "put text together"),
+        ("Print(n);", 1, "$\"{value}\""),
+        ("a = Position.Length;", 1, "`Length()`"),
+        ("a = Position.Length(2);", 1, "takes 0 values"),
+        ("var? q = e;", 1, "`Entity? q"),
+        (
+            "Position = Vec3(1,\ntrue, 2);",
+            2,
+            "this needs a float, not a bool",
+        ),
+        ("throw e;", 1, "`Fail("),
+    ] {
+        let (l, m) = error_in(body);
+        assert!(m.contains(says), "{body}: {m}");
+        assert_eq!(l, line, "{body}: {m}");
+    }
+    for (source, line, says) in [
+        ("using UnityEngine;", 1, "nothing has to be imported"),
+        ("\npublic class T : MonoBehaviour {}", 2, "component Name"),
+        (
+            "component T {\nprivate void Start() {}\n}",
+            2,
+            "leave it out",
+        ),
+        ("component T {\nstring name;\n}", 2, "text only lives"),
+        ("component T {\nvoid Start() {}\n", 1, "never closed"),
+        (
+            "component T {\nvoid Start() {\nPrint(\"a\");\n",
+            2,
+            "never closed",
+        ),
+        ("component T {\n[Edit]\nvoid F() {}\n}", 2, "marks a field"),
+        (
+            "component T {\n[Nod]\nvoid F() {}\n}",
+            2,
+            "did you mean `Node`?",
+        ),
+        (
+            "component T {\nvoid F(int a,\ntext b) {}\n}",
+            3,
+            "no type `text`",
+        ),
+        ("[Shared] int F() {\nreturn 1.2;\n}", 2, "(int)"),
+        ("[Server, Shared] int F() { return 1; }", 1, "choose one of"),
+        (
+            "[Shared]\n[Server] int F() { return 1; }",
+            2,
+            "choose one of",
+        ),
+        (
+            "[Client] [Server] int F() { return 1; }",
+            1,
+            "choose one of",
+        ),
+    ] {
+        let errors = compile(source).expect_err(source);
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert!(errors[0].message.contains(says), "{source}: {errors:?}");
+        assert_eq!(errors[0].line, line, "{source}: {errors:?}");
+    }
     // Several mistakes are reported together, not one per save.
     let all = compile(&in_update("n = 1.5;\nzzzz = 2;\nint q = zzzz;\nq = 2;")).unwrap_err();
     assert_eq!(

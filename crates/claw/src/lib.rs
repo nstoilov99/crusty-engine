@@ -60,6 +60,7 @@ pub struct Script {
     /// A complete library for the game, exporting `claw_module`.
     pub client: String,
     /// `[Shared]` and `[Server]` functions, to `include!` in a module.
+    /// Empty if there are none.
     pub server: String,
 }
 

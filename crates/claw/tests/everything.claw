@@ -1,4 +1,5 @@
-/* Uses everything the language has. If any of it became Rust that rustc
+/* A test for the compiler, not an example (that is Door.claw): it only has to
+   build. Uses everything the language has. If any of it became Rust that rustc
    refuses, a script author would see an error that is not theirs. */
 component Everything {
     [Edit] public Vec3 type = Vec3(1, 2.5, -3);

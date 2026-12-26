@@ -34,6 +34,19 @@ impl Ty {
             Ty::Void => "nothing",
         }
     }
+    /// With its article, for messages.
+    fn a(self) -> &'static str {
+        match self {
+            Ty::Float => "a float",
+            Ty::Int => "an int",
+            Ty::Bool => "a bool",
+            Ty::Vec3 => "a Vec3",
+            Ty::Entity => "an Entity",
+            Ty::MaybeEntity => "an `Entity?`",
+            Ty::Text => "text",
+            Ty::Void => "nothing",
+        }
+    }
     fn rust(self) -> &'static str {
         match self {
             Ty::Float => "f32",
@@ -95,7 +108,10 @@ const WORDS: [&str; 15] = [
 ];
 
 fn taken(name: &str) -> bool {
-    BUILTINS.contains(&name) || TYPES.contains(&name) || WORDS.contains(&name)
+    BUILTINS.contains(&name)
+        || TYPES.contains(&name)
+        || WORDS.contains(&name)
+        || habit(name).is_some()
 }
 
 struct Gen<'a> {
@@ -145,7 +161,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
                             format!("`{}` is already a field", f.name),
                         ));
                     }
-                    if f.marks.iter().any(|m| m == "Edit") {
+                    if f.marks.iter().any(|(m, _)| m == "Edit") {
                         edits.push((f.name.clone(), ty));
                     }
                 }
@@ -155,7 +171,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         for m in &c.methods {
             let sig = g.signature(m, true);
             if let Ok(s) = &sig {
-                if m.marks.iter().any(|m| m == "Node") {
+                if m.marks.iter().any(|(m, _)| m == "Node") {
                     let names = m.params.iter().map(|(_, n)| n.clone());
                     let params = names.zip(s.params.iter().copied()).collect();
                     nodes.push(NodeFn {
@@ -210,12 +226,16 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         include_str!("rt_host.rs"),
         include_str!("rt_script.rs"),
     );
-    let server = format!(
+    let server = if server_fns.is_empty() {
+        String::new()
+    } else {
+        format!(
         "mod rt_core {{\n#![allow({allow})]\n{core}\n{helpers}}}\n\
          #[allow({allow})]\nmod script {{\nuse super::rt_core::*;\n\
          #[cold]\nfn fail(line: u32, why: String) -> ! {{ panic!(\"claw script, line {{line}}: {{why}}\") }}\n\
          {server_fns}}}\npub use rt_core::Vec3;\n{exports}"
-    );
+        )
+    };
     let component = file.component.as_ref().map(|c| c.name.clone());
     Ok(Script {
         component,
@@ -229,7 +249,8 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
 impl<'a> Gen<'a> {
     // --- declarations ------------------------------------------------------
 
-    fn ty(&self, t: &TypeRef, line: u32) -> Res<Ty> {
+    fn ty(&self, t: &TypeRef) -> Res<Ty> {
+        let line = t.line;
         let ty = match t.name.as_str() {
             "float" => Ty::Float,
             "int" => Ty::Int,
@@ -241,7 +262,10 @@ impl<'a> Gen<'a> {
             other => {
                 return err(
                     line,
-                    format!("there is no type `{other}`{}", suggest(other, TYPES)),
+                    format!(
+                        "there is no type `{other}`{}",
+                        unity(other).unwrap_or_else(|| suggest(other, TYPES))
+                    ),
                 )
             }
         };
@@ -258,12 +282,12 @@ impl<'a> Gen<'a> {
         if taken(&f.name) {
             return err(f.line, format!("the name `{}` is already taken", f.name));
         }
-        for m in &f.marks {
+        for (m, line) in &f.marks {
             if m != "Edit" {
-                return err(f.line, format!("[{m}] cannot mark a field; [Edit] can"));
+                return err(*line, format!("[{m}] cannot mark a field; [Edit] can"));
             }
         }
-        match self.ty(&f.ty, f.line)? {
+        match self.ty(&f.ty)? {
             Ty::Void => err(f.line, "a field cannot be `void`"),
             Ty::Entity => err(f.line, "a field must be `Entity?`: it starts out empty"),
             ty => Ok(ty),
@@ -273,18 +297,29 @@ impl<'a> Gen<'a> {
     fn signature(&self, f: &Function, method: bool) -> Res<Sig> {
         let mut params = Vec::new();
         for (t, name) in &f.params {
-            match self.ty(t, f.line)? {
+            match self.ty(t)? {
                 Ty::Void => return err(f.line, format!("`{name}` cannot be `void`")),
                 ty => params.push(ty),
             }
         }
-        let ret = self.ty(&f.ret, f.line)?;
-        let mut realm = Realm::Client;
-        for m in &f.marks {
+        let ret = self.ty(&f.ret)?;
+        let mut chosen = None;
+        for (m, line) in &f.marks {
+            let line = *line;
+            let mut choose = |realm| match chosen.replace(realm) {
+                Some(before) if before != realm => err(
+                    line,
+                    format!(
+                        "choose one of [Client], [Server] and [Shared] for `{}`",
+                        f.name
+                    ),
+                ),
+                _ => Ok(()),
+            };
             match (m.as_str(), method) {
                 ("Node", true) => {
                     if ret != Ty::Void {
-                        return err(f.line, "a [Node] function cannot return a value yet");
+                        return err(line, "a [Node] function cannot return a value yet");
                     }
                     if let Some(p) = params
                         .iter()
@@ -300,11 +335,12 @@ impl<'a> Gen<'a> {
                     }
                 }
                 ("Node", false) => {
-                    return err(f.line, "[Node] works on functions inside a component")
+                    return err(line, "[Node] works on functions inside a component")
                 }
-                ("Client", false) => {}
-                ("Server", false) => realm = Realm::Server,
-                ("Shared", false) => realm = Realm::Shared,
+                ("Client", false) => choose(Realm::Client)?,
+                ("Server", false) => choose(Realm::Server)?,
+                ("Shared", false) => choose(Realm::Shared)?,
+                ("Edit", _) => return err(line, "[Edit] marks a field, not a function"),
                 ("Client" | "Server" | "Shared", true) => {
                     return err(
                         f.line,
@@ -313,7 +349,7 @@ impl<'a> Gen<'a> {
                 }
                 _ => {
                     return err(
-                        f.line,
+                        line,
                         format!(
                             "there is no mark [{m}]{}",
                             suggest(m, ["Node", "Shared", "Client", "Server"])
@@ -332,6 +368,7 @@ impl<'a> Gen<'a> {
                 return err(f.line, "the engine calls `void Start()` and `void Update(float dt)`; this does not match");
             }
         }
+        let realm = chosen.unwrap_or(Realm::Client);
         Ok(Sig { params, ret, realm })
     }
 
@@ -375,9 +412,9 @@ impl<'a> Gen<'a> {
             self.errors.push(Error::new(
                 f.end_line,
                 format!(
-                    "`{}` can get here without returning a {}",
+                    "`{}` can get here without returning {}",
                     f.name,
-                    sig.ret.name()
+                    sig.ret.a()
                 ),
             ));
         }
@@ -602,9 +639,10 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 Ok(e) => ends |= e,
                 Err(e) => {
                     self.errors.push(e);
+                    ends |= matches!(s.kind, StmtKind::Return(_));
                     // …nor cause a second message about what it declares.
                     if let StmtKind::Let(t, name, _) = &s.kind {
-                        let ty = t.as_ref().and_then(|t| self.ty(t, s.line).ok());
+                        let ty = t.as_ref().and_then(|t| self.ty(t).ok());
                         if let (Some(ty), None) = (ty, self.local(name)) {
                             let _ = self.bind(name, ty, s.line);
                         }
@@ -629,7 +667,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 let value = self.expr(value)?;
                 let (code, ty) = match t {
                     Some(t) => {
-                        let ty = self.ty(t, line)?;
+                        let ty = self.ty(t)?;
                         (convert(value, ty, line)?, ty)
                     }
                     None => value,
@@ -711,9 +749,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
             StmtKind::Return(value) => {
                 let code = match (value, self.ret) {
                     (None, Ty::Void) => String::new(),
-                    (None, ty) => {
-                        return err(line, format!("this function returns a {}", ty.name()))
-                    }
+                    (None, ty) => return err(line, format!("this function returns {}", ty.a())),
                     (Some(_), Ty::Void) => {
                         return err(line, "this function is `void` and returns nothing")
                     }
@@ -769,8 +805,8 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                     return err(
                         p.line,
                         format!(
-                            "this is a {}, not an `Entity?`, so there is nothing to check",
-                            from.name()
+                            "this is {}, not an `Entity?`, so there is nothing to check",
+                            from.a()
                         ),
                     );
                 }
@@ -784,10 +820,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 if v.1 != Ty::Bool {
                     return err(
                         p.line,
-                        format!(
-                            "a condition must be true or false, this is a {}",
-                            v.1.name()
-                        ),
+                        format!("a condition must be true or false, this is {}", v.1.a()),
                     );
                 }
                 let _ = writeln!(self.out, "if {} {{", v.0);
@@ -867,13 +900,13 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                     ("-", Ty::Int) => (format!("({code}).wrapping_neg()"), ty),
                     ("-", Ty::Float | Ty::Vec3) => (format!("(-{code})"), ty),
                     ("!", Ty::Bool) => (format!("(!{code})"), ty),
-                    _ => return err(line, format!("`{op}` does not work on a {}", ty.name())),
+                    _ => return err(line, format!("`{op}` does not work on {}", ty.a())),
                 }
             }
             ExprKind::Cast(to, v) => {
                 let (code, ty) = self.expr(v)?;
                 if !matches!(ty, Ty::Int | Ty::Float) {
-                    return err(line, format!("a {} cannot become `{to}`", ty.name()));
+                    return err(line, format!("{} cannot become `{to}`", ty.a()));
                 }
                 match to.as_str() {
                     "int" => (format!("({code} as i32)"), Ty::Int),
@@ -927,15 +960,19 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
             .chain(self.fields.keys().copied())
             .chain(["Position", "Self"])
             .collect();
-        err(line, format!("there is no `{n}` here{}", suggest(n, known)))
+        let hint = unity(n).unwrap_or_else(|| suggest(n, known));
+        err(line, format!("there is no `{n}` here{hint}"))
     }
 
     fn call(&mut self, f: &Expr, args: &[Expr], line: u32) -> Res<Typed> {
         if let ExprKind::Member(of, name) = &f.kind {
             let (code, ty) = self.expr(of)?;
             return match (ty, name.as_str(), args.len()) {
-                (Ty::Vec3, "Length", 0) => Ok((format!("{code}.length()"), Ty::Float)),
-                _ => err(line, format!("a {} has no function `{name}`", ty.name())),
+                (Ty::Vec3, "Length", given) => {
+                    count("Length", 0, given, line)?;
+                    Ok((format!("{code}.length()"), Ty::Float))
+                }
+                _ => err(line, format!("{} has no function `{name}`", ty.a())),
             };
         }
         let ExprKind::Name(name) = &f.kind else {
@@ -958,11 +995,19 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
             .or_else(|| self.functions.get(name.as_str()).cloned())
         {
             if sig.realm != Realm::Shared && sig.realm != self.realm {
-                let (theirs, ours) = match sig.realm {
-                    Realm::Server => ("server", "game"),
-                    _ => ("game", "server"),
+                let place = |r| match r {
+                    Realm::Client => "in the game",
+                    Realm::Server => "on the server",
+                    Realm::Shared => "on both sides",
                 };
-                return err(line, format!("`{name}` only runs on the {theirs}, and this runs on the {ours}; mark it [Shared] to use it on both"));
+                return err(
+                    line,
+                    format!(
+                        "`{name}` only runs {}, and this runs {}; mark `{name}` [Shared] to use it here",
+                        place(sig.realm),
+                        place(self.realm)
+                    ),
+                );
             }
             count(name, sig.params.len(), args.len(), line)?;
             let (mut lets, mut names) = (String::new(), Vec::new());
@@ -981,16 +1026,21 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 sig.ret,
             ));
         }
-        self.builtin(name, values, line)
+        let lines = args.iter().map(|a| a.line).collect();
+        self.builtin(name, values, lines, line)
     }
 
-    fn builtin(&mut self, name: &str, mut v: Vec<Typed>, line: u32) -> Res<Typed> {
+    fn builtin(&mut self, name: &str, mut v: Vec<Typed>, lines: Vec<u32>, line: u32) -> Res<Typed> {
         let needs_engine = matches!(name, "Distance" | "PositionOf" | "FindEntity" | "Print");
         if needs_engine && !self.in_component {
             return err(line, format!("`{name}` only works inside a component"));
         }
         let given = v.len();
-        let take = |v: &mut Vec<Typed>, ty: Ty| convert(v.remove(0), ty, line);
+        // The next argument, with its own line for the message.
+        let take = |v: &mut Vec<Typed>, ty: Ty| {
+            let at = lines[given - v.len()];
+            convert(v.remove(0), ty, at)
+        };
         Ok(match name {
             "Abs" if given == 1 && v[0].1 == Ty::Int => {
                 (format!("{}.wrapping_abs()", v[0].0), Ty::Int)
@@ -1046,7 +1096,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 };
                 let mut args = Vec::new();
                 while !v.is_empty() {
-                    args.push(convert(v.remove(0), ty, line)?);
+                    args.push(take(&mut v, ty)?);
                 }
                 let code = match name {
                     // Not Rust's `clamp`, which panics when low is above high.
@@ -1064,7 +1114,10 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                     .collect();
                 return err(
                     line,
-                    format!("there is no function `{name}`{}", suggest(name, known)),
+                    format!(
+                        "there is no function `{name}`{}",
+                        unity(name).unwrap_or_else(|| suggest(name, known))
+                    ),
                 );
             }
         })
@@ -1095,8 +1148,9 @@ fn axis_of(name: &str, ty: Ty, line: u32) -> Res<&'static str> {
         (Ty::Vec3, "X") => Ok("x"),
         (Ty::Vec3, "Y") => Ok("y"),
         (Ty::Vec3, "Z") => Ok("z"),
+        (Ty::Vec3, "Length") => err(line, "`Length` is a function; call it with `Length()`"),
         (Ty::Vec3, _) => err(line, format!("a Vec3 has `X`, `Y` and `Z`, not `{name}`")),
-        _ => err(line, format!("a {} has no `{name}`", ty.name())),
+        _ => err(line, format!("{} has no `{name}`", ty.a())),
     }
 }
 
@@ -1114,23 +1168,22 @@ fn convert((code, from): Typed, to: Ty, line: u32) -> Res<String> {
             line,
             "this may be empty; check it first with `if (value is Entity name)`",
         ),
-        _ => err(
-            line,
-            format!("this needs a {}, not a {}", to.name(), from.name()),
-        ),
+        (Ty::Int | Ty::Float | Ty::Bool | Ty::Vec3, Ty::Text) => {
+            err(line, "this needs text; show a value with `$\"{value}\"`")
+        }
+        _ => err(line, format!("this needs {}, not {}", to.a(), from.a())),
     }
 }
 
 fn binary(op: &str, a: Typed, b: Typed, line: u32) -> Res<Typed> {
     use Ty::*;
     let bad = || {
+        if op == "+" && (a.1 == Text || b.1 == Text) {
+            return err(line, "put text together with `$\"{first}{second}\"`");
+        }
         err(
             line,
-            format!(
-                "`{op}` does not work between a {} and a {}",
-                a.1.name(),
-                b.1.name()
-            ),
+            format!("`{op}` does not work between {} and {}", a.1.a(), b.1.a()),
         )
     };
     let both_numbers = matches!((a.1, b.1), (Int | Float, Int | Float));
@@ -1196,6 +1249,27 @@ fn binary(op: &str, a: Typed, b: Typed, line: u32) -> Res<Typed> {
         )),
         _ => bad(),
     }
+}
+
+/// What takes the place of a name that Unity or C# would have here.
+fn unity(name: &str) -> Option<String> {
+    let hint = match name {
+        "transform" | "Transform" => "this entity's place is `Position`, others' `PositionOf(it)`",
+        "gameObject" | "this" => "this entity is `Self`",
+        "GameObject" => "it is an `Entity?` here",
+        "Debug" | "Console" => "write to the console with `Print(\"…\")`",
+        "Mathf" | "Math" | "MathF" => "maths needs no prefix: `Sqrt(x)`, `Clamp(x, 0, 1)`",
+        "Time" => "the seconds since the last frame are the `dt` of `Update(float dt)`",
+        "Vector3" => "it is `Vec3` here",
+        "Input" => "scripts cannot read input yet; let a graph call a [Node] function",
+        "string" | "String" => {
+            "text only lives in a `var` inside a function for now: `var name = \"…\";`"
+        }
+        "double" => "use `float`",
+        "var" => "a field needs its type, as in `float speed = 1;`",
+        _ => return None,
+    };
+    Some(format!("; {hint}"))
 }
 
 /// `; did you mean …?`, if some name is close.
