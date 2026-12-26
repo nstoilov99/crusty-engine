@@ -428,8 +428,10 @@ anything is replaced.
   waits.
 - The pre-M14 goldens, and in `benchmarks/` both bench scenes and the reference
   scene with SSAO on, with the old renderer's baseline from the RTX 5080.
-- The windowed `--benchmark` goes, with its editor command. `cargo xtask bench`
-  has replaced it, and its own renderer would have to follow every task here.
+- The windowed `--benchmark` goes: `benchmark_runner.rs`, `engine::benchmark`,
+  and the editor's Benchmark menu with `--editor-benchmark-tools`. `cargo xtask
+  bench` has replaced it, and its own renderer would have to follow every task
+  here. `--bench-secs` stays; it belongs to `--stress-anim`.
 
 **Out of scope:** any change to how something is drawn.
 
@@ -475,8 +477,9 @@ origin, and the 16 km gate (M16).
 
 **Risk:** the old renderer's position is off by up to 4 mm in the reference
 scene, which moves its soft shadow edges. The right image may therefore leave
-the tolerance of its pre-M14 golden. That is the owner's decision described
-above, not something to imitate. So is a single pass that gets slower while the
+the tolerance of its pre-M14 golden. The old error is not reproduced to stay
+within it: the PR shows the difference, and the owner decides. The owner also
+decides when a single pass gets slower than `bench --check` allows while the
 sum below falls.
 
 **Acceptance:**
