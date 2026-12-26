@@ -16,7 +16,6 @@ use crusty_gui::dock::{DockNode, DockState};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, Stroke, TextureId};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-use vulkano::command_buffer::PrimaryAutoCommandBuffer;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
@@ -33,6 +32,7 @@ use super::dock_layout::EditorTab;
 use crate::engine::core::swapchain::{create_swapchain, recreate_swapchain};
 use crate::engine::gui::crusty::{CrustyGui, CrustyRenderer};
 use crate::engine::rendering::common::gpu_context::present;
+use crate::engine::rendering::frame_packet::PreviewPass;
 
 /// Request to spawn a float window for a torn-off tab, produced by the main
 /// dock when a drag is released over no drop target.
@@ -59,6 +59,9 @@ pub struct CrustyFloatWindow {
     images: Vec<Arc<Image>>,
     recreate_swapchain: bool,
     previous_frame_end: Option<FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>>,
+    /// The previews that frame draws. After it, so that a window that closes
+    /// waits for the frame before it lets go of their meshes.
+    previous_previews: Vec<PreviewPass>,
     pub gui: CrustyGui,
     renderer: CrustyRenderer,
     /// This window's own icon uploads (TextureIds are registry-local).
@@ -143,6 +146,7 @@ impl CrustyFloatWindow {
             images,
             recreate_swapchain: false,
             previous_frame_end: None,
+            previous_previews: Vec::new(),
             gui,
             renderer,
             icons,
@@ -343,14 +347,14 @@ impl CrustyFloatWindow {
     /// Layout + render one frame. `panel_fn` draws a tab body exactly like
     /// the main dock's closure; it receives this window's own `icons` map
     /// (TextureIds are registry-local, the main window's ids don't apply).
-    /// `preview_cbs` are pre-recorded mesh-preview renders executed before
+    /// `previews` are recorded mesh-preview renders executed before
     /// the GUI pass so the sampled textures are ready in the same submission.
     pub fn frame(
         &mut self,
         device: Arc<Device>,
         queue: Arc<Queue>,
         titles: &HashMap<String, String>,
-        preview_cbs: Vec<Arc<PrimaryAutoCommandBuffer>>,
+        previews: Vec<PreviewPass>,
         mut panel_fn: impl FnMut(
             &mut crusty_gui::context::Ui,
             &str,
@@ -495,9 +499,9 @@ impl CrustyFloatWindow {
         };
 
         let mut pre: Box<dyn GpuFuture> = acquire_future.boxed();
-        for pcb in preview_cbs {
+        for preview in &previews {
             pre = pre
-                .then_execute(queue.clone(), pcb)
+                .then_execute(queue.clone(), preview.commands.clone())
                 .map_err(|e| format!("crusty float preview execute failed: {e:?}"))?
                 .boxed();
         }
@@ -522,7 +526,10 @@ impl CrustyFloatWindow {
             queue.clone(),
             SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
         ) {
-            Ok(f) => self.previous_frame_end = Some(f),
+            Ok(f) => {
+                self.previous_frame_end = Some(f);
+                self.previous_previews = previews;
+            }
             Err(e) => {
                 log::warn!("crusty float window present failed: {e:?}");
                 self.recreate_swapchain = true;

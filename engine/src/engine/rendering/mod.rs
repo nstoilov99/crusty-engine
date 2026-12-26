@@ -29,7 +29,7 @@ pub mod rendering_3d {
     pub use material::*;
     pub use material_manager::{MaterialInstanceDef, MaterialInstanceId, MaterialManager};
     pub use mesh::{create_cube, create_plane};
-    pub use mesh_manager::{GpuMesh, MeshManager};
+    pub use mesh_manager::{GpuMesh, MeshGeometry, MeshManager};
     pub use shadow::*;
     pub use skinning::{
         InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, PALETTE_RING_REGIONS,

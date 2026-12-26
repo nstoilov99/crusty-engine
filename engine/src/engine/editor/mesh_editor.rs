@@ -4,11 +4,10 @@ use std::sync::Arc;
 
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
-use vulkano::buffer::Subbuffer;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
-    AutoCommandBufferBuilder, CommandBufferUsage, PrimaryAutoCommandBuffer, RenderPassBeginInfo,
-    SubpassBeginInfo, SubpassContents, SubpassEndInfo,
+    AutoCommandBufferBuilder, CommandBufferUsage, RenderPassBeginInfo, SubpassBeginInfo,
+    SubpassContents, SubpassEndInfo,
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::{Device, DeviceOwned, Queue};
@@ -32,13 +31,11 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::mesh_import::MeshImportMeta;
-use crate::engine::rendering::rendering_3d::mesh_manager::MeshManager;
+use crate::engine::rendering::frame_packet::PreviewPass;
+use crate::engine::rendering::rendering_3d::mesh_manager::{MeshGeometry, MeshManager};
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use vulkano::pipeline::PipelineBindPoint;
-
-/// GPU mesh data for preview rendering: (vertex_buffer, index_buffer, index_count).
-pub type GpuMeshBuffers = (Subbuffer<[Vertex3D]>, Subbuffer<[u32]>, u32);
 
 // ---------------------------------------------------------------------------
 // Shader modules (reuse the same GLSL files as the thumbnail renderer)
@@ -173,16 +170,16 @@ impl MeshPreviewRenderer {
     /// Render mesh submeshes into the given framebuffer with this frame's
     /// pose `palette` (identity when `None` — a static mesh). Builds the one
     /// set-0 descriptor set (palette SSBO + view-projection UBO) per call.
-    /// Returns a command buffer ready for submission (not executed).
+    /// Returns the recorded pass (not executed).
     pub fn render(
         &self,
         framebuffer: &Arc<Framebuffer>,
         width: u32,
         height: u32,
-        gpu_meshes: &[GpuMeshBuffers],
+        meshes: Vec<Arc<MeshGeometry>>,
         view_projection: Mat4,
         palette: Option<&[Mat4]>,
-    ) -> Result<Arc<PrimaryAutoCommandBuffer>, Box<dyn std::error::Error>> {
+    ) -> Result<PreviewPass, Box<dyn std::error::Error>> {
         let frame_set = SkinningBackend::create_preview_set(
             &self.memory_allocator,
             &self.descriptor_set_allocator,
@@ -237,17 +234,19 @@ impl MeshPreviewRenderer {
         };
         builder.push_constants(self.pipeline.layout().clone(), 0, push_data)?;
 
-        for (vb, ib, index_count) in gpu_meshes {
-            builder.bind_vertex_buffers(0, vb.clone())?;
-            builder.bind_index_buffer(ib.clone())?;
+        for mesh in &meshes {
+            builder.bind_vertex_buffers(0, mesh.vertex_buffer.clone())?;
+            builder.bind_index_buffer(mesh.index_buffer.clone())?;
             // SAFETY: vertex/index buffers match the pipeline's vertex input state.
-            unsafe { builder.draw_indexed(*index_count, 1, 0, 0, 0)? };
+            unsafe { builder.draw_indexed(mesh.index_count, 1, 0, 0, 0)? };
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
 
-        let cb = builder.build()?;
-        Ok(cb)
+        Ok(PreviewPass {
+            commands: builder.build()?,
+            meshes,
+        })
     }
 }
 

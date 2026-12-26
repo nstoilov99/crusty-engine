@@ -382,14 +382,14 @@ pub struct App {
     #[cfg(feature = "editor")]
     pub crusty_docked_preview_cbs: Vec<(
         String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
+        rust_engine::engine::rendering::frame_packet::PreviewPass,
     )>,
     /// Preview CBs for mesh tabs hosted in crusty float windows — chained
     /// into each float's own submission in `crusty_float_frames`.
     #[cfg(feature = "editor")]
     pub crusty_float_preview_cbs: Vec<(
         String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
+        rust_engine::engine::rendering::frame_packet::PreviewPass,
     )>,
 }
 
@@ -457,7 +457,7 @@ fn record_skinned_preview(
     queue: &std::sync::Arc<vulkano::device::Queue>,
     cb_alloc: &std::sync::Arc<vulkano::command_buffer::allocator::StandardCommandBufferAllocator>,
     target: SkinnedPreviewTarget,
-) -> Option<std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>> {
+) -> Option<rust_engine::engine::rendering::frame_packet::PreviewPass> {
     use rust_engine::engine::editor::mesh_editor::MeshPreviewState;
     let SkinnedPreviewTarget {
         mesh,
@@ -499,13 +499,7 @@ fn record_skinned_preview(
         .mesh_indices
         .iter()
         .filter_map(|&idx| meshes.get(idx))
-        .map(|gm| {
-            (
-                gm.vertex_buffer.clone(),
-                gm.index_buffer.clone(),
-                gm.index_count,
-            )
-        })
+        .map(|mesh| mesh.geometry.clone())
         .collect();
     if gpu_meshes.is_empty() {
         return None;
@@ -514,7 +508,7 @@ fn record_skinned_preview(
         .filter(|s| !s.palette.is_empty())
         .map(|s| s.palette.as_slice());
     let vp = gpu.compute_view_projection(pw as f32 / ph.max(1) as f32);
-    match renderer.render(&gpu.framebuffer, pw, ph, &gpu_meshes, vp, palette) {
+    match renderer.render(&gpu.framebuffer, pw, ph, gpu_meshes, vp, palette) {
         Ok(cb) => Some(cb),
         Err(e) => {
             eprintln!("{what} render error: {e}");
@@ -2399,7 +2393,7 @@ impl App {
         &mut self,
     ) -> Vec<(
         String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
+        rust_engine::engine::rendering::frame_packet::PreviewPass,
     )> {
         // Pre-load meshes that haven't been imported yet.
         {
@@ -2498,13 +2492,7 @@ impl App {
                                 .mesh_indices
                                 .iter()
                                 .filter_map(|&idx| meshes.get(idx))
-                                .map(|gm| {
-                                    (
-                                        gm.vertex_buffer.clone(),
-                                        gm.index_buffer.clone(),
-                                        gm.index_count,
-                                    )
-                                })
+                                .map(|mesh| mesh.geometry.clone())
                                 .collect();
                             if !gpu_meshes.is_empty() {
                                 let aspect = pw as f32 / ph.max(1) as f32;
@@ -2513,7 +2501,7 @@ impl App {
                                     &preview.framebuffer,
                                     pw,
                                     ph,
-                                    &gpu_meshes,
+                                    gpu_meshes,
                                     vp,
                                     None,
                                 ) {
@@ -2543,7 +2531,7 @@ impl App {
         &mut self,
     ) -> Vec<(
         String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
+        rust_engine::engine::rendering::frame_packet::PreviewPass,
     )> {
         let Some(renderer) = self.editor.mesh_preview_renderer.as_ref() else {
             return Vec::new();
@@ -2585,7 +2573,7 @@ impl App {
         &mut self,
     ) -> Vec<(
         String,
-        std::sync::Arc<vulkano::command_buffer::PrimaryAutoCommandBuffer>,
+        rust_engine::engine::rendering::frame_packet::PreviewPass,
     )> {
         self.prune_anim_previews();
         let Some(renderer) = self.editor.mesh_preview_renderer.as_ref() else {
@@ -5003,7 +4991,7 @@ impl App {
                 }
                 _ => {}
             }
-            packet.crusty_preview_cbs = std::mem::take(&mut self.crusty_docked_preview_cbs)
+            packet.crusty_previews = std::mem::take(&mut self.crusty_docked_preview_cbs)
                 .into_iter()
                 .map(|(_, cb)| cb)
                 .collect();
