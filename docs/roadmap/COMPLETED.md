@@ -4146,8 +4146,6 @@ step and stayed there.
 
 - **uniform-250 has a round trip p50 of up to 39.9 ms, with 40 allowed.** M13.3
   sends less; if that does not lower it, M13.4 has no room.
-- **An update of the module drops the inputs queued at that moment**, so whoever
-  walks is corrected once.
 
 ---
 
