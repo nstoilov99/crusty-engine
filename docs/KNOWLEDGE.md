@@ -833,6 +833,11 @@ pub struct EntityRef {
 - **Add a scenario** to your track's file in `tests/visual/`, run
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
+- **`--bless` does not get past everything.** A counter above its scenario's
+  `limits`, an image that differs from the scenario in `golden_of`, and whatever
+  differs from `tests/visual/pre-m14/` still fail. That folder holds what the
+  renderer drew before M14, within 2 per channel and 0.05% of the pixels, and
+  counters that M14 must not change. Nothing writes there.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the

@@ -741,7 +741,7 @@ impl Drop for Processes {
                 stop(bot);
             }
         }
-        if let Err(e) = self.server.end_started(false) {
+        if let Err(e) = self.server.end_by_pid_file(false) {
             eprintln!("{e}");
         }
     }
@@ -827,7 +827,8 @@ fn measure(
     };
     run.server
         .publish(&root.join("server/game_module"), DATABASE)?;
-    let seed = [offline.to_string(), format!("{EXTENT:?}")];
+    let extent = EXTENT.to_string();
+    let seed = [offline.to_string(), extent.clone()];
     run.server.call(DATABASE, "seed_offline_players", &seed)?;
 
     let start = unix_time();
@@ -849,7 +850,7 @@ fn measure(
         command.args(["--scenario", &kind]);
         command.args(["--bots", &count.to_string(), "--first", &first.to_string()]);
         command.args(["--host", &run.server.url(), "--module", DATABASE]);
-        command.args(["--extent", &EXTENT.to_string()]);
+        command.args(["--extent", &extent]);
         command.args(["--from", &from.as_millis().to_string()]);
         command.args(["--to", &to.as_millis().to_string()]);
         if let Some(from) = recovery {
