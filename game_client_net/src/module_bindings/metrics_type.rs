@@ -8,7 +8,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[sats(crate = __lib)]
 pub struct Metrics {
     pub id: u32,
-    pub player_rows_written: u64,
+    pub players_stepped: u64,
     pub npc_rows_written: u64,
     pub projectile_rows_written: u64,
     pub coarse_rows_written: u64,
@@ -23,7 +23,7 @@ impl __sdk::InModule for Metrics {
 /// Provides typed access to columns for query building.
 pub struct MetricsCols {
     pub id: __sdk::__query_builder::Col<Metrics, u32>,
-    pub player_rows_written: __sdk::__query_builder::Col<Metrics, u64>,
+    pub players_stepped: __sdk::__query_builder::Col<Metrics, u64>,
     pub npc_rows_written: __sdk::__query_builder::Col<Metrics, u64>,
     pub projectile_rows_written: __sdk::__query_builder::Col<Metrics, u64>,
     pub coarse_rows_written: __sdk::__query_builder::Col<Metrics, u64>,
@@ -34,10 +34,7 @@ impl __sdk::__query_builder::HasCols for Metrics {
     fn cols(table_name: &'static str) -> Self::Cols {
         MetricsCols {
             id: __sdk::__query_builder::Col::new(table_name, "id"),
-            player_rows_written: __sdk::__query_builder::Col::new(
-                table_name,
-                "player_rows_written",
-            ),
+            players_stepped: __sdk::__query_builder::Col::new(table_name, "players_stepped"),
             npc_rows_written: __sdk::__query_builder::Col::new(table_name, "npc_rows_written"),
             projectile_rows_written: __sdk::__query_builder::Col::new(
                 table_name,

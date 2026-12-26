@@ -387,8 +387,8 @@ pub struct Tombstone {
 pub struct Metrics {
     #[primary_key]
     id: u32, // always 0
-    /// Players stepped by the movement tick, each two or three rows.
-    player_rows_written: u64,
+    /// By the movement tick; each costs two or three row writes.
+    players_stepped: u64,
     npc_rows_written: u64,
     projectile_rows_written: u64,
     coarse_rows_written: u64,
@@ -992,15 +992,15 @@ fn maybe_coarse(
     true
 }
 
-/// M8 D4: cumulative per-table row-write counters for the load harness.
+/// M8 D4: cumulative counters of players stepped and rows written, for the load harness.
 /// Written only on change, so an idle population costs zero metric writes.
-fn bump_metrics(ctx: &ReducerContext, player: u64, npc: u64, projectile: u64, coarse: u64) {
-    if player + npc + projectile + coarse == 0 {
+fn bump_metrics(ctx: &ReducerContext, players_stepped: u64, npc: u64, projectile: u64, coarse: u64) {
+    if players_stepped + npc + projectile + coarse == 0 {
         return;
     }
     match ctx.db.metrics().id().find(0) {
         Some(mut m) => {
-            m.player_rows_written += player;
+            m.players_stepped += players_stepped;
             m.npc_rows_written += npc;
             m.projectile_rows_written += projectile;
             m.coarse_rows_written += coarse;
@@ -1009,7 +1009,7 @@ fn bump_metrics(ctx: &ReducerContext, player: u64, npc: u64, projectile: u64, co
         None => {
             ctx.db.metrics().insert(Metrics {
                 id: 0,
-                player_rows_written: player,
+                players_stepped,
                 npc_rows_written: npc,
                 projectile_rows_written: projectile,
                 coarse_rows_written: coarse,
@@ -1536,7 +1536,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     let mut inputs: Vec<PendingInput> = ctx.db.pending_input().iter().collect();
     inputs.sort_by_key(|i| (i.entity_id, i.seq));
     let online: Vec<HeldIntent> = ctx.db.held_intent().iter().collect();
-    let mut player_writes = 0u64;
+    let mut players_stepped = 0u64;
     let mut projectile_writes = 0u64;
     let mut coarse_writes = 0u64;
     for held in online {
@@ -1634,7 +1634,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 coarse_writes += 1;
             }
             write_motion(ctx, p, own, now);
-            player_writes += 1;
+            players_stepped += 1;
         }
     }
 
@@ -1712,7 +1712,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         ctx.db.active_cast().entity_id().delete(cast.entity_id);
         complete_cast(ctx, &cfg, store, &cast, now);
     }
-    bump_metrics(ctx, player_writes, 0, projectile_writes, coarse_writes);
+    bump_metrics(ctx, players_stepped, 0, projectile_writes, coarse_writes);
     Ok(())
 }
 
