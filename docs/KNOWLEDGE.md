@@ -361,6 +361,10 @@ direction**, also away from it. So a character must keep a gap: `motion::step`
 restores 1 mm (`MIN_GAP`) at its start. Without it, half of all players were
 stuck for good after half an hour of walking on slopes.
 
+While a character is sunk deeper than one step can push (`2 * skin`, 4 cm),
+`step` only pushes it out: no input, no gravity, velocity zero. A cast from
+inside a surface can hit from any side.
+
 ### Golden battery
 
 - Cases: `game_shared/tests/data/collision/battery.ron`, run against

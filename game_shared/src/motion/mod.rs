@@ -46,8 +46,8 @@ pub struct MotionConfig {
     pub step_height: f32,
     /// Max downward snap that keeps a walking character grounded over dips.
     pub snap_dist: f32,
-    /// Contact offset: casts stop this far short of surfaces. Must stay well
-    /// above `MIN_GAP` (1 mm), or standing characters jitter.
+    /// Contact offset: casts stop this far short of surfaces. At least 4 times
+    /// `MIN_GAP` (1 mm), or standing characters jitter.
     pub skin: f32,
 }
 
@@ -157,13 +157,14 @@ pub fn step(
     intent: &MoveIntent,
     store: &ChunkStore,
 ) -> MotionState {
+    debug_assert!(cfg.skin >= 4.0 * MIN_GAP, "skin {}", cfg.skin);
     let cap = capsule(cfg);
     let rot = Quat::IDENTITY;
     let mut pos = state.pos;
     let mut vel = state.vel;
     let was_grounded = state.grounded;
 
-    // 1. Restore the contact offset (bounded, so a bad spawn can't explode).
+    // 1. Restore a gap of `MIN_GAP` (bounded, so a bad spawn can't explode).
     // Casts keep `skin` along the path, which is less across it: on a slope the
     // gap wears down. A cast that starts in touch is blocked in all directions.
     let mut push = Vec3::ZERO;
@@ -182,7 +183,8 @@ pub fn step(
             pos: pos + push.normalize() * max_push,
             vel: Vec3::ZERO,
             yaw: wrap_yaw(intent.yaw, state.yaw),
-            ..*state
+            grounded: was_grounded, // no probe this step: don't start a fall
+            ground_ref: None,
         };
     }
     pos += push;
