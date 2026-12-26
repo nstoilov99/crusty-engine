@@ -12,7 +12,7 @@
 
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
-use crate::text::TextRenderer;
+use crate::text::{Elide, TextRenderer};
 
 /// Borrowed drawing handle over a [`PaintCmd`] buffer plus the text renderer.
 /// Cheap to create; create one per drawing burst.
@@ -205,6 +205,12 @@ impl<'a> Painter<'a> {
     /// Measure `text` without drawing it.
     pub fn measure_text(&mut self, text: &str, size_px: f32, max_width: Option<f32>) -> Vec2 {
         self.text.measure(text, size_px, max_width)
+    }
+
+    /// `text` cut to fit `max_width` with an ellipsis; see
+    /// [`TextRenderer::elide`].
+    pub fn elide(&mut self, text: &str, size_px: f32, max_width: f32, from: Elide) -> String {
+        self.text.elide(text, size_px, max_width, from)
     }
 
     /// [`Painter::text`] with an explicit font family.

@@ -310,6 +310,29 @@ Gotchas:
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
+- **The bottom panel is a heuristic too.** `bottom_leaf` picks the leaf with the most of
+  Assets, Console and Profiler, and never one that also holds a document. Ctrl+Space
+  (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
+  keeps its tabs, order and split. `open_tab` on a folded tab unfolds it, and a tab dropped on the
+  dock never lands in a folded leaf. So `is_tab_open` (docked) and `is_tab_showing` (in front, not
+  folded) differ: the status bar chips and `toggle_panel` ask the second. The key acts in the main
+  window only, not in a torn-off one.
+- **`keymap::global_keys_free` is the one rule for a `Global` shortcut.** Ctrl+Space goes
+  through it; a new global key should too. The palette hotkey does not, since the palette opens over
+  a dialog (Quit over Save As). It takes plain facts (the game has
+  the keys, a tab drag, shortcut capture, the palette) and the gui `Context`, so the keymap depends
+  on no panel. Behind a menu, popup or dialog it is false (`Context::input_blocked_by_modal`,
+  which knows all three).
+- **A key that hides something calls `Context::drop_absent_focus`** at the end of that frame, or a
+  field in it keeps the keyboard. A click or Enter in the palette already releases it. Do not do it
+  every frame: lists skip the rows that are scrolled away, and a rename there would end.
+- **`Keymap::take_press` is for a shortcut that changes what is under the pointer.** It takes the
+  press out of the input, so the panel that appears does not act on it too, and ignores repeats.
+  It keeps to `dispatch`'s rules (`resolve` in `Global`, `Live` only), so it takes `Global` actions
+  only.
+- **A panel's minimum width beats its stored split.** `dock_crusty::min_panel_width` keeps the
+  Inspector and the graph Details at 280 px while their neighbours have room; the stored ratio is
+  not changed, so a wider window gives the user's own split back.
 - **The document strip is a heuristic, not an id.** `documents_leaf_index` picks the leaf holding
   the most document tabs (ties → first in traversal order); `active_document`, `reset` and the
   swap write-back all use it.
@@ -1052,15 +1075,18 @@ pub struct EntityRef {
   click-to-select: only the gizmo and the camera react.
 - **There is no raw mouse-look step.** A headless standalone run never
   captures the cursor, so raw motion would be ignored there.
-- **Open a document from the Assets tab.** `Click(widget: "status/Assets")`,
-  type part of the file name into `dock/assets/search`, then
+- **Open a document from the Assets tab.** It is in front in the Scene
+  layout, so do not click `status/Assets` first: that hides the panel. Type
+  part of the file name into `dock/assets/search`, then
   `DoubleClick` the asset. Assets and folders are named by their path
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
   `dock/assets/folders/graphs`. The tab is then
   `dock/graph:graphs|runner_demo.graph`; the input editors key theirs by
   the path from the working directory (`dock/ia:content|Shoot.inputaction`).
-  The command palette's "File: Open Scene" also opens the Assets tab, and
-  `status/Assets` closes a tab that is open.
+  The command palette's "File: Open Scene" also opens the Assets tab.
+- **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
+  to the row, or start with `Tap(key: Space, with: [ControlLeft])`, which
+  hides the panel.
 - **Graph nodes are `nodes/<title>`**, with `#2`, `#3` for a title another
   node has, counted in node-id order; titles are compared as the segments
   they become (`A/B` is `A|B`), and a node called `Foo#2` keeps its name.

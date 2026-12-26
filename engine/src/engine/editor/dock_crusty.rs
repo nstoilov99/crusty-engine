@@ -2,7 +2,8 @@
 //!
 //! Sits on top of crusty-gui's `DockNode`/`DockState`: stable string tab ids
 //! map 1:1 to [`EditorTab`], the layout persists as RON, and the default tree
-//! is `Hierarchy | Viewport+bottom | Inspector`.
+//! is `Hierarchy | Viewport | Inspector` over a bottom panel as wide as the
+//! window.
 //!
 //! # Layout profiles (per-document layouts)
 //!
@@ -23,7 +24,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::Label;
+use crusty_gui::widgets::{paint_chevron, ChevronDirection, Label};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -144,6 +145,30 @@ pub fn is_document_id(id: &str) -> bool {
     parse_tab(id).is_some_and(|t| is_document(&t))
 }
 
+/// The panels that share the bottom of the window, in the order of their tabs.
+pub const BOTTOM_PANELS: [EditorTab; 3] = [
+    EditorTab::AssetBrowser,
+    EditorTab::Console,
+    EditorTab::Profiler,
+];
+
+/// How much of the height the bottom panel leaves to the rest.
+const ABOVE_BOTTOM: f32 = 0.73;
+
+fn is_bottom_id(id: &str) -> bool {
+    parse_tab(id).is_some_and(|tab| BOTTOM_PANELS.contains(&tab))
+}
+
+/// The narrowest a panel is drawn while its neighbours have room to give
+/// ([`DockArea::min_panel_width`]). The property panels have rows that do not
+/// wrap: a label and three number fields.
+pub fn min_panel_width(tab: &str) -> f32 {
+    match parse_tab(tab) {
+        Some(EditorTab::Inspector | EditorTab::GraphDetails) => 280.0,
+        _ => 0.0,
+    }
+}
+
 /// Who gets the keys that act on a selection, such as Delete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyOwner {
@@ -208,18 +233,19 @@ pub fn default_tree(profile: LayoutProfile) -> DockNode {
     let leaf = |t: EditorTab| DockNode::leaf(tab_id(&t));
     let strip = |a: EditorTab, b: EditorTab| DockNode::tabs([tab_id(&a), tab_id(&b)]);
     match profile {
-        // Hierarchy (20%) | documents over Console/Profiler (75/25) | Inspector.
-        LayoutProfile::Scene => DockNode::split_h(
-            0.20,
-            leaf(EditorTab::Hierarchy),
+        // Hierarchy (17%) | documents (60%) | Inspector (23%), over a bottom
+        // panel as wide as the window.
+        LayoutProfile::Scene => DockNode::split_v(
+            ABOVE_BOTTOM,
             DockNode::split_h(
-                0.75,
-                DockNode::split_v(0.75, docs, strip(EditorTab::Console, EditorTab::Profiler)),
-                leaf(EditorTab::Inspector),
+                0.17,
+                leaf(EditorTab::Hierarchy),
+                DockNode::split_h(0.60 / 0.83, docs, leaf(EditorTab::Inspector)),
             ),
+            bottom_panel(),
         ),
         // Variables (18%) | documents over Assets/Console (57%) | Preview over
-        // Details (25%, split evenly). Wider than the Scene Inspector (20%)
+        // Details (25%, split evenly). Wider than the Scene Inspector (23%)
         // so the preview keeps a usable aspect.
         LayoutProfile::AnimGraph => DockNode::split_h(
             0.18,
@@ -238,8 +264,7 @@ pub fn default_tree(profile: LayoutProfile) -> DockNode {
                 ),
             ),
         ),
-        // Variables (18%) | documents over Assets/Console (62%) | Details (20%,
-        // the Scene Inspector's width).
+        // Variables (18%) | documents over Assets/Console (62%) | Details (20%).
         LayoutProfile::ScriptGraph => DockNode::split_h(
             0.18,
             leaf(EditorTab::GraphVariables),
@@ -262,6 +287,11 @@ pub fn default_tree(profile: LayoutProfile) -> DockNode {
             )
         }
     }
+}
+
+/// Assets, Console and Profiler as tabs of one leaf.
+fn bottom_panel() -> DockNode {
+    DockNode::tabs(BOTTOM_PANELS.map(|tab| tab_id(&tab)))
 }
 
 /// Crusty dock tree + per-frame drag/focus state, persisted together.
@@ -389,12 +419,15 @@ impl CrustyDockLayout {
     }
 
     /// Open a tab, or activate + focus it if present. Documents join the
-    /// document strip; side panels go into the smallest leaf.
+    /// document strip, Assets, Console and Profiler the bottom panel; other
+    /// side panels go into the smallest leaf.
     pub fn open_tab(&mut self, tab: EditorTab) {
         let id = tab_id(&tab);
         if !self.tree.contains_tab(&id) {
             if is_document(&tab) {
                 push_document(&mut self.tree, id.clone());
+            } else if is_bottom_id(&id) {
+                push_bottom(&mut self.tree, id.clone());
             } else {
                 self.tree.add_tab(id.clone());
             }
@@ -410,6 +443,58 @@ impl CrustyDockLayout {
 
     pub fn remove_tab(&mut self, tab: &EditorTab) -> bool {
         self.tree.close_tab(&tab_id(tab))
+    }
+
+    /// True when `tab` can be seen: in front, in a panel that is not hidden.
+    pub fn is_tab_showing(&self, tab: &EditorTab) -> bool {
+        self.tree.is_tab_showing(&tab_id(tab))
+    }
+
+    /// What a panel's button does: show the panel when it cannot be seen, and
+    /// put it away when it can. A bottom panel is hidden with its neighbours,
+    /// so that its place in the row survives; any other panel is closed.
+    pub fn toggle_panel(&mut self, tab: EditorTab) {
+        if !self.is_tab_showing(&tab) {
+            self.open_tab(tab);
+        } else if self.is_bottom_tab(&tab) {
+            self.toggle_bottom_panel();
+        } else {
+            self.remove_tab(&tab);
+        }
+    }
+
+    /// The tabs of the bottom panel; empty when none of them is docked.
+    pub fn bottom_tabs(&self) -> &[String] {
+        bottom_leaf(&self.tree).map_or(&[], |leaf| &leaf.tabs)
+    }
+
+    /// True for a tab that hides together with the bottom panel.
+    pub fn is_bottom_tab(&self, tab: &EditorTab) -> bool {
+        self.bottom_tabs().contains(&tab_id(tab))
+    }
+
+    pub fn is_bottom_panel_showing(&self) -> bool {
+        bottom_leaf(&self.tree).is_some_and(|leaf| !leaf.collapsed)
+    }
+
+    /// Hide the bottom panel, or show it. When there is none, its tabs open
+    /// along the bottom of the window, except one that is docked with a
+    /// document.
+    pub fn toggle_bottom_panel(&mut self) {
+        let Some(leaf) = bottom_leaf_mut(&mut self.tree) else {
+            let closed = BOTTOM_PANELS.map(|tab| tab_id(&tab)).into_iter();
+            let closed: Vec<_> = closed.filter(|t| !self.tree.contains_tab(t)).collect();
+            if !closed.is_empty() {
+                split_off_bottom(&mut self.tree, DockNode::tabs(closed));
+            }
+            return;
+        };
+        leaf.collapsed = !leaf.collapsed;
+        // Keys must not act on a panel nobody can see.
+        if leaf.collapsed {
+            let hidden = |tab: &String| leaf.tabs.contains(tab);
+            self.state.focused_tab = self.state.focused_tab.take().filter(|t| !hidden(t));
+        }
     }
 
     /// The scene id of the focused viewport tab, if a viewport has focus.
@@ -508,6 +593,49 @@ fn documents_leaf_index(tree: &DockNode) -> Option<usize> {
 fn documents_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
     let mut index = documents_leaf_index(tree)?;
     leaf_mut(tree, &mut index)
+}
+
+/// The bottom panel: the leaf holding the most of [`BOTTOM_PANELS`] (ties →
+/// first in traversal order), wherever it is docked. Never one that holds a
+/// document too: hiding the panel must not hide the scene.
+fn bottom_leaf(tree: &DockNode) -> Option<&Leaf> {
+    let panels = |leaf: &Leaf| leaf.tabs.iter().filter(|t| is_bottom_id(t)).count();
+    let mut leaves = Vec::new();
+    collect_leaves(tree, &mut leaves);
+    leaves.retain(|leaf| panels(leaf) > 0 && !leaf.tabs.iter().any(|t| is_document_id(t)));
+    // `max_by_key` takes the last of equals.
+    leaves.into_iter().rev().max_by_key(|leaf| panels(leaf))
+}
+
+fn bottom_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
+    let tab = bottom_leaf(tree)?.tabs.first()?.clone();
+    tab_leaf_mut(tree, &tab)
+}
+
+/// Add one of [`BOTTOM_PANELS`] to the bottom panel, which is made when none
+/// of them is docked.
+fn push_bottom(tree: &mut DockNode, id: String) {
+    match bottom_leaf_mut(tree) {
+        Some(leaf) => {
+            // At its own place in the row.
+            let place = |id: &str| BOTTOM_PANELS.iter().position(|tab| tab_id(tab) == id);
+            let after = |t: &String| place(t).is_some_and(|p| Some(p) > place(&id));
+            let at = leaf.tabs.iter().position(after).unwrap_or(leaf.tabs.len());
+            leaf.insert_active(at, id);
+        }
+        None => split_off_bottom(tree, DockNode::leaf(id)),
+    }
+}
+
+/// Put `panel` along the bottom of the whole window.
+fn split_off_bottom(tree: &mut DockNode, panel: DockNode) {
+    let above = std::mem::replace(tree, DockNode::tabs([]));
+    let empty = matches!(&above, DockNode::Leaf(leaf) if leaf.tabs.is_empty());
+    *tree = if empty {
+        panel
+    } else {
+        DockNode::split_v(ABOVE_BOTTOM, above, panel)
+    };
 }
 
 /// Every document tab in the live tree: the strip's own first (in strip
@@ -731,13 +859,10 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     resp.clicked
 }
 
-/// Eye button at the right end of `slot`'s tab bar — hides the leaf's tab
-/// strip (restored via the corner triangle). Returns true on click.
-pub fn hide_tabs_button(
-    ui: &mut Ui,
-    slot: &TabBarSlot,
-    icons: &HashMap<String, crusty_gui::paint::TextureId>,
-) -> bool {
+/// Button at the right end of `slot`'s tab bar — hides the leaf's tab strip
+/// (restored via the corner triangle). A chevron, since the eye means an
+/// entity is visible, in the Hierarchy. Returns true on click.
+pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     let bar = slot.bar_rect;
     let size = Vec2::new(26.0, 24.0);
     let rect = Rect::from_min_size(
@@ -763,14 +888,59 @@ pub fn hide_tabs_button(
     let tint = if resp.hovered {
         style.palette.text
     } else {
-        style.palette.text_disabled
+        style.palette.text_secondary
     };
-    if let Some(&tex) = icons.get("visible") {
-        super::icons::paint_icon(ui, tex, rect.center(), 16.0, tint);
-    }
+    // Stroked like a section's: a filled triangle opens a list.
+    paint_chevron(
+        ui.painter().paint_mut(),
+        rect.center(),
+        4.0,
+        1.5,
+        ChevronDirection::Up,
+        tint,
+    );
     if resp.hovered {
         crusty_gui::widgets::show_tooltip_for(ui, rect, "Hide tabs");
     }
+    resp.clicked
+}
+
+/// "Hide" and its key at the right end of the bottom panel's tab bar, where
+/// another leaf has [`hide_tabs_button`]. Returns true on click.
+pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) -> bool {
+    const LABEL: &str = "Hide";
+    let chord = chord.unwrap_or_default();
+    let style = ui.style();
+    let font = style.fonts.small;
+    let label_w = ui.painter().measure_text(LABEL, font, None).x;
+    let chord_w = ui.painter().measure_text(chord, font, None).x;
+    let gap = if chord.is_empty() { 0.0 } else { 8.0 };
+    let bar = slot.bar_rect;
+    let size = Vec2::new(8.0 + label_w + gap + chord_w + 8.0, 24.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(bar.max.x - 4.0 - size.x, bar.center().y - size.y * 0.5),
+        size,
+    );
+    // Don't draw over the tabs when the strip is packed.
+    if rect.min.x < slot.end_x + 4.0 {
+        return false;
+    }
+    let resp = ui.named(DOCK_SCOPE, |ui| {
+        ui.name_next("hide bottom panel");
+        ui.interact(Id::ROOT.with("dock_hide_bottom_panel"), rect)
+    });
+    if resp.hovered {
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
+        let tip = "Hide this panel. Its buttons in the status bar bring it back.";
+        crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
+    }
+    let y = rect.center().y - font * 1.25 * 0.5;
+    let at = Pos2::new(rect.min.x + 8.0, y);
+    ui.painter().text(at, LABEL, font, style.palette.text, None);
+    let at = Pos2::new(at.x + label_w + gap, y);
+    let dim = style.palette.text_secondary;
+    ui.painter().text(at, chord, font, dim, None);
     resp.clicked
 }
 
@@ -895,9 +1065,10 @@ pub fn missing_document_panel(ui: &mut Ui, what: &str, key: &str, reason: Option
 }
 
 /// Re-dock a tab returning from a float window: documents rejoin the
-/// document strip; panels go to the least-crowded leaf that hosts no
-/// viewport, so they don't cover the scene view (falls back to
-/// `DockNode::add_tab` when every leaf holds a viewport).
+/// document strip and Assets, Console and Profiler the bottom panel; other
+/// panels go to the least-crowded leaf that hosts no viewport, so they don't
+/// cover the scene view (falls back to `DockNode::add_tab` when every leaf
+/// holds a viewport).
 pub fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) {
     let tab = tab.into();
     if tree.contains_tab(&tab) {
@@ -905,6 +1076,10 @@ pub fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) 
     }
     if is_document_id(&tab) {
         push_document(tree, tab);
+        return;
+    }
+    if is_bottom_id(&tab) {
+        push_bottom(tree, tab);
         return;
     }
     fn smallest_non_viewport(node: &mut DockNode) -> Option<&mut Leaf> {
@@ -920,10 +1095,7 @@ pub fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) 
         }
     }
     match smallest_non_viewport(tree) {
-        Some(leaf) => {
-            leaf.tabs.push(tab);
-            leaf.active = leaf.tabs.len() - 1;
-        }
+        Some(leaf) => leaf.push_active(tab),
         None => tree.add_tab(tab),
     }
 }
@@ -1034,14 +1206,15 @@ mod tests {
         assert_eq!(tabs(below), bottom);
         assert_eq!(tabs(details), ["graph_details"]);
 
-        // Scene: Hierarchy (20%) | docs over Console/Profiler | Inspector (20%).
+        // Scene: Hierarchy (17%) | docs | Inspector (23%), over
+        // Assets/Console/Profiler across the whole width.
         let t = default_tree(LayoutProfile::Scene);
-        let (hier, rest) = split(&t, H, 0.20);
+        let (above, below) = split(&t, V, 0.73);
+        assert_eq!(tabs(below), ["assets", "console", "profiler"]);
+        let (hier, rest) = split(above, H, 0.17);
         assert_eq!(tabs(hier), ["hierarchy"]);
-        let (center, inspector) = split(rest, H, 0.75);
-        let (docs, below) = split(center, V, 0.75);
+        let (docs, inspector) = split(rest, H, 0.60 / 0.83);
         assert_eq!(tabs(docs), [DOCUMENTS_TAB]);
-        assert_eq!(tabs(below), ["console", "profiler"]);
         assert_eq!(tabs(inspector), ["inspector"]);
 
         // Embedded-panel documents: docs over Assets/Console only.
@@ -1055,6 +1228,118 @@ mod tests {
             assert_eq!(tabs(docs), [DOCUMENTS_TAB]);
             assert_eq!(tabs(below), bottom);
         }
+    }
+
+    #[test]
+    fn the_bottom_panel_hides_and_comes_back_as_it_was() {
+        let mut layout = CrustyDockLayout::new();
+        layout.open_tab(EditorTab::Console);
+        let shown = ron_of(&layout.tree);
+
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_tab_showing(&EditorTab::Console));
+        assert!(layout.is_tab_open(&EditorTab::Console), "only hidden");
+        assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+        // Delete must not reach a panel nobody can see.
+        assert_eq!(layout.state.focused_tab, None);
+
+        // It is saved hidden, and a file from before has it showing.
+        let text = ron::to_string(&layout).unwrap();
+        let back = CrustyDockLayout::from_ron(&text).unwrap();
+        assert!(!back.is_tab_showing(&EditorTab::Console));
+        let older = text.replace(",collapsed:true", "");
+        assert_ne!(older, text);
+        let back = CrustyDockLayout::from_ron(&older).unwrap();
+        assert!(back.is_tab_showing(&EditorTab::Console));
+
+        layout.toggle_bottom_panel();
+        assert_eq!(ron_of(&layout.tree), shown);
+    }
+
+    #[test]
+    fn hiding_the_bottom_panel_leaves_the_focus_elsewhere_alone() {
+        let mut layout = CrustyDockLayout::new();
+        layout.state.focused_tab = Some("viewport:0".into());
+        layout.toggle_bottom_panel();
+        assert_eq!(layout.state.focused_tab.as_deref(), Some("viewport:0"));
+    }
+
+    #[test]
+    fn a_panel_button_shows_the_panel_or_puts_it_away() {
+        let mut layout = CrustyDockLayout::new();
+        let showing =
+            |layout: &CrustyDockLayout| BOTTOM_PANELS.map(|tab| layout.is_tab_showing(&tab));
+        assert_eq!(showing(&layout), [true, false, false]);
+        // Behind another tab: to the front.
+        layout.toggle_panel(EditorTab::Console);
+        assert_eq!(showing(&layout), [false, true, false]);
+        // In front: the whole panel goes, and no tab closes.
+        layout.toggle_panel(EditorTab::Console);
+        assert_eq!(showing(&layout), [false; 3]);
+        assert_eq!(layout.bottom_tabs(), ["assets", "console", "profiler"]);
+        // Hidden: any of its buttons brings it back with that tab.
+        layout.toggle_panel(EditorTab::Profiler);
+        assert_eq!(showing(&layout), [false, false, true]);
+        // A panel with a place of its own closes.
+        layout.toggle_panel(EditorTab::Inspector);
+        assert!(!layout.is_tab_open(&EditorTab::Inspector));
+    }
+
+    #[test]
+    fn assets_opens_beside_the_console_and_never_over_the_hierarchy() {
+        // The Scene layout before the bottom panel, as users have it saved.
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::split_h(
+            0.20,
+            DockNode::leaf("hierarchy"),
+            DockNode::split_v(
+                0.75,
+                DockNode::leaf("viewport:0"),
+                DockNode::tabs(["console".into(), "profiler".into()]),
+            ),
+        );
+        layout.open_tab(EditorTab::AssetBrowser);
+        assert_eq!(layout.bottom_tabs(), ["assets", "console", "profiler"]);
+
+        // With none of them docked, the first one gets the full width.
+        for tab in BOTTOM_PANELS {
+            layout.remove_tab(&tab);
+        }
+        assert!(layout.bottom_tabs().is_empty());
+        redock_tab(&mut layout.tree, "assets");
+        let DockNode::Split(root) = &layout.tree else {
+            panic!("expected a split, got {:?}", layout.tree)
+        };
+        assert_eq!(leaf_tabs(&root.second, "assets").unwrap().0, ["assets"]);
+
+        // And the key brings all three back when all are closed.
+        layout.remove_tab(&EditorTab::AssetBrowser);
+        layout.toggle_bottom_panel();
+        assert_eq!(layout.bottom_tabs(), ["assets", "console", "profiler"]);
+        assert!(layout.is_tab_showing(&EditorTab::AssetBrowser));
+    }
+
+    #[test]
+    fn a_leaf_with_a_document_is_never_the_bottom_panel() {
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::tabs(["viewport:0".into(), "console".into()]);
+        layout.toggle_bottom_panel();
+        assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+        // The others open below it; the one beside the scene stays one.
+        assert_eq!(layout.bottom_tabs(), ["assets", "profiler"]);
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_bottom_panel_showing());
+        assert!(layout.is_tab_open(&EditorTab::Console));
+    }
+
+    #[test]
+    fn the_bottom_panel_shows_with_another_panel_in_front_too() {
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::tabs(["console".into(), "hierarchy".into()]);
+        tab_leaf_mut(&mut layout.tree, "hierarchy").unwrap().active = 1;
+        assert!(layout.is_bottom_panel_showing());
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_bottom_panel_showing());
     }
 
     #[test]

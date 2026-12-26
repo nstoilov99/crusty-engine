@@ -155,6 +155,14 @@ pub const fn plugins_category() -> usize {
     PLUGINS_CAT
 }
 
+/// Category index of Project Settings ▸ Physics.
+fn physics_category() -> usize {
+    PROJECT_CATS
+        .iter()
+        .position(|(name, _)| *name == "Physics")
+        .unwrap_or(0)
+}
+
 /// Category index of Editor Preferences ▸ Keyboard Shortcuts — what the Edit
 /// menu's `Keyboard Shortcuts…` row opens. Looked up by label so inserting a
 /// category above it cannot silently point the menu somewhere else.
@@ -216,6 +224,13 @@ impl SettingsState {
         self.prefs_search.clear();
     }
 
+    /// Open Project Settings at Physics, whatever was searched for before.
+    pub fn open_physics(&mut self) {
+        self.project_open = true;
+        self.project_cat = physics_category();
+        self.project_search.clear();
+    }
+
     pub fn new(prefs: EditorPrefs, project: ProjectConfig, vsync: VSyncMode) -> Self {
         Self {
             prefs_applied: prefs.clone(),
@@ -252,6 +267,12 @@ impl SettingsState {
     /// prefs change (window edits and menu play-settings edits alike).
     pub fn mark_prefs_dirty(&mut self) {
         self.prefs_dirty_at = Some(crate::engine::utils::clock::now());
+    }
+
+    /// True while a row of Keyboard Shortcuts waits for its new key, which
+    /// must not also do what it is bound to now.
+    pub fn is_capturing_shortcut(&self) -> bool {
+        self.keybind_capture.is_some()
     }
 
     /// Restart the `keymap.ron` autosave debounce.
@@ -1226,6 +1247,8 @@ fn wire_preview(ui: &mut Ui, prefs: &super::graph_prefs::WirePrefs) {
 
 pub fn editor_prefs_window(ui: &mut Ui, state: &mut SettingsState, keymap: &mut Keymap) {
     if !state.prefs_open {
+        // Closed with the mouse while a row waited for its key.
+        state.keybind_capture = None;
         return;
     }
     let mut open = true;
@@ -1298,6 +1321,9 @@ pub fn editor_prefs_window(ui: &mut Ui, state: &mut SettingsState, keymap: &mut 
             // handful, so it filters itself instead of going through
             // `setting_row`'s per-label match.
             let show_keys = filter.active() || selected == keys_cat;
+            if !show_keys {
+                state.keybind_capture = None;
+            }
             let mut keymap_changed = false;
             {
                 let prefs = &mut state.prefs;
@@ -2599,6 +2625,20 @@ mod tests {
     use super::super::graph_prefs::WirePrefs;
     use super::*;
     use crusty_gui::math::Pos2;
+
+    /// A search left from before would hide the page it opens at.
+    #[test]
+    fn opening_physics_clears_the_search() {
+        let mut state = SettingsState::new(
+            EditorPrefs::default(),
+            ProjectConfig::default(),
+            VSyncMode::default(),
+        );
+        state.project_search = "Name".into();
+        state.open_physics();
+        assert!(state.project_open && state.project_search.is_empty());
+        assert_eq!(PROJECT_CATS[state.project_cat].0, "Physics");
+    }
 
     fn route_sample(i: usize, style: WireStyle) -> Vec<Pos2> {
         let prefs = WirePrefs {

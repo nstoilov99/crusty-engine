@@ -2,7 +2,6 @@
 // open it, frame a pipeline node, then open the state machine that feeds
 // the pipeline and frame one of its states.
 (steps: [
-    (frame: 3, do: Click(widget: "status/Assets")),
     (frame: 8, do: Click(widget: "dock/assets/search")),
     (frame: 12, do: Type("locomotion_demo.animgraph")),
     (frame: 14, do: DoubleClick(widget: "dock/assets/items/graphs|locomotion_demo.animgraph")),

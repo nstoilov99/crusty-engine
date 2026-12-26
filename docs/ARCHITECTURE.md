@@ -320,14 +320,14 @@ profile remembers its own splits and panels; gotchas in `docs/KNOWLEDGE.md` ▸ 
 Scene (default)                          AnimGraph (default)
 ┌──────────┬───────────────┬──────────┐  ┌─────────┬────────────────┬───────────┐
 │Hierarchy │  documents    │Inspector │  │Variables│   documents    │  Preview  │
-│   20%    │  (viewports…) │   20%    │  │   18%   │   (graphs…)    │           │
-│          ├───────────────┤          │  │         ├────────────────┼───────────┤
-│          │Console|Profil.│          │  │         │Assets | Console│  Details  │
-└──────────┴───────────────┴──────────┘  └─────────┴────────────────┴───────────┘
+│   17%    │  (viewports…) │   23%    │  │   18%   │   (graphs…)    │           │
+├──────────┴───────────────┴──────────┤  │         ├────────────────┼───────────┤
+│     Assets | Console | Profiler     │  │         │Assets | Console│  Details  │
+└─────────────────────────────────────┘  └─────────┴────────────────┴───────────┘
 ```
 
-`ScriptGraph` is Variables 18% | documents 62% | Details 20% (Details alone on the right, at the
-Inspector's width); `BlendSpace`, `Curve` and `Mesh` are documents over Assets | Console (those
+`ScriptGraph` is Variables 18% | documents 62% | Details 20% (Details alone on the
+right); `BlendSpace`, `Curve` and `Mesh` are documents over Assets | Console (those
 tabs embed their own details/preview).
 
 ### Graph side panels

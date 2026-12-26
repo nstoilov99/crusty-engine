@@ -122,12 +122,22 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
+    /// Was an [`Order::Modal`] area drawn last frame? Areas are known only
+    /// once drawn, so this is one frame behind; read through
+    /// [`Context::input_blocked_by_modal`](super::Context::input_blocked_by_modal).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    modal_window_open: bool,
     /// Is the focused widget a *text* field? `focused_widget` alone can't say —
     /// buttons and sliders take focus too — and single-key shortcuts must not
     /// fire mid-typing. Text widgets set this every frame they hold focus;
     /// cleared at `begin_frame`, so it is always one frame's truth.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub text_focus: bool,
+    /// `text_focus` of the frame before, for a host that asks before the
+    /// widgets are drawn; read through
+    /// [`Context::text_was_focused`](super::Context::text_was_focused).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(super) text_focus_before: bool,
     /// Set by a popup child (e.g. `SelectableValue` inside a `ComboBox`
     /// dropdown) to ask its parent popup to close on the current frame.
     /// Cleared at the start of every frame.
@@ -227,6 +237,12 @@ impl Memory {
         if let Some((id, _)) = self.focusable.iter().find(|(_, s)| *s == Some(scope)) {
             self.focused_widget = Some(*id);
         }
+    }
+
+    /// See [`Context::drop_absent_focus`](super::Context::drop_absent_focus).
+    pub(super) fn drop_absent_focus(&mut self) {
+        let drawn = |id: &Id| self.focusable.iter().any(|(i, _)| i == id);
+        self.focused_widget = self.focused_widget.filter(drawn);
     }
 
     pub fn get_or_default(&mut self, id: Id) -> &mut WidgetMemory {
@@ -341,6 +357,10 @@ impl Memory {
             .all(|a| a.z <= area.z)
     }
 
+    pub(super) fn modal_window_open(&self) -> bool {
+        self.modal_window_open
+    }
+
     /// Topmost interactable area at `pointer` using last-frame rects, or
     /// the front-most modal when the pointer is outside every modal-or-
     /// higher area (a modal blocks everything below it). `None` means the
@@ -407,11 +427,13 @@ impl Memory {
         self.focusable.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
-        self.text_focus = false;
+        self.text_focus_before = std::mem::take(&mut self.text_focus);
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }
+        self.modal_window_open = false;
         for area in self.areas.values_mut() {
+            self.modal_window_open |= area.seen_this_frame && area.order == Order::Modal;
             area.seen_this_frame = false;
         }
         for entry in self.data.values_mut() {

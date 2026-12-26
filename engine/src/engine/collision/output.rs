@@ -25,11 +25,21 @@ pub fn scene_stem(scene_relative: &str) -> String {
         .unwrap_or_else(|| scene_relative.to_string())
 }
 
-/// Cooked-collision output directory for a scene under the active content
-/// root. `None` if no content root has been initialized.
+/// Content-relative directory of a scene's cooked collision. `None` for a path
+/// whose stem names no directory of its own: a cook replaces its directory, which
+/// would then be another scene's, one that holds every scene's, or all content.
+/// Those are no stem, `.` and `..`, and a stem that ends in a dot or a space, which
+/// Windows drops: it opens `demo.` as `demo`.
+pub fn collision_dir_rel(scene_relative: &str) -> Option<String> {
+    let stem = Path::new(scene_relative).file_stem()?.to_str()?;
+    (!stem.ends_with(['.', ' '])).then(|| format!("collision/{stem}"))
+}
+
+/// [`collision_dir_rel`] under the active content root; `None` too when no
+/// content root has been initialized.
 pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
-    asset_source::content_root_path()
-        .map(|root| root.join("collision").join(scene_stem(scene_relative)))
+    let own = collision_dir_rel(scene_relative)?;
+    asset_source::content_root_path().map(|root| root.join(own))
 }
 
 /// Headless model resolution for cooking: content-relative `mesh_path` →
@@ -153,8 +163,10 @@ pub fn cook_is_current(scene_relative: &str) -> bool {
     let Some(hash) = scene_content_hash(scene_relative) else {
         return false;
     };
-    let manifest_rel = format!("collision/{}/manifest.ron", scene_stem(scene_relative));
-    let Ok(text) = asset_source::read_string(&manifest_rel) else {
+    let Some(dir) = collision_dir_rel(scene_relative) else {
+        return false;
+    };
+    let Ok(text) = asset_source::read_string(&format!("{dir}/manifest.ron")) else {
         return false;
     };
     let Ok(m) = ron::from_str::<CollisionManifest>(&text) else {
@@ -169,6 +181,7 @@ pub fn cook_is_current(scene_relative: &str) -> bool {
 /// Returns (chunk count, cook warnings). Used by build/export paths that must
 /// guarantee current collision before packing.
 pub fn cook_scene_headless(scene_relative: &str) -> Result<(usize, Vec<String>), String> {
+    let hash = scene_content_hash(scene_relative);
     let mut world = crate::engine::ecs::World::new();
     crate::engine::scene::scene_serializer::load_scene(&mut world, scene_relative)
         .map_err(|e| format!("load '{scene_relative}': {e}"))?;
@@ -176,9 +189,12 @@ pub fn cook_scene_headless(scene_relative: &str) -> Result<(usize, Vec<String>),
     let cells = manifest_cell_sources(scene_relative);
     let mut loader = load_model_from_content;
     let mut cooked = super::cook::cook_scene(&world, &stem, &cells, &mut loader);
-    cooked.manifest.scene_hash = scene_content_hash(scene_relative).unwrap_or(0);
+    if scene_content_hash(scene_relative) != hash {
+        return Err(format!("'{scene_relative}' changed while it was cooked"));
+    }
+    cooked.manifest.scene_hash = hash.unwrap_or(0);
     let dir = collision_dir_for_scene(scene_relative)
-        .ok_or_else(|| "no content root initialized".to_string())?;
+        .ok_or_else(|| "no content root, or a scene with no name".to_string())?;
     write_cooked_scene(&dir, &cooked).map_err(|e| format!("write '{}': {e}", dir.display()))?;
     Ok((cooked.chunks.len(), cooked.warnings))
 }
@@ -207,6 +223,25 @@ mod tests {
     fn scene_stem_strips_dir_and_extension() {
         assert_eq!(scene_stem("scenes/main.scene"), "main");
         assert_eq!(scene_stem("demo.scene"), "demo");
+    }
+
+    #[test]
+    fn a_scene_with_no_name_has_no_directory_of_its_own() {
+        for nameless in [
+            "",
+            "/",
+            "..",
+            "scenes/..scene",
+            "scenes/...scene",
+            "scenes/demo..scene",
+            "scenes/demo .scene",
+        ] {
+            assert_eq!(super::collision_dir_rel(nameless), None, "{nameless}");
+        }
+        assert_eq!(
+            super::collision_dir_rel("scenes/a.b.scene").as_deref(),
+            Some("collision/a.b")
+        );
     }
 
     #[test]

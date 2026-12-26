@@ -37,6 +37,7 @@ pub enum EditorAction {
     ToggleAssetBrowser,
     ToggleConsole,
     ToggleProfiler,
+    ToggleBottomPanel,
     ResetLayoutToDefault,
     SwitchDensity(Density),
     ToggleDevShowcase,

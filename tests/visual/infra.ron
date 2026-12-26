@@ -78,6 +78,15 @@
         replay: "tests/visual/replays/dock_move.replay.ron",
         size: (1280, 720),
     ),
+    // Hide and show the panel along the bottom: by key and by chip.
+    (
+        name: "bottom_panel",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 58,
+        replay: "tests/visual/replays/bottom_panel.replay.ron",
+        size: (1280, 720),
+    ),
     // Walk forward and jump.
     (
         name: "locomotion_walk",

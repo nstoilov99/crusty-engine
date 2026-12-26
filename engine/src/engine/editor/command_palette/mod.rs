@@ -143,6 +143,12 @@ impl CommandRegistry {
                 EditorAction::ToggleProfiler,
             ),
             Command::new(
+                "view.toggle_bottom_panel",
+                "View: Toggle Bottom Panel",
+                EditorAction::ToggleBottomPanel,
+            )
+            .with_keywords(["drawer", "assets", "console", "profiler"]),
+            Command::new(
                 "view.reset_layout",
                 "View: Reset Layout",
                 EditorAction::ResetLayoutToDefault,

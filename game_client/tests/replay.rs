@@ -200,7 +200,7 @@ mod editor {
             ),
             (
                 "assert",
-                "AssertWidget(widget: \"dock/tabs/console\", checked: false)",
+                "AssertWidget(widget: \"dock/tabs/assets\", checked: false)",
                 "checked is true, not false",
             ),
         ] {
@@ -281,7 +281,6 @@ mod editor {
         const GRAPH: &str = "graph:graphs|runner_demo.graph";
         let steps = format!(
             "(steps: [
-            (frame: 3, do: Click(widget: \"status/Assets\")),
             {open}
             (frame: 26, do: AssertWidget(widget: \"dock/tabs/graph_variables\")),
             (frame: 27, do: MoveTo(Widget(\"dock/tabs/{GRAPH}\"))),
@@ -363,17 +362,18 @@ mod editor {
             "dock/tabs/hierarchy",
             "dock/tabs/inspector/close",
             "dock/split/hierarchy+viewport:0",
+            "dock/split/hierarchy+assets",
+            "dock/assets/search",
+            "dock/inspector/Scene/Gravity/Change…",
             "dock/hierarchy/add",
             "dock/hierarchy/search",
             "dock/hierarchy/entities/Player",
-            "dock/hierarchy/entities/Player/expand",
-            "dock/hierarchy/entities/Player/visible",
+            "dock/hierarchy/entities/Floor/visible",
             "dock/viewport:0/view",
             "dock/viewport:0/translate",
             "dock/viewport:0/grid snap/value",
-            "dock/console/Errors",
-            "dock/console/command",
-            "dock/hide tabs/console",
+            "dock/hide tabs/viewport:0",
+            "dock/hide bottom panel",
         ] {
             assert!(
                 paths.contains(&known),
@@ -381,17 +381,17 @@ mod editor {
             );
         }
         // Each entry says what it is and where.
-        let player = tree["widgets"]
+        let floor = tree["widgets"]
             .as_array()
             .expect("widgets")
             .iter()
-            .find(|w| w["path"] == "dock/hierarchy/entities/Player")
+            .find(|w| w["path"] == "dock/hierarchy/entities/Floor")
             .expect("the row");
-        assert_eq!(player["kind"], "tree_node");
-        assert_eq!(player["text"], "Player");
-        assert_eq!(player["checked"], false);
-        assert_eq!(player["visible"], true);
-        assert_eq!(player["rect"].as_array().map(Vec::len), Some(4));
+        assert_eq!(floor["kind"], "tree_node");
+        assert_eq!(floor["text"], "Floor");
+        assert_eq!(floor["checked"], false);
+        assert_eq!(floor["visible"], true);
+        assert_eq!(floor["rect"].as_array().map(Vec::len), Some(4));
     }
 
     /// The Inspector fills when an entity is selected: its rows are named
@@ -403,12 +403,20 @@ mod editor {
         }
         let tree = dump(
             "dump-selected",
-            "12",
-            Some("(steps: [(frame: 3, do: Click(widget: \"dock/hierarchy/entities/Player\"))])"),
+            "14",
+            // Without the bottom panel every row of the Hierarchy is in view.
+            Some(
+                "(steps: [
+                (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+                (frame: 5, do: Click(widget: \"dock/hierarchy/entities/Player\")),
+            ])",
+            ),
         );
         assert_every_widget_is_named(&tree);
         let paths = paths(&tree);
         for known in [
+            "dock/hierarchy/entities/Player/expand",
+            "dock/hierarchy/entities/Player/visible",
             "dock/inspector/filter",
             "dock/inspector/Transform",
             "dock/inspector/Transform/Position/x",
@@ -425,24 +433,30 @@ mod editor {
         }
     }
 
-    /// The Profiler is in the default layout, behind the Console tab.
+    /// The Console and the Profiler are in the default layout, behind the
+    /// Assets tab.
     #[test]
-    fn the_profiler_tab_of_the_default_layout_is_named_too() {
+    fn the_tabs_behind_assets_are_named_too() {
         if vulkan_support().is_none() {
             return;
         }
-        let tree = dump(
-            "dump-profiler",
-            "10",
-            Some("(steps: [(frame: 3, do: Click(widget: \"dock/tabs/profiler\"))])"),
-        );
-        assert_every_widget_is_named(&tree);
-        let paths = paths(&tree);
-        for known in ["dock/profiler/pause", "dock/profiler/frame history"] {
-            assert!(
-                paths.contains(&known),
-                "no widget '{known}' among {paths:#?}"
-            );
+        for (tab, known) in [
+            ("console", ["dock/console/Errors", "dock/console/command"]),
+            (
+                "profiler",
+                ["dock/profiler/pause", "dock/profiler/frame history"],
+            ),
+        ] {
+            let steps = format!("(steps: [(frame: 3, do: Click(widget: \"dock/tabs/{tab}\"))])");
+            let tree = dump(&format!("dump-{tab}"), "10", Some(&steps));
+            assert_every_widget_is_named(&tree);
+            let paths = paths(&tree);
+            for known in known {
+                assert!(
+                    paths.contains(&known),
+                    "no widget '{known}' among {paths:#?}"
+                );
+            }
         }
     }
 
@@ -459,9 +473,8 @@ mod editor {
             "70",
             Some(
                 "(steps: [
-                (frame: 3, do: Click(widget: \"status/Assets\")),
-                // The tab opens beside the Hierarchy: make room for its toolbar.
-                (frame: 6, do: Drag(from: Widget(\"dock/split/hierarchy+viewport:0\"), to: At(700, 300))),
+                // Room for every folder.
+                (frame: 6, do: Drag(from: Widget(\"dock/split/hierarchy+assets\"), to: At(640, 250))),
                 (frame: 14, do: AssertNamed),
                 (frame: 15, do: Click(widget: \"dock/assets/folders/Content/expand\")),
                 (frame: 19, do: Click(widget: \"dock/assets/folders/graphs\")),
@@ -532,7 +545,6 @@ mod editor {
         const TAB: &str = "dock/graph:graphs|runner_demo.graph";
         let steps = format!(
             "(steps: [
-            (frame: 3, do: Click(widget: \"status/Assets\")),
             {open}
             (frame: 26, do: AssertNamed),
             // Variables: a row, its details, the add menu and a draft.
@@ -593,7 +605,6 @@ mod editor {
         const TAB: &str = "dock/graph:graphs|runner_demo.graph";
         let steps = format!(
             "(steps: [
-            (frame: 3, do: Click(widget: \"status/Assets\")),
             {open}
             (frame: 26, do: Click(widget: \"{TAB}/nodes/For Loop\")),
             (frame: 30, do: Tap(key: KeyF, with: [ControlLeft])),
@@ -625,7 +636,6 @@ mod editor {
         const TAB: &str = "dock/graph:graphs|locomotion_demo.animgraph";
         let steps = format!(
             "(steps: [
-            (frame: 3, do: Click(widget: \"status/Assets\")),
             {open}
             (frame: 26, do: AssertNamed),
             (frame: 26, do: AssertWidget(widget: \"{TAB}/params/speed\", value: \"0\")),
@@ -741,7 +751,6 @@ mod editor {
             };
             let steps = format!(
                 "(steps: [
-                (frame: 3, do: Click(widget: \"status/Assets\")),
                 {open}
                 (frame: 26, do: AssertNamed),
                 {steps}
@@ -766,6 +775,8 @@ mod editor {
             "34",
             Some(
                 "(steps: [
+                // Room for both lists.
+                (frame: 0, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 3, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
                 (frame: 9, do: Type(\"Open Settings\")),
                 (frame: 12, do: Tap(key: Enter)),
@@ -951,6 +962,8 @@ mod editor {
                 (frame: 8, do: AssertNamed),
                 (frame: 8, do: AssertWidget(widget: \"dock/tabs/console/context/Close\")),
                 (frame: 9, do: Tap(key: Escape)),
+                // Without the bottom panel every row of the Hierarchy is in view.
+                (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 21, do: Click(widget: \"menu/play settings\")),
                 (frame: 26, do: AssertNamed),
                 (frame: 26, do: AssertWidget(widget: \"menu/play settings/Mode\")),
@@ -1019,7 +1032,9 @@ mod editor {
             *frame += 1;
         };
         let mut steps = String::from(
-            "(frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
+            // Without the bottom panel every row of the Hierarchy is in view.
+            "(frame: 0, do: Tap(key: Space, with: [ControlLeft])),
+             (frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
              (frame: 8, do: AssertNamed),
              (frame: 9, do: Click(widget: \"dock/inspector/Mesh Renderer/Mesh\")),
              (frame: 15, do: AssertNamed),

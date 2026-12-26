@@ -426,6 +426,15 @@ impl Context {
         !self.modals.is_empty()
     }
 
+    /// May a global shortcut not fire because something modal is in the way?
+    /// True for an open menu or popup ([`modal_any_open`](Self::modal_any_open))
+    /// and for a modal window ([`Order::Modal`](crate::layer::Order::Modal))
+    /// drawn last frame. The one query for "is the user in a dialog".
+    #[inline]
+    pub fn input_blocked_by_modal(&self) -> bool {
+        self.modal_any_open() || self.memory.modal_window_open()
+    }
+
     /// Is `p` inside any open transient surface?
     #[inline]
     pub fn modal_contains(&self, p: Pos2) -> bool {
@@ -469,6 +478,22 @@ impl Context {
     #[inline]
     pub fn text_focused(&self) -> bool {
         self.memory.text_focus
+    }
+
+    /// Take the keyboard from a widget that was not drawn this frame. Call it
+    /// at the end of a frame in which a key hid something; a click takes the
+    /// keyboard away by itself. Not done on every frame: a list does not draw
+    /// the rows that are scrolled away, and a rename there goes on.
+    pub fn drop_absent_focus(&mut self) {
+        self.memory.drop_absent_focus();
+    }
+
+    /// Did a text field hold the keyboard last frame? For a question asked
+    /// before this frame's widgets are drawn, when
+    /// [`text_focused`](Self::text_focused) is not known yet.
+    #[inline]
+    pub fn text_was_focused(&self) -> bool {
+        self.memory.text_focus_before
     }
 
     /// Ask the host to repaint immediately (an animation is running).

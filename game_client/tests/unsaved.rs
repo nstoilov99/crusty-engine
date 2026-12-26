@@ -21,8 +21,7 @@ const EXIT: [&str; 2] = [
     r#"Click(widget: "menu/File")"#,
     r#"Click(widget: "menu/File/Exit")"#,
 ];
-const OPEN_THE_CURVE: [&str; 4] = [
-    r#"Click(widget: "status/Assets")"#,
+const OPEN_THE_CURVE: [&str; 3] = [
     r#"Click(widget: "dock/assets/search")"#,
     r#"Type("duck_hop")"#,
     r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
@@ -134,7 +133,6 @@ fn closing_an_unsaved_mesh_editor_asks_first() {
     run(
         &dir,
         &[
-            r#"Click(widget: "status/Assets")"#,
             r#"DoubleClick(widget: "dock/assets/items/Defeated.mesh")"#,
             r#"Click(widget: "dock/mesh:Defeated.mesh/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
             r#"Click(widget: "dock/tabs/mesh:Defeated.mesh/close")"#,
@@ -197,7 +195,6 @@ fn exit_in_the_middle_of_a_drag_saves_it() {
         let item = file.replace('/', "|");
         let (_, name) = file.split_once('/').expect("a folder");
         let steps = [
-            r#"Click(widget: "status/Assets")"#,
             r#"Click(widget: "dock/assets/search")"#,
             &format!("Type({name:?})"),
             &format!("DoubleClick(widget: \"dock/assets/items/{item}\")"),
@@ -312,7 +309,6 @@ fn a_scene_saved_under_another_spelling_opens_in_its_own_tab() {
             r#"Tap(key: Enter)"#,
             r#"Click(widget: "Save Scene As/Replace")"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
-            r#"Click(widget: "status/Assets")"#,
             r#"Click(widget: "dock/assets/search")"#,
             r#"Type("main")"#,
             r#"DoubleClick(widget: "dock/assets/items/scenes|main.scene")"#,
@@ -398,7 +394,6 @@ fn exit_asks_about_unsaved_animation_markers() {
     }
     let dir = project("unsaved-markers", &["Defeated.anim"]);
     let steps = [
-        r#"Click(widget: "status/Assets")"#,
         r#"DoubleClick(widget: "dock/assets/items/Defeated.anim")"#,
         r#"Click(widget: "Anim Events/Add Marker")"#,
         OPEN_THE_PALETTE,
@@ -423,7 +418,6 @@ fn a_scene_that_does_not_load_keeps_its_file() {
     let broken = "(version: \"1.0\", name: \"Broken\", entities: [";
     std::fs::write(dir.join("content/scenes/broken.scene"), broken).expect("writable");
     let steps = [
-        r#"Click(widget: "status/Assets")"#,
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("broken")"#,
         r#"DoubleClick(widget: "dock/assets/items/scenes|broken.scene")"#,

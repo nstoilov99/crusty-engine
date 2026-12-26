@@ -2,6 +2,8 @@
 // from its own column to under the Inspector, and a replay that selects an
 // entity and reads the Inspector does not notice.
 (steps: [
+    // Without the bottom panel every row of the Hierarchy is in view.
+    (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
     (frame: 5, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 10, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
     (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
