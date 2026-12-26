@@ -51,9 +51,10 @@
         name: "bench_100k",
         scene: "scenes/bench/bench.scene",
         preset: "floor",
-        frames: 960,
+        // The whole path in a third of the frames: one takes 80 ms.
+        frames: 320,
         camera_path: Some("benchmarks/bench_100k.camera.ron"),
-        args: ["--bench-world", "100000"],
+        args: ["--bench-world", "100000", "--dt", "0.05"],
     ),
     // The same without a single instance: what a frame costs before it draws
     // anything.
