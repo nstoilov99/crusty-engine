@@ -14,7 +14,7 @@ use rust_engine::engine::ecs::components::{
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::math::{Aabb, Frustum};
+use rust_engine::engine::math::Aabb;
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
@@ -179,11 +179,7 @@ pub fn prepare_mesh_data(
     // previous occupant — is marked done via fence reclaim or guard).
     skinning.begin_frame(frame_number);
 
-    let view_matrix = renderer.camera_3d.view_matrix();
-    let projection_matrix = renderer.camera_3d.projection_matrix();
-    let view_projection = projection_matrix * view_matrix;
-
-    let camera_frustum = Frustum::from_view_projection(view_projection);
+    let camera_frustum = renderer.camera_3d.frustum();
 
     // Phase 1: one DrawRecord per (entity, submesh). Palette writes happen
     // here, in entity iteration order — the ring's upload gate (R6) keys on

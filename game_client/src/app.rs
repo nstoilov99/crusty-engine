@@ -1966,11 +1966,10 @@ impl App {
         // viewport camera during render; absent ⇒ machines run at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
-            use rust_engine::engine::math::Frustum;
             let cam = &self.core.renderer.camera_3d;
             self.core.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: Frustum::from_view_projection(cam.view_projection_matrix()),
+                frustum: cam.frustum(),
             });
         }
 
