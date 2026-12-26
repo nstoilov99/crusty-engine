@@ -4,7 +4,6 @@
 //! `<x>_<y>.ccol` files plus a `manifest.ron`. The directory is owned by the
 //! cooker and fully replaced on each cook.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,21 +25,21 @@ pub fn scene_stem(scene_relative: &str) -> String {
         .unwrap_or_else(|| scene_relative.to_string())
 }
 
-/// Cooked-collision output directory for a scene under the active content
-/// root. `None` if no content root has been initialized, and for a path whose
-/// stem names no directory of its own: a cook replaces its directory, which would
-/// then be another scene's, one that holds every scene's, or all content. Those are
-/// no stem, `.` and `..`, and a stem that ends in a dot or a space, which Windows
-/// drops: it opens `demo.` as `demo`.
-pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
-    let own = own_directory(scene_relative)?;
-    asset_source::content_root_path().map(|root| root.join("collision").join(own))
+/// Content-relative directory of a scene's cooked collision. `None` for a path
+/// whose stem names no directory of its own: a cook replaces its directory, which
+/// would then be another scene's, one that holds every scene's, or all content.
+/// Those are no stem, `.` and `..`, and a stem that ends in a dot or a space, which
+/// Windows drops: it opens `demo.` as `demo`.
+pub fn collision_dir_rel(scene_relative: &str) -> Option<String> {
+    let stem = Path::new(scene_relative).file_stem()?.to_str()?;
+    (!stem.ends_with(['.', ' '])).then(|| format!("collision/{stem}"))
 }
 
-fn own_directory(scene_relative: &str) -> Option<&OsStr> {
-    let stem = Path::new(scene_relative).file_stem()?;
-    let last = stem.as_encoded_bytes().last();
-    (!matches!(last, Some(b'.' | b' '))).then_some(stem)
+/// [`collision_dir_rel`] under the active content root; `None` too when no
+/// content root has been initialized.
+pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
+    let own = collision_dir_rel(scene_relative)?;
+    asset_source::content_root_path().map(|root| root.join(own))
 }
 
 /// Headless model resolution for cooking: content-relative `mesh_path` →
@@ -164,8 +163,10 @@ pub fn cook_is_current(scene_relative: &str) -> bool {
     let Some(hash) = scene_content_hash(scene_relative) else {
         return false;
     };
-    let manifest_rel = format!("collision/{}/manifest.ron", scene_stem(scene_relative));
-    let Ok(text) = asset_source::read_string(&manifest_rel) else {
+    let Some(dir) = collision_dir_rel(scene_relative) else {
+        return false;
+    };
+    let Ok(text) = asset_source::read_string(&format!("{dir}/manifest.ron")) else {
         return false;
     };
     let Ok(m) = ron::from_str::<CollisionManifest>(&text) else {
@@ -235,11 +236,11 @@ mod tests {
             "scenes/demo..scene",
             "scenes/demo .scene",
         ] {
-            assert_eq!(super::own_directory(nameless), None, "{nameless}");
+            assert_eq!(super::collision_dir_rel(nameless), None, "{nameless}");
         }
         assert_eq!(
-            super::own_directory("scenes/a.b.scene"),
-            Some("a.b".as_ref())
+            super::collision_dir_rel("scenes/a.b.scene").as_deref(),
+            Some("collision/a.b")
         );
     }
 

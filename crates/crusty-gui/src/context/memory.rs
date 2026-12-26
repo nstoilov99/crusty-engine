@@ -239,11 +239,8 @@ impl Memory {
         }
     }
 
-    /// Take the keyboard from a widget that was not drawn this frame. Call it
-    /// at the end of a frame in which a key hid something; a click takes the
-    /// keyboard away by itself. Not done on every frame: a list does not draw
-    /// the rows that are scrolled away, and a rename there goes on.
-    pub fn drop_absent_focus(&mut self) {
+    /// See [`Context::drop_absent_focus`](super::Context::drop_absent_focus).
+    pub(super) fn drop_absent_focus(&mut self) {
         let drawn = |id: &Id| self.focusable.iter().any(|(i, _)| i == id);
         self.focused_widget = self.focused_widget.filter(drawn);
     }

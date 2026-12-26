@@ -10,6 +10,7 @@
 //! back into the active slots.
 
 use super::{CommandHistory, Selection};
+use crate::engine::collision::output::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use hecs::Entity;
 use serde::{Deserialize, Serialize};
@@ -72,12 +73,13 @@ impl SaveAsDialog {
     }
 
     /// Content-relative path of the scene file the filename stands for;
-    /// `None` while it is blank or ends in a dot: `..` names a directory, and
-    /// Windows drops the dot of `demo.`, so its files would be `demo`'s.
+    /// `None` while it is blank, or has no collision directory of its own
+    /// ([`collision_dir_rel`]).
     pub fn relative_path(&self) -> Option<String> {
         let name = self.filename.trim();
         let file = name.rsplit(['/', '\\']).next()?;
-        (!file.is_empty() && !file.ends_with('.')).then(|| format!("scenes/{name}.scene"))
+        let path = format!("scenes/{name}.scene");
+        (!file.is_empty() && collision_dir_rel(&path).is_some()).then_some(path)
     }
 
     /// The conflict to show; another filename puts it aside.

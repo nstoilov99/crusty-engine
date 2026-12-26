@@ -260,7 +260,7 @@ fn a_hidden_widget_loses_focus_on_request_only() {
 
     // Hidden: the host takes the keyboard from it.
     ctx.begin_frame(input_at(0.2, vec![]));
-    ctx.memory.drop_absent_focus();
+    ctx.drop_absent_focus();
     let out = ctx.end_frame();
     assert_eq!(ctx.memory.focused_widget, None);
     assert!(!out.wants_keyboard);

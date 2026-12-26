@@ -145,8 +145,8 @@ pub fn is_document_id(id: &str) -> bool {
     parse_tab(id).is_some_and(|t| is_document(&t))
 }
 
-/// The panels that share the bottom of the window.
-const BOTTOM_PANELS: [EditorTab; 3] = [
+/// The panels that share the bottom of the window, in the order of their tabs.
+pub const BOTTOM_PANELS: [EditorTab; 3] = [
     EditorTab::AssetBrowser,
     EditorTab::Console,
     EditorTab::Profiler,

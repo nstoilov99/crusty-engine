@@ -12,7 +12,7 @@ use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{active_camera, Camera, Transform};
+use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
@@ -4798,7 +4798,7 @@ impl App {
                 }
                 if toggled {
                     // A field in the hidden panel must not keep the keyboard.
-                    ui.ctx_mut().memory.drop_absent_focus();
+                    ui.ctx_mut().drop_absent_focus();
                 }
             });
             if save_as_cancel {
@@ -8220,7 +8220,7 @@ impl App {
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
 
-        let Some(entity) = active_camera(world) else {
+        let Some(entity) = rust_engine::engine::camera::active_camera(world) else {
             return;
         };
         let Ok(camera) = world.get::<&Camera>(entity) else {

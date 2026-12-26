@@ -34,8 +34,8 @@ use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
-    active_camera, Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name,
-    ParticleEffect, PointLight, SpawnShape, Transform, UpdateModule,
+    Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
+    PointLight, SpawnShape, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
 use crate::engine::scene::serialize_entity_to_string;
@@ -268,7 +268,7 @@ fn render_scene_settings(
                 file => row_path(ui, file),
             });
 
-            let camera = active_camera(world).map(|entity| {
+            let camera = crate::engine::camera::active_camera(world).map(|entity| {
                 let name = world.get::<&Name>(entity).ok().map(|n| n.0.clone());
                 (entity, name)
             });

@@ -11,7 +11,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 
-use super::dock_crusty::CrustyDockLayout;
+use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::theme::EditorTheme;
 use super::EditorTab;
 
@@ -53,13 +53,13 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     // ── panel toggle chips (icon + label, per the mockup). The last flag
     // says whether the icon has colours of its own (`docs/editor-ui-style.md`
     // ▸ Drawing an icon in a panel); the others take the text colour.
-    let chips = [
-        // In the order of the tabs above them.
-        (EditorTab::AssetBrowser, "Assets", "grid-view", false),
-        (EditorTab::Console, "Console", "list-view", false),
-        (EditorTab::Profiler, "Profiler", "profiler", true),
-    ];
-    for (tab, label, icon, own_colors) in chips {
+    for tab in BOTTOM_PANELS {
+        let (label, icon, own_colors) = match tab {
+            EditorTab::AssetBrowser => ("Assets", "grid-view", false),
+            EditorTab::Console => ("Console", "list-view", false),
+            EditorTab::Profiler => ("Profiler", "profiler", true),
+            _ => unreachable!("a bottom panel without a chip"),
+        };
         let errors = if tab == EditorTab::Console {
             ctx.error_count
         } else {

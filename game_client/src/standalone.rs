@@ -7,7 +7,7 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{active_camera, Camera, Transform};
+use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
@@ -641,7 +641,7 @@ impl StandaloneApp {
         width: f32,
         height: f32,
     ) {
-        let Some(entity) = active_camera(world) else {
+        let Some(entity) = rust_engine::engine::camera::active_camera(world) else {
             return;
         };
         let Ok(camera) = world.get::<&Camera>(entity) else {

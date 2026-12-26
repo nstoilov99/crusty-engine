@@ -14,6 +14,7 @@ use std::time::Duration;
 use super::components::{AudioBus, AudioEmitter, AudioListener};
 use super::engine::AudioEngine;
 use crate::engine::assets::AssetManager;
+use crate::engine::camera::active_camera;
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{Camera, Transform};
@@ -182,19 +183,15 @@ impl System for AudioSystem {
 
             // 2. Fallback: use the active Camera (like Unreal's default behavior)
             if !found {
-                for (_entity, (transform, camera)) in world.query::<(&Transform, &Camera)>().iter()
-                {
-                    if !camera.active {
-                        continue;
-                    }
+                let camera = active_camera(world);
+                if let Some(transform) = camera.and_then(|c| world.get::<&Transform>(c).ok()) {
                     Self::extract_listener_transform(
-                        transform,
+                        &transform,
                         &mut listener_pos,
                         &mut listener_fwd,
                         &mut listener_up,
                     );
                     found = true;
-                    break;
                 }
             }
 

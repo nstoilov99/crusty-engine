@@ -310,7 +310,7 @@ Gotchas:
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
-- **The bottom panel is a heuristic too.** `bottom_leaf_index` picks the leaf with the most of
+- **The bottom panel is a heuristic too.** `bottom_leaf` picks the leaf with the most of
   Assets, Console and Profiler, and never one that also holds a document. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
   keeps its tabs, order and split. `open_tab` on a folded tab unfolds it, and a tab dropped on the
@@ -323,7 +323,7 @@ Gotchas:
   the keys, a tab drag, shortcut capture, the palette) and the gui `Context`, so the keymap depends
   on no panel. Behind a menu, popup or dialog it is false (`Context::input_blocked_by_modal`,
   which knows all three).
-- **A key that hides something calls `Memory::drop_absent_focus`** at the end of that frame, or a
+- **A key that hides something calls `Context::drop_absent_focus`** at the end of that frame, or a
   field in it keeps the keyboard. A click or Enter in the palette already releases it. Do not do it
   every frame: lists skip the rows that are scrolled away, and a rename there would end.
 - **`Keymap::take_press` is for a shortcut that changes what is under the pointer.** It takes the

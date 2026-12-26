@@ -16,7 +16,7 @@ use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::Vec3;
 
-use super::output::scene_stem;
+use super::output::{collision_dir_rel, scene_stem};
 use crate::engine::assets::asset_source;
 use crate::engine::debug_draw::DebugDrawBuffer;
 
@@ -110,7 +110,6 @@ impl CollisionWorld {
         let start = std::time::Instant::now();
         self.clear();
         let stem = scene_stem(scene_relative);
-        let manifest_rel = format!("collision/{stem}/manifest.ron");
 
         let disabled = |reason: String| CollisionLoadReport {
             loaded: 0,
@@ -120,6 +119,12 @@ impl CollisionWorld {
             elapsed_ms: 0.0,
         };
 
+        let Some(dir) = collision_dir_rel(scene_relative) else {
+            return disabled(format!(
+                "'{scene_relative}' has no collision directory of its own — collision disabled"
+            ));
+        };
+        let manifest_rel = format!("{dir}/manifest.ron");
         if !asset_source::exists(&manifest_rel) {
             return disabled(format!(
                 "no cooked collision for '{stem}' (missing {manifest_rel}) — collision disabled"

@@ -480,6 +480,14 @@ impl Context {
         self.memory.text_focus
     }
 
+    /// Take the keyboard from a widget that was not drawn this frame. Call it
+    /// at the end of a frame in which a key hid something; a click takes the
+    /// keyboard away by itself. Not done on every frame: a list does not draw
+    /// the rows that are scrolled away, and a rename there goes on.
+    pub fn drop_absent_focus(&mut self) {
+        self.memory.drop_absent_focus();
+    }
+
     /// Did a text field hold the keyboard last frame? For a question asked
     /// before this frame's widgets are drawn, when
     /// [`text_focused`](Self::text_focused) is not known yet.
