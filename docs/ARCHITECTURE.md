@@ -1505,7 +1505,7 @@ session, stays in Edit mode, and takes its scene from `--scene`.
 `cargo xtask verify` runs every visual scenario as a headless run and
 compares what it captured with committed goldens. It is how a change to
 rendering or to the editor is checked on a machine with no GPU, and the
-Linux CI job runs it on every PR.
+Linux CI job runs it on a PR labelled `run-ci`.
 
 ```text
 tests/visual/<track>.ron ──► scenario::load_all ──► one build per feature set
@@ -1632,7 +1632,10 @@ thread asks the window (`core::swapchain::window_extent`) and remakes the
 swapchain if the two really differ (`outgrown` in `render_thread.rs`).
 
 **On both systems in CI.** The Linux and the Windows job each end with
-`cargo xtask verify` and `cargo xtask smoke`, both on Mesa's lavapipe.
+`cargo xtask verify` and `cargo xtask smoke`, both on Mesa's lavapipe. The
+jobs are in `.github/workflows/ci.yml`; `ci-label.yml` starts them for the
+`run-ci` label, and `one-commit-labels.yml` takes that label and `gpu-check`
+off when a PR gets a new commit.
 
 | | Linux job | Windows job |
 |---|---|---|
@@ -1674,7 +1677,7 @@ cargo xtask bench ──► one release build of the standalone client
 | Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
-| The GPU job | `.github/workflows/gpu.yml`, `gpu-label.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
+| The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
 `--timings`, `--preset`, `--camera-path`, `--bench-world` and `--offset` work
 in the standalone build and with `--headless` only.

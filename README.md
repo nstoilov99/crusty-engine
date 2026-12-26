@@ -23,7 +23,7 @@ cargo run -p game_client -- --import-anim <src.fbx> <out.anim> --import-scale 0.
 cargo xtask bench                                                    # frame times against the baseline (docs/FLAGS.md)
 ```
 
-Full local CI gate (what GitHub Actions runs): `pwsh scripts/ci_local.ps1`
+Full local CI gate (what GitHub Actions runs on a PR labelled `run-ci`): `pwsh scripts/ci_local.ps1`
 or `bash scripts/ci_local.sh`; `-Quick` / `--quick` for check + clippy + fmt.
 
 Multiplayer: `cargo xtask host` starts a local server and prints how to join

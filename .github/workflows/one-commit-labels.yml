@@ -1,7 +1,7 @@
-# Takes the `gpu-check` label off a PR when it gets a new commit. The label
-# asks for one commit to be measured (gpu.yml), so it must not seem to cover
-# the next.
-name: GPU label
+# Takes the `gpu-check` and `run-ci` labels off a PR when it gets a new commit.
+# Each asks for one commit to be checked (gpu.yml, ci-label.yml), so it must
+# not seem to cover the next.
+name: One-commit labels
 
 # GitHub skips this while the PR has a conflict, and the label then stays.
 # `pull_request_target` would run, but GitHub blocks it by default in public
@@ -15,11 +15,12 @@ permissions:
 
 jobs:
   remove:
-    name: Remove gpu-check
-    # A fork's token cannot edit labels, and gpu.yml ignores forks anyway.
+    name: Remove gpu-check and run-ci
+    # A fork's token cannot edit labels: take `run-ci` off a fork's PR by hand.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'gpu-check')
+      (contains(github.event.pull_request.labels.*.name, 'gpu-check') ||
+      contains(github.event.pull_request.labels.*.name, 'run-ci'))
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -29,6 +30,8 @@ jobs:
         run: |
           url="repos/$GITHUB_REPOSITORY/issues/$PR/labels"
           labels=$(gh api "$url" --jq '.[].name')
-          if grep -qx gpu-check <<<"$labels"; then
-            gh api -X DELETE "$url/gpu-check"
-          fi
+          for label in gpu-check run-ci; do
+            if grep -qx "$label" <<<"$labels"; then
+              gh api -X DELETE "$url/$label"
+            fi
+          done

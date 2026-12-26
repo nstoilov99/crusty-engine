@@ -29,9 +29,9 @@ comments, and a human merges from [Pyor](https://pyor.review) or GitHub.
    and the login in `.github/scripts/review-finished.sh`.
 6. **Install Pyor** (https://pyor.review/download) and connect this repository.
 7. **Protect main**: Settings > Rules > Rulesets > New branch ruleset, target
-   `main`, enable "Require a pull request before merging" and "Require status
-   checks to pass" with these four checks: `Windows`, `Linux`, `Design lint`
-   and `wasm32 (game_shared, graph interpreter)`. Leave required approvals at
+   `main`, enable "Require a pull request before merging". Do not make the CI
+   checks required: CI runs only for the `run-ci` label, so a PR without it
+   could never merge. Leave required approvals at
    0 while agents open PRs under your account: GitHub does not let an author
    approve their own PR, so one required approval would block every merge.
 
