@@ -5,13 +5,15 @@ use claw::{compile, Ty};
 
 const DOOR: &str = include_str!("../../../content/scripts/Door.claw");
 
+const LIB: &str = "--crate-type=cdylib";
+
 /// Build `source` with rustc, or fail with what it said.
-fn rustc(name: &str, source: &str, extra: &[&str]) {
+fn rustc(name: &str, source: &str, extra: &[&str]) -> std::path::PathBuf {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let (rs, out) = (dir.join(format!("{name}.rs")), dir.join(name));
     std::fs::write(&rs, source).unwrap();
     let r = std::process::Command::new("rustc")
-        .args(["--edition=2021", "--crate-type=cdylib"])
+        .arg("--edition=2021")
         .args(extra)
         .arg("-o")
         .args([&out, &rs])
@@ -22,6 +24,7 @@ fn rustc(name: &str, source: &str, extra: &[&str]) {
         "{name}: {}",
         String::from_utf8_lossy(&r.stderr)
     );
+    out
 }
 
 fn in_update(body: &str) -> String {
@@ -42,23 +45,23 @@ fn the_door_compiles_for_the_game_and_the_server() {
     assert_eq!(s.nodes[0].name, "Lock");
     assert_eq!(s.nodes[0].params, [("shut".to_string(), Ty::Bool)]);
     assert_eq!(s.edits.len(), 2);
-    assert!(s.server.contains("pub fn DoorHeight") && !s.server.contains("State"));
-    rustc("door_client", &s.client, &[]);
+    assert!(s.server.contains("as DoorHeight;") && !s.server.contains("State"));
+    rustc("door_client", &s.client, &[LIB]);
     rustc(
         "door_server",
         &s.server,
-        &["--target=wasm32-unknown-unknown"],
+        &[LIB, "--target=wasm32-unknown-unknown"],
     );
 }
 
 #[test]
 fn everything_the_language_has_reaches_rustc_intact() {
     let s = compile(include_str!("everything.claw")).unwrap_or_else(|e| panic!("{e:?}"));
-    rustc("everything", &s.client, &["-Dwarnings"]);
+    rustc("everything", &s.client, &[LIB, "-Dwarnings"]);
     rustc(
         "everything_server",
         &s.server,
-        &["-Dwarnings", "--target=wasm32-unknown-unknown"],
+        &[LIB, "-Dwarnings", "--target=wasm32-unknown-unknown"],
     );
 }
 
@@ -82,6 +85,8 @@ fn mistakes_name_their_line_and_the_way_out() {
         ("break;", 1, "inside a loop"),
         ("Print(\"x);", 1, "never closed"),
         ("n = 99999999999;", 1, "too large"),
+        ("n = 2147483648;", 1, "too large"),
+        ("int none = 1;", 1, "already taken"),
         ("a = #;", 1, "means nothing"),
         ("a = Next;", 1, "call it with"),
     ] {
@@ -99,6 +104,59 @@ fn mistakes_name_their_line_and_the_way_out() {
     assert!(missing[0].line == 3 && missing[0].message.contains("without returning"));
 }
 
+#[test]
+fn names_the_language_uses_are_refused() {
+    for source in [
+        "int while() { return 1; }",
+        "[Server] int match() { return 1; }",
+        "component T { Vec3 Position; }",
+        "component T { int none; }",
+    ] {
+        let e = compile(source).expect_err(source);
+        assert!(e[0].message.contains("already taken"), "{source}: {e:?}");
+    }
+}
+
+/// Runs what comes out, so that an answer that is wrong but builds shows.
+#[test]
+fn functions_compute_what_they_say() {
+    let mut source = String::new();
+    let mut checks = String::new();
+    for (i, (ty, code, rust)) in [
+        ("int", "return 2 + 3 * 4 - 1;", "13"),
+        ("int", "return 7 / -2 * 2;", "-6"),
+        ("int", "return -7 % 4;", "-3"),
+        ("int", "return -2147483648 - 1;", "i32::MAX"),
+        ("int", "return Abs(-2) + Min(3, -5);", "-3"),
+        ("int", "int a = 1; a -= 2 - 3; return a;", "2"),
+        ("float", "return 7 / 2 + 1 / 2.0;", "3.5"),
+        ("float", "return 10 - 4 - 3.0;", "3.0"),
+        ("float", "return -Clamp(5, 0, 2.5) * 2;", "-5.0"),
+        ("float", "return (float)(int)2.9;", "2.0"),
+        ("float", "Vec3 v = Vec3(3, 0, 4); v.X *= 2; v -= Vec3(6, 0, 0); return (v / 2).Length();", "2.0"),
+        ("bool", "return !false && 1 < 2 == true || Fail2();", "true"),
+        ("int", "int n = 0; for (int i = 0; i < 9; i++) { if (i % 2 == 0) continue; if (i > 6) break; n += i; } return n;", "9"),
+        ("int", "int n = 5; while (n > 1) n = n / 2; return n;", "1"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        source += &format!("[Shared] {ty} T{i}() {{ {code} }}\n");
+        checks += &format!("assert_eq!(s::T{i}(), {rust}, \"{{}}\", {code:?});\n");
+    }
+    source += "[Shared] bool Fail2() { Fail(\"not lazy\"); return true; }\n";
+    let script = compile(&source).unwrap_or_else(|e| panic!("{e:?}"));
+    let program = format!("mod s {{\n{}}}\nfn main() {{\n{checks}}}", script.server);
+    let exe = rustc("compute", &program, &["-Awarnings"]);
+    assert!(std::process::Command::new(exe).status().unwrap().success());
+}
+
+#[test]
+fn files_and_text_look_as_editors_write_them() {
+    let s = compile("\u{feff}component T { void Start() { Print($\"{{ {1} }}\"); } }\r\n").unwrap();
+    assert!(s.client.contains(r#"format!("{{ {} }}""#), "{}", s.client);
+}
+
 /// No input may crash the compiler: it runs inside the editor.
 #[test]
 fn damaged_source_is_an_error_and_never_a_panic() {
@@ -108,6 +166,12 @@ fn damaged_source_is_an_error_and_never_a_panic() {
         let long = format!("[Shared] int F() {{ return {}1; }}", link.repeat(50_000));
         assert!(compile(&long).is_err());
     }
+    // Long and deep at once: each alone is within its limit.
+    let mut both = "1".to_string();
+    for _ in 0..90 {
+        both = format!("({both}{})", "+1".repeat(190));
+    }
+    assert!(compile(&format!("[Shared] int F() {{ return {both}; }}")).is_err());
     let calls = format!("[Shared] int F() {{ return F{}; }}", "()".repeat(50_000));
     assert!(compile(&calls).is_err());
     let elses = format!(

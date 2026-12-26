@@ -88,6 +88,16 @@ const BUILTINS: [&str; 15] = [
     "Self",
 ];
 
+/// Words of the language, so no variable, field or function has their name.
+const WORDS: [&str; 15] = [
+    "if", "else", "while", "for", "break", "continue", "return", "true", "false", "none", "null",
+    "is", "var", "void", "public",
+];
+
+fn taken(name: &str) -> bool {
+    BUILTINS.contains(&name) || TYPES.contains(&name) || WORDS.contains(&name)
+}
+
 struct Gen<'a> {
     fields: HashMap<&'a str, Ty>,
     methods: HashMap<&'a str, Sig>,
@@ -159,6 +169,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
     }
 
     let (mut client_fns, mut server_fns) = (String::new(), String::new());
+    let mut exports = String::new();
     for f in &file.functions {
         let Some(realm) = g.functions.get(f.name.as_str()).map(|s| s.realm) else {
             continue;
@@ -170,6 +181,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         }
         if realm != Realm::Client {
             server_fns.push_str(&code);
+            let _ = writeln!(exports, "pub use script::f_{0} as {0};", f.name);
         }
     }
 
@@ -202,7 +214,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         "mod rt_core {{\n#![allow({allow})]\n{core}\n{helpers}}}\n\
          #[allow({allow})]\nmod script {{\nuse super::rt_core::*;\n\
          #[cold]\nfn fail(line: u32, why: String) -> ! {{ panic!(\"claw script, line {{line}}: {{why}}\") }}\n\
-         {server_fns}}}\npub use rt_core::Vec3;\npub use script::*;\n"
+         {server_fns}}}\npub use rt_core::Vec3;\n{exports}"
     );
     let component = file.component.as_ref().map(|c| c.name.clone());
     Ok(Script {
@@ -243,6 +255,9 @@ impl<'a> Gen<'a> {
     }
 
     fn field(&self, f: &FieldDecl) -> Res<Ty> {
+        if taken(&f.name) {
+            return err(f.line, format!("the name `{}` is already taken", f.name));
+        }
         for m in &f.marks {
             if m != "Edit" {
                 return err(f.line, format!("[{m}] cannot mark a field; [Edit] can"));
@@ -321,8 +336,7 @@ impl<'a> Gen<'a> {
     }
 
     fn declare(&mut self, f: &'a Function, sig: Res<Sig>, method: bool) {
-        let taken = BUILTINS.contains(&f.name.as_str())
-            || TYPES.contains(&f.name.as_str())
+        let taken = taken(&f.name)
             || self.functions.contains_key(f.name.as_str())
             || self.methods.contains_key(f.name.as_str())
             || RUST_WORDS.contains(&f.name.as_str());
@@ -383,7 +397,7 @@ impl<'a> Gen<'a> {
         let name = if method {
             format!("m_{}", f.name)
         } else {
-            f.name.clone()
+            format!("f_{}", f.name)
         };
         format!(
             "pub fn {name}({}) -> {} {{\n{}{tail}}}\n",
@@ -469,7 +483,12 @@ impl State {{
 fn new() -> Self {{ Self {{ {init} }} }}
 {methods}}}
 
-unsafe extern "C" fn init(at: *mut u8) {{ (at as *mut State).write(State::new()) }}
+unsafe extern "C" fn init(at: *mut u8) -> u32 {{
+    match std::panic::catch_unwind(State::new) {{
+        Ok(s) => {{ (at as *mut State).write(s); 0 }}
+        Err(e) => e.downcast::<Failure>().map_or(1, |f| f.0.max(1)),
+    }}
+}}
 
 unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
@@ -559,7 +578,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 format!("`{name}` already exists here; pick another name"),
             );
         }
-        if BUILTINS.contains(&name) || TYPES.contains(&name) {
+        if taken(name) {
             return err(line, format!("the name `{name}` is already taken"));
         }
         if let Some(s) = self.scopes.last_mut() {
@@ -627,12 +646,14 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 let new = if op.is_empty() {
                     convert(value, ty, line)?
                 } else {
+                    // Read first, as written: the value may change the place.
+                    let (before, _) = self.expr(target)?;
                     let (vcode, vty) = value;
-                    let r = binary(op, ("(*p)".into(), ty), ("v".into(), vty), line)?;
+                    let r = binary(op, ("a".into(), ty), ("v".into(), vty), line)?;
                     let code = convert(r, ty, line)?;
                     let _ = writeln!(
                         self.out,
-                        "{{ let v = {vcode}; let p = &mut {place}; *p = {code}; }}"
+                        "{{ let a = {before}; let v = {vcode}; let v = {code}; {place} = v; }}"
                     );
                     return Ok(false);
                 };
@@ -757,7 +778,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                     return err(p.line, "entities only exist inside a component");
                 }
                 self.bind(name, Ty::Entity, p.line)?;
-                let _ = writeln!(self.out, "if let Some(l_{name}) = cx.live({code}) {{");
+                let _ = writeln!(self.out, "if let Some(mut l_{name}) = cx.live({code}) {{");
             } else {
                 let v = self.expr(p)?;
                 if v.1 != Ty::Bool {
@@ -807,11 +828,12 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
     fn expr(&mut self, e: &Expr) -> Res<Typed> {
         let line = e.line;
         Ok(match &e.kind {
-            ExprKind::Int(v) => (format!("{v}i32"), Ty::Int),
+            // In parentheses, or `-2i32.wrapping_abs()` negates last.
+            ExprKind::Int(v) => (format!("({v}i32)"), Ty::Int),
             ExprKind::Float(v) if v.is_finite() => (format!("{v:?}f32"), Ty::Float),
             ExprKind::Float(_) => return err(line, "this number is too large for a float"),
             ExprKind::Bool(v) => (v.to_string(), Ty::Bool),
-            ExprKind::None => ("None".into(), Ty::MaybeEntity),
+            ExprKind::None => ("None::<Entity>".into(), Ty::MaybeEntity),
             ExprKind::Str(parts) => {
                 let (mut pattern, mut args) = (String::new(), String::new());
                 for p in parts {
@@ -874,7 +896,9 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
 
     fn name(&mut self, n: &str, line: u32) -> Res<Typed> {
         if let Some(ty) = self.local(n) {
-            return Ok((format!("l_{n}"), ty));
+            // Every value is a copy; text is the only one Rust would move.
+            let copy = if ty == Ty::Text { ".clone()" } else { "" };
+            return Ok((format!("l_{n}{copy}"), ty));
         }
         if self.in_component {
             if let Some(ty) = self.fields.get(n) {
@@ -950,7 +974,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 names.insert(0, "cx".into());
                 format!("self.m_{name}")
             } else {
-                format!("self::{name}")
+                format!("self::f_{name}")
             };
             return Ok((
                 format!("({{ {lets}{target}({}) }})", names.join(", ")),
@@ -1047,12 +1071,12 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
     }
 }
 
-/// Function names that Rust would refuse as they stand.
-const RUST_WORDS: [&str; 36] = [
+/// Function names that Rust would refuse, where the server calls them.
+const RUST_WORDS: [&str; 43] = [
     "as", "async", "await", "const", "crate", "dyn", "enum", "extern", "fn", "impl", "in", "let",
     "loop", "match", "mod", "move", "mut", "pub", "ref", "self", "static", "struct", "super",
     "trait", "type", "unsafe", "use", "where", "yield", "abstract", "become", "box", "do", "final",
-    "gen", "try",
+    "gen", "try", "Self", "macro", "override", "priv", "typeof", "unsized", "virtual",
 ];
 
 fn count(name: &str, wanted: usize, given: usize, line: u32) -> Res<()> {

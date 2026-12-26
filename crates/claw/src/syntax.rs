@@ -5,12 +5,17 @@ use crate::Error;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
     Ident(String),
-    Int(i32),
+    /// Up to 2147483648, which only fits with a `-` before it.
+    Int(u32),
     Float(f32),
     /// Literal pieces and, between them, the source of each `{expression}`.
     Str(Vec<StrPart>),
     Sym(&'static str),
     End,
+}
+
+fn too_large(number: &str, line: u32) -> Error {
+    Error::new(line, format!("{number} is too large for an int"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,7 +30,8 @@ const SYMBOLS: [&str; 34] = [
 ];
 
 fn lex(src: &str, first_line: u32) -> Result<Vec<(Tok, u32)>, Error> {
-    let s: Vec<char> = src.chars().collect();
+    // Some Windows editors start a file with a byte order mark.
+    let s: Vec<char> = src.trim_start_matches('\u{feff}').chars().collect();
     let (mut i, mut line, mut out) = (0, first_line, Vec::new());
     while i < s.len() {
         let c = s[i];
@@ -78,11 +84,10 @@ fn lex(src: &str, first_line: u32) -> Result<Vec<(Tok, u32)>, Error> {
                 if float {
                     Tok::Float(text.parse().map_err(|_| Error::new(line, "bad number"))?)
                 } else {
-                    Tok::Int(
-                        text.parse().map_err(|_| {
-                            Error::new(line, format!("{text} is too large for an int"))
-                        })?,
-                    )
+                    match text.parse() {
+                        Ok(v) if v <= i32::MIN.unsigned_abs() => Tok::Int(v),
+                        _ => return Err(too_large(&text, line)),
+                    }
                 },
                 line,
             ));
@@ -103,6 +108,10 @@ fn lex(src: &str, first_line: u32) -> Result<Vec<(Tok, u32)>, Error> {
                             Some(c @ ('"' | '\\')) => *c,
                             _ => return Err(Error::new(line, "unknown `\\` escape in text")),
                         });
+                        i += 2;
+                    }
+                    Some(c @ ('{' | '}')) if interpolated && s.get(i + 1) == Some(c) => {
+                        text.push(*c);
                         i += 2;
                     }
                     Some('{') if interpolated => {
@@ -228,6 +237,8 @@ pub fn parse(src: &str) -> Result<File, Error> {
         toks: lex(src, 1)?,
         at: 0,
         depth: 0,
+        links: 0,
+        in_expr: false,
     };
     let mut file = File::default();
     while p.peek() != &Tok::End {
@@ -267,6 +278,8 @@ pub fn parse_expr(src: &str, line: u32) -> Result<Expr, Error> {
         toks: lex(src, line)?,
         at: 0,
         depth: 0,
+        links: 0,
+        in_expr: false,
     };
     let e = p.expr()?;
     match p.peek() {
@@ -278,12 +291,16 @@ pub fn parse_expr(src: &str, line: u32) -> Result<Expr, Error> {
 /// Deep enough for people, shallow enough for the stack.
 const MAX_DEPTH: u32 = 100;
 /// The same for `a + b + c + …`, which grows a tree without recursing here.
+/// Counted over a whole expression, or long chains nest in one another.
 const MAX_CHAIN: u32 = 200;
 
 struct Parser {
     toks: Vec<(Tok, u32)>,
     at: usize,
     depth: u32,
+    /// Operators, members and calls so far in the outermost expression.
+    links: u32,
+    in_expr: bool,
 }
 
 impl Parser {
@@ -561,7 +578,23 @@ impl Parser {
     }
 
     fn expr(&mut self) -> Result<Expr, Error> {
-        self.deeper(|p| p.binary(0))
+        let outer = std::mem::replace(&mut self.in_expr, true);
+        if !outer {
+            self.links = 0;
+        }
+        let r = self.deeper(|p| p.binary(0));
+        self.in_expr = outer;
+        r
+    }
+    fn link(&mut self) -> Result<(), Error> {
+        self.links += 1;
+        if self.links > MAX_CHAIN {
+            return Err(Error::new(
+                self.line(),
+                "this expression is too long; split it up",
+            ));
+        }
+        Ok(())
     }
     fn binary(&mut self, level: usize) -> Result<Expr, Error> {
         const LEVELS: [&[&str]; 6] = [
@@ -576,17 +609,10 @@ impl Parser {
             return self.unary();
         };
         let mut left = self.binary(level + 1)?;
-        let mut links = 0;
         'more: loop {
-            links += 1;
-            if links > MAX_CHAIN {
-                return Err(Error::new(
-                    self.line(),
-                    "this expression is too long; split it up",
-                ));
-            }
             let line = self.line();
             if level == 3 && self.eat_ident("is") {
+                self.link()?;
                 let ty = self.ident("a type")?;
                 let name = self.ident("a name for the value")?;
                 left = Expr {
@@ -597,6 +623,7 @@ impl Parser {
             }
             for &op in *ops {
                 if self.eat(op) {
+                    self.link()?;
                     let right = self.binary(level + 1)?;
                     left = Expr {
                         line,
@@ -613,6 +640,13 @@ impl Parser {
     }
     fn unary_inner(&mut self) -> Result<Expr, Error> {
         let line = self.line();
+        if let (Tok::Sym("-"), &Tok::Int(v)) = (self.peek(), self.peek_at(1)) {
+            self.at += 2;
+            return Ok(Expr {
+                line,
+                kind: ExprKind::Int(0i32.wrapping_sub_unsigned(v)),
+            });
+        }
         for op in ["-", "!"] {
             if self.eat(op) {
                 return Ok(Expr {
@@ -633,15 +667,17 @@ impl Parser {
             }
         }
         let mut e = self.atom()?;
-        for _ in 0..MAX_CHAIN {
+        loop {
             let line = self.line();
             if self.eat(".") {
+                self.link()?;
                 let name = self.ident("a member name")?;
                 e = Expr {
                     line,
                     kind: ExprKind::Member(Box::new(e), name),
                 };
             } else if self.eat("(") {
+                self.link()?;
                 let mut args = Vec::new();
                 while !self.eat(")") {
                     if !args.is_empty() {
@@ -657,15 +693,13 @@ impl Parser {
                 return Ok(e);
             }
         }
-        Err(Error::new(
-            self.line(),
-            "this expression is too long; split it up",
-        ))
     }
     fn atom(&mut self) -> Result<Expr, Error> {
         let line = self.line();
         let kind = match self.peek().clone() {
-            Tok::Int(v) => ExprKind::Int(v),
+            Tok::Int(v) => {
+                ExprKind::Int(i32::try_from(v).map_err(|_| too_large(&v.to_string(), line))?)
+            }
             Tok::Float(v) => ExprKind::Float(v),
             Tok::Str(parts) => ExprKind::Str(parts),
             Tok::Ident(s) => match s.as_str() {

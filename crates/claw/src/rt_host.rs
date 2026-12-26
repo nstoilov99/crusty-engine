@@ -6,7 +6,7 @@ use super::rt_core::Vec3;
 use core::ffi::c_void;
 
 /// Raised with every change to this file, checked when a library is loaded.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// `Row::flags`: `Start` has run.
 pub const STARTED: u32 = 1;
@@ -121,7 +121,9 @@ pub struct Module {
     /// Functions marked `[Node]`, by the index `call` takes.
     pub nodes: *const Text,
     pub node_count: usize,
-    pub init: unsafe extern "C" fn(*mut u8),
+    /// Writes the default fields and says 0, or the line that failed. Always
+    /// the same answer: defaults see neither the world nor other fields.
+    pub init: unsafe extern "C" fn(*mut u8) -> u32,
     /// Runs rows up to the first one of another script and says how many. A
     /// script that fails ends the call, and counts as run.
     pub update: unsafe extern "C" fn(*const Batch) -> usize,
