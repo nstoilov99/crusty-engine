@@ -1391,7 +1391,13 @@ pub struct EntityRef {
   until the GPU is done (the packet does), and an index comes from the same
   store as the table.
 - **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
-  at start. With more, new materials show the fallback and the Console says so.
+  at start. A material whose textures no longer fit keeps its factors, gets the
+  fallback's textures and is named in an error: in the editor's Console, or on
+  stderr.
+- **A draw still costs vulkano a look at every slot,** written or not: about
+  0.2 ns for each, so 1 ms for 1,000 draws at the limit. Use few draws.
+- **A file is matched by `asset_source::content_key`,** never by the text of a
+  path: the watcher, an entity and a material each spell it their own way.
 - **A render pass that states one external dependency loses the implicit one**
   for that direction. One written only for the textures left the attachments'
   first transition waiting for nothing. State what the attachments need, too.

@@ -111,7 +111,7 @@ pub struct CoreApp {
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
     frame_number: u64,
     pub render_thread: Option<RenderThread>,
-    /// Material descriptor-set cache and `.matinst` bookkeeping.
+    /// Every material that entities name, and the table made of them.
     pub materials: MaterialStore,
     #[cfg(debug_assertions)]
     pub debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer,
@@ -2079,6 +2079,7 @@ impl App {
     fn process_hot_reload(&mut self) {
         let mut changed_shaders = std::collections::BTreeSet::new();
         let mut changed_materials = std::collections::BTreeSet::new();
+        let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 ReloadEvent::ModelChanged {
@@ -2108,12 +2109,13 @@ impl App {
                     println!("Audio auto-reload queued: {}", path);
                 }
                 ReloadEvent::ReloadFailed { path, error } => {
-                    eprintln!("Auto-reload failed for {}: {}", path, error);
+                    failed.insert(path, error);
                 }
                 // `resolve_materials` loads what shows the file again, in this
                 // frame.
                 ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
-                    let file = asset_source::to_content_relative(&path);
+                    let file = asset_source::content_key(&path);
+                    failed.remove(&file);
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
@@ -2157,13 +2159,18 @@ impl App {
                 }
             }
         }
-        // One save is several events.
+        // One save is several events, and the first may find half a file.
+        for (path, error) in failed {
+            let error = format!("Auto-reload failed for {path}: {error}");
+            eprintln!("{error}");
+            self.editor.console.messages.push(LogMessage::error(error));
+        }
         for file in changed_materials {
-            println!("Material reloaded: {file}");
+            println!("Material changed: {file}");
             self.editor
                 .console
                 .messages
-                .push(LogMessage::info(format!("Material reloaded: {file}")));
+                .push(LogMessage::info(format!("Material changed: {file}")));
         }
         if !changed_shaders.is_empty() {
             self.rebuild_shaders(|pipelines, compiler, device| {

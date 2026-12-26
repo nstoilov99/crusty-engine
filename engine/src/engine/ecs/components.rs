@@ -87,7 +87,7 @@ pub struct MeshRenderer {
     /// Runtime-resolved GPU mesh index (not serialized)
     #[serde(skip)]
     pub mesh_index: usize,
-    /// Runtime-resolved material sort key (not serialized)
+    /// Not used, and not serialized: a material goes by its path
     #[serde(skip)]
     pub material_index: usize,
     /// Whether this mesh is rendered

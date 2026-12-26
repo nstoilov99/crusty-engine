@@ -91,13 +91,13 @@ impl HotReloadWatcher {
                                 let normalized_path = path_str.replace('\\', "/");
 
                                 // Shader source files trigger rebuild regardless of tracking
+                                let lower_case = normalized_path.to_lowercase();
                                 {
-                                    let ext = Path::new(&normalized_path)
+                                    let ext = Path::new(&lower_case)
                                         .extension()
                                         .and_then(|e| e.to_str())
-                                        .unwrap_or("")
-                                        .to_lowercase();
-                                    if matches!(ext.as_str(), "vert" | "frag" | "comp" | "glsl") {
+                                        .unwrap_or("");
+                                    if matches!(ext, "vert" | "frag" | "comp" | "glsl") {
                                         let _ = reload_sender.send(ReloadEvent::ShaderChanged {
                                             path: normalized_path.clone(),
                                         });
@@ -108,7 +108,7 @@ impl HotReloadWatcher {
                                 // So do materials
                                 if [".material", ".matinst", ".material.ron", ".matinst.ron"]
                                     .iter()
-                                    .any(|ext| normalized_path.ends_with(ext))
+                                    .any(|ext| lower_case.ends_with(ext))
                                 {
                                     let _ = reload_sender.send(ReloadEvent::MaterialChanged {
                                         path: normalized_path.clone(),
@@ -119,10 +119,9 @@ impl HotReloadWatcher {
                                 // And textures: whoever shows one gets it anew
                                 if [".png", ".jpg", ".jpeg"]
                                     .iter()
-                                    .any(|ext| normalized_path.ends_with(ext))
+                                    .any(|ext| lower_case.ends_with(ext))
                                 {
-                                    let path =
-                                        super::asset_source::to_content_relative(&normalized_path);
+                                    let path = super::asset_source::content_key(&normalized_path);
                                     let _ = reload_sender.send(
                                         match assets.textures.reload_if_loaded(&path) {
                                             Ok(()) => ReloadEvent::TextureChanged { path },

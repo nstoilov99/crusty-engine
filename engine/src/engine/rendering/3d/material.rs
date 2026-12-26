@@ -1,6 +1,7 @@
 //! Materials on the GPU: one descriptor set with every texture and every
 //! material's parameters. An instance names its material by index.
 
+use crate::engine::assets::asset_source::content_key;
 use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::GpuAllocator;
 use std::collections::HashMap;
@@ -73,6 +74,10 @@ pub(crate) fn material_set_layout(
 }
 
 /// What a surface looks like: the textures, and what they are multiplied by.
+///
+/// A texture is 2D, has one sample, a format that can be filtered, and no usage
+/// but sampled and transfer. Nothing checks it: vulkano does not see the draws
+/// read them.
 #[derive(Clone)]
 pub struct Material {
     pub albedo: Arc<ImageView>,
@@ -160,35 +165,42 @@ struct TableBuilder {
 }
 
 impl TableBuilder {
-    fn build(&self, materials: &[Material]) -> Result<Arc<MaterialTable>, Box<dyn Error>> {
+    /// The first material is the fallback. Also gives the indices of the
+    /// materials that got its textures, because their own do not fit.
+    fn build(
+        &self,
+        materials: &[Material],
+    ) -> Result<(Arc<MaterialTable>, Vec<u32>), Box<dyn Error>> {
         let mut textures = Vec::new();
         let mut slots = HashMap::new();
-        let mut slot = |view: &Arc<ImageView>| {
-            *slots.entry(Arc::as_ptr(view)).or_insert_with(|| {
-                textures.push(view.clone());
-                textures.len() as u32 - 1
-            })
-        };
-        let params: Vec<_> = materials
-            .iter()
-            .map(|material| MaterialParams {
+        let mut without = Vec::new();
+        let mut params = Vec::with_capacity(materials.len());
+        for (index, material) in materials.iter().enumerate() {
+            let views =
+                |m: &Material| [&m.albedo, &m.normal, &m.metallic_roughness, &m.ao].map(Arc::clone);
+            let mut own = views(material);
+            let new = own.iter().filter(|v| !slots.contains_key(&Arc::as_ptr(v)));
+            if textures.len() + new.count() > MAX_TEXTURES as usize {
+                without.push(index as u32);
+                own = views(&materials[0]);
+            }
+            let [albedo, normal, metallic_roughness, ao] = own.map(|view| {
+                *slots.entry(Arc::as_ptr(&view)).or_insert_with(|| {
+                    textures.push(view);
+                    textures.len() as u32 - 1
+                })
+            });
+            params.push(MaterialParams {
                 base_color_factor: material.base_color_factor,
                 emissive_factor: material.emissive_factor,
                 metallic_factor: material.metallic_factor,
                 roughness_factor: material.roughness_factor,
-                albedo: slot(&material.albedo),
-                normal: slot(&material.normal),
-                metallic_roughness: slot(&material.metallic_roughness),
-                ao: slot(&material.ao),
+                albedo,
+                normal,
+                metallic_roughness,
+                ao,
                 _pad: [0; 3],
-            })
-            .collect();
-        let count = textures.len() as u32;
-        if count > MAX_TEXTURES {
-            return Err(format!(
-                "the materials use {count} textures, and {MAX_TEXTURES} is the most"
-            )
-            .into());
+            });
         }
         let params = Buffer::from_iter(
             self.gpu.memory_allocator.clone(),
@@ -206,7 +218,7 @@ impl TableBuilder {
         let set = DescriptorSet::new_variable(
             self.sets.clone(),
             self.layout.clone(),
-            count,
+            textures.len() as u32,
             [
                 WriteDescriptorSet::sampler(SAMPLER, self.sampler.clone()),
                 WriteDescriptorSet::buffer(PARAMS, params),
@@ -217,17 +229,18 @@ impl TableBuilder {
         // SAFETY: the set is new, so nobody uses it, and the table holds the
         // textures as long as the set.
         unsafe { set.as_raw().update(&[array], &[]) }?;
-        Ok(Arc::new(MaterialTable {
+        let table = MaterialTable {
             set,
             len: materials.len() as u32,
             _textures: textures,
-        }))
+        };
+        Ok((Arc::new(table), without))
     }
 }
 
 struct Loaded {
     index: u32,
-    /// What it was read from, relative to the content root.
+    /// The [`content_key`]s of what it was read from.
     files: Vec<String>,
     outdated: bool,
 }
@@ -273,7 +286,7 @@ impl MaterialStore {
             gpu,
         };
         Ok(Self {
-            table: builder.build(&materials)?,
+            table: builder.build(&materials)?.0,
             builder,
             by_path: HashMap::new(),
             materials,
@@ -298,13 +311,20 @@ impl MaterialStore {
     /// keeps that one, or stands for the fallback. Either way it is current
     /// until one of `files` changes.
     pub fn insert(&mut self, path: &str, material: Option<Material>, files: Vec<String>) {
+        let mut files: Vec<_> = files.iter().map(|file| content_key(file)).collect();
         let known = self.by_path.get(path).map(|loaded| loaded.index);
         let index = match (known, material) {
             (Some(index), Some(material)) => {
                 self.materials[index as usize] = material;
                 index
             }
-            (Some(index), None) => index,
+            (Some(index), None) => {
+                // It is still made of those it was read from before.
+                files.extend(self.by_path.remove(path).into_iter().flat_map(|l| l.files));
+                files.sort();
+                files.dedup();
+                index
+            }
             (None, material) => {
                 let material = material.unwrap_or_else(|| self.fallback().clone());
                 self.materials.push(material);
@@ -322,12 +342,12 @@ impl MaterialStore {
         );
     }
 
-    /// Marks the materials that were read from `file`, relative to the content
-    /// root. False if there are none.
+    /// Marks the materials that were read from `file`. False if there are none.
     pub fn file_changed(&mut self, file: &str) -> bool {
+        let file = content_key(file);
         let mut any = false;
         for loaded in self.by_path.values_mut() {
-            if loaded.files.iter().any(|f| f == file) {
+            if loaded.files.contains(&file) {
                 loaded.outdated = true;
                 any = true;
             }
@@ -342,13 +362,27 @@ impl MaterialStore {
         (index < self.table.len).then_some(index)
     }
 
-    /// Makes a new table if a material was added or replaced. After an error
-    /// the old one stays in use.
+    /// Makes a new table if a material was added or replaced. It is an error if
+    /// some have to do without their textures; if no table can be made, the old
+    /// one stays in use.
     pub fn update(&mut self) -> Result<(), Box<dyn Error>> {
-        if std::mem::take(&mut self.changed) {
-            self.table = self.builder.build(&self.materials)?;
+        if !std::mem::take(&mut self.changed) {
+            return Ok(());
         }
-        Ok(())
+        let (table, without) = self.builder.build(&self.materials)?;
+        self.table = table;
+        if without.is_empty() {
+            return Ok(());
+        }
+        let names = self.by_path.iter();
+        let names = names.filter(|(_, loaded)| without.contains(&loaded.index));
+        let mut names: Vec<_> = names.map(|(path, _)| path.as_str()).collect();
+        names.sort_unstable();
+        Err(format!(
+            "{MAX_TEXTURES} textures is the most, so these materials have none: {}",
+            names.join(", ")
+        )
+        .into())
     }
 
     /// For the packet whose instances have indices from this store.
@@ -455,7 +489,7 @@ mod tests {
         assert!(!store.is_current("a"));
 
         // `a` was saved half finished: it stays as it was, until it changes.
-        store.insert("a", None, vec!["a.material".into()]);
+        store.insert("a", None, vec!["x/../broken.png".into()]);
         store.insert("b", rough(&store, 0.3), vec!["b.matinst".into()]);
         store.update().expect("a table");
         assert!(store.is_current("a") && store.is_current("b"));
@@ -467,6 +501,12 @@ mod tests {
         let table = store.table().clone();
         store.update().expect("nothing to do");
         assert!(Arc::ptr_eq(&table, store.table()));
+
+        // Both what `a` is made of and what the failed attempt read count.
+        for file in ["a.material", "broken.png"] {
+            store.insert("a", None, Vec::new());
+            assert!(store.file_changed(file) && !store.is_current("a"));
+        }
     }
 
     #[test]
@@ -479,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn too_many_textures_are_an_error_and_the_old_table_stays() {
+    fn a_material_whose_textures_do_not_fit_does_without() {
         let Some(mut store) = store() else { return };
         store.insert("a", rough(&store, 0.1), Vec::new());
         store.update().expect("a table");
@@ -492,9 +532,16 @@ mod tests {
             };
             store.insert(&i.to_string(), Some(material), Vec::new());
         }
+        // The fallback has four of the slots.
         let error = store.update().expect_err("too many").to_string();
-        assert!(error.contains("4100 textures"), "{error}");
-        assert_eq!(store.index("a"), Some(1));
-        assert_eq!(store.index("0"), None, "it is not in the table");
+        assert!(error.ends_with(": 4092, 4093, 4094, 4095"), "{error}");
+        assert_eq!(store.table()._textures.len(), MAX_TEXTURES as usize);
+        assert_eq!(store.index("4095"), Some(MAX_TEXTURES + 1));
+
+        // The others still change.
+        let before = store.table().clone();
+        store.insert("a", rough(&store, 0.2), Vec::new());
+        store.update().expect_err("still too many");
+        assert!(!Arc::ptr_eq(&before, store.table()));
     }
 }

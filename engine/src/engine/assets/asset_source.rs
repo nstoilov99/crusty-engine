@@ -141,3 +141,57 @@ pub fn to_content_relative(path: &str) -> String {
         normalized
     }
 }
+
+/// What a content file is known by, however its path is spelled: absolute as
+/// the file watcher reports it, or relative with `..` as a material names it.
+pub fn content_key(path: &str) -> String {
+    let root = match ASSET_SOURCE.get() {
+        Some(AssetSource::Filesystem { content_root }) => content_root.to_string_lossy(),
+        _ => "".into(),
+    };
+    key_below(&root, path)
+}
+
+fn key_below(root: &str, path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let root = root.replace('\\', "/") + "/";
+    let mut parts = Vec::new();
+    for part in path.strip_prefix(&root).unwrap_or(&path).split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let key = parts.join("/");
+    // Windows opens a file whatever the case.
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_has_one_key_however_its_path_is_spelled() {
+        let key = |path| key_below("c:/content/game/content", path);
+        for path in [
+            "textures/a.png",
+            "materials/../textures/a.png",
+            "./textures//a.png",
+            "textures\\a.png",
+            "c:\\content\\game\\content\\textures\\a.png",
+        ] {
+            assert_eq!(key(path), "textures/a.png", "{path}");
+        }
+        assert_eq!(key("../a.png"), "../a.png");
+        assert_eq!(key("x/content/a.png"), "x/content/a.png");
+        assert_eq!(key("A.png") == key("a.png"), cfg!(windows));
+    }
+}

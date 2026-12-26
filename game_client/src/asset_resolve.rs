@@ -172,6 +172,7 @@ pub fn resolve_materials(
             asset_manager,
             store.fallback(),
             &mut files,
+            &mut errors,
         )
         .inspect(|_| println!("✅ Loaded material: {path}"))
         .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
@@ -185,13 +186,15 @@ pub fn resolve_materials(
 }
 
 /// Reads one material. `files` gets every file it depends on, also after an
-/// error: a change to any of them is a reason to try again.
+/// error: a change to any of them is a reason to try again. `errors` gets the
+/// textures that the fallback's stand in for.
 fn load_material(
     content_root: &Path,
     path: &str,
     asset_manager: &AssetManager,
     fallback: &Material,
     files: &mut Vec<String>,
+    errors: &mut Vec<String>,
 ) -> Result<Material, Box<dyn std::error::Error>> {
     let path = path.replace('\\', "/");
     if path.ends_with(".material.ron") || path.ends_with(".matinst.ron") {
@@ -226,7 +229,7 @@ fn load_material(
         let view = asset_manager.textures.load(&file).map(|t| t.get_arc());
         files.push(file);
         view.unwrap_or_else(|e| {
-            eprintln!("Failed to load texture '{name}' of '{base}': {e}");
+            errors.push(format!("Failed to load texture '{name}' of '{base}': {e}"));
             fallback.clone()
         })
     };
@@ -348,18 +351,27 @@ mod material_tests {
         write("broken.material", "(name: ");
         let load = |path: &str| {
             let mut files = Vec::new();
-            let material = load_material(&root, path, &asset_manager, &fallback, &mut files);
-            (material, files)
+            let mut errors = Vec::new();
+            let material = load_material(
+                &root,
+                path,
+                &asset_manager,
+                &fallback,
+                &mut files,
+                &mut errors,
+            );
+            (material, files, errors)
         };
 
-        let (brick, files) = load("walls\\brick.material");
+        let (brick, files, errors) = load("walls\\brick.material");
         let brick = brick.expect("a material");
+        assert!(errors.len() == 1 && errors[0].contains("gone.png"));
         assert_eq!(files, ["walls/brick.material", "walls/gone.png"]);
         assert!(Arc::ptr_eq(&brick.albedo, &fallback.albedo));
         assert_eq!(brick.base_color_factor, [1.0, 0.0, 0.0, 1.0]);
 
         // An instance takes nothing but the textures from its base.
-        let (wet, files) = load("wet.matinst");
+        let (wet, files, _) = load("wet.matinst");
         let wet = wet.expect("a material");
         assert_eq!(
             files,
@@ -368,7 +380,7 @@ mod material_tests {
         assert_eq!(wet.base_color_factor, [1.0; 4]);
         assert_eq!(wet.roughness_factor, 0.1);
 
-        let (broken, files) = load("broken.material");
+        let (broken, files, _) = load("broken.material");
         assert!(broken.is_err());
         assert_eq!(files, ["broken.material"]);
         std::fs::remove_dir_all(&root).expect("removed");

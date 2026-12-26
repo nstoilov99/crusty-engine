@@ -830,6 +830,8 @@ impl DeferredRenderer {
         Ok((slot, geom_set, shadow_set))
     }
 
+    /// Whoever submits the command buffer keeps `materials` until the GPU is
+    /// done: the buffer does not hold the textures.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,

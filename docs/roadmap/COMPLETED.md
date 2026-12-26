@@ -4573,8 +4573,8 @@ material table).
   100.
 - **The set is never changed.** A new, changed or reloaded material makes a new
   one, and each packet carries the set its indices belong to.
-- **Texture, `.material` and `.matinst` changes reach the viewport.** They did
-  not before. A file that cannot be read leaves the material as it was, with a
+- **Texture and `.material` changes reach the viewport.** Only those of a
+  `.matinst` did before. A file that cannot be read leaves the material as it was, with a
   message in the Console.
 - **Shader reload reaches the viewport.** The editor had two renderers, and a
   changed shader went to the one that does not draw. That one is gone, with
@@ -4591,8 +4591,10 @@ material table).
   measured before the rest was built. So the table is written past vulkano's
   checks and holds the textures itself, the draw that uses it is `unsafe`,
   and the G-buffer pass states the barrier that vulkano would have made.
-- **At most 4,096 textures.** More are an error with a message, and the
-  materials that no longer fit show the fallback.
+- **At most 4,096 textures.** The materials whose textures no longer fit get the
+  fallback's, and an error names them.
+- **Two device features are no longer required** (partially bound descriptors and
+  update after bind): the table is written once, in full.
 
 | Acceptance | |
 |---|---|
