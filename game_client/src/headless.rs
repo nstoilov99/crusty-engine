@@ -393,7 +393,7 @@ impl Output {
 
     /// Headless: where to add up the fingerprint of what `frame_number`
     /// shows, if it is captured.
-    pub fn visible_fingerprint(&mut self, frame_number: u64) -> Option<&mut u64> {
+    pub fn begin_fingerprint(&mut self, frame_number: u64) -> Option<&mut u64> {
         match self {
             Output::Headless {
                 capture,
@@ -426,6 +426,7 @@ impl Output {
             } => {
                 let main_thread = timings.as_ref().map(|sink| sink.started.elapsed());
                 let mut frame = render_thread.wait_frame_finished(frame_number)?;
+                frame.counters.visible_fingerprint = std::mem::take(visible_fingerprint);
                 if let (Some(sink), Some(cpu)) = (timings, main_thread) {
                     let render = frame.timings.take();
                     sink.frames.push(TimedFrame {
@@ -434,7 +435,6 @@ impl Output {
                         counters: frame.counters.clone(),
                     });
                 }
-                frame.counters.visible_fingerprint = std::mem::take(visible_fingerprint);
                 *counters = frame.counters.clone();
                 capture.record(frame_number, frame)
             }
