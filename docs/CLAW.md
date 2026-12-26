@@ -103,14 +103,15 @@ runner; the owner's desktop has not been measured yet.
 
 | Point | Result |
 |---|---|
-| Saved to running in under 0.5 s, values kept | ✅ 0.11 s on Linux; 0.39 s on Windows, 0.44 s at worst of 28 |
-| Within 3% of Rust | ⚠️ `Orbit`, all maths: 1 to 2% slower. ❌ `Door`: 8 to 11%; `Drift`, three lines: 2 to 9% |
+| Saved to a moved door in under 0.5 s, values kept | ✅ 0.12 s on Linux. ⚠️ 0.37 to 0.52 s on the Windows runner, 0.90 s at worst of 42 |
+| Within 3% of Rust | ✅ `Orbit`, all maths: 1 to 2% slower. ❌ `Door`: 8 to 14% on Linux, 9 to 22% on Windows; `Drift`, three lines: up to 9% and 13% |
 | A graph node | ✅ `claw.Door.Lock`, called from a graph |
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
-In absolute terms the gap is 0.5 ns per entity and frame on Linux and 2 ns on
-the Windows runner: with 20,000 doors, 0.01 to 0.04 ms a frame. The less a
+The runners differ from one another, hence the ranges. In absolute terms the
+gap for `Door` is 0.4 to 0.7 ns per entity and frame on Linux and 2 to 3.5 ns
+on Windows: with 20,000 doors, 0.01 to 0.07 ms a frame. The less a
 script does, the more it shows: most of it is probably the cost of handing an
 entity to a script, which has not been measured on its own. Timed is the
 update of all entities, without what the engine does around it.
