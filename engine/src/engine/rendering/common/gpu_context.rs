@@ -61,7 +61,7 @@ pub fn present<F: GpuFuture>(
 /// itself.
 pub struct InFlight<T> {
     fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
-    held: T,
+    pub held: T,
 }
 
 impl<T> InFlight<T> {
@@ -70,18 +70,9 @@ impl<T> InFlight<T> {
         Self { fence, held }
     }
 
-    /// Blocks until the GPU is done, and hands back what was held.
-    pub fn wait(self) -> T {
-        if let Err(e) = self.fence.wait(None) {
-            // In practice a lost device, on which nothing runs any more.
-            log::error!("waiting for a frame failed: {e:?}");
-        }
-        self.held
-    }
-
-    /// Blocks for `timeout` at most. True when the GPU is done.
-    pub fn done_within(&self, timeout: Duration) -> bool {
-        self.fence.wait(Some(timeout)).is_ok()
+    /// Blocks until the GPU is done, or for `timeout` at most.
+    pub fn wait(&self, timeout: Option<Duration>) -> Result<(), Validated<VulkanError>> {
+        self.fence.wait(timeout)
     }
 }
 

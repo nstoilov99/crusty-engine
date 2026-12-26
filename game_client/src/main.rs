@@ -307,10 +307,9 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.begin_frame();
     app.update();
 
-    // Build the mesh previews before rendering so docked
-    // crusty tabs ship theirs with this frame's packet. Each key's preview
-    // has exactly one consumer: crusty float window, or the frame packet
-    // (docked crusty tab).
+    // Build the mesh previews before rendering so docked crusty tabs ship
+    // theirs with this frame's packet. Each key's preview has exactly one
+    // consumer: crusty float window, or the frame packet (docked crusty tab).
     for (key, preview) in app.build_mesh_previews() {
         if app.crusty_float_hosts_tab(&format!("mesh:{key}")) {
             app.crusty_float_previews.push((key, preview));

@@ -2380,7 +2380,7 @@ impl App {
         }
     }
 
-    /// Build the mesh previews of all active mesh editors.
+    /// Build the previews of all active mesh editors.
     ///
     /// Must be called **before** the secondary-window render loop so each
     /// preview can be chained with its window's acquire → UI → present chain.
@@ -2498,8 +2498,8 @@ impl App {
                                     vp,
                                     None,
                                 ) {
-                                    Ok(cb) => {
-                                        result.push((key.clone(), cb));
+                                    Ok(preview) => {
+                                        result.push((key.clone(), preview));
                                         data.preview_dirty = false;
                                     }
                                     Err(e) => {
@@ -2517,8 +2517,8 @@ impl App {
 
     /// Build the blend space tabs' previews (ticket 08):
     /// `build_mesh_previews` for the other embedded viewport. Keys are
-    /// the tab ids (`blendspace:<path>`), so `main.rs` routes each to the
-    /// window hosting the tab. The pose was evaluated on the main thread by
+    /// the tab ids (`blendspace:<path>`), so `main.rs` routes each preview
+    /// to the window hosting the tab. The pose was evaluated on the main thread by
     /// the panel; here it becomes a fresh palette set and a recorded pass.
     pub fn build_blend_space_previews(&mut self) -> Vec<(String, PreviewPass)> {
         let Some(renderer) = self.editor.mesh_preview_renderer.as_ref() else {
@@ -2543,19 +2543,21 @@ impl App {
                 skeleton: pv.skeleton.as_ref(),
                 what: "Blend space preview",
             };
-            if let Some(cb) = record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target) {
-                result.push((format!("blendspace:{key}"), cb));
+            if let Some(preview) =
+                record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target)
+            {
+                result.push((format!("blendspace:{key}"), preview));
             }
         }
         result
     }
 
-    /// The Anim Preview panel's preview (doc-layouts ticket 03), keyed
-    /// by the panel's tab id so `main.rs` routes it like a blend space tab's.
+    /// The Anim Preview panel's preview (doc-layouts ticket 03), keyed by
+    /// the panel's tab id so `main.rs` routes it like a blend space tab's.
     /// Runs first in the frame: it prunes the previews the panel did not
     /// draw last frame, so what remains is the one the panel shows — the
-    /// one preview under the one key, and the one target the packet build and
-    /// the float pass register. (A second entry only ever exists between
+    /// one preview under the one key, and the one target the packet build
+    /// and the float pass register. (A second entry only ever exists between
     /// the panel's draw and this prune.)
     pub fn build_anim_previews(&mut self) -> Vec<(String, PreviewPass)> {
         self.prune_anim_previews();
@@ -2577,8 +2579,10 @@ impl App {
                 skeleton: pv.skeleton.as_ref(),
                 what: "Anim preview",
             };
-            if let Some(cb) = record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target) {
-                result.push((ANIM_PREVIEW_TAB.to_string(), cb));
+            if let Some(preview) =
+                record_skinned_preview(renderer, &meshes, &queue, &cb_alloc, target)
+            {
+                result.push((ANIM_PREVIEW_TAB.to_string(), preview));
                 break;
             }
         }
@@ -4854,11 +4858,11 @@ impl App {
                     continue;
                 }
                 // Only (re)bind a view in a frame whose packet also carries
-                // this key's preview: a freshly created/resized
-                // target is in Undefined layout, and the render thread
-                // sampling it without the preview chained in the same submission
-                // is a validation panic (e.g. while the preview is routed to a
-                // float window during a tab tear-off).
+                // this key's preview: a freshly created/resized target is in
+                // Undefined layout, and the render thread sampling it without
+                // the preview chained in the same submission is a validation
+                // panic (e.g. while the preview is routed to a float window
+                // during a tab tear-off).
                 let has_preview = self.crusty_docked_previews.iter().any(|(k, _)| k == key);
                 if !has_preview {
                     continue;

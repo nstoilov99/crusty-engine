@@ -441,7 +441,7 @@ impl CrustyFloatWindow {
         // OS modal move/resize loops, where an unbounded backlog of pending
         // presents on the shared queue can wedge a later flush for good.
         if let Some(previous) = &self.previous_frame {
-            if !previous.done_within(Duration::from_secs(1)) {
+            if previous.wait(Some(Duration::from_secs(1))).is_err() {
                 return Ok(());
             }
             self.previous_frame = None;

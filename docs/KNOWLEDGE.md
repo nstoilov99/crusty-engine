@@ -1345,10 +1345,8 @@ pub struct EntityRef {
   ask `Device::descriptor_set_layout_support` about the real layout.
 - **Memory the CPU writes is not written again while a queued packet or a
   frame on the GPU can still read it:** uniforms, instances, staging memory,
-  material parameters. Make a new buffer, or a ring of regions,
-  or give the memory an owner that a packet or a `PreviewPass` holds by `Arc`,
-  as `MeshGeometry` has: the render thread drops a packet only after its fence.
-  How many depends on who writes. The render thread needs one for each of its 3 fence slots,
+  material parameters. Make a new buffer, or a ring of regions. How many depends
+  on who writes. The render thread needs one for each of its 3 fence slots,
   because it frees a slot before it records into it. The main thread needs one
   more, like the palette ring's 4: a slot is freed only when the next packet
   arrives, and with 3 regions the main thread would wait for a packet it has
@@ -1358,10 +1356,12 @@ pub struct EntityRef {
   frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
   or a broken mesh. Test the code that hands out the regions.
 
-- **Whoever draws a mesh holds its `Arc<MeshGeometry>` until the GPU is done.**
-  Its range of the shared block goes to the next mesh as soon as the last one is
-  dropped. vulkano keeps the block alive, not the range, so a holder that lets go
-  early draws another mesh's triangles and nothing reports it.
+- **What is written once and read for many frames gets an owner,** which a packet
+  or a `PreviewPass` holds by `Arc`: the render thread drops a packet only after
+  its fence. `MeshGeometry` is one, and whoever draws a mesh holds it until the
+  GPU is done. Its range of the shared block goes to the next mesh as soon as the
+  last holder drops it. vulkano keeps the block alive, not the range, so a holder
+  that lets go early draws another mesh's triangles, and nothing reports it.
 - **Upload with a barrier of your own.** vulkano's builder orders a copy only
   before the commands after it in the same command buffer. Between two
   submissions it relies on the futures, which the render thread ends right after

@@ -420,7 +420,11 @@ impl RenderThread {
             // slot — and its palette ring region — is provably finished.
             let slot = (packet.frame_number % 3) as usize;
             if let Some(done) = fence_slots[slot].take() {
-                palette_sync.mark_done(slot, done.wait().frame_number);
+                // In practice an error is a lost device, on which nothing runs.
+                if let Err(e) = done.wait(None) {
+                    fault!(health, "render_thread: waiting for a frame failed: {e:?}");
+                }
+                palette_sync.mark_done(slot, done.held.frame_number);
             }
             // Until a fence is stored for this frame, the guard guarantees the
             // ring slot is released even when the packet is consumed without
@@ -887,7 +891,9 @@ impl RenderThread {
         // Shutdown: wait for ALL fence slots before dropping GPU state
         for slot in &mut fence_slots {
             if let Some(frame) = slot.take() {
-                frame.wait();
+                if let Err(e) = frame.wait(None) {
+                    fault!(health, "render_thread: waiting for a frame failed: {e:?}");
+                }
             }
         }
         let _ = unsafe { gpu.device.wait_idle() };
