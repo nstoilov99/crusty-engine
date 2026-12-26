@@ -9,7 +9,7 @@
 //
 // More fields, all optional (tools/xtask/src/scenario.rs has them all):
 // `preset: "floor"` instead of a size, `args: [...]` for the client,
-// `limits: {"gpu_memory_bytes": N}`, and `golden: "<name>"` to compare with
+// `limits: {"gpu_memory_bytes": N}`, and `golden_of: "<name>"` to compare with
 // the images of another scenario.
 //
 // `replay: Some("tests/visual/replays/<name>.replay.ron")` drives the run

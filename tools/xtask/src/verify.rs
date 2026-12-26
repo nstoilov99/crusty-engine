@@ -57,19 +57,12 @@ struct Capture {
 /// Where one scenario's captures and goldens are.
 struct Dirs {
     out: PathBuf,
-    /// Its own, or those of the scenario its `golden` names, which are
+    /// Its own, or those of the scenario in `golden_of`, which are
     /// never written.
     golden: PathBuf,
     /// What the renderer drew before M14. Most scenarios have none.
     pre_m14: PathBuf,
 }
-
-/// How far M14 may move an image (`docs/roadmap/ROADMAP.md` ▸ M14, *Golden
-/// tolerance*). Not shared with other tests: only the owner may widen it.
-const PRE_M14_TOLERANCE: Tolerance = Tolerance {
-    channel: 2,
-    fraction: 0.0005,
-};
 
 /// The images a capture is compared with.
 struct Images<'a> {
@@ -172,7 +165,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             println!("\n{}", scenario.name);
             let dirs = Dirs {
                 out: out_root.join(&scenario.name),
-                golden: golden_root.join(scenario.golden.as_ref().unwrap_or(&scenario.name)),
+                golden: golden_root.join(scenario.golden_of.as_ref().unwrap_or(&scenario.name)),
                 pre_m14: pre_m14_root.join(&scenario.name),
             };
             // A replay can reach a Save: it must leave the project alone.
@@ -253,24 +246,14 @@ fn check(
         println!("  FAILED  the run captured no frame");
         return Ok(false);
     }
-    let mut passed = true;
-    let mut fail = |lines: Vec<String>| {
-        passed &= lines.is_empty();
-        for line in lines {
-            println!("  counters  FAILED  {line}");
-        }
-    };
-    fail(over_the_limit(scenario, actual));
-    let pre_m14: Option<Vec<FrameCounters>> = read_json(&dirs.pre_m14.join("counters.json"))?;
-    if let Some(expected) = pre_m14 {
-        let differences = pre_m14_differences(&expected, actual);
-        if differences.is_empty() {
-            println!("  counters (pre-M14)  match");
-        }
-        fail(differences);
+    let over = over_the_limit(scenario, actual);
+    for line in &over {
+        println!("  counters  FAILED  {line}");
     }
+    let mut passed = over.is_empty();
+    passed &= check_pre_m14(actual, dirs, images)?;
 
-    let own_golden = scenario.golden.is_none();
+    let own_golden = scenario.golden_of.is_none();
     let bless = bless && own_golden;
     if own_golden {
         passed &= check_counters(actual, dirs, bless)?;
@@ -292,7 +275,37 @@ fn check(
     for frame in actual {
         passed &= check_frame(&frame.image, &dirs.out, &golden)?;
     }
-    let pre_m14 = Images {
+    if bless {
+        remove_stale_frames(actual, &dirs.golden)?;
+    }
+    Ok(passed)
+}
+
+/// How far M14 may move an image (`docs/roadmap/ROADMAP.md` ▸ M14, *Golden
+/// tolerance*). Not shared with other tests: only the owner may widen it.
+const PRE_M14_TOLERANCE: Tolerance = Tolerance {
+    channel: 2,
+    fraction: 0.0005,
+};
+
+/// Compares with what the renderer drew and counted before M14.
+fn check_pre_m14(actual: &[FrameCounters], dirs: &Dirs, images: bool) -> Result<bool, String> {
+    let mut passed = true;
+    let expected: Option<Vec<FrameCounters>> = read_json(&dirs.pre_m14.join("counters.json"))?;
+    if let Some(expected) = expected {
+        let differences = pre_m14_differences(&expected, actual);
+        for line in &differences {
+            println!("  counters (pre-M14)  FAILED  {line}");
+        }
+        if differences.is_empty() {
+            println!("  counters (pre-M14)  match");
+        }
+        passed &= differences.is_empty();
+    }
+    if !images {
+        return Ok(passed);
+    }
+    let golden = Images {
         dir: &dirs.pre_m14,
         tolerance: PRE_M14_TOLERANCE,
         bless: false,
@@ -301,14 +314,11 @@ fn check(
     };
     for name in frame_images(&dirs.pre_m14)? {
         if actual.iter().any(|frame| frame.image == name) {
-            passed &= check_frame(&name, &dirs.out, &pre_m14)?;
+            passed &= check_frame(&name, &dirs.out, &golden)?;
         } else {
             println!("  {name} (pre-M14)  FAILED  is no longer captured");
             passed = false;
         }
-    }
-    if bless {
-        remove_stale_frames(actual, &dirs.golden)?;
     }
     Ok(passed)
 }
@@ -369,11 +379,7 @@ fn pre_m14_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> 
             held.push(now);
         }
     }
-    let mut lines = counter_differences(expected, &held);
-    lines
-        .iter_mut()
-        .for_each(|line| line.push_str(" (pre-M14)"));
-    lines
+    counter_differences(expected, &held)
 }
 
 /// Without its scenario a folder there would hold nothing to anything.
@@ -632,7 +638,7 @@ mod tests {
             args: Vec::new(),
             tolerance: Default::default(),
             limits: Default::default(),
-            golden: None,
+            golden_of: None,
         }
     }
 
@@ -914,7 +920,7 @@ mod tests {
     fn another_scenarios_golden_is_compared_and_never_written() {
         let dirs = dirs("other");
         let mut scenario = scenario("far", &[], &[0]);
-        scenario.golden = Some("near".into());
+        scenario.golden_of = Some("near".into());
         let golden = dirs.golden.join("frame_00000.png");
         write_png(&golden, &grey(50)).expect("golden");
         write_png(&dirs.golden.join("frame_00009.png"), &grey(50)).expect("another frame");

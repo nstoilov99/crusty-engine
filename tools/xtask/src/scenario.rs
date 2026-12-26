@@ -49,7 +49,7 @@ pub struct Scenario {
     /// Another scenario whose golden images this one must draw. It has no
     /// golden of its own then, and its counters are only held to `limits`.
     #[serde(default)]
-    pub golden: Option<String>,
+    pub golden_of: Option<String>,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -145,8 +145,8 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if let Some(arg) = scenario.args.iter().find(own) {
             return Err(format!("scenario {name}: {arg} has a field of its own"));
         }
-        if let Some(other) = &scenario.golden {
-            let has_its_own = |s: &&Scenario| s.name == *other && s.golden.is_none();
+        if let Some(other) = &scenario.golden_of {
+            let has_its_own = |s: &&Scenario| s.name == *other && s.golden_of.is_none();
             let Some(other) = scenarios.iter().find(has_its_own) else {
                 return Err(format!(
                     "scenario {name} is compared with the golden of {other}, which has none"
@@ -256,6 +256,19 @@ mod tests {
     }
 
     #[test]
+    fn every_flag_a_scenario_sets_is_refused_as_an_argument() {
+        let mut scenario = parse(ONE).expect("parses").remove(0);
+        scenario.preset = Some("floor".into());
+        scenario.replay = Some("demo.replay.ron".into());
+        let mut set = scenario.client_args(Path::new("out/demo"));
+        set.retain(|arg| arg.starts_with("--"));
+        set.sort();
+        let mut refused = OWN_FLAGS;
+        refused.sort();
+        assert_eq!(set, refused);
+    }
+
+    #[test]
     fn bad_lists_are_refused() {
         let scenario = parse(ONE).expect("parses").remove(0);
         let with = |change: fn(&mut Scenario)| {
@@ -272,7 +285,7 @@ mod tests {
         assert!(
             with(|s| (s.name, s.preset) = ("b".into(), Some("floor".into()))).contains("not both")
         );
-        assert!(with(|s| (s.name, s.golden) = ("b".into(), Some("c".into()))).contains("of c"));
+        assert!(with(|s| (s.name, s.golden_of) = ("b".into(), Some("c".into()))).contains("of c"));
         for arg in ["--size", "--frames=9"] {
             let mut changed = scenario.clone();
             changed.args = vec![arg.into(), "1".into()];
@@ -280,10 +293,10 @@ mod tests {
             assert!(refused.contains("field of its own"), "{refused}");
         }
         // One that is compared with itself has no golden either.
-        assert!(with(|s| (s.name, s.golden) = ("b".into(), Some("b".into()))).contains("of b"));
+        assert!(with(|s| (s.name, s.golden_of) = ("b".into(), Some("b".into()))).contains("of b"));
 
         let mut other = scenario.clone();
-        (other.name, other.golden) = ("b".into(), Some("demo".into()));
+        (other.name, other.golden_of) = ("b".into(), Some("demo".into()));
         assert_eq!(validate(&[scenario.clone(), other.clone()]), Ok(()));
         for (size, capture) in [((960, 541), vec![0]), ((960, 540), vec![1])] {
             (other.size, other.capture) = (Some(size), capture);

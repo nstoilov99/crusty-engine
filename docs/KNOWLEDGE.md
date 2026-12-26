@@ -834,7 +834,7 @@ pub struct EntityRef {
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
 - **`--bless` does not get past everything.** A counter above its scenario's
-  `limits`, an image that differs from the scenario in `golden`, and whatever
+  `limits`, an image that differs from the scenario in `golden_of`, and whatever
   differs from `tests/visual/pre-m14/` still fail. That folder holds what the
   renderer drew before M14, within 2 per channel and 0.05% of the pixels, and
   counters that M14 must not change. Nothing writes there.
