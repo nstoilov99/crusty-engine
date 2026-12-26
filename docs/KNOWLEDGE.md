@@ -1146,9 +1146,10 @@ pub struct EntityRef {
   and the whole log is `target/smoke/<game|world|editor>.log` (in CI, the `smoke`
   artifact). The client's last line is `Error: smoke: …` and says which
   check failed: the window "stayed" its size, "no swapchain was made for
-  it", "no frame was presented to it", "the render thread stopped", "no
-  world was loaded to stream" (the `world` run, `--smoke-stream`), or the
-  render thread's own first failure.
+  it", "no frame was presented to it", "the render thread stopped", or the
+  render thread's own first failure. In the `world` run also "no world was
+  loaded to stream", "no cell of the world went out and another in", or
+  `streamer:` with the streamer's first warning.
 - **What it proves, and what it does not.** A window opens, a swapchain is
   made for it, the renderer follows a resize, the validation layer stays
   quiet, and the process exits by itself. It compares no image and uses the

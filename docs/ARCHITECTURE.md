@@ -732,7 +732,8 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   `SharedTextRenderer` and `RenderHealth`): the main thread adds a mesh, the
   render thread copies it in a submission of its own before the next frame
   it submits. In the store and not in a packet, so a dropped packet loses no
-  upload.
+  upload. The store is in `GpuContext`, beside the queue it depends on: the one
+  part of `rendering/3d` that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers. Growth does

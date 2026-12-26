@@ -14,7 +14,7 @@ use glam::{IVec2, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
-use rust_engine::engine::rendering::common::GpuAllocator;
+use rust_engine::engine::rendering::common::Renderer;
 use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
 
@@ -26,37 +26,8 @@ fn init_content() {
 }
 
 fn headless_geometry() -> Option<Arc<GeometryStore>> {
-    use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-    use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo, QueueFlags};
-    use vulkano::instance::{Instance, InstanceCreateInfo};
-    use vulkano::VulkanLibrary;
-
-    let library = VulkanLibrary::new().ok()?;
-    let instance = Instance::new(library, InstanceCreateInfo::default()).ok()?;
-    let physical = instance.enumerate_physical_devices().ok()?.next()?;
-    let queue_family_index = physical
-        .queue_family_properties()
-        .iter()
-        .position(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))?
-        as u32;
-    let (device, mut queues) = Device::new(
-        physical,
-        DeviceCreateInfo {
-            queue_create_infos: vec![QueueCreateInfo {
-                queue_family_index,
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    let queue = queues.next()?;
-    let allocator = Arc::new(GpuAllocator::new_default(device.clone()));
-    let commands = Arc::new(StandardCommandBufferAllocator::new(
-        device,
-        Default::default(),
-    ));
-    Some(Arc::new(GeometryStore::new(allocator, queue, commands)))
+    let renderer = Renderer::new_headless([64, 48], false).ok()?;
+    Some(renderer.gpu.geometry.clone())
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -468,7 +439,6 @@ fn flythrough_streaming_stays_within_budget() {
 fn a_world_that_unloads_gives_its_gpu_memory_back() {
     use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::debug_draw::DebugDrawData;
-    use rust_engine::engine::rendering::common::Renderer;
     use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderMode};
     use rust_engine::engine::rendering::render_thread::{
         OffscreenConfig, RenderOutput, RenderThread, RenderThreadConfig,

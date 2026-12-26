@@ -27,10 +27,10 @@ use vulkano::DeviceSize;
 /// Vertices and indices of a block: 20 and 4 MiB.
 const BLOCK_SIZE: [u32; 2] = [1 << 18, 1 << 20];
 
-pub struct GpuBlocks(Arc<GpuAllocator>);
+pub(super) struct GpuBlocks(Arc<GpuAllocator>);
 
 #[derive(Clone)]
-pub struct GeometryBlock {
+pub(super) struct GeometryBlock {
     vertices: Subbuffer<[Vertex3D]>,
     indices: Subbuffer<[u32]>,
 }
@@ -167,7 +167,7 @@ pub struct GeometryStore {
 }
 
 impl GeometryStore {
-    pub fn new(
+    pub(crate) fn new(
         allocator: Arc<GpuAllocator>,
         queue: Arc<Queue>,
         commands: Arc<StandardCommandBufferAllocator>,

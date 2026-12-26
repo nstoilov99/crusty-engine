@@ -424,7 +424,7 @@ impl RenderThread {
                 if let Err(e) = done.wait(None) {
                     fault!(health, "render_thread: waiting for a frame failed: {e:?}");
                 }
-                palette_sync.mark_done(slot, done.held.frame_number);
+                palette_sync.mark_done(slot, done.held().frame_number);
             }
             // Until a fence is stored for this frame, the guard guarantees the
             // ring slot is released even when the packet is consumed without

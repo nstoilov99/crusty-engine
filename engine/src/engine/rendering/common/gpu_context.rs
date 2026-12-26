@@ -61,7 +61,7 @@ pub fn present<F: GpuFuture>(
 /// itself.
 pub struct InFlight<T> {
     fence: FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
-    pub held: T,
+    held: T,
 }
 
 impl<T> InFlight<T> {
@@ -74,6 +74,11 @@ impl<T> InFlight<T> {
     /// the queue is idle: vulkano gives the frame up and waits for that.
     pub fn wait(&self, timeout: Option<Duration>) -> Result<(), Validated<VulkanError>> {
         self.fence.wait(timeout)
+    }
+
+    /// Only to look at: it goes when this does.
+    pub fn held(&self) -> &T {
+        &self.held
     }
 }
 
