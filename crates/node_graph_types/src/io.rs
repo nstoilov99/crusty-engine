@@ -308,7 +308,7 @@ mod tests {
     /// what warnings are for); errors are not.
     #[test]
     fn committed_content_graphs_load_and_validate() {
-        use crate::{validate_doc, ErrorSeverity, NodeRegistry};
+        use crate::{validate_doc, ErrorSeverity, GraphError, NodeRegistry};
 
         // Every library a committed graph may draw on: the dev/fixture set
         // and, since 45-A P5, the standard node library and its event entries.
@@ -343,6 +343,12 @@ mod tests {
                 let hard: Vec<_> = validate_doc(&doc, &reg)
                     .into_iter()
                     .filter(|e| e.severity() == ErrorSeverity::Error)
+                    // Nodes made from Claw scripts are not known here;
+                    // `engine/tests/claw.rs` runs the graph that has them.
+                    .filter(|e| {
+                        !matches!(e, GraphError::UnknownNodeType { type_id, .. }
+                            if type_id.starts_with("claw."))
+                    })
                     .collect();
                 assert_eq!(hard, vec![], "{p:?}");
                 checked += 1;
