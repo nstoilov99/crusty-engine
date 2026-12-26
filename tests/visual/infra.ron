@@ -7,6 +7,11 @@
 // the images must match exactly; set one only from the numbers a failing
 // run prints (see docs/KNOWLEDGE.md ▸ Visual Verification Gotchas).
 //
+// More fields, all optional (tools/xtask/src/scenario.rs has them all):
+// `preset: "floor"` instead of a size, `args: [...]` for the client,
+// `limits: {"gpu_memory_bytes": N}`, and `golden: "<name>"` to compare with
+// the images of another scenario.
+//
 // `replay: Some("tests/visual/replays/<name>.replay.ron")` drives the run
 // from a script (docs/KNOWLEDGE.md ▸ Replay Gotchas). Its `Capture` steps
 // name the frames to compare, and a step or an assert that fails fails the

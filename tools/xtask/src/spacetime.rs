@@ -125,13 +125,13 @@ impl Server {
         if self.occupant() != Occupant::Ours {
             return Ok(false);
         }
-        self.end_started(true)?;
+        self.end_by_pid_file(true)?;
         Ok(true)
     }
 
-    /// Only for a server that this program has started: it ends the one of the
-    /// pid file without asking whose the port is, so also one too busy to answer.
-    pub fn end_started(&self, gently: bool) -> Result<(), String> {
+    /// Ends the process of the pid file without asking who holds the port, so
+    /// also a server too busy to answer. Only when that file is surely ours.
+    pub fn end_by_pid_file(&self, gently: bool) -> Result<(), String> {
         // It crashed, and its number may be another program's by now.
         if self.port_is_free() {
             return Ok(());
