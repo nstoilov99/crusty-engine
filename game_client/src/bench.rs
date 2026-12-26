@@ -18,8 +18,7 @@ static RENDER_HOOKS: AtomicBool = AtomicBool::new(false);
 static PALETTE_UPLOADS: AtomicU32 = AtomicU32::new(0);
 static PALETTE_NANOS: AtomicU64 = AtomicU64::new(0);
 
-/// Whether `prepare_mesh_data` should time palette uploads and count skinned
-/// draws this frame.
+/// Whether `prepare_mesh_data` should time palette uploads this frame.
 pub fn render_hooks_enabled() -> bool {
     RENDER_HOOKS.load(Relaxed)
 }
@@ -269,14 +268,7 @@ impl BenchRun {
         row("palette upload ms", &self.palette_ms);
         row("pose evals skipped", &self.evals_skipped);
         out.push_str(
-            "\nskinned draws = draw calls submitted (camera list + shadow list). Instanced \
-             batches since P7 — pre-P7 baselines counted one draw per submesh per entity.\n",
-        );
-        out.push_str(
-            "skinned instances = instances covered by those draw calls (camera + shadow).\n",
-        );
-        out.push_str(
-            "pose evals skipped = pose evaluations held by update-rate throttling per frame \
+            "\npose evals skipped = pose evaluations held by update-rate throttling per frame \
              (P4; machine/slot/event ticks still ran).\n",
         );
         out.push_str(

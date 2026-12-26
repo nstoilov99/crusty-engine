@@ -15,7 +15,7 @@ use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, SHADOW_VIEW,
 };
-use crossbeam_channel::{bounded, Receiver, Sender};
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -140,7 +140,10 @@ impl RenderThread {
         // so CPU work on both threads pipelines cleanly. Depth of 1 forces them
         // to alternate and adds a full ping-pong of sync overhead per frame.
         let (packet_tx, packet_rx) = bounded::<FramePacket>(2);
-        let (response_tx, response_rx) = bounded::<RenderEvent>(4);
+        // Without a limit: the main thread waits for the render thread when the
+        // rings are full, and reads no events then. If the render thread could
+        // wait for it too, both would stand still.
+        let (response_tx, response_rx) = unbounded::<RenderEvent>();
 
         let health = Arc::new(RenderHealth::default());
         let thread_health = health.clone();

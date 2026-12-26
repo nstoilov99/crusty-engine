@@ -205,7 +205,7 @@ pub struct SkinningBackend {
     /// Alignment expressed in matrices (>= 1).
     align_mats: DeviceSize,
     /// Instance-metadata ring (P7): same 4 regions, same sync markers, own
-    /// cursor/capacity/growth. No residency — instance data (models) changes
+    /// capacity and growth. No residency — instance data (models) changes
     /// every frame, so every write copies.
     inst_buffer: Subbuffer<[InstanceData]>,
     /// Instance-region capacity in instances; region byte offsets are kept

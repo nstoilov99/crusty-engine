@@ -31,7 +31,8 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 /// Settings of the validation layer: it also looks for a command that does not
 /// wait for the one whose result it uses. lavapipe runs one after the other, so
 /// nothing else here would notice. In a window, because a headless run waits
-/// for each frame, which hides what is missing between two of them.
+/// for each frame, which hides what is missing between two of them. Newer layers
+/// do not know the second setting: they always do what it asks for.
 const LAYER_SETTINGS: &str = "khronos_validation.validate_sync = true\n\
                               khronos_validation.sync_queue_submit = true\n";
 

@@ -27,7 +27,7 @@ use vulkano::command_buffer::{
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
-use vulkano::device::Device;
+use vulkano::device::{Device, DeviceOwned};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::compute::ComputePipelineCreateInfo;
 use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
@@ -244,7 +244,15 @@ impl IndirectDraws {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         view: u32,
     ) -> Result<u32, Box<dyn Error>> {
+        let limit = builder
+            .device()
+            .physical_device()
+            .properties()
+            .max_draw_indirect_count;
         for (block, (geometry, range)) in self.blocks.iter().enumerate() {
+            if range.end - range.start > limit {
+                return Err(format!("the GPU draws at most {limit} meshes of one block").into());
+            }
             geometry.bind(builder)?;
             let first = u64::from(view * self.size.meshes);
             let commands = first + u64::from(range.start)..first + u64::from(range.end);
@@ -300,7 +308,9 @@ impl IndirectDraws {
                 for command in &commands[first..first + count as usize] {
                     let first = view * self.size.instances as usize;
                     let first = first + command.first_instance as usize;
-                    let instances = &visible[first..first + command.instance_count as usize];
+                    let instances = visible
+                        .get(first..first + command.instance_count as usize)
+                        .ok_or_else(|| format!("view {view}: {command:?} is out of bounds"))?;
                     draws.push((*command, instances.to_vec()));
                 }
             }
@@ -325,9 +335,9 @@ impl IndirectDraws {
             let mut drawn = vec![false; check.instances.len()];
             for (command, instances) in draws {
                 for i in instances {
-                    let range = meshes[check.instances[i as usize].mesh as usize]
-                        .geometry
-                        .range();
+                    let instance = check.instances.get(i as usize);
+                    let instance = instance.ok_or_else(|| format!("no instance {i}"))?;
+                    let range = meshes[instance.mesh as usize].geometry.range();
                     let right = command.index_count == range.index_count
                         && command.first_index == range.first_index
                         && command.vertex_offset == range.first_vertex;
@@ -708,14 +718,23 @@ mod tests {
     }
 
     impl Scene {
+        /// `count` instances of 40 meshes in one block.
         fn new(count: u32) -> Option<Self> {
+            Self::with(count, 40, 0)
+        }
+
+        /// `large` more meshes, each too large for any block but its own.
+        fn with(count: u32, small: usize, large: usize) -> Option<Self> {
             let gpu = GpuContext::for_tests()?;
             let mut random = Random(7);
-            let mut meshes: Vec<DrawnMesh> = (0..40)
+            let mut meshes: Vec<DrawnMesh> = (0..small + large)
                 .map(|i| DrawnMesh {
                     geometry: gpu
                         .geometry
-                        .add(&[Vertex3D::default(); 3], &vec![0; 3 * (i + 1)])
+                        .add(
+                            &[Vertex3D::default(); 3],
+                            &vec![0; 3 * (i + 1) + if i < small { 0 } else { 3 << 19 }],
+                        )
                         .expect("a mesh"),
                     mesh_index: i,
                     bounds: Aabb::new(
@@ -760,6 +779,14 @@ mod tests {
 
         fn run(&mut self, views: &[CullView]) -> Vec<Draws> {
             let gpu = &self.gpu;
+            // One more than are drawn: a buffer cannot be empty.
+            let spare = InstanceData {
+                model: Mat4::ZERO.to_cols_array_2d(),
+                palette_base: 0,
+                material: 0,
+                mesh: 0,
+                rank: 0,
+            };
             let instances = Buffer::from_iter(
                 gpu.memory_allocator.clone(),
                 BufferCreateInfo {
@@ -770,7 +797,7 @@ mod tests {
                     memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
                     ..Default::default()
                 },
-                self.instances.clone(),
+                [self.instances.as_slice(), &[spare]].concat(),
             )
             .expect("a buffer");
             let mut builder = AutoCommandBufferBuilder::primary(
@@ -802,8 +829,8 @@ mod tests {
             let draws = draws.read_back(gpu, views.len()).expect("read");
             for (seen, draws) in seen.iter().zip(&draws) {
                 let drawn: usize = draws.iter().map(|(_, instances)| instances.len()).sum();
-                assert_eq!((seen.instances as usize, seen.differ), (drawn, 0));
-                assert_eq!(seen.fingerprint, drawn as u64);
+                assert!(drawn.abs_diff(seen.instances as usize) <= seen.differ as usize);
+                assert_eq!(seen.fingerprint, u64::from(seen.instances));
             }
             let key = |command: DrawIndexedIndirectCommand| {
                 [
@@ -818,27 +845,39 @@ mod tests {
                 .collect()
         }
 
-        /// What `view` sees, by the CPU's test.
+        /// How far `view` is from seeing instance `i` otherwise.
+        fn margin(&self, view: &CullView, i: u32) -> f32 {
+            let instance = &self.instances[i as usize];
+            view.margin(instance, &self.meshes[instance.mesh as usize])
+        }
+
+        /// `draws` without the instances so close to a plane that a GPU may
+        /// round to the other side, and without the draws that are then empty.
+        fn clear(&self, view: &CullView, mut draws: Draws) -> Draws {
+            for (_, instances) in &mut draws {
+                instances.retain(|&i| self.margin(view, i).abs() > 1e-3);
+            }
+            draws.retain(|(_, instances)| !instances.is_empty());
+            draws
+        }
+
+        /// What `view` sees, by the CPU's test, in the order of the draws: by
+        /// block, then by mesh.
         fn reference(&self, view: &CullView) -> Draws {
-            let mut draws: Draws = self
-                .meshes
-                .iter()
-                .map(|mesh| {
-                    let range = mesh.geometry.range();
-                    let mesh = [range.index_count, range.first_index, range.first_vertex];
-                    (mesh, Vec::new())
-                })
-                .collect();
+            let mut meshes: Vec<usize> = (0..self.meshes.len()).collect();
+            meshes.sort_by_key(|&m| self.meshes[m].geometry.range().block_number);
+            let mut seen = vec![Vec::new(); self.meshes.len()];
             for (i, instance) in self.instances.iter().enumerate() {
-                let model = Mat4::from_cols_array_2d(&instance.model);
-                let bounds = self.meshes[instance.mesh as usize].bounds;
-                let bounds = bounds.transformed(&model);
-                let skinned = view.every_skinned && instance.palette_base != 0;
-                if skinned || view.frustum.contains_aabb(bounds.min, bounds.max) {
-                    draws[instance.mesh as usize].1.push(i as u32);
+                if self.margin(view, i as u32) >= 0.0 {
+                    seen[instance.mesh as usize].push(i as u32);
                 }
             }
-            draws
+            let draws = meshes.into_iter().map(|m| {
+                let range = self.meshes[m].geometry.range();
+                let mesh = [range.index_count, range.first_index, range.first_vertex];
+                (mesh, std::mem::take(&mut seen[m]))
+            });
+            self.clear(view, draws.collect())
         }
     }
 
@@ -851,25 +890,23 @@ mod tests {
         }
     }
 
-    fn without_empty(mut draws: Draws) -> Draws {
-        draws.retain(|(_, instances)| !instances.is_empty());
-        draws
-    }
-
     #[test]
     fn the_gpu_draws_what_the_cpu_sees() {
         // One word, one chunk and more than a chunk of slots, and their edges.
-        for count in [1, 31, 32, 33, 8191, 8192, 8193, 40_000] {
-            let Some(mut scene) = Scene::new(count) else {
+        let counts = [0, 1, 31, 32, 33, 8191, 8192, 8193, 40_000].map(|count| (count, 40, 0));
+        // More meshes and more blocks than there is room for at first, and none.
+        let meshes = [(300, 64, 0), (300, 65, 5), (5000, 300, 9), (0, 0, 0)];
+        for (count, small, large) in counts.into_iter().chain(meshes) {
+            let Some(mut scene) = Scene::with(count, small, large) else {
                 return;
             };
             let views = [view(50.0, false), view(30.0, true)];
             let draws = scene.run(&views);
             for (draws, view) in draws.iter().zip(&views) {
                 assert_eq!(
-                    without_empty(draws.clone()),
-                    without_empty(scene.reference(view)),
-                    "of {count}"
+                    scene.clear(view, draws.clone()),
+                    scene.reference(view),
+                    "{count} instances of {small} and {large} meshes"
                 );
             }
             assert_eq!(draws, scene.run(&views), "again, in used buffers");
