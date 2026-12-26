@@ -1,6 +1,6 @@
 //! Rendering orchestration for the game loop
 //!
-//! Handles mesh/light data preparation, swapchain management, and frame rendering.
+//! Prepares mesh and light data for the render thread.
 
 use glam::{Mat4, Vec3};
 use hecs::World;
@@ -19,18 +19,11 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    DeferredRenderer, LightUniformData, MeshRenderData, SkinnedPaletteFrame, SkinningBackend,
+    LightUniformData, MeshRenderData, SkinnedPaletteFrame, SkinningBackend,
 };
 use rust_engine::Renderer;
 use std::sync::Arc;
 use vulkano::descriptor_set::DescriptorSet;
-use vulkano::image::Image;
-use vulkano::swapchain::acquire_next_image;
-use vulkano::sync::{self, GpuFuture};
-use vulkano::{Validated, VulkanError};
-
-/// Result type for swapchain image acquisition.
-type AcquireResult = Result<(u32, Arc<Image>, Box<dyn GpuFuture>), SwapchainError>;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
 /// runs every frame — without the seen-set a single broken path would spam
@@ -134,9 +127,8 @@ fn sort_draw_records(records: &mut [DrawRecord]) {
 }
 
 thread_local! {
-    /// Reusable phase-1 scratch — `prepare_mesh_data` runs on one thread per
-    /// host (main thread, or `benchmark_runner`'s); a fresh Vec per frame
-    /// would be a steady-state allocation on the hot path (review F1).
+    /// Reusable phase-1 scratch — `prepare_mesh_data` runs on the main
+    /// thread; a fresh Vec per frame would be a steady-state allocation on the hot path (review F1).
     static DRAW_RECORDS: std::cell::RefCell<Vec<DrawRecord>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// Reused like `DRAW_RECORDS`; cleared at the start of every frame.
@@ -155,8 +147,7 @@ thread_local! {
 /// `MeshRenderData` per batch, instances contiguous in the frame's
 /// instance-metadata ring region — and returns the frame's ring regions for
 /// the `FramePacket`. The caller's fence ring must release ring slots via
-/// `skinning.sync()` (the render thread does; `benchmark_runner` does it
-/// inline).
+/// `skinning.sync()` (the render thread does).
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -412,83 +403,6 @@ pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformDat
     }
 
     light_data
-}
-
-/// Handle swapchain recreation when window is resized
-pub fn handle_swapchain_recreation(
-    renderer: &mut Renderer,
-    deferred_renderer: &mut DeferredRenderer,
-) -> Result<bool, Box<dyn std::error::Error>> {
-    use rust_engine::engine::core::swapchain::recreate_swapchain;
-
-    let device = renderer.gpu.device.clone();
-    let state = renderer.swapchain_mut()?;
-    match recreate_swapchain(device, state.surface.clone(), state.swapchain.clone()) {
-        Ok((new_swapchain, new_images)) => {
-            // Check if window is minimized
-            if new_images.is_empty() {
-                state.recreate_swapchain = false;
-                return Ok(false);
-            }
-
-            state.swapchain = new_swapchain;
-            state.images = new_images.clone();
-
-            // NOTE: Do NOT update camera aspect ratio here!
-            // The camera should use VIEWPORT PANEL dimensions, not window dimensions.
-            // Camera aspect ratio is updated in app.rs when viewport_size changes.
-
-            // Clear the deferred renderer's framebuffer cache (output framebuffers changed)
-            // NOTE: We do NOT recreate the DeferredRenderer here because:
-            // - The G-Buffer should match the VIEWPORT size, not the window size
-            // - The viewport resize logic in app.rs handles G-Buffer resizing
-            // - Recreating at window size caused stretching after minimize/restore
-            deferred_renderer.clear_framebuffer_cache();
-
-            state.recreate_swapchain = false;
-            Ok(true)
-        }
-        Err(e) => {
-            eprintln!("Failed to recreate swapchain: {}", e);
-            Err(e)
-        }
-    }
-}
-
-/// Acquire next swapchain image
-pub fn acquire_swapchain_image(renderer: &mut Renderer) -> AcquireResult {
-    rust_engine::profile_scope!("acquire_swapchain_image");
-
-    let state = renderer
-        .swapchain_mut()
-        .map_err(|e| SwapchainError::AcquireFailed(e.to_string()))?;
-    match acquire_next_image(state.swapchain.clone(), None) {
-        Ok((image_index, suboptimal, acquire_future)) => {
-            if suboptimal {
-                state.recreate_swapchain = true;
-            }
-            let target_image = state.images[image_index as usize].clone();
-            Ok((image_index, target_image, acquire_future.boxed()))
-        }
-        Err(e) => match e {
-            Validated::Error(VulkanError::OutOfDate) => {
-                state.recreate_swapchain = true;
-                Err(SwapchainError::OutOfDate)
-            }
-            _ => Err(SwapchainError::AcquireFailed(format!("{:?}", e))),
-        },
-    }
-}
-
-#[allow(dead_code)]
-pub enum SwapchainError {
-    OutOfDate,
-    AcquireFailed(String),
-}
-
-/// Create a "now" future for synchronization after errors
-pub fn create_now_future(renderer: &Renderer) -> Box<dyn GpuFuture> {
-    sync::now(renderer.gpu.device.clone()).boxed()
 }
 
 /// Prepare debug draw GPU data from the debug draw buffer.

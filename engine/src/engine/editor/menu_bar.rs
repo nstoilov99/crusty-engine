@@ -45,10 +45,6 @@ pub enum MenuAction {
     ResetLayout,
     /// Reset every layout profile to its default
     ResetAllLayouts,
-    /// Replace the current world with the deterministic benchmark scene.
-    LoadBenchmarkScene,
-    /// Launch the standalone benchmark runner.
-    RunBenchmark,
     /// Enter play mode (Edit -> Playing)
     Play,
     /// Pause play mode (Playing -> Paused)

@@ -104,8 +104,6 @@ pub struct AssetBrowserPanel {
     pub folder_panel_width: f32,
     /// Needs rescan flag
     needs_rescan: bool,
-    /// Asset paths hidden from the browser.
-    hidden_paths: HashSet<PathBuf>,
     /// Registry-relative path of a just-created asset to select and put into
     /// inline rename once the pending rescan has registered it.
     pending_select_rename: Option<PathBuf>,
@@ -137,23 +135,8 @@ impl AssetBrowserPanel {
             show_folders: true,
             folder_panel_width: 180.0,
             needs_rescan: false,
-            hidden_paths: HashSet::new(),
             pending_select_rename: None,
         }
-    }
-
-    /// Hide specific asset paths from the browser UI.
-    pub fn set_hidden_paths<I>(&mut self, hidden_paths: I)
-    where
-        I: IntoIterator<Item = PathBuf>,
-    {
-        self.hidden_paths = hidden_paths.into_iter().collect();
-    }
-
-    /// Read the current hidden-path set (used by the crusty view to filter
-    /// listings).
-    pub fn hidden_paths(&self) -> &HashSet<PathBuf> {
-        &self.hidden_paths
     }
 
     /// Request a rescan of the assets directory
@@ -207,7 +190,6 @@ impl AssetBrowserPanel {
             include_subfolders: true,
             sort_by: SortCriteria::Name,
             sort_ascending: true,
-            excluded_paths: self.hidden_paths.iter().cloned().collect(),
         }
     }
 

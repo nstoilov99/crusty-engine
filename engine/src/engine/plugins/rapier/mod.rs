@@ -19,7 +19,7 @@
 //! serialization and the inspector UI. The review pass killed the
 //! "no `PhysicsWorld` resource when disabled" version: the resource is
 //! load-bearing far outside this boundary (profiler counters, play-mode
-//! enter/restore, the benchmark loader, standalone `load_world`), and an
+//! enter/restore, standalone `load_world`), and an
 //! unstepped `PhysicsWorld` is already inert — edit mode proves that daily.
 //!
 //! ## Honesty clause

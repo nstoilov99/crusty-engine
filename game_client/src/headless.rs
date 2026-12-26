@@ -35,11 +35,11 @@ use std::time::Instant;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
-/// Flags that mean nothing with a window. `--seed` is not here: the
-/// windowed benchmark (`--benchmark --seed N`) has a flag of that name.
+/// Flags that mean nothing with a window.
 const HEADLESS_ONLY: &[&str] = &[
     "--frames",
     "--dt",
+    "--seed",
     "--size",
     "--capture",
     "--capture-frames",
@@ -760,13 +760,6 @@ mod tests {
                 "{error}"
             );
         }
-    }
-
-    /// `--benchmark --seed N` is a windowed run and must stay one.
-    #[test]
-    fn the_benchmark_keeps_its_seed_flag() {
-        let options = HeadlessOptions::from_args(&args(&["game", "--benchmark", "--seed", "5"]));
-        assert!(options.expect("not an error").is_none());
     }
 
     #[test]

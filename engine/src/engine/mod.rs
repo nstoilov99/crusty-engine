@@ -30,7 +30,6 @@ pub mod gui;
 pub mod debug_draw;
 
 // Physics system (Rapier 3D integration)
-pub mod benchmark;
 pub mod physics;
 
 // Static-collision cooking (M2)

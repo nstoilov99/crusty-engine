@@ -42,13 +42,7 @@ pub fn requested(args: &[String]) -> bool {
 
 /// The flags of the other kinds of run. A smoke run is in a window, on its
 /// own, for a fixed number of frames.
-const OTHER_RUNS: [&str; 5] = [
-    "--headless",
-    "--benchmark",
-    "--connect",
-    "--replay",
-    "--bench-secs",
-];
+const OTHER_RUNS: [&str; 4] = ["--headless", "--connect", "--replay", "--bench-secs"];
 
 /// Refuse what would make the run something other than what it says: a
 /// scene that is not there (a window falls back to a test world), and the

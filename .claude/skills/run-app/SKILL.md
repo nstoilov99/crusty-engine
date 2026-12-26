@@ -10,7 +10,7 @@ cargo run -p game_client --features editor                           # editor
 cargo run -p game_client                                             # standalone (default scene, HUD)
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene     # standalone, offline demo (WASD, Shift, Space, mouse orbit)
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene --stress-anim 300   # 300 animated characters
-cargo run -p game_client --release -- --benchmark --uncapped --warmup=100 --samples=500   # benchmark runner → benchmarks/
+cargo xtask bench                                                    # frame times against the baseline
 ```
 
 Editor demo path: open `scenes/locomotion_demo.scene` → F5 plays, Escape/F1

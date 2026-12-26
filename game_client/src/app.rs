@@ -11,9 +11,6 @@ use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
-use rust_engine::engine::benchmark::{
-    load_or_create_benchmark_scene, BenchmarkConfig, BENCHMARK_SCENE_RELATIVE,
-};
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
@@ -68,19 +65,6 @@ use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EditorRuntimeFlags {
-    pub benchmark_tools_enabled: bool,
-}
-
-impl EditorRuntimeFlags {
-    pub fn from_args(args: &[String]) -> Self {
-        Self {
-            benchmark_tools_enabled: args.iter().any(|arg| arg == "--editor-benchmark-tools"),
-        }
-    }
-}
 
 /// Saved editor state for restoring after play mode ends.
 pub(crate) struct PrePlayCameraState {
@@ -313,7 +297,6 @@ pub struct EditorApp {
 pub struct App {
     pub core: CoreApp,
     pub editor: EditorApp,
-    runtime_flags: EditorRuntimeFlags,
     /// VSync mode last written to `window_config.ron`.
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
@@ -569,7 +552,6 @@ impl App {
     /// layout, preferences and key map are the built-in ones.
     pub fn new(
         start: crate::headless::Start<'_>,
-        runtime_flags: EditorRuntimeFlags,
         mut plugin_set: rust_engine::engine::plugins::PluginSet,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         println!("Rust Game Engine - Starting up...");
@@ -935,9 +917,6 @@ impl App {
         let mut asset_browser =
             AssetBrowserPanel::new(std::path::PathBuf::from("content"), Some(gpu_ctx));
         asset_browser.thumbnails.synchronous = headless.is_some();
-        if !runtime_flags.benchmark_tools_enabled {
-            asset_browser.set_hidden_paths([std::path::PathBuf::from(BENCHMARK_SCENE_RELATIVE)]);
-        }
 
         let crusty_dock =
             rust_engine::engine::editor::dock_crusty::CrustyDockLayout::load_or_default();
@@ -1068,7 +1047,6 @@ impl App {
         let mut app = Self {
             core,
             editor,
-            runtime_flags,
             vsync_saved: window_config.vsync,
             vsync_active: window_config.vsync,
             // M9.6 P3: in the editor a net session exists only between
@@ -3060,8 +3038,6 @@ impl App {
                 let _ = self.editor.ui.crusty_dock.save_to_default();
                 println!("All layouts reset to default");
             }
-            MenuAction::LoadBenchmarkScene => self.load_benchmark_scene(),
-            MenuAction::RunBenchmark => self.run_benchmark(),
             MenuAction::Play => self.enter_play_mode(),
             MenuAction::Pause => self.pause_play_mode(),
             MenuAction::Resume => self.resume_play_mode(),
@@ -3134,16 +3110,6 @@ impl App {
                             if self.play_mode() != PlayMode::Edit {
                                 self.editor.console.messages.push(LogMessage::warning(
                                     "Stop play mode before loading a scene".to_string(),
-                                ));
-                                continue;
-                            }
-
-                            if meta_path.as_path() == std::path::Path::new(BENCHMARK_SCENE_RELATIVE)
-                                && !self.runtime_flags.benchmark_tools_enabled
-                            {
-                                self.editor.console.messages.push(LogMessage::warning(
-                                    "Benchmark scene access is locked behind --editor-benchmark-tools"
-                                        .to_string(),
                                 ));
                                 continue;
                             }
@@ -4264,7 +4230,6 @@ impl App {
             let script_error = &mut self.script_error;
             let headless = self.core.output.is_headless();
             let build_dialog = &mut self.editor.play.build_dialog;
-            let benchmark_tools = self.runtime_flags.benchmark_tools_enabled;
             let status_error_count = console.messages.counts().2;
             let project_dirty = self.editor.ui.settings.project_dirty();
             let unsaved_count = dirty_tabs.len()
@@ -4305,7 +4270,6 @@ impl App {
                         play_mode: current_play_mode,
                         build_dialog,
                         console_messages: &mut console.messages,
-                        show_benchmark_tools: benchmark_tools,
                         icons,
                         theme: &theme,
                         has_selection,
@@ -7809,104 +7773,6 @@ impl App {
                     dialog.target_folder.display().to_string()
                 }
             );
-        }
-    }
-
-    fn load_benchmark_scene(&mut self) {
-        if !self.runtime_flags.benchmark_tools_enabled {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Benchmark tools are disabled. Launch the editor with --editor-benchmark-tools"
-                    .to_string(),
-            ));
-            return;
-        }
-
-        if self.play_mode() != PlayMode::Edit {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Stop play mode before loading the benchmark scene".to_string(),
-            ));
-            return;
-        }
-
-        // The benchmark scene replaces the active world's contents.
-        self.flush_streaming();
-        self.core.world_streamer.clear();
-
-        self.core.game_world.reset_transients(false);
-        self.editor.scene.selection.clear();
-        let mut pw = self
-            .core
-            .game_world
-            .resources_mut()
-            .remove::<PhysicsWorld>()
-            .unwrap_or_default();
-        let roots = match load_or_create_benchmark_scene(
-            self.core.game_world.hecs_mut(),
-            &mut pw,
-            &BenchmarkConfig::default(),
-            self.core.cube_mesh_index,
-        ) {
-            Ok(roots) => roots,
-            Err(error) => {
-                self.core.game_world.resources_mut().insert(pw);
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to load benchmark scene: {}",
-                    error
-                )));
-                return;
-            }
-        };
-        self.core.game_world.resources_mut().insert(pw);
-        // Content moment. `load_or_create_benchmark_scene` already registered
-        // bodies; the helper clears first, so this re-registers rather than
-        // doubling them.
-        self.run_world_population_hooks();
-        self.editor.scene.hierarchy_panel.set_root_order(roots);
-        self.editor.scene.current_scene_relative = BENCHMARK_SCENE_RELATIVE.to_string();
-        self.editor.scene.current_scene_name = "Benchmark Scene".to_string();
-        {
-            self.core
-                .game_world
-                .resources_mut()
-                .remove::<TransformCache>();
-            let mut tc = TransformCache::new();
-            tc.propagate(self.core.game_world.hecs_mut());
-            self.core.game_world.resources_mut().insert(tc);
-        }
-
-        self.editor
-            .console
-            .messages
-            .push(LogMessage::info("Loaded benchmark scene".to_string()));
-    }
-
-    fn run_benchmark(&mut self) {
-        if !self.runtime_flags.benchmark_tools_enabled {
-            self.editor.console.messages.push(LogMessage::warning(
-                "Benchmark tools are disabled. Launch the editor with --editor-benchmark-tools"
-                    .to_string(),
-            ));
-            return;
-        }
-
-        match std::env::current_exe() {
-            Ok(exe_path) => {
-                let result = std::process::Command::new(&exe_path)
-                    .args(["--benchmark", "--uncapped"])
-                    .spawn();
-                match result {
-                    Ok(_) => self.editor.console.messages.push(LogMessage::info(format!(
-                        "Launched uncapped benchmark runner: {}",
-                        exe_path.display()
-                    ))),
-                    Err(error) => self.editor.console.messages.push(LogMessage::error(format!(
-                        "Failed to launch benchmark runner: {error}"
-                    ))),
-                }
-            }
-            Err(error) => self.editor.console.messages.push(LogMessage::error(format!(
-                "Failed to resolve current executable: {error}"
-            ))),
         }
     }
 
