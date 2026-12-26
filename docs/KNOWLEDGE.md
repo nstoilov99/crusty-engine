@@ -232,8 +232,9 @@ change; the other passes need a build.
   new pipeline and puts it in; the next frame recorded uses it.
 - A shader with an error changes nothing: the last good pipeline draws on, and
   the message is in the Console.
-- A rebuilt pipeline must fit the vertex, instance and set data the running
-  binary writes. Changing one of those needs a build.
+- A rebuilt pipeline keeps the pass's layout, so a shader may stop using a
+  binding, as when half of it is commented out. One that needs a new binding,
+  or other vertex or instance data, needs a build.
 - The files watched are those of the checkout the editor was **built** in
   (`pipeline_registry::shader_dir`), not those of the current directory.
 

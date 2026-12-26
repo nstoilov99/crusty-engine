@@ -480,7 +480,7 @@ impl DeferredRenderer {
 
         {
             #[cfg(feature = "editor")]
-            let gbuffer_rp = gbuffer.render_pass.clone();
+            let (gbuffer_rp, layout) = (gbuffer.render_pass.clone(), geometry_pass.layout());
 
             pipeline_registry.register(
                 crate::engine::rendering::pipeline_registry::PipelineId::Geometry,
@@ -510,6 +510,7 @@ impl DeferredRenderer {
                     GeometryPass::create_pipeline_from_spirv(
                         device.clone(),
                         gbuffer_rp.clone(),
+                        layout.clone(),
                         &vs_spirv,
                         &fs_spirv,
                     )
@@ -520,7 +521,7 @@ impl DeferredRenderer {
 
         {
             #[cfg(feature = "editor")]
-            let lighting_rp = lighting_pass.render_pass();
+            let (lighting_rp, layout) = (lighting_pass.render_pass(), lighting_pass.layout());
 
             pipeline_registry.register(
                 crate::engine::rendering::pipeline_registry::PipelineId::Lighting,
@@ -550,6 +551,7 @@ impl DeferredRenderer {
                     LightingPass::create_pipeline_from_spirv(
                         device.clone(),
                         lighting_rp.clone(),
+                        layout.clone(),
                         &vs_spirv,
                         &fs_spirv,
                     )

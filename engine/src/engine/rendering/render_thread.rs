@@ -1347,6 +1347,7 @@ mod tests {
     #[test]
     fn a_changed_shader_reaches_the_thread_that_draws() {
         use crate::engine::rendering::pipeline_registry::{shader_dir, PipelineId};
+        use crate::engine::rendering::rendering_3d::{MeshRenderData, Vertex3D};
         use crate::engine::rendering::shader_compiler::ShaderCompiler;
         let Some(gpu) = GpuContext::for_tests() else {
             return;
@@ -1354,23 +1355,39 @@ mod tests {
         let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
         let pipelines = wait_ready(&rt);
         let compiler = ShaderCompiler::new().expect("compiler");
-        let rebuilt = |file: &str| {
+        let rebuilt = |files: &[&str]| {
             let before = pipelines.get(PipelineId::Geometry);
-            let path = shader_dir().join(file);
-            let results = pipelines.rebuild_for_shader(&path, &compiler, &gpu.device);
+            let paths: Vec<_> = files.iter().map(|file| shader_dir().join(file)).collect();
+            let paths = paths.iter().map(|path| path.as_path());
+            let results = pipelines.rebuild_for_shaders(paths, &compiler, &gpu.device);
             for result in &results {
                 assert!(result.outcome.is_ok(), "{:?}", result.outcome);
             }
             let changed = !Arc::ptr_eq(&before, &pipelines.get(PipelineId::Geometry));
             (results.len(), changed)
         };
-        assert_eq!(rebuilt("deferred/gbuffer.frag"), (1, true));
-        assert_eq!(rebuilt("deferred/lighting.frag"), (1, false));
-        assert_eq!(rebuilt("deferred/frame_uniforms.glsl"), (2, true));
-        assert_eq!(rebuilt("deferred/bloom_blur.frag"), (0, false));
+        assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
+        assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
+        assert_eq!(rebuilt(&["deferred/bloom_blur.frag"]), (0, false));
+        assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
+        let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
+        assert_eq!(rebuilt(&both), (1, true));
 
-        assert!(rt.send(empty_packet(1)).is_ok());
-        rt.wait_frame_finished(1).expect("frame renders");
+        let mut packet = empty_packet(1);
+        packet.mesh_data.push(MeshRenderData {
+            geometry: gpu
+                .geometry
+                .add(&[Vertex3D::default(); 3], &[0, 1, 2])
+                .expect("a mesh"),
+            mesh_index: 0,
+            material_index: 0,
+            first_instance: 0,
+            instance_count: 1,
+            material_descriptor_set: None,
+        });
+        assert!(rt.send(packet).is_ok());
+        let frame = rt.wait_frame_finished(1).expect("frame renders");
+        assert_eq!(frame.counters.geometry_direct_draws, 1);
         rt.shutdown();
     }
 

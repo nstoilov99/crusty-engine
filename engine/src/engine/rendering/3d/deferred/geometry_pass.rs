@@ -72,10 +72,13 @@ impl GeometryPass {
     }
 
     /// Create a geometry pipeline from runtime-compiled SPIR-V (for hot-reload).
+    /// It keeps the pass's `layout`, which every set is made for: the new shaders
+    /// may use less of it, and are refused if they need more.
     #[cfg(feature = "editor")]
     pub fn create_pipeline_from_spirv(
         device: Arc<Device>,
         render_pass: Arc<RenderPass>,
+        layout: Arc<PipelineLayout>,
         vs_spirv: &[u32],
         fs_spirv: &[u32],
     ) -> Result<Arc<GraphicsPipeline>, Box<dyn std::error::Error>> {
@@ -104,6 +107,7 @@ impl GeometryPass {
         let vertex_input_state = Vertex3D::per_vertex().definition(&vs)?;
 
         let (pipeline, _layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
+            .layout(layout)
             .vertex_input(vertex_input_state)
             .depth(SCENE_DEPTH_WRITE)
             .build()?;

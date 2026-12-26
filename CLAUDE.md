@@ -107,9 +107,10 @@ Main thread does game logic, ECS and UI layout (CPU-only); the render thread
 records command buffers and presents. The only data crossing is `FramePacket`
 (bounded(2) crossbeam channel) — all fields owned, no shared mutable state,
 except the crusty `SharedTextRenderer` mutex (layout shapes text on main,
-renderer flushes glyph uploads on record) and `RenderHealth` (a count of
+renderer flushes glyph uploads on record), `RenderHealth` (a count of
 presented frames and the first failure: written by the render thread, read
-by a `--smoke` run).
+by a `--smoke` run) and `PipelineRegistry` (the render thread draws with its
+pipelines; the editor's main thread swaps in the one of a changed shader).
 
 ## GUI (crusty-gui)
 

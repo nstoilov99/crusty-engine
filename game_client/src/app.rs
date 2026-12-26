@@ -2188,10 +2188,8 @@ impl App {
         // One save is several events.
         if !changed_shaders.is_empty() {
             self.rebuild_shaders(|pipelines, compiler, device| {
-                changed_shaders
-                    .iter()
-                    .flat_map(|path| pipelines.rebuild_for_shader(path.as_ref(), compiler, device))
-                    .collect()
+                let paths = changed_shaders.iter().map(|path| path.as_ref());
+                pipelines.rebuild_for_shaders(paths, compiler, device)
             });
         }
     }

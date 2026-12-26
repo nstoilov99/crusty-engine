@@ -149,24 +149,29 @@ impl PipelineRegistry {
         results
     }
 
-    /// Rebuild only the pipelines that use the given shader path.
+    /// Rebuild the pipelines that use one of these shader files, each once. A
+    /// file that is not there is left out: an editor may move the old one away
+    /// before it writes the new one.
     #[cfg(feature = "editor")]
-    pub fn rebuild_for_shader(
+    pub fn rebuild_for_shaders<'a>(
         &self,
-        path: &std::path::Path,
+        paths: impl IntoIterator<Item = &'a std::path::Path>,
         compiler: &super::shader_compiler::ShaderCompiler,
         device: &Arc<vulkano::device::Device>,
     ) -> Vec<RebuildResult> {
         let mut results = Vec::new();
 
-        // Canonicalize the changed path for comparison
-        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let changed: Vec<PathBuf> = paths
+            .into_iter()
+            .filter_map(|path| std::fs::canonicalize(path).ok())
+            .collect();
 
         for (&id, entry) in &self.entries {
-            let uses_shader = entry.shader_paths.iter().any(|sp| {
-                let sp_canonical = std::fs::canonicalize(sp).unwrap_or_else(|_| sp.clone());
-                sp_canonical == canonical
-            });
+            let uses_shader = entry
+                .shader_paths
+                .iter()
+                .filter_map(|path| std::fs::canonicalize(path).ok())
+                .any(|path| changed.contains(&path));
 
             if uses_shader {
                 let outcome = match (entry.rebuild)(compiler, device) {

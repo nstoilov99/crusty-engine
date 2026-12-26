@@ -97,10 +97,13 @@ impl LightingPass {
     }
 
     /// Create a lighting pipeline from runtime-compiled SPIR-V (for hot-reload).
+    /// It keeps the pass's `layout`, which every set is made for: the new shaders
+    /// may use less of it, and are refused if they need more.
     #[cfg(feature = "editor")]
     pub fn create_pipeline_from_spirv(
         device: Arc<Device>,
         render_pass: Arc<RenderPass>,
+        layout: Arc<PipelineLayout>,
         vs_spirv: &[u32],
         fs_spirv: &[u32],
     ) -> Result<Arc<GraphicsPipeline>, Box<dyn std::error::Error>> {
@@ -126,7 +129,9 @@ impl LightingPass {
             .entry_point("main")
             .ok_or("Missing fragment entry point 'main'")?;
 
-        let (pipeline, _layout) = PassPipelineBuilder::new(device, render_pass, vs, fs).build()?;
+        let (pipeline, _layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
+            .layout(layout)
+            .build()?;
 
         Ok(pipeline)
     }
