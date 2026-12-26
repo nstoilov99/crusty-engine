@@ -1384,6 +1384,12 @@ pub struct EntityRef {
   the usual reason: the input came after its tick, so the server repeated the
   last one, and at 4 m/s that is a jump of 0.2 m. When the server lags by more
   than 2 s, as in a hotspot it cannot serve, both read about 100%.
+- **Ticks that get slower over a long run can come from the bots.** Look at where
+  they stand before looking for a leak: when half of them were stuck on slopes, a
+  tick took 9 ms instead of 6, because a blocked step costs twice as much.
+- **To split a tick into our code and the database**, profile the server
+  (`perf record -g -p <pid>`) and take the samples of the thread `wasm-…` that fall into the
+  6 ms after each 50 ms. Over the whole thread, the players' input calls count too.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 

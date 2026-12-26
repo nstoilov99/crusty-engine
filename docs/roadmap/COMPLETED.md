@@ -4222,6 +4222,95 @@ characters of players, on `main` too; that is fixed in [#48](https://github.com/
   public.
 - **An existing database must be wiped** (`--wipe`): columns were removed.
 
+### M13.4 The gate
+**Status:** ✅ **Complete** (2026-12-26), in
+[#49](https://github.com/nstoilov99/crusty-engine/pull/49).
+
+**Goal:** a decision, written down.
+
+**Decision: go.** One SpacetimeDB database holds 250 players, and shows all of
+them to each other in one place. Every bar holds in every run. So:
+
+- **An area holds 250 players.** No crowd has to be split by layering, the far
+  tier stays as it is, and M17 keeps its place after M13.
+- **No native movement worker.** The roadmap asks for one only if a bar fails.
+  Our code in WASM, most of it movement, is still the largest part of a tick, 60
+  to 68% of it in two profiles. But a tick takes 6 of its 50 ms, so there is
+  little to gain now.
+- **250 is what was decided on, not where it ends.** With 500 players every bar
+  held too, in one run of 3 minutes for each scenario. That is a look and no gate.
+
+**The bars** stand in `tools/xtask/src/server_gate.rs` too; change both.
+
+**Setup:** the Ubuntu agent machine (Ryzen 7 9700X), server and bots on the same
+machine, 50 bots per process, production collision, inputs at 20 Hz, a new
+database with 2,000 offline players for each run. Runs of 10 minutes after 60 s
+to warm up. Every bar must hold in all three; nothing is averaged.
+
+| uniform-250 | Bar | Run 1 | Run 2 | Run 3 | Soak, 30 min |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 | 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 35 ms | 6.3 ms | 6.4 ms | 6.3 ms | 6.3 ms |
+| `move_tick` maximum | 50 ms | 7.5 ms | 7.1 ms | 7.0 ms | 7.2 ms |
+| Round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| Round trip p95 | 80 ms | 10.5 ms | 10.5 ms | 10.5 ms | 10.5 ms |
+| Memory growth | 10% (soak) | | | | 7.1% |
+
+| hotspot-250 | Bar | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 40 ms | 5.7 ms | 5.7 ms | 5.8 ms |
+| Round trip p50 | 60 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| Round trip p95 | 150 ms | 10.3 ms | 10.4 ms | 10.4 ms |
+| Others each client has, least | 200 | 249 | 249 | 249 |
+| Their age p95 | 250 ms | 55 ms | 55 ms | 55 ms |
+| 20 s after dispersing: `move_tick` p95 | 35 ms | 6.3 ms | 6.8 ms | 6.5 ms |
+| 20 s after dispersing: round trip p95 | 80 ms | 10.0 ms | 10.6 ms | 10.5 ms |
+
+| Others | Bar | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| churn-100, round trip p50 | 43 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| thrash-50, most interest swaps in 2 min | 3 | 1 | 1 | 1 |
+| Unexpected disconnects, all scenarios | 0 | 0 | 0 | 0 |
+| Pings returned, all scenarios | 99% | 100% | 100% | 100% |
+
+- Run 3 of churn-100 and thrash-50 was taken again: another session compiled on
+  the machine, and the command declared both void. No other run was repeated.
+- **Memory grows little after the start.** In a run of an hour it goes from 444
+  to 494 MiB in the first five minutes. After that the mean of every ten minutes
+  is between 467 and 481 MiB, a little higher at the end than in the middle. The
+  ticks stay the same from the first minute to the last (median 5.7 to 6.0 ms).
+- With 500 players: `move_tick` p95 13.4 ms spread out and 12.1 ms in one
+  place, round trip p95 24.6 and 31.2 ms, 499 others visible.
+
+**Found by the soak: players got stuck.** The first full gate held every bar as
+well, but its ticks rose from 6 to 9 ms in 30 minutes. The server was not the
+reason: half of the bots stood still, stuck on slopes for good, and a blocked step
+costs twice as much. That was a bug of the shared movement code, older than M13,
+and is fixed in [#50](https://github.com/nstoilov99/crusty-engine/pull/50). The
+tables above are from the gate that was run again after it.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| The three-run tables, the soak result and the decision | **Verified live**, above |
+
+The tables were measured before two last changes: a restart of the module now
+keeps the inputs of walking players (#46), and the gate passes the bots the size of their
+square. Neither runs in a tick. Both were checked with the live tests and
+short runs.
+
+**Review notes.** REVIEW
+
+**Deferred ledger**
+
+- **Server and bots share one machine, so the network is not in these numbers.**
+  Round trips of real players add their own way to the server. Hosting is
+  chosen at the end of M17.
+- **The gate runs on the Ubuntu machine only.** The owner's PC has background
+  programs that use 1.3 cores, and the command allows 0.5.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

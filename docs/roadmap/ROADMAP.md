@@ -78,7 +78,7 @@ only its own milestone's row and section.
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
-| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | 🚧 M13.4 | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1) |
+| M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 📋 outline | |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
@@ -297,62 +297,19 @@ COMPLETED.md: [M12.1](COMPLETED.md#m121-remove-unused-dependencies-and-put-netwo
 database can hold 250 players and show 200 of them to each other in one
 place.
 
-**Demo:** one command runs the gate and prints the table below with a pass
-or fail on each line.
+**Demo:** `cargo xtask server-gate --runs 3 --soak` runs the gate and prints its
+tables with a pass or fail on each line.
 
-**What limited it** until M13.2 and M13.3: the cost of a tick, and every input
-being sent to everybody near. Both are gone, and 250 players in one place hold
-every bar of the table below in runs of 3 minutes. The gate itself, with longer
-runs and a soak, is still to be run.
+**Decision (2026-12-26): go.** 250 players hold every bar, spread out and in one
+place, where each sees all others. An area holds 250; there is no layering, no
+native movement worker, and M17 keeps its place. The tables and the bars are in
+the [close-out of M13.4](COMPLETED.md#m134-the-gate).
 
 **Done:** M13.1 One command measures the gate
 ([close-out](COMPLETED.md#m131-one-command-measures-the-gate)); M13.2 Tick cost
 ([close-out](COMPLETED.md#m132-tick-cost)); M13.3 Replication writes
-([close-out](COMPLETED.md#m133-replication-writes)).
-
-### M13.4 The gate
-
-**Goal:** a decision, written down.
-
-**Setup:** the Ubuntu agent machine, server and bots on the same machine,
-50 bots per process, production collision, inputs at 20 Hz, a fresh database
-seeded with 2,000 offline rows. Three runs of 10 minutes each after a 60 s
-warm-up. **Every bar must hold in all three runs:** no best-of and no
-averaging across runs.
-
-| Scenario | Simulation rate | `move_tick` p95 | Client round trip p50 / p95 |
-|---|---|---|---|
-| uniform-250 | at least 19.5 ticks/s in every minute | at most 35 ms (maximum 50 ms) | at most 40 / 80 ms |
-| hotspot-250: all in one 3×3 near area, each client receiving at least min(N − 1, 200) other full-detail avatars, dispersing at the end | at least 19.5 ticks/s | at most 40 ms | at most 60 / 150 ms |
-
-- Hotspot only: staleness of visible players p95 at most 250 ms, and back
-  within the uniform bars 20 s after dispersing.
-- Regression: churn-100 round trip p50 at most 43 ms; thrash-50 at most 3
-  swaps per bot in 120 s.
-- All scenarios: zero unexpected disconnects (scheduled churn cycles
-  excluded) and at least 99% of pings returned.
-- Soak: 30 minutes of uniform-250 with resident memory growing by at most
-  10%.
-
-**If uniform-250 fails:** no area cap can be set. Profile the run and take
-the result to the owner before anything else.
-
-**If only hotspot bars fail:** N is the largest hotspot count that passes
-every hotspot bar while uniform-250 still passes. Profile the failing run.
-
-- **N is 150 or more, and WASM stepping is not the dominant cost:** N
-  becomes the cap per area. Crowds above it are split by layering, the far
-  tier runs at a reduced rate, and M17 moves ahead of M15.
-- **N is below 150, or WASM stepping is still dominant after M13.2:** spike
-  a native Rust movement worker, with SpacetimeDB kept for persistence and
-  subscriptions, and take the result to the owner before adopting it.
-
-**Depends on:** M13.3.
-
-**Acceptance:** the three-run tables, the soak result and the decision are in
-the M13 close-out in COMPLETED.md.
-
-**Verify:** `cargo xtask server-gate --runs 3 --soak`.
+([close-out](COMPLETED.md#m133-replication-writes)); M13.4 The gate
+([close-out](COMPLETED.md#m134-the-gate)).
 
 ---
 
@@ -711,7 +668,6 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Plugin-staged resources reach only the startup world | M18.1 |
 | `event_input_action` has only a Pressed output | M19 |
 | Animation content: jump, fall, land and cast clips, strafing, FK/IK split, pelvis-drop cap, additive layers | M19 |
-| Server ceiling of about 150 movers | M13 |
 | Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
 | `physics_rapier` cannot be stripped from exports | M18.2 |
 | Play As Listen Server shows nothing in the console while the module builds, up to minutes the first time; the build dialog streams the same command | M18 |

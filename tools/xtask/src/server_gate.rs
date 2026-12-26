@@ -2,7 +2,7 @@
 //!
 //! Every scenario is a crowd of bots (`tools/net_bots`) against a fresh server
 //! with players who are offline in it. The bars are the gate's, from
-//! docs/roadmap/ROADMAP.md, M13.4. Server and bots share the machine, and so
+//! docs/roadmap/COMPLETED.md, M13.4. Server and bots share the machine, and so
 //! one clock: the command picks a time window, and the bots' counts, the ticks
 //! in the module's log and the CPU times are all cut to it.
 
