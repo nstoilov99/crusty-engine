@@ -4,9 +4,6 @@
 //! Counters are compared exactly on every system. Images are compared on
 //! Linux only, with Mesa's lavapipe: that is the reference platform, and its
 //! version is recorded in `reference.json` beside the goldens.
-//!
-//! What stands in `tests/visual/pre-m14/` is compared in addition, and
-//! `--bless` never writes there.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -58,8 +55,6 @@ struct Dirs {
     /// Its own, or those of the scenario in `golden_of`, which are
     /// never written.
     golden: PathBuf,
-    /// What the renderer drew before M14. Most scenarios have none.
-    pre_m14: PathBuf,
 }
 
 /// The images a capture is compared with.
@@ -68,10 +63,6 @@ struct Images<'a> {
     tolerance: Tolerance,
     /// Whatever differs replaces them instead of failing.
     bless: bool,
-    /// What the log puts behind a frame's name.
-    label: &'static str,
-    /// Names the files that a difference leaves beside the capture.
-    suffix: &'static str,
 }
 
 /// What [`check`] does with a run.
@@ -140,8 +131,6 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let root = root();
     let scenarios = scenario::load_all(&root.join("tests/visual"))?;
     let golden_root = root.join("tests/visual/golden");
-    let pre_m14_root = root.join("tests/visual/pre-m14");
-    check_pre_m14_names(&pre_m14_root, &scenarios)?;
     let groups = options.select(scenarios)?;
     let reference_file = golden_root.join("reference.json");
     let mut recorded: Option<Reference> = read_json(&reference_file)?;
@@ -164,7 +153,6 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             let dirs = Dirs {
                 out: out_root.join(&scenario.name),
                 golden: golden_root.join(scenario.golden_of.as_ref().unwrap_or(&scenario.name)),
-                pre_m14: pre_m14_root.join(&scenario.name),
             };
             // A replay can reach a Save: it must leave the project alone.
             let before = match &scenario.replay {
@@ -249,8 +237,6 @@ fn check(
         println!("  counters  FAILED  {line}");
     }
     let mut passed = over.is_empty();
-    passed &= check_pre_m14(&scenario.name, actual, dirs, images)?;
-
     let own_golden = scenario.golden_of.is_none();
     let bless = bless && own_golden;
     if own_golden {
@@ -267,74 +253,12 @@ fn check(
         dir: &dirs.golden,
         tolerance: scenario.tolerance,
         bless,
-        label: "",
-        suffix: "",
     };
     for frame in actual {
         passed &= check_frame(&frame.image, &dirs.out, &golden)?;
     }
     if bless {
         remove_stale_frames(actual, &dirs.golden)?;
-    }
-    Ok(passed)
-}
-
-/// How far M14 may move an image (`docs/roadmap/ROADMAP.md` ▸ M14, *Golden
-/// tolerance*). Not shared with other tests: only the owner may widen it.
-const PRE_M14_TOLERANCE: Tolerance = Tolerance {
-    channel: 2,
-    fraction: 0.0005,
-};
-
-/// The old SSAO took the sky for the world's origin and darkened the edges
-/// against it, which M14.2 put right: 0.066% of the pixels of
-/// `reference_ssao`. The owner allowed 0.1% for that one comparison (#59).
-fn pre_m14_tolerance(scenario: &str) -> Tolerance {
-    match scenario {
-        "reference_ssao" => Tolerance {
-            fraction: 0.001,
-            ..PRE_M14_TOLERANCE
-        },
-        _ => PRE_M14_TOLERANCE,
-    }
-}
-
-/// Compares with what the renderer drew and counted before M14.
-fn check_pre_m14(
-    scenario: &str,
-    actual: &[FrameCounters],
-    dirs: &Dirs,
-    images: bool,
-) -> Result<bool, String> {
-    let mut passed = true;
-    let expected: Option<Vec<FrameCounters>> = read_json(&dirs.pre_m14.join("counters.json"))?;
-    if let Some(expected) = expected {
-        let differences = pre_m14_differences(&expected, actual);
-        for line in &differences {
-            println!("  counters (pre-M14)  FAILED  {line}");
-        }
-        if differences.is_empty() {
-            println!("  counters (pre-M14)  match");
-        }
-        passed &= differences.is_empty();
-    }
-    if !images {
-        return Ok(passed);
-    }
-    let golden = Images {
-        dir: &dirs.pre_m14,
-        tolerance: pre_m14_tolerance(scenario),
-        bless: false,
-        label: " (pre-M14)",
-        suffix: "pre-m14.",
-    };
-    for name in frame_images(&dirs.pre_m14)? {
-        if actual.iter().any(|frame| frame.image == name) {
-            passed &= check_frame(&name, &dirs.out, &golden)?;
-        } else {
-            println!("  {name} (pre-M14)  FAILED  is no longer captured");
-            passed = false;
-        }
     }
     Ok(passed)
 }
@@ -390,34 +314,6 @@ fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> 
     lines
 }
 
-/// One line per counter that is not what it was before M14. The file holds
-/// only frames and counters that M14 must not change.
-fn pre_m14_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> Vec<String> {
-    let mut held = Vec::new();
-    for before in expected {
-        if let Some(mut now) = actual.iter().find(|a| a.frame == before.frame).cloned() {
-            now.counters
-                .retain(|name, _| before.counters.contains_key(name));
-            held.push(now);
-        }
-    }
-    counter_differences(expected, &held)
-}
-
-/// Without its scenario a folder there would hold nothing to anything.
-fn check_pre_m14_names(dir: &Path, scenarios: &[Scenario]) -> Result<(), String> {
-    // Only folders: a file browser leaves files of its own.
-    let stray =
-        |name: &&String| dir.join(name).is_dir() && scenarios.iter().all(|s| s.name != **name);
-    match entries(dir)?.iter().find(stray) {
-        Some(name) => Err(format!(
-            "{}: no scenario is called {name}",
-            dir.join(name).display()
-        )),
-        None => Ok(()),
-    }
-}
-
 /// The names in `dir`, sorted; none when there is no such folder.
 fn entries(dir: &Path) -> Result<Vec<String>, String> {
     let list = match fs::read_dir(dir) {
@@ -468,8 +364,6 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
         dir,
         tolerance,
         bless,
-        label,
-        suffix,
     } = *golden;
     let (actual_path, golden_path) = (out.join(name), dir.join(name));
     let actual = read_png(&actual_path).map_err(at(&actual_path))?;
@@ -479,7 +373,7 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
         Err(e) => return Err(at(&golden_path)(e)),
     };
     let beside = |what: &str, image: &Image| {
-        let path = actual_path.with_extension(format!("{suffix}{what}.png"));
+        let path = actual_path.with_extension(format!("{what}.png"));
         write_png(&path, image).map_err(at(&path))
     };
 
@@ -492,7 +386,7 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
                 (verdict, false)
             }
             Ok(result) if result.max_delta == 0 => {
-                println!("  {name}{label}  identical");
+                println!("  {name}  identical");
                 return Ok(true);
             }
             Ok(result) => {
@@ -512,9 +406,9 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
         return Ok(true);
     }
     match passed {
-        true => println!("  {name}{label}  within tolerance  {verdict}"),
+        true => println!("  {name}  within tolerance  {verdict}"),
         false => println!(
-            "  {name}{label}  FAILED  {verdict}\n    see {}",
+            "  {name}  FAILED  {verdict}\n    see {}",
             actual_path.display()
         ),
     }
@@ -696,7 +590,6 @@ mod tests {
         let dirs = Dirs {
             out: base.join("out"),
             golden: base.join("golden"),
-            pre_m14: base.join("pre-m14"),
         };
         fs::create_dir_all(&dirs.out).expect("out");
         fs::create_dir_all(&dirs.golden).expect("golden");
@@ -975,46 +868,6 @@ mod tests {
         let left = entries(&dirs.golden).expect("a folder");
         assert_eq!(left, ["frame_00000.png", "frame_00009.png"]);
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
-    }
-
-    #[test]
-    fn what_was_drawn_before_m14_holds_through_a_bless() {
-        let dirs = dirs("pre_m14");
-        let scenario = scenario("demo", &[], &[0]);
-        let old = dirs.pre_m14.join("frame_00000.png");
-        fs::create_dir_all(&dirs.pre_m14).expect("pre-m14");
-        write_png(&old, &grey(50)).expect("old image");
-        let held = [frame(0, &[("instances", 9)])];
-        write_json(&dirs.pre_m14.join("counters.json"), &held).expect("old counters");
-        let bless = Mode {
-            bless: true,
-            ..VERIFY
-        };
-        let run = |level: u8, instances: u64, draws: u64| {
-            write_png(&dirs.out.join("frame_00000.png"), &grey(level)).expect("capture");
-            let counters = [frame(0, &[("instances", instances), ("draws", draws)])];
-            // Blessed first, so that the scenario's own golden always matches.
-            let blessed = check(&scenario, &counters, &dirs, bless);
-            assert_eq!(check(&scenario, &counters, &dirs, VERIFY), blessed);
-            blessed
-        };
-
-        // Two levels are inside the tolerance; other counters may change.
-        assert_eq!(run(50, 9, 1), Ok(true));
-        assert_eq!(run(52, 9, 2), Ok(true));
-        assert_eq!(run(53, 9, 2), Ok(false));
-        assert_eq!(run(50, 8, 2), Ok(false));
-        assert_eq!(read_png(&old).ok(), Some(grey(50)));
-
-        // A frame that is no longer captured is not a frame that passes.
-        write_png(&dirs.pre_m14.join("frame_00060.png"), &grey(50)).expect("old image");
-        assert_eq!(run(50, 9, 1), Ok(false));
-
-        let root = dirs.pre_m14.parent().expect("base");
-        let unknown = check_pre_m14_names(root, &[scenario]).expect_err("folders without one");
-        assert!(unknown.contains("no scenario is called"), "{unknown}");
-        assert_eq!(check_pre_m14_names(&root.join("none"), &[]), Ok(()));
-        let _ = fs::remove_dir_all(root);
     }
 
     /// Off the reference platform the counters decide, and a capture only

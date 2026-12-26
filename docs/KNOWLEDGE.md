@@ -888,10 +888,8 @@ pub struct EntityRef {
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
 - **`--bless` does not get past everything.** A counter above its scenario's
-  `limits`, an image that differs from the scenario in `golden_of`, and whatever
-  differs from `tests/visual/pre-m14/` still fail. That folder holds what the
-  renderer drew before M14, within 2 per channel and 0.05% of the pixels, and
-  counters that M14 must not change. Nothing writes there.
+  `limits` and an image that differs from the scenario in `golden_of` still
+  fail.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the
@@ -1302,23 +1300,19 @@ pub struct EntityRef {
 
 ## Renderer Comparison Gotchas (M14.1)
 
-- **The bench worlds are frozen until M14 is closed.** The generator, the
-  files in `content/scenes/bench/`, both camera paths and the generator's
-  fixed `SEED` (not `--seed`) decide what the old renderer's numbers mean. Change one and the
-  comparison is with something else; a test pins the world's hash.
-- **When Mesa changes, `tests/visual/pre-m14/` is made again from the tag
-  `pre-m14`**, never from the current renderer: check the tag out in a
-  worktree, run `cargo xtask verify --bless` there on the new driver, and
-  copy the images of the scenarios that `pre-m14/` holds from that
-  worktree's `golden/`. That bless may end with 1, because the folder it
-  replaces no longer matches. The counters there stay.
+- **Changing a bench world breaks the comparison with every earlier number.**
+  The generator, the files in `content/scenes/bench/`, both camera paths and the
+  generator's fixed `SEED` (not `--seed`) decide what the numbers mean; a test
+  pins the world's hash. Bless `verify` and `bench` again after a change.
+- **The renderer before M14 is the tag `pre-m14`.** Its images and counters were
+  in `tests/visual/pre-m14/` until M14 was closed and are in the history.
 - **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
   compares it with stored depth, where 0.025 is a long way.
   `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
   holds SSAO to something: without it 0.4% of the pixels are off by more than
   2, eight times the tolerance.
-- **Compare record time in one session.** Build and measure the tag twice
-  beside the new renderer; the committed baseline is for `bench --check`.
+- **Compare record time in one session.** Build the old commit and measure it
+  twice beside the new one; the committed baseline is for `bench --check`.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
   lavapipe, most of it shadows. Keep the captured frames few.
 

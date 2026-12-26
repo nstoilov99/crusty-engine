@@ -4679,6 +4679,82 @@ draws and instances.
 - `crusty-gui`'s own windows still present without a semaphore. In the roadmap's
   ledger.
 
+### M14.6 Velocity and jitter
+**Status:** ✅ **Complete** (2026-12-26), in @@PR6@@. It closes M14.
+
+**Goal:** the frame has what temporal anti-aliasing needs, and nothing visible
+changes.
+
+**What changed**
+
+- **The geometry pass writes a velocity target:** how far each pixel's surface
+  moved on screen since the last frame, in render pixels. An instance knows its
+  place in the last frame's list, and from there its last matrix and palette.
+- **The projection takes a jitter,** off by default. Whatever is rebuilt from
+  depth uses it; velocity does not contain it.
+- **The palette and instance rings have five regions** and keep one until the
+  frame after it is done as well.
+- **A frame says whether there is one before it** (`has_last_frame`): not after a
+  cut, a resize, other contents, another camera entity or a lost packet. A new
+  instance has no last place.
+- **What compared M14 with the renderer before it is gone,** as planned:
+  `tests/visual/pre-m14/`, the code and test in `verify` that read it, and the two
+  counters of direct draws, which can only be 0 now. The tag `pre-m14` stays.
+
+**The whole gate, measured once more**
+
+| Gate | |
+|---|---|
+| `bench_10k`: at most 16 indirect calls for the opaque geometry | ✅ 1 |
+| `bench_100k`: the same | ✅ 1 |
+| The GPU's culling equals the CPU's test, but for 0.1% within 1 cm | ✅ 0 instances differ in every captured frame |
+| The visible geometry is the old renderer's | ✅ Same instances, triangles and fingerprint |
+| GPU memory at most 3 GB | ✅ 169 MB; `bench_100k` 216 MB |
+| The reference scene at 4 km | ✅ 164 pixels differ (0.008%, the limit is 0.05%) |
+| Existing scenes match the images from before M14 | ✅ At most 0.01% of the pixels, and 0.066% in `reference_ssao`, where the owner allowed 0.1% |
+| Record time at most 25% of the old renderer's; geometry and main thread not above; the cull at most 0.1 ms, the whole GPU time not above (M14.5) | @@PCV6@@ |
+
+The comparison with the old images and counters ran on the commit before the one
+that deleted them.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+@@PC6@@
+
+**Decisions**
+
+- **The host names the shot, the renderer decides.** `Shot` holds a number that
+  `GameWorld::cut()` changes and the camera entity. So a scene change needs no
+  message to the render thread that could be lost with a packet.
+- **An instance finds its last one by entity, bones and mesh,** in a table by
+  entity id, not a hash map: every instance looks, every frame.
+- **Velocity is 0 where nothing was drawn,** also while the camera turns. Whoever
+  reads the target rebuilds that motion from the camera.
+
+**Found on the way,** older than this task and fixed in it: "Focus Selection" in
+the editor took a Z-up position for a Y-up one, and a child's place for its place
+in the world, so it looked beside the entity.
+
+| Acceptance | |
+|---|---|
+| With jitter off, images unchanged | ✅ No image was blessed again |
+| A jitter of one pixel moves the image by one pixel; velocity stays 0 | ✅ Test |
+| Velocity on a moving box, a raised arm and under a moving camera, within half a pixel | ✅ Test |
+| Zero after each case of "no history"; a region is not rewritten while a frame reads it as its last | ✅ Tests |
+
+**Review:** an independent agent found one real fault: a camera cut from the
+editor's interface reached the renderer a frame late. The new scenario
+`editor_focus` holds the fix. The tests it found missing are written.
+
+**Deferred ledger**
+
+- Particles in the velocity target, and grid and debug lines over a jittered
+  picture. M16, with the anti-aliasing.
+- A respawn of the own player moves the camera without `GameWorld::cut()`. The
+  jump comes from the prediction, so the cut belongs there. M16.
+- The limit of a velocity to what a half float holds has a test, but lavapipe
+  passes it without the limit too: it rounds down by itself.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

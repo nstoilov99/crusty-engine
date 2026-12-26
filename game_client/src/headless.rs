@@ -841,9 +841,7 @@ mod tests {
             triangles: 2,
             material_changes: 3,
             visible_entities: 4,
-            geometry_direct_draws: 5,
             geometry_indirect_draws: 6,
-            shadow_direct_draws: 7,
             shadow_indirect_draws: 8,
             shadow_instances: 9,
             shadow_triangles: 10,
@@ -853,7 +851,7 @@ mod tests {
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 13);
+        assert_eq!(fields.len(), 11);
         for (name, value) in fields {
             assert_eq!(counters.get(name), value.as_u64(), "{name}");
         }
@@ -907,16 +905,16 @@ mod tests {
             "    {\n      \"frame\": 0,\n      \"image\": \"frame_00000.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
             "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
-            "        \"geometry_direct_draws\": 0,\n        \"geometry_indirect_draws\": 0,\n",
-            "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
+            "        \"geometry_indirect_draws\": 0,\n",
+            "        \"shadow_indirect_draws\": 0,\n",
             "        \"shadow_instances\": 20,\n        \"shadow_triangles\": 0,\n",
             "        \"visible_fingerprint\": 18446744073709551615,\n",
             "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
-            "        \"geometry_direct_draws\": 0,\n        \"geometry_indirect_draws\": 0,\n",
-            "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
+            "        \"geometry_indirect_draws\": 0,\n",
+            "        \"shadow_indirect_draws\": 0,\n",
             "        \"shadow_instances\": 0,\n        \"shadow_triangles\": 0,\n",
             "        \"visible_fingerprint\": 0,\n",
             "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0\n      }\n    }\n",
