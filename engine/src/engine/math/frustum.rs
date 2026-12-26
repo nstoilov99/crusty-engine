@@ -26,7 +26,8 @@ impl Plane {
 /// View frustum represented as 6 planes
 #[derive(Clone, Debug)]
 pub struct Frustum {
-    /// Frustum planes: Left, Right, Bottom, Top, Near, Far
+    /// Left, right, bottom, top, `0 <= z` and `z <= w`. The last two are far
+    /// and near for the scene's cameras, whose depth is reversed.
     planes: [Plane; 6],
 }
 
