@@ -171,6 +171,9 @@ impl MeshPreviewRenderer {
     /// pose `palette` (identity when `None` — a static mesh). Builds the one
     /// set-0 descriptor set (palette SSBO + view-projection UBO) per call.
     /// Returns the recorded pass (not executed).
+    ///
+    /// A mesh the GPU does not have yet is left out: the pass may be
+    /// submitted before the frame that uploads it.
     pub fn render(
         &self,
         framebuffer: &Arc<Framebuffer>,
@@ -180,6 +183,10 @@ impl MeshPreviewRenderer {
         view_projection: Mat4,
         palette: Option<&[Mat4]>,
     ) -> Result<PreviewPass, Box<dyn std::error::Error>> {
+        let meshes: Vec<_> = meshes
+            .into_iter()
+            .filter(|mesh| mesh.is_uploaded())
+            .collect();
         let frame_set = SkinningBackend::create_preview_set(
             &self.memory_allocator,
             &self.descriptor_set_allocator,

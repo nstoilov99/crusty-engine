@@ -436,10 +436,7 @@ impl RenderThread {
 
             // The frame may draw every mesh its packet holds. Before the image is
             // acquired: one that is not presented is lost to the swapchain.
-            if let Err(e) = gpu
-                .geometry
-                .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
-            {
+            if let Err(e) = gpu.geometry.upload() {
                 fault!(health, "render_thread: mesh upload failed: {e}");
                 ack.fail(format!("mesh upload failed: {e}"));
                 continue;

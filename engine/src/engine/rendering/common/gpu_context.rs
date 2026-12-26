@@ -116,16 +116,21 @@ impl GpuContext {
         let context = create_logical_device(physical_device, None)?;
         let device = context.device;
         let memory_allocator = Arc::new(GpuAllocator::new_default(device.clone()));
+        let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
+            device.clone(),
+            Default::default(),
+        ));
         Ok(Arc::new(Self {
             caps: context.caps,
             device: device.clone(),
-            queue: context.queue,
-            geometry: Arc::new(GeometryStore::new(memory_allocator.clone())),
-            memory_allocator,
-            command_buffer_allocator: Arc::new(StandardCommandBufferAllocator::new(
-                device.clone(),
-                Default::default(),
+            geometry: Arc::new(GeometryStore::new(
+                memory_allocator.clone(),
+                context.queue.clone(),
+                command_buffer_allocator.clone(),
             )),
+            queue: context.queue,
+            memory_allocator,
+            command_buffer_allocator,
             descriptor_set_allocator: Arc::new(StandardDescriptorSetAllocator::new(
                 device,
                 Default::default(),

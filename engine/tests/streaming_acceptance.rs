@@ -26,6 +26,7 @@ fn init_content() {
 }
 
 fn headless_geometry() -> Option<Arc<GeometryStore>> {
+    use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
     use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo, QueueFlags};
     use vulkano::instance::{Instance, InstanceCreateInfo};
     use vulkano::VulkanLibrary;
@@ -38,7 +39,7 @@ fn headless_geometry() -> Option<Arc<GeometryStore>> {
         .iter()
         .position(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))?
         as u32;
-    let (device, _queues) = Device::new(
+    let (device, mut queues) = Device::new(
         physical,
         DeviceCreateInfo {
             queue_create_infos: vec![QueueCreateInfo {
@@ -49,8 +50,13 @@ fn headless_geometry() -> Option<Arc<GeometryStore>> {
         },
     )
     .ok()?;
-    let allocator = Arc::new(GpuAllocator::new_default(device));
-    Some(Arc::new(GeometryStore::new(allocator)))
+    let queue = queues.next()?;
+    let allocator = Arc::new(GpuAllocator::new_default(device.clone()));
+    let commands = Arc::new(StandardCommandBufferAllocator::new(
+        device,
+        Default::default(),
+    ));
+    Some(Arc::new(GeometryStore::new(allocator, queue, commands)))
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {

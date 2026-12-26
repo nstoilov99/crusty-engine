@@ -2294,9 +2294,7 @@ mod tests {
                 instance_count: 1,
                 material_descriptor_set: None,
             };
-            gpu.geometry
-                .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
-                .expect("uploaded");
+            gpu.geometry.upload().expect("uploaded");
             let commands = renderer
                 .render(
                     &[mesh],

@@ -137,8 +137,12 @@ impl Renderer {
         let gpu = Arc::new(super::gpu_context::GpuContext {
             caps: device_context.caps,
             device: device_context.device,
+            geometry: Arc::new(GeometryStore::new(
+                memory_allocator.clone(),
+                device_context.queue.clone(),
+                command_buffer_allocator.clone(),
+            )),
             queue: device_context.queue,
-            geometry: Arc::new(GeometryStore::new(memory_allocator.clone())),
             memory_allocator,
             command_buffer_allocator,
             descriptor_set_allocator,

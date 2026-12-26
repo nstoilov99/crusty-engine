@@ -727,6 +727,12 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
 - **A fence slot owns its packet** (`InFlight` in `gpu_context.rs`). Whatever
   the packet holds by `Arc`, its meshes above all, lives until the GPU is done
   with the frame. A float window does the same with its previews.
+- **Uploads cross outside the packet** (`GeometryStore`, one of the few
+  pieces of state the two threads share through a mutex, with
+  `SharedTextRenderer` and `RenderHealth`): the main thread adds a mesh, the
+  render thread copies it in a submission of its own before the next frame
+  it submits. In the store and not in a packet, so a dropped packet loses no
+  upload.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers. Growth does

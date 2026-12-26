@@ -496,7 +496,6 @@ fn record_skinned_preview(
         .iter()
         .filter_map(|&idx| meshes.get(idx))
         .map(|mesh| mesh.geometry.clone())
-        .filter(|geometry| geometry.is_uploaded())
         .collect();
     if gpu_meshes.is_empty() {
         return None;
@@ -2485,7 +2484,6 @@ impl App {
                                 .iter()
                                 .filter_map(|&idx| meshes.get(idx))
                                 .map(|mesh| mesh.geometry.clone())
-                                .filter(|geometry| geometry.is_uploaded())
                                 .collect();
                             if !gpu_meshes.is_empty() {
                                 let aspect = pw as f32 / ph.max(1) as f32;
