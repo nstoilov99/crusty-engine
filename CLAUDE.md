@@ -127,7 +127,8 @@ use `println!` for temporary diagnostics (and remove before commit).
 
 ## Current Development Focus
 
-What is next, claimed and done lives in `docs/roadmap/ROADMAP.md` ▸ Status
+What is next and what blocks it lives in Linear (`docs/roadmap/ROADMAP.md` ▸
+Order of work and blockers); what is claimed and done in the same file ▸ Status
 board (nothing here repeats it); finished tasks (with deferred ledgers) in
 `docs/roadmap/COMPLETED.md`.
 

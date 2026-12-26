@@ -1,27 +1,30 @@
-# Issue tracker: GitHub
+# Issue tracker: Linear
 
-Issues, specs and PRs for this repo live on GitHub (`nstoilov99/crusty-engine`,
-inferred from `git remote -v`). Use the `gh` CLI, or the host's pull-request
-tools when the harness provides them.
+Tasks, bugs and their order live in Linear, team `CRU`. Specs and PRs live in this
+repo (`nstoilov99/crusty-engine`). How milestones, tasks and blockers fit together
+is in `docs/roadmap/ROADMAP.md` ▸ **Order of work and blockers**.
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."` (heredoc for multi-line bodies).
-- **Read an issue**: `gh issue view <number> --comments`.
-- **List issues**: `gh issue list --state open --json number,title,labels` with `--label` / `--state` filters.
-- **Comment**: `gh issue comment <number> --body "..."`.
-- **Labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`.
-- **Close**: `gh issue close <number> --comment "..."`.
+On the agent server two scripts reach Linear. Elsewhere use the Linear tools your
+harness has. If you have none, say so and leave the change to the owner.
 
-GitHub shares one number space across issues and PRs: a bare `#42` may be
-either — try `gh pr view 42`, fall back to `gh issue view 42`.
+- **What can start, and what waits**: `~/agent-board/ready.sh`, or `ready.sh M15`
+  for one milestone.
+- **Anything else**: `~/agent-board/lq.sh '<GraphQL>' '<variables as JSON>'`.
+  Read an issue: `lq.sh 'query{issue(id:"CRU-97"){title description state{name}
+  comments{nodes{body}}}}'`.
+- **New issues go to Backlog, without the `agent` label.** An issue in Todo with
+  that label is picked up by an unattended agent within minutes; only do that when
+  the owner asks.
+- **Blockers** are "blocks" relations, not sentences in the description.
+- **Close** an issue through its PR: `Fixes CRU-97` in the description.
 
 ## Where specs actually live
 
-Most work here is not ticketed. The spec for a task is its section in
-`docs/roadmap/ROADMAP.md` (goal, scope, acceptance) plus the plan in the PR
-description; the `/code-review` Spec axis should read those when no issue is
-referenced.
+The spec of a roadmap task is its section in `docs/roadmap/ROADMAP.md` (goal,
+scope, acceptance) plus the plan in the PR description; its Linear issue points
+there. A bug's spec is its Linear issue. The `/code-review` Spec axis reads those.
 Ticket-sized breakdowns written during a task go in `.scratch/` (gitignored).
 
 ## Pull requests as a triage surface
@@ -30,9 +33,9 @@ Ticket-sized breakdowns written during a task go in `.scratch/` (gitignored).
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+Create a Linear issue, in the milestone's project if it belongs to one.
 
 ## When a skill says "fetch the relevant ticket"
 
-Run `gh issue view <number> --comments`; if the work has no issue, read the
-task's plan document instead.
+Read the Linear issue with its comments; if the work has no issue, read the task's
+section in the roadmap.
