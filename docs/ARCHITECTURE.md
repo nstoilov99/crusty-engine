@@ -304,6 +304,9 @@ pub fn world_matrix_to_render(world_matrix_zup: &Mat4) -> Mat4 {
 }
 ```
 
+Physics is not converted. Rapier has no up axis of its own and runs in Z-up:
+gravity is `(0, 0, -9.81)` and capsules are `capsule_z`.
+
 ## Editor Architecture
 
 ### Panel System

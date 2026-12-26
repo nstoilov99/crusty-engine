@@ -1,20 +1,17 @@
 //! Physics world management using Rapier 3D
 //!
-//! ECS uses Z-up coordinates (Z=up, X=forward, Y=right).
-//! Rapier uses Y-up internally. Conversion happens via physics_adapter.
+//! Rapier has no up axis of its own, so it runs in the engine's Z-up game space
+//! (X=forward, Y=right, Z=up). Values pass through unchanged; `to_na` and its
+//! siblings only change the maths library's types.
 
 use super::components::{
     Collider as EcsCollider, ColliderShape, RigidBody as EcsRigidBody,
     RigidBodyType as EcsRigidBodyType, Velocity as EcsVelocity,
 };
-use crate::engine::adapters::physics_adapter::{
-    cuboid_half_extents_to_physics, position_from_physics, position_to_physics,
-    rotation_from_physics, rotation_to_physics, velocity_from_physics, velocity_to_physics,
-};
 use crate::engine::ecs::components::Transform;
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use rapier3d::na::{Isometry3, Point3, Vector3};
+use rapier3d::na::{Isometry3, Point3, Quaternion, UnitQuaternion, Vector3};
 use rapier3d::prelude::{
     CCDSolver, ColliderBuilder, ColliderHandle, ColliderSet, DefaultBroadPhase, ImpulseJointSet,
     IntegrationParameters, IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline,
@@ -22,8 +19,24 @@ use rapier3d::prelude::{
 };
 use std::collections::HashMap;
 
-/// A [`PhysicsWorld::raycast_filtered`] hit. Everything is ECS Z-up game
-/// space (the adapter converts from Rapier's Y-up).
+fn to_na(v: Vec3) -> Vector3<f32> {
+    Vector3::new(v.x, v.y, v.z)
+}
+
+fn from_na(v: &Vector3<f32>) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+/// Normalizes: scenes and scripts may hold a quaternion that is not unit length.
+fn rotation_to_na(q: Quat) -> UnitQuaternion<f32> {
+    UnitQuaternion::from_quaternion(Quaternion::new(q.w, q.x, q.y, q.z))
+}
+
+fn rotation_from_na(q: &UnitQuaternion<f32>) -> Quat {
+    Quat::from_xyzw(q.i, q.j, q.k, q.w)
+}
+
+/// A [`PhysicsWorld::raycast_filtered`] hit, in Z-up game space.
 pub struct RayHit {
     pub collider: ColliderHandle,
     /// Distance along the ray (assuming a unit-length direction).
@@ -78,15 +91,7 @@ pub struct PhysicsWorld {
 
 impl PhysicsWorld {
     /// Create a new physics world with default settings
-    ///
-    /// ECS uses Z-up coordinates. Rapier uses Y-up internally.
-    /// Gravity in Z-up is (0, 0, -9.81) -> converts to Y-up (0, -9.81, 0).
     pub fn new() -> Self {
-        // Gravity in Z-up space: down is -Z
-        // Convert to Y-up for Rapier via physics_adapter
-        let gravity_zup = Vec3::new(0.0, 0.0, -9.81);
-        let gravity_yup = position_to_physics(&gravity_zup);
-
         Self {
             rigid_body_set: RigidBodySet::new(),
             collider_set: ColliderSet::new(),
@@ -99,21 +104,21 @@ impl PhysicsWorld {
             multibody_joint_set: MultibodyJointSet::new(),
             ccd_solver: CCDSolver::new(),
             query_pipeline: QueryPipeline::new(),
-            gravity: gravity_yup,
+            gravity: Vector3::new(0.0, 0.0, -9.81),
             accumulator: 0.0,
             fixed_dt: 1.0 / 60.0,
             prev_poses: HashMap::new(),
         }
     }
 
-    /// Set gravity vector (in ECS Z-up coordinates)
+    /// Set gravity vector (Z-up)
     pub fn set_gravity(&mut self, gravity: Vec3) {
-        self.gravity = crate::engine::adapters::physics_adapter::gravity_to_physics(&gravity);
+        self.gravity = to_na(gravity);
     }
 
-    /// Gravity vector in ECS Z-up coordinates (default `(0, 0, -9.81)`).
+    /// Gravity vector, Z-up (default `(0, 0, -9.81)`).
     pub fn gravity(&self) -> Vec3 {
-        position_from_physics(&self.gravity)
+        from_na(&self.gravity)
     }
 
     /// Set fixed timestep for physics simulation (default: 1/60) — both the
@@ -243,7 +248,7 @@ impl PhysicsWorld {
                 .translation
                 .vector
                 .lerp(&curr.translation.vector, alpha);
-            transform.position = position_from_physics(&translation);
+            transform.position = from_na(&translation);
             let rotation = if rb.is_rotation_locked().iter().all(|&locked| locked) {
                 curr.rotation
             } else {
@@ -251,7 +256,7 @@ impl PhysicsWorld {
                     .try_slerp(&curr.rotation, alpha, 1e-6)
                     .unwrap_or(curr.rotation)
             };
-            transform.rotation = rotation_from_physics(&rotation);
+            transform.rotation = rotation_from_na(&rotation);
             moved.push(entity);
         }
     }
@@ -260,8 +265,6 @@ impl PhysicsWorld {
     ///
     /// Creates Rapier rigidbody and collider from ECS components.
     /// Does nothing if already registered.
-    ///
-    /// Uses physics_adapter for Z-up → Y-up coordinate conversion.
     pub fn register_entity(
         &mut self,
         transform: &Transform,
@@ -280,26 +283,16 @@ impl PhysicsWorld {
             EcsRigidBodyType::Static => RigidBodyBuilder::fixed(),
         };
 
-        // Convert Z-up ECS position to Y-up for Rapier via adapter
-        let translation = position_to_physics(&transform.position);
-
-        let rotation = rotation_to_physics(&transform.rotation);
-
+        let [lock_x, lock_y, lock_z] = rigidbody.lock_rotation;
         let rb = rb_builder
-            .translation(translation)
-            .rotation(rotation.scaled_axis())
+            .translation(to_na(transform.position))
+            .rotation(rotation_to_na(transform.rotation).scaled_axis())
             .linear_damping(rigidbody.linear_damping)
             .angular_damping(rigidbody.angular_damping)
             .can_sleep(rigidbody.can_sleep)
             .gravity_scale(rigidbody.gravity_scale)
             .ccd_enabled(rigidbody.continuous_collision)
-            // `lock_rotation` is per Z-up axis [X, Y, Z]; Rapier's axes are
-            // (x, y, z)_yup = (y, z, -x)_zup, and a lock ignores sign.
-            .enabled_rotations(
-                !rigidbody.lock_rotation[1],
-                !rigidbody.lock_rotation[2],
-                !rigidbody.lock_rotation[0],
-            )
+            .enabled_rotations(!lock_x, !lock_y, !lock_z)
             .build();
 
         let rb_handle = self.rigid_body_set.insert(rb);
@@ -308,17 +301,15 @@ impl PhysicsWorld {
         self.prev_poses
             .insert(rb_handle, *self.rigid_body_set[rb_handle].position());
 
-        // Build collider shape using adapter for dimension conversion
         let shape = match &collider.shape {
             ColliderShape::Cuboid { half_extents } => {
-                let (hx, hy, hz) = cuboid_half_extents_to_physics(half_extents);
-                SharedShape::cuboid(hx, hy, hz)
+                SharedShape::cuboid(half_extents.x, half_extents.y, half_extents.z)
             }
             ColliderShape::Ball { radius } => SharedShape::ball(*radius),
             ColliderShape::Capsule {
                 half_height,
                 radius,
-            } => SharedShape::capsule_y(*half_height, *radius),
+            } => SharedShape::capsule_z(*half_height, *radius),
         };
 
         // Rapier combines the two colliders' frictions with `Average` by
@@ -344,17 +335,17 @@ impl PhysicsWorld {
         collider.handle = Some(col_handle);
     }
 
-    /// Apply an impulse to a rigidbody
-    pub fn apply_impulse(&mut self, handle: RigidBodyHandle, impulse: Vector3<f32>) {
+    /// Apply an impulse (Z-up) to a rigidbody
+    pub fn apply_impulse(&mut self, handle: RigidBodyHandle, impulse: Vec3) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
-            rb.apply_impulse(impulse, true);
+            rb.apply_impulse(to_na(impulse), true);
         }
     }
 
-    /// Apply a force to a rigidbody (continuous, cleared each step)
-    pub fn apply_force(&mut self, handle: RigidBodyHandle, force: Vector3<f32>) {
+    /// Apply a force (Z-up) to a rigidbody (continuous, cleared each step)
+    pub fn apply_force(&mut self, handle: RigidBodyHandle, force: Vec3) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
-            rb.add_force(force, true);
+            rb.add_force(to_na(force), true);
         }
     }
 
@@ -364,21 +355,21 @@ impl PhysicsWorld {
     pub fn body_position(&self, handle: RigidBodyHandle) -> Option<Vec3> {
         self.rigid_body_set
             .get(handle)
-            .map(|rb| position_from_physics(rb.translation()))
+            .map(|rb| from_na(rb.translation()))
     }
 
     /// Linear velocity of a body in Z-up game space; `None` for a stale handle.
     pub fn linear_velocity(&self, handle: RigidBodyHandle) -> Option<Vec3> {
         self.rigid_body_set
             .get(handle)
-            .map(|rb| velocity_from_physics(rb.linvel()))
+            .map(|rb| from_na(rb.linvel()))
     }
 
     /// Set a body's linear velocity (Z-up game space) and wake it. The
     /// character controller drives its capsule this way (Task 41.6 D1).
     pub fn set_linear_velocity(&mut self, handle: RigidBodyHandle, velocity: Vec3) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
-            rb.set_linvel(velocity_to_physics(&velocity), true);
+            rb.set_linvel(to_na(velocity), true);
         }
     }
 
@@ -410,7 +401,7 @@ impl PhysicsWorld {
     /// the transform.
     pub fn set_rotation(&mut self, handle: RigidBodyHandle, rotation: &Quat) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
-            rb.set_rotation(rotation_to_physics(rotation), true);
+            rb.set_rotation(rotation_to_na(*rotation), true);
         }
     }
 
@@ -423,16 +414,7 @@ impl PhysicsWorld {
         direction: Vec3,
         max_distance: f32,
     ) -> Option<(RigidBodyHandle, f32, Vec3)> {
-        let physics_origin = position_to_physics(&origin);
-        let physics_direction = position_to_physics(&direction);
-        let ray = Ray::new(
-            Point3::new(physics_origin.x, physics_origin.y, physics_origin.z),
-            Vector3::new(
-                physics_direction.x,
-                physics_direction.y,
-                physics_direction.z,
-            ),
-        );
+        let ray = Ray::new(Point3::from(to_na(origin)), to_na(direction));
 
         self.query_pipeline
             .cast_ray(
@@ -446,11 +428,7 @@ impl PhysicsWorld {
             .map(|(handle, toi)| {
                 let hit_point = ray.point_at(toi);
                 let rb_handle = self.collider_set[handle].parent().unwrap();
-                (
-                    rb_handle,
-                    toi,
-                    position_from_physics(&Vector3::new(hit_point.x, hit_point.y, hit_point.z)),
-                )
+                (rb_handle, toi, from_na(&hit_point.coords))
             })
     }
 
@@ -468,16 +446,7 @@ impl PhysicsWorld {
         max_distance: f32,
         exclude: Option<RigidBodyHandle>,
     ) -> Option<RayHit> {
-        let physics_origin = position_to_physics(&origin);
-        let physics_direction = position_to_physics(&direction);
-        let ray = Ray::new(
-            Point3::new(physics_origin.x, physics_origin.y, physics_origin.z),
-            Vector3::new(
-                physics_direction.x,
-                physics_direction.y,
-                physics_direction.z,
-            ),
-        );
+        let ray = Ray::new(Point3::from(to_na(origin)), to_na(direction));
         let mut filter = QueryFilter::default();
         if let Some(rb) = exclude {
             filter = filter.exclude_rigid_body(rb);
@@ -497,17 +466,13 @@ impl PhysicsWorld {
                 RayHit {
                     collider,
                     distance: hit.time_of_impact,
-                    point: position_from_physics(&Vector3::new(point.x, point.y, point.z)),
-                    // A normal is a free vector: the same pure-rotation
-                    // conversion velocities use.
-                    normal: velocity_from_physics(&hit.normal),
+                    point: from_na(&point.coords),
+                    normal: from_na(&hit.normal),
                 }
             })
     }
 
     /// Sync ECS transforms to physics world (for kinematic bodies)
-    ///
-    /// Uses physics_adapter for Z-up → Y-up conversion.
     fn sync_ecs_to_physics(&mut self, ecs_world: &World) {
         for (_, (transform, rigidbody)) in ecs_world.query::<(&Transform, &EcsRigidBody)>().iter() {
             // Only update kinematic bodies
@@ -517,14 +482,9 @@ impl PhysicsWorld {
 
             if let Some(handle) = rigidbody.handle {
                 if let Some(rb) = self.rigid_body_set.get_mut(handle) {
-                    // Convert via physics_adapter
-                    let translation = position_to_physics(&transform.position);
-
-                    let rotation = rotation_to_physics(&transform.rotation);
-
                     rb.set_next_kinematic_position(Isometry3::from_parts(
-                        translation.into(),
-                        rotation,
+                        to_na(transform.position).into(),
+                        rotation_to_na(transform.rotation),
                     ));
                 }
             }
@@ -532,8 +492,6 @@ impl PhysicsWorld {
     }
 
     /// Sync physics world to ECS transforms (for dynamic bodies)
-    ///
-    /// Uses physics_adapter for Y-up → Z-up conversion.
     fn sync_physics_to_ecs(&self, ecs_world: &World, moved: &mut Vec<Entity>) {
         for (entity, (transform, rigidbody, velocity)) in ecs_world
             .query::<(&mut Transform, &EcsRigidBody, Option<&mut EcsVelocity>)>()
@@ -546,18 +504,14 @@ impl PhysicsWorld {
 
             if let Some(handle) = rigidbody.handle {
                 if let Some(rb) = self.rigid_body_set.get(handle) {
-                    // Convert via physics_adapter
-                    let pos_zup = position_from_physics(rb.translation());
-                    transform.position = pos_zup;
-
-                    transform.rotation = rotation_from_physics(rb.rotation());
+                    transform.position = from_na(rb.translation());
+                    transform.rotation = rotation_from_na(rb.rotation());
 
                     moved.push(entity);
 
-                    // Update velocity if component exists (convert via adapter)
                     if let Some(vel) = velocity {
-                        vel.linear = velocity_from_physics(rb.linvel());
-                        vel.angular = velocity_from_physics(rb.angvel());
+                        vel.linear = from_na(rb.linvel());
+                        vel.angular = from_na(rb.angvel());
                     }
                 }
             }
@@ -642,7 +596,7 @@ mod tests {
         let yaw = Quat::from_axis_angle(Vec3::Z, 0.7);
         physics.set_rotation(handle, &yaw);
         let rb = &physics.rigid_body_set[handle];
-        let back = rotation_from_physics(rb.rotation());
+        let back = rotation_from_na(rb.rotation());
         let fwd = exact_rot::rotate(back, Vec3::X);
         assert!((fwd.y.atan2(fwd.x) - 0.7).abs() < 1e-5);
     }
@@ -700,11 +654,11 @@ mod tests {
     }
 
     #[test]
-    fn lock_rotation_maps_zup_axes_to_rapier() {
+    fn lock_rotation_locks_the_named_axes() {
         let mut world = World::new();
         let mut physics = PhysicsWorld::new();
         let mut rb = EcsRigidBody::dynamic();
-        rb.lock_rotation = [true, false, true]; // Z-up X and Z
+        rb.lock_rotation = [true, false, false];
         let entity = spawn_and_register(
             &mut world,
             &mut physics,
@@ -713,11 +667,70 @@ mod tests {
             EcsCollider::cuboid(0.5, 0.5, 0.5),
         );
         let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
-        // Rapier (x, y, z) = Z-up (y, z, x): Y-up y (= Z-up Z) and z (= Z-up X) locked.
         assert_eq!(
             physics.rigid_body_set[handle].is_rotation_locked(),
-            [false, true, true]
+            [true, false, false]
         );
+    }
+
+    /// Distance from the origin to a body's surface along `axis`.
+    fn extent_along(physics: &PhysicsWorld, axis: Vec3) -> f32 {
+        let (_, distance, _) = physics
+            .raycast(axis * 10.0, -axis, 20.0)
+            .expect("the ray should hit the body");
+        10.0 - distance
+    }
+
+    #[test]
+    fn collider_sizes_are_along_the_axes_they_name() {
+        for (collider, expected) in [
+            (EcsCollider::cuboid(0.5, 1.0, 2.0), Vec3::new(0.5, 1.0, 2.0)),
+            // A capsule stands: its length is along Z.
+            (EcsCollider::capsule(1.0, 0.5), Vec3::new(0.5, 0.5, 1.5)),
+        ] {
+            let mut world = World::new();
+            let mut physics = PhysicsWorld::new();
+            let body = EcsRigidBody::fixed();
+            spawn_and_register(&mut world, &mut physics, Vec3::ZERO, body, collider);
+            physics.step(1.0 / 60.0, &world); // fills the query pipeline
+            let found = Vec3::new(
+                extent_along(&physics, Vec3::X),
+                extent_along(&physics, Vec3::Y),
+                extent_along(&physics, Vec3::Z),
+            );
+            assert!((found - expected).length() < 1e-4, "{found:?}");
+        }
+    }
+
+    /// CRU-96: `Velocity.angular` pointed against the turn it described.
+    #[test]
+    fn angular_velocity_matches_how_the_rotation_changes() {
+        let mut world = World::new();
+        let mut physics = PhysicsWorld::new();
+        let mut rb = EcsRigidBody::dynamic();
+        rb.angular_damping = 0.0;
+        let entity = spawn_and_register(
+            &mut world,
+            &mut physics,
+            Vec3::Z,
+            rb,
+            EcsCollider::ball(0.5),
+        );
+        world.insert_one(entity, EcsVelocity::default()).unwrap();
+        let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
+        let spin = Vec3::new(0.3, 0.5, 0.9);
+        physics.rigid_body_set[handle].set_angvel(to_na(spin), true);
+
+        let dt = physics.fixed_dt();
+        physics.step(dt, &world);
+        let before = rotation_from_na(physics.rigid_body_set[handle].rotation());
+        physics.step(dt, &world);
+        let after = rotation_from_na(physics.rigid_body_set[handle].rotation());
+
+        let turned = exact_rot::quat_mul(after, before.inverse()).to_scaled_axis() / dt;
+        let reported = world.get::<&EcsVelocity>(entity).unwrap().angular;
+        assert!((reported - spin).length() < 1e-3, "{reported:?}");
+        assert!((turned - reported).length() < 1e-2, "{turned:?}");
     }
 
     #[test]
@@ -983,12 +996,7 @@ mod tests {
     #[test]
     fn gravity_direction_is_correct() {
         let physics = PhysicsWorld::new();
-        // Default gravity in Z-up is (0, 0, -9.81)
-        assert!((physics.gravity().z + 9.81).abs() < 0.001);
-        // After conversion to Y-up: (0, -9.81, 0)
-        assert!((physics.gravity.x).abs() < 0.001);
-        assert!((physics.gravity.y - (-9.81)).abs() < 0.01);
-        assert!((physics.gravity.z).abs() < 0.001);
+        assert_eq!(physics.gravity(), Vec3::new(0.0, 0.0, -9.81));
     }
 
     #[test]
