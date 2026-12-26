@@ -884,7 +884,9 @@ state of the language in [`docs/CLAW.md`](../CLAW.md).
    ranges, groups, tooltips and buttons.
 4. **Writing scripts:** a VS Code extension (errors, completion, go to
    definition) from one language server that a script tab inside the editor
-   uses too. A setting chooses between the tab and an external program.
+   uses too. A setting chooses between the tab and an external program. A
+   graph's realm can be chosen in the editor; today a new graph is Shared and
+   cannot call a script.
 5. **Shipping:** scripts compiled into exported games and into the server
    module, with commands that go through Rust's checks.
 6. **Graphs compiled through the same path.** Then a debugger, and a decision
@@ -894,7 +896,8 @@ state of the language in [`docs/CLAW.md`](../CLAW.md).
 a rule on the server, without restarting the editor.
 
 **Gate, fixed by the owner for the prototype:** the five points of M21.1,
-measured on the Windows desktop. The outline is expanded before M21.2 starts.
+measured on the Windows desktop. The owner let the prototype start from this
+outline; it is expanded before M21.2 starts.
 
 ---
 

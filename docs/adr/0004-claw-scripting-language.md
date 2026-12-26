@@ -15,9 +15,11 @@ changes while the game runs, and works together with graphs, plugins and Rust.
 
 ## Decision
 
+This is the whole language as intended. What exists today: `docs/CLAW.md`.
+
 1. **A language of our own: Claw** (Component Language for Actors and Worlds),
-   in `.claw` files. The syntax is C#'s; the model is Verse's: a script is a
-   component on an entity, with `Start` and `Update`.
+   in `.claw` files. The syntax is a subset of C#'s; the model is Verse's: a
+   script is a component on an entity, with `Start` and `Update`.
 2. **Claw is translated to Rust and compiled by `rustc`.** The target is
    within 3% of the same code written in Rust. The game loads the result as a
    library; the server module compiles it in.
@@ -32,10 +34,12 @@ changes while the game runs, and works together with graphs, plugins and Rust.
 6. **Saving a script changes the running game** and keeps its values: fields
    are matched by name and type, new ones take their default.
 7. **`[Client]`, `[Server]`, `[Shared]` say where code runs,** as realms do in
-   graphs. Server scripts may decide abilities, quests, NPCs and loot; Rust
-   keeps login, movement checks and saving. This keeps ADR 0003, decision 11:
-   scripts ask, Rust decides. A server change goes live by publishing the
-   module, not by hot reload.
+   graphs. Server scripts work out abilities, quests, NPCs and loot, and ask
+   for the result with commands. Rust checks and applies every change that
+   counts, and keeps login, movement checks and saving to itself, as ADR 0003,
+   decision 11, says. What a client script writes, `Position` for one, changes
+   the local scene only. A server change goes live by publishing the module,
+   not by hot reload.
 8. **Marks expose script code to the rest of the engine:** `[Node]` makes a
    function a graph node, `[Edit]` puts a field in the Inspector. More follow
    as they are needed.

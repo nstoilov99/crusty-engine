@@ -11,9 +11,28 @@ next: `docs/roadmap/ROADMAP.md` ▸ M21.
 cargo run -p game_client --features editor,claw
 ```
 
-Open `scenes/claw_door.scene`, press Play, walk to the door, then change
-`content/scripts/Door.claw` and save. To attach a script yourself: Add
-Component ▸ Claw Script, then its path under `content/`.
+Scripts run only in the scene the editor starts with, not in one opened in a
+tab (M18.1). So once: set Project Settings ▸ Editor startup scene to
+`scenes/claw_door.scene`, save and restart. Then press Play, walk to the door,
+change `Speed` in `content/scripts/Door.claw` and save.
+
+To attach a script yourself, put the file under `content/scripts/`, then Add
+Component ▸ Claw Script, and type its path as `scripts/Door.claw`.
+
+To lock the door from a graph, add a Graph Runner to it with
+`graphs/claw_lock.graph`. For a graph of your own:
+
+- A new graph is Shared, and scripts belong to the client. The editor cannot
+  change that yet: copy `claw_lock.graph`, or write `realm: Client,` in the
+  file.
+- The nodes are under Scripts, `Door: Lock`. With nothing wired to **Entity**,
+  the call goes to the entity the graph is on.
+- A `[Node]` function returns nothing and takes `int`, `float`, `bool` and
+  `Vec3`.
+- After changing a function's name or parameters, restart the editor. A graph
+  that still has a value for the old parameter says so and does not run.
+- Graphs run before scripts, and a call arrives after that frame's `Update`:
+  a door locked at Begin Play still moves for one frame.
 
 ## What works today
 
@@ -44,7 +63,23 @@ component Door {
 - **Marks:** `[Edit]`, `[Node]`, `[Client]`, `[Server]`, `[Shared]`.
 
 One file holds one component, an entity carries one script.
-`crates/claw/tests/everything.claw` uses all of it.
+`crates/claw/tests/everything.claw` uses all of it, but only to test the
+compiler: it is not for running.
+
+### Coming from Unity
+
+| Unity | Claw |
+|---|---|
+| `class Door : MonoBehaviour` | `component Door` |
+| `void Update()` and `Time.deltaTime` | `void Update(float dt)` |
+| `transform.position.y += 1;` | `Position.Z += 1;` (Z is up) |
+| `new Vector3(1, 2, 3)` | `Vec3(1, 2, 3)` |
+| `Debug.Log("n: " + n)` | `Print($"n: {n}")` |
+| `Mathf.Sqrt(x)` | `Sqrt(x)` |
+| `GameObject.Find("Player")` | `FindEntity("Player")`, an `Entity?` |
+| `if (player != null)` | `if (player is Entity p)` |
+| `[SerializeField]` | `[Edit]` |
+| `switch`, `foreach`, `const`, `private` | not there; the error says what to write |
 
 ## How it works
 
@@ -55,7 +90,7 @@ One file holds one component, an entity carries one script.
 | What host and script agree on | `crates/claw/src/rt_host.rs`, `#[repr(C)]`; raise `ABI_VERSION` with every change |
 | Running, reloading, errors | `ClawScriptSystem`, in Update after the graph runner and before the camera |
 | Script functions in graphs | `script_nodes` in `engine/src/engine/plugins/graph_scripting.rs`; a graph emits `Effect::CallScript` |
-| `[Shared]` and `[Server]` functions | `server/game_module/build.rs` writes them into the module, if that is built with its own `claw` feature |
+| `[Shared]` and `[Server]` functions | `server/game_module/build.rs` writes them into the module, if that is built with its own `claw` feature; `scripts/Door.claw` becomes `claw_Door` there |
 
 A worker thread looks at `content/scripts` every 30 ms. A script that
 compiles replaces the one before it between two frames. A field that still
@@ -75,9 +110,10 @@ runner; the owner's desktop has not been measured yet.
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
 In absolute terms the gap is 0.5 ns per entity and frame on Linux and 2 ns on
-the Windows runner: with 20,000 doors, 0.01 to 0.04 ms a frame. It is the cost
-of handing an entity to a script, so it shows only where the script itself
-does next to nothing.
+the Windows runner: with 20,000 doors, 0.01 to 0.04 ms a frame. The less a
+script does, the more it shows: most of it is probably the cost of handing an
+entity to a script, which has not been measured on its own. Timed is the
+update of all entities, without what the engine does around it.
 
 Repeat it with
 `cargo run --release -p rust_engine --features claw --example claw_bench`, on a
@@ -94,8 +130,8 @@ module with `--features claw`, publish it to a local database and call
   one script to another, `using`.
 - Scripts run in the scene the editor started with, not in a second tab
   (M18.1), and not in an exported game.
-- Two scripts whose components have the same name get the same graph nodes,
-  and the last one wins.
+- Of two scripts whose components have the same name, only the first by path
+  gets graph nodes, and the terminal says so.
 - `FindEntity` can find an entity that has no Transform. It is not `none`, but
   `is Entity` says no, because there is no position to give.
 - `Sin` and `Cos` may differ in the last bit between game and server. The rest
