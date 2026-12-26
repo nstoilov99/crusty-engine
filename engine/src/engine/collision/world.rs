@@ -10,8 +10,9 @@
 //! corrupt or stale chunk is skipped with a logged error so editor iteration
 //! stays unblocked — the cooker is the fix, not the loader.
 
-use game_shared::collision::format::{fnv1a_64, CollisionManifest, FORMAT_VERSION};
+use game_shared::collision::format::{CollisionManifest, FORMAT_VERSION};
 use game_shared::collision::ChunkStore;
+use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::Vec3;
 
