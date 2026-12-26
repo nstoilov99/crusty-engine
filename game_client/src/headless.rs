@@ -393,7 +393,7 @@ impl Output {
 
     /// Headless: where to add up the fingerprint of what `frame_number`
     /// shows, if it is captured.
-    pub fn visible_fingerprint(&mut self, frame_number: u64) -> Option<&mut u64> {
+    pub fn begin_fingerprint(&mut self, frame_number: u64) -> Option<&mut u64> {
         match self {
             Output::Headless {
                 capture,
