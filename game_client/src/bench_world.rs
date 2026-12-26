@@ -1,18 +1,20 @@
 //! `--bench-world <n>`: fill the scene with `n` static boxes, for a frame
-//! that costs the CPU something. `--offset <x>,<y>`: move the whole scene.
+//! that costs the CPU something.
 //!
 //! The world is the same on every system and in every build: later renderers
 //! are measured against this one's numbers. So there is no `sin` or `cos` in
 //! here, whose last bit is the platform's, and a test pins the result. Do not
 //! change it before M14 is closed (docs/roadmap/ROADMAP.md).
 
-use glam::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
-use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::run_seed::splitmix64;
 use std::f32::consts::FRAC_1_SQRT_2;
+
+/// Not `--seed`: every run gets the world that was measured.
+const SEED: u64 = 0;
 
 const MESHES: u64 = 50;
 const MATERIALS: u64 = 20;
@@ -59,13 +61,12 @@ pub fn spawn(
     world: &mut hecs::World,
     assets: &AssetManager,
     n: usize,
-    seed: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
         let (vertices, indices) = build_mesh(mesh);
         assets.upload_procedural_mesh_named(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
-    spawn_instances(world, n, seed);
+    spawn_instances(world, n);
     println!("bench: {n} instances of {MESHES} meshes and {MATERIALS} materials");
     Ok(())
 }
@@ -73,8 +74,8 @@ pub fn spawn(
 /// A square field of boxes around the origin, standing on z = 0. Each one's
 /// mesh, material, turn, size and place are drawn on their own, so nearly
 /// every pair of a mesh and a material occurs.
-fn spawn_instances(world: &mut hecs::World, n: usize, seed: u64) {
-    let mut random = Random::new(seed);
+fn spawn_instances(world: &mut hecs::World, n: usize) {
+    let mut random = Random::new(SEED);
     let side = (n as f32).sqrt().ceil() as usize;
     let first = (side as f32 - 1.0) * -0.5 * CELL;
     for i in 0..n {
@@ -153,13 +154,6 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
     (vertices, indices)
 }
 
-/// Move everything that stands on its own; what hangs on it follows.
-pub fn offset(world: &mut hecs::World, by: Vec2) {
-    for (_, transform) in world.query_mut::<&mut Transform>().without::<&Parent>() {
-        transform.position += by.extend(0.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,7 +166,7 @@ mod tests {
 
     fn world(n: usize) -> hecs::World {
         let mut world = hecs::World::new();
-        spawn_instances(&mut world, n, 0);
+        spawn_instances(&mut world, n);
         world
     }
 
@@ -309,16 +303,5 @@ mod tests {
                 assert!((0.1..=0.6).contains(&share), "{file} {step}: {share}");
             }
         }
-    }
-
-    #[test]
-    fn an_offset_moves_roots_and_carries_their_children() {
-        let mut world = hecs::World::new();
-        let root = world.spawn((Transform::new(Vec3::ONE),));
-        let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
-        offset(&mut world, Vec2::new(4000.0, -8.0));
-        let at = |e| world.get::<&Transform>(e).expect("a transform").position;
-        assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
-        assert_eq!(at(child), Vec3::X);
     }
 }
