@@ -322,8 +322,10 @@ Gotchas:
   a dialog (Quit over Save As). It takes plain facts (the game has
   the keys, a tab drag, shortcut capture, the palette) and the gui `Context`, so the keymap depends
   on no panel. Behind a menu, popup or dialog it is false (`Context::input_blocked_by_modal`,
-  which knows all three). A widget not drawn this frame loses focus at `end_frame`, so a field in
-  a folded panel or a closed window never keeps the keyboard; no caller has to drop it.
+  which knows all three).
+- **A key that hides something calls `Memory::drop_absent_focus`** at the end of that frame, or a
+  field in it keeps the keyboard. A click or Enter in the palette already releases it. Do not do it
+  every frame: lists skip the rows that are scrolled away, and a rename there would end.
 - **`Keymap::take_press` is for a shortcut that changes what is under the pointer.** It takes the
   press out of the input, so the panel that appears does not act on it too, and ignores repeats.
   It keeps to `dispatch`'s rules (`resolve` in `Global`, `Live` only), so it takes `Global` actions

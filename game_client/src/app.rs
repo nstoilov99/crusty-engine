@@ -4796,6 +4796,10 @@ impl App {
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
                 }
+                if toggled {
+                    // A field in the hidden panel must not keep the keyboard.
+                    ui.ctx_mut().memory.drop_absent_focus();
+                }
             });
             if save_as_cancel {
                 *save_as_dialog = None;

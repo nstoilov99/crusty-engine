@@ -189,8 +189,6 @@ impl Context {
             // that reaches here means the drag ended over empty space.
             self.dnd.clear();
         }
-        // A widget that was not drawn this frame cannot hold the keyboard.
-        self.memory.drop_absent_focus();
         // Tab / Shift-Tab moves keyboard focus among widgets that registered
         // as focusable this frame. Handled here, after the whole UI has been
         // built, so the focus order is complete; the change lands next frame.
@@ -480,6 +478,14 @@ impl Context {
     #[inline]
     pub fn text_focused(&self) -> bool {
         self.memory.text_focus
+    }
+
+    /// Did a text field hold the keyboard last frame? For a question asked
+    /// before this frame's widgets are drawn, when
+    /// [`text_focused`](Self::text_focused) is not known yet.
+    #[inline]
+    pub fn text_was_focused(&self) -> bool {
+        self.memory.text_focus_before
     }
 
     /// Ask the host to repaint immediately (an animation is running).

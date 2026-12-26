@@ -133,6 +133,11 @@ pub struct Memory {
     /// cleared at `begin_frame`, so it is always one frame's truth.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub text_focus: bool,
+    /// `text_focus` of the frame before, for a host that asks before the
+    /// widgets are drawn; read through
+    /// [`Context::text_was_focused`](super::Context::text_was_focused).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(super) text_focus_before: bool,
     /// Set by a popup child (e.g. `SelectableValue` inside a `ComboBox`
     /// dropdown) to ask its parent popup to close on the current frame.
     /// Cleared at the start of every frame.
@@ -234,10 +239,11 @@ impl Memory {
         }
     }
 
-    /// Take the keyboard from a widget that was not drawn this frame, so a
-    /// field in a folded panel or a closed window does not keep every key.
-    /// Run at `end_frame`, once every widget has registered.
-    pub(super) fn drop_absent_focus(&mut self) {
+    /// Take the keyboard from a widget that was not drawn this frame. Call it
+    /// at the end of a frame in which a key hid something; a click takes the
+    /// keyboard away by itself. Not done on every frame: a list does not draw
+    /// the rows that are scrolled away, and a rename there goes on.
+    pub fn drop_absent_focus(&mut self) {
         let drawn = |id: &Id| self.focusable.iter().any(|(i, _)| i == id);
         self.focused_widget = self.focused_widget.filter(drawn);
     }
@@ -424,7 +430,7 @@ impl Memory {
         self.focusable.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
-        self.text_focus = false;
+        self.text_focus_before = std::mem::take(&mut self.text_focus);
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }

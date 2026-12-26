@@ -847,9 +847,8 @@ pub struct HostKeyState {
 ///
 /// The command palette's own key does not ask: it opens over a dialog too.
 pub fn global_keys_free(ctx: &GuiContext, host: &HostKeyState) -> bool {
-    // Not `text_focused`: that is known only once this frame's fields are
-    // drawn, and this runs before them.
-    let typing = ctx.memory.focused_widget.is_some()
+    // This runs before the fields of this frame are drawn.
+    let typing = ctx.text_was_focused()
         && !ctx
             .input
             .modifiers
@@ -1782,11 +1781,20 @@ mod tests {
             assert!(!global_keys_free(&ctx, &held), "{held:?}");
         }
 
-        ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("field"));
+        // A button that was clicked has the focus too, and is no field.
+        ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("button"));
+        ctx.end_frame();
+        ctx.begin_frame(raw(Modifiers::empty()));
+        assert!(global_keys_free(&ctx, &free));
+
+        ctx.memory.text_focus = true;
+        ctx.end_frame();
+        ctx.begin_frame(raw(Modifiers::empty()));
         assert!(!global_keys_free(&ctx, &free));
+
+        ctx.memory.text_focus = true;
         ctx.end_frame();
         ctx.begin_frame(raw(Modifiers::CTRL));
-        ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("field"));
         assert!(global_keys_free(&ctx, &free));
         ctx.end_frame();
     }

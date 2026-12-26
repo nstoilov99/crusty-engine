@@ -242,7 +242,7 @@ fn click_clears_keyboard_focus() {
 }
 
 #[test]
-fn a_widget_not_drawn_this_frame_loses_focus() {
+fn a_hidden_widget_loses_focus_on_request_only() {
     let mut ctx = Context::new();
     let id = crusty_gui::id::Id::new("field");
 
@@ -253,9 +253,14 @@ fn a_widget_not_drawn_this_frame_loses_focus() {
     ctx.end_frame();
     assert_eq!(ctx.memory.focused_widget, Some(id));
 
-    // Hidden (not registered): the frame ends with nothing focused, so the
-    // keyboard is not claimed by a widget nobody can see.
+    // Scrolled away (not registered): a rename in that row goes on.
     ctx.begin_frame(input_at(0.1, vec![]));
+    ctx.end_frame();
+    assert_eq!(ctx.memory.focused_widget, Some(id));
+
+    // Hidden: the host takes the keyboard from it.
+    ctx.begin_frame(input_at(0.2, vec![]));
+    ctx.memory.drop_absent_focus();
     let out = ctx.end_frame();
     assert_eq!(ctx.memory.focused_widget, None);
     assert!(!out.wants_keyboard);
