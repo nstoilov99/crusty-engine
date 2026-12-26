@@ -29,6 +29,8 @@ A pass touches three sites (pass file, constructor + `passes_mut()`, one
 2. **Pipeline** via `PassPipelineBuilder` (`deferred/pass_pipeline.rs`):
    fullscreen passes are `new(...).build()`; geometry passes add
    `vertex_input`, `depth`, `blend`, `topology`, `rasterization` as needed.
+   The scene's depth is reversed: compare with `SCENE_DEPTH_NEARER`
+   (`rendering/common`), never `DepthState::simple()`.
 3. **Shaders** as GLSL under `shaders/deferred/`, compiled at build time with
    `vulkano_shaders::shader!` modules (the `ShaderCompiler` shaderc path is
    editor-only hot reload, not how passes ship).

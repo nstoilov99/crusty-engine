@@ -163,7 +163,7 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
 mod tests {
     use super::*;
     use crate::camera_path::CameraPath;
-    use game_shared::collision::format::fnv1a_64;
+    use game_shared::hash::fnv1a_64;
     use rust_engine::engine::adapters::render_adapter::position_to_render;
     use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::ecs::hierarchy::TransformCache;

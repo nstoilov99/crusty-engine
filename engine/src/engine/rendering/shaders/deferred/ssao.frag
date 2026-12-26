@@ -48,13 +48,13 @@ void main() {
         // Read world position at sample screen coordinate
         vec3 sampled_pos = texture(g_position, offset.xy).rgb;
 
-        // Compare depths in world space (distance from camera implied by projection)
+        // Compare depths as the depth buffer has them: reversed, greater is nearer.
         vec4 sample_clip = params.view_projection * vec4(sampled_pos, 1.0);
         float sample_depth = sample_clip.z / sample_clip.w;
         float frag_depth = offset.z;
 
         float range_check = smoothstep(0.0, 1.0, params.radius / max(abs(frag_depth - sample_depth), 0.001));
-        occlusion += (sample_depth < frag_depth - params.bias ? 1.0 : 0.0) * range_check;
+        occlusion += (sample_depth > frag_depth + params.bias ? 1.0 : 0.0) * range_check;
     }
 
     occlusion = 1.0 - (occlusion / 64.0);

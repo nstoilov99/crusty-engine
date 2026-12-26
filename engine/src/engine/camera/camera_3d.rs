@@ -1,3 +1,4 @@
+use super::projection::scene_projection;
 use crate::engine::math::Frustum;
 use glam::{Mat4, Vec3};
 
@@ -46,14 +47,8 @@ impl Camera3D {
     }
 
     /// Creates perspective projection matrix (camera → clip space)
-    ///
-    /// Includes Vulkan Y-flip: Vulkan has Y-down in NDC space (Y=0 at top),
-    /// but glam's perspective_rh uses OpenGL conventions (Y=0 at bottom).
     pub fn projection_matrix(&self) -> Mat4 {
-        let mut proj = Mat4::perspective_rh(self.fov, self.aspect_ratio, self.near, self.far);
-        // Vulkan Y-flip: NDC Y is inverted compared to OpenGL
-        proj.y_axis.y *= -1.0;
-        proj
+        scene_projection(self.fov, self.aspect_ratio, self.near, self.far)
     }
 
     /// Combined view-projection matrix (optimization)
@@ -62,13 +57,8 @@ impl Camera3D {
     }
 
     /// What the camera sees, for culling
-    ///
-    /// Near and far are swapped in this projection: that gives the same six
-    /// planes, but from the usual one the far plane is the difference of two
-    /// nearly equal numbers, and the default camera's lies 7 cm too near.
     pub fn frustum(&self) -> Frustum {
-        let proj = Mat4::perspective_rh(self.fov, self.aspect_ratio, self.far, self.near);
-        Frustum::from_view_projection(proj * self.view_matrix())
+        Frustum::from_view_projection(self.view_projection_matrix())
     }
 
     /// Orbits camera around target (for editor-style controls)

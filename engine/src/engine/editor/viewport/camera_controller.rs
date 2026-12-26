@@ -9,6 +9,7 @@
 use glam::{Mat4, Quat, Vec3};
 use winit::event::MouseButton;
 
+use crate::engine::camera::scene_projection;
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
 
@@ -101,19 +102,17 @@ impl EditorCamera {
 
     /// Creates perspective projection matrix (camera → clip space)
     ///
-    /// Includes Vulkan Y-flip for correct NDC orientation.
     /// Use this for Vulkan rendering.
     pub fn projection_matrix(&self) -> Mat4 {
-        let mut proj = Mat4::perspective_rh(self.fov, self.aspect_ratio, self.near, self.far);
-        // Vulkan Y-flip: NDC Y is inverted compared to OpenGL
-        proj.y_axis.y *= -1.0;
-        proj
+        scene_projection(self.fov, self.aspect_ratio, self.near, self.far)
     }
 
-    /// Creates projection matrix for the transform gizmo (no Y-flip).
+    /// Creates projection matrix for the transform gizmo (no Y-flip, depth not
+    /// reversed).
     ///
     /// The gizmo library uses OpenGL-style conventions where Y increases
-    /// upward. Use this for gizmo rendering, NOT for Vulkan rendering.
+    /// upward. It draws over the picture and never meets the depth buffer.
+    /// Use this for gizmo rendering, NOT for Vulkan rendering.
     pub fn projection_matrix_for_gizmo(&self) -> Mat4 {
         // Standard perspective projection without Vulkan Y-flip
         Mat4::perspective_rh(self.fov, self.aspect_ratio, self.near, self.far)
