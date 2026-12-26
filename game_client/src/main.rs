@@ -9,6 +9,8 @@ mod app;
 mod asset_resolve;
 mod bench;
 #[cfg(not(feature = "editor"))]
+mod bench_world;
+#[cfg(not(feature = "editor"))]
 mod camera_path;
 mod game_setup;
 mod headless;

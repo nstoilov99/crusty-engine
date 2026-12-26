@@ -44,6 +44,10 @@ pub struct StandaloneApp {
     post_processing: rust_engine::engine::rendering::rendering_3d::PostProcessingSettings,
     /// `--camera-path`, and the seconds one frame advances it by.
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
+    /// `--bench-world`, and the seed it grows from.
+    bench_world: (usize, u64),
+    /// `--offset`.
+    offset: glam::Vec2,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub game_world: GameWorld,
@@ -419,6 +423,8 @@ impl StandaloneApp {
             output: start.into_output(&renderer),
             post_processing,
             camera_path,
+            bench_world: headless.map_or((0, 0), |o| (o.bench_world, o.seed)),
+            offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
             game_world,
@@ -514,6 +520,17 @@ impl StandaloneApp {
         // resolution below so their paths resolve with the scene's.
         if self.stress_anim > 0 {
             crate::bench::spawn_stress_characters(self.game_world.hecs_mut(), self.stress_anim);
+        }
+        if let (n @ 1.., seed) = self.bench_world {
+            let world = self.game_world.hecs_mut();
+            crate::bench_world::spawn(world, &self.asset_manager, n, seed)?;
+        }
+        if self.offset != glam::Vec2::ZERO {
+            // Its cells are baked where they stand.
+            if report.disabled.is_none() {
+                return Err("--offset: cannot move a scene that streams its cells".into());
+            }
+            crate::bench_world::offset(self.game_world.hecs_mut(), self.offset);
         }
 
         // Content moment (39.8 ruling §5.5): physics registration + plugin

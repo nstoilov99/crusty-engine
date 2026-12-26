@@ -42,3 +42,9 @@ It runs the standalone client with these flags, which need `--headless`:
 
 `--camera-path <file>`
 - Flies the camera along timed positions and targets (`benchmarks/greybox.camera.ron` is one)
+
+`--bench-world <n>`
+- Adds `n` static boxes to the scene, of 50 meshes and 20 materials, the same ones for the same `--seed`; made for `scenes/bench/bench.scene`
+
+`--offset <x>,<y>`
+- Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`
