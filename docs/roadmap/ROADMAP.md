@@ -399,6 +399,13 @@ The gate is measured in M14.5 and once more at the end of M14.6.
 - The main thread keeps a second `DeferredRenderer` for descriptor layouts and
   the default material. Shader hot reload acts on that one, which draws nothing.
 
+**Memory the CPU writes for the GPU** follows one rule in every task: uniforms,
+instances, staging memory, material parameters. A region is not written again
+while a queued packet or a frame on the GPU can still read it. Give each frame
+in flight its own region, like the palette ring, or make a new buffer. Neither
+vulkano nor `verify` reports a mistake here, for the two reasons above, so the
+code that hands out regions gets the tests.
+
 **Paths of others:** `FramePacket` and `game_client/` (every task),
 `tools/xtask` (M14.1, and the smoke run of M14.3), `engine/src/engine/assets`
 and the editor's previews (M14.3, M14.4) change in small PRs of their own that
@@ -460,8 +467,9 @@ anything is replaced.
   SSAO, particles, grid, debug lines, and the helpers that project a point. The
   shadow map, the editor's previews and thumbnails keep theirs.
 - **Position from depth.** The position target goes. Lighting and SSAO rebuild
-  the position relative to the camera, with matrices from a per-frame uniform
-  buffer: one more does not fit in the guaranteed 128 bytes of push constants.
+  the position relative to the camera, with matrices from a uniform buffer that
+  has a region for each frame in flight: one more does not fit in the guaranteed
+  128 bytes of push constants.
   Background pixels are found by their depth and get a rule of their own; today
   they read the world origin.
 - The vertex shaders subtract the camera's position from the instance's and
@@ -510,7 +518,9 @@ of them.
 - Blocks live in device memory only: a card like the GTX 1060 shows the CPU just
   256 MB of its memory. Meshes are filled through a staging buffer, by a copy
   that the render thread records at the start of a frame's command buffer.
-  Uploads of a dropped packet wait for the next frame that is drawn. A preview,
+  Uploads of a dropped packet wait for the next frame that is drawn; freeing a
+  range cancels its uploads that still wait. Staging memory is reused only when
+  the frame that copied from it is done on the GPU. A preview,
   docked or in a window of its own, draws a mesh only when the frame that
   uploaded it is done on the GPU.
 - **When a range may be reused:** when no queued packet, no preview and no frame
@@ -527,8 +537,10 @@ of them.
 **Acceptance:**
 - Images are unchanged, byte for byte.
 - Allocator tests: no reuse while a queued packet, a preview or an unfinished
-  frame holds the range; a dropped packet frees it; no overlap in a long random
-  run; an emptied block is given back.
+  frame holds the range; a dropped packet frees it; a range freed and given to
+  another mesh while its upload waits ends with the second mesh; staging memory
+  is not reused early; no overlap in a long random run; an emptied block is
+  given back.
 - A headless test loads, draws and unloads the greybox world twice; each time
   the pools end with the bytes they started with.
 - A smoke run with the validation layer that streams greybox cells in and out:
@@ -546,10 +558,11 @@ rust_engine`.
 - One set for all materials: an array of textures, a shared sampler, and a
   buffer of material parameters. An instance carries its material's index, and
   batches no longer split by material: one draw for each mesh.
-- The set is never changed. It has as many slots as there are textures in use,
-  all written, and a new or reloaded texture or material makes a new set. A
+- The set is never changed, and neither is the parameter buffer it points at. It
+  has as many slots as there are textures in use, all written, and a new,
+  reloaded or changed texture or material makes a new set with a new buffer. A
   packet's indices belong to the set it carries. Frames in flight keep the old
-  one, so nothing needs a rule for reuse and the checked draws work.
+  pair, so nothing needs a rule for reuse and the checked draws work.
 - One layout with a variable count. Its upper bound is the engine's limit on
   textures: it is checked against the device, and more textures than that are an
   error with a message. The sets need an allocator of their own, because vulkano
@@ -571,8 +584,8 @@ test and transparency, debug views.
 - Images are unchanged, byte for byte. A difference is allowed only where two
   surfaces have the same depth, and is shown.
 - `bench_10k` binds one material set in the geometry pass (counter).
-- Tests: a texture replaced while a frame that shows it is queued; a missing
-  texture, which shows the fallback.
+- Tests: a texture replaced, and a material's factor changed, while a frame that
+  shows it is queued; a missing texture, which shows the fallback.
 - Editor: a changed shader, a reloaded texture and a changed `.matinst` appear
   in the viewport. Verified live, with captures in the PR.
 - Editor GPU memory falls by the second renderer's targets.
