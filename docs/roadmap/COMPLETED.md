@@ -4328,6 +4328,8 @@ ARCHITECTURE.md still named the roadmap section that this task removed.
   matters again when a server runs for days (M17).
 - **The gate runs on the Ubuntu machine only.** The owner's PC has background
   programs that use 1.3 cores, and the command allows 0.5.
+- **An existing database must be wiped** (`--wipe`): a column of `metrics` got a
+  new name.
 
 ---
 
