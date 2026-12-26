@@ -51,8 +51,9 @@ Game World (Z-up)          Vulkan Render (Y-up)
 | `docs/ARCHITECTURE.md` | System architecture and module relationships |
 | `docs/KNOWLEDGE.md` | Conventions, patterns, and gotchas |
 | `docs/DECISIONS.md` | Architectural decision records |
-| `docs/roadmap/ROADMAP.md` | Goal, status board, how work runs, milestones M11–M20 (finished work: `COMPLETED.md`) |
+| `docs/roadmap/ROADMAP.md` | Goal, status board, how work runs, milestones M11–M21 (finished work: `COMPLETED.md`) |
 | `docs/EDITOR-UX.md` | Which editor each surface follows, and the pattern to copy |
+| `docs/CLAW.md` | The scripting language: what works, how it runs, limits (prototype) |
 | `CONTEXT.md` | Domain glossary — canonical terms for graphs and animation |
 
 ## Code Rules
@@ -99,7 +100,7 @@ is crusty-gui without editor machinery, and includes `net`; `graph-scripting` (d
 interpreter; `net` (default, and part of `editor`) is multiplayer, without which
 the SpacetimeDB SDK is not compiled; `no-net-defaults` is the defaults that do not need it, so
 `--no-default-features --features no-net-defaults` is the client without networking;
-`dev_nodes` registers the demo node set.
+`dev_nodes` registers the demo node set; `claw` (off) runs `.claw` scripts (`docs/CLAW.md`).
 
 ## Threading model (rendering)
 
