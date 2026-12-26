@@ -353,11 +353,11 @@ goldens with the new path.
 The gate is measured in M14.5 and once more at the end of M14.6.
 
 **What the gate's words mean:**
-- **Golden tolerance:** the one `crusty-gui` uses: at most 0.05% of the pixels
-  differ by more than 2 of 255 in a channel. If a correct result does not hold
-  it, the PR shows the measured difference and its cause, and the owner decides
-  on another number for that one comparison, until M14 is closed. Goldens the
-  gate does not name stay exact.
+- **Golden tolerance:** at most 0.05% of the pixels differ by more than 2 of 255
+  in a channel; in a scenario, `tolerance: (channel: 2, fraction: 0.0005)`. If a
+  correct result does not hold it, the PR shows the measured difference and its
+  cause, and the owner decides on another number for that one comparison, until
+  M14 is closed. Goldens the gate does not name stay exact.
 - **The pre-M14 renderer** is the last commit of M14.1, tagged `pre-m14`.
 - **Pre-M14 goldens:** its images of the scenarios that existed before and run
   without the editor, and of the reference scene. They are in a folder that no
@@ -372,8 +372,10 @@ The gate is measured in M14.5 and once more at the end of M14.6.
   on the scene as they do at the origin, and the check measures precision only.
 - **Not above** (tier 2): `pre-m14` is built and measured twice in the same
   session as the new renderer; not above the slower of the two. All of M14's
-  limits on times are for p50. The limits of `bench --check` hold beside them,
-  against M14.1's baseline, which stays until M14 is closed.
+  limits on times are for p50, and wherever a task compares a time with
+  "M14.1's", it means `pre-m14` measured this way. The limits of
+  `bench --check` hold beside them, against the baseline M14.1 commits, which
+  stays until M14 is closed.
 - **Tier 2** runs on the owner's RTX 5080 by hand until the GPU runner is
   registered, as in M11.6.
 
@@ -436,8 +438,9 @@ anything is replaced.
   unchanged.
 - The close-out has the old renderer's numbers for the three scenes: draw
   calls, instances and triangles, memory, `cpu_ms`, record time and GPU time
-  per pass, and the record time of a frame without instances. If 25% of the
-  `bench_10k` record time is not clearly above that, the owner hears it now.
+  per pass, and the record time of a frame without instances. If that is more
+  than 15% of the `bench_10k` record time, the 25% of M14.5 is in doubt and the
+  owner hears it before M14.2 starts.
 - The old renderer fails the 4 km comparison; the PR shows it. The scenario
   itself is added in M14.2.
 - Test: a counter above its limit fails, with and without `--bless`.
