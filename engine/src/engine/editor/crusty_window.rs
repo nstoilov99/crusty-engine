@@ -449,6 +449,7 @@ impl CrustyFloatWindow {
                 self.previous_frame_end = Some(prev);
                 return Ok(());
             }
+            self.previous_previews.clear();
         }
         if self.recreate_swapchain {
             match recreate_swapchain(device.clone(), self.surface.clone(), self.swapchain.clone()) {

@@ -425,6 +425,8 @@ impl RenderThread {
             // Until a fence is stored for this frame, the guard guarantees the
             // ring slot is released even when the packet is consumed without
             // GPU work (no swapchain, recreate, acquire failure, render error).
+            // Declared after the packet, so dropped before it: when it has to
+            // wait for the GPU, the packet's meshes are still held.
             let mut palette_guard =
                 PaletteSlotGuard::new(&palette_sync, &gpu.device, slot, packet.frame_number);
 
@@ -1003,10 +1005,9 @@ enum Target {
 }
 
 /// A presented frame the GPU may still be drawing. Its packet stays alive until
-/// then: vulkano is told right after the flush that the frame is finished, so
-/// it does not keep the meshes and buffers for us.
+/// then, and with it every `Arc<MeshGeometry>` the frame reads: vulkano keeps
+/// the buffers of a command buffer alive, but it does not know our meshes.
 struct InFlight {
-    // Dropped first, which waits.
     fence: Box<dyn GpuFuture>,
     packet: FramePacket,
 }
@@ -1014,10 +1015,8 @@ struct InFlight {
 impl InFlight {
     /// Blocks until the GPU is done, and hands the packet back.
     fn wait(self) -> FramePacket {
-        let Self { mut fence, packet } = self;
-        fence.cleanup_finished();
-        drop(fence);
-        packet
+        drop(self.fence);
+        self.packet
     }
 }
 

@@ -488,6 +488,9 @@ impl DeferredRenderer {
                 vec![
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.vert"),
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.frag"),
+                    std::path::PathBuf::from(
+                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
+                    ),
                 ],
                 #[cfg(feature = "editor")]
                 Box::new(move |compiler, device| {
@@ -528,6 +531,9 @@ impl DeferredRenderer {
                 vec![
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.vert"),
                     std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.frag"),
+                    std::path::PathBuf::from(
+                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
+                    ),
                 ],
                 #[cfg(feature = "editor")]
                 Box::new(move |compiler, device| {
