@@ -863,6 +863,7 @@ impl StandaloneApp {
             self.frame_number,
             &self.default_material_set,
             &self.materials.cache,
+            self.output.visible_fingerprint(self.frame_number),
         );
         let light_data = render_loop::prepare_light_data(self.game_world.hecs(), &self.renderer);
 

@@ -303,6 +303,7 @@ impl<'a> Start<'a> {
                     renderer.gpu.device.physical_device(),
                 )),
                 counters: RenderCounters::default(),
+                visible_fingerprint: 0,
                 timings: TimingSink::new(options, renderer.gpu.device.physical_device())
                     .map(Box::new),
             },
@@ -321,6 +322,9 @@ pub enum Output {
         /// The counters of the frame that finished last, for a replay's
         /// `AssertCounter`.
         counters: RenderCounters,
+        /// The next frame's `RenderCounters::visible_fingerprint`. The
+        /// main thread culls, so it is not in what the render thread sends.
+        visible_fingerprint: u64,
         /// `--timings`.
         timings: Option<Box<TimingSink>>,
     },
@@ -358,6 +362,22 @@ impl Output {
         }
     }
 
+    /// Headless: where to add up the fingerprint of what `frame_number`
+    /// shows, if it is captured.
+    pub fn visible_fingerprint(&mut self, frame_number: u64) -> Option<&mut u64> {
+        match self {
+            Output::Headless {
+                capture,
+                visible_fingerprint,
+                ..
+            } if capture.wanted.contains(&frame_number) => {
+                *visible_fingerprint = 0;
+                Some(visible_fingerprint)
+            }
+            _ => None,
+        }
+    }
+
     /// Headless: block until the render thread has finished `frame_number`
     /// and write it if it was requested, so the next frame starts only once
     /// this one is on disk. With a window the render thread runs ahead.
@@ -371,6 +391,7 @@ impl Output {
             Output::Headless {
                 capture,
                 counters,
+                visible_fingerprint,
                 timings,
                 ..
             } => {
@@ -384,6 +405,7 @@ impl Output {
                         counters: frame.counters.clone(),
                     });
                 }
+                frame.counters.visible_fingerprint = std::mem::take(visible_fingerprint);
                 *counters = frame.counters.clone();
                 capture.record(frame_number, frame)
             }
@@ -779,11 +801,18 @@ mod tests {
             triangles: 2,
             material_changes: 3,
             visible_entities: 4,
+            geometry_direct_draws: 5,
+            geometry_indirect_draws: 6,
+            shadow_direct_draws: 7,
+            shadow_indirect_draws: 8,
+            shadow_instances: 9,
+            shadow_triangles: 10,
+            visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 5);
+        assert_eq!(fields.len(), 12);
         for (name, value) in fields {
             assert_eq!(counters.get(name), value.as_u64(), "{name}");
         }
@@ -812,7 +841,10 @@ mod tests {
                         triangles: 100,
                         material_changes: 3,
                         visible_entities: 16,
+                        shadow_instances: 20,
+                        visible_fingerprint: u64::MAX,
                         gpu_memory_bytes: 5_000_000_000,
+                        ..Default::default()
                     },
                 },
                 Captured {
@@ -834,10 +866,18 @@ mod tests {
             "    {\n      \"frame\": 0,\n      \"image\": \"frame_00000.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
             "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
+            "        \"geometry_direct_draws\": 0,\n        \"geometry_indirect_draws\": 0,\n",
+            "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
+            "        \"shadow_instances\": 20,\n        \"shadow_triangles\": 0,\n",
+            "        \"visible_fingerprint\": 18446744073709551615,\n",
             "        \"gpu_memory_bytes\": 5000000000\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
+            "        \"geometry_direct_draws\": 0,\n        \"geometry_indirect_draws\": 0,\n",
+            "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
+            "        \"shadow_instances\": 0,\n        \"shadow_triangles\": 0,\n",
+            "        \"visible_fingerprint\": 0,\n",
             "        \"gpu_memory_bytes\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",

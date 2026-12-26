@@ -148,6 +148,9 @@ thread_local! {
 /// instance-metadata ring region — and returns the frame's ring regions for
 /// the `FramePacket`. The caller's fence ring must release ring slots via
 /// `skinning.sync()` (the render thread does).
+///
+/// `visible_fingerprint` is `RenderCounters::visible_fingerprint`, for a
+/// frame that wants it.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -160,6 +163,7 @@ pub fn prepare_mesh_data(
     frame_number: u64,
     default_material_set: &Arc<vulkano::descriptor_set::DescriptorSet>,
     material_cache: &std::collections::HashMap<String, Arc<vulkano::descriptor_set::DescriptorSet>>,
+    mut visible_fingerprint: Option<&mut u64>,
 ) -> SkinnedPaletteFrame {
     rust_engine::profile_scope!("prepare_mesh_data");
 
@@ -248,6 +252,10 @@ pub fn prepare_mesh_data(
                 let local_aabb = Aabb::new(gpu_mesh.aabb_min, gpu_mesh.aabb_max);
                 let world_aabb = local_aabb.transformed(&model_matrix);
                 let in_camera = camera_frustum.contains_aabb(world_aabb.min, world_aabb.max);
+                if let Some(sum) = visible_fingerprint.as_deref_mut().filter(|_| in_camera) {
+                    let seen = seen_hash(entity.id(), &mesh_renderer.mesh_path, sub_i);
+                    *sum = sum.wrapping_add(seen);
+                }
 
                 // Resolve material descriptor set from cache, falling back to
                 // default. An unset/empty path is normal; a set path missing
@@ -356,6 +364,17 @@ pub fn prepare_mesh_data(
     MATERIAL_ORDER.with(|m| *m.borrow_mut() = material_order);
 
     skinning.end_frame()
+}
+
+/// One visible submesh's share of the fingerprint. By the mesh's path, since
+/// its slot on the GPU is the renderer's business.
+fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
+    use rust_engine::engine::utils::run_seed::splitmix64;
+    let mut hash = splitmix64(u64::from(entity));
+    for byte in mesh_path.bytes() {
+        hash = splitmix64(hash ^ u64::from(byte));
+    }
+    splitmix64(hash ^ submesh as u64)
 }
 
 fn compute_light_vp(light_dir_render: Vec3) -> Mat4 {
@@ -606,6 +625,26 @@ mod tests {
             model: [[0.0; 4]; 4],
             palette_base: 0,
             mat_set: None,
+        }
+    }
+
+    /// The sum of these is the fingerprint: another instance, mesh or submesh
+    /// must change it, and so must two instances that swap their meshes.
+    #[test]
+    fn a_fingerprint_tells_what_is_visible_and_not_in_which_order() {
+        let print = |seen: &[(u32, &str, usize)]| {
+            let hashes = seen.iter().map(|(e, m, s)| seen_hash(*e, m, *s));
+            hashes.fold(0, u64::wrapping_add)
+        };
+        let seen = print(&[(1, "a.mesh", 0), (2, "b.mesh", 0)]);
+        assert_eq!(seen, print(&[(2, "b.mesh", 0), (1, "a.mesh", 0)]));
+        for other in [
+            [(1, "a.mesh", 0), (3, "b.mesh", 0)],
+            [(1, "a.mesh", 0), (2, "c.mesh", 0)],
+            [(1, "a.mesh", 0), (2, "b.mesh", 1)],
+            [(1, "b.mesh", 0), (2, "a.mesh", 0)],
+        ] {
+            assert_ne!(seen, print(&other), "{other:?}");
         }
     }
 
