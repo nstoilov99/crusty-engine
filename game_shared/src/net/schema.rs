@@ -5,14 +5,15 @@
 
 use uuid::Uuid;
 
-/// v7: M12.5 SpacetimeDB 2.16 on both sides. The tables are those of v6.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// v8: M13.3 `submit_inputs` takes several, and `player` is split into
+/// `player`, `player_pos` and `own_player`.
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// M5 runs a single module instance; the realm id exists so sharded modules
 /// (M8+) can never collide in identity-keyed structures.
 pub const REALM_ID: u32 = 0;
 
-/// Fixed client input send rate (inputs are coalesced, never per-frame).
+/// Fixed client input rate: one per prediction step, never per frame.
 pub const INPUT_SEND_HZ: u32 = 20;
 
 /// Shared walk speed, consumed by `MotionConfig::default()` on both sides
@@ -35,8 +36,8 @@ pub fn version_compatible(server: u32, client: u32) -> bool {
 
 /// Server-side input acceptance (contract §5): epoch must match, sequence
 /// strictly increasing; gaps legal, everything else silently dropped.
-pub fn accept_input(row_epoch: u32, row_last_seq: u32, in_epoch: u32, in_seq: u32) -> bool {
-    in_epoch == row_epoch && in_seq > row_last_seq
+pub fn accept_input(row_epoch: u32, last_seen_seq: u32, in_epoch: u32, in_seq: u32) -> bool {
+    in_epoch == row_epoch && in_seq > last_seen_seq
 }
 
 /// Derived `EntityGuid` for a replicated proxy (contract §2.2): UUIDv5 over

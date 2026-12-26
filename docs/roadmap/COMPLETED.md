@@ -4147,6 +4147,187 @@ step and stayed there.
 - **uniform-250 has a round trip p50 of up to 39.9 ms, with 40 allowed.** M13.3
   sends less; if that does not lower it, M13.4 has no room.
 
+### M13.3 Replication writes
+**Status:** ✅ **Complete** (2026-12-25), in
+[#47](https://github.com/nstoilov99/crusty-engine/pull/47).
+
+**Goal:** a player's input costs the server one small private write, and each
+subscriber receives only what it can use.
+
+**Decisions**
+
+- **D1 An input is one insert into a private table.** It used to rewrite the
+  public `player` row, and so was a message to everybody near: in a crowd of 250,
+  1.25 million messages a second. `submit_inputs` takes all inputs a client has at
+  the moment. Rejected: collecting two or three on purpose, which saves calls and
+  adds 50 to 100 ms to each input.
+- **D2 A player is three rows** (protocol 8): `player` (who it is, hp; rarely
+  changes), `player_pos` (34 bytes, each tick, for everybody near) and
+  `own_player` (exact motion state, ack, mana; for its owner). Positions are
+  rounded to 1/1024 m, the simulation stays exact.
+- **D3 The client turns compression and "confirmed reads" off**, both defaults of
+  the SDK. Compression alone cost uniform-250 two thirds of its round trip.
+- **D4 The far tier stays.** The roadmap wanted 5 to 10 Hz; it has been slower
+  since M8, at most once a second and only after 2 m.
+- **D5 Not needed: `player_pos` as an event table, or one row per cell and tick.**
+  Both send less and were held ready for the hotspot, which holds without them.
+
+**Result** on the agent machine, runs of 3 minutes each, all shown:
+
+| | Bar | uniform-250 after M13.2 | now | hotspot-250 after M13.2 | now |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 / 20.0 | 20.0 / 20.0 / 20.0 | 10.8 / 11.4 | **20.0 / 20.0** |
+| `move_tick` p95 | 35 / 40 ms | 10.6 / 10.2 ms | 6.7 / 6.7 / 6.9 ms | 64 / 64 ms | **5.9 / 6.0 ms** |
+| `move_tick` maximum | 50 ms / none | 22 / 22 ms | 7.4 / 7.4 / 7.5 ms | 107 / 94 ms | 6.7 / 6.5 ms |
+| Round trip p50 | 40 / 60 ms | 38.1 / 39.9 ms | **4.1 / 4.1 / 4.1 ms** | none in 2 s | **4.1 / 4.1 ms** |
+| Round trip p95 | 80 / 150 ms | 50.8 / 49.9 ms | **10.5 / 10.6 / 10.5 ms** | none in 2 s | **10.6 / 10.6 ms** |
+| Others each client has | none / 200 | 44 | 44 | | 249 |
+| Age of visible players p95 | none / 250 ms | | 56 ms | | 55 ms |
+| Predictions corrected | none | 1.9 / 1.0% | 0.3 / 0.5 / 0.1% | 100% | 0.1 / 0.2% |
+| Server CPU | none | 3.0 cores | 0.6 cores | | 0.6 cores |
+
+- **Every bar holds in all 11 runs.** These are shorter looks: M13.4 decides.
+- **About 4 ms is the least the bots can measure**, since they look every 2 ms.
+- After dispersing, hotspot-250 holds the uniform bars.
+- churn-100: round trip p50 4.1 ms (43 allowed), 0.8% corrected. thrash-50: 1 swap
+  (3 allowed), 0.8 / 0.0%. uniform-100: 0.8 / 1.6%, before 2.2 / 0.2%.
+- Server memory in uniform-250 changed by +4, -4 and +5% in 3 minutes, before
+  +14 and +17%.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| Two clients play together: movement, combat, respawn | **Verified live with two standalone clients** on Linux, software rendering, by script: one walked and was seen by the other, killed it with four Firebolts, and both showed hp, death and the respawn. **Not run with packaged clients on Windows** |
+| Prediction error does not rise against M13.2 | **Lower**: 0.1 to 0.5% against 1.0 to 1.9% |
+| The gate table before and after | Above |
+| All live tests | **23 of 23**, three of them new |
+
+**Review notes.** A plan challenge (Claude Opus) had 12 findings before any code:
+positions joined to their player too late would have shown a dead player alive, and
+the own player would have vanished after a teleport. A review of the diff (Claude
+Opus) had seven, all fixed: the guard against repeated inputs was right, but no
+test proved it. The two-client check found that a standalone game never drew the
+characters of players, on `main` too; that is fixed in [#48](https://github.com/nstoilov99/crusty-engine/pull/48).
+
+**Deferred ledger**
+
+- **A client in a crowd of 250 receives about 340 KB/s** (computed), uncompressed.
+  Fine on a local network, much for the internet. An event table for positions
+  would halve it.
+- **`own_player` can be read by others**, who have to ask for it. The module's row
+  filters are still marked unstable.
+- **One call may carry up to 32 MiB of inputs.** Eight are kept, but reading the
+  rest stalls the tick. A limit belongs in front of the module, before it is
+  public.
+- **An existing database must be wiped** (`--wipe`): columns were removed.
+
+### M13.4 The gate
+**Status:** ✅ **Complete** (2026-12-26), in
+[#49](https://github.com/nstoilov99/crusty-engine/pull/49).
+
+**Goal:** a decision, written down.
+
+**Decision: go.** One SpacetimeDB database holds 250 players, and shows all of
+them to each other in one place. Every bar holds in every run. So:
+
+- **An area holds 250 players.** No crowd has to be split by layering, the far
+  tier stays as it is, and M17 keeps its place after M13.
+- **No native movement worker.** The roadmap asks for one only if a bar fails.
+  Our code in WASM is still the largest part of a tick, 57 and 63% of it in two
+  profiles of uniform-250. But a tick takes 6 of its 50 ms, so there is little
+  to gain now.
+- **250 is what was decided on, not where it ends.** With 500 players
+  uniform and hotspot held their bars too, in one run of 3 minutes each. That is
+  a look and no gate.
+
+**The bars** stand in `tools/xtask/src/server_gate.rs` too; change both.
+
+**Setup:** the Ubuntu agent machine (Ryzen 7 9700X), server and bots on the same
+machine, 50 bots per process, production collision, inputs at 20 Hz, a new
+database with 2,000 offline players for each run. Runs of 10 minutes after 60 s
+to warm up. Every bar must hold in all three; nothing is averaged.
+
+| uniform-250 | Bar | Run 1 | Run 2 | Run 3 | Soak, 30 min |
+|---|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 | 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 35 ms | 6.3 ms | 6.4 ms | 6.3 ms | 6.3 ms |
+| `move_tick` maximum | 50 ms | 7.5 ms | 7.1 ms | 7.0 ms | 7.2 ms |
+| Round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| Round trip p95 | 80 ms | 10.5 ms | 10.5 ms | 10.5 ms | 10.5 ms |
+| Memory growth | 10% (soak only) | 8.9% | 3.1% | 10.9% | 7.1% |
+
+| hotspot-250 | Bar | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 40 ms | 5.7 ms | 5.7 ms | 5.8 ms |
+| Round trip p50 | 60 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| Round trip p95 | 150 ms | 10.3 ms | 10.4 ms | 10.4 ms |
+| Others each client has, least | min(N − 1, 200) | 249 | 249 | 249 |
+| Their age p95 | 250 ms | 55 ms | 55 ms | 55 ms |
+| 20 s after dispersing: ticks per second | 19.5 | 20.0 | 20.0 | 20.0 |
+| 20 s after dispersing: `move_tick` p95 | 35 ms | 6.3 ms | 6.8 ms | 6.5 ms |
+| 20 s after dispersing: `move_tick` maximum | 50 ms | 6.8 ms | 7.2 ms | 6.9 ms |
+| 20 s after dispersing: round trip p50 | 40 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| 20 s after dispersing: round trip p95 | 80 ms | 10.0 ms | 10.6 ms | 10.5 ms |
+
+| Others | Bar | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| churn-100, round trip p50 | 43 ms | 4.1 ms | 4.1 ms | 4.1 ms |
+| thrash-50, most interest swaps in 2 min | 3 | 1 | 1 | 1 |
+| Unexpected disconnects, all scenarios | 0 | 0 | 0 | 0 |
+| Pings returned, all scenarios | 99% | 100% | 100% | 100% |
+
+- Run 3 of churn-100 and thrash-50 was taken again. Another session compiled on
+  the machine, so the command declared both void and ended with `FAILED`, though
+  both had held their bars. No other run of this gate was repeated.
+- **Memory: no steady leak, and what grows is not known.** The figure compares
+  two single samples of a value that jumps by 25 MiB within 30 s, so a short run
+  can read above 10%, as run 3 does. An hour of uniform-250 says more: from 444 to 494
+  MiB in the first five minutes, and after that the mean of every ten minutes is
+  between 467 and 481 MiB, a little higher at the end than in the middle. No 30
+  minutes of that part grew by more than 5%. The ticks stay the same from the first minute
+  to the last (median 5.7 to 6.0 ms).
+- With 500 players: `move_tick` p95 13.4 ms spread out and 12.1 ms in one
+  place, round trip p95 24.6 and 31.2 ms, 499 others visible.
+
+**Found by the soak: players got stuck.** The first full gate held every bar as
+well, but its ticks rose from 6 to 9 ms in 30 minutes. The server was not the
+reason: half of the bots stood still, stuck on slopes for good, and a blocked step
+costs twice as much. That was a bug of the shared movement code, older than M13,
+and is fixed in [#50](https://github.com/nstoilov99/crusty-engine/pull/50). The
+tables above are from the gate that was run again after it.
+
+**Acceptance**
+
+| Item | Result |
+|---|---|
+| The three-run tables, the soak result and the decision | **Verified live**, above |
+
+The tables were measured at commit `0f50fd2`. What came later does no extra work
+in a normal tick: the check of who is online keeps the inputs of walking players
+and runs once, in the first tick after a start (#46); the push that frees a
+sunk player ends earlier (#50); the bots stop on a panic and are passed the size
+of their square. The final tree passed the 23 live tests, and short runs of uniform-50 and
+hotspot-50 passed after the last change to the bots.
+
+**Review notes.** An independent agent (Opus) compared every number with the raw
+output, found the tables right and the decision to follow, and found these, all
+fixed: the WASM share was given as 60 to 68%, because frames of libc, which have
+no symbols, were counted as ours; the memory of the single runs was left out;
+some bars after dispersing were missing here, where they now stand; and
+ARCHITECTURE.md still named the roadmap section that this task removed.
+
+**Deferred ledger**
+
+- **Server and bots share one machine, so the network is not in these numbers.**
+  Round trips of real players add their own way to the server. Hosting is
+  chosen at the end of M17.
+- **What makes the server's memory rise in its first minutes** is not known. It
+  matters again when a server runs for days (M17).
+- **The gate runs on the Ubuntu machine only.** The owner's PC has background
+  programs that use 1.3 cores, and the command allows 0.5.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

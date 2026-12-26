@@ -7,6 +7,7 @@
 //! Identity semantics are defined by `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`.
 
 pub mod local;
+pub mod packed_pose;
 pub mod protocol;
 pub mod schema;
 pub mod traits;

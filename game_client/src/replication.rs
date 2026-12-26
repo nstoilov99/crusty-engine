@@ -20,7 +20,7 @@ use rust_engine::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Trans
 use rust_engine::engine::ecs::hierarchy::{despawn_recursive, set_parent};
 use rust_engine::engine::rendering::rendering_3d::mesh::PRIMITIVE_CUBE;
 
-/// Marker on the local player entity bound to the own player row
+/// Marker on the local player entity bound to the client's `player` row
 /// (contract §2.1: the own row is bound, never proxied).
 pub struct NetLocalPlayer;
 
@@ -301,7 +301,8 @@ impl Replication {
         }
     }
 
-    /// Latest-value overwrite; older samples never regress it.
+    /// Latest-value overwrite; older samples never regress it. Of two with the
+    /// same time the later delivery counts: hp changes without a step.
     fn push_combat(&mut self, s: &EntityState) {
         let next = CombatState {
             hp: s.hp,
@@ -617,7 +618,6 @@ mod tests {
             generation,
             kind: EntityKind::Npc,
             pos: [1.0, 2.0, 3.0],
-            vel: [0.0; 3],
             yaw: 0.5,
             cell_id: 0,
             hp: 50.0,
@@ -763,6 +763,19 @@ mod tests {
         r.push_sample(&state(1, 1)); // reordered stale sample (t=42, hp 50)
         let c = *r.combat_state(1, 1).unwrap();
         assert_eq!((c.hp, c.alive), (0.0, false));
+    }
+
+    #[test]
+    fn a_hit_on_a_resting_player_counts() {
+        let mut r = Replication::default();
+        let mut world = World::new();
+        r.apply_snapshot(&mut world, &snap(vec![state(1, 1)], None));
+        let hit = EntityState {
+            hp: 25.0,
+            ..state(1, 1)
+        };
+        r.push_sample(&hit);
+        assert_eq!(r.combat_state(1, 1).unwrap().hp, 25.0);
     }
 
     #[test]

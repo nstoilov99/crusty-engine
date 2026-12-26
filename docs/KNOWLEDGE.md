@@ -356,6 +356,8 @@ Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
 capsule's contact is measured from its core segment, less the radius, because
 the normal of an overlap is unreliable where triangles meet.
 
+### Character motion: keep a gap (`motion::step`)
+
 **A cast that starts in touch with a surface is blocked at once, in every
 direction**, also away from it. So a character must keep a gap: `motion::step`
 restores 1 mm (`MIN_GAP`) at its start. Without it, half of all players were
@@ -1312,13 +1314,39 @@ pub struct EntityRef {
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
+- **Removing or changing a column needs `--wipe`.** SpacetimeDB cannot carry the
+  old rows over and refuses the publish.
 - **`held_intent` is the list of players online**, one row each, dead ones
   included. Loops about players go through it: `player` keeps everybody who ever
   played.
 - **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
   queued or held. Code that moves a player or the ground under one must say so:
   set `grounded` to false, give a velocity, or reset the row with
-  `clear_input_queue`, which allows a second to settle.
+  `stop_and_settle`, which allows a second to settle.
+
+## Replication Cost Gotchas (M13.3)
+
+- **A transaction that changes a public row sends a message to every client that
+  sees the row**, however small the change. In a crowd of 250 that is 250
+  messages. What happens per input must not touch a public row that others
+  subscribe to; what happens per tick belongs in one transaction, `move_tick`.
+- **An update carries the old and the new row in full.** So a player is three
+  rows, by who needs it and how often: `player` (rarely changes), `player_pos`
+  (34 bytes, 20 times a second, for everybody near) and `own_player` (exact
+  motion state, ack, mana, for its owner). A new field goes into the one whose
+  readers need it, and never into `player_pos` without a look at hotspot-250.
+- **The simulation runs on `own_player`, never on `player_pos`**, which is
+  rounded to 1/1024 m. `write_motion` writes both.
+- **`own_player` is not secret.** Clients subscribe to their own row, but could
+  ask for another. Nothing private goes in there.
+- **Join a player's rows inside the row callbacks**, where the client's cache
+  shows exactly the state of that transaction. Joined at the end of a frame, a
+  position from before a respawn gets the new life.
+- **The client turns off two defaults of the SDK.** Compression is done anew for
+  each client and message, and costs a busy area more time than all the rest.
+  "Confirmed reads" hold each update back until it is on the server's disk.
+  Without them a client may have seen the last moment before a server crash,
+  which is then lost; it gets the kept state when it connects again.
 
 ## Server Gate Gotchas (M13.1)
 
@@ -1356,6 +1384,14 @@ pub struct EntityRef {
   the usual reason: the input came after its tick, so the server repeated the
   last one, and at 4 m/s that is a jump of 0.2 m. When the server lags by more
   than 2 s, as in a hotspot it cannot serve, both read about 100%.
+- **Ticks that get slower over a long run can come from the bots.** Look at where
+  they stand before looking for a leak: when half of them were stuck on slopes, a
+  tick took 9 ms instead of 6, because a blocked step costs twice as much.
+- **To split a tick into our code and the database**, profile the server
+  (`sudo perf record -g -p <pid>`) and take the samples of the thread `wasm-…`. Fold
+  their times over the tick's 50 ms and keep the densest 6 ms: that is the tick, the
+  rest is mostly the players' input calls. Our code is the frames in
+  `perf-<pid>.map`; libc shows as `[unknown]` as well, so go by the file.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 
