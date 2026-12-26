@@ -110,10 +110,6 @@ impl EditorTheme {
     }
 }
 
-/// Bounds of the Editor Preferences ▸ Appearance "UI scale" slider.
-pub const UI_SCALE_MIN: f32 = 0.75;
-pub const UI_SCALE_MAX: f32 = 1.5;
-
 #[cfg(test)]
 mod tests {
     use super::*;

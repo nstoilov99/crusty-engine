@@ -253,7 +253,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   copied.
 - **Input arrives in points.** What comes from the window itself does not: `InputManager`,
   `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
-  `CrustyGui::to_points` / `to_pixels` / `size_to_pixels`, never with `scale()` by hand.
+  `CrustyGui::to_points` / `to_pixels` (`size_to_…` for a size), never by hand.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from
   `Context::pixel_size(rect)`, or it is drawn at the wrong resolution. An icon is placed with
   `Context::snap_square`, so it is the same number of pixels wide wherever it lands.

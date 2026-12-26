@@ -20,12 +20,13 @@ use crusty_gui::widgets::{
 
 use super::build_dialog::BuildTarget;
 use super::editor_prefs::{EditorPrefs, ThemePreset, PREFS_FILE};
+use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
-use super::theme::{wire_color, Density, UI_SCALE_MAX, UI_SCALE_MIN};
+use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;

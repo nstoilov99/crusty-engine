@@ -297,16 +297,16 @@ impl CrustyGui {
         }
     }
 
-    /// Physical pixels per point.
-    pub fn scale(&self) -> f32 {
-        self.scale
-    }
-
     /// A position in the window from physical pixels to points. Every host
     /// value that crosses into the UI goes through here or
     /// [`handle_input`](Self::handle_input), nowhere else.
     pub fn to_points(&self, pixels: Pos2) -> Pos2 {
-        Pos2::ZERO + pixels.to_vec2() * (1.0 / self.scale)
+        Pos2::ZERO + self.size_to_points(pixels.to_vec2())
+    }
+
+    /// A size or offset from physical pixels to points.
+    pub fn size_to_points(&self, pixels: Vec2) -> Vec2 {
+        pixels * (1.0 / self.scale)
     }
 
     /// A position in the window from points to physical pixels.

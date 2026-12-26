@@ -3869,7 +3869,9 @@ impl App {
                                 screen.y - main_origin.y as f32,
                             )),
                             // The two windows can have different scales.
-                            grab: drag.grab * (fw.gui.scale() / self.crusty_gui.scale()),
+                            grab: self
+                                .crusty_gui
+                                .size_to_points(fw.gui.size_to_pixels(drag.grab)),
                             released: fw.released,
                             force: false,
                             ghost: false,

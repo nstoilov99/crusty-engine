@@ -7,9 +7,13 @@ use std::path::PathBuf;
 
 use super::graph_prefs::GraphPrefs;
 use super::play_settings::PlaySettings;
-use super::theme::{EditorTheme, UI_SCALE_MAX, UI_SCALE_MIN};
+use super::theme::EditorTheme;
 
 pub const PREFS_FILE: &str = "editor_prefs.ron";
+
+/// Bounds of the Editor Preferences ▸ Appearance "UI scale" slider.
+pub const UI_SCALE_MIN: f32 = 0.75;
+pub const UI_SCALE_MAX: f32 = 1.5;
 
 /// Crusty Design System palette presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
