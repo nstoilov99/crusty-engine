@@ -53,9 +53,11 @@ impl GpuBlocks {
         usage: BufferUsage,
         len: u32,
     ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
-        let usage = usage | BufferUsage::TRANSFER_DST;
-        // The tests read the blocks back.
-        let usage = usage | BufferUsage::TRANSFER_SRC;
+        let mut usage = usage | BufferUsage::TRANSFER_DST;
+        if cfg!(test) {
+            // The tests read the blocks back.
+            usage |= BufferUsage::TRANSFER_SRC;
+        }
         Ok(Buffer::new_slice(
             self.0.clone(),
             BufferCreateInfo {
@@ -93,17 +95,17 @@ impl MeshGeometry {
         self.uploaded.load(Ordering::Acquire)
     }
 
-    /// Records the draw. `bound` is the block that `builder` has bound, `None`
-    /// at the start of a pass.
+    /// Records the draw. `bound` is what `builder` has bound so far: a fresh
+    /// [`BoundBlock`] at the start of a pass.
     pub fn draw(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        bound: &mut Option<u32>,
+        bound: &mut BoundBlock,
         instance_count: u32,
         first_instance: u32,
     ) -> Result<(), Box<dyn Error>> {
         let range = &self.range;
-        if bound.replace(range.block_number) != Some(range.block_number) {
+        if bound.0.replace(range.block_number) != Some(range.block_number) {
             builder
                 .bind_vertex_buffers(0, range.block.vertices.clone())?
                 .bind_index_buffer(range.block.indices.clone())?;
@@ -122,6 +124,15 @@ impl MeshGeometry {
         Ok(())
     }
 }
+
+/// The block whose vertex and index buffers a command buffer has bound, so
+/// that [`MeshGeometry::draw`] binds only when the block changes.
+///
+/// Start every pass with a new one, and start over after any other
+/// `bind_vertex_buffers` or `bind_index_buffer` in the same pass: with a
+/// stale one, the next mesh draws from the wrong block and nothing says so.
+#[derive(Default)]
+pub struct BoundBlock(Option<u32>);
 
 /// A mesh that waits to be copied. `mesh` is weak: one that is gone by then is
 /// not copied, so it cannot overwrite the mesh that got its place.
@@ -261,8 +272,12 @@ impl GeometryStore {
 }
 
 /// Records and submits the copies. Frames and previews that are submitted later
-/// see them: vulkano starts a command buffer with a barrier for every buffer
-/// range it uses.
+/// see them: the first use of a buffer range in a primary command buffer gets
+/// a barrier from all stages and accesses to all stages and accesses, recorded
+/// before the first command (vulkano 0.35.2, `command_buffer/auto/builder.rs`,
+/// `AutoSyncState::add_buffer`, the `resource_uses.is_empty()` arm; a draw
+/// reports its vertex and index buffers there through `add_resources`). That
+/// is a memory dependency on this submission, not only submission order.
 fn submit(
     copies: &[(Arc<MeshGeometry>, Waiting)],
     queue: &Arc<Queue>,

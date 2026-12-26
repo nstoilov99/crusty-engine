@@ -4,7 +4,7 @@
 //! the main thread and the render thread. The device, queue and allocators
 //! are `Arc`-wrapped and `caps` is plain data, so the struct is `Send + Sync`.
 
-use crate::engine::core::DeviceCaps;
+use crate::engine::core::{DeviceCaps, LogicalDeviceContext};
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::GeometryStore;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -90,6 +90,40 @@ pub struct GpuContext {
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
 }
 
+impl GpuContext {
+    /// The allocators and the geometry store of `context`'s device. The store
+    /// gets the same queue and command buffer allocator as the frames: its
+    /// ordering guarantee holds on that queue alone.
+    pub fn new(context: LogicalDeviceContext) -> Self {
+        let LogicalDeviceContext {
+            device,
+            queue,
+            caps,
+        } = context;
+        let memory_allocator = Arc::new(GpuAllocator::new_default(device.clone()));
+        let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
+            device.clone(),
+            Default::default(),
+        ));
+        Self {
+            caps,
+            geometry: Arc::new(GeometryStore::new(
+                memory_allocator.clone(),
+                queue.clone(),
+                command_buffer_allocator.clone(),
+            )),
+            queue,
+            memory_allocator,
+            command_buffer_allocator,
+            descriptor_set_allocator: Arc::new(StandardDescriptorSetAllocator::new(
+                device.clone(),
+                Default::default(),
+            )),
+            device,
+        }
+    }
+}
+
 #[cfg(test)]
 impl GpuContext {
     /// A device with no surface and no swapchain, as a headless run has.
@@ -113,28 +147,9 @@ impl GpuContext {
             },
         )?;
         let physical_device = select_physical_device(vulkan.instance.clone(), None)?;
-        let context = create_logical_device(physical_device, None)?;
-        let device = context.device;
-        let memory_allocator = Arc::new(GpuAllocator::new_default(device.clone()));
-        let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
-            device.clone(),
-            Default::default(),
-        ));
-        Ok(Arc::new(Self {
-            caps: context.caps,
-            device: device.clone(),
-            geometry: Arc::new(GeometryStore::new(
-                memory_allocator.clone(),
-                context.queue.clone(),
-                command_buffer_allocator.clone(),
-            )),
-            queue: context.queue,
-            memory_allocator,
-            command_buffer_allocator,
-            descriptor_set_allocator: Arc::new(StandardDescriptorSetAllocator::new(
-                device,
-                Default::default(),
-            )),
-        }))
+        Ok(Arc::new(Self::new(create_logical_device(
+            physical_device,
+            None,
+        )?)))
     }
 }

@@ -1061,7 +1061,7 @@ impl App {
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
-            smoke: crate::smoke::requested(&args).then(Default::default),
+            smoke: crate::smoke::Smoke::from_args(&args),
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,

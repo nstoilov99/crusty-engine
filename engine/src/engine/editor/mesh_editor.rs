@@ -32,6 +32,7 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::mesh_import::MeshImportMeta;
 use crate::engine::rendering::frame_packet::PreviewPass;
+use crate::engine::rendering::rendering_3d::geometry_store::BoundBlock;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::engine::rendering::rendering_3d::{MeshGeometry, MeshManager};
@@ -241,7 +242,7 @@ impl MeshPreviewRenderer {
         };
         builder.push_constants(self.pipeline.layout().clone(), 0, push_data)?;
 
-        let mut bound = None;
+        let mut bound = BoundBlock::default();
         for mesh in &meshes {
             mesh.draw(&mut builder, &mut bound, 1, 0)?;
         }

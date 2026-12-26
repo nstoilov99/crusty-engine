@@ -19,6 +19,7 @@ use crate::engine::rendering::gpu_timer::GpuTimer;
 use crate::engine::rendering::graph::RenderGraph;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::render_target::RenderTarget;
+use crate::engine::rendering::rendering_3d::geometry_store::BoundBlock;
 use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
     DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
@@ -1317,7 +1318,7 @@ impl DeferredRenderer {
             skin_set.clone(),
         )?;
         let mut counters = counters.borrow_mut();
-        let mut bound = None;
+        let mut bound = BoundBlock::default();
         for mesh in mesh_data {
             mesh.geometry.draw(
                 builder,
@@ -1390,7 +1391,7 @@ impl DeferredRenderer {
                 0,
                 skin_set.clone(),
             )?;
-            let mut bound = None;
+            let mut bound = BoundBlock::default();
             for mesh in mesh_data {
                 counters.visible_entities += mesh.instance_count;
                 counters.draw_calls += 1;

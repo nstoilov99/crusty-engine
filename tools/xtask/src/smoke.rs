@@ -36,8 +36,6 @@ struct Run {
     features: &'static [&'static str],
     /// After `--smoke --validate`.
     args: &'static [&'static str],
-    /// What its last line has to say beside that it went well.
-    says: &'static str,
 }
 
 const RUNS: [Run; 3] = [
@@ -46,21 +44,19 @@ const RUNS: [Run; 3] = [
         features: &[],
         // The scene `verify` draws: a character, a camera and a light.
         args: &["--scene", "scenes/locomotion_demo.scene"],
-        says: "",
     },
     // The same build. It streams the cells of a world in and out, so the
     // validation layer sees meshes come and go while frames are drawn.
+    // `--smoke-stream`: the client fails the run itself when no world came.
     Run {
         name: "world",
         features: &[],
-        args: &["--scene", "scenes/greybox.scene"],
-        says: "cells were streamed in",
+        args: &["--scene", "scenes/greybox.scene", "--smoke-stream"],
     },
     Run {
         name: "editor",
         features: &["editor"],
         args: &[],
-        says: "",
     },
 ];
 
@@ -88,14 +84,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             outcome = Outcome::Wrote(changed);
         }
         let last = last_lines(&log, if outcome.passed() { 1 } else { 15 });
-        if outcome.passed() && !last.contains(run.says) {
-            outcome = Outcome::Silent;
-        }
         match &outcome {
-            Outcome::Silent => {
-                failed += 1;
-                println!("  FAILED  nothing says that {}: {last}", run.says);
-            }
             Outcome::Passed => println!("  ok  in {seconds:.1} s. {last}"),
             Outcome::Wrote(files) => {
                 failed += 1;
@@ -123,8 +112,6 @@ enum Outcome {
     Passed,
     /// It ended well and left these project files changed.
     Wrote(Vec<String>),
-    /// It ended well and did not do what it is there for.
-    Silent,
     Failed(ExitStatus),
     /// Stopped by this program after the timeout.
     Hung,
@@ -247,6 +234,12 @@ mod tests {
     fn the_game_runs_twice_and_the_editor_once() {
         let builds: Vec<&[&str]> = RUNS.iter().map(|run| run.features).collect();
         assert_eq!(builds, [&[][..], &[][..], &["editor"][..]]);
+        // The world run is the one that has to stream, and the client knows.
+        let streams: Vec<bool> = RUNS
+            .iter()
+            .map(|run| run.args.contains(&"--smoke-stream"))
+            .collect();
+        assert_eq!(streams, [false, true, false]);
     }
 
     /// A child that does not end is reported, not waited for, and what it

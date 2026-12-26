@@ -16,7 +16,8 @@
 //!   it, and frames were presented to that swapchain;
 //! - when the game shows a streamed world, cells of it were unloaded and
 //!   others loaded after that, and the streamer had nothing to warn of. The
-//!   run moves the point the world is streamed around, not the camera.
+//!   run moves the point the world is streamed around, not the camera. With
+//!   `--smoke-stream` it has to show one.
 //!
 //! With `--validate`, a validation error fails the run as any other run
 //! (`main`).
@@ -114,6 +115,8 @@ pub enum Next {
 #[derive(Debug, Default)]
 pub struct Smoke {
     frame: u64,
+    /// `--smoke-stream`: the run has to show a streamed world.
+    streams: bool,
     /// The window's size when it was asked for another.
     before: Option<[u32; 2]>,
     /// The last swapchain made after that.
@@ -142,6 +145,14 @@ struct NewSwapchain {
 }
 
 impl Smoke {
+    /// The run `args` ask for: `None` without `--smoke`.
+    pub fn from_args(args: &[String]) -> Option<Self> {
+        requested(args).then(|| Self {
+            streams: args.iter().any(|arg| arg == "--smoke-stream"),
+            ..Self::default()
+        })
+    }
+
     /// Something went wrong: the run leaves after this frame and fails
     /// with `why`. Only the first failure is kept; the rest follow from it.
     pub fn fail(&mut self, why: impl Into<String>) {
@@ -249,6 +260,9 @@ impl Smoke {
             ));
         }
         let streamed = match &self.world {
+            None if self.streams => {
+                return Err("smoke: no world was loaded to stream".into());
+            }
             None => String::new(),
             Some(Cells { reloads: 0, .. }) => {
                 return Err("smoke: no cell of the world went out and another in".into());
@@ -404,6 +418,21 @@ mod tests {
         list.iter().map(|arg| arg.to_string()).collect()
     }
 
+    /// Through a run that resizes and ends well, with the window as it is then.
+    fn to_the_end(smoke: &mut Smoke) -> [u32; 2] {
+        let mut window = START;
+        loop {
+            match smoke.after_frame(window, &rendered(smoke.frame)) {
+                Next::Resize(asked) => {
+                    window = asked;
+                    smoke.swapchain_recreated(asked);
+                }
+                Next::Leave => return window,
+                Next::Continue => {}
+            }
+        }
+    }
+
     #[test]
     fn the_flag_is_read() {
         assert!(requested(&args(&["game", "--smoke", "--validate"])));
@@ -412,6 +441,21 @@ mod tests {
             "--scene",
             "scenes/smoke.scene"
         ])));
+        let plain = Smoke::from_args(&args(&["game", "--smoke"])).expect("a run");
+        assert!(!plain.streams);
+        assert!(Smoke::from_args(&args(&["game", "--smoke-stream"])).is_none());
+    }
+
+    #[test]
+    fn a_run_that_has_to_stream_fails_without_a_world() {
+        let mut smoke =
+            Smoke::from_args(&args(&["game", "--smoke", "--smoke-stream"])).expect("a run");
+        assert!(smoke.streams);
+        let window = to_the_end(&mut smoke);
+        let error = smoke
+            .verdict(window, &rendered(FRAMES))
+            .expect_err("no world");
+        assert!(error.contains("no world"), "{error}");
     }
 
     #[test]
@@ -554,17 +598,7 @@ mod tests {
     #[test]
     fn a_failure_after_the_last_frame_fails_the_run() {
         let mut smoke = Smoke::default();
-        let mut window = START;
-        loop {
-            match smoke.after_frame(window, &rendered(smoke.frame)) {
-                Next::Resize(asked) => {
-                    window = asked;
-                    smoke.swapchain_recreated(asked);
-                }
-                Next::Leave => break,
-                Next::Continue => {}
-            }
-        }
+        let window = to_the_end(&mut smoke);
         assert!(smoke.verdict(window, &rendered(FRAMES)).is_ok());
         let late = Rendered {
             fault: Some("render_thread: present error: DeviceLost".into()),

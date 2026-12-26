@@ -15,11 +15,7 @@ use crate::engine::core::{
     create_logical_device, select_physical_device, InstanceOptions, LogicalDeviceContext,
     VulkanContext,
 };
-use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::rendering_3d::GeometryStore;
 use std::sync::Arc;
-use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::image::Image;
 use vulkano::swapchain::{self as vk_swapchain, Surface, Swapchain};
 use vulkano::sync::GpuFuture;
@@ -124,33 +120,9 @@ impl Renderer {
         swapchain_state: Option<SwapchainState>,
         size: [f32; 2],
     ) -> Self {
-        let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
-            device_context.device.clone(),
-            Default::default(),
-        ));
-        let memory_allocator = Arc::new(GpuAllocator::new_default(device_context.device.clone()));
-        let descriptor_set_allocator = Arc::new(StandardDescriptorSetAllocator::new(
-            device_context.device.clone(),
-            Default::default(),
-        ));
-
-        let gpu = Arc::new(super::gpu_context::GpuContext {
-            caps: device_context.caps,
-            device: device_context.device,
-            geometry: Arc::new(GeometryStore::new(
-                memory_allocator.clone(),
-                device_context.queue.clone(),
-                command_buffer_allocator.clone(),
-            )),
-            queue: device_context.queue,
-            memory_allocator,
-            command_buffer_allocator,
-            descriptor_set_allocator,
-        });
-
         Self {
             instance: vulkan_context.instance,
-            gpu,
+            gpu: Arc::new(super::gpu_context::GpuContext::new(device_context)),
             swapchain_state,
             camera_3d: Camera3D::new(size[0], size[1]),
             previous_frame_end: None,
