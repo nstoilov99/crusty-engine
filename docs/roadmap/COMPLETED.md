@@ -4402,7 +4402,7 @@ last 7 cm of the view (below).
 |---|---|
 | `verify` passes with the new scenarios, existing images unchanged | ✅ Verified live on lavapipe: 35 images identical |
 | The old renderer's numbers | ✅ Above |
-| The old renderer fails the 4 km comparison | ✅ Verified live: 1.92% of the pixels are off by more than 2, the limit is 0.05%. At 8 m it is 0.29%, because the shadow map's texels fall elsewhere, so 1.92% is not precision alone |
+| The old renderer fails the 4 km comparison | ✅ Verified live: 1.92% of the pixels are off by more than 2, the limit is 0.05%. That is not precision alone: the shadow box is ±50 m around the world's origin, so 4 km away nothing has a shadow. At 8 m it is 0.29%, because the shadow map's texels fall elsewhere |
 | A counter above its limit fails, with and without `--bless` | ✅ Test |
 | The counters are the same on Windows | ✅ Verified live on the RTX 5080 under Windows: every counter of the three new scenarios and `greybox`, the fingerprint among them |
 
