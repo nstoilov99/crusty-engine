@@ -3911,8 +3911,8 @@ client, not the server.
 | The WASM parity suite passes | **Verified live**, with the other 17 tests against a live server |
 | An asynchronous call between two databases works | **Verified live**: `cargo xtask idc-check`, three calls delivered, one refused, all four results back at the sender |
 | `net_bots` stays within the bars | **Verified live**, see the table |
-| `scripts/smoke_packaged.ps1` on Windows | At `3f594a9` with `-Export`, on the owner's PC: login, spawn, log markers and the cleanup after a kill passed; **the build stamp check failed**, because the export makes the tree dirty between the two builds. The script now publishes before it exports; **not run since** |
-| `server/publish.ps1` | Changed (names the local server), **not run** |
+| `scripts/smoke_packaged.ps1` on Windows | **Verified live** at `dea627f` on the owner's PC, with `-Export` and then without: login, spawn, log markers, build stamp and the cleanup after a kill. Without `-Export` on a clean checkout it fails, because the client in `build/export` in git is from before networking |
+| `server/publish.ps1` | **Verified live** in Windows PowerShell 5.1 up to the server's refusal of a foreign login, which it reports with exit code 1. A publish that succeeds: **not run** |
 | `cargo xtask host` on Ubuntu and Windows | Ubuntu **verified live**: start, reuse, an old database, a wipe, a foreign server on the port beside a leftover pid file, a wrong CLI version, stop. Windows **verified live** at `1f37d85`: start with the output redirected in three ways, reuse, data kept over a restart, a wipe, a wrong CLI version, stop, and `idc-check` |
 
 **Review notes.** A plan challenge (Claude Opus) before any code tried the
@@ -3995,7 +3995,7 @@ the agent machine, against the state before #36:
 | No system receives `&mut World` | **Proven by the compiler**: the trait's signature |
 | Golden images unchanged, all tests pass | **Verified live**: `cargo xtask verify` without a re-bless, `cargo xtask smoke` |
 | Schedule validation runs in CI | **Proven by tests**: `gameplay_systems_validate_against_the_host_schedule`; the smoke run starts both hosts, which validate too |
-| Schedule time within 5% with `--stress-anim 300` | **With 40 characters**, because the software renderer needs seconds per frame for 300. The run with 300 on a real GPU: **pending**, an open follow-up in ROADMAP.md |
+| Schedule time within 5% with `--stress-anim 300` | **Verified live** on the RTX 5080, three runs each in turn: median 484.0 µs before (`2ff6f6b`), 485.2 µs after (`9ce76d8`), +0.2%; 90% of frames below 569 and 571 µs |
 
 **Review notes.** Reviewed by an independent agent (GPT Sol), once per PR; no
 blocker. It found descriptors that had been incomplete since before this task,

@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // not every test binary uses every helper
 
+pub mod project;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

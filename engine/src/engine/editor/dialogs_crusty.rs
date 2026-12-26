@@ -5,7 +5,7 @@
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
-use super::scene_tab::{SaveAsConflict, SaveAsDialog};
+use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
@@ -115,7 +115,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         let path = dlg.relative_path();
         let conflict = dlg.conflict();
         if out.submitted && path.is_some() && conflict.is_none() {
-            dlg.commit = true;
+            dlg.commit = Some(SaveAsCommit::Save);
         }
         if let (Some(conflict), Some(path)) = (conflict, &path) {
             let warning = super::theme::Palette::invariant_status().warning;
@@ -138,7 +138,10 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
                 None => Button::new("Save").primary().enabled(path.is_some()),
             };
             if save.min_size(BUTTON_SIZE).show(ui).clicked {
-                dlg.commit = true;
+                dlg.commit = Some(match conflict {
+                    Some(SaveAsConflict::Exists) => SaveAsCommit::Replace,
+                    _ => SaveAsCommit::Save,
+                });
             }
             ui.add_space(8.0);
             if Button::new("Cancel")

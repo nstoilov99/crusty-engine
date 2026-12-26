@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crusty_gui::context::{Align, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers, Shortcut};
+use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
@@ -21,9 +21,8 @@ use super::hierarchy_panel::{
 use super::icon_classes::ChromeState;
 use super::widgets::IconRegistry;
 use super::Selection;
-use crate::engine::ecs::hierarchy::{can_set_parent, set_parent};
+use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::{EntityGuid, Name, Transform};
 
 /// dnd payload carried while a hierarchy row is dragged.
 struct DragEntity(Entity);
@@ -42,6 +41,9 @@ pub struct HierarchyPanelCtx<'a> {
     /// Streamed-world object (UE Landscape-style row), when streaming is
     /// active for the current scene.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
+    /// Whether the keyboard is the scene's: the user is not working in the
+    /// asset browser or in another document.
+    pub has_keys: bool,
 }
 
 /// Draw the hierarchy into the dock tab's content rect (physical pixels).
@@ -68,6 +70,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 icons,
                 registry,
                 world_object,
+                has_keys,
             } = ctx;
             let read_only = play_mode != PlayMode::Edit;
 
@@ -78,7 +81,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                     panel.renaming_entity = None;
                 } else if ui.ctx().dnd.holds::<DragEntity>() {
                     ui.ctx_mut().dnd.clear();
-                } else if !selection.is_empty() || selection.world_selected() {
+                } else if has_keys {
                     selection.clear();
                 }
             }
@@ -104,6 +107,9 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 read_only,
                 world_object,
             );
+            if has_keys && !read_only {
+                handle_keyboard_shortcuts(ui, panel, world, selection);
+            }
         },
     );
 }
@@ -257,8 +263,6 @@ fn render_tree(
                 }
             });
         });
-
-    handle_keyboard_shortcuts(ui, panel, world, selection, read_only);
 }
 
 /// Synthetic streamed-world row pinned above the entity tree (UE
@@ -610,13 +614,7 @@ fn render_row(
         }
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
             if ui.menu_item("Add Child") {
-                let child = world.spawn((
-                    Transform::default(),
-                    Name::new("New Child"),
-                    EntityGuid::new(),
-                ));
-                set_parent(world, child, entity);
-                panel.expanded.insert(entity_id);
+                panel.add_child(world, entity);
             }
             if ui.menu_item("Rename") {
                 panel.start_rename(world, entity);
@@ -905,31 +903,18 @@ fn draw_tree_guides(
 fn handle_keyboard_shortcuts(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    world: &mut World,
-    selection: &mut Selection,
-    read_only: bool,
+    world: &World,
+    selection: &Selection,
 ) {
-    if read_only {
-        return;
-    }
     // Don't fire while any text field (search / rename / console) has focus.
     if ui.ctx().memory.focused_widget.is_some() {
         return;
     }
-    // The Delete key is the host's: its delete can be undone, and it
-    // reads the same key press after this pass.
+    // Delete and Ctrl+D are the host's: it reads the same key press after
+    // this pass, and its delete can be undone.
     if ui.ctx().input.key_pressed(Key::F(2)) {
         if let Some(entity) = selection.primary() {
             panel.start_rename(world, entity);
-        }
-    }
-    if ui
-        .ctx_mut()
-        .input
-        .consume_shortcut(Shortcut::ctrl(Key::Char('d')))
-    {
-        if let Some(entity) = selection.primary() {
-            panel.duplicate_entity(world, entity);
         }
     }
 }
