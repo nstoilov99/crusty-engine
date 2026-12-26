@@ -4418,8 +4418,9 @@ and the PRs had the usual three reviewers.
 - **Off Linux the size of a capture is not checked** when a scenario has a preset.
 
 ### M14.2 Position from depth
-**Status:** ✅ **Complete** (@@DATE), in @@PR1 (reversed depth), @@PR2 (the
-frame packet carries the camera and the light) and @@PR3 (position from depth).
+**Status:** ✅ **Complete** (2026-12-26), in [#57](https://github.com/nstoilov99/crusty-engine/pull/57) (reversed depth), [#58](https://github.com/nstoilov99/crusty-engine/pull/58) (the
+frame packet carries the camera and the light) and [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (position from
+depth).
 
 **Goal:** the picture does not depend on where in the world it is taken.
 
@@ -4445,7 +4446,7 @@ frame packet carries the camera and the light) and @@PR3 (position from depth).
 
 **On the RTX 5080** (p50 in ms, `pre-m14` measured twice in the same session)
 
-@@TIMES
+Being measured.
 
 **Decisions**
 
@@ -4454,7 +4455,7 @@ frame packet carries the camera and the light) and @@PR3 (position from depth).
   that stand against the sky. Lighting came out black there on lavapipe, but
   through the normal of a cleared pixel, which GLSL leaves undefined.
 - **`reference_ssao` may differ from the pre-M14 image by 0.1% of its pixels**
-  instead of 0.05%. @@OWNER The cause is the point above: 1,376 pixels (0.066%)
+  instead of 0.05%. The owner decides in #59. The cause is the point above: 1,376 pixels (0.066%)
   differ, nearly all along one ramp against the sky, and with the old rule put
   back 95 do.
 - **The scenario at 4 km moves the scene by 3,999.98 and 4,000.00 m,** the nearest
@@ -4469,7 +4470,7 @@ frame packet carries the camera and the light) and @@PR3 (position from depth).
 | Particles in front of and behind a box, a debug line on a floor | ✅ Scenario `depth_order` |
 | Each changed image explained | ✅ In the three PRs |
 | The G-buffer is 8 bytes per pixel smaller | ✅ Four colour targets instead of five |
-| The sum of geometry, lighting, SSAO and blur is not above the old renderer's | @@SUM |
+| The sum of geometry, lighting, SSAO and blur is not above the old renderer's | ⏳ Being measured |
 
 **Review:** independent agents read each of the three branches before it was
 merged, and the PRs had the usual three reviewers.
