@@ -4341,7 +4341,8 @@ goes), [#53](https://github.com/nstoilov99/crusty-engine/pull/53) (scenario fiel
 and [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (scenes, goldens, baseline).
 
 **Goal:** the gate can be measured, and what it compares with exists before
-anything is replaced. Nothing is drawn differently.
+anything is replaced. Nothing is drawn differently, but for what stood in the
+last 7 cm of the view (below).
 
 **The old renderer on the RTX 5080** (floor preset, 1080p; `reference_ssao` with
 `floor_ssao`). The numbers `bench --check` compares with are in
@@ -4361,11 +4362,11 @@ anything is replaced. Nothing is drawn differently.
 | GPU composite | 0.009 / 0.009 | 0.009 / 0.009 | 0.009 / 0.009 | 0.009 / 0.009 |
 | GPU ui | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 |
 
-| Per frame | `bench_10k` | `bench_100k` | `reference_ssao` |
+| Per frame, along the measured path | `bench_10k` | `bench_100k` | `reference_ssao` |
 |---|---|---|---|
-| Draw calls | 1,970 to 1,997 | 2,000 | 6 |
-| In the camera's view: instances | 3,426 to 4,754 | 42,461 to 46,118 | 16 |
-| In the camera's view: triangles | 126,228 to 177,216 | 1,563,612 to 1,707,672 | 49,280 |
+| Draw calls | 1,882 to 1,997 | 2,000 | 6 |
+| In the camera's view: instances | 2,250 to 5,231 | 22,371 to 51,278 | 16 |
+| In the camera's view: triangles | 81,540 to 194,832 | 819,384 to 1,895,388 | 49,280 |
 | In the shadow map: instances | 10,000 | 100,000 | 25 |
 | In the shadow map: triangles | 369,864 | 3,693,036 | 49,388 |
 | GPU memory in `verify` | 152 MB | 189 MB | 134 MB |
@@ -4384,6 +4385,11 @@ anything is replaced. Nothing is drawn differently.
 - **The worlds are generated,** not files: 100,000 entities in a scene file would
   be megabytes that nobody reads. Tests pin the generator, its files and the
   camera paths.
+- **Culling reaches the far plane.** It was the difference of two nearly equal
+  floats and lay at 999.93 m instead of 1,000, so 7 of 42,468 instances were
+  missing in the captured frame of `bench_100k`. Fixed here, before the tag, so
+  that M14 is not compared with a rounding error. The times above were measured
+  just before that.
 - **SSAO in `floor_ssao` has a bias of 0.0005.** With the default, 0.025, it
   changes not one pixel, and the golden would have held it to nothing. The
   review found it.

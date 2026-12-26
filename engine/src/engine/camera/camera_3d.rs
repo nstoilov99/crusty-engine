@@ -1,4 +1,5 @@
 use super::projection::scene_projection;
+use crate::engine::math::Frustum;
 use glam::{Mat4, Vec3};
 
 /// 3D perspective camera
@@ -55,6 +56,11 @@ impl Camera3D {
         self.projection_matrix() * self.view_matrix()
     }
 
+    /// What the camera sees, for culling
+    pub fn frustum(&self) -> Frustum {
+        Frustum::from_view_projection(self.view_projection_matrix())
+    }
+
     /// Orbits camera around target (for editor-style controls)
     pub fn orbit(&mut self, delta_yaw: f32, delta_pitch: f32, distance: f32) {
         let offset = self.position - self.target;
@@ -86,5 +92,20 @@ impl Camera3D {
         let offset = right * delta_x + up * delta_y;
         self.position += offset;
         self.target += offset;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frustum_ends_at_near_and_far() {
+        let mut camera = Camera3D::new(1920.0, 1080.0);
+        (camera.position, camera.target) = (Vec3::ZERO, Vec3::NEG_Z);
+        let frustum = camera.frustum();
+        let sees = |distance: f32| frustum.contains_point(Vec3::new(0.0, 0.0, -distance));
+        assert!(sees(0.1001) && sees(999.999));
+        assert!(!sees(0.0999) && !sees(1000.001) && !sees(-1.0));
     }
 }

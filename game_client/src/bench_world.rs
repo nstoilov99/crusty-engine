@@ -167,7 +167,7 @@ mod tests {
     use rust_engine::engine::adapters::render_adapter::position_to_render;
     use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::ecs::hierarchy::TransformCache;
-    use rust_engine::engine::math::{Aabb, Frustum};
+    use rust_engine::engine::math::Aabb;
     use std::collections::{HashMap, HashSet};
 
     fn world(n: usize) -> hecs::World {
@@ -299,7 +299,7 @@ mod tests {
                 camera.fov = 60f32.to_radians();
                 camera.position = position_to_render(&from);
                 camera.target = position_to_render(&to);
-                let frustum = Frustum::from_view_projection(camera.view_projection_matrix());
+                let frustum = camera.frustum();
                 let seen = boxes.iter().filter(|b| frustum.contains_aabb(b.min, b.max));
                 let share = seen.count() as f32 / n as f32;
                 assert!((0.1..=0.6).contains(&share), "{file} {step}: {share}");

@@ -1241,8 +1241,8 @@ pub struct EntityRef {
 ## Renderer Comparison Gotchas (M14.1)
 
 - **The bench worlds are frozen until M14 is closed.** The generator, the
-  files in `content/scenes/bench/`, both camera paths and the default seed
-  decide what the old renderer's numbers mean. Change one and the
+  files in `content/scenes/bench/`, both camera paths and the generator's
+  fixed `SEED` (not `--seed`) decide what the old renderer's numbers mean. Change one and the
   comparison is with something else; a test pins the world's hash.
 - **When Mesa changes, `tests/visual/pre-m14/` is made again from the tag
   `pre-m14`**, never from the current renderer: check the tag out in a
