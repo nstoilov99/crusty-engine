@@ -2214,7 +2214,8 @@ mod tests {
 
     /// What M14.2 promises: positions rebuilt from the depth target, with the
     /// formula and the matrix that `lighting.frag` and `ssao.frag` use, are
-    /// within 1 cm of the surface at about 500 m.
+    /// within 1 cm of the surface at about 500 m. The bound here is 1 mm, so
+    /// that a loss of precision shows before it reaches the limit.
     #[test]
     fn a_position_rebuilt_from_depth_is_on_its_surface() {
         use crate::engine::camera::Camera3D;
@@ -2356,7 +2357,7 @@ mod tests {
             }
             assert!(seen > 1000, "{normal}: only {seen} pixels");
             eprintln!("{normal}: {seen} pixels, at most {worst} m off");
-            // M14.2 asks for 1 cm.
+            // M14.2 asks for 1 cm; held at 1 mm on purpose (0.12 mm measured).
             assert!(worst < 0.001, "{normal}: {worst} m off");
         }
     }

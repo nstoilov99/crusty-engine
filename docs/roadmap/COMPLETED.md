@@ -4442,7 +4442,7 @@ depth).
 | | Before | Now | Limit |
 |---|---|---|---|
 | Reference scene at 4 km against the origin: pixels off by more than 2 | 1.92% | 0.008% | 0.05% |
-| Position rebuilt from depth at 400 to 600 m, largest error | none (a target with steps of 25 to 50 cm) | 0.12 mm | 1 cm |
+| Position rebuilt from depth at 400 to 600 m, largest error | none (a target with steps of 25 to 50 cm) | 0.12 mm | 1 cm (the test holds 1 mm) |
 
 **On the RTX 5080** (p50 in ms, `pre-m14` measured twice in the same session)
 
@@ -4466,7 +4466,7 @@ Being measured.
 |---|---|
 | The reference scene at 4 km against the golden at the origin | ✅ Scenario `reference_ssao_4km` |
 | That comparison fails without SSAO, and without shadows | ✅ Test: 6,964 and 31,384 pixels, where 1,036 are allowed |
-| Positions at about 500 m within 1 cm | ✅ Test, at the centre of each pixel |
+| Positions at about 500 m within 1 cm | ✅ Test, at the centre of each pixel, held to 1 mm |
 | Particles in front of and behind a box, a debug line on a floor | ✅ Scenario `depth_order` |
 | Each changed image explained | ✅ In the three PRs |
 | The G-buffer is 8 bytes per pixel smaller | ✅ Four colour targets instead of five |
