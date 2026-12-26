@@ -166,11 +166,6 @@ pub fn load_graph(path: &Path) -> Result<GraphDoc, GraphIoError> {
     parse_graph(&text)
 }
 
-pub fn save_graph(path: &Path, doc: &GraphDoc) -> Result<(), GraphIoError> {
-    let text = serialize_graph(doc)?;
-    std::fs::write(path, text).map_err(|e| GraphIoError::Io(format!("{path:?}: {e}")))
-}
-
 #[cfg(test)]
 // Tests build documents the way an author does: start from the default and
 // fill in what matters. One giant struct literal per fixture would satisfy
@@ -180,6 +175,10 @@ mod tests {
     use super::*;
     use crate::doc::*;
     use std::collections::BTreeMap;
+
+    fn save_graph(path: &Path, doc: &GraphDoc) {
+        std::fs::write(path, serialize_graph(doc).unwrap()).unwrap();
+    }
 
     /// Saves are canonical: nodes in id order, positions whole-pixel — so a
     /// graph in version control does not churn on paste/delete history or on
@@ -297,7 +296,7 @@ mod tests {
                     continue;
                 }
                 if let Ok(doc) = load_graph(&p) {
-                    save_graph(&p, &doc).unwrap();
+                    save_graph(&p, &doc);
                 }
             }
         }
@@ -877,8 +876,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let host_path = dir.join("host.graph");
         let sub_path = dir.join("calc.subgraph");
-        save_graph(&host_path, &host).unwrap();
-        save_graph(&sub_path, &sub).unwrap();
+        save_graph(&host_path, &host);
+        save_graph(&sub_path, &sub);
 
         let host_back = load_graph(&host_path).unwrap();
         let sub_back = load_graph(&sub_path).unwrap();

@@ -1,4 +1,9 @@
-//! Atomic config writes (Task 39.8 P6, ruling §5.6).
+//! Atomic file writes (Task 39.8 P6, ruling §5.6): the assets and settings
+//! the engine saves. Files that are only ever new or can be made again
+//! (templates, cooked collision, reports) do not need it.
+//!
+//! A write that fails halfway (a full disk) must not take the last good
+//! version of the file with it.
 //!
 //! The relaunch flow rewrites `project.ron`, `editor_prefs.ron` and
 //! `editor_layout_crusty.ron` and then immediately exits the process. A
@@ -24,8 +29,14 @@
 use std::io;
 use std::path::Path;
 
-/// Write `contents` to `path`, replacing any existing file atomically.
-pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
+/// Write `contents` to `path`, replacing any existing file atomically. Like a
+/// plain write it refuses a file the user may not write, keeps the file's
+/// permissions and writes to the file behind a symbolic link. Another hard link to the file
+/// keeps the old contents, which a replace cannot avoid.
+pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let target = path.is_symlink().then(|| std::fs::canonicalize(path));
+    let target = target.transpose()?;
+    let path = target.as_deref().unwrap_or(path);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()
@@ -36,23 +47,29 @@ pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
     tmp.as_mut_os_string()
         .push(format!(".{}.tmp", std::process::id()));
 
-    write_and_sync(&tmp, contents).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })?;
-
-    match replace_file(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
+    // A replace needs no right to write the file itself, so ask for it here.
+    let old = match std::fs::OpenOptions::new().write(true).open(path) {
+        Ok(file) => Some(file.metadata()?.permissions()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    // Root can open a read-only file; it is refused all the same.
+    if old.as_ref().is_some_and(|old| old.readonly()) {
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
+
+    write_and_sync(&tmp, contents.as_ref())
+        .and_then(|()| old.map_or(Ok(()), |old| std::fs::set_permissions(&tmp, old)))
+        .and_then(|()| replace_file(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
-fn write_and_sync(tmp: &Path, contents: &str) -> io::Result<()> {
+fn write_and_sync(tmp: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let mut file = std::fs::File::create(tmp)?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents)?;
     file.flush()?;
     // Durability matters here specifically because the process is about to
     // exit: without this the bytes can still be in the page cache.
@@ -128,6 +145,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let dir = temp_dir("failed");
+        let path = dir.join("main.scene");
+        std::fs::write(&path, "old").unwrap();
+        // A folder in the way of the temp file.
+        std::fs::create_dir(dir.join(format!("main.scene.{}.tmp", std::process::id()))).unwrap();
+
+        assert!(atomic_write(&path, "new").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_only_file_is_refused_and_stays() {
+        let dir = temp_dir("read_only");
+        let path = dir.join("main.scene");
+        std::fs::write(&path, "old").unwrap();
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).unwrap();
+
+        let error = atomic_write(&path, "new").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        std::fs::set_permissions(&path, writable).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_replaced_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("permissions");
+        let path = dir.join("main.scene");
+        std::fs::write(&path, "old").unwrap();
+        for mode in [0o664, 0o600] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            atomic_write(&path, "new").expect("write");
+            let after = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(after & 0o777, mode);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_stays_and_its_file_is_written() {
+        let dir = temp_dir("symlink");
+        let (file, link) = (dir.join("shared/main.scene"), dir.join("main.scene"));
+        std::fs::create_dir(dir.join("shared")).unwrap();
+        std::fs::write(&file, "old").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+
+        atomic_write(&link, "new").expect("write");
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The case that matters: the destination already exists and must end up
     /// holding the new contents, with no temp file left behind.
     #[test]
@@ -156,7 +234,7 @@ mod tests {
         let dir = temp_dir("repeat");
         let path = dir.join("layout.ron");
         for i in 0..5 {
-            atomic_write(&path, &format!("pass {i}")).expect("write");
+            atomic_write(&path, format!("pass {i}")).expect("write");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("pass {i}"));
         }
         let _ = std::fs::remove_dir_all(&dir);

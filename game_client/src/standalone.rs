@@ -29,6 +29,7 @@ use rust_engine::engine::rendering::rendering_3d::{
 };
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
+use std::collections::HashSet;
 use std::sync::Arc;
 use vulkano::descriptor_set::DescriptorSet;
 use winit::event::WindowEvent;
@@ -78,6 +79,9 @@ pub struct StandaloneApp {
     #[cfg(not(feature = "hud"))]
     net_title_status: String,
     materials: crate::asset_resolve::MaterialStore,
+    /// What was still missing after the last [`Self::resolve_assets`], so that no
+    /// frame tries it again.
+    failed_paths: HashSet<String>,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
@@ -441,6 +445,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             geom_layout,
+            failed_paths: HashSet::new(),
             world_ready: false,
             plane_mesh_index,
             cube_mesh_index,
@@ -528,6 +533,23 @@ impl StandaloneApp {
         transform_cache.propagate(self.game_world.hecs_mut());
         self.game_world.resources_mut().insert(transform_cache);
 
+        self.resolve_assets();
+        self.world_ready = true;
+        Ok(())
+    }
+
+    fn unresolved_paths(&self, known: &HashSet<String>) -> HashSet<String> {
+        let meshes = self.asset_manager.meshes.read();
+        crate::asset_resolve::unresolved_paths(
+            self.game_world.hecs(),
+            &meshes,
+            &self.materials,
+            known,
+        )
+    }
+
+    /// Load the meshes and materials that entities name and nobody loaded yet.
+    fn resolve_assets(&mut self) {
         crate::asset_resolve::resolve_mesh_paths(self.game_world.hecs_mut(), &self.asset_manager);
         let gpu = crate::asset_resolve::MaterialGpu {
             allocator: self.renderer.gpu.memory_allocator.clone(),
@@ -543,8 +565,7 @@ impl StandaloneApp {
             &gpu,
             &mut self.materials,
         );
-        self.world_ready = true;
-        Ok(())
+        self.failed_paths = self.unresolved_paths(&HashSet::new());
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -679,6 +700,12 @@ impl StandaloneApp {
         }
 
         self.game_world.run_schedule(&mut self.schedule);
+
+        // Net players and graph prefabs appear after the scene was loaded. Last, so
+        // that what this frame spawned is loaded before it is drawn.
+        if self.world_ready && !self.unresolved_paths(&self.failed_paths).is_empty() {
+            self.resolve_assets();
+        }
     }
 
     /// Per-frame world streaming around the predicted local player (camera

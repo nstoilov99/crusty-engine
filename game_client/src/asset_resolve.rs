@@ -36,6 +36,42 @@ pub struct MaterialStore {
     pub matinst_ids: HashMap<String, MaterialInstanceId>,
 }
 
+/// Whether the mesh's sidecar names the materials, because the entity does not.
+fn needs_sidecar(mr: &MeshRenderer) -> bool {
+    !mr.mesh_path.is_empty()
+        && !mr.mesh_path.starts_with("__primitive__/")
+        && mr.material_paths.iter().all(|p| p.is_empty())
+}
+
+/// Mesh and material paths that entities name and that are not loaded, and the
+/// meshes whose sidecar has yet to name an entity's materials. Leaves out
+/// `known`, and allocates nothing if there is no other. Streamed cells are left
+/// out too: the streamer loads and evicts their meshes, which have no materials.
+#[cfg(not(feature = "editor"))]
+pub fn unresolved_paths<T>(
+    world: &World,
+    meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
+    store: &MaterialStore,
+    known: &std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    use rust_engine::engine::world::StreamedCell;
+    let mut unresolved = std::collections::HashSet::new();
+    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
+    for (_entity, mr) in renderers.iter() {
+        let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
+        let mesh = (!loaded || needs_sidecar(mr)).then_some(&mr.mesh_path);
+        let materials = mr.material_paths.iter();
+        let materials = materials.filter(|p| !store.cache.contains_key(*p));
+        unresolved.extend(
+            mesh.into_iter()
+                .chain(materials)
+                .filter(|p| !p.is_empty() && !known.contains(*p))
+                .cloned(),
+        );
+    }
+    unresolved
+}
+
 /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
 ///
 /// Loads meshes via the AssetManager if they aren't already uploaded.
@@ -65,22 +101,19 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     // Collect mesh paths that need material slot sync from sidecar.
     // This includes newly loaded paths AND any resolved meshes whose
     // material_paths are still empty (e.g. after re-import).
-    let mut needs_sidecar: Vec<String> = paths_to_load.clone();
+    let mut sidecars: Vec<String> = paths_to_load.clone();
     for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
-        if !mr.mesh_path.is_empty()
-            && !mr.mesh_path.starts_with("__primitive__/")
-            && mr.material_paths.iter().all(|p| p.is_empty())
-        {
-            needs_sidecar.push(mr.mesh_path.clone());
+        if needs_sidecar(mr) {
+            sidecars.push(mr.mesh_path.clone());
         }
     }
-    needs_sidecar.sort();
-    needs_sidecar.dedup();
+    sidecars.sort();
+    sidecars.dedup();
 
     // Load sidecar material slot info
     let mut sidecar_slots: HashMap<String, Vec<String>> = HashMap::new();
     if let Some(content_root) = rust_engine::engine::assets::asset_source::content_root_path() {
-        for path in &needs_sidecar {
+        for path in &sidecars {
             let mesh_fs_path = content_root.join(path);
             if let Ok(meta) =
                 rust_engine::engine::assets::mesh_import::load_mesh_sidecar(&mesh_fs_path)
@@ -370,5 +403,50 @@ fn cache_material_instance(
         Err(e) => {
             log::warn!("Failed to create material instance '{}': {}", mat_path, e);
         }
+    }
+}
+
+#[cfg(all(test, not(feature = "editor")))]
+mod tests {
+    use super::*;
+    use rust_engine::engine::rendering::rendering_3d::MeshManager;
+    use rust_engine::engine::world::StreamedCell;
+
+    #[test]
+    fn what_is_spawned_later_is_missing_until_it_is_loaded() {
+        let mut world = World::new();
+        let mut meshes: MeshManager<u32> = MeshManager::new();
+        let store = MaterialStore::default();
+        let none = Default::default();
+        meshes.insert_streamed("__primitive__/cube", vec![1]);
+        let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
+            mesh_path: mesh.to_string(),
+            material_paths: materials.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        };
+        // Neither an unset mesh nor an unset material is missing.
+        world.spawn((renderer("__primitive__/cube", &[""]),));
+        world.spawn((renderer("", &[]),));
+        assert!(unresolved_paths(&world, &meshes, &store, &none).is_empty());
+
+        world.spawn((renderer("hero.mesh", &["hero.material"]),));
+        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        assert_eq!(missing.len(), 2);
+        assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
+        assert!(unresolved_paths(&world, &meshes, &store, &missing).is_empty());
+
+        meshes.insert_streamed("hero.mesh", vec![2]);
+        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        assert!(!missing.contains("hero.mesh"));
+
+        // The streamer looks after its cells.
+        let coord = glam::IVec2::ZERO;
+        world.spawn((renderer("cell.mesh", &[]), StreamedCell { coord }));
+        let missing = unresolved_paths(&world, &meshes, &store, &none);
+        assert!(!missing.contains("cell.mesh"));
+
+        // Loaded, but its materials are still to be read from the sidecar.
+        world.spawn((renderer("hero.mesh", &[]),));
+        assert!(unresolved_paths(&world, &meshes, &store, &none).contains("hero.mesh"));
     }
 }
