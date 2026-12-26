@@ -5,11 +5,11 @@
 //! recording, GPU submission). All fields are owned/cloned — no
 //! shared mutable state crosses the boundary.
 
+use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
 use crate::engine::rendering::rendering_3d::{
-    LightUniformData, MeshRenderData, PostProcessingSettings, SkinnedPaletteFrame,
+    MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
 };
-use glam::{Mat4, Vec3};
 #[cfg(feature = "editor")]
 use std::sync::Arc;
 #[cfg(feature = "editor")]
@@ -86,13 +86,8 @@ pub struct FramePacket {
     /// casters must still render into the shadow map or their shadows
     /// pop in/out as the camera turns.
     pub shadow_caster_data: Vec<MeshRenderData>,
-    pub light_data: LightUniformData,
-    pub view_proj: Mat4,
-    pub camera_pos: Vec3,
-    /// Camera near/far clip planes. The render thread must not assume them —
-    /// depth-linearizing consumers (plankton soft particles) read these.
-    pub camera_near: f32,
-    pub camera_far: f32,
+    pub light_data: SceneLight,
+    pub camera: CameraView,
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
     pub post_processing: PostProcessingSettings,
@@ -214,10 +209,8 @@ impl FramePacket {
     pub fn build_standalone(
         mesh_data: Vec<MeshRenderData>,
         shadow_caster_data: Vec<MeshRenderData>,
-        light_data: LightUniformData,
-        view_proj: Mat4,
-        camera_pos: Vec3,
-        camera_near_far: (f32, f32),
+        light_data: SceneLight,
+        camera: CameraView,
         grid_visible: bool,
         debug_draw: DebugDrawData,
         window_dimensions: [u32; 2],
@@ -228,10 +221,7 @@ impl FramePacket {
             mesh_data,
             shadow_caster_data,
             light_data,
-            view_proj,
-            camera_pos,
-            camera_near: camera_near_far.0,
-            camera_far: camera_near_far.1,
+            camera,
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
@@ -263,10 +253,8 @@ impl FramePacket {
     pub fn build_editor(
         mesh_data: Vec<MeshRenderData>,
         shadow_caster_data: Vec<MeshRenderData>,
-        light_data: LightUniformData,
-        view_proj: Mat4,
-        camera_pos: Vec3,
-        camera_near_far: (f32, f32),
+        light_data: SceneLight,
+        camera: CameraView,
         grid_visible: bool,
         debug_draw: DebugDrawData,
         window_dimensions: [u32; 2],
@@ -278,10 +266,7 @@ impl FramePacket {
             mesh_data,
             shadow_caster_data,
             light_data,
-            view_proj,
-            camera_pos,
-            camera_near: camera_near_far.0,
-            camera_far: camera_near_far.1,
+            camera,
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),

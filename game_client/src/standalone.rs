@@ -881,7 +881,7 @@ impl StandaloneApp {
             &self.materials.cache,
             self.output.begin_fingerprint(self.frame_number),
         );
-        let light_data = render_loop::prepare_light_data(self.game_world.hecs(), &self.renderer);
+        let light_data = render_loop::prepare_light_data(self.game_world.hecs());
 
         {
             let tc = self
@@ -897,18 +897,13 @@ impl StandaloneApp {
             );
         }
 
-        let view_proj = self.renderer.camera_3d.view_projection_matrix();
-        let camera_pos = self.renderer.camera_3d.position;
-
         let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
         let mut packet = FramePacket::build_standalone(
             std::mem::take(&mut self.mesh_data_buffer),
             std::mem::take(&mut self.shadow_caster_buffer),
             light_data,
-            view_proj,
-            camera_pos,
-            (self.renderer.camera_3d.near, self.renderer.camera_3d.far),
+            self.renderer.camera_3d.view(),
             false,
             debug_draw_data,
             [size.width, size.height],

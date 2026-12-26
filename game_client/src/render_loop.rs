@@ -2,7 +2,7 @@
 //!
 //! Prepares mesh and light data for the render thread.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use hecs::World;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
@@ -19,7 +19,7 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    LightUniformData, MeshRenderData, SkinnedPaletteFrame, SkinningBackend,
+    MeshRenderData, SceneLight, SkinnedPaletteFrame, SkinningBackend,
 };
 use rust_engine::Renderer;
 use std::sync::Arc;
@@ -371,27 +371,11 @@ fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
     splitmix64(splitmix64(hash) ^ submesh as u64)
 }
 
-fn compute_light_vp(light_dir_render: Vec3) -> Mat4 {
-    let dir = light_dir_render.normalize();
-    let distance = 100.0;
-    let half_size = 50.0;
-    let light_pos = Vec3::ZERO - dir * distance;
-
-    let up = if dir.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
-
-    let view = Mat4::look_at_rh(light_pos, Vec3::ZERO, up);
-    let proj = Mat4::orthographic_rh(-half_size, half_size, -half_size, half_size, 0.1, 200.0);
-    proj * view
-}
-
-/// Prepare light uniform data from ECS world
-pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformData {
+/// The scene's light from the ECS world
+pub fn prepare_light_data(world: &World) -> SceneLight {
     rust_engine::profile_scope!("prepare_light_data");
 
-    let identity: [[f32; 4]; 4] = Mat4::IDENTITY.to_cols_array_2d();
-    let camera_pos = renderer.camera_3d.position;
-    let mut light_data = LightUniformData {
-        camera_position: [camera_pos.x, camera_pos.y, camera_pos.z],
+    let mut light_data = SceneLight {
         shadow_bias: 0.005,
         directional_light_dir: [0.0, -1.0, -1.0],
         shadow_enabled: 0.0,
@@ -399,7 +383,6 @@ pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformDat
         directional_light_intensity: 1.0,
         ambient_color: [0.1, 0.1, 0.15],
         ambient_intensity: 0.3,
-        light_vp: identity,
     };
 
     if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
@@ -412,7 +395,6 @@ pub fn prepare_light_data(world: &World, renderer: &Renderer) -> LightUniformDat
         light_data.directional_light_intensity = dir_light.intensity;
         light_data.shadow_bias = dir_light.shadow_bias;
         light_data.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
-        light_data.light_vp = compute_light_vp(direction).to_cols_array_2d();
     }
 
     light_data

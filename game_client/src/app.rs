@@ -2699,6 +2699,8 @@ impl App {
         self.core.renderer.camera_3d.target = self.editor.viewport.camera.target;
         self.core.renderer.camera_3d.up = self.editor.viewport.camera.up;
         self.core.renderer.camera_3d.fov = self.editor.viewport.camera.fov;
+        self.core.renderer.camera_3d.near = self.editor.viewport.camera.near;
+        self.core.renderer.camera_3d.far = self.editor.viewport.camera.far;
         self.core.renderer.camera_3d.aspect_ratio = self.editor.viewport.camera.aspect_ratio;
 
         let transform_cache = self
@@ -2719,8 +2721,7 @@ impl App {
             &self.core.materials.cache,
             self.core.output.begin_fingerprint(self.core.frame_number),
         );
-        let light_data =
-            render_loop::prepare_light_data(self.core.game_world.hecs(), &self.core.renderer);
+        let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
 
         {
             let tc = self
@@ -2764,9 +2765,6 @@ impl App {
                 .camera_3d
                 .set_viewport_size(vp_width as f32, vp_height as f32);
         }
-
-        let view_proj = self.editor.viewport.camera.view_projection_matrix();
-        let camera_pos = self.editor.viewport.camera.position;
 
         let is_editing = self.play_mode() == PlayMode::Edit;
 
@@ -2839,6 +2837,7 @@ impl App {
             }
             if collision.debug_draw_chunks {
                 use rust_engine::engine::utils::coords::convert_position_yup_to_zup;
+                let camera_pos = self.editor.viewport.camera.position;
                 let origin = convert_position_yup_to_zup(camera_pos);
                 let dir = convert_position_yup_to_zup(
                     (self.editor.viewport.camera.target - camera_pos).normalize_or_zero(),
@@ -2890,14 +2889,7 @@ impl App {
             std::mem::take(&mut self.core.mesh_data_buffer),
             std::mem::take(&mut self.core.shadow_caster_buffer),
             light_data,
-            view_proj,
-            camera_pos,
-            // Must match `view_proj`, which is built from the viewport camera
-            // (renderer.camera_3d never receives its near/far).
-            (
-                self.editor.viewport.camera.near,
-                self.editor.viewport.camera.far,
-            ),
+            self.editor.viewport.camera.view(),
             self.editor.viewport.grid_visible && is_editing,
             debug_draw_data,
             [window_size.width, window_size.height],
@@ -5014,7 +5006,7 @@ impl App {
                 .collect();
         }
 
-        // CRITICAL: re-sync the viewport dimensions and view_projection with the size
+        // CRITICAL: re-sync the viewport dimensions and the camera with the size
         // the UI layout just produced (it ran *after* the initial packet build above
         // and updated `viewport.size` to the current available rect). Without this,
         // the 3D scene is rendered at the previous frame's size while the UI paints
@@ -5032,7 +5024,7 @@ impl App {
                 .camera_3d
                 .set_viewport_size(vp_w_now as f32, vp_h_now as f32);
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
-            packet.view_proj = self.editor.viewport.camera.view_projection_matrix();
+            packet.camera = self.editor.viewport.camera.view();
         }
 
         let frame_number = packet.frame_number;

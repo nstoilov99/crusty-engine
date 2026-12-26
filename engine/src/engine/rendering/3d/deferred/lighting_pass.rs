@@ -29,6 +29,21 @@ pub mod lighting_fs {
     }
 }
 
+/// What `lighting.frag` reads as push constants. Fills the guaranteed 128 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LightingPushConstants {
+    pub camera_position: [f32; 3],
+    pub shadow_bias: f32,
+    pub directional_light_dir: [f32; 3],
+    pub shadow_enabled: f32,
+    pub directional_light_color: [f32; 3],
+    pub directional_light_intensity: f32,
+    pub ambient_color: [f32; 3],
+    pub ambient_intensity: f32,
+    pub light_vp: [[f32; 4]; 4],
+}
+
 /// Lighting pass pipeline (fullscreen quad, reads G-Buffer)
 pub struct LightingPass {
     pipeline_id: PipelineId,

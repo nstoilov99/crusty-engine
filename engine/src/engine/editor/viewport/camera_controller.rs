@@ -9,7 +9,7 @@
 use glam::{Mat4, Quat, Vec3};
 use winit::event::MouseButton;
 
-use crate::engine::camera::scene_projection;
+use crate::engine::camera::{scene_projection, CameraView};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
 
@@ -121,6 +121,17 @@ impl EditorCamera {
     /// Combined view-projection matrix
     pub fn view_projection_matrix(&self) -> Mat4 {
         self.projection_matrix() * self.view_matrix()
+    }
+
+    /// What the renderer needs of it for one frame
+    pub fn view(&self) -> CameraView {
+        CameraView {
+            position: self.position,
+            view: self.view_matrix(),
+            projection: self.projection_matrix(),
+            near: self.near,
+            far: self.far,
+        }
     }
 
     /// Returns the current control mode
