@@ -380,17 +380,17 @@ mod editor {
             );
         }
         // Each entry says what it is and where.
-        let player = tree["widgets"]
+        let floor = tree["widgets"]
             .as_array()
             .expect("widgets")
             .iter()
-            .find(|w| w["path"] == "dock/hierarchy/entities/Player")
+            .find(|w| w["path"] == "dock/hierarchy/entities/Floor")
             .expect("the row");
-        assert_eq!(player["kind"], "tree_node");
-        assert_eq!(player["text"], "Player");
-        assert_eq!(player["checked"], false);
-        assert_eq!(player["visible"], true);
-        assert_eq!(player["rect"].as_array().map(Vec::len), Some(4));
+        assert_eq!(floor["kind"], "tree_node");
+        assert_eq!(floor["text"], "Floor");
+        assert_eq!(floor["checked"], false);
+        assert_eq!(floor["visible"], true);
+        assert_eq!(floor["rect"].as_array().map(Vec::len), Some(4));
     }
 
     /// The Inspector fills when an entity is selected: its rows are named
