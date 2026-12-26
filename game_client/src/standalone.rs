@@ -868,7 +868,7 @@ impl StandaloneApp {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let palette_frame = render_loop::prepare_mesh_data(
+        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
             self.game_world.hecs(),
             &self.asset_manager,
             &self.renderer,
@@ -879,8 +879,9 @@ impl StandaloneApp {
             self.frame_number,
             &self.default_material_set,
             &self.materials.cache,
-            self.output.begin_fingerprint(self.frame_number),
+            self.output.captures(self.frame_number),
         );
+        self.output.set_visible_fingerprint(visible_fingerprint);
         let light_data = render_loop::prepare_light_data(self.game_world.hecs(), &self.renderer);
 
         {
