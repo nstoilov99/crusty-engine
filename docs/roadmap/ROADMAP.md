@@ -86,7 +86,7 @@ only its own milestone's row and section.
 | M18 | Editor data model | Editor/Data | M12 | 📋 outline | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | 📋 outline | |
 | M20 | Global illumination | Render/World | M16 | 📋 outline | |
-| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 prototype | PRLINK (M21.1) |
+| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 prototype | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
