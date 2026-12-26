@@ -16,18 +16,15 @@
 //! form, then fills the incoming tree's marker leaf with every document tab.
 //! The marker itself never appears in the live tree.
 
-use super::command_palette::CommandPalette;
 use super::dock_layout::EditorTab;
 use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
-use super::settings_crusty::SettingsState;
-use crusty_gui::context::{Context, Ui};
+use crusty_gui::context::Ui;
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
-use crusty_gui::input::Modifiers;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::Label;
+use crusty_gui::widgets::{paint_chevron, ChevronDirection, Label};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -200,33 +197,6 @@ pub fn key_owner(focused_tab: Option<&str>, focused_document: Option<&str>) -> K
         Some(tab) if is_document(&tab) => document(),
         Some(_) => KeyOwner::Scene,
     }
-}
-
-/// The one rule for whether a `Global` shortcut may act this frame. Not while
-/// the game has the keys, a field is typed into (a bare letter is text then; a
-/// chord with Ctrl or Alt is not), a tab is carried (it would open a second
-/// time) or dragged in its bar (it would lose the bar), a shortcut is being
-/// recorded, the command palette is open, or a menu, popup or dialog is up.
-pub fn global_keys_free(
-    ctx: &Context,
-    dock: &CrustyDockLayout,
-    carrying_tab: bool,
-    settings: &SettingsState,
-    palette: &CommandPalette,
-    game_has_keys: bool,
-) -> bool {
-    let typing = ctx.memory.focused_widget.is_some()
-        && !ctx
-            .input
-            .modifiers
-            .intersects(Modifiers::CTRL | Modifiers::ALT);
-    !game_has_keys
-        && !typing
-        && !carrying_tab
-        && !dock.state.is_dragging_tab()
-        && !settings.is_capturing_shortcut()
-        && !palette.open
-        && !ctx.input_blocked_by_modal()
 }
 
 /// Layout profile of a document tab; `None` for side panels. A graph's
@@ -929,12 +899,14 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         style.palette.text_secondary
     };
     // Stroked like a section's: a filled triangle opens a list.
-    let (c, half) = (rect.center(), 4.0);
-    let tip = Pos2::new(c.x, c.y - half * 0.5);
-    for side in [-half, half] {
-        let foot = Pos2::new(c.x + side, c.y + half * 0.5);
-        ui.painter().line_segment(foot, tip, 1.5, tint);
-    }
+    paint_chevron(
+        ui.painter().paint_mut(),
+        rect.center(),
+        4.0,
+        1.5,
+        ChevronDirection::Up,
+        tint,
+    );
     if resp.hovered {
         crusty_gui::widgets::show_tooltip_for(ui, rect, "Hide tabs");
     }

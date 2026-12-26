@@ -317,9 +317,12 @@ Gotchas:
   dock never lands in a folded leaf. So `is_tab_open` (docked) and `is_tab_showing` (in front, not
   folded) differ: the status bar chips and `toggle_panel` ask the second. The key acts in the main
   window only, not in a torn-off one.
-- **`dock_crusty::global_keys_free` is the one rule for a `Global` shortcut.** The palette hotkey
-  and Ctrl+Space go through it; a new global key should too. Behind a menu, popup or dialog it
-  is false (`Context::input_blocked_by_modal`, which knows all three).
+- **`keymap::global_keys_free` is the one rule for a `Global` shortcut.** The palette hotkey
+  and Ctrl+Space go through it; a new global key should too. It takes plain facts (the game has
+  the keys, a tab drag, shortcut capture, the palette) and the gui `Context`, so the keymap depends
+  on no panel. Behind a menu, popup or dialog it is false (`Context::input_blocked_by_modal`,
+  which knows all three). A widget not drawn this frame loses focus at `end_frame`, so a field in
+  a folded panel or a closed window never keeps the keyboard; no caller has to drop it.
 - **`Keymap::take_press` is for a shortcut that changes what is under the pointer.** It takes the
   press out of the input, so the panel that appears does not act on it too, and ignores repeats.
   It keeps to `dispatch`'s rules (`resolve` in `Global`, `Live` only), so it takes `Global` actions

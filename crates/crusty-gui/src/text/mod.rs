@@ -57,6 +57,16 @@ pub enum FontFamily {
     Mono,
 }
 
+/// Where [`TextRenderer::elide`] takes characters from a string too wide for
+/// its room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elide {
+    /// The start goes; the end (a file name) stays.
+    Start,
+    /// The end goes; the start stays.
+    End,
+}
+
 // Bundled fonts (SIL OFL 1.1 — licenses alongside in fonts/).
 const FONT_UI_REGULAR: &[u8] = include_bytes!("../../fonts/IBMPlexSans-Regular.ttf");
 const FONT_UI_MEDIUM: &[u8] = include_bytes!("../../fonts/IBMPlexSans-Medium.ttf");
@@ -212,6 +222,41 @@ impl TextRenderer {
     /// emit paint commands. Uses the UI family.
     pub fn measure(&mut self, text: &str, size_px: f32, max_width: Option<f32>) -> Vec2 {
         self.measure_family(text, size_px, max_width, FontFamily::Ui)
+    }
+
+    /// `text` when it fits in `max_width`, else as much of it as fits with
+    /// an ellipsis where the rest was: at the end (`Elide::End`, a name) or
+    /// at the start (`Elide::Start`, a path, which keeps its file name). The
+    /// cut is found by bisection, so a long string costs a few measurements,
+    /// not one per character. Uses the UI family.
+    pub fn elide(&mut self, text: &str, size_px: f32, max_width: f32, from: Elide) -> String {
+        if self.measure(text, size_px, None).x <= max_width {
+            return text.to_string();
+        }
+        const ELLIPSIS: char = '\u{2026}';
+        let bounds: Vec<usize> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .collect();
+        let chars = bounds.len() - 1;
+        // The shown string with `keep` of the text's characters.
+        let shown = |keep: usize| match from {
+            Elide::End => format!("{}{ELLIPSIS}", &text[..bounds[keep]]),
+            Elide::Start => format!("{ELLIPSIS}{}", &text[bounds[chars - keep]..]),
+        };
+        // The most characters that fit: fitting is monotone in `keep`, and
+        // all of them (`keep == chars`) did not fit above.
+        let (mut lo, mut hi) = (0, chars.saturating_sub(1));
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.measure(&shown(mid), size_px, None).x <= max_width {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        shown(lo)
     }
 
     /// [`measure`](Self::measure) with an explicit font family.

@@ -189,6 +189,8 @@ impl Context {
             // that reaches here means the drag ended over empty space.
             self.dnd.clear();
         }
+        // A widget that was not drawn this frame cannot hold the keyboard.
+        self.memory.drop_absent_focus();
         // Tab / Shift-Tab moves keyboard focus among widgets that registered
         // as focusable this frame. Handled here, after the whole UI has been
         // built, so the focus order is complete; the change lands next frame.

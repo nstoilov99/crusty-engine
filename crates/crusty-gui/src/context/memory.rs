@@ -234,9 +234,10 @@ impl Memory {
         }
     }
 
-    /// Take the keyboard from a widget that was not drawn this frame. Call it
-    /// at the end of a frame that hid something.
-    pub fn drop_absent_focus(&mut self) {
+    /// Take the keyboard from a widget that was not drawn this frame, so a
+    /// field in a folded panel or a closed window does not keep every key.
+    /// Run at `end_frame`, once every widget has registered.
+    pub(super) fn drop_absent_focus(&mut self) {
         let drawn = |id: &Id| self.focusable.iter().any(|(i, _)| i == id);
         self.focused_widget = self.focused_widget.filter(drawn);
     }

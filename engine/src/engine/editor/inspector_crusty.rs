@@ -12,6 +12,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue,
@@ -663,13 +664,7 @@ fn row_text(ui: &mut Ui, text: &str, color: Option<Color>) {
 /// file name, and shows whole in a tooltip.
 fn row_path(ui: &mut Ui, path: &str) {
     let (font, room) = (ui.style().fonts.body, ui.available_size().x);
-    let mut shown = path.to_string();
-    for (cut, _) in path.char_indices().skip(1) {
-        if ui.painter().measure_text(&shown, font, None).x <= room {
-            break;
-        }
-        shown = format!("\u{2026}{}", &path[cut..]);
-    }
+    let shown = ui.painter().elide(path, font, room, Elide::Start);
     let at = ui.cursor();
     row_text(ui, &shown, None);
     let rect = Rect::from_min_max(at, Pos2::new(ui.cursor().x, at.y + FIELD_H));

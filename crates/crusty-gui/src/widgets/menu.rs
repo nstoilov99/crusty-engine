@@ -187,7 +187,7 @@ impl Ui<'_> {
             Pos2::new(cx, cy),
             4.0,
             1.5,
-            false,
+            super::ChevronDirection::Right,
             style.palette.text_secondary,
         );
 

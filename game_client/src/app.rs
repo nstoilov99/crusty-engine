@@ -4273,13 +4273,12 @@ impl App {
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
-                let keys_are_free = dock_crusty::global_keys_free(
+                let keys_are_free = keymap::global_keys_free(
                     ui.ctx(),
-                    crusty_dock,
-                    dock_drag.is_some(),
-                    settings,
-                    command_palette,
                     game_has_keys,
+                    dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
+                    settings.is_capturing_shortcut(),
+                    command_palette.open,
                 );
                 // Global palette hotkey — Ctrl+Shift+P opens the command palette.
                 {
@@ -4795,10 +4794,6 @@ impl App {
                 }
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
-                }
-                if toggled {
-                    // A field in the hidden panel must not keep the keyboard.
-                    ui.ctx_mut().memory.drop_absent_focus();
                 }
             });
             if save_as_cancel {

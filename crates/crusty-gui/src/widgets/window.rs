@@ -378,7 +378,7 @@ impl<'open> Window<'open> {
                     chev_rect.center(),
                     style.fonts.small * 0.32,
                     (style.fonts.small * 0.13).max(1.5),
-                    !collapsed,
+                    crate::widgets::ChevronDirection::disclosure(!collapsed),
                     chev_color,
                 );
             }

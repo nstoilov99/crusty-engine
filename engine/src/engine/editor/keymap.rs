@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use crusty_gui::context::InputState;
+use crusty_gui::context::{Context as GuiContext, InputState};
 use crusty_gui::input::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 
@@ -826,6 +826,33 @@ impl Keymap {
         crate::engine::utils::atomic_file::atomic_write(&Self::path(), s)?;
         Ok(())
     }
+}
+
+/// The one rule for whether a `Global` shortcut may act this frame; the
+/// partner of [`Keymap::take_press`]. Not while the game has the keys, a
+/// field is typed into (a bare letter is text then; a chord with Ctrl or Alt
+/// is not), a tab is carried or dragged in its bar (the key would open a
+/// second one, or lose the bar), a shortcut is being recorded, the command
+/// palette is open, or a menu, popup or dialog is up. The caller names what
+/// only it knows; `ctx` answers for the typing and the modal.
+pub fn global_keys_free(
+    ctx: &GuiContext,
+    game_has_keys: bool,
+    dragging_tab: bool,
+    capturing_shortcut: bool,
+    palette_open: bool,
+) -> bool {
+    let typing = ctx.memory.focused_widget.is_some()
+        && !ctx
+            .input
+            .modifiers
+            .intersects(Modifiers::CTRL | Modifiers::ALT);
+    !game_has_keys
+        && !typing
+        && !dragging_tab
+        && !capturing_shortcut
+        && !palette_open
+        && !ctx.input_blocked_by_modal()
 }
 
 /// One row of the Preferences ▸ Keyboard Shortcuts list.
@@ -1707,5 +1734,36 @@ mod tests {
             assert!(!km.take_press(&mut input, action), "{action:?}");
             assert_eq!(input.key_presses.len(), 1, "{action:?}");
         }
+    }
+
+    /// A field being typed into holds back a bare key, not a chord with Ctrl
+    /// or Alt; what the caller reports holds back every key.
+    #[test]
+    fn global_keys_wait_for_typing_and_for_what_the_caller_holds() {
+        use crusty_gui::input::RawInput;
+        use crusty_gui::math::{Pos2, Rect, Vec2};
+        let raw = |modifiers| RawInput {
+            screen_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
+            pixels_per_point: 1.0,
+            time: 0.0,
+            predicted_dt: 1.0 / 60.0,
+            modifiers,
+            events: vec![],
+        };
+        let mut ctx = GuiContext::new();
+        ctx.begin_frame(raw(Modifiers::empty()));
+        assert!(global_keys_free(&ctx, false, false, false, false));
+        assert!(!global_keys_free(&ctx, true, false, false, false));
+        assert!(!global_keys_free(&ctx, false, true, false, false));
+        assert!(!global_keys_free(&ctx, false, false, true, false));
+        assert!(!global_keys_free(&ctx, false, false, false, true));
+
+        ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("field"));
+        assert!(!global_keys_free(&ctx, false, false, false, false));
+        ctx.end_frame();
+        ctx.begin_frame(raw(Modifiers::CTRL));
+        ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("field"));
+        assert!(global_keys_free(&ctx, false, false, false, false));
+        ctx.end_frame();
     }
 }
