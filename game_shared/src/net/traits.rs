@@ -13,7 +13,7 @@ pub enum ConnectionState {
     VersionCheck,
     /// Version accepted; `enter_world` sent, waiting for the client's `player` row.
     EnteringWorld,
-    /// That row is visible; replication live.
+    /// The client's `player` row is visible; replication live.
     InWorld,
     Disconnected,
     Reconnecting,

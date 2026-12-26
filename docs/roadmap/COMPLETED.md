@@ -4241,7 +4241,8 @@ them to each other in one place. Every bar holds in every run. So:
   uniform and hotspot held their bars too, in one run of 3 minutes each. That is
   a look and no gate.
 
-**The bars** stand in `tools/xtask/src/server_gate.rs` too; change both.
+**The bars** are defined in `tools/xtask/src/server_gate.rs`. The tables below
+record them as they were for this run.
 
 **Setup:** the Ubuntu agent machine (Ryzen 7 9700X), server and bots on the same
 machine, 50 bots per process, production collision, inputs at 20 Hz, a new
