@@ -58,13 +58,13 @@ pub fn load_assets(
 ) -> Result<(Vec<usize>, usize, usize), Box<dyn std::error::Error>> {
     let (mesh_indices, _duck_model) = asset_manager.load_model_gpu("models/Duck.glb")?;
 
-    let upload_primitive = |path: &str| -> Result<usize, Box<dyn std::error::Error>> {
+    let add_primitive = |path: &str| -> Result<usize, Box<dyn std::error::Error>> {
         let (verts, idx) = create_primitive(path).ok_or("unknown primitive")?;
-        asset_manager.upload_procedural_mesh_named(&verts, &idx, Some(path))
+        asset_manager.add_procedural_mesh(&verts, &idx, Some(path))
     };
-    let plane_mesh_index = upload_primitive(PRIMITIVE_PLANE)?;
-    let cube_mesh_index = upload_primitive(PRIMITIVE_CUBE)?;
-    upload_primitive(PRIMITIVE_SPHERE)?;
+    let plane_mesh_index = add_primitive(PRIMITIVE_PLANE)?;
+    let cube_mesh_index = add_primitive(PRIMITIVE_CUBE)?;
+    add_primitive(PRIMITIVE_SPHERE)?;
 
     Ok((mesh_indices, plane_mesh_index, cube_mesh_index))
 }

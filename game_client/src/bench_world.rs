@@ -64,7 +64,7 @@ pub fn spawn(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
         let (vertices, indices) = build_mesh(mesh);
-        assets.upload_procedural_mesh_named(&vertices, &indices, Some(&mesh_path(mesh)))?;
+        assets.add_procedural_mesh(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
     spawn_instances(world, n);
     println!("bench: {n} instances of {MESHES} meshes and {MATERIALS} materials");
