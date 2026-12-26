@@ -5,7 +5,7 @@
       "draw_calls": 2000,
       "geometry_direct_draws": 1000,
       "geometry_indirect_draws": 0,
-      "gpu_memory_bytes": 196810343,
+      "gpu_memory_bytes": 196810279,
       "material_changes": 1000,
       "shadow_direct_draws": 1000,
       "shadow_indirect_draws": 0,
