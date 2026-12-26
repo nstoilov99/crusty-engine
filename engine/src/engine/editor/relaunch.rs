@@ -6,7 +6,7 @@
 //! ## Ordering
 //!
 //! 1. The caller saves whatever is dirty through the normal paths — those now
-//!    write via [`atomic_write`](super::atomic_file::atomic_write), so the
+//!    write via [`atomic_write`](crate::engine::utils::atomic_file::atomic_write), so the
 //!    config the next process reads is never half a file.
 //! 2. [`spawn_replacement`] starts a copy of this executable with
 //!    `--wait-parent <pid>`.

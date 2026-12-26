@@ -58,7 +58,7 @@ impl Prefab {
     /// Save prefab to file
     pub fn save(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
         let ron_string = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
-        fs::write(path, ron_string)?;
+        crate::engine::utils::atomic_file::atomic_write(path.as_ref(), ron_string)?;
         println!("💾 Saved prefab: {} to {}", self.name, path);
         Ok(())
     }

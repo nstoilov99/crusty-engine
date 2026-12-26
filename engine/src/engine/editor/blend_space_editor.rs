@@ -341,7 +341,7 @@ impl BlendSpaceEditorState {
         self.field_text = None;
         self.field_drag = None;
         let text = serialize_blend_space(&self.doc)?;
-        super::atomic_file::atomic_write(abs_path, &text)
+        crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         self.stack.mark_saved();
         self.dirty = false;

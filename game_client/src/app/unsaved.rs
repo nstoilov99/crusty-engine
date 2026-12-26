@@ -48,12 +48,12 @@ fn is_same_file(a: &str, b: &str) -> bool {
     !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
 }
 
-pub(super) fn is_document(tab: &str) -> bool {
-    document_of(tab).is_some()
+pub(super) fn is_asset_document(tab: &str) -> bool {
+    asset_document_of(tab).is_some()
 }
 
 /// The document a dock tab shows; `None` for scenes and side panels.
-fn document_of(tab: &str) -> Option<Document> {
+fn asset_document_of(tab: &str) -> Option<Document> {
     dock_crusty::parse_tab(tab)?
         .to_window_kind()
         .filter(|(kind, _)| kind.document_name().is_some())
@@ -268,9 +268,9 @@ impl App {
         let Some(dialog) = self.editor.scene.save_as_dialog.as_mut() else {
             return;
         };
-        if !std::mem::take(&mut dialog.commit) {
+        let Some(commit) = dialog.commit.take() else {
             return;
-        }
+        };
         let Some(relative) = dialog.relative_path() else {
             return;
         };
@@ -288,7 +288,7 @@ impl App {
         let Some(dialog) = scene.save_as_dialog.as_mut() else {
             return;
         };
-        if !dialog.try_commit(conflict) {
+        if !dialog.try_commit(commit, conflict) {
             return;
         }
         // The scene keeps its spelling of its own file.
@@ -391,7 +391,7 @@ impl App {
 
     /// Close a document tab, after asking when it has unsaved edits.
     pub(super) fn request_close_document(&mut self, tab: &str) {
-        let Some((kind, key)) = document_of(tab) else {
+        let Some((kind, key)) = asset_document_of(tab) else {
             return;
         };
         if !self.documents_to_save(true).contains(&(kind, key.clone())) {
@@ -459,7 +459,7 @@ impl App {
             .filter_map(|window| window.close_tab.take())
             .collect();
         for tab in tabs {
-            if is_document(&tab) {
+            if is_asset_document(&tab) {
                 self.request_close_document(&tab);
             } else {
                 for window in self.crusty_floats.values_mut() {
@@ -481,14 +481,15 @@ impl App {
             let mut tabs = Vec::new();
             window.tree.collect_tabs(&mut tabs);
             let unsaved = self.documents_to_save(true);
-            let is_unsaved = |tab: &&String| document_of(tab).is_some_and(|d| unsaved.contains(&d));
+            let is_unsaved =
+                |tab: &&String| asset_document_of(tab).is_some_and(|d| unsaved.contains(&d));
             if let Some(tab) = tabs.iter().find(is_unsaved) {
                 self.request_close_document(tab);
                 continue;
             }
             self.crusty_floats.remove(&id);
             for tab in tabs {
-                if is_document(&tab) {
+                if is_asset_document(&tab) {
                     self.request_close_document(&tab);
                 } else {
                     dock_crusty::redock_tab(&mut self.editor.ui.crusty_dock.tree, tab);
@@ -532,12 +533,12 @@ mod tests {
     fn every_document_tab_maps_to_its_document_and_back() {
         for kind in ["mesh", "graph", "curve", "blendspace", "ia", "mc"] {
             let tab = format!("{kind}:folder/name.ext");
-            let document = document_of(&tab).expect("a document");
+            let document = asset_document_of(&tab).expect("a document");
             assert_eq!(document.1, "folder/name.ext");
             assert_eq!(tab_of(&document).as_deref(), Some(tab.as_str()));
         }
         for tab in ["viewport:0", "hierarchy", "console", "plugin:x"] {
-            assert_eq!(document_of(tab), None, "{tab}");
+            assert_eq!(asset_document_of(tab), None, "{tab}");
         }
     }
 
