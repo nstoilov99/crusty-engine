@@ -1569,7 +1569,7 @@ replay step ──► Replay::before_frame ─────────┘      �
 | Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app: input, a dropped file, the camera, the counters, the UI, and `take_script_error`, by which the app stops a run that did what a headless run cannot. |
 | Drop targets | `crates/crusty-gui/src/dock/area.rs` | While a tab is carried, `record_drop_targets` lists where it can be dropped as `dock/drop/<leaf>/<zone>`, and the carried panel is drawn under `dock/ghost/<tab>`. |
 | Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. A run its script stops exits with code 3 (`ScriptFailed`). |
-| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: Some("…")` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
+| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: "…"` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
 | Panel names | `game_client/tests/replay.rs` | One test per group of surfaces walks to each and checks it with the `AssertNamed` step: the default layout, the Inspector's sections, the Assets tab, the graph and animation canvases, the other document editors, the settings windows, the dialogs and the popups. |
 
 The dock scopes every panel as `dock/<tab id>`, so the paths of a panel's
@@ -1653,7 +1653,7 @@ cargo xtask bench ──► one release build of the standalone client
   game --headless --scene … --preset floor --timings <target>/bench/<scene>_<round>.json
         │                            │
         │        main thread:  begin_frame … packet sent      = cpu_ms
-        │        render thread: recording the command buffers = record_ms
+        │        render thread: packet received … submitted  = record_ms
         │        GPU: [start] [plankton + graph passes, a mark each] [UI, mark]
         ▼                            ▼
   frame N = mean of the fastest 2 of its 15 times,
@@ -1670,12 +1670,13 @@ cargo xtask bench ──► one release build of the standalone client
 | The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
 | The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
 | Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
+| Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml`, `gpu-label.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset` and `--camera-path` work in the standalone build and
-with `--headless` only.
+`--timings`, `--preset`, `--camera-path`, `--bench-world` and `--offset` work
+in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 

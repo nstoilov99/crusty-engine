@@ -1196,7 +1196,8 @@ pub struct EntityRef {
 ## Benchmark Gotchas (M11.6)
 
 - **Run it.** `cargo xtask bench` builds the release client (minutes the
-  first time) and runs every scene of `benchmarks/scenes.ron` 15 times. It
+  first time) and runs every scene of `benchmarks/scenes.ron` 15 times, about
+  14 minutes on the RTX 5080. It
   exits 0 when nothing is over a limit or nothing could be compared, 1 when
   something got slower, 2 when it could not measure. `--check` turns "not
   compared" into 2. The raw runs and `report.json` are in `target/bench/`.
@@ -1236,6 +1237,28 @@ pub struct EntityRef {
   update or a changed scene, `--bless` again, in a commit that says so. Only an RTX 5080 can.
 - **A timed run records no UI tree**, so a bench replay can send keys but
   cannot name a widget.
+
+## Renderer Comparison Gotchas (M14.1)
+
+- **The bench worlds are frozen until M14 is closed.** The generator, the
+  files in `content/scenes/bench/`, both camera paths and the generator's
+  fixed `SEED` (not `--seed`) decide what the old renderer's numbers mean. Change one and the
+  comparison is with something else; a test pins the world's hash.
+- **When Mesa changes, `tests/visual/pre-m14/` is made again from the tag
+  `pre-m14`**, never from the current renderer: check the tag out in a
+  worktree, run `cargo xtask verify --bless` there on the new driver, and
+  copy the images of the scenarios that `pre-m14/` holds from that
+  worktree's `golden/`. That bless may end with 1, because the folder it
+  replaces no longer matches. The counters there stay.
+- **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
+  compares it with stored depth, where 0.025 is a long way.
+  `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
+  holds SSAO to something: without it 0.4% of the pixels are off by more than
+  2, eight times the tolerance.
+- **Compare record time in one session.** Build and measure the tag twice
+  beside the new renderer; the committed baseline is for `bench --check`.
+- **A frame of `bench_100k` takes about half a second** in a debug build on
+  lavapipe, most of it shadows. Keep the captured frames few.
 
 ## Build Directory Gotchas (M12.2)
 
@@ -1280,6 +1303,18 @@ pub struct EntityRef {
   GTX 1060 makes at most 4,000 samplers.** `renderer.gpu.caps` has both
   limits. Its texture count is an upper bound: before sizing a bindless array,
   ask `Device::descriptor_set_layout_support` about the real layout.
+- **Memory the CPU writes is not written again while a queued packet or a
+  frame on the GPU can still read it:** uniforms, instances, staging memory,
+  material parameters. Make a new buffer, or a ring of regions. How many depends
+  on who writes. The render thread needs one for each of its 3 fence slots,
+  because it frees a slot before it records into it. The main thread needs one
+  more, like the palette ring's 4: a slot is freed only when the next packet
+  arrives, and with 3 regions the main thread would wait for a packet it has
+  not sent yet. Nothing reports a mistake. The render
+  thread signals a frame finished right after the flush, so vulkano sees no
+  conflict although the GPU still reads, and a headless run waits for each
+  frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
+  or a broken mesh. Test the code that hands out the regions.
 
 ## Local Server Gotchas (M12.5)
 

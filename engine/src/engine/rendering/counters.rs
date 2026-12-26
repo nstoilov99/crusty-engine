@@ -14,19 +14,22 @@ pub struct RenderCounters {
     pub material_changes: u32,
     /// Instances that the geometry pass drew: what the camera's culling left.
     pub visible_entities: u32,
-    /// The geometry pass's draws whose arguments the CPU wrote, and those
-    /// whose arguments the GPU did.
+    /// Draws of the geometry pass whose arguments the CPU wrote.
     #[serde(default)]
     pub geometry_direct_draws: u32,
+    /// Draws of the geometry pass whose arguments the GPU wrote.
     #[serde(default)]
     pub geometry_indirect_draws: u32,
-    /// The same for the shadow pass, with its instances and triangles.
+    /// Draws of the shadow pass whose arguments the CPU wrote.
     #[serde(default)]
     pub shadow_direct_draws: u32,
+    /// Draws of the shadow pass whose arguments the GPU wrote.
     #[serde(default)]
     pub shadow_indirect_draws: u32,
+    /// Instances that the shadow pass drew.
     #[serde(default)]
     pub shadow_instances: u32,
+    /// Triangles that the shadow pass drew.
     #[serde(default)]
     pub shadow_triangles: u32,
     /// Which instances the camera saw, and with which meshes: equal for the

@@ -1966,11 +1966,10 @@ impl App {
         // viewport camera during render; absent ⇒ machines run at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
-            use rust_engine::engine::math::Frustum;
             let cam = &self.core.renderer.camera_3d;
             self.core.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: Frustum::from_view_projection(cam.view_projection_matrix()),
+                frustum: cam.frustum(),
             });
         }
 
@@ -2707,7 +2706,7 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let palette_frame = render_loop::prepare_mesh_data(
+        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
             &self.core.renderer,
@@ -2718,8 +2717,11 @@ impl App {
             self.core.frame_number,
             self.core.deferred_renderer.default_material_set(),
             &self.core.materials.cache,
-            self.core.output.begin_fingerprint(self.core.frame_number),
+            self.core.output.captures(self.core.frame_number),
         );
+        self.core
+            .output
+            .set_visible_fingerprint(visible_fingerprint);
         let light_data =
             render_loop::prepare_light_data(self.core.game_world.hecs(), &self.core.renderer);
 

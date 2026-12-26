@@ -132,7 +132,7 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if !names.insert(name) {
             return Err(format!("two scenarios are called {name}"));
         }
-        // A replay captures with its own steps and checks with its asserts.
+        // A replay's own steps may capture. Without one, `verify` fails the run.
         if scenario.capture.is_empty() && scenario.replay.is_none() {
             return Err(format!("scenario {name} captures no frame"));
         }

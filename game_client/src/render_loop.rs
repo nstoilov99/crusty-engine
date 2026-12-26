@@ -14,7 +14,7 @@ use rust_engine::engine::ecs::components::{
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::math::{Aabb, Frustum};
+use rust_engine::engine::math::Aabb;
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
@@ -149,8 +149,8 @@ thread_local! {
 /// the `FramePacket`. The caller's fence ring must release ring slots via
 /// `skinning.sync()` (the render thread does).
 ///
-/// `visible_fingerprint` is `RenderCounters::visible_fingerprint`, for a
-/// frame that wants it.
+/// With `want_fingerprint`, also returns `RenderCounters::visible_fingerprint`
+/// for this frame.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -163,9 +163,10 @@ pub fn prepare_mesh_data(
     frame_number: u64,
     default_material_set: &Arc<vulkano::descriptor_set::DescriptorSet>,
     material_cache: &std::collections::HashMap<String, Arc<vulkano::descriptor_set::DescriptorSet>>,
-    mut visible_fingerprint: Option<&mut u64>,
-) -> SkinnedPaletteFrame {
+    want_fingerprint: bool,
+) -> (SkinnedPaletteFrame, Option<u64>) {
     rust_engine::profile_scope!("prepare_mesh_data");
+    let mut visible_fingerprint = want_fingerprint.then_some(0u64);
 
     // Task 41.5 P0 bench hooks — inert (one atomic load) unless --bench-secs
     // armed them in the standalone build.
@@ -179,11 +180,7 @@ pub fn prepare_mesh_data(
     // previous occupant — is marked done via fence reclaim or guard).
     skinning.begin_frame(frame_number);
 
-    let view_matrix = renderer.camera_3d.view_matrix();
-    let projection_matrix = renderer.camera_3d.projection_matrix();
-    let view_projection = projection_matrix * view_matrix;
-
-    let camera_frustum = Frustum::from_view_projection(view_projection);
+    let camera_frustum = renderer.camera_3d.frustum();
 
     // Phase 1: one DrawRecord per (entity, submesh). Palette writes happen
     // here, in entity iteration order — the ring's upload gate (R6) keys on
@@ -252,7 +249,7 @@ pub fn prepare_mesh_data(
                 let local_aabb = Aabb::new(gpu_mesh.aabb_min, gpu_mesh.aabb_max);
                 let world_aabb = local_aabb.transformed(&model_matrix);
                 let in_camera = camera_frustum.contains_aabb(world_aabb.min, world_aabb.max);
-                if let Some(sum) = visible_fingerprint.as_deref_mut().filter(|_| in_camera) {
+                if let Some(sum) = visible_fingerprint.as_mut().filter(|_| in_camera) {
                     let seen = seen_hash(entity.id(), &mesh_renderer.mesh_path, sub_i);
                     *sum = sum.wrapping_add(seen);
                 }
@@ -363,18 +360,16 @@ pub fn prepare_mesh_data(
     DRAW_RECORDS.with(|r| *r.borrow_mut() = records);
     MATERIAL_ORDER.with(|m| *m.borrow_mut() = material_order);
 
-    skinning.end_frame()
+    (skinning.end_frame(), visible_fingerprint)
 }
 
 /// One visible submesh's share of the fingerprint. By the mesh's path, since
 /// its slot on the GPU is the renderer's business.
 fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
+    use game_shared::collision::format::fnv1a_64;
     use rust_engine::engine::utils::run_seed::splitmix64;
-    let mut hash = splitmix64(u64::from(entity));
-    for byte in mesh_path.bytes() {
-        hash = splitmix64(hash ^ u64::from(byte));
-    }
-    splitmix64(hash ^ submesh as u64)
+    let hash = splitmix64(u64::from(entity)) ^ fnv1a_64(mesh_path.as_bytes());
+    splitmix64(splitmix64(hash) ^ submesh as u64)
 }
 
 fn compute_light_vp(light_dir_render: Vec3) -> Mat4 {

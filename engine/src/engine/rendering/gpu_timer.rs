@@ -34,7 +34,9 @@ const MAX_MARKS: u32 = 32;
 /// What one frame cost on the render thread and on the GPU.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct FrameTimings {
-    /// Recording the frame's command buffers, on the render thread.
+    /// The render thread's own work: from the frame's packet to the end of
+    /// its submission, where vulkano checks every resource once more. The
+    /// wait for the GPU is not in it.
     pub record_ms: f64,
     /// GPU time of every pass that ran, in the order they ran.
     pub passes: Vec<(String, f64)>,

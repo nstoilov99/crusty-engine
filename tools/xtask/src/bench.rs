@@ -596,7 +596,9 @@ mod tests {
     #[test]
     fn the_scenes_in_the_repository_are_good() {
         let scenes = load_scenes(&root().join(SCENES)).expect("readable");
-        assert!(scenes.iter().all(|scene| scene.preset == "floor"));
+        // `floor_ssao` covers the pass that the floor preset leaves out.
+        let known = |s: &Scene| ["floor", "floor_ssao"].contains(&s.preset.as_str());
+        assert!(scenes.iter().all(known));
         let one = select(scenes.clone(), &["crowd".to_string()]).expect("known");
         assert_eq!(one.len(), 1);
         let error = select(scenes, &["crowds".to_string()]).expect_err("refused");
