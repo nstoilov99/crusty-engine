@@ -88,7 +88,9 @@ fn ring_cells(anchor: IVec2, min_d: i32, max_d: i32) -> impl Iterator<Item = IVe
     })
 }
 
-/// All chunks whose XY footprint overlaps the world-space AABB `[min, max]`.
+/// All chunks whose XY footprint overlaps the world-space AABB `[min, max]`,
+/// row by row: y outside, x inside. Collision results depend on this order, and
+/// they must be the same on the client and the server.
 pub fn chunks_overlapping(min: Vec3, max: Vec3) -> impl Iterator<Item = IVec2> {
     let lo = chunk_coord(min);
     let hi = chunk_coord(max);
@@ -98,6 +100,16 @@ pub fn chunks_overlapping(min: Vec3, max: Vec3) -> impl Iterator<Item = IVec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunks_overlapping_goes_row_by_row() {
+        let min = Vec3::new(-1.0, -1.0, 0.0);
+        let chunks: Vec<_> = chunks_overlapping(min, Vec3::ONE).collect();
+        assert_eq!(
+            chunks,
+            [(-1, -1), (0, -1), (-1, 0), (0, 0)].map(IVec2::from)
+        );
+    }
 
     #[test]
     fn coord_floor_semantics() {

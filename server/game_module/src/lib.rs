@@ -468,8 +468,9 @@ fn short_name(identity: &Identity) -> String {
     format!("Player-{}", &hex.as_str()[..8.min(hex.as_str().len())])
 }
 
-/// Before anything was pressed, or after it no longer counts.
-fn no_intent(entity_id: u64, yaw: f32) -> HeldIntent {
+/// No input, and [`SETTLE_TICKS`] steps before the player may rest: before
+/// anything was pressed, or after it no longer counts.
+fn settling(entity_id: u64, yaw: f32) -> HeldIntent {
     HeldIntent {
         entity_id,
         move_x: 0.0,
@@ -483,7 +484,7 @@ fn no_intent(entity_id: u64, yaw: f32) -> HeldIntent {
 /// A session starts: nothing queued, and the player is listed as online.
 fn go_online(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
     go_offline(ctx, entity_id);
-    ctx.db.held_intent().insert(no_intent(entity_id, yaw));
+    ctx.db.held_intent().insert(settling(entity_id, yaw));
 }
 
 fn go_offline(ctx: &ReducerContext, entity_id: u64) {
@@ -491,12 +492,14 @@ fn go_offline(ctx: &ReducerContext, entity_id: u64) {
     ctx.db.held_intent().entity_id().delete(entity_id);
 }
 
-/// Drop all queued/held input for a player (teleport, death, respawn), who may
-/// be offline and must not get on the list by it.
-fn clear_input_queue(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
+/// To call whenever a player is moved or stopped by something other than their
+/// input (teleport, death, respawn): drops the input and lets them settle.
+/// Without it a grounded player at rest is not stepped where they now are. They
+/// may be offline and must not get on the list by it.
+fn stop_and_settle(ctx: &ReducerContext, entity_id: u64, yaw: f32) {
     ctx.db.pending_input().entity_id().delete(entity_id);
     if ctx.db.held_intent().entity_id().find(entity_id).is_some() {
-        ctx.db.held_intent().entity_id().update(no_intent(entity_id, yaw));
+        ctx.db.held_intent().entity_id().update(settling(entity_id, yaw));
     }
 }
 
@@ -560,7 +563,7 @@ fn check_online_list(ctx: &ReducerContext) {
             let held = ctx.db.held_intent().entity_id().find(p.entity_id);
             let settle = || {
                 let own = ctx.db.own_player().entity_id().find(p.entity_id);
-                no_intent(p.entity_id, own.map_or(0.0, |own| own.yaw))
+                settling(p.entity_id, own.map_or(0.0, |own| own.yaw))
             };
             match (p.session, held) {
                 (Some(_), None) => {
@@ -894,7 +897,7 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     let (now, yaw) = (now_micros(ctx), own.yaw);
     write_motion(ctx, p, own, now);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
-    clear_input_queue(ctx, entity_id, yaw);
+    stop_and_settle(ctx, entity_id, yaw);
     Ok(())
 }
 
@@ -1123,7 +1126,7 @@ fn damage_entity(ctx: &ReducerContext, entity_id: u64, amount: f32, now: i64) {
             upsert_tombstone(ctx, entity_id, p.generation, now);
             if let Some(mut own) = ctx.db.own_player().entity_id().find(entity_id) {
                 (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
-                clear_input_queue(ctx, entity_id, own.yaw);
+                stop_and_settle(ctx, entity_id, own.yaw);
                 ctx.db.own_player().entity_id().update(own);
             }
             ctx.db.active_cast().entity_id().delete(entity_id);
@@ -1173,7 +1176,7 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     let p = ctx.db.player().entity_id().update(p);
     write_motion(ctx, p, own, now);
     write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
-    clear_input_queue(ctx, entity_id, yaw);
+    stop_and_settle(ctx, entity_id, yaw);
 }
 
 fn cast_err(e: combat::CastError) -> String {

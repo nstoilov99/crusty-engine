@@ -1322,7 +1322,7 @@ pub struct EntityRef {
 - **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
   queued or held. Code that moves a player or the ground under one must say so:
   set `grounded` to false, give a velocity, or reset the row with
-  `clear_input_queue`, which allows a second to settle.
+  `stop_and_settle`, which allows a second to settle.
 
 ## Replication Cost Gotchas (M13.3)
 
