@@ -2013,6 +2013,9 @@ fn edit_claw_script(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
                 .width(w)
                 .fill(field_bg)
                 .show_full(ui);
+            if script.script.contains('\\') {
+                script.script = crate::engine::scripting::normalize_graph_path(&script.script);
+            }
         });
         checkbox_row(ui, "Enabled", &mut script.enabled);
     })

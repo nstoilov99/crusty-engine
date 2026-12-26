@@ -37,7 +37,9 @@ impl Game {
         std::fs::create_dir_all(root.join("scripts")).unwrap();
         std::fs::create_dir_all(root.join("graphs")).unwrap();
         for (name, source) in scripts {
-            std::fs::write(root.join("scripts").join(name), source).unwrap();
+            let file = root.join("scripts").join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, source).unwrap();
         }
         for (name, doc) in graphs {
             let text = node_graph_types::serialize_graph(doc).unwrap();
@@ -199,8 +201,8 @@ fn a_script_that_fails_stops_alone_and_a_new_version_restarts_it() {
     assert_eq!(xs(&game), before.map(|x| x + 2.0));
 }
 
-#[test]
-fn a_graph_calls_a_script_function() {
+/// Begin Play, then the node, with these values typed into its pins.
+fn graph_calling(type_id: &str, pins: &[(&str, PropValue)]) -> GraphDoc {
     let node = |id, type_id: &str| NodeInst {
         id,
         type_id: type_id.into(),
@@ -211,20 +213,26 @@ fn a_graph_calls_a_script_function() {
         tint: None,
         title: None,
     };
-    let mut graph = GraphDoc {
+    let mut call = node(1, type_id);
+    for (pin, value) in pins {
+        call.properties.insert((*pin).into(), value.clone());
+    }
+    GraphDoc {
         realm: GraphRealm::Client,
+        nodes: vec![node(0, EVENT_BEGIN_PLAY_TYPE_ID), call],
+        edges: vec![Edge {
+            from_node: 0,
+            from_pin: EXEC_OUT_PIN.into(),
+            to_node: 1,
+            to_pin: EXEC_IN_PIN.into(),
+        }],
         ..Default::default()
-    };
-    let mut lock = node(1, "claw.Door.Lock");
-    lock.properties
-        .insert("arg_shut".into(), PropValue::Bool(true));
-    graph.nodes = vec![node(0, EVENT_BEGIN_PLAY_TYPE_ID), lock];
-    graph.edges = vec![Edge {
-        from_node: 0,
-        from_pin: EXEC_OUT_PIN.into(),
-        to_node: 1,
-        to_pin: EXEC_IN_PIN.into(),
-    }];
+    }
+}
+
+#[test]
+fn a_graph_calls_a_script_function() {
+    let graph = graph_calling("claw.Door.Lock", &[("arg_shut", PropValue::Bool(true))]);
 
     let mut game = Game::new("graph", &[("Door.claw", DOOR)], &[("lock.graph", graph)]);
     let registry = game
@@ -270,4 +278,104 @@ fn entities_that_come_and_go_reuse_their_fields_room() {
     game.world.get::<&mut ClawScript>(stays).unwrap().enabled = true;
     game.tick(3);
     assert_eq!(game.at(stays).x, 3.0);
+}
+
+#[test]
+fn every_kind_of_value_reaches_a_script_function() {
+    let script = "component Gate { [Node] void Go(int n, float f, bool b, Vec3 v) {
+        if (b) Position = v * n + Vec3(f, 0, 0); } }";
+    let pins = [
+        ("arg_n", PropValue::Int(-2)),
+        ("arg_f", PropValue::Float(0.5)),
+        ("arg_b", PropValue::Bool(true)),
+        ("arg_v", PropValue::Vec3([1.0, 2.0, 3.0])),
+    ];
+    let graph = graph_calling("claw.Gate.Go", &pins);
+    let mut game = Game::new("values", &[("Gate.claw", script)], &[("go.graph", graph)]);
+    let gate = game.spawn("Gate", 0.0, "Gate.claw");
+    let runner = GraphRunner::new("graphs/go.graph");
+    game.world.insert_one(gate, runner).unwrap();
+    game.tick(2);
+    assert_eq!(game.at(gate), Vec3::new(-1.5, -4.0, -6.0));
+}
+
+/// C#'s order: what stands on the left is read before the right side runs.
+#[test]
+fn a_change_in_place_reads_the_old_value_first() {
+    let script = "component Order { int c = 5;
+        int Bump() { c += 10; return 1; }
+        float Shove() { Position.X = 100; return 2; }
+        void Update(float dt) { c += Bump(); Position.X += Shove(); Position.Y = c; } }";
+    let mut game = Game::new("order", &[("Order.claw", script)], &[]);
+    let e = game.spawn("E", 1.0, "Order.claw");
+    game.tick(1);
+    assert_eq!(game.at(e), Vec3::new(3.0, 6.0, 0.0));
+}
+
+#[test]
+fn a_default_that_fails_is_a_mistake_and_not_a_crash() {
+    let good = "component Bad { int n = 1; void Update(float dt) { Position.X += 8 * n * dt; } }";
+    let bad = good.replace("n = 1;", "n =\n 1 / Zero();") + "int Zero() { return 0; }";
+    let mut game = Game::new("default", &[("A.claw", good), ("B.claw", &bad)], &[]);
+    let a = game.spawn("A", 0.0, "A.claw");
+    let b = game.spawn("B", 0.0, "B.claw");
+    game.tick(1);
+    let error = game.claw().last_error.clone().unwrap();
+    assert!(error.starts_with("line 2: a field's default"), "{error}");
+    game.resources.get_mut::<ClawRuntime>().unwrap().last_error = None;
+    game.save("A.claw", &bad);
+    game.wait(|c| c.last_error.is_some());
+    game.tick(1);
+    assert_eq!((game.at(a).x, game.at(b).x), (2.0, 0.0));
+}
+
+#[test]
+fn copies_of_a_script_build_side_by_side_and_damage_is_repaired() {
+    let mover = "component Mover { void Update(float dt) { Position.X += 1; } }";
+    let names = ["a/M.claw", "b/M.claw", "c/M.claw", "d/M.claw"];
+    let scripts = names.map(|n| (n, mover));
+    let mut game = Game::new("copies", &scripts, &[]);
+    let all = names.map(|n| game.spawn(n, 0.0, n));
+    game.tick(1);
+    assert_eq!(all.map(|e| game.at(e).x), [1.0; 4]);
+    assert_eq!(game.claw().last_error, None);
+
+    // One library for the four, and nothing else left behind.
+    let cache = game.root.join("cache");
+    let mut left: Vec<PathBuf> = std::fs::read_dir(&cache)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    // Not this file, which is in use: a library another run left damaged.
+    let library = left.remove(0);
+    let elsewhere = game.root.join("cache2");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join(library.file_name().unwrap()), "junk").unwrap();
+    let mut runtime = ClawRuntime::new(&game.root, &elsewhere);
+    std::mem::swap(
+        game.resources.get_mut::<ClawRuntime>().unwrap(),
+        &mut runtime,
+    );
+    game.tick(1);
+    assert_eq!(game.claw().last_error, None);
+    assert_eq!(game.claw().loads, 4);
+}
+
+#[test]
+fn an_entity_whose_script_cannot_run_says_so_once() {
+    let functions = "int Two() { return 2; }";
+    let mut game = Game::new("missing", &[("Functions.claw", functions)], &[]);
+    for (script, says) in [
+        ("Dor.claw", "there is no such script"),
+        ("Functions.claw", "there is no `component`"),
+    ] {
+        game.spawn("E", 0.0, script);
+        game.tick(1);
+        let error = game.claw().last_error.clone().unwrap_or_default();
+        assert!(error.contains(says), "{script}: {error}");
+        game.resources.get_mut::<ClawRuntime>().unwrap().last_error = None;
+        game.tick(3);
+        assert_eq!(game.claw().last_error, None);
+    }
 }

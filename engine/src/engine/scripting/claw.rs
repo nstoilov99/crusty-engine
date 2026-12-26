@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -44,6 +44,8 @@ pub const SCRIPT_DIR: &str = "scripts";
 
 /// How often the background thread looks for a saved file.
 const POLL: Duration = Duration::from_millis(30);
+/// How long a changed file is left alone before it is read.
+const SETTLE: Duration = Duration::from_millis(10);
 
 /// How many entities one call runs at most: as many as `moved` has room for,
 /// and few enough that going over them again to mark them is quick.
@@ -150,21 +152,43 @@ fn build(source: &str, stem: &str, cache: &Path) -> Result<Option<Library>, Stri
         "{stem}-{hash:016x}{}",
         std::env::consts::DLL_SUFFIX
     ));
-    if !library.exists() {
-        rustc(&script.client, &library)?;
+    // One that does not load was damaged on disk, and is built again.
+    let cached = library.exists().then(|| load(&library));
+    let loaded = match cached {
+        Some(Ok(l)) => l,
+        _ => {
+            rustc(&script.client, &library, cache)?;
+            load(&library)?
+        }
+    };
+    // Defaults give the same answer every time, so one that fails is found
+    // here and not in the running game.
+    let mut state = vec![0u64; loaded.0.size.div_ceil(8)];
+    // SAFETY: room for one state, aligned as `load` checked.
+    match unsafe { (loaded.0.init)(state.as_mut_ptr().cast()) } {
+        0 => Ok(Some(loaded)),
+        line => Err(format!(
+            "line {line}: a field's default value cannot be worked out: it divides by zero or calls `Fail`"
+        )),
     }
-    load(&library).map(Some)
 }
 
-fn rustc(source: &str, library: &Path) -> Result<(), String> {
+/// Builds in a folder of its own and moves the finished library into place:
+/// two copies of a script, or two editors, may be building the same one.
+fn rustc(source: &str, library: &Path, cache: &Path) -> Result<(), String> {
+    static BUILDS: AtomicU32 = AtomicU32::new(0);
+    let n = BUILDS.fetch_add(1, Ordering::Relaxed);
+    let dir = cache.join(format!("building-{}-{n}", std::process::id()));
+    let result = rustc_in(&dir, source, library);
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+fn rustc_in(dir: &Path, source: &str, library: &Path) -> Result<(), String> {
     let io = |e: std::io::Error| format!("cannot write the compiled script: {e}");
-    if let Some(dir) = library.parent() {
-        std::fs::create_dir_all(dir).map_err(io)?;
-    }
-    let rust = library.with_extension("rs");
+    std::fs::create_dir_all(dir).map_err(io)?;
+    let (rust, partial) = (dir.join("script.rs"), dir.join("library"));
     std::fs::write(&rust, source).map_err(io)?;
-    // Under another name until it is whole: a second editor may be looking.
-    let partial = library.with_extension(format!("{}.partial", std::process::id()));
     let output = std::process::Command::new("rustc")
         .args([
             "--edition=2021",
@@ -172,6 +196,8 @@ fn rustc(source: &str, library: &Path) -> Result<(), String> {
             "--crate-name=script",
         ])
         .args(["-Copt-level=3", "-Ccodegen-units=1", "-Cpanic=unwind"])
+        // Of the standard library, ten times the size of the script.
+        .arg("-Cstrip=debuginfo")
         .arg("-o")
         .args([&partial, &rust])
         .output()
@@ -182,7 +208,12 @@ fn rustc(source: &str, library: &Path) -> Result<(), String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    std::fs::rename(&partial, library).map_err(io)
+    match std::fs::rename(&partial, library) {
+        // Another build of the same source was first, and Windows does not
+        // replace a library in use.
+        Err(_) if load(library).is_ok() => Ok(()),
+        r => r.map_err(io),
+    }
 }
 
 fn load(path: &Path) -> Result<Library, String> {
@@ -223,6 +254,10 @@ fn worker(root: PathBuf, cache: PathBuf, out: Sender<Option<Built>>, stop: Arc<A
             })
             .collect();
         let noticed = Instant::now();
+        // Whoever writes a file in two steps gets the time for the second.
+        if !first && !changed.is_empty() {
+            std::thread::sleep(SETTLE);
+        }
         // Side by side, but no more than half the machine: a game is running.
         let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
         for group in changed.chunks(threads) {
@@ -268,6 +303,8 @@ struct LoadedScript {
     /// Who has each slot; `None` is free, and then it is in `free` too.
     owners: Vec<Option<hecs::Entity>>,
     free: Vec<usize>,
+    /// Why nothing can run it, until somebody who wants to has been told.
+    unusable: Option<&'static str>,
 }
 
 impl LoadedScript {
@@ -392,6 +429,7 @@ impl ClawRuntime {
             states: Vec::new(),
             owners: Vec::new(),
             free: Vec::new(),
+            unusable: Some("will not run: there is no such script"),
         });
         self.scripts.len() - 1
     }
@@ -501,7 +539,14 @@ impl System for ClawScriptSystem {
         let starting = !rt.ready;
         for built in rt.receive() {
             let at = rt.index(&built.path);
-            match built.result {
+            rt.scripts[at].unusable = None;
+            let result = match built.result {
+                Ok(None) if rt.scripts[at].library.is_some() => {
+                    Err("there is no `component` in it any more".into())
+                }
+                r => r,
+            };
+            match result {
                 Err(why) => {
                     let kept = if rt.scripts[at].library.is_some() {
                         "\nThe version before it keeps running."
@@ -511,7 +556,10 @@ impl System for ClawScriptSystem {
                     rt.last_error = Some(why.clone());
                     report(&mut logs, LogLevel::Error, &built.path, "save", why + kept);
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    let why = "will not run: there is no `component` in the script";
+                    rt.scripts[at].unusable = Some(why);
+                }
                 Ok(Some(library)) => {
                     rt.scripts[at].replace(library);
                     // A new version is a new chance for whoever had stopped.
@@ -574,7 +622,12 @@ impl System for ClawScriptSystem {
                 }
             }
             let at = rt.index(&script.script);
-            // Not built yet, or never: a broken build has been reported.
+            // A build that failed has been reported.
+            if let Some(why) = rt.scripts[at].unusable.take() {
+                rt.last_error = Some(why.into());
+                let who = name_of(world, entity);
+                report(&mut logs, LogLevel::Error, &script.script, &who, why.into());
+            }
             let Some(library) = rt.scripts[at].library else {
                 continue;
             };
@@ -617,7 +670,7 @@ impl System for ClawScriptSystem {
         };
         let host = &raw mut host;
         let (mut moved, mut moved_len) = ([0u64; BLOCK], 0usize);
-        let (movers, movers_len) = (moved.as_mut_ptr(), &raw mut moved_len);
+        let (movers, movers_len) = ((&raw mut moved).cast::<u64>(), &raw mut moved_len);
         let batch = |rows: *mut Row, len, positions, script: &mut LoadedScript, at| Batch {
             rows,
             len,
@@ -680,6 +733,8 @@ impl System for ClawScriptSystem {
             // SAFETY: the query found both, and its borrow has ended.
             unsafe {
                 if (*row).flags & (STARTED | STOPPED) != STARTED {
+                    let what = format!("has stopped, so `{}` was not called", call.function);
+                    lost.push((call.entity, what));
                     continue;
                 }
                 let script = &mut rt.scripts[(*row).script as usize];
