@@ -24,9 +24,7 @@ use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{
-    MaterialStore, MeshRenderData, SkinningBackend,
-};
+use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
@@ -55,8 +53,7 @@ pub struct StandaloneApp {
     pub current_debug_view: DebugView,
     pub _camera_distance: f32,
     pub _mesh_indices: Vec<usize>,
-    mesh_data_buffer: Vec<MeshRenderData>,
-    shadow_caster_buffer: Vec<MeshRenderData>,
+    draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
     schedule: Schedule,
@@ -403,8 +400,7 @@ impl StandaloneApp {
             current_debug_view: DebugView::None,
             _camera_distance: 5.0,
             _mesh_indices: mesh_indices,
-            mesh_data_buffer: Vec::with_capacity(64),
-            shadow_caster_buffer: Vec::with_capacity(64),
+            draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
             plugin_set,
@@ -838,19 +834,16 @@ impl StandaloneApp {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
+        let prepared = render_loop::prepare_mesh_data(
             self.game_world.hecs(),
             &self.asset_manager,
-            &self.renderer,
-            &mut self.mesh_data_buffer,
-            &mut self.shadow_caster_buffer,
             tc,
             &mut self.skinning,
             self.frame_number,
             &self.materials,
+            &mut self.draw_list,
             self.output.captures(self.frame_number),
-        );
-        self.output.set_visible_fingerprint(visible_fingerprint);
+        )?;
         let light_data = render_loop::prepare_light_data(self.game_world.hecs());
 
         {
@@ -870,8 +863,7 @@ impl StandaloneApp {
         let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
         let mut packet = FramePacket::build_standalone(
-            std::mem::take(&mut self.mesh_data_buffer),
-            std::mem::take(&mut self.shadow_caster_buffer),
+            prepared.meshes,
             self.materials.table().clone(),
             light_data,
             self.renderer.camera_3d.view(),
@@ -881,7 +873,8 @@ impl StandaloneApp {
             self.frame_number,
             std::mem::take(&mut self.plankton_emitter_buffer),
         );
-        packet.palette = Some(palette_frame);
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
         packet.post_processing = self.post_processing.clone();
         self.frame_number += 1;
 

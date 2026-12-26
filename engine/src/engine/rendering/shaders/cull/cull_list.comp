@@ -1,0 +1,17 @@
+#version 450
+#include "cull.glsl"
+
+// Lists the instances each view sees, in the order of their slots.
+layout(local_size_x = 64) in;
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= push.instance_count) return;
+    uint slot = slot_of(instances[index]);
+    for (uint view = 0; view < push.view_count; view++) {
+        uint word = seen[view * push.words + slot / 32];
+        if ((word & (1u << (slot % 32))) != 0) {
+            visible[view * push.visible_stride + seen_before(view, slot)] = index;
+        }
+    }
+}

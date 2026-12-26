@@ -1,0 +1,74 @@
+// What the culling passes share. `gpu_cull.rs` says how they work together.
+
+struct InstanceData {
+    mat4 model;
+    uint palette_base;  // 0 for a mesh that is not skinned
+    uint material;
+    uint mesh;          // in Meshes
+    uint rank;          // among the instances of its mesh
+};
+struct Mesh {
+    vec3 center;        // of its box, in its own space
+    uint index_count;
+    vec3 half_size;
+    uint first_index;
+    int vertex_offset;
+    uint first_slot;    // the instances of a mesh have slots side by side
+    uint instance_count;
+    uint command;
+    uint block;
+    uint block_first_command;
+    uint _pad0;
+    uint _pad1;
+};
+struct View {
+    vec4 planes[6];     // a point is inside if dot(xyz, p) + w >= 0
+    uint every_skinned; // they count as seen: their boxes do not follow the animation
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+};
+struct Command {
+    uint index_count;
+    uint instance_count;
+    uint first_index;
+    int vertex_offset;
+    uint first_instance;
+};
+
+layout(set = 0, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+layout(set = 0, binding = 1) readonly buffer Meshes { Mesh meshes[]; };
+layout(set = 0, binding = 2) readonly buffer Views { View views[]; };
+
+// For each view one after another, each of the size in the push constants.
+layout(set = 0, binding = 3) buffer Seen { uint seen[]; };            // a bit for each slot
+layout(set = 0, binding = 4) buffer Before { uint before[]; };        // for each word of `seen`: bits set before it in its chunk
+layout(set = 0, binding = 5) buffer Chunks { uint chunk_before[]; };  // bits set before each chunk
+layout(set = 0, binding = 6) writeonly buffer Visible { uint visible[]; };
+layout(set = 0, binding = 7) writeonly buffer Commands { Command commands[]; };
+layout(set = 0, binding = 8) buffer Counts { uint counts[]; };
+
+layout(push_constant) uniform Push {
+    uint view_count;
+    uint instance_count;
+    uint mesh_count;
+    uint words;     // of `seen`, for each view
+    uint chunks;    // for each view
+    uint visible_stride;
+    uint command_stride;
+    uint block_count;
+} push;
+
+const uint WORDS_PER_CHUNK = 256;
+
+uint slot_of(InstanceData instance) {
+    return meshes[instance.mesh].first_slot + instance.rank;
+}
+
+// How many slots before `slot` the view sees. After the prefix passes.
+uint seen_before(uint view, uint slot) {
+    uint word = slot / 32;
+    uint at = view * push.words + word;
+    uint below = seen[at] & ((1u << (slot % 32)) - 1u);
+    return chunk_before[view * push.chunks + word / WORDS_PER_CHUNK] + before[at] + bitCount(below);
+}

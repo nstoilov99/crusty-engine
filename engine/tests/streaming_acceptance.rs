@@ -10,7 +10,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use game_shared::world_grid::{self, CHUNK_SIZE};
-use glam::{IVec2, Vec3};
+use glam::{IVec2, Mat4, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
@@ -444,7 +444,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         OffscreenConfig, RenderOutput, RenderThread, RenderThreadConfig,
     };
     use rust_engine::engine::rendering::rendering_3d::{
-        MaterialStore, MeshRenderData, PaletteRingSync, SceneLight,
+        CullCheck, DrawList, MaterialStore, SceneLight, SkinningBackend,
     };
 
     const SIZE: [u32; 2] = [64, 48];
@@ -456,6 +456,8 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             return;
         }
     };
+    let mut skinning =
+        SkinningBackend::new(renderer.gpu.memory_allocator.clone()).expect("the rings");
     let thread = RenderThread::spawn(RenderThreadConfig {
         gpu_context: renderer.gpu.clone(),
         render_mode: RenderMode::Standalone,
@@ -465,7 +467,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             capture_frames: Vec::new(),
             timings: false,
         }),
-        palette_sync: Arc::new(PaletteRingSync::new()),
+        palette_sync: skinning.sync().clone(),
         #[cfg(feature = "editor")]
         viewport_dimensions: None,
         #[cfg(any(feature = "editor", feature = "hud"))]
@@ -481,20 +483,20 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         .expect("the materials");
 
     let mut frame = 0;
+    let mut list = DrawList::default();
     // Draws every mesh there is, and returns the triangles and the memory.
     let mut draw = |h: &Harness| {
-        let batches: Vec<MeshRenderData> = (0..)
-            .map_while(|slot| h.meshes.get(slot))
-            .map(|mesh| MeshRenderData {
-                geometry: mesh.geometry.clone(),
-                mesh_index: 0,
-                first_instance: 0,
-                instance_count: 1,
-            })
-            .collect();
-        let packet = FramePacket::build_standalone(
-            batches.clone(),
-            batches,
+        for (slot, mesh) in (0..).map_while(|slot| Some((slot, h.meshes.get(slot)?))) {
+            list.add(slot, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+        }
+        let check = CullCheck {
+            instances: list.instances().to_vec(),
+            hashes: vec![0; list.instances().len()],
+        };
+        skinning.begin_frame(frame).expect("a free region");
+        skinning.write_instances(list.instances()).expect("written");
+        let mut packet = FramePacket::build_standalone(
+            list.take_meshes(),
             materials.table().clone(),
             SceneLight {
                 directional_light_dir: [0.0, -1.0, 0.0],
@@ -512,6 +514,8 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             frame,
             Vec::new(),
         );
+        packet.palette = Some(skinning.end_frame());
+        packet.cull_check = Some(check);
         assert!(thread.send(packet).is_ok(), "the render thread runs");
         let output = thread.wait_frame_finished(frame).expect("a frame");
         frame += 1;

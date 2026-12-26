@@ -2,10 +2,10 @@
   {
     "frame": 29,
     "counters": {
-      "draw_calls": 12,
-      "geometry_direct_draws": 12,
-      "geometry_indirect_draws": 0,
-      "gpu_memory_bytes": 72714055,
+      "draw_calls": 1,
+      "geometry_direct_draws": 0,
+      "geometry_indirect_draws": 1,
+      "gpu_memory_bytes": 72750503,
       "material_changes": 1,
       "shadow_direct_draws": 0,
       "shadow_indirect_draws": 0,

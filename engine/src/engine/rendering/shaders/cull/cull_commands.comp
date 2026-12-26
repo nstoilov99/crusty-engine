@@ -1,0 +1,22 @@
+#version 450
+#include "cull.glsl"
+
+// Writes the draw command of each mesh, for each view. Those of a block lie
+// side by side, and its count ends with the last one that draws something.
+layout(local_size_x = 64) in;
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= push.mesh_count) return;
+    Mesh mesh = meshes[index];
+    for (uint view = 0; view < push.view_count; view++) {
+        uint first = seen_before(view, mesh.first_slot);
+        uint count = seen_before(view, mesh.first_slot + mesh.instance_count) - first;
+        commands[view * push.command_stride + mesh.command] =
+            Command(mesh.index_count, count, mesh.first_index, mesh.vertex_offset, first);
+        if (count > 0) {
+            atomicMax(counts[view * push.block_count + mesh.block],
+                      mesh.command - mesh.block_first_command + 1);
+        }
+    }
+}

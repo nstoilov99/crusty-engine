@@ -17,8 +17,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 static RENDER_HOOKS: AtomicBool = AtomicBool::new(false);
 static PALETTE_UPLOADS: AtomicU32 = AtomicU32::new(0);
 static PALETTE_NANOS: AtomicU64 = AtomicU64::new(0);
-static SKINNED_DRAWS: AtomicU32 = AtomicU32::new(0);
-static SKINNED_INSTANCES: AtomicU32 = AtomicU32::new(0);
 
 /// Whether `prepare_mesh_data` should time palette uploads and count skinned
 /// draws this frame.
@@ -30,17 +28,6 @@ pub fn render_hooks_enabled() -> bool {
 pub fn palette_upload(nanos: u64) {
     PALETTE_UPLOADS.fetch_add(1, Relaxed);
     PALETTE_NANOS.fetch_add(nanos, Relaxed);
-}
-
-/// Skinned draw calls submitted this frame (camera + shadow lists). Since P7
-/// these are instanced batch draws — the number that batching collapses.
-pub fn add_skinned_draws(n: u32) {
-    SKINNED_DRAWS.fetch_add(n, Relaxed);
-}
-
-/// Instances covered by this frame's skinned draw calls (camera + shadow).
-pub fn add_skinned_instances(n: u32) {
-    SKINNED_INSTANCES.fetch_add(n, Relaxed);
 }
 
 // ---------------------------------------------------------------------------
@@ -200,8 +187,6 @@ pub struct BenchRun {
     anim_ms: Vec<f32>,
     palette_counts: Vec<f32>,
     palette_ms: Vec<f32>,
-    skinned_draws: Vec<f32>,
-    skinned_instances: Vec<f32>,
     evals_skipped: Vec<f32>,
     finished: bool,
 }
@@ -219,8 +204,6 @@ impl BenchRun {
             anim_ms: Vec::with_capacity(4096),
             palette_counts: Vec::with_capacity(4096),
             palette_ms: Vec::with_capacity(4096),
-            skinned_draws: Vec::with_capacity(4096),
-            skinned_instances: Vec::with_capacity(4096),
             evals_skipped: Vec::with_capacity(4096),
             finished: false,
         }
@@ -237,8 +220,6 @@ impl BenchRun {
         let anim_ns = ANIM_NANOS.swap(0, Relaxed);
         let uploads = PALETTE_UPLOADS.swap(0, Relaxed);
         let palette_ns = PALETTE_NANOS.swap(0, Relaxed);
-        let draws = SKINNED_DRAWS.swap(0, Relaxed);
-        let instances = SKINNED_INSTANCES.swap(0, Relaxed);
         let skips = EVAL_SKIPS.swap(0, Relaxed);
 
         // First frame carries plan compile + first uploads; the bench window
@@ -252,8 +233,6 @@ impl BenchRun {
         self.anim_ms.push(anim_ns as f32 / 1.0e6);
         self.palette_counts.push(uploads as f32);
         self.palette_ms.push(palette_ns as f32 / 1.0e6);
-        self.skinned_draws.push(draws as f32);
-        self.skinned_instances.push(instances as f32);
         self.evals_skipped.push(skips as f32);
 
         if started.elapsed().as_secs_f32() >= self.secs {
@@ -288,8 +267,6 @@ impl BenchRun {
         row("anim system ms", &self.anim_ms);
         row("palette uploads", &self.palette_counts);
         row("palette upload ms", &self.palette_ms);
-        row("skinned draws", &self.skinned_draws);
-        row("skinned instances", &self.skinned_instances);
         row("pose evals skipped", &self.evals_skipped);
         out.push_str(
             "\nskinned draws = draw calls submitted (camera list + shadow list). Instanced \

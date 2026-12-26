@@ -52,9 +52,7 @@ use rust_engine::engine::rendering::frame_packet::PreviewPass;
 use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{
-    MaterialStore, MeshRenderData, SkinningBackend,
-};
+use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::{load_scene, save_scene, scene_serializer, EntityData};
@@ -105,8 +103,7 @@ pub struct CoreApp {
     pub mesh_indices: Vec<usize>,
     pub plane_mesh_index: usize,
     pub cube_mesh_index: usize,
-    mesh_data_buffer: Vec<MeshRenderData>,
-    shadow_caster_buffer: Vec<MeshRenderData>,
+    draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
     frame_number: u64,
@@ -860,8 +857,7 @@ impl App {
             mesh_indices,
             plane_mesh_index,
             cube_mesh_index,
-            mesh_data_buffer: Vec::with_capacity(64),
-            shadow_caster_buffer: Vec::with_capacity(64),
+            draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,
             render_thread: Some(render_thread),
@@ -2617,21 +2613,16 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
+        let prepared = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
-            &self.core.renderer,
-            &mut self.core.mesh_data_buffer,
-            &mut self.core.shadow_caster_buffer,
             transform_cache,
             &mut self.core.skinning,
             self.core.frame_number,
             &self.core.materials,
+            &mut self.core.draw_list,
             self.core.output.captures(self.core.frame_number),
-        );
-        self.core
-            .output
-            .set_visible_fingerprint(visible_fingerprint);
+        )?;
         let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
 
         {
@@ -2797,8 +2788,7 @@ impl App {
         let window_size = self.core.output.size();
         let (vp_w, vp_h) = self.editor.viewport.size;
         let mut packet = FramePacket::build_editor(
-            std::mem::take(&mut self.core.mesh_data_buffer),
-            std::mem::take(&mut self.core.shadow_caster_buffer),
+            prepared.meshes,
             self.core.materials.table().clone(),
             light_data,
             self.editor.viewport.camera.view(),
@@ -2809,7 +2799,8 @@ impl App {
             self.core.frame_number,
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
-        packet.palette = Some(palette_frame);
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
         self.core.frame_number += 1;
 
         let physics_ref = self

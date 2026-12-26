@@ -1,0 +1,34 @@
+#version 450
+#include "cull.glsl"
+
+// Tests each instance against each view and sets the bit of its slot.
+layout(local_size_x = 64) in;
+
+// As `Frustum::contains_aabb`: is the corner farthest along each plane inside?
+bool sees(View view, vec3 center, vec3 half_size) {
+    for (int i = 0; i < 6; i++) {
+        vec4 plane = view.planes[i];
+        if (dot(plane.xyz, center) + dot(abs(plane.xyz), half_size) + plane.w < 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= push.instance_count) return;
+    InstanceData instance = instances[index];
+    Mesh mesh = meshes[instance.mesh];
+    mat3 axes = mat3(instance.model);
+    vec3 center = axes * mesh.center + instance.model[3].xyz;
+    vec3 half_size = mat3(abs(axes[0]), abs(axes[1]), abs(axes[2])) * mesh.half_size;
+
+    uint slot = slot_of(instance);
+    for (uint view = 0; view < push.view_count; view++) {
+        bool always = views[view].every_skinned != 0 && instance.palette_base != 0;
+        if (always || sees(views[view], center, half_size)) {
+            atomicOr(seen[view * push.words + slot / 32], 1u << (slot % 32));
+        }
+    }
+}

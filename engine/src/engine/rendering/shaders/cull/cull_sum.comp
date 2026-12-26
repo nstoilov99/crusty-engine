@@ -1,0 +1,16 @@
+#version 450
+#include "cull.glsl"
+
+// Turns the count of each chunk into the count before it. One invocation for
+// each view: a million instances are 123 chunks.
+layout(local_size_x = 1) in;
+
+void main() {
+    uint sum = 0;
+    for (uint chunk = 0; chunk < push.chunks; chunk++) {
+        uint at = gl_GlobalInvocationID.x * push.chunks + chunk;
+        uint count = chunk_before[at];
+        chunk_before[at] = sum;
+        sum += count;
+    }
+}
