@@ -376,10 +376,10 @@ fn pre_m14_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> 
 
 /// Without its scenario a folder there would hold nothing to anything.
 fn check_pre_m14_names(dir: &Path, scenarios: &[Scenario]) -> Result<(), String> {
-    match entries(dir)?
-        .iter()
-        .find(|name| scenarios.iter().all(|s| s.name != **name))
-    {
+    // Only folders: a file browser leaves files of its own.
+    let stray =
+        |name: &&String| dir.join(name).is_dir() && scenarios.iter().all(|s| s.name != **name);
+    match entries(dir)?.iter().find(stray) {
         Some(name) => Err(format!(
             "{}: no scenario is called {name}",
             dir.join(name).display()

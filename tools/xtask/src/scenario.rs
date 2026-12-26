@@ -129,10 +129,21 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
             ));
         }
         if let Some(other) = &scenario.golden {
-            let has_its_own = |s: &Scenario| s.name == *other && s.golden.is_none();
-            if !scenarios.iter().any(has_its_own) {
+            let has_its_own = |s: &&Scenario| s.name == *other && s.golden.is_none();
+            let Some(other) = scenarios.iter().find(has_its_own) else {
                 return Err(format!(
                     "scenario {name} is compared with the golden of {other}, which has none"
+                ));
+            };
+            // Said here because only Linux compares the images. Which frames
+            // a replay captures is not known yet.
+            let missing = |frame| !other.capture.contains(frame) && other.replay.is_none();
+            if (scenario.size, &scenario.preset) != (other.size, &other.preset)
+                || scenario.capture.iter().any(missing)
+            {
+                return Err(format!(
+                    "scenario {name} needs the size or preset of {} and frames that it captures",
+                    other.name
                 ));
             }
         }
@@ -250,6 +261,11 @@ mod tests {
 
         let mut other = scenario.clone();
         (other.name, other.golden) = ("b".into(), Some("demo".into()));
-        assert_eq!(validate(&[scenario, other]), Ok(()));
+        assert_eq!(validate(&[scenario.clone(), other.clone()]), Ok(()));
+        for (size, capture) in [((960, 541), vec![0]), ((960, 540), vec![1])] {
+            (other.size, other.capture) = (Some(size), capture);
+            let refused = validate(&[scenario.clone(), other.clone()]).expect_err("refused");
+            assert!(refused.contains("size or preset of demo"), "{refused}");
+        }
     }
 }
