@@ -15,8 +15,8 @@ pub mod shader_compiler;
 #[path = "3d"]
 pub mod rendering_3d {
     pub mod deferred;
-    pub mod geometry_pool;
-    pub mod geometry_store;
+    mod geometry_pool;
+    mod geometry_store;
     pub mod light;
     pub mod material;
     pub mod material_manager;
@@ -27,7 +27,7 @@ pub mod rendering_3d {
     pub mod vertex;
 
     pub use deferred::*;
-    pub use geometry_store::{GeometryStore, MeshGeometry};
+    pub use geometry_store::{BoundBlock, GeometryStore, MeshGeometry};
     pub use light::{AmbientLight, DirectionalLight, PointLight};
     pub use material::*;
     pub use material_manager::{MaterialInstanceDef, MaterialInstanceId, MaterialManager};

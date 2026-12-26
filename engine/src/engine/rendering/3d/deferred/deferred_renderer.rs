@@ -21,12 +21,12 @@ use crate::engine::rendering::graph::RenderGraph;
 use crate::engine::rendering::pipeline_registry::shader_dir;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::render_target::RenderTarget;
-use crate::engine::rendering::rendering_3d::geometry_store::BoundBlock;
 use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
     DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
 };
 use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
+use crate::engine::rendering::rendering_3d::BoundBlock;
 use crate::engine::rendering::rendering_3d::MeshGeometry;
 use glam::{Mat4, Vec3, Vec4};
 use smallvec::smallvec;
