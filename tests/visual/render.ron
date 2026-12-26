@@ -37,7 +37,7 @@
     // 1 cm above the floor; those 1 cm under it must not show.
     (
         name: "depth_order",
-        scene: "scenes/bench/depth_order.scene",
+        scene: "scenes/depth_order.scene",
         features: ["editor"],
         frames: 12,
         capture: [11],

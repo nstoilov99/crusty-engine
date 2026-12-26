@@ -34,10 +34,10 @@ impl Frustum {
     /// Extract frustum planes from a view-projection matrix
     ///
     /// Uses the Gribb/Hartmann method with Vulkan/D3D clip-space conventions
-    /// (NDC.z in [0, 1]). With reversed depth the last two planes swap their
-    /// names and nothing else changes. The near plane is extracted from `row2` alone, not
-    /// `row3 + row2` — the latter is the OpenGL form for NDC.z in [-1, 1] and
-    /// places the near plane at the wrong distance for a Vulkan projection.
+    /// (NDC.z in [0, 1]). `0 <= z` is `row2` alone, not `row3 + row2`: the
+    /// latter is the OpenGL form for NDC.z in [-1, 1] and puts the plane at
+    /// the wrong distance. It is the near plane with the usual depth and the
+    /// far one with reversed depth.
     pub fn from_view_projection(vp: Mat4) -> Self {
         let row0 = vp.row(0);
         let row1 = vp.row(1);
@@ -66,8 +66,8 @@ impl Frustum {
                 extract_plane(row3 - row0), // Right:   x <= w
                 extract_plane(row3 + row1), // Bottom: -w <= y
                 extract_plane(row3 - row1), // Top:     y <= w
-                extract_plane(row2),        // Near:    0 <= z   (Vulkan/D3D convention)
-                extract_plane(row3 - row2), // Far:     z <= w
+                extract_plane(row2),        // Depth:   0 <= z
+                extract_plane(row3 - row2), // Depth:   z <= w
             ],
         }
     }

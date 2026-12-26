@@ -32,9 +32,9 @@ use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
 
 use game_shared::collision::format::{
-    fnv1a_64, write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection,
-    FORMAT_VERSION,
+    write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection, FORMAT_VERSION,
 };
+use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 
 use crate::engine::assets::collision_geometry::{

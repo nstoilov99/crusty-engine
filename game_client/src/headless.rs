@@ -351,8 +351,9 @@ pub enum Output {
         /// The counters of the frame that finished last, for a replay's
         /// `AssertCounter`.
         counters: RenderCounters,
-        /// The next frame's `RenderCounters::visible_fingerprint`. The
-        /// main thread culls, so it is not in what the render thread sends.
+        /// `RenderCounters::visible_fingerprint` of the frame being prepared,
+        /// from `set_visible_fingerprint`. The main thread culls, so it is
+        /// not in what the render thread sends.
         visible_fingerprint: u64,
         /// `--timings`.
         timings: Option<Box<TimingSink>>,
@@ -391,19 +392,23 @@ impl Output {
         }
     }
 
-    /// Headless: where to add up the fingerprint of what `frame_number`
-    /// shows, if it is captured.
-    pub fn begin_fingerprint(&mut self, frame_number: u64) -> Option<&mut u64> {
+    /// Whether `frame_number` is captured, so its fingerprint is wanted.
+    pub fn captures(&self, frame_number: u64) -> bool {
         match self {
-            Output::Headless {
-                capture,
-                visible_fingerprint,
-                ..
-            } if capture.wanted.contains(&frame_number) => {
-                *visible_fingerprint = 0;
-                Some(visible_fingerprint)
-            }
-            _ => None,
+            Output::Window(_) => false,
+            Output::Headless { capture, .. } => capture.wanted.contains(&frame_number),
+        }
+    }
+
+    /// Headless: the fingerprint of the frame being prepared, for its
+    /// counters once the render thread finishes it.
+    pub fn set_visible_fingerprint(&mut self, fingerprint: Option<u64>) {
+        if let Output::Headless {
+            visible_fingerprint,
+            ..
+        } = self
+        {
+            *visible_fingerprint = fingerprint.unwrap_or(0);
         }
     }
 
@@ -426,7 +431,7 @@ impl Output {
             } => {
                 let main_thread = timings.as_ref().map(|sink| sink.started.elapsed());
                 let mut frame = render_thread.wait_frame_finished(frame_number)?;
-                frame.counters.visible_fingerprint = std::mem::take(visible_fingerprint);
+                frame.counters.visible_fingerprint = *visible_fingerprint;
                 if let (Some(sink), Some(cpu)) = (timings, main_thread) {
                     let render = frame.timings.take();
                     sink.frames.push(TimedFrame {

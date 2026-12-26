@@ -2,8 +2,9 @@ use glam::Mat4;
 
 /// The perspective projection of a scene camera: Y down, as Vulkan has it, and
 /// depth reversed, 1 at `near` and 0 at `far`. Floats are densest at zero,
-/// where the perspective divide leaves the fewest values, so the two cancel out
-/// and the depth is about equally exact at every distance.
+/// where the perspective divide leaves the fewest values. What is left is the
+/// rounding of clip Z, whose terms are as large as `near`: under a tenth of a
+/// millimetre at every distance, with the default planes.
 ///
 /// The passes that share the depth buffer compare with
 /// [`SCENE_DEPTH_NEARER`](crate::engine::rendering::common::SCENE_DEPTH_NEARER).

@@ -286,19 +286,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-// ---------------------------------------------------------------- hashing
-
-/// FNV-1a 64: deterministic content hash for manifest entries and stable
-/// triangle ids. Not cryptographic — collision chunks are trusted content.
-pub fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
-}
-
 // ---------------------------------------------------------------- manifest
 
 /// `content/collision/<scene>/manifest.ron`. Loader uses it for existence
@@ -327,6 +314,7 @@ pub struct ManifestChunk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hash::fnv1a_64;
 
     fn sample_chunk() -> ChunkData {
         ChunkData {

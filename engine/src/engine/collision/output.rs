@@ -9,7 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use game_shared::collision::format::{fnv1a_64, CollisionManifest, FORMAT_VERSION};
+use game_shared::collision::format::{CollisionManifest, FORMAT_VERSION};
+use game_shared::hash::fnv1a_64;
 
 use super::cook::{CookedScene, COOKER_VERSION_HASH};
 use crate::engine::assets::asset_source;

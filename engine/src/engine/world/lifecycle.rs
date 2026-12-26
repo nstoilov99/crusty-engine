@@ -17,7 +17,7 @@ use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform};
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::mesh_manager::MeshManager;
-use game_shared::collision::format::fnv1a_64;
+use game_shared::hash::fnv1a_64;
 use game_shared::world_grid;
 use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
