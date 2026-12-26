@@ -298,14 +298,15 @@ fn a_cook_leaves_the_other_scenes_alone() {
     assert!(other.join("manifest.ron").exists());
 }
 
-/// Those names stand for directories, and a cook replaces its directory.
+/// A cook replaces its directory, and those names stand for a directory that
+/// is not the scene's own; on Windows `demo.` is `demo`.
 #[test]
-fn a_scene_cannot_be_saved_as_dots() {
+fn a_scene_name_cannot_end_in_a_dot() {
     if vulkan_support().is_none() {
         return;
     }
     let dir = project("keys-dots", &[]);
-    for name in [".", ".."] {
+    for name in [".", "..", "demo."] {
         run(
             &dir,
             &[

@@ -28,8 +28,10 @@ pub fn scene_stem(scene_relative: &str) -> String {
 
 /// Cooked-collision output directory for a scene under the active content
 /// root. `None` if no content root has been initialized, and for a path whose
-/// stem names no directory of its own (none, `.` or `..`): a cook replaces its
-/// directory, which would then be one that holds every scene's, or all content.
+/// stem names no directory of its own: a cook replaces its directory, which would
+/// then be another scene's, one that holds every scene's, or all content. Those are
+/// no stem, `.` and `..`, and a stem that ends in a dot or a space, which Windows
+/// drops: it opens `demo.` as `demo`.
 pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
     let own = own_directory(scene_relative)?;
     asset_source::content_root_path().map(|root| root.join("collision").join(own))
@@ -37,7 +39,8 @@ pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
 
 fn own_directory(scene_relative: &str) -> Option<&OsStr> {
     let stem = Path::new(scene_relative).file_stem()?;
-    (stem != "." && stem != "..").then_some(stem)
+    let last = stem.as_encoded_bytes().last();
+    (!matches!(last, Some(b'.' | b' '))).then_some(stem)
 }
 
 /// Headless model resolution for cooking: content-relative `mesh_path` →
@@ -223,7 +226,15 @@ mod tests {
 
     #[test]
     fn a_scene_with_no_name_has_no_directory_of_its_own() {
-        for nameless in ["", "/", "..", "scenes/..scene", "scenes/...scene"] {
+        for nameless in [
+            "",
+            "/",
+            "..",
+            "scenes/..scene",
+            "scenes/...scene",
+            "scenes/demo..scene",
+            "scenes/demo .scene",
+        ] {
             assert_eq!(super::own_directory(nameless), None, "{nameless}");
         }
         assert_eq!(
