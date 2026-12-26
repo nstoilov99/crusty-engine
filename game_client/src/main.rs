@@ -8,6 +8,8 @@ mod anim_bridge;
 mod app;
 mod asset_resolve;
 mod bench;
+#[cfg(not(feature = "editor"))]
+mod bench_world;
 mod benchmark_runner;
 #[cfg(not(feature = "editor"))]
 mod camera_path;

@@ -19,6 +19,7 @@
 
 use crate::bench::arg_value;
 use crate::replay::Replay;
+use glam::Vec2;
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
 use rust_engine::engine::rendering::frame_packet::FrameOutput;
@@ -48,10 +49,18 @@ const HEADLESS_ONLY: &[&str] = &[
     "--timings",
     "--preset",
     "--camera-path",
+    "--bench-world",
+    "--offset",
 ];
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
-const STANDALONE_ONLY: &[&str] = &["--timings", "--preset", "--camera-path"];
+const STANDALONE_ONLY: &[&str] = &[
+    "--timings",
+    "--preset",
+    "--camera-path",
+    "--bench-world",
+    "--offset",
+];
 
 #[derive(Debug, Clone)]
 pub struct HeadlessOptions {
@@ -81,6 +90,12 @@ pub struct HeadlessOptions {
     /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub camera_path: Option<PathBuf>,
+    /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub bench_world: usize,
+    /// `--offset`: how far to move the scene, in metres along X and Y.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub offset: Vec2,
 }
 
 /// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
@@ -168,6 +183,18 @@ impl HeadlessOptions {
         if timings.is_some() && arg_value(args, "--dump-ui").is_some() {
             return Err("--timings: a timed run records no UI for --dump-ui".into());
         }
+        let offset = match arg_value(args, "--offset") {
+            Some(v) => v
+                .split_once(',')
+                .and_then(|(x, y)| Some(Vec2::new(x.parse().ok()?, y.parse().ok()?)))
+                .filter(|v| v.is_finite())
+                .ok_or(format!("--offset: expected x,y in metres, got '{v}'"))?,
+            None => Vec2::ZERO,
+        };
+        let camera_path = arg_value(args, "--camera-path").map(PathBuf::from);
+        if offset != Vec2::ZERO && camera_path.is_some() {
+            return Err("--offset does not move a --camera-path".into());
+        }
         Ok(Some(Self {
             size,
             frames,
@@ -181,7 +208,9 @@ impl HeadlessOptions {
             capture_names: BTreeMap::new(),
             timings,
             preset,
-            camera_path: arg_value(args, "--camera-path").map(PathBuf::from),
+            camera_path,
+            bench_world: parsed(args, "--bench-world", 0)?,
+            offset,
         }))
     }
 }
@@ -767,6 +796,31 @@ mod tests {
     fn the_benchmark_keeps_its_seed_flag() {
         let options = HeadlessOptions::from_args(&args(&["game", "--benchmark", "--seed", "5"]));
         assert!(options.expect("not an error").is_none());
+    }
+
+    #[cfg(not(feature = "editor"))]
+    #[test]
+    fn a_scene_can_be_filled_and_moved() {
+        let options = |list: &[&str]| {
+            let list: Vec<&str> = ["game", "--headless"].iter().chain(list).copied().collect();
+            HeadlessOptions::from_args(&args(&list)).map(|o| o.expect("headless"))
+        };
+        let given = options(&["--bench-world", "10000", "--offset", "4000,-8.5"]).expect("parses");
+        assert_eq!(given.bench_world, 10_000);
+        assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
+        for (bad, names) in [
+            (vec!["--bench-world", "many"], "--bench-world"),
+            (vec!["--offset", "4000"], "--offset"),
+            (vec!["--offset", "4000,inf"], "--offset"),
+            // The path says where the camera is, and would stay behind.
+            (
+                vec!["--offset", "1,1", "--camera-path", "x"],
+                "--camera-path",
+            ),
+        ] {
+            let error = options(&bad).expect_err("rejected");
+            assert!(error.contains(names), "{error}");
+        }
     }
 
     #[test]
