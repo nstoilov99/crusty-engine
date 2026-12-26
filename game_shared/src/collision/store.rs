@@ -23,7 +23,6 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::Path;
 
 use glam::{IVec2, Quat, Vec3};
 use parry3d::bounding_volume::{Aabb, BoundingVolume};
@@ -172,7 +171,8 @@ impl ChunkStore {
 
     /// Every `.ccol` file of a cooked scene, for tools and tests. The client
     /// goes by the manifest, and the server has the files built in.
-    pub fn from_dir(dir: &Path) -> Result<Self, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_dir(dir: &std::path::Path) -> Result<Self, String> {
         let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
         let mut store = Self::new();
         for entry in std::fs::read_dir(dir).map_err(fail)? {
@@ -760,7 +760,7 @@ mod tests {
     #[test]
     fn a_triangle_beside_the_sweep_is_never_hit() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
-        let store = ChunkStore::from_dir(Path::new(dir)).unwrap();
+        let store = ChunkStore::from_dir(dir.as_ref()).unwrap();
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut random = |lo: f32, hi: f32| {
             seed ^= seed << 13;
