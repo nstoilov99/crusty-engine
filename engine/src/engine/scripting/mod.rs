@@ -113,6 +113,17 @@ impl ClawScript {
     }
 }
 
+/// Whether Claw scripts run in the world these resources belong to.
+pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
+    #[cfg(feature = "claw")]
+    return resources.get::<claw::ClawRuntime>().is_some();
+    #[cfg(not(feature = "claw"))]
+    {
+        let _ = resources;
+        false
+    }
+}
+
 /// Content-relative, forward slashes. Windows hands back `\` from every path
 /// API, and a scene authored on Windows must load on Linux.
 pub fn normalize_graph_path(path: &str) -> String {

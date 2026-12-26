@@ -4144,6 +4144,7 @@ impl App {
                 .core
                 .plugin_set
                 .is_active(rust_engine::engine::plugins::GRAPH_SCRIPTING_ID);
+            let claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
             let gameplay_disabled = !self
                 .core
                 .plugin_set
@@ -4325,6 +4326,7 @@ impl App {
                                         world_object: world_object_info.as_ref(),
                                         physics_inactive,
                                         scripting_inactive,
+                                        claw_inactive,
                                     },
                                 ),
                                 Some(EditorTab::AssetBrowser) => asset_browser_panel(
@@ -6323,6 +6325,7 @@ impl App {
                 &core.world_streamer,
             );
         let (world, world_resources) = core.game_world.world_and_resources_mut();
+        let float_claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
         let plugin_set = &mut core.plugin_set;
         let float_scripting_inactive =
             !plugin_set.is_active(rust_engine::engine::plugins::GRAPH_SCRIPTING_ID);
@@ -6584,6 +6587,7 @@ impl App {
                                 world_object: world_object_info.as_ref(),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
+                                claw_inactive: float_claw_inactive,
                             },
                         ),
                         Some(EditorTab::AssetBrowser) => asset_browser_panel(

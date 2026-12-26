@@ -19,9 +19,11 @@ use rust_engine::engine::plugins::{
     ClawScriptingPlugin, GraphScriptingPlugin, PluginSet, PluginTargets,
 };
 use rust_engine::engine::scripting::claw::{ClawInstance, ClawRuntime};
-use rust_engine::engine::scripting::{ClawScript, GraphRunner};
+use rust_engine::engine::scripting::{ClawScript, GraphRunner, GraphRuntime};
 
 const DOOR: &str = include_str!("../../content/scripts/Door.claw");
+/// Begin Play, then the door's `Lock` with `shut` ticked.
+const LOCK: &str = include_str!("../../content/graphs/claw_lock.graph");
 
 struct Game {
     root: PathBuf,
@@ -232,7 +234,7 @@ fn graph_calling(type_id: &str, pins: &[(&str, PropValue)]) -> GraphDoc {
 
 #[test]
 fn a_graph_calls_a_script_function() {
-    let graph = graph_calling("claw.Door.Lock", &[("arg_shut", PropValue::Bool(true))]);
+    let graph = node_graph_types::parse_graph(LOCK).unwrap();
 
     let mut game = Game::new("graph", &[("Door.claw", DOOR)], &[("lock.graph", graph)]);
     let registry = game
@@ -256,6 +258,89 @@ fn a_graph_calls_a_script_function() {
     assert_eq!(game.at(open).z, 1.0);
     // It opened for one frame: the call lands after that frame's updates.
     assert_eq!(game.at(locked).z, 0.0);
+}
+
+/// The disabled reason of the only graph runner there is.
+fn graph_error(game: &Game) -> Option<String> {
+    let mut runners = game.world.query::<&GraphRuntime>();
+    let (_, runner) = runners.iter().next().expect("a graph that started");
+    runner.disabled.clone()
+}
+
+#[test]
+fn a_saved_graph_does_not_lose_a_value_when_the_script_changes() {
+    for (now, fine) in [
+        ("bool shut", true),
+        ("bool shut, int more", true),
+        ("bool locked", false),
+        ("int shut", false),
+    ] {
+        let script = format!("component Door {{ [Node] void Lock({now}) {{ }} }}");
+        let graph = node_graph_types::parse_graph(LOCK).unwrap();
+        let mut game = Game::new("stale", &[("Door.claw", &script)], &[("l.graph", graph)]);
+        let door = game.spawn("Door", 0.0, "Door.claw");
+        let runner = GraphRunner::new("graphs/l.graph");
+        game.world.insert_one(door, runner).unwrap();
+        game.tick(1);
+        let error = graph_error(&game);
+        assert_eq!(error.is_none(), fine, "{now}: {error:?}");
+        if let Some(error) = error {
+            assert!(error.contains("`Door: Lock` has changed: its input `shut`"));
+        }
+    }
+}
+
+#[test]
+fn of_two_nodes_with_one_name_the_first_is_whole() {
+    let one = "component Gate { [Node] void Go(float a) { Position.X = a; } }";
+    let two = "component Gate { [Node] void Go(int b, int c) { Position.X = 9; } }";
+    let graph = graph_calling("claw.Gate.Go", &[("arg_a", PropValue::Float(2.0))]);
+    let scripts = [("A.claw", one), ("B.claw", two)];
+    let mut game = Game::new("twice", &scripts, &[("go.graph", graph)]);
+    let gate = game.spawn("Gate", 0.0, "A.claw");
+    let runner = GraphRunner::new("graphs/go.graph");
+    game.world.insert_one(gate, runner).unwrap();
+    game.tick(2);
+    assert_eq!(graph_error(&game), None);
+    assert_eq!(game.at(gate).x, 2.0);
+}
+
+/// Begin Play, Spawn Prefab, and at once a call on what it spawned.
+#[test]
+fn a_graph_calls_a_script_it_spawned_just_now() {
+    let script = "component Gate { [Node] void Go(float a) { Position.X = a; } }";
+    let mut graph = graph_calling("claw.Gate.Go", &[("arg_a", PropValue::Float(2.0))]);
+    let mut spawn = graph.nodes[0].clone();
+    (spawn.id, spawn.type_id) = (2, "spawn_prefab".into());
+    let path = PropValue::Str("prefabs/gate.prefab".into());
+    spawn.properties.insert("path".into(), path);
+    graph.nodes.push(spawn);
+    let edge = |from_node, from_pin: &str, to_node, to_pin: &str| Edge {
+        from_node,
+        from_pin: from_pin.into(),
+        to_node,
+        to_pin: to_pin.into(),
+    };
+    graph.edges = vec![
+        edge(0, EXEC_OUT_PIN, 2, EXEC_IN_PIN),
+        edge(2, EXEC_OUT_PIN, 1, EXEC_IN_PIN),
+        edge(2, "spawned", 1, "entity"),
+    ];
+    let mut game = Game::new("spawned", &[("G.claw", script)], &[("go.graph", graph)]);
+    std::fs::create_dir_all(game.root.join("prefabs")).unwrap();
+    let prefab = r#"(name: "Gate", description: "", template: (name: "Gate", components: [
+        (type: "Transform", position: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        (type: "ClawScript", script: "scripts/G.claw"),
+    ]))"#;
+    std::fs::write(game.root.join("prefabs/gate.prefab"), prefab).unwrap();
+    rust_engine::engine::assets::asset_source::init_filesystem_if_unset(game.root.clone());
+    let runner = GraphRunner::new("graphs/go.graph");
+    game.world.spawn((Name("Spawner".into()), runner));
+    game.tick(3);
+    assert_eq!(graph_error(&game), None);
+    let mut gates = game.world.query::<(&ClawScript, &Transform)>();
+    let xs: Vec<f32> = gates.iter().map(|(_, (_, t))| t.position.x).collect();
+    assert_eq!(xs, [2.0]);
 }
 
 #[test]

@@ -118,15 +118,19 @@ impl EnginePlugin for GraphScriptingPlugin {
             ctx.register_node(desc);
         }
 
-        #[allow(unused_mut)]
-        let mut runner = GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone());
+        let runner = GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone());
         // The `[Node]` functions of the project's scripts. Read once, here: a
         // function added later is a node after the next start.
         #[cfg(feature = "claw")]
-        for (descriptor, node) in script_nodes(&self.content_root) {
-            runner = runner.with_node(&descriptor.id, node_graph_exec::NodeImpl::impure(node));
-            ctx.register_node(descriptor);
-        }
+        let runner = script_nodes(&self.content_root).into_iter().fold(
+            runner,
+            |runner, (descriptor, node)| {
+                let node = node_graph_exec::NodeImpl::impure(node);
+                let runner = runner.with_node(&descriptor.id, node);
+                ctx.register_node(descriptor);
+                runner
+            },
+        );
 
         // 2. The compiled-plan cache. One per app: two entities running the
         //    same graph share a compilation.
@@ -199,7 +203,8 @@ impl EnginePlugin for GraphScriptingPlugin {
     }
 }
 
-/// A node for each `[Node]` function, `claw.Door.Lock`.
+/// A node for each `[Node]` function, `claw.Door.Lock`. Of two scripts whose
+/// components share a name, the first by path has it.
 #[cfg(feature = "claw")]
 fn script_nodes(
     content_root: &std::path::Path,
@@ -211,11 +216,20 @@ fn script_nodes(
         NodeDescriptor, NodeRealm, PinDescriptor, PinType, EXEC_IN_PIN, EXEC_OUT_PIN,
     };
     let mut out = Vec::new();
+    let mut taken = std::collections::HashSet::new();
     for script in crate::engine::scripting::claw::scan(content_root) {
         let Some(component) = script.component else {
             continue;
         };
         for f in script.nodes {
+            let id = format!("claw.{component}.{}", f.name);
+            if !taken.insert(id.clone()) {
+                println!(
+                    "[script] two scripts have a `{component}` with a [Node] `{}`; graphs get the first",
+                    f.name
+                );
+                continue;
+            }
             let entity = PinDescriptor::new("entity", "Entity", PinType::Entity)
                 .with_doc("Whose script to call. Left open, the graph's own entity.");
             let mut inputs = vec![
@@ -228,7 +242,9 @@ fn script_nodes(
                     claw::Ty::Int => PinType::Int,
                     claw::Ty::Bool => PinType::Bool,
                     claw::Ty::Vec3 => PinType::Vec3,
-                    _ => PinType::Float,
+                    claw::Ty::Float => PinType::Float,
+                    // The compiler lets no other type into a [Node] function.
+                    _ => continue,
                 };
                 // Prefixed, or a parameter named `entity` would be two pins.
                 let slug = format!("arg_{name}");
@@ -236,7 +252,7 @@ fn script_nodes(
                 pins.push(slug);
             }
             let descriptor = NodeDescriptor {
-                id: format!("claw.{component}.{}", f.name),
+                id,
                 name: format!("{component}: {}", f.name),
                 category: "Scripts".into(),
                 version: 1,
