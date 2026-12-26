@@ -6,6 +6,7 @@ struct InstanceData {
     uint material;
     uint mesh;          // in Meshes
     uint rank;          // among the instances of its mesh
+    uint last;          // for the camera's draws
 };
 struct Mesh {
     vec3 center;        // of its box, in its own space

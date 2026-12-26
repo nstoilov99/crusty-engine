@@ -1442,6 +1442,21 @@ pub struct EntityRef {
   GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
   instance's matrix.
 
+## Velocity Gotchas (M14.6)
+
+- **A camera that jumps needs `GameWorld::cut()`:** a teleport, a respawn, a
+  cut in a cutscene. Without it the target holds a jump of half the screen as
+  motion. Another camera entity and new contents are cuts by themselves.
+- **`InstanceData::last` counts in the frame before's region**
+  (`SkinnedPaletteFrame::last`), which can be in another buffer. Only the
+  geometry pass has it bound.
+- **Whatever keeps a region longer needs more regions.** A frame that reads the
+  region of two frames ago makes it 6, and one more gate in `begin_frame`.
+- **Where depth is 0 the velocity is 0,** also while the camera turns. Whoever
+  reads the target rebuilds that motion from the camera.
+- **Particles, the grid and debug lines write no velocity.** Grid and debug lines
+  are drawn over the finished picture, with the jitter in it.
+
 ## Local Server Gotchas (M12.5)
 
 - **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3100 unless it

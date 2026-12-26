@@ -126,6 +126,7 @@ The engine uses a deferred rendering pipeline for efficient multi-light scenes:
 │ - Normal     │     │ - Point      │     │ - Gamma      │
 │ - Emissive   │     │ - Ambient    │     │ - FXAA       │
 │ - Material   │     │ - Shadows    │     │              │
+│ - Velocity   │     │              │     │              │
 └──────────────┘     └──────────────┘     └──────────────┘
 ```
 
@@ -145,7 +146,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
 2. Build Render Graph
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
-   │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, reversed depth)
+   │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
    │   ├── lighting: reads gbuffer, writes target
    │   ├── grid (optional): reads depth, modifies target
    │   └── debug_draw (optional): reads depth, modifies target
@@ -715,18 +716,19 @@ Runtime: `engine/src/engine/animation/` (components, `graph/runner.rs`,
 ### Palette SSBO ring
 
 All bone palettes for a frame live back-to-back in one large SSBO
-(`SkinningBackend`), split into **4** regions; a draw addresses its palette
-by a flat `palette_base` index. Four regions against the renderer's 3-slot
-fence ring, deliberately: the render thread reclaims fences *lazily* — frame
-N-3's fence is taken at the start of processing frame N's packet — so with 3
-regions the main thread would wait on a reclaim that requires the very packet
-it is building (deadlock at frame 3). One region of slack matches the real
-reclaim point: frame N gates on frame N-4. Both indices derive from the one
-packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
+(`SkinningBackend`), split into **5** regions; a draw addresses its palette
+by a flat `palette_base` index. A region is read by two frames: the one that
+wrote it, and the next, whose velocity target needs to know where things were.
+So frame N gates on both frame N-5 and frame N-4. Five regions against the
+renderer's 3-slot fence ring, deliberately: the render thread reclaims fences
+*lazily* — frame N-3's fence is taken at the start of processing frame N's
+packet — so with 4 regions the main thread would wait on a reclaim that requires
+the very packet it is building. Both indices derive from the one packet counter
+(region `% 5`, fence slot `% 3`); no second counter exists.
 
 - **Handshake**: `PaletteRingSync` — the render thread calls
   `mark_done(slot, seq)` when it reclaims a fence; `begin_frame(seq)` on the
-  main thread blocks until frame N-4 is marked. A `PaletteSlotGuard` covers
+  main thread blocks until frames N-5 and N-4 are marked. A `PaletteSlotGuard` covers
   every packet consumed *without* a stored fence (no swapchain, recreate,
   acquire fail, render error), so the ring never stalls on an error path.
 - **A fence slot owns its packet** (`InFlight` in `gpu_context.rs`). Whatever
@@ -742,7 +744,8 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   part of `rendering/3d` that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
-  buffers stay alive via the Arcs in in-flight command buffers. Growth does
+  buffers stay alive via the Arcs in in-flight command buffers, and the next
+  frame reads its last regions there. Growth does
   **not** skip the ring wait (ruling R14): with two ring buffers behind one
   handshake, skipping is only sound if both were just replaced — and the
   wait is free in steady state anyway.
@@ -759,8 +762,8 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
 
 Skinned and unskinned meshes share the gbuffer/shadow vertex shaders, so
 both ride one instanced path. A second SSBO ring (parallel cursor in
-`SkinningBackend`, same 4 regions, same handshake) carries per-instance
-`InstanceData { model, palette_base, material, mesh, rank }` (80 B std430);
+`SkinningBackend`, same regions, same handshake) carries per-instance
+`InstanceData { model, palette_base, material, mesh, rank, last }` (96 B std430);
 unskinned meshes use `palette_base = 0` (identity at
 element 0 of every palette region).
 
@@ -788,11 +791,35 @@ element 0 of every palette region).
   uniforms (`deferred/frame_uniforms.rs`), one buffer per ring slot, which the
   renderer writes from `packet.camera` and `packet.light_data`. Geometry,
   shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
-  uniforms, instance region, visible instances}`, bound once per pass; descriptor sets are cached
+  uniforms, instance region, visible instances}`, and in the geometry pass the
+  last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
   per slot and rebuilt only on ring growth. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.
+
+### Velocity and jitter
+
+What anti-aliasing over several frames needs (M16). Nothing reads it yet.
+
+- **The velocity target** of the G-buffer says how far what a pixel shows has
+  moved on screen since the last frame, in render pixels. The vertex shader
+  computes each vertex twice, now and as it was: with the last camera, and the
+  matrix and palette that the instance had. These are still in the ring, so
+  nothing is sent again: `InstanceData::last` is the instance's place in the last
+  region. `DrawList` finds it by entity, mesh and number of bones.
+- **Where nothing is known of the last frame, velocity is zero.** For a new
+  instance, `last` is `NO_LAST`. For the whole frame, `has_last` in the frame's
+  uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
+  after a packet that was not drawn, and in another **shot**.
+- **A shot** (`CameraView::shot`) is a world and the camera entity that shows
+  it. `GameWorld::shot` changes with every `GameWorld::cut()`, which
+  `after_world_populated` calls, because entities of new contents can have the
+  ids of old ones. Whatever makes the camera jump calls it too.
+- **Jitter** (`CameraView::jitter`, in render pixels, zero by default) moves the
+  picture. The renderer puts it in the projection that every pass uses, so what
+  is rebuilt from depth fits. The last camera gets this frame's jitter as well:
+  velocity then has none of it, and is exactly zero for a still scene.
 
 ### Material table
 

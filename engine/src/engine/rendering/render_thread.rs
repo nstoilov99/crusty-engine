@@ -349,6 +349,8 @@ impl RenderThread {
             return;
         }
 
+        // The number of the frame before, if it was submitted.
+        let mut last_drawn: Option<u64> = None;
         loop {
             // Headless: answers the packet when it drops, whichever path the
             // frame takes, so the waiting main thread always wakes. Declared
@@ -372,6 +374,11 @@ impl RenderThread {
                     break;
                 }
             };
+            // Each way out of the loop's body before the frame is submitted leaves
+            // `last_drawn` empty.
+            if last_drawn.take().map(|last| last + 1) != Some(packet.frame_number) {
+                deferred_renderer.forget_last_frame();
+            }
             // For `record_ms`. An offscreen frame waits for nothing before it is
             // submitted: no image to acquire, no fence of an older frame.
             let received = std::time::Instant::now();
@@ -709,6 +716,7 @@ impl RenderThread {
                                 None,
                                 received,
                             );
+                            last_drawn = deferred.is_some().then_some(packet.frame_number);
                             continue;
                         };
                         let submit_guard =
@@ -720,6 +728,7 @@ impl RenderThread {
                                 None
                             } else {
                                 palette_guard.set_gpu_flushed();
+                                last_drawn = deferred.is_some().then_some(packet.frame_number);
                                 unsafe { future.signal_finished() };
                                 match presents.present(
                                     &submit_guard,
@@ -859,6 +868,7 @@ impl RenderThread {
                         timer.as_ref(),
                         received,
                     );
+                    last_drawn = Some(packet.frame_number);
                     continue;
                 };
 
@@ -875,6 +885,7 @@ impl RenderThread {
                         unsafe { future.signal_finished() };
                     } else {
                         palette_guard.set_gpu_flushed();
+                        last_drawn = Some(packet.frame_number);
                         unsafe { future.signal_finished() };
                         match presents.present(
                             &submit_guard,
@@ -1507,7 +1518,7 @@ mod tests {
         use crate::engine::math::Aabb;
         use crate::engine::rendering::rendering_3d::material::create_default_texture_with_format;
         use crate::engine::rendering::rendering_3d::{
-            CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D,
+            CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D, NO_LAST,
         };
         let Some(gpu) = GpuContext::for_tests() else {
             return;
@@ -1573,6 +1584,7 @@ mod tests {
                 material,
                 mesh: 0,
                 rank: 0,
+                last: NO_LAST,
             }];
             skinning.write_instances(&instances).expect("an instance");
             let mut packet = empty_packet(&store, frame_number);
@@ -1677,6 +1689,48 @@ mod tests {
         }
         rt.shutdown();
         assert!(middles[1] < middles[0] / 2, "in the shadow: {middles:?}");
+    }
+
+    /// A frame goes on from the last one if that one was drawn: not after one
+    /// that failed, nor after one that never came.
+    #[test]
+    fn a_frame_after_a_lost_one_has_no_last_frame() {
+        use crate::engine::rendering::rendering_3d::{DrawnMesh, SkinningBackend, Vertex3D};
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut skinning = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+        let mut config = test_config(gpu.clone(), Vec::new());
+        config.palette_sync = skinning.sync().clone();
+        let mut rt = RenderThread::spawn(config);
+        let store = materials(&gpu, &wait_ready(&rt));
+        let geometry = gpu.geometry.add(&[Vertex3D::default(); 3], &[0, 1, 2]);
+        let geometry = geometry.expect("a mesh");
+        let mut has_last = |frame_number: u64, fails: bool| {
+            skinning.begin_frame(frame_number).expect("a free region");
+            let mut packet = empty_packet(&store, frame_number);
+            packet.palette = Some(skinning.end_frame());
+            if fails {
+                packet.meshes.push(DrawnMesh {
+                    geometry: geometry.clone(),
+                    mesh_index: 0,
+                    bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
+                    // More than the region holds.
+                    instance_count: 1 << 20,
+                });
+            }
+            assert!(rt.send(packet).is_ok());
+            let frame = rt.wait_frame_finished(frame_number);
+            frame.map(|frame| frame.counters.has_last_frame)
+        };
+        assert_eq!(has_last(0, false), Ok(0), "the first");
+        assert_eq!(has_last(1, false), Ok(1));
+        assert!(has_last(2, true).is_err());
+        assert_eq!(has_last(3, false), Ok(0), "after one that failed");
+        assert_eq!(has_last(4, false), Ok(1));
+        assert_eq!(has_last(6, false), Ok(0), "after one that never came");
+        assert_eq!(has_last(7, false), Ok(1));
+        rt.shutdown();
     }
 
     /// Every pass of the frame has a time, once and in the order it ran,

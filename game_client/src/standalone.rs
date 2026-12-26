@@ -6,6 +6,7 @@ use super::{game_setup, render_loop};
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::AnimationUpdateSystem;
+use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -598,7 +599,7 @@ impl StandaloneApp {
         cache: &TransformCache,
         width: f32,
         height: f32,
-    ) {
+    ) -> Option<hecs::Entity> {
         for (entity, (_transform, camera)) in world.query::<(&Transform, &Camera)>().iter() {
             if !camera.active {
                 continue;
@@ -614,8 +615,9 @@ impl StandaloneApp {
             renderer.camera_3d.near = camera.near;
             renderer.camera_3d.far = camera.far;
             renderer.camera_3d.set_viewport_size(width, height);
-            return;
+            return Some(entity);
         }
+        None
     }
 
     pub fn begin_frame(&mut self) {
@@ -810,19 +812,23 @@ impl StandaloneApp {
             return Ok(());
         }
 
-        {
+        let shot = {
             let tc = self
                 .game_world
                 .resource::<TransformCache>()
                 .expect("TransformCache resource missing");
-            Self::sync_camera_from_ecs(
+            let camera = Self::sync_camera_from_ecs(
                 &mut self.renderer,
                 self.game_world.hecs(),
                 tc,
                 size.width as f32,
                 size.height as f32,
             );
-        }
+            Shot {
+                world: self.game_world.shot(),
+                camera,
+            }
+        };
         if let Some((path, dt)) = &self.camera_path {
             let (from, to) = path.at(self.frame_number as f32 * dt);
             let to_render = |p: glam::Vec3| render_adapter::position_to_render(&p);
@@ -866,7 +872,10 @@ impl StandaloneApp {
             prepared.meshes,
             self.materials.table().clone(),
             light_data,
-            self.renderer.camera_3d.view(),
+            CameraView {
+                shot,
+                ..self.renderer.camera_3d.view()
+            },
             false,
             debug_draw_data,
             [size.width, size.height],

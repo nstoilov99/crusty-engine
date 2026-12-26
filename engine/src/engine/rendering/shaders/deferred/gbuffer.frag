@@ -5,6 +5,8 @@ layout(location = 0) in vec3 frag_world_normal;
 layout(location = 1) in vec2 frag_uv;
 layout(location = 2) in vec4 frag_world_tangent;
 layout(location = 3) flat in uint frag_material;
+layout(location = 4) in vec3 frag_on_screen;
+layout(location = 5) in vec3 frag_last_on_screen;
 
 // Every material there is (`material.rs`). An instance names its own.
 struct Material {
@@ -32,6 +34,7 @@ layout(location = 0) out vec4 out_normal;
 layout(location = 1) out vec4 out_albedo;
 layout(location = 2) out vec4 out_material;
 layout(location = 3) out vec4 out_emissive;
+layout(location = 4) out vec2 out_velocity;
 
 void main() {
     Material material = materials.data[frag_material];
@@ -53,4 +56,13 @@ void main() {
     out_albedo   = vec4(albedo_s.rgb, rough);
     out_material = vec4(metal, ao, 0.0, 1.0);
     out_emissive = vec4(material.emissive_factor, 0.0);
+
+    // What was behind the camera was nowhere on screen. The limit is what the
+    // half floats of the target hold.
+    vec2 moved = vec2(0.0);
+    if (frag_last_on_screen.z > 0.0) {
+        moved = frag_on_screen.xy / frag_on_screen.z -
+            frag_last_on_screen.xy / frag_last_on_screen.z;
+    }
+    out_velocity = clamp(moved, vec2(-65504.0), vec2(65504.0));
 }

@@ -26,9 +26,11 @@ use crate::engine::rendering::rendering_3d::gpu_cull::{
     CullView, DrawnMesh, GpuCull, IndirectDraws,
 };
 use crate::engine::rendering::rendering_3d::shadow::shadow_from_relative;
-use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
+use crate::engine::rendering::rendering_3d::skinning::{
+    InstanceData, SkinnedPaletteFrame, NO_LAST,
+};
 use crate::engine::rendering::rendering_3d::MaterialTable;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,7 +41,7 @@ use vulkano::command_buffer::{
     SubpassEndInfo,
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
-use vulkano::descriptor_set::DescriptorSet;
+use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
@@ -85,36 +87,39 @@ pub struct DeferredRenderer {
     /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
+    /// The camera of the last frame, unless the next one cannot go on from it.
+    last_camera: Option<CameraView>,
 }
 
+/// A buffer's address and the offset in it. The set keeps the buffer, so no
+/// other one gets its address.
+type BoundBuffer = (usize, u64);
+
 /// The set 0 of one mesh pass, for each ring slot:
-/// `{ palette region, frame uniforms, instance region, what the view sees }`.
+/// `{ palette region, frame uniforms, instance region, what the view sees }`,
+/// and for the camera's the palette and instance regions of the last frame.
 /// Rebuilt only when one of these is another buffer (growth): no per-frame
 /// descriptor allocation.
 #[derive(Default)]
 struct PassMeshSet {
-    /// (buffer ptr, byte offset) of the three that can change.
-    sets: [Option<([(usize, u64); 3], Arc<DescriptorSet>)>; FRAME_SLOTS],
+    /// The buffers in the set, by binding.
+    sets: [Option<(Vec<BoundBuffer>, Arc<DescriptorSet>)>; FRAME_SLOTS],
 }
 
 impl PassMeshSet {
-    /// This slot's (cached) set-0 descriptor set.
-    #[allow(clippy::too_many_arguments)]
+    /// This slot's (cached) set-0 descriptor set, with `buffers` at the
+    /// bindings from 0 on.
     fn bind(
         &mut self,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
         layout: Arc<vulkano::descriptor_set::layout::DescriptorSetLayout>,
         slot: usize,
-        region: &Subbuffer<[[f32; 16]]>,
-        instances: &Subbuffer<[InstanceData]>,
-        uniforms: &Subbuffer<FrameUniforms>,
-        visible: &Subbuffer<[u32]>,
+        buffers: &[&Subbuffer<[u8]>],
     ) -> Result<Arc<DescriptorSet>, Box<dyn std::error::Error>> {
-        let key = [
-            (Arc::as_ptr(region.buffer()) as usize, region.offset()),
-            (Arc::as_ptr(instances.buffer()) as usize, instances.offset()),
-            (Arc::as_ptr(visible.buffer()) as usize, visible.offset()),
-        ];
+        let key: Vec<BoundBuffer> = buffers
+            .iter()
+            .map(|b| (Arc::as_ptr(b.buffer()) as usize, b.offset()))
+            .collect();
         if let Some((cached, set)) = &self.sets[slot] {
             if *cached == key {
                 return Ok(set.clone());
@@ -123,12 +128,9 @@ impl PassMeshSet {
         let set = DescriptorSet::new(
             descriptor_set_allocator.clone(),
             layout,
-            [
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(0, region.clone()),
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(1, uniforms.clone()),
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(2, instances.clone()),
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(3, visible.clone()),
-            ],
+            (0..)
+                .zip(buffers)
+                .map(|(binding, &buffer)| WriteDescriptorSet::buffer(binding, buffer.clone())),
             [],
         )?;
         self.sets[slot] = Some((key, set.clone()));
@@ -184,6 +186,7 @@ impl MeshSetCache {
                 material: 0,
                 mesh: 0,
                 rank: 0,
+                last: NO_LAST,
             }],
         )?;
         Ok(Self {
@@ -646,6 +649,7 @@ impl DeferredRenderer {
             frame_uniforms,
             ssao_frame_sets,
             lighting_frame_sets,
+            last_camera: None,
         };
 
         // Populate every pass's descriptor sets / framebuffers (same loop
@@ -795,6 +799,8 @@ impl DeferredRenderer {
             return Ok(());
         }
 
+        self.last_camera = None;
+
         // Shared resources every pass samples from: recreate first.
         self.gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
         self.hdr_target = create_hdr_target(self.allocator.clone(), width, height)?;
@@ -837,10 +843,15 @@ impl DeferredRenderer {
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
-        let (region, instances, slot) = match palette {
+        let (region, instances, slot, last) = match palette {
             Some(p) => {
                 self.mesh_sets.saw_palette_frame = true;
-                (p.region.clone(), p.instances.clone(), p.slot)
+                (
+                    p.region.clone(),
+                    p.instances.clone(),
+                    p.slot,
+                    p.last.clone(),
+                )
             }
             None => {
                 // Tests/tools only — shipping hosts always send `Some`.
@@ -857,30 +868,41 @@ impl DeferredRenderer {
                     self.mesh_sets.identity_region.clone(),
                     self.mesh_sets.identity_instances.clone(),
                     self.mesh_sets.fallback_slot,
+                    None,
                 )
             }
         };
+        // Something has to be bound; nothing reads it without a last frame.
+        let (last_region, last_instances) =
+            last.unwrap_or_else(|| (region.clone(), instances.clone()));
         self.frame_uniforms.write(slot, uniforms)?;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
-        let uniforms = self.frame_uniforms.buffer(slot);
+        let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
+        let (region, instances) = (region.as_bytes(), instances.as_bytes());
         let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
             self.geometry_pass.layout().set_layouts()[0].clone(),
             slot,
-            &region,
-            &instances,
-            uniforms,
-            &draws.visible(CAMERA_VIEW),
+            &[
+                region,
+                uniforms,
+                instances,
+                draws.visible(CAMERA_VIEW).as_bytes(),
+                last_region.as_bytes(),
+                last_instances.as_bytes(),
+            ],
         )?;
         let shadow_set = self.mesh_sets.shadow.bind(
             &self.descriptor_set_allocator,
             self.shadow_pass.layout().set_layouts()[0].clone(),
             slot,
-            &region,
-            &instances,
-            uniforms,
-            &draws.visible(SHADOW_VIEW),
+            &[
+                region,
+                uniforms,
+                instances,
+                draws.visible(SHADOW_VIEW).as_bytes(),
+            ],
         )?;
         Ok(PreparedFrame {
             slot,
@@ -888,6 +910,12 @@ impl DeferredRenderer {
             geometry_set,
             shadow_set,
         })
+    }
+
+    /// The next frame does not follow the last one that was rendered: that one was
+    /// not shown, or one between them was not rendered.
+    pub fn forget_last_frame(&mut self) {
+        self.last_camera = None;
     }
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
@@ -911,6 +939,16 @@ impl DeferredRenderer {
 
         self.render_counters.reset();
 
+        let extent = self.gbuffer.framebuffer.extent();
+        let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
+        let last_camera = self
+            .last_camera
+            .replace(*camera)
+            .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()))
+            .map(|last| last.jittered(camera.jitter, render_size));
+        self.render_counters.has_last_frame = last_camera.is_some().into();
+        // Every pass, so that what they draw agrees with the depth.
+        let camera = &camera.jittered(camera.jitter, render_size);
         let camera_pos = camera.position;
         let view_proj = camera.view_projection();
         let shadow_direction =
@@ -944,7 +982,8 @@ impl DeferredRenderer {
             shadow_set,
         } = {
             crate::profile_scope!("cull");
-            let uniforms = FrameUniforms::new(camera, shadow_direction);
+            let uniforms =
+                FrameUniforms::new(camera, shadow_direction, last_camera.as_ref(), render_size);
             self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
         };
         if let Some(timer) = timer.as_deref_mut() {
@@ -1010,6 +1049,7 @@ impl DeferredRenderer {
             let gbuffer_albedo = graph.declare_virtual("gbuffer_albedo");
             let gbuffer_material = graph.declare_virtual("gbuffer_material");
             let gbuffer_emissive = graph.declare_virtual("gbuffer_emissive");
+            let gbuffer_velocity = graph.declare_virtual("gbuffer_velocity");
             let gbuffer_depth = graph.declare_virtual("gbuffer_depth");
             let target_res = graph.declare_virtual("target");
             let ssao_raw_res = graph.declare_virtual("ssao_raw");
@@ -1037,12 +1077,14 @@ impl DeferredRenderer {
                     for id in gbuffer_color {
                         b.write(id);
                     }
+                    b.write(gbuffer_velocity);
                     b.write(gbuffer_depth);
                 },
                 move |ctx| {
                     for id in gbuffer_color {
                         ctx.mark_write(id);
                     }
+                    ctx.mark_write(gbuffer_velocity);
                     ctx.mark_write(gbuffer_depth);
                     this.record_geometry_pass(
                         ctx.builder,
@@ -1355,6 +1397,7 @@ impl DeferredRenderer {
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 0.0].into()), // emissive
+                        Some([0.0, 0.0].into()),           // velocity
                         Some(SCENE_DEPTH_CLEAR.into()),
                     ],
                     ..RenderPassBeginInfo::framebuffer(self.gbuffer.framebuffer.clone())
@@ -2133,8 +2176,14 @@ impl Default for PostProcessingSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::rendering::rendering_3d::MaterialStore;
-    use glam::Vec2;
+    use crate::engine::camera::Camera3D;
+    use crate::engine::math::Aabb;
+    use crate::engine::rendering::common::GpuContext;
+    use crate::engine::rendering::render_thread::read_back;
+    use crate::engine::rendering::rendering_3d::{
+        create_cube, DrawList, GpuMesh, MaterialStore, SkinningBackend, Vertex3D,
+        PALETTE_RING_SLOTS,
+    };
 
     #[test]
     fn the_shaders_see_what_the_cpu_writes() {
@@ -2160,7 +2209,456 @@ mod tests {
         same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
             emissive_factor metallic_factor roughness_factor
             albedo normal metallic_roughness ao);
-        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material mesh rank);
+        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material mesh rank last);
+    }
+
+    /// A renderer with what it needs to draw a scene to a picture.
+    struct Stage {
+        gpu: Arc<GpuContext>,
+        renderer: DeferredRenderer,
+        materials: MaterialStore,
+        target: Arc<Image>,
+        skinning: SkinningBackend,
+        list: DrawList,
+        settings: PostProcessingSettings,
+        light: SceneLight,
+        frame: u64,
+    }
+
+    /// One mesh in the scene. An empty palette is a mesh that is not skinned.
+    #[derive(Clone, Copy)]
+    struct Thing<'a> {
+        entity: hecs::Entity,
+        mesh: &'a GpuMesh,
+        model: Mat4,
+        palette: &'a [Mat4],
+    }
+
+    const SIZE: [u32; 2] = [320, 180];
+
+    impl Stage {
+        fn new() -> Option<Self> {
+            let gpu = GpuContext::for_tests()?;
+            let renderer = DeferredRenderer::new(
+                gpu.device.clone(),
+                gpu.queue.clone(),
+                gpu.memory_allocator.clone(),
+                gpu.command_buffer_allocator.clone(),
+                gpu.descriptor_set_allocator.clone(),
+                SIZE[0],
+                SIZE[1],
+            )
+            .expect("renderer");
+            let materials = MaterialStore::new(gpu.clone(), renderer.pipelines().material_layout())
+                .expect("materials");
+            Some(Self {
+                target: Self::target(&gpu, SIZE),
+                skinning: SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings"),
+                list: DrawList::default(),
+                settings: PostProcessingSettings::default(),
+                light: SceneLight {
+                    directional_light_dir: [0.0, -1.0, 0.0],
+                    shadow_bias: 0.0,
+                    directional_light_color: [1.0; 3],
+                    directional_light_intensity: 1.0,
+                    ambient_color: [0.0; 3],
+                    ambient_intensity: 0.0,
+                    shadow_enabled: 0.0,
+                },
+                frame: 0,
+                gpu,
+                renderer,
+                materials,
+            })
+        }
+
+        fn target(gpu: &GpuContext, size: [u32; 2]) -> Arc<Image> {
+            Image::new(
+                gpu.memory_allocator.clone(),
+                ImageCreateInfo {
+                    format: Format::B8G8R8A8_SRGB,
+                    extent: [size[0], size[1], 1],
+                    usage: ImageUsage::COLOR_ATTACHMENT
+                        | ImageUsage::SAMPLED
+                        | ImageUsage::TRANSFER_SRC,
+                    ..Default::default()
+                },
+                AllocationCreateInfo::default(),
+            )
+            .expect("target")
+        }
+
+        fn mesh(&self, vertices: &[Vertex3D], indices: &[u32]) -> GpuMesh {
+            let bounds = Aabb::from_points(vertices.iter().map(|v| v.position.into()));
+            let radius = bounds.max.distance(bounds.min) / 2.0;
+            let center = (bounds.max + bounds.min) / 2.0;
+            GpuMesh::new(
+                &self.gpu.geometry,
+                vertices,
+                indices,
+                center,
+                radius,
+                bounds.min,
+                bounds.max,
+            )
+            .expect("a mesh")
+        }
+
+        /// Cubes of 1 m in one mesh, each at a place and moved by a joint.
+        fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
+            let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+            for &(at, joint) in cubes {
+                let (cube, cube_indices) = create_cube();
+                indices.extend(cube_indices.iter().map(|i| i + vertices.len() as u32));
+                vertices.extend(cube.into_iter().map(|v| Vertex3D {
+                    position: (Vec3::from(v.position) + at).into(),
+                    joint_indices: [joint, 0, 0, 0],
+                    joint_weights: [1.0, 0.0, 0.0, 0.0],
+                    ..v
+                }));
+            }
+            self.mesh(&vertices, &indices)
+        }
+
+        /// Draws a frame and waits for it.
+        fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
+            use vulkano::sync::GpuFuture;
+            self.gpu.geometry.upload().expect("uploaded");
+            self.skinning.begin_frame(self.frame).expect("a region");
+            for (index, thing) in things.iter().enumerate() {
+                let palette_base = self
+                    .skinning
+                    .write_palette(index as u64, self.frame, thing.palette)
+                    .expect("a palette");
+                // The same mesh has the same index, whatever comes before it.
+                let mesh_index = things
+                    .iter()
+                    .position(|t| std::ptr::eq(t.mesh, thing.mesh))
+                    .expect("itself at least");
+                self.list.start_entity(thing.entity, thing.palette.len());
+                self.list.add(
+                    mesh_index,
+                    thing.mesh,
+                    thing.model.to_cols_array_2d(),
+                    palette_base,
+                    0,
+                );
+            }
+            self.skinning
+                .write_instances(self.list.instances())
+                .expect("written");
+            let commands = self
+                .renderer
+                .render(
+                    &self.list.take_meshes(),
+                    self.materials.table(),
+                    &self.light,
+                    RenderTarget::Texture {
+                        image: self.target.clone(),
+                    },
+                    false,
+                    camera,
+                    &DebugDrawData::empty(),
+                    &self.settings,
+                    &[],
+                    Some(&self.skinning.end_frame()),
+                    None,
+                )
+                .expect("recorded")
+                .commands;
+            vulkano::sync::now(self.gpu.device.clone())
+                .then_execute(self.gpu.queue.clone(), commands)
+                .expect("submitted")
+                .then_signal_fence_and_flush()
+                .expect("flushed")
+                .wait(None)
+                .expect("drawn");
+            let fence_slot = (self.frame % PALETTE_RING_SLOTS as u64) as usize;
+            self.skinning.sync().mark_done(fence_slot, self.frame);
+            self.frame += 1;
+        }
+
+        fn depth(&self) -> Vec<f32> {
+            let depth = read_back(&self.gpu, self.renderer.gbuffer.depth.image());
+            bytemuck::pod_collect_to_vec(&depth.expect("depth"))
+        }
+
+        fn velocity(&self) -> Vec<Vec2> {
+            let half = |bits: u16| {
+                let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+                let size = match exponent {
+                    0 => mantissa * 2f32.powi(-24),
+                    _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
+                };
+                if bits >> 15 == 1 {
+                    -size
+                } else {
+                    size
+                }
+            };
+            let velocity = read_back(&self.gpu, self.renderer.gbuffer.velocity.image());
+            let velocity: Vec<[u16; 2]> = bytemuck::pod_collect_to_vec(&velocity.expect("read"));
+            velocity
+                .into_iter()
+                .map(|[x, y]| Vec2::new(half(x), half(y)))
+                .collect()
+        }
+
+        fn picture(&self) -> Vec<[u8; 4]> {
+            let picture = read_back(&self.gpu, &self.target).expect("the picture");
+            bytemuck::pod_collect_to_vec(&picture)
+        }
+    }
+
+    /// Far from the origin, where a world position has no digits to spare.
+    const PLACE: Vec3 = Vec3::new(3000.0, 50.0, -2000.0);
+
+    /// Looks at [`PLACE`] from 10 m away; a metre there is about 22 pixels.
+    fn front() -> Camera3D {
+        let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+        (camera.position, camera.target) = (PLACE + Vec3::Z * 10.0, PLACE);
+        camera
+    }
+
+    fn some_entities<const N: usize>() -> [hecs::Entity; N] {
+        let mut world = hecs::World::new();
+        std::array::from_fn(|_| world.spawn(()))
+    }
+
+    /// Where the CPU puts a point of a mesh on screen, in pixels.
+    fn on_screen(camera: &Camera3D, model: Mat4, point: Vec3) -> Vec2 {
+        let mut rotation = camera.view_matrix();
+        rotation.w_axis = Vec4::W;
+        let relative = model.transform_vector3(point) + (model.w_axis.truncate() - camera.position);
+        let ndc = (camera.projection_matrix() * rotation).project_point3(relative);
+        (ndc.truncate() + 1.0) / 2.0 * Vec2::new(SIZE[0] as f32, SIZE[1] as f32)
+    }
+
+    #[test]
+    fn a_pixel_has_the_velocity_of_the_point_it_shows() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        // A body, and an arm beside it.
+        let figure = stage.cubes(&[(Vec3::ZERO, 0), (Vec3::X * 1.5, 1)]);
+        let at = Mat4::from_translation(PLACE);
+        let turned = at * Mat4::from_translation(Vec3::new(1.5, -0.7, 1.0));
+        let turned = turned * Mat4::from_rotation_y(0.3) * Mat4::from_scale(Vec3::splat(1.3));
+        let rest = [Mat4::IDENTITY; 2];
+        let arm_up = [Mat4::IDENTITY, Mat4::from_translation(Vec3::Y * 0.8)];
+        let mut beside = front();
+        beside.position += Vec3::new(0.6, 0.5, 1.0);
+        beside.target += Vec3::new(1.2, 0.0, 0.0);
+
+        // The mesh, where it is and how its joints are in both frames, the
+        // cameras, and the middle of a face that is seen, with its joint.
+        type Case<'a> = (
+            &'a str,
+            &'a GpuMesh,
+            [(Mat4, &'a [Mat4]); 2],
+            [Camera3D; 2],
+            Vec3,
+            usize,
+            bool,
+        );
+        let body = Vec3::Z * 0.5;
+        let arm = Vec3::new(1.5, 0.0, 0.5);
+        let cases: [Case; 4] = [
+            (
+                "a moving box",
+                &cube,
+                [(at, &[]), (turned, &[])],
+                [front(), front()],
+                body,
+                0,
+                true,
+            ),
+            (
+                "a raised arm",
+                &figure,
+                [(at, &rest), (at, &arm_up)],
+                [front(), front()],
+                arm,
+                1,
+                true,
+            ),
+            (
+                "the body it is on",
+                &figure,
+                [(at, &rest), (at, &arm_up)],
+                [front(), front()],
+                body,
+                0,
+                false,
+            ),
+            (
+                "a moving camera",
+                &cube,
+                [(at, &[]), (at, &[])],
+                [front(), beside],
+                body,
+                0,
+                true,
+            ),
+        ];
+        let [entity] = some_entities();
+        for (what, mesh, places, cameras, middle, joint, moves) in cases {
+            for (camera, (model, palette)) in cameras.iter().zip(places) {
+                let thing = Thing {
+                    entity,
+                    mesh,
+                    model,
+                    palette,
+                };
+                stage.draw(&camera.view(), &[thing]);
+            }
+            let velocity = stage.velocity();
+            for corner in [
+                Vec3::ZERO,
+                Vec3::new(0.3, 0.3, 0.0),
+                Vec3::new(-0.3, 0.2, 0.0),
+            ] {
+                let [last, now] = [0, 1].map(|frame: usize| {
+                    let (model, palette) = places[frame];
+                    let bone = palette.get(joint).copied().unwrap_or(Mat4::IDENTITY);
+                    on_screen(
+                        &cameras[frame],
+                        model,
+                        bone.transform_point3(middle + corner),
+                    )
+                });
+                let moved = now - last;
+                assert_eq!(moved.length() > 8.0, moves, "{what}: {moved}");
+                let pixel = now.as_uvec2();
+                let there = velocity[(pixel.y * SIZE[0] + pixel.x) as usize];
+                assert!(
+                    (there - moved).length() < 0.5,
+                    "{what}: {there}, not {moved}"
+                );
+            }
+            // The next case is another scene.
+            stage.renderer.forget_last_frame();
+        }
+    }
+
+    /// Each time something moves, so a velocity would show.
+    #[test]
+    fn what_has_no_last_frame_has_no_velocity() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [entity, other, late] = some_entities();
+        let mut camera = front().view();
+        let mut offset = 0.0;
+        let mut moves = move |stage: &mut Stage, camera: &CameraView, entities: &[hecs::Entity]| {
+            offset += 0.5;
+            let thing = |(row, &entity): (usize, &hecs::Entity)| Thing {
+                entity,
+                mesh: &cube,
+                model: Mat4::from_translation(PLACE + Vec3::new(offset, row as f32 * 1.5, 0.0)),
+                palette: &[],
+            };
+            let things: Vec<_> = entities.iter().enumerate().map(thing).collect();
+            stage.draw(camera, &things);
+            assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
+            // By pixel: which moved, and that the frame says so.
+            let velocity = stage.velocity();
+            let any = velocity.iter().any(|v| *v != Vec2::ZERO);
+            let has_last = stage.renderer.render_counters().has_last_frame;
+            assert!(has_last == 1 || !any);
+            // Of the rows of the picture, the ones in which something moves.
+            let rows = velocity.chunks(SIZE[0] as usize);
+            let moving = rows.map(|row| row.iter().any(|v| *v != Vec2::ZERO));
+            (has_last, moving.collect::<Vec<bool>>())
+        };
+        let still = |(has_last, rows): &(u32, Vec<bool>)| *has_last == 0 && !rows.contains(&true);
+        let both = [entity, other];
+
+        assert!(still(&moves(&mut stage, &camera, &both)), "the first frame");
+        let (has_last, usual) = moves(&mut stage, &camera, &both);
+        assert!(has_last == 1 && usual.contains(&true), "then they move");
+
+        camera.shot.camera = Some(other);
+        assert!(still(&moves(&mut stage, &camera, &both)), "another camera");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+        camera.shot.world += 1;
+        assert!(still(&moves(&mut stage, &camera, &both)), "another world");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+
+        stage.renderer.resize(SIZE[0], 200).expect("resized");
+        stage.renderer.resize(SIZE[0], SIZE[1]).expect("resized");
+        assert!(still(&moves(&mut stage, &camera, &both)), "another size");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+        stage.renderer.forget_last_frame();
+        assert!(still(&moves(&mut stage, &camera, &both)), "a lost frame");
+
+        // A new one in the upper row; the lower one goes on.
+        let (has_last, rows) = moves(&mut stage, &camera, &[entity, late]);
+        assert_eq!(has_last, 1);
+        let first = rows.iter().position(|moving| *moving);
+        let (upper, lower) = usual.split_at(first.expect("the lower one moves"));
+        assert!(upper.contains(&true) && lower.contains(&true));
+    }
+
+    #[test]
+    fn a_jitter_of_one_pixel_moves_the_picture_by_one_pixel() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        stage.settings = PostProcessingSettings {
+            bloom_enabled: false,
+            ..Default::default()
+        };
+        stage.light.directional_light_dir = Vec3::new(-0.4, -1.0, -0.6).normalize().into();
+        stage.light.shadow_bias = 0.005;
+        stage.light.shadow_enabled = 1.0;
+        stage.light.ambient_color = [0.2; 3];
+        stage.light.ambient_intensity = 1.0;
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [ground, low, high] = some_entities();
+        let thing = |entity, at: Vec3, size: Vec3| Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE + at)
+                * Mat4::from_rotation_y(0.5)
+                * Mat4::from_scale(size),
+            palette: &[],
+        };
+        let things = [
+            thing(ground, Vec3::Y * -2.0, Vec3::new(12.0, 0.5, 12.0)),
+            thing(low, Vec3::new(-1.0, -1.0, 0.0), Vec3::ONE),
+            thing(high, Vec3::new(1.0, 0.5, 1.0), Vec3::new(0.7, 2.0, 0.7)),
+        ];
+        let mut camera = front();
+        camera.position += Vec3::new(1.0, 3.0, 0.0);
+        let mut camera = camera.view();
+        stage.draw(&camera, &things);
+        let plain = stage.picture();
+        assert!(plain.iter().any(|p| *p != plain[0]), "there is a picture");
+
+        let [width, height] = SIZE.map(|n| n as usize);
+        for (x, y) in [(1, 0), (0, 1)] {
+            camera.jitter = Vec2::new(x as f32, y as f32);
+            stage.draw(&camera, &things);
+            assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
+            assert!(stage.velocity().iter().all(|v| *v == Vec2::ZERO));
+            let picture = stage.picture();
+            // All but the border.
+            let shown = (y..height).flat_map(|row| (x..width).map(move |column| (row, column)));
+            let off = |(row, column): &(usize, usize)| {
+                let now = picture[row * width + column];
+                let before = plain[(row - y) * width + column - x];
+                now.iter().zip(before).any(|(a, b)| a.abs_diff(b) > 2)
+            };
+            let off = shown.filter(off).count();
+            assert!(
+                off * 2000 <= width * height,
+                "{x}, {y}: {off} pixels differ"
+            );
+            assert_ne!(picture, plain);
+        }
     }
 
     /// What M14.2 promises: positions rebuilt from the depth target, with the
@@ -2169,53 +2667,15 @@ mod tests {
     /// that a loss of precision shows before it reaches the limit.
     #[test]
     fn a_position_rebuilt_from_depth_is_on_its_surface() {
-        use crate::engine::camera::Camera3D;
-        use crate::engine::rendering::common::GpuContext;
-        use crate::engine::rendering::render_thread::read_back;
-        use crate::engine::rendering::rendering_3d::Vertex3D;
         use glam::Vec4Swizzles;
-        use vulkano::sync::GpuFuture;
 
-        const SIZE: [u32; 2] = [320, 180];
-        let Some(gpu) = GpuContext::for_tests() else {
+        let Some(mut stage) = Stage::new() else {
             return;
         };
-        let mut renderer = DeferredRenderer::new(
-            gpu.device.clone(),
-            gpu.queue.clone(),
-            gpu.memory_allocator.clone(),
-            gpu.command_buffer_allocator.clone(),
-            gpu.descriptor_set_allocator.clone(),
-            SIZE[0],
-            SIZE[1],
-        )
-        .expect("renderer");
-        let materials = MaterialStore::new(gpu.clone(), renderer.pipelines().material_layout())
-            .expect("materials");
-        let target = Image::new(
-            gpu.memory_allocator.clone(),
-            ImageCreateInfo {
-                format: Format::B8G8R8A8_SRGB,
-                extent: [SIZE[0], SIZE[1], 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )
-        .expect("target");
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
         camera.position = Vec3::new(3.0, 2.0, 7.0);
         camera.target = camera.position + Vec3::new(0.3, -0.1, -1.0);
         let camera = camera.view();
-        let light = SceneLight {
-            directional_light_dir: [0.0, -1.0, 0.0],
-            shadow_bias: 0.0,
-            directional_light_color: [1.0; 3],
-            directional_light_intensity: 1.0,
-            ambient_color: [0.0; 3],
-            ambient_intensity: 0.0,
-            shadow_enabled: 0.0,
-        };
         let ahead = camera.position + Vec3::new(0.3, -0.1, -1.0).normalize() * 500.0;
 
         const RIGID: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
@@ -2235,53 +2695,25 @@ mod tests {
                 joint_weights,
                 ..Default::default()
             };
-            let vertices = vec![
+            let vertices = [
                 corner(-1.0, -1.0),
                 corner(1.0, -1.0),
                 corner(1.0, 1.0),
                 corner(-1.0, 1.0),
             ];
-            let mesh = DrawnMesh {
-                geometry: gpu
-                    .geometry
-                    .add(&vertices, &[0, 1, 2, 0, 2, 3])
-                    .expect("a mesh"),
-                mesh_index: 0,
-                bounds: crate::engine::math::Aabb::from_points(
-                    vertices.iter().map(|v| v.position.into()),
-                ),
-                instance_count: 1,
+            let mesh = stage.mesh(&vertices, &[0, 1, 2, 0, 2, 3]);
+            let [entity] = some_entities();
+            let thing = Thing {
+                entity,
+                mesh: &mesh,
+                model: Mat4::IDENTITY,
+                palette: &[],
             };
-            gpu.geometry.upload().expect("uploaded");
-            let commands = renderer
-                .render(
-                    &[mesh],
-                    materials.table(),
-                    &light,
-                    RenderTarget::Texture {
-                        image: target.clone(),
-                    },
-                    false,
-                    &camera,
-                    &DebugDrawData::empty(),
-                    &PostProcessingSettings::default(),
-                    &[],
-                    None,
-                    None,
-                )
-                .expect("recorded")
-                .commands;
-            vulkano::sync::now(gpu.device.clone())
-                .then_execute(gpu.queue.clone(), commands)
-                .expect("submitted")
-                .then_signal_fence_and_flush()
-                .expect("flushed")
-                .wait(None)
-                .expect("drawn");
-            let depth = read_back(&gpu, renderer.gbuffer.depth.image()).expect("depth");
-            let depth: Vec<f32> = bytemuck::pod_collect_to_vec(&depth);
+            stage.draw(&camera, &[thing]);
+            let depth = stage.depth();
 
-            let uniforms = FrameUniforms::new(&camera, None);
+            let size = Vec2::new(SIZE[0] as f32, SIZE[1] as f32);
+            let uniforms = FrameUniforms::new(&camera, None, None, size);
             let relative_from_clip = Mat4::from_cols_array_2d(&uniforms.relative_from_clip);
             let surface = ahead - camera.position;
             let (mut seen, mut worst) = (0, 0.0f32);

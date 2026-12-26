@@ -19,6 +19,7 @@ use super::events::{EntityDeleted, EntitySpawned, Event, EventStorage};
 use super::resources::{EditorState, Resources, Time};
 use super::schedule::Schedule;
 use hecs::Entity;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Central game world containing all ECS data.
 pub struct GameWorld {
@@ -32,6 +33,7 @@ pub struct GameWorld {
     /// [`take_hierarchy_changed`] and call
     /// `TransformCache::request_full_propagation()` when it's set.
     hierarchy_changed: bool,
+    shot: u64,
 }
 
 impl GameWorld {
@@ -48,6 +50,7 @@ impl GameWorld {
             command_buffer: CommandBuffer::new(),
             change_ticks: ChangeTicks::new(),
             hierarchy_changed: false,
+            shot: next_shot(),
         }
     }
 
@@ -300,6 +303,20 @@ impl GameWorld {
         std::mem::replace(&mut self.hierarchy_changed, false)
     }
 
+    // === Camera cuts ===
+
+    /// Another number for each world, and after each [`cut`](Self::cut).
+    pub fn shot(&self) -> u64 {
+        self.shot
+    }
+
+    /// The next picture has nothing to do with the last one: the world has other
+    /// contents, or the camera jumps. What the renderer keeps from one frame to
+    /// the next starts again.
+    pub fn cut(&mut self) {
+        self.shot = next_shot();
+    }
+
     // === Transient state reset ===
 
     /// Reset all transient ECS state (commands, events, change ticks).
@@ -321,6 +338,11 @@ impl GameWorld {
     pub fn prune_change_ticks(&mut self, max_age: u64) {
         self.change_ticks.prune(max_age);
     }
+}
+
+fn next_shot() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Default for GameWorld {

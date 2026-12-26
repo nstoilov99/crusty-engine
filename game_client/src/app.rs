@@ -11,6 +11,7 @@ use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
+use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
@@ -1715,13 +1716,16 @@ impl App {
                 let Some(entity) = self.editor.scene.selection.primary() else {
                     return;
                 };
-                if let Ok(transform) = self.core.game_world.hecs().get::<&Transform>(entity) {
+                let world = self.core.game_world.hecs();
+                let transform = world.get::<&Transform>(entity).map(|t| *t);
+                if let Ok(transform) = transform {
                     let center = glam::Vec3::new(
                         transform.position.x,
                         transform.position.y,
                         transform.position.z,
                     );
                     self.editor.viewport.camera.focus_on(center, 2.0);
+                    self.core.game_world.cut();
                 }
             }
             EditorAction::FindEntityByName => {
@@ -2596,8 +2600,12 @@ impl App {
             self.editor.ui.icons_loaded = true;
         }
 
+        let mut shot = Shot {
+            world: self.core.game_world.shot(),
+            camera: None,
+        };
         if self.play_mode() != PlayMode::Edit {
-            self.sync_camera_from_ecs();
+            shot.camera = self.sync_camera_from_ecs();
         }
 
         self.core.renderer.camera_3d.position = self.editor.viewport.camera.position;
@@ -4925,6 +4933,7 @@ impl App {
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
         }
+        packet.camera.shot = shot;
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {
@@ -8018,8 +8027,8 @@ impl App {
     }
 
     /// Syncs the editor camera from the first active ECS Camera entity,
-    /// matching the standalone build's behavior exactly.
-    fn sync_camera_from_ecs(&mut self) {
+    /// matching the standalone build's behavior exactly, and returns that entity.
+    fn sync_camera_from_ecs(&mut self) -> Option<hecs::Entity> {
         let (vp_w, vp_h) = self.editor.viewport.size;
         let world = self.core.game_world.hecs();
         let cache = self
@@ -8050,8 +8059,9 @@ impl App {
                 .viewport
                 .camera
                 .set_viewport_size(vp_w as f32, vp_h as f32);
-            return;
+            return Some(entity);
         }
+        None
     }
 
     /// Selected entities minus any whose ancestor is also selected —

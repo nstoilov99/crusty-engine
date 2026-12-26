@@ -100,8 +100,8 @@ pub fn prepare_mesh_data(
     let bench = crate::bench::render_hooks_enabled();
 
     let meshes = asset_manager.meshes.read();
-    // Claim this frame's ring region (blocks until frame N-4 — the region's
-    // previous occupant — is marked done via fence reclaim or guard).
+    // Claim this frame's ring region (blocks until the frames that read it are
+    // marked done via fence reclaim or guard).
     skinning.begin_frame(frame_number)?;
 
     // Palette writes happen here, in entity iteration order: the ring's upload
@@ -135,6 +135,7 @@ pub fn prepare_mesh_data(
         // meshes, or a failed write — mesh renders in bind pose). The entity
         // key + palette revision let the backend skip re-copying a palette
         // the region already holds (P4 upload gate for throttled skeletons).
+        let mut bones = 0;
         let palette_base = if let Some(skel) = skeleton.filter(|s| !s.palette.is_empty()) {
             // Task 41.5 bench hook (moved here from the old per-entity
             // descriptor upload): count = skeletons written this frame,
@@ -145,7 +146,10 @@ pub fn prepare_mesh_data(
                 skel.revision,
                 &skel.palette,
             ) {
-                Ok(base) => base,
+                Ok(base) => {
+                    bones = skel.palette.len();
+                    base
+                }
                 Err(_) => {
                     warn_once_per_path("palette ring write for", &mesh_renderer.mesh_path);
                     0
@@ -159,6 +163,7 @@ pub fn prepare_mesh_data(
             0
         };
 
+        draw_list.start_entity(entity, bones);
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
                 if let Some(hashes) = &mut hashes {
@@ -187,7 +192,11 @@ pub fn prepare_mesh_data(
     });
     let written = skinning.write_instances(draw_list.instances());
     let meshes = draw_list.take_meshes();
-    written?;
+    if let Err(e) = written {
+        // The list would take this frame for the last one the ring has.
+        *draw_list = DrawList::default();
+        return Err(e);
+    }
     Ok(PreparedMeshes {
         meshes,
         palette: skinning.end_frame(),

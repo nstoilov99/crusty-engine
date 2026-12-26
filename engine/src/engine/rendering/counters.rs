@@ -40,6 +40,10 @@ pub struct RenderCounters {
     /// Bytes of the buffers and images the engine holds on the GPU.
     #[serde(default)]
     pub gpu_memory_bytes: u64,
+    /// 1 if the frame's velocities go on from the last frame, 0 if nothing is
+    /// known of that and they are all zero.
+    #[serde(default)]
+    pub has_last_frame: u32,
 }
 
 impl RenderCounters {
@@ -63,6 +67,7 @@ impl RenderCounters {
             "shadow_triangles" => self.shadow_triangles.into(),
             "visible_fingerprint" => self.visible_fingerprint,
             "gpu_memory_bytes" => self.gpu_memory_bytes,
+            "has_last_frame" => self.has_last_frame.into(),
             _ => return None,
         })
     }
@@ -115,6 +120,7 @@ mod tests {
             shadow_triangles: 10,
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
+            has_last_frame: 11,
         };
         let RenderCounters {
             draw_calls,
@@ -129,6 +135,7 @@ mod tests {
             shadow_triangles,
             visible_fingerprint,
             gpu_memory_bytes,
+            has_last_frame,
         } = counters.clone();
         for (name, value) in [
             ("draw_calls", u64::from(draw_calls)),
@@ -143,6 +150,7 @@ mod tests {
             ("shadow_triangles", shadow_triangles.into()),
             ("visible_fingerprint", visible_fingerprint),
             ("gpu_memory_bytes", gpu_memory_bytes),
+            ("has_last_frame", has_last_frame.into()),
         ] {
             assert_eq!(counters.get(name), Some(value), "{name}");
         }

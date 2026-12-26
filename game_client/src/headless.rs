@@ -849,10 +849,11 @@ mod tests {
             shadow_triangles: 10,
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
+            has_last_frame: 11,
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 12);
+        assert_eq!(fields.len(), 13);
         for (name, value) in fields {
             assert_eq!(counters.get(name), value.as_u64(), "{name}");
         }
@@ -910,7 +911,7 @@ mod tests {
             "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
             "        \"shadow_instances\": 20,\n        \"shadow_triangles\": 0,\n",
             "        \"visible_fingerprint\": 18446744073709551615,\n",
-            "        \"gpu_memory_bytes\": 5000000000\n      }\n    },\n",
+            "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
@@ -918,7 +919,7 @@ mod tests {
             "        \"shadow_direct_draws\": 0,\n        \"shadow_indirect_draws\": 0,\n",
             "        \"shadow_instances\": 0,\n        \"shadow_triangles\": 0,\n",
             "        \"visible_fingerprint\": 0,\n",
-            "        \"gpu_memory_bytes\": 0\n      }\n    }\n",
+            "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",
         );

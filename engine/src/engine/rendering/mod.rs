@@ -37,8 +37,8 @@ pub mod rendering_3d {
     pub use mesh_manager::{GpuMesh, MeshManager};
     pub use shadow::*;
     pub use skinning::{
-        InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, PALETTE_RING_REGIONS,
-        PALETTE_RING_SLOTS,
+        InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, NO_LAST,
+        PALETTE_RING_REGIONS, PALETTE_RING_SLOTS,
     };
     pub use vertex::Vertex3D;
 }
