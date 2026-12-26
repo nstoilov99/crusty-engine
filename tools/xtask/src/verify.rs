@@ -57,14 +57,15 @@ struct Capture {
 /// Where one scenario's captures and goldens are.
 struct Dirs {
     out: PathBuf,
-    /// Another scenario's, for one that is compared with that.
+    /// Its own, or those of the scenario its `golden` names, which are
+    /// never written.
     golden: PathBuf,
     /// What the renderer drew before M14. Most scenarios have none.
     pre_m14: PathBuf,
 }
 
-/// How far M14 may move an image: what `crusty-gui`'s snapshots allow. A
-/// wider one is the owner's decision.
+/// How far M14 may move an image (`docs/roadmap/ROADMAP.md` ▸ M14, *Golden
+/// tolerance*). Not shared with other tests: only the owner may widen it.
 const PRE_M14_TOLERANCE: Tolerance = Tolerance {
     channel: 2,
     fraction: 0.0005,

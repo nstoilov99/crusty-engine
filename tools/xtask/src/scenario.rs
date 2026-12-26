@@ -35,7 +35,8 @@ pub struct Scenario {
     /// A quality preset (`--preset`), by its name in `presets/`.
     #[serde(default)]
     pub preset: Option<String>,
-    /// More arguments for the client, as they are.
+    /// More arguments for the client, as they are. Not for what has a field
+    /// here.
     #[serde(default)]
     pub args: Vec<String>,
     /// Images must match exactly unless this says otherwise.
@@ -50,6 +51,18 @@ pub struct Scenario {
     #[serde(default)]
     pub golden: Option<String>,
 }
+
+/// The flags that [`Scenario::client_args`] sets.
+const OWN_FLAGS: [&str; 8] = [
+    "--headless",
+    "--scene",
+    "--frames",
+    "--size",
+    "--preset",
+    "--capture-frames",
+    "--capture",
+    "--replay",
+];
 
 impl Scenario {
     /// The client's arguments for this run, capturing into `out`.
@@ -127,6 +140,10 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
             return Err(format!(
                 "scenario {name} needs a size or a preset, and not both"
             ));
+        }
+        let own = |arg: &&String| OWN_FLAGS.contains(&arg.split('=').next().unwrap_or_default());
+        if let Some(arg) = scenario.args.iter().find(own) {
+            return Err(format!("scenario {name}: {arg} has a field of its own"));
         }
         if let Some(other) = &scenario.golden {
             let has_its_own = |s: &&Scenario| s.name == *other && s.golden.is_none();
@@ -256,6 +273,12 @@ mod tests {
             with(|s| (s.name, s.preset) = ("b".into(), Some("floor".into()))).contains("not both")
         );
         assert!(with(|s| (s.name, s.golden) = ("b".into(), Some("c".into()))).contains("of c"));
+        for arg in ["--size", "--frames=9"] {
+            let mut changed = scenario.clone();
+            changed.args = vec![arg.into(), "1".into()];
+            let refused = validate(&[changed]).expect_err("refused");
+            assert!(refused.contains("field of its own"), "{refused}");
+        }
         // One that is compared with itself has no golden either.
         assert!(with(|s| (s.name, s.golden) = ("b".into(), Some("b".into()))).contains("of b"));
 
