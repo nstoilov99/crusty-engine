@@ -13,7 +13,7 @@ use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
-use vulkano::command_buffer::allocator::CommandBufferAllocator;
+use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
     AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, CopyBufferInfoTyped,
     PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
@@ -53,9 +53,11 @@ impl GpuBlocks {
         usage: BufferUsage,
         len: u32,
     ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
-        let usage = usage | BufferUsage::TRANSFER_DST;
-        // The tests read the blocks back.
-        let usage = usage | BufferUsage::TRANSFER_SRC;
+        let mut usage = usage | BufferUsage::TRANSFER_DST;
+        if cfg!(test) {
+            // The tests read the blocks back.
+            usage |= BufferUsage::TRANSFER_SRC;
+        }
         Ok(Buffer::new_slice(
             self.0.clone(),
             BufferCreateInfo {
@@ -86,23 +88,24 @@ impl MeshGeometry {
         self.range.index_count
     }
 
-    /// The GPU has the mesh. A preview asks, because it may be submitted before
-    /// the frame that uploads it; a frame uploads what it draws.
+    /// The GPU has the mesh. A frame uploads what it draws, so only a pass
+    /// submitted outside the render thread, a preview, has to ask
+    /// (`MeshPreviewRenderer::render` does).
     pub fn is_uploaded(&self) -> bool {
         self.uploaded.load(Ordering::Acquire)
     }
 
-    /// Records the draw. `bound` is the block that `builder` has bound, `None`
-    /// at the start of a pass.
+    /// Records the draw. `bound` is what `builder` has bound so far: a fresh
+    /// [`BoundBlock`] at the start of a pass.
     pub fn draw(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        bound: &mut Option<u32>,
+        bound: &mut BoundBlock,
         instance_count: u32,
         first_instance: u32,
     ) -> Result<(), Box<dyn Error>> {
         let range = &self.range;
-        if bound.replace(range.block_number) != Some(range.block_number) {
+        if bound.0.replace(range.block_number) != Some(range.block_number) {
             builder
                 .bind_vertex_buffers(0, range.block.vertices.clone())?
                 .bind_index_buffer(range.block.indices.clone())?;
@@ -121,6 +124,15 @@ impl MeshGeometry {
         Ok(())
     }
 }
+
+/// The block whose vertex and index buffers a command buffer has bound, so
+/// that [`MeshGeometry::draw`] binds only when the block changes.
+///
+/// Start every pass with a new one, and start over after any other
+/// `bind_vertex_buffers` or `bind_index_buffer` in the same pass: with a
+/// stale one, the next mesh draws from the wrong block and nothing says so.
+#[derive(Default)]
+pub struct BoundBlock(Option<u32>);
 
 /// A mesh that waits to be copied. `mesh` is weak: one that is gone by then is
 /// not copied, so it cannot overwrite the mesh that got its place.
@@ -144,17 +156,27 @@ struct Uploads {
     running: Vec<Running>,
 }
 
+/// The copies go to one queue: the fences, and the rule that later submissions
+/// see them ([`submit`]), hold on that queue alone.
 pub struct GeometryStore {
     allocator: Arc<GpuAllocator>,
+    queue: Arc<Queue>,
+    commands: Arc<StandardCommandBufferAllocator>,
     pool: Arc<GeometryPool<GpuBlocks>>,
     uploads: Mutex<Uploads>,
 }
 
 impl GeometryStore {
-    pub fn new(allocator: Arc<GpuAllocator>) -> Self {
+    pub fn new(
+        allocator: Arc<GpuAllocator>,
+        queue: Arc<Queue>,
+        commands: Arc<StandardCommandBufferAllocator>,
+    ) -> Self {
         Self {
             pool: GeometryPool::new(GpuBlocks(allocator.clone()), BLOCK_SIZE),
             allocator,
+            queue,
+            commands,
             uploads: Mutex::default(),
         }
     }
@@ -206,11 +228,7 @@ impl GeometryStore {
     /// Copies the meshes that wait. The render thread calls it before it
     /// submits a frame, which may then draw every mesh its packet holds. After
     /// an error they still wait.
-    pub fn upload(
-        &self,
-        queue: &Arc<Queue>,
-        commands: Arc<dyn CommandBufferAllocator>,
-    ) -> Result<(), Box<dyn Error>> {
+    pub fn upload(&self) -> Result<(), Box<dyn Error>> {
         self.finish_uploads();
         let mut uploads = self.lock();
         let copies: Vec<(Arc<MeshGeometry>, Waiting)> = std::mem::take(&mut uploads.waiting)
@@ -220,7 +238,7 @@ impl GeometryStore {
         if copies.is_empty() {
             return Ok(());
         }
-        match submit(&copies, queue, commands) {
+        match submit(&copies, &self.queue, self.commands.clone()) {
             Ok(done) => {
                 uploads.running.push(Running { done, copies });
                 Ok(())
@@ -254,12 +272,16 @@ impl GeometryStore {
 }
 
 /// Records and submits the copies. Frames and previews that are submitted later
-/// see them: vulkano starts a command buffer with a barrier for every buffer
-/// range it uses.
+/// see them: the first use of a buffer range in a primary command buffer gets
+/// a barrier from all stages and accesses to all stages and accesses, recorded
+/// before the first command (vulkano 0.35.2, `command_buffer/auto/builder.rs`,
+/// `AutoSyncState::add_buffer`, the `resource_uses.is_empty()` arm; a draw
+/// reports its vertex and index buffers there through `add_resources`). That
+/// is a memory dependency on this submission, not only submission order.
 fn submit(
     copies: &[(Arc<MeshGeometry>, Waiting)],
     queue: &Arc<Queue>,
-    allocator: Arc<dyn CommandBufferAllocator>,
+    allocator: Arc<StandardCommandBufferAllocator>,
 ) -> Result<Done, Box<dyn Error>> {
     let mut commands = AutoCommandBufferBuilder::primary(
         allocator,
@@ -327,9 +349,7 @@ mod tests {
 
     /// Uploads what waits, and waits for the GPU.
     fn upload(gpu: &GpuContext) {
-        gpu.geometry
-            .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
-            .expect("upload");
+        gpu.geometry.upload().expect("upload");
         for running in &gpu.geometry.lock().running {
             running
                 .done
@@ -447,9 +467,7 @@ mod tests {
         };
         let before = gpu.memory_allocator.live_bytes();
         let mesh = add(&gpu, 1, 100, 100);
-        gpu.geometry
-            .upload(&gpu.queue, gpu.command_buffer_allocator.clone())
-            .expect("upload");
+        gpu.geometry.upload().expect("upload");
         drop(mesh);
         assert_eq!(gpu.geometry.pool.block_count(), 1);
         upload(&gpu);

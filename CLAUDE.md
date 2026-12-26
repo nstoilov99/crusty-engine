@@ -109,8 +109,10 @@ records command buffers and presents. The only data crossing is `FramePacket`
 except the crusty `SharedTextRenderer` mutex (layout shapes text on main,
 renderer flushes glyph uploads on record), `RenderHealth` (a count of
 presented frames and the first failure: written by the render thread, read
-by a `--smoke` run) and `PipelineRegistry` (the render thread draws with its
-pipelines; the editor's main thread swaps in the one of a changed shader).
+by a `--smoke` run), the upload queue in `GeometryStore` (main adds a mesh,
+the render thread copies it before the next frame it submits: a dropped packet
+must not lose an upload) and `PipelineRegistry` (the render thread draws with
+its pipelines; the editor's main thread swaps in the one of a changed shader).
 
 ## GUI (crusty-gui)
 

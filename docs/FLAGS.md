@@ -23,6 +23,10 @@ cargo run -p game_client -- --smoke --validate # one run by hand
 - Reads and writes no user file; cannot be combined with `--headless`,
   `--replay`, `--connect` or `--bench-secs`
 
+`--smoke-stream`
+- With `--smoke`: the run also fails when it showed no streamed world
+  (`cargo xtask smoke` gives it to the `world` run)
+
 ## Benchmark against the baseline
 
 ```bash

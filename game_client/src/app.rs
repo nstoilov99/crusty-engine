@@ -497,7 +497,6 @@ fn record_skinned_preview(
         .iter()
         .filter_map(|&idx| meshes.get(idx))
         .map(|mesh| mesh.geometry.clone())
-        .filter(|geometry| geometry.is_uploaded())
         .collect();
     if gpu_meshes.is_empty() {
         return None;
@@ -1046,7 +1045,7 @@ impl App {
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
-            smoke: crate::smoke::requested(&args).then(Default::default),
+            smoke: crate::smoke::Smoke::from_args(&args),
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
@@ -2434,7 +2433,6 @@ impl App {
                                 .iter()
                                 .filter_map(|&idx| meshes.get(idx))
                                 .map(|mesh| mesh.geometry.clone())
-                                .filter(|geometry| geometry.is_uploaded())
                                 .collect();
                             if !gpu_meshes.is_empty() {
                                 let aspect = pw as f32 / ph.max(1) as f32;

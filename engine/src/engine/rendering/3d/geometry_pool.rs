@@ -80,15 +80,16 @@ pub struct GeometryPool<S: BlockSource> {
     blocks: Mutex<(u32, BTreeMap<u32, Entry<S::Block>>)>,
 }
 
-/// A mesh's part of a block. Dropping it gives the part back.
+/// A mesh's part of a block. Dropping it gives the part back, so only this
+/// module and its neighbours may read where it is, and none may change it.
 pub struct PoolRange<S: BlockSource> {
     pool: Arc<GeometryPool<S>>,
-    pub block: S::Block,
-    pub block_number: u32,
-    pub first_vertex: u32,
-    pub vertex_count: u32,
-    pub first_index: u32,
-    pub index_count: u32,
+    pub(super) block: S::Block,
+    pub(super) block_number: u32,
+    pub(super) first_vertex: u32,
+    pub(super) vertex_count: u32,
+    pub(super) first_index: u32,
+    pub(super) index_count: u32,
 }
 
 impl<S: BlockSource> GeometryPool<S> {

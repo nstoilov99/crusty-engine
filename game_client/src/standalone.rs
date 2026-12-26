@@ -428,7 +428,7 @@ impl StandaloneApp {
             plane_mesh_index,
             cube_mesh_index,
             stress_anim: bench_flags.stress_anim,
-            smoke: smoke.then(Default::default),
+            smoke: crate::smoke::Smoke::from_args(&args),
             bench: bench_flags
                 .bench_secs
                 .map(|s| crate::bench::BenchRun::new(s, bench_flags.stress_anim)),
