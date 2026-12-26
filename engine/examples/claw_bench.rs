@@ -249,38 +249,53 @@ fn speed(root: &Path) {
     }
 }
 
+/// From saving a script to a door standing where the new version puts it: at
+/// the new speed, times the 0.125 s it has been open, which it must remember.
 fn reload(root: &Path) {
+    let mut time = Time::new();
+    time.delta = 0.125;
     let mut resources = Resources::new();
-    resources.insert(Time::new());
+    resources.insert(time);
     resources.insert(ClawRuntime::new(root, &root.join("cache")));
     let mut system = ClawScriptSystem::default();
     let mut world = hecs::World::new();
+    world.spawn((Name("Player".into()), Transform::new(Vec3::ZERO)));
+    let script = ClawScript::new("scripts/Door.claw");
+    let door = world.spawn((Transform::new(Vec3::ZERO), script));
+    let mut height = |resources: &mut Resources| {
+        run_system(
+            &mut system,
+            &mut world,
+            resources,
+            &mut CommandBuffer::new(),
+        );
+        world.get::<&Transform>(door).map_or(0.0, |t| t.position.z)
+    };
+    let wait = Duration::from_secs(30);
+    let start = Instant::now();
+    while height(&mut resources) != 0.25 {
+        assert!(start.elapsed() < wait, "the door did not start to open");
+    }
+    // From here on no game time passes, so only a reload can move the door.
+    if let Some(time) = resources.get_mut::<Time>() {
+        time.delta = 0.0;
+    }
     let mut times = Vec::new();
-    for i in 0..15 {
-        let before = resources.get::<ClawRuntime>().map_or(0, |c| c.loads);
+    for i in 1..15 {
+        let speed = i as f32 + 2.25;
+        let source = DOOR.replace("Speed = 2.0", &format!("Speed = {speed}"));
         let start = Instant::now();
-        let source = DOOR.replace("Speed = 2.0", &format!("Speed = {i}.25"));
         std::fs::write(root.join("scripts/Door.claw"), source).expect("write");
-        while resources.get::<ClawRuntime>().map_or(0, |c| c.loads) == before
-            || (i == 0 && resources.get::<ClawRuntime>().map_or(0, |c| c.loads) < 3)
-        {
-            run_system(
-                &mut system,
-                &mut world,
-                &mut resources,
-                &mut CommandBuffer::new(),
-            );
+        while (height(&mut resources) - 0.125 * speed).abs() > 1e-5 {
+            assert!(start.elapsed() < wait, "the change did not arrive");
             std::thread::sleep(Duration::from_millis(1));
         }
-        // The first one also builds or loads the other scripts.
-        if i > 0 {
-            times.push(start.elapsed().as_millis());
-        }
+        times.push(start.elapsed().as_millis());
         std::thread::sleep(Duration::from_millis(60));
     }
     times.sort_unstable();
     println!(
-        "\nDoor.claw from saved to running: {} ms typical, {} ms at worst of {}",
+        "\nDoor.claw from saved to a moved door: {} ms typical, {} ms at worst of {}",
         times[times.len() / 2],
         times[times.len() - 1],
         times.len()

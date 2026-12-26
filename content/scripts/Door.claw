@@ -2,7 +2,7 @@
 // leave. Save this file while the game runs and it changes in place.
 
 component Door {
-    [Edit] public float Speed = 2.0;
+    [Edit] public float Speed = 2.0;     // metres per second, more than 0
     [Edit] public float OpenAt = 3.0;
 
     Entity? player;
