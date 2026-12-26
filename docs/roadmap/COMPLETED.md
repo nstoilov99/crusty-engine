@@ -4067,7 +4067,7 @@ on each line. How to use and read it: `KNOWLEDGE.md` ▸ Server Gate Gotchas.
 | Item | Result |
 |---|---|
 | Runs unattended on Ubuntu and prints the full table, today's failures in it | **Verified live** |
-| The same on Windows | **Not run yet**, see #40 |
+| The same on Windows | **Verified live** on the owner's PC (`cbae781`), with short runs: uniform-50, churn-20 and hotspot-30 for a minute each, a process of bots that is killed, and nothing left behind. Every bar held but one: the runs count as **void**, because that PC's background programs use 1.3 cores when nothing runs, and 0.5 are allowed. So the gate itself runs on the Ubuntu machine |
 | Two runs agree within noise | **Yes**, for undisturbed runs: ticks per second within 2%, `move_tick` p95 within 7%, round trip p50 within 4 ms at up to 100 players and 10 ms at 250. In hotspot-250, which ends at the memory limit, they differ by 10% and 15%. Runs disturbed by other programs were void |
 
 **Review notes.** A plan challenge (GPT Sol) before any code had 11 findings. A
