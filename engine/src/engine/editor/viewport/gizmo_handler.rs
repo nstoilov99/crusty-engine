@@ -1,7 +1,9 @@
 //! Transform gizmo integration using transform-gizmo
 //!
-//! Uses a forked version of transform-gizmo that natively supports Z-up coordinates.
-//! No coordinate conversion is needed - transforms are passed directly.
+//! The fork draws and drags in the world's own axes with Z up, so transforms go
+//! in and out as they are. It takes the world for right-handed, though, and ours
+//! is left-handed: the view vectors it is given have the right-hand side turned
+//! round (see `view_right`). CRU-98 replaces the fork with our own gizmo.
 
 use glam::{Mat4, Quat, Vec3};
 use hecs::{Entity, World};
@@ -178,7 +180,8 @@ impl GizmoHandler {
         // The rows of the view matrix are right, up and back.
         let view_up = view_matrix.row(1).truncate();
         let view_forward = -view_matrix.row(2).truncate();
-        // The library works in right-handed axes: this is what it means by right.
+        // Points left, unlike `camera::right_of`: the library computes with the
+        // cross products of a right-handed world, and this is its right.
         let view_right = view_forward.cross(view_up);
 
         // Configure gizmo with explicit view vector overrides for correct view-aligned elements

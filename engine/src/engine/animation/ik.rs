@@ -15,7 +15,7 @@
 use glam::{Mat4, Quat, Vec3};
 
 use crate::engine::animation::components::LocalBoneTransform;
-use crate::engine::assets::model_loader::MODEL_FRONT;
+use crate::engine::math::axes::MODEL_FRONT;
 
 const EPS: f32 = 1e-6;
 
@@ -138,7 +138,8 @@ pub fn solve_look_at(bone: Mat4, target: Vec3, forward_axis: Vec3, max_angle: f3
     let Some(to) = (target - t).try_normalize() else {
         return bone;
     };
-    let from = (r * axis_local).normalize();
+    // A mirrored bone carries the axis mirrored, and `r` leaves the mirror out.
+    let from = (r * (s.signum() * axis_local)).normalize();
     let (axis, angle) = match reject(Vec3::Z, from) {
         Some(up) if from.dot(to) < -0.999_999 => (up, std::f32::consts::PI),
         _ => Quat::from_rotation_arc(from, to).to_axis_angle(),
@@ -316,6 +317,17 @@ mod tests {
         let bone = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let solved = solve_look_at(bone, MODEL_FRONT * 5.0, MODEL_FRONT, 1.0);
         assert!(solved.abs_diff_eq(bone, 1e-6), "{solved}");
+    }
+
+    /// The mirror turns its Y around, so that is the way it aims.
+    #[test]
+    fn a_mirrored_bone_aims_the_axis_as_it_carries_it() {
+        let bone = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
+        let solved = solve_look_at(bone, Vec3::NEG_Y * 5.0, Vec3::Y, 1.0);
+        assert!(solved.abs_diff_eq(bone, 1e-6), "{solved}");
+        let solved = solve_look_at(bone, Vec3::X * 5.0, Vec3::Y, 2.0);
+        let aim = solved.transform_vector3(Vec3::Y);
+        assert!((aim - Vec3::X).length() < 1e-5, "{aim}");
     }
 
     #[test]

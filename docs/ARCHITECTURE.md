@@ -100,6 +100,7 @@ src/engine/
 │
 ├── math/           # Math utilities
 │   ├── frustum.rs      # Frustum culling
+│   ├── axes.rs         # The engine's axes, and the way into them
 │   └── exact_rot.rs    # Rotation formulas for `Transform`s (not glam's)
 │
 └── utils/          # General utilities

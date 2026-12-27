@@ -314,7 +314,7 @@ mod tests {
     /// only a rotation for it: none. The mesh stays where it is.
     #[test]
     fn a_clip_that_only_rotates_a_mirrored_bone_does_not_turn_it_over() {
-        use crate::engine::assets::model_loader::FROM_Y_UP;
+        use crate::engine::math::axes::FROM_Y_UP;
         let to_game = Mat4::from_mat3(FROM_Y_UP);
         let in_file = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
         let mut skeleton = SkeletonInstance::from_bones(vec![BoneData {

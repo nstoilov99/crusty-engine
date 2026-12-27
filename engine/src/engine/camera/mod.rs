@@ -5,6 +5,7 @@ mod projection;
 mod screen;
 mod view;
 
+pub use super::math::axes::right_of;
 pub use camera_3d::*;
 pub use projection::scene_projection;
 pub use screen::{world_to_screen, OffScreen};
@@ -23,9 +24,4 @@ pub fn view_matrix(eye: Vec3, direction: Vec3, up: Vec3) -> Mat4 {
 /// [`view_matrix`] of a camera at `eye` that looks at `target`.
 pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
     view_matrix(eye, (target - eye).normalize(), up)
-}
-
-/// The direction to the right of someone who looks along `forward`.
-pub fn right_of(forward: Vec3, up: Vec3) -> Vec3 {
-    up.cross(forward).normalize()
 }
