@@ -13,7 +13,7 @@ cargo run --features editor
 ## Smoke run
 
 ```bash
-cargo xtask smoke                              # both builds, the usual way
+cargo xtask smoke                              # all three runs, the usual way
 cargo run -p game_client -- --smoke --validate # one run by hand
 ```
 
@@ -22,6 +22,10 @@ cargo run -p game_client -- --smoke --validate # one run by hand
 - Exits 1 with one line saying why when the window path did not work
 - Reads and writes no user file; cannot be combined with `--headless`,
   `--replay`, `--connect` or `--bench-secs`
+
+`--smoke-stream`
+- With `--smoke`: the run also fails when it showed no streamed world
+  (`cargo xtask smoke` gives it to the `world` run)
 
 ## Benchmark against the baseline
 

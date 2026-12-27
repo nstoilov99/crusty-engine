@@ -23,7 +23,9 @@ pub struct MaterialGpu {
     pub cmd_allocator: Arc<vulkano::command_buffer::allocator::StandardCommandBufferAllocator>,
     pub queue: Arc<vulkano::device::Queue>,
     pub device: Arc<vulkano::device::Device>,
-    pub geom_layout: Arc<vulkano::pipeline::PipelineLayout>,
+    /// The geometry pass's pipeline layout; a material's descriptor set is
+    /// made for its set 1.
+    pub geometry_layout: Arc<vulkano::pipeline::PipelineLayout>,
 }
 
 /// Material descriptor-set cache plus the instance bookkeeping behind it.
@@ -359,7 +361,7 @@ pub fn resolve_material_sets(
             .build(
                 gpu.allocator.clone(),
                 gpu.ds_allocator.clone(),
-                gpu.geom_layout.clone(),
+                gpu.geometry_layout.clone(),
             ) {
             Ok(mat) => {
                 println!("✅ Loaded material: {}", mat_path);
@@ -389,7 +391,7 @@ fn cache_material_instance(
         def.emissive_factor,
         gpu.allocator.clone(),
         gpu.ds_allocator.clone(),
-        gpu.geom_layout.clone(),
+        gpu.geometry_layout.clone(),
     ) {
         Ok(id) => {
             if let Some(inst) = store.manager.get_instance(id) {

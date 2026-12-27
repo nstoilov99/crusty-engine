@@ -17,14 +17,17 @@ use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::gpu_timer::GpuTimer;
 use crate::engine::rendering::graph::RenderGraph;
-use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+#[cfg(feature = "editor")]
+use crate::engine::rendering::pipeline_registry::{PipelineError, ShaderSources};
+use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
     DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
 };
-use crate::engine::rendering::rendering_3d::mesh_manager::MeshGeometry;
 use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
+use crate::engine::rendering::rendering_3d::BoundBlock;
+use crate::engine::rendering::rendering_3d::MeshGeometry;
 use glam::{Mat4, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -43,14 +46,14 @@ use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreate
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-use vulkano::pipeline::{Pipeline, PipelineBindPoint};
+use vulkano::pipeline::{Pipeline, PipelineBindPoint, PipelineLayout};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 pub struct DeferredRenderer {
     gbuffer: GBuffer,
     geometry_pass: GeometryPass,
     lighting_pass: LightingPass,
-    pipeline_registry: PipelineRegistry,
+    pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
     ssao_pass: SsaoPass,
     bloom_pass: BloomPass,
@@ -63,7 +66,6 @@ pub struct DeferredRenderer {
     allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-    debug_view: DebugView,
     render_counters: RenderCounters,
     ssao_sampler: Arc<Sampler>,
     ssao_fallback: Arc<ImageView>,
@@ -479,41 +481,25 @@ impl DeferredRenderer {
 
         {
             #[cfg(feature = "editor")]
-            let gbuffer_rp = gbuffer.render_pass.clone();
+            let (gbuffer_rp, layout) = (gbuffer.render_pass.clone(), geometry_pass.layout());
 
             pipeline_registry.register(
-                crate::engine::rendering::pipeline_registry::PipelineId::Geometry,
+                PipelineId::Geometry,
                 geometry_pipeline,
                 #[cfg(feature = "editor")]
-                vec![
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.vert"),
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.frag"),
-                    std::path::PathBuf::from(
-                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
-                    ),
-                ],
+                ShaderSources::new(
+                    "deferred/gbuffer.vert",
+                    "deferred/gbuffer.frag",
+                    &["deferred/frame_uniforms.glsl"],
+                ),
                 #[cfg(feature = "editor")]
-                Box::new(move |compiler, device| {
-                    use crate::engine::rendering::pipeline_registry::PipelineError;
-                    use crate::engine::rendering::shader_compiler::ShaderKind;
-                    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-                    let vs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/gbuffer.vert"),
-                            ShaderKind::Vertex,
-                        )
-                        .map_err(PipelineError::Shader)?;
-                    let fs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/gbuffer.frag"),
-                            ShaderKind::Fragment,
-                        )
-                        .map_err(PipelineError::Shader)?;
+                Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
                         device.clone(),
                         gbuffer_rp.clone(),
-                        &vs_spirv,
-                        &fs_spirv,
+                        layout.clone(),
+                        vs,
+                        fs,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -522,41 +508,25 @@ impl DeferredRenderer {
 
         {
             #[cfg(feature = "editor")]
-            let lighting_rp = lighting_pass.render_pass();
+            let (lighting_rp, layout) = (lighting_pass.render_pass(), lighting_pass.layout());
 
             pipeline_registry.register(
-                crate::engine::rendering::pipeline_registry::PipelineId::Lighting,
+                PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                vec![
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.vert"),
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.frag"),
-                    std::path::PathBuf::from(
-                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
-                    ),
-                ],
+                ShaderSources::new(
+                    "deferred/lighting.vert",
+                    "deferred/lighting.frag",
+                    &["deferred/frame_uniforms.glsl"],
+                ),
                 #[cfg(feature = "editor")]
-                Box::new(move |compiler, device| {
-                    use crate::engine::rendering::pipeline_registry::PipelineError;
-                    use crate::engine::rendering::shader_compiler::ShaderKind;
-                    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-                    let vs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/lighting.vert"),
-                            ShaderKind::Vertex,
-                        )
-                        .map_err(PipelineError::Shader)?;
-                    let fs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/lighting.frag"),
-                            ShaderKind::Fragment,
-                        )
-                        .map_err(PipelineError::Shader)?;
+                Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
                         device.clone(),
                         lighting_rp.clone(),
-                        &vs_spirv,
-                        &fs_spirv,
+                        layout.clone(),
+                        vs,
+                        fs,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -632,7 +602,7 @@ impl DeferredRenderer {
             gbuffer,
             geometry_pass,
             lighting_pass,
-            pipeline_registry,
+            pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
             ssao_pass,
             bloom_pass,
@@ -645,7 +615,6 @@ impl DeferredRenderer {
             allocator,
             command_buffer_allocator,
             descriptor_set_allocator,
-            debug_view: DebugView::None,
             render_counters: RenderCounters::default(),
             ssao_sampler,
             ssao_fallback,
@@ -1247,26 +1216,21 @@ impl DeferredRenderer {
         Ok(command_buffer)
     }
 
-    pub fn set_debug_view(&mut self, view: DebugView) {
-        self.debug_view = view;
-    }
-
     pub fn render_counters(&self) -> &RenderCounters {
         &self.render_counters
     }
 
-    pub fn geometry_pipeline(&self) -> Arc<vulkano::pipeline::GraphicsPipeline> {
-        self.geometry_pass.pipeline(&self.pipeline_registry)
+    /// The geometry pass's pipeline layout; a material's descriptor set is
+    /// made for its set 1. A rebuilt geometry pipeline keeps the whole layout.
+    pub fn geometry_layout(&self) -> Arc<PipelineLayout> {
+        self.geometry_pass.layout()
     }
 
-    /// Access the pipeline registry (for debug menu rebuild triggers).
-    pub fn pipeline_registry(&self) -> &PipelineRegistry {
+    /// The pipelines this renderer draws with. The editor's main thread
+    /// rebuilds one when its shader changes: the next frame takes the new one.
+    #[cfg(feature = "editor")]
+    pub fn pipelines(&self) -> &Arc<PipelineRegistry> {
         &self.pipeline_registry
-    }
-
-    /// Default material descriptor set (Set 1) for meshes without a material.
-    pub fn default_material_set(&self) -> &Arc<DescriptorSet> {
-        &self.default_material_set
     }
 
     fn record_shadow_pass(
@@ -1317,23 +1281,18 @@ impl DeferredRenderer {
             skin_set.clone(),
         )?;
         let mut counters = counters.borrow_mut();
+        let mut bound = BoundBlock::default();
         for mesh in mesh_data {
-            builder
-                .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
-                .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
-            unsafe {
-                builder.draw_indexed(
-                    mesh.geometry.index_count,
-                    mesh.instance_count,
-                    0,
-                    0,
-                    mesh.first_instance,
-                )?;
-            }
+            mesh.geometry.draw(
+                builder,
+                &mut bound,
+                mesh.instance_count,
+                mesh.first_instance,
+            )?;
             counters.draw_calls += 1;
             counters.shadow_direct_draws += 1;
             counters.shadow_instances += mesh.instance_count;
-            counters.shadow_triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
+            counters.shadow_triangles += (mesh.geometry.index_count() / 3) * mesh.instance_count;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -1395,11 +1354,12 @@ impl DeferredRenderer {
                 0,
                 skin_set.clone(),
             )?;
+            let mut bound = BoundBlock::default();
             for mesh in mesh_data {
                 counters.visible_entities += mesh.instance_count;
                 counters.draw_calls += 1;
                 counters.geometry_direct_draws += 1;
-                counters.triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
+                counters.triangles += (mesh.geometry.index_count() / 3) * mesh.instance_count;
 
                 let mat_set = mesh
                     .material_descriptor_set
@@ -1417,18 +1377,12 @@ impl DeferredRenderer {
                     counters.material_changes += 1;
                 }
 
-                builder
-                    .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
-                    .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
-                unsafe {
-                    builder.draw_indexed(
-                        mesh.geometry.index_count,
-                        mesh.instance_count,
-                        0,
-                        0,
-                        mesh.first_instance,
-                    )?;
-                }
+                mesh.geometry.draw(
+                    builder,
+                    &mut bound,
+                    mesh.instance_count,
+                    mesh.first_instance,
+                )?;
             }
         }
 
@@ -2228,7 +2182,6 @@ mod tests {
         use crate::engine::rendering::render_thread::read_back;
         use crate::engine::rendering::rendering_3d::Vertex3D;
         use glam::Vec4Swizzles;
-        use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
         use vulkano::sync::GpuFuture;
 
         const SIZE: [u32; 2] = [320, 180];
@@ -2256,26 +2209,6 @@ mod tests {
             AllocationCreateInfo::default(),
         )
         .expect("target");
-        fn upload<T: BufferContents>(
-            gpu: &crate::engine::rendering::common::GpuContext,
-            usage: BufferUsage,
-            data: Vec<T>,
-        ) -> Subbuffer<[T]> {
-            Buffer::from_iter(
-                gpu.memory_allocator.clone(),
-                BufferCreateInfo {
-                    usage,
-                    ..Default::default()
-                },
-                AllocationCreateInfo {
-                    memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                    ..Default::default()
-                },
-                data,
-            )
-            .expect("buffer")
-        }
-
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
         camera.position = Vec3::new(3.0, 2.0, 7.0);
         camera.target = camera.position + Vec3::new(0.3, -0.1, -1.0);
@@ -2315,17 +2248,17 @@ mod tests {
                 corner(-1.0, 1.0),
             ];
             let mesh = MeshRenderData {
-                geometry: Arc::new(MeshGeometry {
-                    vertex_buffer: upload(&gpu, BufferUsage::VERTEX_BUFFER, vertices),
-                    index_buffer: upload(&gpu, BufferUsage::INDEX_BUFFER, vec![0, 1, 2, 0, 2, 3]),
-                    index_count: 6,
-                }),
+                geometry: gpu
+                    .geometry
+                    .add(&vertices, &[0, 1, 2, 0, 2, 3])
+                    .expect("a mesh"),
                 mesh_index: 0,
                 material_index: 0,
                 first_instance: 0,
                 instance_count: 1,
                 material_descriptor_set: None,
             };
+            gpu.geometry.upload().expect("uploaded");
             let commands = renderer
                 .render(
                     &[mesh],
