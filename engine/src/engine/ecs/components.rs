@@ -238,7 +238,8 @@ pub struct PointLight {
     pub color: Vec3,
     pub intensity: f32,
     pub radius: f32,
-    /// Enable shadow mapping for this light
+    /// Not read yet and not shown in the Inspector; kept so scene files keep
+    /// their value until point-light shadows land.
     #[serde(default)]
     pub shadow_enabled: bool,
     /// Attenuation falloff model
@@ -267,8 +268,9 @@ pub struct SpotLight {
     pub intensity: f32,
     /// How far it reaches, in metres.
     pub radius: f32,
-    /// In degrees from the axis: the light is full inside the inner angle and ends
-    /// at the outer one.
+    /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
+    /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
+    /// keeps the rule, but a scene file or game code need not, so a reader clamps.
     pub inner_angle: f32,
     pub outer_angle: f32,
     /// Attenuation falloff model
