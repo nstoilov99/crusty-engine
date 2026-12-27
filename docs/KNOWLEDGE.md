@@ -1137,16 +1137,19 @@ pub struct EntityRef {
 ## Smoke Test Gotchas (M11.5)
 
 - **Run it.** `cargo xtask smoke` builds the game and the editor and runs
-  each in a window with `--smoke --validate`. It exits 0 when both passed, 1
+  the game, the game with a streamed world, and the editor in a window with
+  `--smoke --validate`. It exits 0 when all passed, 1
   when a run failed and 2 when it could not run at all (a failed build, no
   `xvfb-run`). On Linux it needs `xvfb` and `libxkbcommon-x11-0`; winit
   loads the second at run time, so the build does not ask for it.
 - **Read a failure.** The last 15 lines of the client's output are printed
-  and the whole log is `target/smoke/<game|editor>.log` (in CI, the `smoke`
+  and the whole log is `target/smoke/<game|world|editor>.log` (in CI, the `smoke`
   artifact). The client's last line is `Error: smoke: …` and says which
   check failed: the window "stayed" its size, "no swapchain was made for
   it", "no frame was presented to it", "the render thread stopped", or the
-  render thread's own first failure.
+  render thread's own first failure. In the `world` run also "no world was
+  loaded to stream", "no cell of the world went out and another in", or
+  `streamer:` with the streamer's first warning.
 - **What it proves, and what it does not.** A window opens, a swapchain is
   made for it, the renderer follows a resize, the validation layer stays
   quiet, and the process exits by itself. It compares no image and uses the
@@ -1344,9 +1347,7 @@ pub struct EntityRef {
   ask `Device::descriptor_set_layout_support` about the real layout.
 - **Memory the CPU writes is not written again while a queued packet or a
   frame on the GPU can still read it:** uniforms, instances, staging memory,
-  material parameters. Make a new buffer, or a ring of regions,
-  or give the memory an owner that a packet or a `PreviewPass` holds by `Arc`,
-  as `MeshGeometry` has: the render thread drops a packet only after its fence. How many depends
+  material parameters. Make a new buffer, or a ring of regions. How many depends
   on who writes. The render thread needs one for each of its 3 fence slots,
   because it frees a slot before it records into it. The main thread needs one
   more, like the palette ring's 4: a slot is freed only when the next packet
@@ -1356,6 +1357,17 @@ pub struct EntityRef {
   conflict although the GPU still reads, and a headless run waits for each
   frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
   or a broken mesh. Test the code that hands out the regions.
+
+- **What is written once and read for many frames gets an owner,** which a packet
+  or a `PreviewPass` holds by `Arc`: the render thread drops a packet only after
+  its fence. `MeshGeometry` is one, and whoever draws a mesh holds it until the
+  GPU is done. Its range of the shared block goes to the next mesh as soon as the
+  last holder drops it. vulkano keeps the block alive, not the range, so a holder
+  that lets go early draws another mesh's triangles, and nothing reports it.
+- **A copy needs no barrier of yours.** vulkano starts every command buffer with
+  one for each buffer range it uses, against all that was submitted before to
+  the queue. That holds for what vulkano records and tracks itself; it does not
+  order the CPU's writes, which the rule above is about.
 
 ## Local Server Gotchas (M12.5)
 
