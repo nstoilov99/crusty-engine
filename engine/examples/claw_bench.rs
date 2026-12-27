@@ -8,7 +8,8 @@
 //! moved. They take turns, and the fastest turn of each counts, which is the
 //! one least disturbed by whatever else the machine is doing.
 //!
-//! For Claw that is the whole system with its look for new and changed scripts.
+//! For Claw that is the whole system with its look for new and changed scripts,
+//! of which there are none while the clock runs.
 //! Applying the marks costs both the same and is left out. A script's rows are
 //! marked in one go, which is most of what Claw is ahead by where it is; to
 //! collect the entities first and do that in Rust was slower than one by one.
@@ -253,6 +254,7 @@ fn speed(root: &Path) {
             let start = Instant::now();
             native(black_box(&rust_world), dt, &mut commands);
             best_rust = best_rust.min(start.elapsed());
+            assert_eq!(commands.len(), COUNT);
             black_box(&commands);
 
             commands.clear();
@@ -260,6 +262,7 @@ fn speed(root: &Path) {
             system.prepare(black_box(&script_world), &mut resources, &mut commands);
             system.run(black_box(&script_world), &mut resources, &mut commands);
             best_claw = best_claw.min(start.elapsed());
+            assert_eq!(commands.len(), COUNT);
             black_box(&commands);
         }
         let per = |d: Duration| d.as_nanos() as f64 / COUNT as f64;

@@ -51,6 +51,9 @@ const SETTLE: Duration = Duration::from_millis(10);
 /// and few enough that going over them again to mark them is quick.
 const BLOCK: usize = 256;
 
+/// In how many frames everybody's [`ClawScript`] is looked at once.
+const TURNS: usize = 64;
+
 /// A running script on its entity. Never serialized: its absence is what makes
 /// the runner start the script.
 #[repr(transparent)]
@@ -374,6 +377,10 @@ impl LoadedScript {
 pub struct ClawRuntime {
     scripts: Vec<LoadedScript>,
     calls: Vec<ScriptCall>,
+    /// [`claw_script_changes`] when all scripts were last looked at.
+    changes: Option<u32>,
+    /// Which of every [`TURNS`] blocks is looked at in this frame.
+    turn: usize,
     builds: Mutex<Receiver<Option<Built>>>,
     /// The first round of builds is in.
     ready: bool,
@@ -406,6 +413,8 @@ impl ClawRuntime {
         Self {
             scripts: Vec::new(),
             calls: Vec::new(),
+            changes: None,
+            turn: 0,
             builds: Mutex::new(receiver),
             ready: false,
             stop,
@@ -522,8 +531,6 @@ fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
 pub struct ClawScriptSystem {
     /// Entities already told that they need a Transform.
     unplaced: HashSet<hecs::Entity>,
-    /// [`claw_script_changes`] when they were last looked at.
-    changes: Option<u32>,
 }
 
 impl System for ClawScriptSystem {
@@ -583,15 +590,22 @@ impl System for ClawScriptSystem {
         }
 
         // Taken off, switched off or pointed at another script while playing.
-        // Looking at every script costs more than running a small one, so only
-        // after a change.
+        // Looking at every script costs more than running a small one, so that
+        // is only done after a change. A component moved here from another entity
+        // is not noticed as one, so every frame looks at a few in turn as well.
         let without = world.query::<()>().with::<&ClawInstance>();
         for (entity, ()) in without.without::<&ClawScript>().iter() {
             commands.remove::<ClawInstance>(entity);
         }
         let changes = Some(claw_script_changes());
-        if std::mem::replace(&mut self.changes, changes) != changes {
-            for (entity, (i, script)) in world.query::<(&ClawInstance, &ClawScript)>().iter() {
+        let changed = std::mem::replace(&mut rt.changes, changes) != changes;
+        rt.turn = (rt.turn + 1) % TURNS;
+        let mut running = world.query::<(&ClawInstance, &ClawScript)>();
+        for (n, batch) in running.iter_batched(BLOCK as u32).enumerate() {
+            if !changed && n % TURNS != rt.turn {
+                continue;
+            }
+            for (entity, (i, script)) in batch {
                 let path = &rt.scripts[i.0.script as usize].path;
                 if !(script.is_runnable() && script.script() == path) {
                     commands.remove::<ClawInstance>(entity);

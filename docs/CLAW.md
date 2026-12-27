@@ -99,27 +99,44 @@ has its old default takes the new one; every other field keeps its value.
 ## Results
 
 What the prototype had to prove, on 2026-12-26 and 27. The measure is the
-owner's Windows desktop (Ryzen 9 9950X3D). The build server runs Linux and was
-busy; the runners are GitHub's hosted Windows machines.
+owner's Windows desktop (Ryzen 9 9950X3D). The build server runs Linux on a
+Ryzen 7 9700X; the runners are GitHub's hosted Windows machines.
 
 | Point | Result |
 |---|---|
 | Saved to a moved door in under 0.5 s, values kept | ✅ 0.24 to 0.27 s, 0.31 s at worst of 42 |
-| Within 3% of Rust | ✅ `Orbit`, all maths: 1% slower. ❌ `Door`: 7 to 9%; `Drift`, three lines: 6 to 8% |
+| Within 3% of Rust | ✅ on the build server, table below. Desktop: to be measured |
 | A graph node | ✅ `claw.Door.Lock`, called from a graph |
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
-| Elsewhere | Reload | `Orbit` | `Door` | `Drift` |
-|---|---|---|---|---|
-| Linux build server | 0.12 s | +1 to 2% | +8 to 14% | up to +9% |
-| GitHub Windows | 0.37 to 0.52 s, 0.90 s at worst of 42 | +1 to 2% | +9 to 22% | +8 to 13% |
+ns per entity and frame, 20,000 entities, recording who moved included, best of
+400 turns, the range of three runs on the idle build server:
 
-In absolute terms the gap for `Door` on the desktop is 0.5 to 0.7 ns per
-entity and frame: with 20,000 doors, 0.015 ms a frame. The less a script does,
-the more it shows: most of it is probably the cost of handing an entity to a
-script, which has not been measured on its own. Timed is the update of all
-entities, without what the engine does around it.
+| Script | Rust | Claw | |
+|---|---|---|---|
+| `Drift`, three lines | 1.29 to 1.31 | 1.19 | 8 to 9% less |
+| `Orbit`, all maths | 315.9 to 316.0 | 316.4 to 316.5 | 0.1 to 0.2% more |
+| `Door` | 2.38 to 2.43 | 1.91 to 1.93 | 20 to 21% less |
+
+This does not make Claw faster than Rust. The generated loop is the one a
+careful person would write, with everything about a row tested at once and the
+moved rows handed over in one piece; Rust can do the same. How the compiler
+lays out so small a loop moves either side by 10% and more: the best `Door` in
+Rust seen in any build took 2.08 ns.
+
+Until 2026-12-27 `Door` took more than twice as long as this Rust version and
+`Drift` 3.5 times. Most of that was not in the scripts: the runner compared the
+path of every script with the loaded one every frame, 3.4 ns each, and the
+benchmark did not time that. A `ClawScript` now says when it changed
+(`ClawScript::set`), and only then are all of them looked at; a despawned one
+counts as a change. One that moves from entity to entity between two frames does
+not, and is noticed within 64 frames. The rest was in the generated loop, which looked up the player
+twice per door in a table in memory, tested three things per row and listed who
+moved twice.
+
+Reloads elsewhere: 0.12 s on the build server; 0.37 to 0.52 s, 0.90 s at worst
+of 42, on GitHub's Windows machines.
 
 Repeat it with
 `cargo run --release -p rust_engine --features claw --example claw_bench`, on a

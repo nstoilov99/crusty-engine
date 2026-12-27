@@ -439,6 +439,19 @@ fn entities_that_come_and_go_reuse_their_fields_room() {
     game.world.insert_one(stays, kept).unwrap();
     game.tick(4);
     assert_eq!(game.at(stays).x, 4.0);
+    // Exchanged between two frames, which nothing reports: noticed in a while.
+    let off = game
+        .world
+        .spawn((Transform::default(), ClawScript::new(path, false)));
+    game.tick(1);
+    let on = game.world.remove_one::<ClawScript>(stays).unwrap();
+    let on = game.world.exchange_one::<ClawScript, _>(off, on).unwrap();
+    game.world.insert_one(stays, on).unwrap();
+    game.tick(64);
+    let stopped = game.at(stays).x;
+    game.tick(3);
+    assert_eq!(game.at(stays).x, stopped);
+    assert!(game.at(off).x > 0.0);
 }
 
 #[test]
