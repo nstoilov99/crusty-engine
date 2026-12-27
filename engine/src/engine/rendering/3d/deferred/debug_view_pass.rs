@@ -56,11 +56,6 @@ impl DebugView {
         (Self::Occlusion, "occlusion", "Ambient Occlusion"),
         (Self::Cascades, "cascades", "Shadow Cascades"),
     ];
-
-    /// The label the editor shows.
-    pub fn label(self) -> &'static str {
-        Self::ALL[self as usize].2
-    }
 }
 
 impl std::str::FromStr for DebugView {
@@ -164,7 +159,7 @@ impl super::pass::DeferredPass for DebugViewPass {
 mod tests {
     use super::DebugView;
 
-    /// The shader's `VIEW_*` constants, `label` and `pictures[view as usize]`
+    /// The shader's `VIEW_*` constants and `pictures[view as usize]`
     /// in the renderer's tests count on it.
     #[test]
     fn all_is_in_the_order_of_the_numbers() {
