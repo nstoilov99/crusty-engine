@@ -360,6 +360,7 @@ actions! {
 
     // ── View
     TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
+    TOGGLE_FULL_SIZE => "view.toggle_full_size", "Toggle Full Size", "View", Global, Live;
 
     // ── Wires
     STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
@@ -929,6 +930,7 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         (Action::REDO, cs(&["Ctrl+Y", "Ctrl+Shift+Z"])),
         // Unreal's Content Drawer key.
         (Action::TOGGLE_BOTTOM_PANEL, c("Ctrl+Space")),
+        (Action::TOGGLE_FULL_SIZE, c("F11")),
         (Action::STRAIGHTEN, c("Q")),
         (Action::NUDGE_UP, c("Up")),
         (Action::NUDGE_DOWN, c("Down")),

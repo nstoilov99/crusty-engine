@@ -1,8 +1,6 @@
-//! Viewport panel rendered with crusty-gui.
-//!
-//! One user-approved deviation from the historical reference: the toolbar
-//! is a dedicated strip *above* the scene image instead of a floating
-//! overlay, so nothing covers the render.
+//! Viewport panel rendered with crusty-gui: the scene image over the whole
+//! panel, and on it the tools in small groups along the top and the compass in
+//! the corner.
 
 use std::collections::HashMap;
 
@@ -11,19 +9,31 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::{show_tooltip_for, DragValue, Label, Popup, SelectableValue};
+use crusty_gui::widgets::{
+    show_tooltip_for, Button, Checkbox, DragValue, Label, Popup, Radio, SelectableValue,
+};
 
 use super::icons::{own_colors, paint_icon};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
-    ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
+    Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
 };
+use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::{CommandHistory, TransformChangeCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use hecs::{Entity, World};
 
-const TOOLBAR_H: f32 = 36.0;
+/// Between the edge of the picture and what floats on it.
+const MARGIN: f32 = 8.0;
+/// Between two groups of tools.
+const GROUP_GAP: f32 = 6.0;
+/// Around the buttons of a group.
+const GROUP_PAD: f32 = 3.0;
+const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
+const SPLIT_BUTTON_W: f32 = 60.0;
+const BUTTON_GAP: f32 = 2.0;
+const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
@@ -49,8 +59,12 @@ pub struct ViewportPanelCtx<'a> {
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
-    /// the toolbar's top-left, so its left padding steps 6 → 16px (mockup).
+    /// the top-left corner, so the tools step past it.
     pub strip_hidden: bool,
+    /// The viewport has the whole dock to itself.
+    pub full_size: bool,
+    /// The chord that switches `full_size`.
+    pub full_size_key: Option<&'a str>,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -70,8 +84,17 @@ pub struct StreamingOverlay {
     pub worst_ms: f32,
 }
 
+/// What the user asked for that the panel cannot do itself.
+#[derive(Default)]
+pub struct ViewportAction {
+    /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
+    pub look_from: Option<glam::Vec3>,
+    pub toggle_full_size: bool,
+}
+
 /// Render the viewport panel into `tab_rect`.
-pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) {
+pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) -> ViewportAction {
+    let mut action = ViewportAction::default();
     let rect = tab_rect;
     let opts = UiOptions {
         padding: Vec2::ZERO,
@@ -83,31 +106,92 @@ pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) {
         Id::new("engine_viewport_panel"),
         opts,
         |ui| {
-            panel_body(ui, rect, 1.0, ctx);
+            panel_body(ui, rect, 1.0, ctx, &mut action);
         },
     );
+    action
 }
 
-fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
-    let toolbar_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), TOOLBAR_H * s));
-    toolbar(
-        ui,
-        toolbar_rect,
-        s,
-        ctx.settings,
-        ctx.camera.current_mode(),
-        ctx.icons,
-        ctx.strip_hidden,
-    );
+/// Where the things that float on the picture are. What does not fit beside
+/// the rest is left out: the snap values and the camera speed are in the
+/// preferences too.
+struct Overlay {
+    tools: Rect,
+    snap: Option<Rect>,
+    view: Rect,
+    speed: Option<Rect>,
+    full_size: Rect,
+    /// Its centre.
+    compass: Option<Pos2>,
+}
 
+impl Overlay {
+    fn new(image: Rect, strip_hidden: bool, view_button_w: f32) -> Self {
+        let padded = |w: f32| w + 2.0 * GROUP_PAD;
+        let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
+        let snap_w = padded(3.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
+        let view_w = padded(view_button_w);
+        let speed_w = padded(SPLIT_BUTTON_W);
+        let full_w = padded(BUTTON_W);
+
+        let left = image.min.x + if strip_hidden { 16.0 } else { MARGIN };
+        let mut room = image.max.x - MARGIN - left - tools_w - view_w - full_w - 2.0 * GROUP_GAP;
+        let mut fits = |w: f32| {
+            let yes = room >= w + GROUP_GAP;
+            if yes {
+                room -= w + GROUP_GAP;
+            }
+            yes
+        };
+        let (snap_fits, speed_fits) = (fits(snap_w), fits(speed_w));
+
+        let top = image.min.y + MARGIN;
+        let group = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, GROUP_H));
+        let tools = group(left, tools_w);
+        let mut x = tools.max.x + GROUP_GAP;
+        let snap = snap_fits.then(|| group(x, snap_w));
+        if let Some(snap) = snap {
+            x = snap.max.x + GROUP_GAP;
+        }
+        let view = group(x, view_w);
+        // In a panel too narrow for all, it is cut off rather than on top.
+        let full_x = (image.max.x - MARGIN - full_w).max(view.max.x + GROUP_GAP);
+        let full_size = group(full_x, full_w);
+        let speed = speed_fits.then(|| group(full_size.min.x - GROUP_GAP - speed_w, speed_w));
+
+        let reach = viewport_compass::RADIUS + MARGIN;
+        let compass_fits = image.width() > 4.0 * reach && image.height() > 4.0 * reach;
+        let compass = compass_fits.then(|| Pos2::new(image.max.x - reach, image.max.y - reach));
+        Self {
+            tools,
+            snap,
+            view,
+            speed,
+            full_size,
+            compass,
+        }
+    }
+
+    /// Whether the pointer at `at` is on one of them, and not on the picture.
+    fn covers(&self, at: Pos2) -> bool {
+        let groups = [Some(self.tools), self.snap, Some(self.view), self.speed];
+        let on_compass = self.compass.is_some_and(|center| {
+            let from = at - center;
+            from.x.hypot(from.y) < viewport_compass::RADIUS
+        });
+        let mut groups = groups.into_iter().flatten().chain([self.full_size]);
+        on_compass || groups.any(|group| group.contains(at))
+    }
+}
+
+fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
     // On whole points: at a scale of 1 the paint list is not snapped, so this
     // is what lands the image on whole pixels there.
-    let image_area = Rect::from_min_max(Pos2::new(rect.min.x, toolbar_rect.max.y), rect.max);
-    let w = image_area.width().floor().max(1.0);
-    let h = image_area.height().floor().max(1.0);
+    let w = rect.width().floor().max(1.0);
+    let h = rect.height().floor().max(1.0);
     let image_rect = Rect::from_min_size(
-        Pos2::new(image_area.min.x.floor(), image_area.min.y.floor()),
+        Pos2::new(rect.min.x.floor(), rect.min.y.floor()),
         Vec2::new(w, h),
     );
     *ctx.viewport_size = ui.ctx().pixel_size(image_rect);
@@ -132,12 +216,17 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
         "view",
         image_rect,
     );
-    let hovered = ui.contains_pointer(image_rect);
+    let view_button = view_button(ctx.icons);
+    let view_button_w = view_button.desired_size(ui).x;
+    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w);
+    let in_panel = ui.contains_pointer(image_rect);
+    let pointer = ui.ctx().input.pointer_pos;
+    let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at));
     *ctx.viewport_hovered = hovered;
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    if hovered && !camera_dragging {
+    if in_panel && !camera_dragging {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -171,7 +260,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
     ctx.gizmo.snapping_enabled = ctx.settings.current_snap_enabled();
     *ctx.grid_visible = ctx.settings.grid_visible;
 
-    if ctx.play_mode == PlayMode::Edit && ctx.gizmo.should_show_gizmo() {
+    let handles = ctx.settings.gizmos_visible && ctx.gizmo.should_show_gizmo();
+    if ctx.play_mode == PlayMode::Edit && handles {
         if let Some(entity) = ctx.selected {
             let view = ctx.camera.view_matrix();
             let proj = ctx.camera.projection_matrix_for_gizmo();
@@ -226,7 +316,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
         let extra_lines = if ctx.streaming.is_some() { 2.0 } else { 0.0 }
             + if ctx.net_status.is_some() { 1.0 } else { 0.0 };
         let wide = ctx.streaming.is_some() || ctx.net_status.is_some();
-        let pos = Pos2::new(image_rect.min.x + padding, image_rect.min.y + padding);
+        let pos = Pos2::new(image_rect.min.x + padding, overlay.tools.max.y + padding);
         let bg = Rect::from_min_size(
             pos,
             Vec2::new(
@@ -298,6 +388,59 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
             );
         }
     }
+
+    draw_overlay(ui, &overlay, view_button, ctx, action);
+}
+
+/// The groups of tools along the top of the picture, and the compass.
+fn draw_overlay(
+    ui: &mut Ui,
+    overlay: &Overlay,
+    view_button: Button,
+    ctx: ViewportPanelCtx,
+    action: &mut ViewportAction,
+) {
+    let (settings, icons) = (ctx.settings, ctx.icons);
+    transform_tools(ui, overlay.tools, 1.0, settings, icons);
+    if let Some(rect) = overlay.snap {
+        snap_tools(ui, rect, 1.0, settings, icons);
+    }
+    view_menu(ui, overlay.view, view_button, settings);
+    if let Some(rect) = overlay.speed {
+        let icon = icons.get("camera-speed").copied();
+        let at = group(ui, rect);
+        camera_speed_button(ui, at, 1.0, icon, settings);
+    }
+    camera_mode_label(ui, overlay.full_size, ctx.camera.current_mode(), settings);
+
+    let key = ctx.full_size_key.map(|key| format!(" ({key})"));
+    let tooltip = format!(
+        "{}{}",
+        if ctx.full_size {
+            "Bring the other panels back"
+        } else {
+            "Fill the window with this view"
+        },
+        key.unwrap_or_default()
+    );
+    let at = group(ui, overlay.full_size);
+    action.toggle_full_size = pill_button(
+        ui,
+        Rect::from_min_size(at, Vec2::new(BUTTON_W, BUTTON_H)),
+        1.0,
+        icons.get("fullscreen").copied(),
+        "⛶",
+        ctx.full_size,
+        None,
+        "full size",
+        &tooltip,
+    );
+
+    if let Some(center) = overlay.compass {
+        // In play mode the camera is the game's.
+        let editing = ctx.play_mode == PlayMode::Edit;
+        action.look_from = compass(ui, center, ctx.camera, editing);
+    }
 }
 
 /// `Key::Char` may arrive upper- or lowercase depending on shift state.
@@ -340,25 +483,24 @@ fn placeholder(ui: &mut Ui, rect: Rect, s: f32) {
 
 // ── toolbar ─────────────────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
-fn toolbar(
+/// The background of a group of tools. Returns where its first button goes.
+fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
+    let style = ui.style();
+    let fill = style.palette.window.with_alpha(0.85);
+    ui.painter().rect_filled(rect, style.rounding.widget, fill);
+    ui.painter()
+        .rect_stroke(rect, style.rounding.widget, 1.0, style.palette.stroke);
+    Pos2::new(rect.min.x + GROUP_PAD, rect.min.y + GROUP_PAD)
+}
+
+fn transform_tools(
     ui: &mut Ui,
     rect: Rect,
     s: f32,
     settings: &mut ViewportSettings,
-    camera_mode: CameraControlMode,
     icons: &HashMap<String, TextureId>,
-    strip_hidden: bool,
 ) {
-    let panel_fill = ui.style().palette.panel;
-    ui.painter().rect_filled(rect, 0.0, panel_fill);
-
-    // Step past the show-tabs corner triangle when the strip is hidden.
-    let left_pad = if strip_hidden { 16.0 } else { 6.0 };
-    let mut x = rect.min.x + left_pad * s;
-    let y = rect.min.y + (rect.height() - BUTTON_H * s) * 0.5;
-
-    // Transform tools
+    let Pos2 { mut x, y } = group(ui, rect);
     let tools = [
         (ToolMode::Select, "select", "select", "Q", "Select (Q)"),
         (
@@ -390,7 +532,7 @@ fn toolbar(
         x = r.max.x + 2.0 * s;
     }
 
-    x = separator(ui, rect, x, s);
+    x = separator(ui, rect, x - BUTTON_GAP, s);
 
     // World/local orientation toggle
     let is_world = settings.gizmo_orientation == GizmoOrientation::World;
@@ -409,11 +551,16 @@ fn toolbar(
             GizmoOrientation::World
         };
     }
-    x = r.max.x + 2.0 * s;
+}
 
-    x = separator(ui, rect, x, s);
-
-    // Snap split-buttons
+fn snap_tools(
+    ui: &mut Ui,
+    rect: Rect,
+    s: f32,
+    settings: &mut ViewportSettings,
+    icons: &HashMap<String, TextureId>,
+) {
+    let Pos2 { mut x, y } = group(ui, rect);
     let (clicked, next_x) = snap_split_button(
         ui,
         Pos2::new(x, y),
@@ -456,7 +603,7 @@ fn toolbar(
     }
     x = next_x;
 
-    let (clicked, next_x) = snap_split_button(
+    let (clicked, _) = snap_split_button(
         ui,
         Pos2::new(x, y),
         s,
@@ -475,21 +622,51 @@ fn toolbar(
     if clicked {
         settings.scale_snap_enabled = !settings.scale_snap_enabled;
     }
-    let _ = next_x;
+}
 
-    // Right cluster (mockup): camera speed lives at the right edge, with the
-    // camera-mode indicator to its left.
-    let speed_w = 60.0 * s;
-    let speed_x = rect.max.x - 8.0 * s - speed_w;
-    camera_speed_button(
-        ui,
-        Pos2::new(speed_x, y),
-        s,
-        icons.get("camera-speed").copied(),
-        settings,
-    );
+fn view_button(icons: &HashMap<String, TextureId>) -> Button {
+    Button::new("View")
+        .icon(icons.get("visible").copied())
+        .icon_tint(own_colors(false))
+        .caret()
+        .ghost()
+        .takes_focus(false)
+        .tooltip("What this view shows")
+}
 
-    // Camera mode indicator, left of the speed cluster
+/// The View button and its menu: how the scene is drawn, and what is drawn
+/// with it.
+fn view_menu(ui: &mut Ui, rect: Rect, button: Button, settings: &mut ViewportSettings) {
+    let at = group(ui, rect);
+    let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
+    let id = Id::new("vp_view_menu");
+    ui.name_next("view menu");
+    let button = button.at(Rect::from_min_size(at, size)).show(ui);
+    popup(ui, id, button.rect, 150.0, button.clicked, |ui| {
+        ui.named("view menu", |ui| {
+            ui.menu_group_header("Shading");
+            for (shading, label) in [(Shading::Lit, "Lit"), (Shading::Wireframe, "Wireframe")] {
+                Radio::new(&mut settings.shading, shading, label).show(ui);
+            }
+            ui.menu_group_header("Show");
+            for (shown, label) in [
+                (&mut settings.grid_visible, "Grid (G)"),
+                (&mut settings.gizmos_visible, "Gizmos"),
+                (&mut settings.collision_visible, "Collision"),
+            ] {
+                Checkbox::new(shown, label).show(ui);
+            }
+        });
+    });
+}
+
+/// What a drag does to the camera now, under the right end of the tools.
+fn camera_mode_label(
+    ui: &mut Ui,
+    above: Rect,
+    camera_mode: CameraControlMode,
+    settings: &ViewportSettings,
+) {
     let cam_status = super::theme::Palette::invariant_status();
     // Small typed marks: the assets map's bright tone, same slots the modes
     // always used (cameras / vfx / materials).
@@ -503,28 +680,27 @@ fn toolbar(
         CameraControlMode::LookDrag => ("Look".to_string(), super::theme::asset_color("materials")),
         CameraControlMode::None => return,
     };
-    let font = 11.0 * s;
-    let tw = ui.painter().measure_text(&text, font, None).x;
-    ui.painter().text(
-        Pos2::new(speed_x - 8.0 * s - tw, rect.center().y - font * 1.25 * 0.5),
-        &text,
-        font,
-        color,
-        None,
+    let font = 11.0;
+    let width = ui.painter().measure_text(&text, font, None).x + 2.0 * GROUP_PAD;
+    let rect = Rect::from_min_size(
+        Pos2::new(above.max.x - width, above.max.y + GROUP_GAP),
+        Vec2::new(width, font * 1.25 + 2.0 * GROUP_PAD),
     );
+    let at = group(ui, rect);
+    ui.painter().text(at, &text, font, color, None);
 }
 
 /// Vertical separator line; returns the next cursor x.
-fn separator(ui: &mut Ui, toolbar_rect: Rect, x: f32, s: f32) -> f32 {
+fn separator(ui: &mut Ui, group: Rect, x: f32, s: f32) -> f32 {
     let stroke = ui.style().palette.stroke;
-    let line_x = x + 4.0 * s;
+    let line_x = x + (SEPARATOR_W * 0.5).floor() * s;
     ui.painter().line_segment(
-        Pos2::new(line_x, toolbar_rect.min.y + 10.0 * s),
-        Pos2::new(line_x, toolbar_rect.max.y - 10.0 * s),
+        Pos2::new(line_x, group.min.y + 7.0 * s),
+        Pos2::new(line_x, group.max.y - 7.0 * s),
         1.0,
         stroke,
     );
-    x + 13.0 * s
+    x + SEPARATOR_W * s
 }
 
 /// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the

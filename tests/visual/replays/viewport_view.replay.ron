@@ -1,0 +1,30 @@
+// What floats on the scene view: the View menu, the compass, full size.
+(steps: [
+    (frame: 3, do: Click(widget: "dock/viewport:0/view menu")),
+    (frame: 7, do: AssertNamed),
+    (frame: 7, do: AssertWidget(widget: "dock/viewport:0/view menu/Lit", checked: true)),
+    (frame: 7, do: Click(widget: "dock/viewport:0/view menu/Collision")),
+    (frame: 11, do: Click(widget: "dock/viewport:0/view menu/Grid (G)")),
+    (frame: 15, do: AssertWidget(widget: "dock/viewport:0/view menu/Collision", checked: true)),
+    (frame: 15, do: AssertWidget(widget: "dock/viewport:0/view menu/Grid (G)", checked: false)),
+    (frame: 16, do: Capture("collision")),
+    (frame: 17, do: Click(widget: "dock/viewport:0/view menu/Wireframe")),
+    (frame: 21, do: AssertWidget(widget: "dock/viewport:0/view menu/Wireframe", checked: true)),
+    (frame: 21, do: Click(widget: "dock/viewport:0/view menu")),
+
+    // The compass turns the camera; full size gives the view the window.
+    (frame: 25, do: Click(widget: "dock/viewport:0/compass/z")),
+    (frame: 29, do: Click(widget: "dock/viewport:0/full size")),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities", exists: false)),
+    (frame: 34, do: AssertWidget(widget: "dock/viewport:0/full size", checked: true)),
+    (frame: 34, do: AssertNamed),
+    (frame: 35, do: Capture("top_wireframe")),
+
+    // A key does the same, and another panel brings the layout back too.
+    (frame: 36, do: Tap(key: F11)),
+    (frame: 40, do: AssertWidget(widget: "dock/viewport:0/full size", checked: false)),
+    (frame: 40, do: Tap(key: F11)),
+    (frame: 44, do: AssertWidget(widget: "dock/viewport:0/full size", checked: true)),
+    (frame: 44, do: Tap(key: Space, with: [ControlLeft])),
+    (frame: 48, do: AssertWidget(widget: "dock/viewport:0/full size", checked: false)),
+])

@@ -29,6 +29,16 @@ pub enum GizmoOrientation {
     World,
 }
 
+/// How the viewport draws the scene
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Shading {
+    /// As the game shows it
+    #[default]
+    Lit,
+    /// The edges of the meshes only
+    Wireframe,
+}
+
 /// Predefined snap values for grid/translation (Unreal Engine style - Snap Sizes)
 pub const GRID_SNAP_VALUES: &[f32] = &[1.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0, 10000.0];
 
@@ -51,8 +61,14 @@ pub struct ViewportSettings {
     pub tool_mode: ToolMode,
     /// Current gizmo orientation
     pub gizmo_orientation: GizmoOrientation,
+    pub shading: Shading,
     /// Grid visibility
     pub grid_visible: bool,
+    /// The transform handles, and the outlines of what has no mesh: bones,
+    /// sound ranges, particle emitters
+    pub gizmos_visible: bool,
+    /// The outlines of all colliders and of the cooked collision
+    pub collision_visible: bool,
 
     /// Grid/translation snapping enabled
     pub grid_snap_enabled: bool,
@@ -81,7 +97,10 @@ impl Default for ViewportSettings {
         Self {
             tool_mode: ToolMode::Select,
             gizmo_orientation: GizmoOrientation::World,
+            shading: Shading::Lit,
             grid_visible: true,
+            gizmos_visible: true,
+            collision_visible: false,
             grid_snap_enabled: false,
             rotation_snap_enabled: false,
             scale_snap_enabled: false,

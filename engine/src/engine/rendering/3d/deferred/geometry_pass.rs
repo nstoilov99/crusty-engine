@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use vulkano::device::Device;
+use vulkano::pipeline::graphics::rasterization::{PolygonMode, RasterizationState};
 use vulkano::pipeline::graphics::vertex_input::{Vertex as VertexTrait, VertexDefinition};
 use vulkano::pipeline::layout::{PipelineDescriptorSetLayoutCreateInfo, PipelineLayout};
 use vulkano::pipeline::{GraphicsPipeline, PipelineShaderStageCreateInfo};
@@ -28,9 +29,19 @@ pub mod gbuffer_fs {
     }
 }
 
+pub mod wireframe_fs {
+    vulkano_shaders::shader! {
+        ty: "fragment",
+        path: "src/engine/rendering/shaders/deferred/wireframe.frag",
+    }
+}
+
 /// Geometry pass pipeline (writes to G-Buffer)
 pub struct GeometryPass {
     pipeline_id: PipelineId,
+    /// The same meshes as lines. `None` on a device that was made without
+    /// `fill_mode_non_solid`: only the editor asks for it.
+    wireframe: Option<Arc<GraphicsPipeline>>,
     layout: Arc<PipelineLayout>,
 }
 
@@ -39,15 +50,45 @@ impl GeometryPass {
         device: Arc<Device>,
         render_pass: Arc<RenderPass>,
     ) -> Result<(Self, Arc<GraphicsPipeline>), Box<dyn std::error::Error>> {
-        let (pipeline, layout) = Self::create_pipeline(device, render_pass)?;
+        let (pipeline, layout) = Self::create_pipeline(device.clone(), render_pass.clone())?;
+        let wireframe = device
+            .enabled_features()
+            .fill_mode_non_solid
+            .then(|| Self::create_wireframe(device, render_pass, layout.clone()))
+            .transpose()?;
 
         Ok((
             Self {
                 pipeline_id: PipelineId::Geometry,
+                wireframe,
                 layout,
             },
             pipeline,
         ))
+    }
+
+    fn create_wireframe(
+        device: Arc<Device>,
+        render_pass: Arc<RenderPass>,
+        layout: Arc<PipelineLayout>,
+    ) -> Result<Arc<GraphicsPipeline>, Box<dyn std::error::Error>> {
+        let vs = gbuffer_vs::load(device.clone())?
+            .entry_point("main")
+            .ok_or("Missing vertex entry point 'main'")?;
+        let fs = wireframe_fs::load(device.clone())?
+            .entry_point("main")
+            .ok_or("Missing fragment entry point 'main'")?;
+        let vertex_input_state = Vertex3D::per_vertex().definition(&vs)?;
+        let (pipeline, _layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
+            .layout(layout)
+            .vertex_input(vertex_input_state)
+            .rasterization(RasterizationState {
+                polygon_mode: PolygonMode::Line,
+                ..Default::default()
+            })
+            .depth(SCENE_DEPTH_WRITE)
+            .build()?;
+        Ok(pipeline)
     }
 
     /// Create the geometry pipeline from compile-time shaders.
@@ -128,6 +169,10 @@ impl GeometryPass {
 
     pub fn pipeline(&self, registry: &PipelineRegistry) -> Arc<GraphicsPipeline> {
         registry.get(self.pipeline_id)
+    }
+
+    pub fn wireframe_pipeline(&self) -> Option<Arc<GraphicsPipeline>> {
+        self.wireframe.clone()
     }
 
     pub fn layout(&self) -> Arc<PipelineLayout> {

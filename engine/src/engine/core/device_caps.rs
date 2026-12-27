@@ -20,6 +20,8 @@ pub const REQUIRED: DeviceFeatures = DeviceFeatures {
     shader_sampled_image_array_dynamic_indexing: true,
     shader_sampled_image_array_non_uniform_indexing: true,
     descriptor_binding_variable_descriptor_count: true,
+    // The editor's wireframe view.
+    fill_mode_non_solid: cfg!(feature = "editor"),
     ..DeviceFeatures::empty()
 };
 
@@ -151,8 +153,12 @@ mod tests {
 
     #[test]
     fn missing_features_are_named() {
+        let editors = DeviceFeatures {
+            fill_mode_non_solid: true,
+            ..DeviceFeatures::empty()
+        };
         assert_eq!(
-            check_support(V1_2, V1_2, &DeviceFeatures::empty()).unwrap_err(),
+            check_support(V1_2, V1_2, &editors).unwrap_err(),
             "lacks [descriptorBindingVariableDescriptorCount, drawIndirectCount, \
              drawIndirectFirstInstance, multiDrawIndirect, runtimeDescriptorArray, \
              shaderDrawParameters, shaderSampledImageArrayDynamicIndexing, \

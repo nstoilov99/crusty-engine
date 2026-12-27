@@ -938,6 +938,7 @@ impl DeferredRenderer {
         materials: &MaterialTable,
         light: &SceneLight,
         target: RenderTarget,
+        wireframe: bool,
         grid_visible: bool,
         camera: &CameraView,
         debug_draw: &DebugDrawData,
@@ -1101,6 +1102,7 @@ impl DeferredRenderer {
                         draws_ref,
                         materials,
                         geometry_set_ref,
+                        wireframe,
                         counters_ref,
                     )
                 },
@@ -1391,9 +1393,15 @@ impl DeferredRenderer {
         draws: &IndirectDraws,
         materials: &MaterialTable,
         skin_set: &Arc<DescriptorSet>,
+        wireframe: bool,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("geometry_pass");
+
+        let pipeline = wireframe
+            .then(|| self.geometry_pass.wireframe_pipeline())
+            .flatten()
+            .unwrap_or_else(|| self.geometry_pass.pipeline(&self.pipeline_registry));
 
         let gbuffer_extent = self.gbuffer.framebuffer.extent();
         let viewport = vulkano::pipeline::graphics::viewport::Viewport {
@@ -1424,7 +1432,7 @@ impl DeferredRenderer {
                     ..Default::default()
                 },
             )?
-            .bind_pipeline_graphics(self.geometry_pass.pipeline(&self.pipeline_registry))?
+            .bind_pipeline_graphics(pipeline)?
             .set_viewport(0, smallvec![viewport])?
             .set_scissor(0, smallvec![scissor])?;
 
@@ -2377,6 +2385,7 @@ mod tests {
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
+                    false,
                     false,
                     camera,
                     &DebugDrawData::empty(),

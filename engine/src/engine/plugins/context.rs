@@ -31,8 +31,7 @@ pub type WorldLoadedFn =
     Box<dyn FnMut(&mut hecs::World, &mut Resources) -> Result<(), PluginError> + Send + Sync>;
 
 /// A debug-overlay contributor, run wherever the engine has a
-/// [`DebugDrawBuffer`] to fill (today: the editor's frame path, under
-/// `debug_assertions`).
+/// [`DebugDrawBuffer`] to fill (today: the editor's frame path).
 ///
 /// The engine owns *when* this runs; the plugin owns *what* it draws. That
 /// keeps the collider overlay off the screen entirely when its plugin is

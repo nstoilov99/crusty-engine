@@ -38,6 +38,7 @@ pub enum EditorAction {
     ToggleConsole,
     ToggleProfiler,
     ToggleBottomPanel,
+    ToggleFullSize,
     ResetLayoutToDefault,
     SwitchDensity(Density),
     ToggleDevShowcase,

@@ -6,8 +6,8 @@
 //!
 //! # Architecture
 //!
-//! - **API** (`DebugDrawBuffer`): immediate-mode line submission, gated with
-//!   `#[cfg(debug_assertions)]` at the call site.
+//! - **API** (`DebugDrawBuffer`): immediate-mode line submission. The editor
+//!   fills one each frame.
 //! - **Primitives**: pure functions generating wireframe shapes (box, sphere, etc.)
 //! - **Renderer** (`DebugDrawPass`, `DebugDrawData`): Vulkan pipelines and GPU
 //!   data structures, available in all builds.

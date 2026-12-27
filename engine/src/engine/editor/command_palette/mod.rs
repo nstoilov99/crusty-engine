@@ -149,6 +149,12 @@ impl CommandRegistry {
             )
             .with_keywords(["drawer", "assets", "console", "profiler"]),
             Command::new(
+                "view.toggle_full_size",
+                "View: Toggle Full Size",
+                EditorAction::ToggleFullSize,
+            )
+            .with_keywords(["maximize", "fullscreen", "viewport"]),
+            Command::new(
                 "view.reset_layout",
                 "View: Reset Layout",
                 EditorAction::ResetLayoutToDefault,

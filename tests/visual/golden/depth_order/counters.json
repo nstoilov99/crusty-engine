@@ -4,7 +4,7 @@
     "counters": {
       "draw_calls": 2,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 87610447,
+      "gpu_memory_bytes": 89117703,
       "has_last_frame": 1,
       "material_changes": 1,
       "shadow_indirect_draws": 1,

@@ -57,6 +57,8 @@ pub struct MenuBarCtx<'a> {
     pub plugin_panels: &'a [(String, String)],
     /// The key that hides and shows the bottom panel, when it has one.
     pub bottom_panel_key: Option<String>,
+    /// The key that gives the open document the whole window, and back.
+    pub full_size_key: Option<String>,
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
@@ -265,6 +267,14 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item_shortcut(row, key, true) {
                     dock_state.toggle_bottom_panel();
                 }
+                let key = ctx.full_size_key.as_deref().unwrap_or_default();
+                let row = match dock_state.is_full_size() {
+                    true => " Leave Full Size",
+                    false => " Full Size",
+                };
+                if ui.menu_item_shortcut(row, key, true) {
+                    dock_state.toggle_full_size();
+                }
 
                 // Plugin-contributed panels (39.8 D6), below the built-ins.
                 if !ctx.plugin_panels.is_empty() {
@@ -296,9 +306,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     action = MenuAction::RebuildShaders;
                 }
                 ui.separator();
-                if ui.menu_item("Collision Chunk Wireframe") {
-                    action = MenuAction::ToggleCollisionChunkDraw;
-                }
                 if ui.menu_item("Collision Chunk Grid") {
                     action = MenuAction::ToggleCollisionGridDraw;
                 }

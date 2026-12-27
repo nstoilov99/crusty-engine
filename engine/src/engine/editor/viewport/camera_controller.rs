@@ -399,6 +399,25 @@ impl EditorCamera {
         self.orbit_distance = distance;
     }
 
+    /// Look at the target from the side that `axis`, a world axis, points to,
+    /// from as far away as now.
+    pub fn look_from(&mut self, axis: Vec3) {
+        let mut side = axis;
+        if axis.z.abs() > 0.5 {
+            // Straight down there is no telling which way is up on screen. Lean
+            // back a little from the world axis that is up now.
+            let forward = self.forward();
+            let heading = if forward.x.abs() >= forward.y.abs() {
+                Vec3::X * forward.x.signum()
+            } else {
+                Vec3::Y * forward.y.signum()
+            };
+            side = (axis - heading * 0.01).normalize();
+        }
+        self.orbit_distance = (self.target - self.position).length();
+        self.position = self.target + side * self.orbit_distance;
+    }
+
     /// Rotate the camera view direction
     fn rotate_view(&mut self, yaw: f32, pitch: f32) {
         let direction = self.target - self.position;
@@ -412,13 +431,14 @@ impl EditorCamera {
         // Apply pitch (around local right axis)
         let right = right_of(new_dir.normalize(), self.up);
         let pitch_rotation = Quat::from_axis_angle(right, -pitch);
-        let final_dir = pitch_rotation * new_dir;
+        let pitched = pitch_rotation * new_dir;
 
-        // Prevent flipping (don't let camera go past vertical)
-        let dot = final_dir.normalize().dot(self.up).abs();
-        if dot < 0.99 {
-            self.target = self.position + final_dir.normalize() * distance;
-        }
+        // Prevent flipping (don't let camera go past vertical). A view from the
+        // top is steeper than that already, and may only get less so.
+        let steepness = |dir: Vec3| dir.normalize().dot(self.up).abs();
+        let allowed = steepness(pitched) < 0.99 || steepness(pitched) < steepness(new_dir);
+        let final_dir = if allowed { pitched } else { new_dir };
+        self.target = self.position + final_dir.normalize() * distance;
     }
 
     /// Get the forward direction (normalized)
@@ -429,5 +449,48 @@ impl EditorCamera {
     /// Get the right direction (normalized)
     pub fn right(&self) -> Vec3 {
         right_of(self.forward(), self.up)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_from_an_axis_keeps_the_target_and_the_distance() {
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z]
+            .into_iter()
+            .flat_map(|a| [a, -a])
+        {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            camera.target = Vec3::new(3.0, 4.0, 1.0);
+            let distance = (camera.target - camera.position).length();
+            camera.look_from(axis);
+            assert_eq!(camera.target, Vec3::new(3.0, 4.0, 1.0));
+            assert!(camera.forward().dot(-axis) > 0.9999, "from {axis}");
+            let now = (camera.target - camera.position).length();
+            assert!((now - distance).abs() < 1e-4);
+            assert!(camera.view_matrix().is_finite());
+        }
+    }
+
+    #[test]
+    fn a_view_from_the_top_can_be_left_again() {
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.look_from(Vec3::Z);
+        // What was ahead is up on screen.
+        assert!(camera.right().dot(Vec3::Y) > 0.99);
+
+        camera.rotate_view(0.5, 0.0);
+        assert!(camera.right().dot(Vec3::Y) < 0.9, "it turns in place");
+        for _ in 0..200 {
+            camera.rotate_view(0.0, 0.01);
+        }
+        assert!(camera.forward().z > 0.0, "and pitches up past level");
+        for _ in 0..200 {
+            camera.rotate_view(0.0, 0.01);
+        }
+        let up = camera.forward().z;
+        assert!((0.98..0.99).contains(&up), "but not over the top: {up}");
     }
 }
