@@ -441,8 +441,9 @@ scene with 1,024 lights.
   cascade draws the right casters is shown by the counters and tests of M15.2.
 - **The shadow term does not change:** with the sun held still, at fixed points in
   every cascade and in the bands between them. Two causes of change remain with any
-  cascades; the owner approved limits for them on 2026-12-27. A sample is one point at one step of the camera, against the same point one step
-  before; the term runs from 0 to 1.
+  cascades; the owner approved limits for them on 2026-12-27. A sample is one point
+  at one step of the camera, against the same point one step before; the term runs from
+  0 to 1.
   *Rounding:* at most 0.5% of the samples differ by more than 1/255, and none by more
   than 0.05. *The bands,* where one cascade fades into the next and which move with the
   camera: besides that, at most 0.01 for each texel that the inner box moves. Turning
@@ -696,8 +697,8 @@ direction and reflections (M20); what a new scene starts with (CRU-76).
 - Tests, in linear light: overhead at noon blue > green > red, and the horizon
   brighter; near the setting sun red > green > blue; at midnight below 1% of noon.
 - Test: over a day in steps of one minute of its clock, midnight included, sunlight
-  and both ambient colours change in each channel by at most 6% of its highest value for each
-  step. A sun that is cut off at the horizon fails that.
+  and both ambient colours change in each channel by at most 6% of its highest value
+  for each step. A sun that is cut off at the horizon fails that.
 - The floor test of M15.2 passes along the sun's arc.
 - Scenes without a `Sky` are unchanged, byte for byte.
 - Playing for a while leaves the scene unmodified in the editor.
