@@ -4858,7 +4858,7 @@ editor's interface reached the renderer a frame late. The new scenario
 
 ### M15.2 Cascaded shadows
 **Status:** ✅ **Complete** (2026-12-27), in [#81](https://github.com/nstoilov99/crusty-engine/pull/81)
-and the PR after it.
+and [#83](https://github.com/nstoilov99/crusty-engine/pull/83).
 
 **Goal:** the sun casts shadows as far as one looks, and they stand still.
 
