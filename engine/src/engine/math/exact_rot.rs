@@ -112,15 +112,12 @@ mod tests {
                 rotation: r.quat(),
                 scale: r.vec3(3.0),
             };
-            transform.local_matrix_zup().to_cols_array().to_vec()
+            transform.local_matrix().to_cols_array().to_vec()
         });
         assert_eq!(matrix, 0xf35c_9faa_8b5d_475b, "quat_to_mat3");
         assert_eq!(rotated, 0x7fe9_2385_1656_9fda, "rotate");
         assert_eq!(product, 0xc704_1f75_9934_5302, "quat_mul");
-        assert_eq!(
-            transform, 0x8aee_3a08_ab50_f293,
-            "Transform::local_matrix_zup"
-        );
+        assert_eq!(transform, 0x8aee_3a08_ab50_f293, "Transform::local_matrix");
     }
 
     #[test]

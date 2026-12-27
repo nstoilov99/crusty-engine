@@ -4,6 +4,7 @@
 //! Updated for winit 0.30 - uses KeyCode instead of VirtualKeyCode.
 
 use glam::Vec3;
+use rust_engine::engine::camera::right_of;
 use rust_engine::engine::input::action::KeyCode;
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
 use rust_engine::InputManager;
@@ -11,14 +12,12 @@ use rust_engine::Renderer;
 
 /// Handle camera movement with WASD + Space/Shift
 ///
-/// Camera uses Y-up coordinate system (Y=up, X=right, Z=forward).
 /// Uses table-driven approach to avoid 6 repetitive if-blocks.
 #[allow(dead_code)]
 pub fn handle_camera_movement(renderer: &mut Renderer, input: &InputManager, speed: f32) {
     let forward = (renderer.camera_3d.target - renderer.camera_3d.position).normalize();
-    // Y-up: standard cross product forward × up = right
-    let right = forward.cross(Vec3::Y).normalize();
-    let up = Vec3::Y; // Y is up in render space
+    let up = Vec3::Z;
+    let right = right_of(forward, up);
 
     // Table-driven: (key, direction multiplier)
     let movements: &[(KeyCode, Vec3)] = &[
@@ -26,8 +25,8 @@ pub fn handle_camera_movement(renderer: &mut Renderer, input: &InputManager, spe
         (KeyCode::KeyS, -forward),
         (KeyCode::KeyA, -right),
         (KeyCode::KeyD, right),
-        (KeyCode::Space, up),      // +Y (up in Y-up)
-        (KeyCode::ShiftLeft, -up), // -Y (down in Y-up)
+        (KeyCode::Space, up),
+        (KeyCode::ShiftLeft, -up),
     ];
 
     for (key, direction) in movements {
@@ -40,7 +39,7 @@ pub fn handle_camera_movement(renderer: &mut Renderer, input: &InputManager, spe
 
 /// Handle camera rotation with arrow keys
 ///
-/// Y-up: yaw rotates around Y axis, pitch adjusts Y component.
+/// Yaw rotates around the Z axis, pitch adjusts the Z component.
 /// Consolidated from 4 separate if-blocks.
 #[allow(dead_code)]
 pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, look_speed: f32) {
@@ -63,14 +62,14 @@ pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, loo
     if yaw_delta != 0.0 || pitch_delta != 0.0 {
         let direction = renderer.camera_3d.target - renderer.camera_3d.position;
 
-        // Y-up: Apply yaw (horizontal rotation around Y axis)
+        // Yaw: positive turns left
         let cos = yaw_delta.cos();
         let sin = yaw_delta.sin();
-        let new_x = direction.x * cos + direction.z * sin;
-        let new_z = -direction.x * sin + direction.z * cos;
+        let new_x = direction.x * cos + direction.y * sin;
+        let new_y = -direction.x * sin + direction.y * cos;
 
-        // Y-up: Apply pitch (vertical rotation adjusts Y, clamped to avoid gimbal lock)
-        let new_y = (direction.y + pitch_delta).clamp(-1.5, 1.5);
+        // Pitch, clamped to avoid gimbal lock
+        let new_z = (direction.z + pitch_delta).clamp(-1.5, 1.5);
 
         renderer.camera_3d.target = renderer.camera_3d.position + Vec3::new(new_x, new_y, new_z);
     }

@@ -282,18 +282,14 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
                     ComboBox::new("import_up_axis")
                         .selected_text(match state.settings.up_axis {
                             UpAxis::YUp => "Y-Up",
-                            UpAxis::ZUp => "Z-Up (convert to Y-Up)",
+                            UpAxis::ZUp => "Z-Up",
                         })
                         .width(180.0)
                         .show_ui(ui, |ui| {
                             SelectableValue::new(&mut state.settings.up_axis, UpAxis::YUp, "Y-Up")
                                 .show(ui);
-                            SelectableValue::new(
-                                &mut state.settings.up_axis,
-                                UpAxis::ZUp,
-                                "Z-Up (convert to Y-Up)",
-                            )
-                            .show(ui);
+                            SelectableValue::new(&mut state.settings.up_axis, UpAxis::ZUp, "Z-Up")
+                                .show(ui);
                         });
                 });
                 g.end_row();

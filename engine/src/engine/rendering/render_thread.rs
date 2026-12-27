@@ -5,15 +5,17 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
-use crate::engine::rendering::common::gpu_context::{present, GpuContext, InFlight};
+use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
 };
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
-use crate::engine::rendering::rendering_3d::{DeferredRenderer, PaletteRingSync};
-use crossbeam_channel::{bounded, Receiver, Sender};
+use crate::engine::rendering::rendering_3d::{
+    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, SHADOW_VIEW,
+};
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -138,13 +140,18 @@ impl RenderThread {
         // so CPU work on both threads pipelines cleanly. Depth of 1 forces them
         // to alternate and adds a full ping-pong of sync overhead per frame.
         let (packet_tx, packet_rx) = bounded::<FramePacket>(2);
-        let (response_tx, response_rx) = bounded::<RenderEvent>(4);
+        // Without a limit: the main thread waits for the render thread when the
+        // rings are full, and reads no events then. If the render thread could
+        // wait for it too, both would stand still.
+        let (response_tx, response_rx) = unbounded::<RenderEvent>();
 
         let health = Arc::new(RenderHealth::default());
         let thread_health = health.clone();
         let join_handle = thread::Builder::new()
             .name("renderer".into())
             .spawn(move || {
+                // Also when it panics: the main thread waits for the ring.
+                let _stop = StopRing(config.palette_sync.clone());
                 Self::thread_entry(config, packet_rx, response_tx, &thread_health);
             })
             .expect("failed to spawn render thread");
@@ -253,10 +260,11 @@ impl RenderThread {
         // Slot index = `frame_number % 3`. Each entry carries the
         // packet of the submitted frame; reclaiming a slot's fence
         // publishes that frame as done (`palette_sync`), which releases its
-        // palette ring region (regions rotate `frame_number % 4` — one slack
-        // region over the fence ring because this reclaim is lazy: frame
-        // N-3's fence is taken here, at the start of frame N).
+        // palette ring region. That ring has more regions than this one has
+        // slots (`PALETTE_RING_REGIONS`), because this reclaim is lazy: frame
+        // N-3's fence is taken here, at the start of frame N.
         let mut fence_slots: [Option<InFlight<FramePacket>>; 3] = [None, None, None];
+        let mut presents = Presents::default();
         let mut needs_recreate = false;
         let palette_sync = config.palette_sync.clone();
 
@@ -329,7 +337,7 @@ impl RenderThread {
         });
 
         let ready_event = RenderEvent::RenderThreadReady {
-            geometry_layout: deferred_renderer.geometry_layout(),
+            material_layout: deferred_renderer.material_layout(),
             #[cfg(feature = "editor")]
             pipelines: deferred_renderer.pipelines().clone(),
             #[cfg(feature = "editor")]
@@ -343,6 +351,8 @@ impl RenderThread {
             return;
         }
 
+        // The number of the frame before, if it was submitted.
+        let mut last_drawn: Option<u64> = None;
         loop {
             // Headless: answers the packet when it drops, whichever path the
             // frame takes, so the waiting main thread always wakes. Declared
@@ -366,6 +376,11 @@ impl RenderThread {
                     break;
                 }
             };
+            // Each way out of the loop's body before the frame is submitted leaves
+            // `last_drawn` empty.
+            if last_drawn.take().map(|last| last + 1) != Some(packet.frame_number) {
+                deferred_renderer.forget_last_frame();
+            }
             // For `record_ms`. An offscreen frame waits for nothing before it is
             // submitted: no image to acquire, no fence of an older frame.
             let received = std::time::Instant::now();
@@ -512,7 +527,13 @@ impl RenderThread {
                     // Acquire swapchain image
                     {
                         crate::profile_scope!("acquire_image");
-                        match acquire_next_image(transfer.swapchain.clone(), None) {
+                        // With a timeout: the main thread waits for this frame's
+                        // ring slot without one (`PaletteRingSync::wait_done`),
+                        // and a hidden window can hold the acquire for as long
+                        // as it is hidden. Past it, the frame is skipped and its
+                        // slot released by the guard.
+                        let timeout = Some(std::time::Duration::from_millis(500));
+                        match acquire_next_image(transfer.swapchain.clone(), timeout) {
                             Ok((idx, suboptimal, future)) => {
                                 if suboptimal {
                                     needs_recreate = true;
@@ -528,6 +549,7 @@ impl RenderThread {
                                     needs_recreate = true;
                                     continue;
                                 }
+                                Validated::Error(VulkanError::Timeout) => continue,
                                 _ => {
                                     fault!(health, "render_thread: acquire failed: {:?}", e);
                                     continue;
@@ -607,12 +629,12 @@ impl RenderThread {
                 #[cfg(feature = "editor")]
                 {
                     // Editor mode: render deferred to viewport texture, then the UI to swapchain
-                    let deferred_cb = if let Some(ref vt) = viewport_texture {
+                    let deferred = if let Some(ref vt) = viewport_texture {
                         crate::profile_scope!("record_deferred");
                         let render_target = RenderTarget::Texture { image: vt.image() };
                         match deferred_renderer.render(
-                            &packet.mesh_data,
-                            &packet.shadow_caster_data,
+                            &packet.meshes,
+                            &packet.materials,
                             &packet.light_data,
                             render_target,
                             packet.grid_visible,
@@ -623,7 +645,7 @@ impl RenderThread {
                             packet.palette.as_ref(),
                             None,
                         ) {
-                            Ok(cb) => Some(cb),
+                            Ok(frame) => Some(frame),
                             Err(e) => {
                                 fault!(health, "render_thread: deferred render error: {}", e);
                                 ack.fail(format!("deferred render failed: {}", e));
@@ -673,7 +695,7 @@ impl RenderThread {
                         ack.fail("the editor produced no UI pass".into());
                         None
                     } else {
-                        let mut cbs = Vec::from_iter(deferred_cb);
+                        let mut cbs: Vec<_> = deferred.iter().map(|d| d.commands.clone()).collect();
                         // Mesh-editor preview passes must execute before the
                         // GUI pass that samples their render targets.
                         #[cfg(feature = "editor")]
@@ -698,9 +720,13 @@ impl RenderThread {
                                 future,
                                 &output,
                                 deferred_renderer.render_counters(),
+                                deferred.as_ref(),
+                                &packet,
                                 None,
                                 received,
                             );
+                            let drawn = deferred.is_some() && ack.error.is_none();
+                            last_drawn = drawn.then_some(packet.frame_number);
                             continue;
                         };
                         let submit_guard =
@@ -712,8 +738,9 @@ impl RenderThread {
                                 None
                             } else {
                                 palette_guard.set_gpu_flushed();
+                                last_drawn = deferred.is_some().then_some(packet.frame_number);
                                 unsafe { future.signal_finished() };
-                                match present(
+                                match presents.present(
                                     &submit_guard,
                                     future,
                                     gpu.queue.clone(),
@@ -753,7 +780,7 @@ impl RenderThread {
             } else {
                 // Standalone mode: render deferred directly to swapchain,
                 // then composite the HUD overlay (if any) on top.
-                let deferred_cb = {
+                let deferred = {
                     crate::profile_scope!("record_deferred");
                     let render_target = if present_to.is_some() {
                         RenderTarget::Swapchain {
@@ -765,8 +792,8 @@ impl RenderThread {
                         }
                     };
                     match deferred_renderer.render(
-                        &packet.mesh_data,
-                        &packet.shadow_caster_data,
+                        &packet.meshes,
+                        &packet.materials,
                         &packet.light_data,
                         render_target,
                         packet.grid_visible,
@@ -777,7 +804,7 @@ impl RenderThread {
                         packet.palette.as_ref(),
                         timer.as_mut(),
                     ) {
-                        Ok(cb) => cb,
+                        Ok(frame) => frame,
                         Err(e) => {
                             fault!(health, "render_thread: render error: {}", e);
                             ack.fail(format!("deferred render failed: {}", e));
@@ -822,7 +849,7 @@ impl RenderThread {
                 };
 
                 let mut cbs = Vec::from_iter(timer_start);
-                cbs.push(deferred_cb);
+                cbs.push(deferred.commands.clone());
                 #[cfg(any(feature = "editor", feature = "hud"))]
                 if let Some(cb) = crusty_cb {
                     cbs.push(cb);
@@ -846,9 +873,12 @@ impl RenderThread {
                         future,
                         &output,
                         deferred_renderer.render_counters(),
+                        Some(&deferred),
+                        &packet,
                         timer.as_ref(),
                         received,
                     );
+                    last_drawn = ack.error.is_none().then_some(packet.frame_number);
                     continue;
                 };
 
@@ -865,8 +895,9 @@ impl RenderThread {
                         unsafe { future.signal_finished() };
                     } else {
                         palette_guard.set_gpu_flushed();
+                        last_drawn = Some(packet.frame_number);
                         unsafe { future.signal_finished() };
-                        match present(
+                        match presents.present(
                             &submit_guard,
                             future,
                             gpu.queue.clone(),
@@ -1039,12 +1070,15 @@ impl FrameAck<'_> {
     /// run its command buffers to completion, take its counters, and read
     /// the target back if this frame is captured. Does nothing when the
     /// chain broke earlier (`future` is `None`; the break called `fail`).
+    #[allow(clippy::too_many_arguments)]
     fn finish_offscreen(
         &mut self,
         gpu: &GpuContext,
         future: Option<Box<dyn GpuFuture>>,
         output: &Target,
         counters: &RenderCounters,
+        deferred: Option<&RecordedFrame>,
+        packet: &FramePacket,
         timer: Option<&GpuTimer>,
         received: std::time::Instant,
     ) {
@@ -1082,12 +1116,49 @@ impl FrameAck<'_> {
                 Err(e) => self.fail(format!("reading the timestamps failed: {e}")),
             }
         }
+        if let (Some(deferred), Some(check)) = (deferred, &packet.cull_check) {
+            if let Err(e) = self.check_culling(gpu, deferred, packet, check) {
+                self.fail(format!("checking the culling: {e}"));
+            }
+        }
         if capture_frames.contains(&self.frame_number) {
             match read_back_rgba(gpu, target) {
                 Ok(capture) => self.capture = Some(capture),
                 Err(e) => self.fail(format!("readback failed: {}", e)),
             }
         }
+    }
+}
+
+impl FrameAck<'_> {
+    /// Compares what the GPU culled with the CPU's test, prints the difference
+    /// (`cargo xtask verify` shows it),
+    /// and counts what the views see. The counts are the CPU's, so they are the
+    /// same on every GPU.
+    fn check_culling(
+        &mut self,
+        gpu: &GpuContext,
+        deferred: &RecordedFrame,
+        packet: &FramePacket,
+        check: &CullCheck,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (draws, views) = (&deferred.draws, &deferred.views);
+        let seen = draws.check(gpu, &packet.meshes, views, check)?;
+        for (name, seen) in ["camera", "shadow"].iter().zip(&seen) {
+            println!(
+                "culling  frame {}, {name}: {} of {} instances differ from the CPU's test",
+                self.frame_number, seen.differ, seen.instances
+            );
+        }
+        let camera = seen[CAMERA_VIEW as usize];
+        self.counters.visible_entities = camera.instances;
+        self.counters.triangles = camera.triangles;
+        self.counters.visible_fingerprint = camera.fingerprint;
+        if let Some(shadow) = seen.get(SHADOW_VIEW as usize) {
+            self.counters.shadow_instances = shadow.instances;
+            self.counters.shadow_triangles = shadow.triangles;
+        }
+        Ok(())
     }
 }
 
@@ -1190,6 +1261,15 @@ pub(crate) fn read_back(
     Ok(bytes)
 }
 
+/// Tells whoever waits for a ring slot that no more will come free.
+struct StopRing(Arc<PaletteRingSync>);
+
+impl Drop for StopRing {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 /// Releases a frame's palette-ring slot when the frame produces no tracked
 /// fence: dropped armed, it marks the slot done (safe — no GPU work read the
 /// region). If GPU work *was* flushed but no fence could be stored (present
@@ -1250,6 +1330,17 @@ impl Drop for PaletteSlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::rendering::rendering_3d::MaterialStore;
+
+    fn materials(gpu: &Arc<GpuContext>, ready: &RenderEvent) -> MaterialStore {
+        let RenderEvent::RenderThreadReady {
+            material_layout, ..
+        } = ready
+        else {
+            unreachable!()
+        };
+        MaterialStore::new(gpu.clone(), material_layout.clone()).expect("materials")
+    }
 
     #[test]
     fn a_swapchain_is_outgrown_when_the_window_has_another_size_now() {
@@ -1299,13 +1390,13 @@ mod tests {
         }
     }
 
-    fn empty_packet(frame_number: u64) -> FramePacket {
+    fn empty_packet(materials: &MaterialStore, frame_number: u64) -> FramePacket {
         FramePacket::build_standalone(
             Vec::new(),
-            Vec::new(),
+            materials.table().clone(),
             crate::engine::rendering::rendering_3d::SceneLight {
                 shadow_bias: 0.005,
-                directional_light_dir: [0.0, -1.0, -1.0],
+                directional_light_dir: [1.0, 0.0, -1.0],
                 shadow_enabled: 0.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
@@ -1346,13 +1437,14 @@ mod tests {
     #[test]
     fn a_changed_shader_reaches_the_thread_that_draws() {
         use crate::engine::rendering::pipeline_registry::{shader_dir, PipelineId};
-        use crate::engine::rendering::rendering_3d::{MeshRenderData, Vertex3D};
+        use crate::engine::rendering::rendering_3d::{DrawnMesh, Vertex3D};
         use crate::engine::rendering::shader_compiler::ShaderCompiler;
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
-        let RenderEvent::RenderThreadReady { pipelines, .. } = wait_ready(&rt) else {
+        let ready = wait_ready(&rt);
+        let RenderEvent::RenderThreadReady { pipelines, .. } = &ready else {
             unreachable!()
         };
         let compiler = ShaderCompiler::new().expect("compiler");
@@ -1369,26 +1461,24 @@ mod tests {
         };
         assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
         assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
-        assert_eq!(rebuilt(&["deferred/bloom_blur.frag"]), (0, false));
+        assert_eq!(rebuilt(&["deferred/ssao.frag"]), (0, false));
         assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
         let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
         assert_eq!(rebuilt(&both), (1, true));
 
-        let mut packet = empty_packet(1);
-        packet.mesh_data.push(MeshRenderData {
+        let mut packet = empty_packet(&materials(&gpu, &ready), 1);
+        packet.meshes.push(DrawnMesh {
             geometry: gpu
                 .geometry
                 .add(&[Vertex3D::default(); 3], &[0, 1, 2])
                 .expect("a mesh"),
             mesh_index: 0,
-            material_index: 0,
-            first_instance: 0,
+            bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
             instance_count: 1,
-            material_descriptor_set: None,
         });
         assert!(rt.send(packet).is_ok());
         let frame = rt.wait_frame_finished(1).expect("frame renders");
-        assert_eq!(frame.counters.geometry_direct_draws, 1);
+        assert_eq!(frame.counters.geometry_indirect_draws, 1);
         rt.shutdown();
     }
 
@@ -1410,12 +1500,12 @@ mod tests {
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
-        let mut rt = RenderThread::spawn(test_config(gpu, vec![0, 2]));
-        wait_ready(&rt);
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), vec![0, 2]));
+        let materials = materials(&gpu, &wait_ready(&rt));
 
         let mut captures = Vec::new();
         for frame_number in 0..3 {
-            rt.send(empty_packet(frame_number))
+            rt.send(empty_packet(&materials, frame_number))
                 .unwrap_or_else(|_| panic!("render thread stopped"));
             let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
             assert_eq!(frame.capture.is_some(), frame_number != 1);
@@ -1440,6 +1530,224 @@ mod tests {
         rt.shutdown();
     }
 
+    /// A frame shows its materials as they were when it was sent, also if one
+    /// has got another texture or factor by the time it is drawn.
+    #[test]
+    fn a_queued_frame_keeps_its_materials() {
+        use crate::engine::math::Aabb;
+        use crate::engine::rendering::rendering_3d::material::solid_texture;
+        use crate::engine::rendering::rendering_3d::{
+            CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D, NO_LAST,
+        };
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut skinning = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+        let mut config = test_config(gpu.clone(), vec![0, 1, 2]);
+        config.palette_sync = skinning.sync().clone();
+        let mut rt = RenderThread::spawn(config);
+        let mut store = materials(&gpu, &wait_ready(&rt));
+
+        let camera = crate::engine::camera::Camera3D::new(64.0, 48.0);
+        let forward = (camera.target - camera.position).normalize();
+        let (u, v) = forward.any_orthonormal_pair();
+        let corner = |a: f32, b: f32| Vertex3D {
+            position: (camera.target + (u * a + v * b) * 100.0).into(),
+            normal: (-forward).into(),
+            tangent: u.extend(1.0).into(),
+            joint_weights: [1.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let corners = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        let wall = gpu
+            .geometry
+            .add(&corners, &[0, 2, 1, 0, 3, 2])
+            .expect("a mesh");
+        let one_color = |rgba: [u8; 4]| {
+            solid_texture(&gpu, rgba, vulkano::format::Format::R8G8B8A8_SRGB).expect("a texture")
+        };
+
+        let red_file = one_color([255, 0, 0, 255]);
+        let green_file = one_color([0, 255, 0, 255]);
+        let looks = [
+            (red_file, [1.0; 4]),
+            (green_file, [1.0; 4]),
+            (store.fallback().albedo.clone(), [0.0, 0.0, 1.0, 1.0]),
+        ];
+        for (frame_number, (albedo, base_color_factor)) in (0..).zip(looks) {
+            let material = Material {
+                albedo,
+                base_color_factor,
+                ..store.fallback().clone()
+            };
+            store.insert("wall", Some(material), Vec::new());
+            store.update().expect("a table");
+            let material = store.index("wall").expect("in the table");
+
+            skinning.begin_frame(frame_number).expect("a free region");
+            let instances = [InstanceData {
+                model: glam::Mat4::IDENTITY.to_cols_array_2d(),
+                palette_base: 0,
+                material,
+                mesh: 0,
+                rank: 0,
+                last: NO_LAST,
+            }];
+            skinning.write_instances(&instances).expect("an instance");
+            let mut packet = empty_packet(&store, frame_number);
+            packet.palette = Some(skinning.end_frame());
+            packet.light_data.ambient_color = [1.0; 3];
+            packet.light_data.ambient_intensity = 1.0;
+            packet.meshes.push(DrawnMesh {
+                geometry: wall.clone(),
+                mesh_index: 0,
+                bounds: Aabb::from_points(corners.iter().map(|c| c.position.into())),
+                instance_count: 1,
+            });
+            packet.cull_check = Some(CullCheck {
+                instances: instances.to_vec(),
+                hashes: vec![5],
+            });
+            assert!(rt.send(packet).is_ok());
+        }
+        for frame_number in 0..3 {
+            let frame = rt.wait_frame_finished(frame_number).expect("a frame");
+            assert_eq!(frame.counters.material_changes, 1);
+            assert_eq!(frame.counters.triangles, 2);
+            assert_eq!(frame.counters.visible_fingerprint, 5);
+            let capture = frame.capture.expect("captured");
+            let middle = (24 * 64 + 32) * 4;
+            let rgb = &capture.rgba[middle..middle + 3];
+            let shown = (0..3).max_by_key(|&i| rgb[i]).expect("a channel");
+            assert_eq!(shown as u64, frame_number, "{rgb:?}");
+        }
+        rt.shutdown();
+    }
+
+    /// The camera does not see the caster, and its shadow is in the picture.
+    #[test]
+    fn a_caster_behind_the_camera_still_casts_its_shadow() {
+        use crate::engine::camera::Camera3D;
+        use crate::engine::rendering::rendering_3d::{
+            CullCheck, DrawList, GpuMesh, SkinningBackend, Vertex3D,
+        };
+        use glam::{Mat4, Vec3};
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut skinning = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+        let mut config = test_config(gpu.clone(), vec![0, 1]);
+        config.palette_sync = skinning.sync().clone();
+        let mut rt = RenderThread::spawn(config);
+        let store = materials(&gpu, &wait_ready(&rt));
+
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        let vertices = corners.map(|(x, y)| Vertex3D {
+            position: [x, y, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            joint_weights: [1.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        let half = Vec3::new(1.0, 1.0, 0.0);
+        // Both sides, whichever is drawn.
+        let indices = [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0];
+        let square = GpuMesh::new(
+            &gpu.geometry,
+            &vertices,
+            &indices,
+            Vec3::ZERO,
+            half.length(),
+            -half,
+            half,
+        )
+        .expect("a mesh");
+        let ground = Mat4::from_scale(Vec3::splat(20.0));
+        // The light falls along (1, 0, -1), so its shadow is around x = 0.
+        let caster =
+            Mat4::from_translation(Vec3::new(-8.0, 0.0, 8.0)) * Mat4::from_scale(Vec3::splat(2.0));
+        let mut camera = Camera3D::new(64.0, 48.0);
+        (camera.position, camera.target) = (Vec3::new(-6.0, 0.0, 3.0), Vec3::ZERO);
+
+        let mut middles = Vec::new();
+        for frame_number in 0..2 {
+            let mut list = DrawList::default();
+            list.add(None, 0, &square, ground.to_cols_array_2d(), 0, 0);
+            if frame_number == 1 {
+                list.add(None, 0, &square, caster.to_cols_array_2d(), 0, 0);
+            }
+            let mut frame = list.finish();
+            skinning.begin_frame(frame_number).expect("a free region");
+            skinning
+                .write_instances(frame.instances())
+                .expect("written");
+            let mut packet = empty_packet(&store, frame_number);
+            packet.cull_check = Some(CullCheck {
+                instances: frame.instances().to_vec(),
+                hashes: vec![0; frame.instances().len()],
+            });
+            packet.meshes = std::mem::take(&mut frame.meshes);
+            packet.palette = Some(skinning.end_frame());
+            packet.light_data.shadow_enabled = 1.0;
+            packet.camera = camera.view();
+            assert!(rt.send(packet).is_ok());
+            let frame = rt.wait_frame_finished(frame_number).expect("a frame");
+            assert_eq!(frame.counters.visible_entities, 1);
+            assert_eq!(u64::from(frame.counters.shadow_instances), 1 + frame_number);
+            let middle = (24 * 64 + 32) * 4;
+            middles.push(frame.capture.expect("captured").rgba[middle]);
+        }
+        rt.shutdown();
+        assert!(middles[1] < middles[0] / 2, "in the shadow: {middles:?}");
+    }
+
+    /// A frame goes on from the last one if that one was drawn: not after one
+    /// that failed, nor after one that never came.
+    #[test]
+    fn a_frame_after_a_lost_one_has_no_last_frame() {
+        use crate::engine::rendering::rendering_3d::{DrawnMesh, SkinningBackend, Vertex3D};
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut skinning = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+        let mut config = test_config(gpu.clone(), Vec::new());
+        config.palette_sync = skinning.sync().clone();
+        let mut rt = RenderThread::spawn(config);
+        let store = materials(&gpu, &wait_ready(&rt));
+        let geometry = gpu.geometry.add(&[Vertex3D::default(); 3], &[0, 1, 2]);
+        let geometry = geometry.expect("a mesh");
+        let mut has_last = |frame_number: u64, fails: bool| {
+            skinning.begin_frame(frame_number).expect("a free region");
+            let mut packet = empty_packet(&store, frame_number);
+            packet.palette = Some(skinning.end_frame());
+            if fails {
+                packet.meshes.push(DrawnMesh {
+                    geometry: geometry.clone(),
+                    mesh_index: 0,
+                    bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
+                    // More than the region holds.
+                    instance_count: 1 << 20,
+                });
+            }
+            assert!(rt.send(packet).is_ok());
+            let frame = rt.wait_frame_finished(frame_number);
+            frame.map(|frame| frame.counters.has_last_frame)
+        };
+        assert_eq!(has_last(0, false), Ok(0), "the first");
+        assert_eq!(has_last(1, false), Ok(1));
+        assert!(has_last(2, true).is_err());
+        assert_eq!(has_last(3, false), Ok(0), "after one that failed");
+        assert_eq!(has_last(4, false), Ok(1));
+        assert_eq!(has_last(6, false), Ok(0), "after one that never came");
+        assert_eq!(has_last(7, false), Ok(1));
+        rt.shutdown();
+    }
+
     /// Every pass of the frame has a time, once and in the order it ran,
     /// and a run that did not ask gets none.
     #[test]
@@ -1453,10 +1761,10 @@ mod tests {
                 offscreen.timings = timings;
             }
             let mut rt = RenderThread::spawn(config);
-            wait_ready(&rt);
+            let materials = materials(&gpu, &wait_ready(&rt));
             let mut frames = Vec::new();
             for frame_number in 0..2 {
-                rt.send(empty_packet(frame_number))
+                rt.send(empty_packet(&materials, frame_number))
                     .unwrap_or_else(|_| panic!("render thread stopped"));
                 let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
                 frames.push(frame.timings);
@@ -1471,7 +1779,10 @@ mod tests {
             assert!(timings.record_ms > 0.0);
             let names: Vec<&str> = timings.passes.iter().map(|(name, _)| &**name).collect();
             // An empty scene has no light, so no shadow pass runs.
-            assert_eq!(names, ["geometry", "lighting", "bloom", "composite"]);
+            assert_eq!(
+                names,
+                ["cull", "geometry", "lighting", "bloom", "composite"]
+            );
             assert!(timings.passes.iter().map(|(_, ms)| ms).sum::<f64>() > 0.0);
         }
     }
@@ -1483,13 +1794,13 @@ mod tests {
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
-        let mut config = test_config(gpu, Vec::new());
+        let mut config = test_config(gpu.clone(), Vec::new());
         if let RenderOutput::Offscreen(offscreen) = &mut config.output {
             offscreen.timings = true;
         }
         let mut rt = RenderThread::spawn(config);
-        wait_ready(&rt);
-        let mut packet = empty_packet(0);
+        let materials = materials(&gpu, &wait_ready(&rt));
+        let mut packet = empty_packet(&materials, 0);
         packet.render_mode = RenderMode::Editor;
         rt.send(packet)
             .unwrap_or_else(|_| panic!("render thread stopped"));

@@ -14,7 +14,7 @@ pub struct SkeletonInstance {
     /// Per-bone local-space transforms (SQT), indexed by bone index.
     pub local_transforms: Vec<LocalBoneTransform>,
     /// Per-bone model-space matrices (FK phase 1 output), indexed by bone
-    /// index. This is the mesh's local **Y-up render space** — the space the
+    /// index. This is the mesh's own space — the one the
     /// inverse-bind matrices map out of. Retained across frames (allocated
     /// once, reused); the substrate for IK and bone sockets.
     pub model_space: Vec<Mat4>,
@@ -57,6 +57,22 @@ impl LocalBoneTransform {
         Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
     }
 
+    /// Takes a matrix apart. A mirrored bone gets its negative scale on Y,
+    /// where a file's X ends up when it loads. Clips are written for that: one
+    /// that only rotates such a bone would turn it over if glam's choice, X,
+    /// stood in the rest pose.
+    pub fn from_matrix(matrix: Mat4) -> Self {
+        let mirrored = matrix.determinant() < 0.0;
+        let flip = Vec3::new(1.0, if mirrored { -1.0 } else { 1.0 }, 1.0);
+        let (scale, rotation, translation) =
+            (matrix * Mat4::from_scale(flip)).to_scale_rotation_translation();
+        Self {
+            translation,
+            rotation,
+            scale: scale * flip,
+        }
+    }
+
     /// Linearly blend between two SQT transforms.
     /// `t = 0.0` returns `self`, `t = 1.0` returns `other`.
     pub fn blend(&self, other: &Self, t: f32) -> Self {
@@ -86,12 +102,7 @@ impl SkeletonInstance {
                     .unwrap_or(Mat4::IDENTITY);
                 // Local = parent_bind^-1 * bind_matrix
                 let local = parent_bind.inverse() * bind_matrix;
-                let (scale, rotation, translation) = local.to_scale_rotation_translation();
-                LocalBoneTransform {
-                    translation,
-                    rotation,
-                    scale,
-                }
+                LocalBoneTransform::from_matrix(local)
             })
             .collect();
 
@@ -161,10 +172,8 @@ impl SkeletonInstance {
     /// Model-space matrix of the named bone (a "socket" for attachments),
     /// valid after the last `compute_palette` / `compute_model_space`.
     ///
-    /// The matrix is in the mesh's local **Y-up render space**. To place
-    /// something in the game world, multiply by the entity's Y-up render
-    /// matrix and convert Y-up → Z-up, exactly as
-    /// `animation/debug_draw.rs::joint_positions` does.
+    /// The matrix is in the mesh's own space. To place something in the game
+    /// world, multiply by the entity's world matrix.
     pub fn socket(&self, bone_name: &str) -> Option<Mat4> {
         self.bones
             .iter()
@@ -300,6 +309,24 @@ impl AnimationPlayer {
 mod tests {
     use super::*;
     use crate::engine::assets::model_loader::BoneData;
+
+    /// A bone that is mirrored left to right in its file, and a clip that has
+    /// only a rotation for it: none. The mesh stays where it is.
+    #[test]
+    fn a_clip_that_only_rotates_a_mirrored_bone_does_not_turn_it_over() {
+        use crate::engine::assets::model_loader::FROM_Y_UP;
+        let to_game = Mat4::from_mat3(FROM_Y_UP);
+        let in_file = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+        let mut skeleton = SkeletonInstance::from_bones(vec![BoneData {
+            name: "mirrored".into(),
+            parent_index: None,
+            inverse_bind_matrix: to_game * in_file.inverse() * to_game.transpose(),
+        }]);
+        skeleton.local_transforms[0].rotation = Quat::IDENTITY;
+        skeleton.compute_palette();
+        let palette = skeleton.palette[0];
+        assert!(palette.abs_diff_eq(Mat4::IDENTITY, 1e-6), "{palette}");
+    }
 
     /// Posed 3-bone chain with non-trivial locals and inverse binds.
     fn posed_skeleton() -> SkeletonInstance {

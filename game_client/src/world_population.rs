@@ -28,6 +28,8 @@ pub fn after_world_populated(
     game_world: &mut GameWorld,
     plugin_set: &mut PluginSet,
 ) -> Vec<PluginFailure> {
+    // Another world's entities can have the same ids.
+    game_world.camera_cut();
     let (world, resources) = game_world.world_and_resources_mut();
 
     // Since P5 this is *only* the callback run. Physics body registration is
@@ -68,4 +70,21 @@ pub fn abort_on_failures(failures: &[PluginFailure]) {
         eprintln!("fatal: {}", describe(failure));
     }
     std::process::exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The entities of the new contents can have the ids of the old ones, so
+    /// the renderer must not take one for the other.
+    #[test]
+    fn new_contents_are_another_shot() {
+        let mut world = GameWorld::new();
+        let before = world.camera_cut_id();
+        assert_eq!(world.camera_cut_id(), before);
+        assert!(after_world_populated(&mut world, &mut PluginSet::default()).is_empty());
+        assert_ne!(world.camera_cut_id(), before);
+        assert_ne!(world.camera_cut_id(), GameWorld::new().camera_cut_id());
+    }
 }

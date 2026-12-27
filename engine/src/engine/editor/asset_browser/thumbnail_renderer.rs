@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
@@ -427,7 +428,7 @@ fn combined_bounding_sphere(meshes: &[LoadedMesh]) -> (Vec3, f32) {
 /// Compute view and projection matrices for thumbnail camera.
 ///
 /// Camera orbits at 45 deg azimuth, 30 deg elevation, looking at the
-/// bounding sphere center. Y-up coordinate system.
+/// bounding sphere center.
 fn compute_camera_matrices(center: Vec3, radius: f32) -> (Mat4, Mat4) {
     let fov = 45.0_f32.to_radians();
     let azimuth = 45.0_f32.to_radians();
@@ -436,16 +437,16 @@ fn compute_camera_matrices(center: Vec3, radius: f32) -> (Mat4, Mat4) {
     // Distance so the bounding sphere fills the view
     let distance = radius / (fov / 2.0).sin() * 1.3;
 
-    let x = distance * elevation.cos() * azimuth.sin();
-    let y = distance * elevation.sin();
-    let z = distance * elevation.cos() * azimuth.cos();
+    let x = -distance * elevation.cos() * azimuth.cos();
+    let y = distance * elevation.cos() * azimuth.sin();
+    let z = distance * elevation.sin();
 
     let camera_pos = center + Vec3::new(x, y, z);
 
     let near = distance * 0.01;
     let far = distance * 10.0;
 
-    let view = Mat4::look_at_rh(camera_pos, center, Vec3::Y);
+    let view = look_at(camera_pos, center, Vec3::Z);
     let proj = Mat4::perspective_rh(fov, 1.0, near, far);
 
     (view, proj)

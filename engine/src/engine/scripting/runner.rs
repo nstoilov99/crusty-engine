@@ -351,9 +351,8 @@ fn client_admits(realm: GraphRealm) -> bool {
 // World read
 // ---------------------------------------------------------------------------
 
-/// The engine's side of the read seam. Z-up throughout: the graph sees game
-/// world values, never render space — the conversion to Y-up happens in the
-/// render adapter and nowhere near here.
+/// The engine's side of the read seam. The graph sees world
+/// values, Z-up like everything else.
 struct LiveWorld<'a> {
     world: &'a hecs::World,
     self_entity: hecs::Entity,

@@ -19,8 +19,6 @@ pub const REQUIRED: DeviceFeatures = DeviceFeatures {
     // shader compiler or validation layer notices when this one is missing.
     shader_sampled_image_array_dynamic_indexing: true,
     shader_sampled_image_array_non_uniform_indexing: true,
-    descriptor_binding_partially_bound: true,
-    descriptor_binding_sampled_image_update_after_bind: true,
     descriptor_binding_variable_descriptor_count: true,
     ..DeviceFeatures::empty()
 };
@@ -73,8 +71,7 @@ pub struct DeviceCaps {
     pub acceleration_structure: bool,
     pub mesh_shader: bool,
     pub sparse_binding: bool,
-    /// Upper bound for the combined image samplers of an update-after-bind
-    /// set. The other sets of the pipeline layout count too, so ask
+    /// Upper bound for the sampled images of one set. The other sets of the pipeline layout count too, so ask
     /// `Device::descriptor_set_layout_support` about the real layout.
     pub max_bindless_textures: u32,
     pub max_samplers: u32,
@@ -87,20 +84,10 @@ impl DeviceCaps {
     pub fn new(device: &PhysicalDevice) -> Self {
         let properties = device.properties();
         let features = device.supported_features();
-        // One such descriptor counts as an image, as a sampler and as a
-        // resource.
-        let max_bindless_textures = [
-            properties.max_per_stage_descriptor_update_after_bind_sampled_images,
-            properties.max_descriptor_set_update_after_bind_sampled_images,
-            properties.max_per_stage_descriptor_update_after_bind_samplers,
-            properties.max_descriptor_set_update_after_bind_samplers,
-            properties.max_per_stage_update_after_bind_resources,
-            properties.max_update_after_bind_descriptors_in_all_pools,
-        ]
-        .into_iter()
-        .map(|limit| limit.unwrap_or(0))
-        .min()
-        .unwrap_or(0);
+        let max_bindless_textures = properties
+            .max_per_stage_descriptor_sampled_images
+            .min(properties.max_descriptor_set_sampled_images)
+            .min(properties.max_per_stage_resources);
         Self {
             name: properties.device_name.clone(),
             driver: [&properties.driver_name, &properties.driver_info]
@@ -166,9 +153,7 @@ mod tests {
     fn missing_features_are_named() {
         assert_eq!(
             check_support(V1_2, V1_2, &DeviceFeatures::empty()).unwrap_err(),
-            "lacks [descriptorBindingPartiallyBound, \
-             descriptorBindingSampledImageUpdateAfterBind, \
-             descriptorBindingVariableDescriptorCount, drawIndirectCount, \
+            "lacks [descriptorBindingVariableDescriptorCount, drawIndirectCount, \
              drawIndirectFirstInstance, multiDrawIndirect, runtimeDescriptorArray, \
              shaderDrawParameters, shaderSampledImageArrayDynamicIndexing, \
              shaderSampledImageArrayNonUniformIndexing]"

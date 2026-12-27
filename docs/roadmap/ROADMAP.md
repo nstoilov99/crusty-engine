@@ -1,9 +1,11 @@
 # Roadmap
 
 Where the engine is, where it is going, and the milestones that get it there.
-This is the only planning file: there is no document per task. An agent's
-implementation plan goes in its PR description. Finished work, with its
-decisions and deferred ledgers, is in [COMPLETED.md](COMPLETED.md).
+It holds goals, scope and gates; the tasks of the unfinished milestones, their
+order and what blocks them are in Linear (see
+[Order of work and blockers](#order-of-work-and-blockers)). There is no document
+per task. An agent's implementation plan goes in its PR description. Finished
+work, with its decisions and deferred ledgers, is in [COMPLETED.md](COMPLETED.md).
 
 Milestones continue the M0–M10 series. Tasks are numbered inside their
 milestone (M11.1). The old task numbers 42–60 are mapped to their new home
@@ -72,20 +74,23 @@ What the audit found between this state and the goal:
 An agent claims a milestone by opening a draft PR titled with the milestone
 id (`M13: …`) before it starts; open PRs are the lock, so check them first.
 The **Claimed** column records that PR's link once it merges. Each PR updates
-only its own milestone's row and section.
+only its own milestone's row and section. For an unfinished milestone the table
+only points at Linear: the project whose name starts with its id has the status.
+**Depends on**, here and in the sections below, says what a milestone builds on;
+the order that binds is the blockers in Linear. Fix this file if the two differ.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
-| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 3 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3) |
-| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
-| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
-| M18 | Editor data model | Editor/Data | M12 | 📋 outline | |
-| M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | 📋 outline | |
-| M20 | Global illumination | Render/World | M16 | 📋 outline | |
+| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
+| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
+| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | |
+| M18 | Editor data model | Editor/Data | M12 | in Linear | |
+| M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
+| M20 | Global illumination | Render/World | M16 | in Linear | |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
@@ -105,7 +110,7 @@ through a hot-path PR.
 |---|---|---|
 | **Infra** (runs alone) | M11, M12 | `.github/`, `scripts/`, `tools/xtask`, root `Cargo.toml` and `Cargo.lock`, the verification harness |
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
-| **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,adapters,camera,world}`, shaders, the terrain runtime |
+| **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
 | **Editor/Data** | M18 → M19 | `engine/src/engine/editor`, `crates/crusty-gui`, the graph crates, scenes, prefabs, assets |
 | **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, the terrain bake tool, asset cooking |
 
@@ -136,17 +141,46 @@ and the paths no track owns (`game_client/`,
 owns (`game_shared`, for example) are reached the same way by other tracks,
 reviewed by the owning track.
 
+### Order of work and blockers
+
+Linear (team `CRU`) holds what is done when. Each unfinished milestone is a
+project there, named `M15: …`, with a planning issue, one issue per task and a
+close-out issue. "Blocked by" links give the order, across milestones too: a
+milestone's close-out blocks the planning of the milestones that need it.
+
+1. **An issue with an open blocker does not start.** Only the owner may decide to
+   skip a blocker. Then remove the link and write the reason in a comment.
+2. **Work that gets more expensive if a milestone goes first blocks that
+   milestone's planning issue.** Whoever finds such work (an audit, a review, a
+   finished task) adds the link in the same piece of work. A sentence like "do this
+   before M15" in an issue or a PR is not enough: nobody sees it in time. Work that
+   costs the same later gets no link, or every milestone waits for small fixes.
+3. **Bugs and suggestions that belong to a milestone go into its project.** The
+   planning issue decides for each: fix it first (it then blocks the first task),
+   make it part of a task, or move it out with a comment that says why.
+4. **A milestone closes when its gate is met and its project has no other open
+   issue.** The PR that moves its last section to `COMPLETED.md` says `Fixes` for
+   the close-out issue. That frees the planning of the milestones that need it.
+
+Each fact has one home. Status, order, blockers and bugs are in Linear. Goals,
+scope, design and gates are here. This file does not list a milestone's issues:
+read its Linear project before you expand or start it. Name an issue here
+(`CRU-97`) only where a goal or a gate depends on it. On the agent server,
+`~/agent-board/ready.sh M15` lists the open issues of a milestone and what each one
+waits for.
+
 ### How much detail each milestone has
 
-M11 to M14 are fully specified below: every task has a goal, scope,
-what is out of scope, dependencies, acceptance and how to verify it.
+M11 to M14 were fully specified before they began: every task had a goal,
+scope, what is out of scope, dependencies, acceptance and how to verify it.
 
 M15 to M20 are outlines: goal, demo, dependencies and the numeric gate. The
 scope is left open; the gate is not. The agent that starts one of them first
 expands it in this file to the level of M11–M14, as a docs-only PR that gets
 a council review (`council` skill) and merges before that milestone's first
-code PR. An expansion may tighten a gate. Loosening or replacing a gate needs
-the owner's approval, recorded in that PR.
+code PR. It then creates the tasks and their blockers in Linear. An expansion may
+tighten a gate. Loosening or replacing a gate needs the owner's approval,
+recorded in that PR.
 
 ### Verification
 
@@ -159,6 +193,10 @@ Windows.
   automation that finds widgets by stable id. Image goldens are compared on
   Linux with Mesa's CPU Vulkan driver (lavapipe), which is the reference
   platform. The agent machine and CI use the same pinned Mesa version.
+- **Golden tolerance**, in the gates of the milestones: at most 0.05% of the
+  pixels differ by more than 2 of 255 in a channel; in a scenario,
+  `tolerance: (channel: 2, fraction: 0.0005)`. Goldens that no gate names stay
+  exact.
 - **New automation is one Rust program**, `cargo xtask <command>` in
   `tools/xtask`, so there is a single implementation for both systems. The
   existing paired `.sh` / `.ps1` scripts stay.
@@ -210,7 +248,9 @@ Evidence a PR carries before anyone merges it:
 4. A table separating verified live, proven by tests, and not run.
 5. An independent review, with each finding fixed or dismissed in writing.
 6. No test deleted or loosened. Every new dependency justified in one line.
-7. The roadmap status updated in the same PR.
+7. The roadmap updated in the same PR, and the issue in Linear named in the
+   description (`Part of CRU-97`; in the
+   task's last PR `Fixes CRU-97`, which closes it on merge).
 
 **CI runs only for the `run-ci` label.** Add it for a big change: a finished
 feature, a change across several engine subsystems, or a toolchain or
@@ -344,227 +384,21 @@ the [close-out of M13.4](COMPLETED.md#m134-the-gate).
 **Goal:** the renderer draws a scene of any size in a fixed, small number of
 draw calls, and nothing in it depends on distance from the world origin.
 
-**What it replaces:** per-mesh buffers become shared geometry pools; the
-four-sampler descriptor set per material becomes a bindless texture array
-and a material buffer; the CPU draw loop becomes compute culling that feeds
-indirect draws with a count; world position in the G-buffer is rebuilt from
-depth. The velocity target, per-frame jitter and previous-frame matrices
-that anti-aliasing needs land here as well. Kept as they are: the render
-thread and `FramePacket` hand-off, graph-owned passes, `PassPipelineBuilder`
-(which learns to take a given layout), and the instance and palette buffers
-indexed by instance.
-
 **Demo:** the harness captures a 10,000-object scene and the existing
 goldens with the new path.
 
-**Gate:**
-- Tier 1, scene `bench_10k` (10,000 static instances, at least 50 meshes
-  and 20 materials): at most 16 indirect draw calls for the opaque G-buffer
-  pass; the GPU culling result equals a CPU reference cull for every
-  captured frame, except for at most 0.1% of the objects, whose bounds lie
-  within 1 cm of a frustum plane; the visible geometry matches the pre-M14
-  renderer's; GPU memory at most 3 GB at the floor preset.
-- `bench_100k` (100,000 instances) renders with the same draw-call bound.
-- The reference scene moved 4 km from the origin matches its render at the
-  origin within the golden tolerance (lighting, shadows and SSAO).
-- Existing scenes match their pre-M14 goldens within tolerance; any re-bless
-  is explained image by image.
-- Tier 2: record time for `bench_10k` at most 25% of the pre-M14 renderer's
-  on the same scene; G-buffer GPU time not above the pre-M14 renderer's. The
-  main thread's time (`cpu_ms`) is not above it either, so that work cannot
-  move there instead.
-
-The gate is measured in M14.5 and once more at the end of M14.6.
-
-**What the gate's words mean:**
-- **Golden tolerance:** at most 0.05% of the pixels differ by more than 2 of 255
-  in a channel; in a scenario, `tolerance: (channel: 2, fraction: 0.0005)`. If a
-  correct result does not hold it, the PR shows the measured difference and its
-  cause, and the owner decides on another number for that one comparison, until
-  M14 is closed. Goldens the gate does not name stay exact.
-- **The pre-M14 renderer** is the last commit of M14.1, tagged `pre-m14`.
-- **Pre-M14 goldens:** its images of the scenarios that existed before and run
-  without the editor, and of the reference scene. They are in
-  `tests/visual/pre-m14/`, which no task re-blesses; when Mesa changes, it is
-  made again from the tag. A scenario with a folder there is compared with it
-  beside its own golden, also with `--bless`. The PR that closes M14 deletes the
-  folder and the code that reads it. The bench scenes are held to the old
-  renderer by their counters, because M14.2 draws their far boxes in the
-  right order.
-- **Reference scene:** `scenes/locomotion_demo.scene`, frame 0, with SSAO on. It
-  has a sun with shadows and a skinned character.
-- **4 km:** the offset nearest to 4,000 m on both horizontal axes that is a
-  whole number of shadow texels along the light's axes. Shadow texels then fall
-  on the scene as they do at the origin, and the check measures precision only.
-- **Not above** (tier 2): `pre-m14` is built and measured twice in the same
-  session as the new renderer; not above the slower of the two. All of M14's
-  limits on times are for p50, and wherever a task compares a time with
-  "M14.1's", it means `pre-m14` measured this way. The limits of
-  `bench --check` hold beside them, against the baseline M14.1 commits, which
-  stays until M14 is closed.
-- **Tier 2** runs on the owner's RTX 5080 by hand until the GPU runner is
-  registered, as in M11.6.
-
-**What was found in the code** and shapes the tasks (read 2026-12-26):
-- The device features for all of this are required since M12.4.
-- Vulkano locks a bound vertex or index buffer as a whole from submit until the
-  frame is signalled finished, and refuses a write into any part of it. The
-  render thread signals right after the flush, so after that vulkano reports
-  no conflict although the GPU still reads.
-- Headless runs wait for each frame. No golden can show a range that is reused
-  too early.
-- Packets can be dropped without being drawn (a minimised window, a new
-  swapchain).
-- Vulkano's checked draws need every allocated slot of a texture array
-  written, and record every texture in the set again for each draw.
-
-**Memory the CPU writes for the GPU** follows one rule in every task
-(`docs/KNOWLEDGE.md` ▸ Vulkan Device Gotchas), and the code that hands out
-regions gets the tests.
-
-**Paths of others:** `FramePacket` and `game_client/` (every task),
-`tools/xtask` (M14.1, and the smoke run of M14.3), `engine/src/engine/assets`
-and the editor's previews (M14.3, M14.4) change in small PRs of their own that
-merge first, as under [Tracks](#tracks). Scenarios go in
-`tests/visual/render.ron`.
+**Gate:** met; the numbers are in the
+[close-out of M14.6](COMPLETED.md#m146-velocity-and-jitter).
 
 **Done:** M14.1 Scenes and numbers of the old renderer
 ([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)); M14.2
 Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)); M14.3
-Shared geometry ([close-out](COMPLETED.md#m143-shared-geometry)).
+Shared geometry ([close-out](COMPLETED.md#m143-shared-geometry)); M14.4 Bindless
+materials ([close-out](COMPLETED.md#m144-bindless-materials)); M14.5 GPU culling
+and indirect draws ([close-out](COMPLETED.md#m145-gpu-culling-and-indirect-draws));
+M14.6 Velocity and jitter ([close-out](COMPLETED.md#m146-velocity-and-jitter)).
 
-### M14.4 Bindless materials
-
-**Goal:** changing the material is an index, not a descriptor set.
-
-**Scope:**
-- One set for all materials: an array of textures, a shared sampler, and a
-  buffer of material parameters. An instance carries its material's index, and
-  batches no longer split by material: one draw for each mesh.
-- The set is never changed, and neither is the parameter buffer it points at. It
-  has as many slots as there are textures in use, all written, and a new,
-  reloaded or changed texture or material makes a new set with a new buffer. A
-  packet's indices belong to the set it carries. Frames in flight keep the old
-  pair, so nothing needs a rule for reuse and the checked draws work.
-- One layout with a variable count. Its upper bound is the engine's limit on
-  textures: it is checked against the device, and more textures than that are an
-  error with a message. The sets need an allocator of their own, because vulkano
-  sizes a pool for 32 sets of the upper bound.
-- Making the set and recording a frame are measured with 1,000 textures before
-  the rest is built. Only if that is too slow is another way chosen.
-- `PassPipelineBuilder` accepts a given descriptor layout; reflection cannot
-  describe the array. A reloaded shader uses the same one.
-- A reloaded texture and a changed `.matinst` reach the screen.
-- ~~The main thread's `DeferredRenderer` goes, and shader hot reload acts on the
-  render thread's.~~ Done, in a PR of its own.
-
-**Out of scope:** compressed textures and mips (M16), a material editor, alpha
-test and transparency, debug views.
-
-**Depends on:** M14.3.
-
-**Acceptance:**
-- Images are unchanged, byte for byte. A difference is allowed only where two
-  surfaces have the same depth, and is shown.
-- `bench_10k` binds one material set in the geometry pass (counter).
-- Tests: a texture replaced, and a material's factor changed, while a frame that
-  shows it is queued; a missing texture, which shows the fallback.
-- Editor: a changed shader, a reloaded texture and a changed `.matinst` appear
-  in the viewport. Verified live, with captures in the PR.
-- Editor GPU memory falls by the second renderer's targets.
-- Tier 2: record time of `bench_10k` not above M14.1's.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
-
-### M14.5 GPU culling and indirect draws
-
-**Goal:** the number of draw calls does not depend on the scene.
-
-**Scope:**
-- `FramePacket` carries every instance, neither culled nor sorted, written in
-  one go: matrix, bounds, mesh, material, palette. The buffer keeps its ring.
-- A compute pass culls them for a list of views, here the camera and the shadow
-  box, and writes indirect commands with a count for each view. It is recorded
-  before the render graph, like the particles' compute.
-- Geometry and shadow pass draw with `draw_indexed_indirect_count`, one call for
-  each block. The direct draws go.
-- The same instances give the same commands in the same order in every run, or
-  exact goldens become flaky where two surfaces have the same depth.
-- That call is `unsafe` in vulkano: its limits are ours to keep. The buffer of
-  indirect commands has room for every instance, and each frame in flight has
-  its own.
-- The instance ring no longer goes on after waiting for 2 s: it waits, or the
-  frame fails.
-- The CPU test of today stays as the reference for the camera, and the same test
-  against the shadow box is added for the shadow view, where skinned casters
-  always count. `verify` turns both on and reads back the buffers the draws
-  used; `bench` does neither. In `verify` the counters of instances and
-  triangles come from the reference, so that they are equal on every system;
-  `bench` reports only what is counted where it is recorded, such as draw calls.
-
-**Out of scope:** instances kept on the GPU between frames (M16, when foliage
-makes their number large); occlusion culling; level of detail (M16); a cull per
-cascade (M15); bounds that follow an animation: skinned meshes keep those of
-the bind pose for the camera and are always drawn into the shadow map.
-
-**Depends on:** M14.2, M14.4.
-
-**Acceptance:**
-- `bench_10k` and `bench_100k`: between 1 and 16 indirect calls in the geometry
-  pass and in the shadow pass, and no direct draw in either.
-- For each view and captured frame, the instances in the GPU's commands are
-  those of the reference, each once and with the right mesh. At most 0.1% of
-  them may differ, and only where the test decides by less than 1 cm; the number
-  is printed.
-- `bench_10k`: instances, triangles and the fingerprint of the camera's view
-  equal M14.1's.
-- Images are those of M14.4, byte for byte. A difference is allowed only where
-  two surfaces have the same depth, and is shown.
-- Tests: a view that sees nothing, one that sees everything, a caster behind the
-  camera whose shadow is in the picture, and equal commands in repeated runs.
-- Tier 2 on `bench_10k`: record time at most 25% of M14.1's; `cpu_ms`, geometry
-  GPU time and whole GPU time not above; the cull pass at most 0.1 ms.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
-
-### M14.6 Velocity and jitter
-
-**Goal:** the frame has what temporal anti-aliasing needs, and nothing
-visible changes.
-
-**Scope:**
-- A velocity target: how far each pixel moved on screen since the last frame, in
-  render pixels. An instance also carries its last matrix, and a skinned one
-  its place in the last palette.
-- The palette ring keeps a region until the last frame that reads it is done,
-  that is one frame longer, also when it grows. It needs a region more for that:
-  with today's four, the main thread would wait for a frame that waits for it.
-- A jitter offset in the projection, off by default. What is rebuilt from depth
-  uses it; velocity does not contain it.
-- **No history:** the first frame, a camera cut, a resize, another scene or
-  world, a packet that was dropped before this one, and a new instance. Velocity
-  is then zero, and the frame or instance says so.
-
-**Out of scope:** the anti-aliasing itself, particles in the velocity target,
-and grid and debug lines over a jittered picture (M16).
-
-**Depends on:** M14.2, M14.5.
-
-**Acceptance:**
-- With jitter off, images are unchanged, byte for byte.
-- With tone mapping as the only effect, a jitter of exactly one pixel gives the
-  same image shifted by one pixel, within the golden tolerance and without the
-  border, and the velocity of a still scene stays zero.
-- Test: the velocity target is read back at points on a moving box, a character
-  that stands still and moves an arm, and a still box under a moving camera.
-  Each moves by at least 8 pixels, and the target agrees within half a pixel
-  with the points projected on the CPU.
-- Tests: velocity is zero after each case of "no history", and a palette region
-  is not rewritten while a frame reads it as its last one.
-- The whole gate of M14 is measured once more, with M14.5's limits on the cull
-  pass and the whole GPU time, and the results are in the close-out.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
+---
 
 ## M15: Clustered lights, cascaded shadows, sky and fog
 
@@ -621,7 +455,10 @@ distance, and has terrain; then the image is stabilised and upscaled.
   on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then
   temporal upsampling in the same resolve (50–100% render scale). Vendor
-  upscalers are out of scope.
+  upscalers are out of scope. The velocity target and the jitter exist since
+  M14.6; left to do here are particles in that target, grid and debug lines over
+  a jittered picture, a camera cut when the own player respawns, and one owner
+  for "this frame follows the last one" (M14.6's deferred ledger).
 
 **Demo:** a scripted fly-through of a generated 8×8 km world, captured by
 the harness.
@@ -879,42 +716,25 @@ Wanted, with no milestone yet.
 
 ## Open follow-ups
 
-Deferred by finished tasks; the full ledgers are in COMPLETED.md.
+Deferred by finished tasks, and waiting for an occasion instead of a milestone.
+A follow-up that belongs to a milestone is an issue in that milestone's Linear
+project. The full ledgers are in COMPLETED.md.
 
 | Follow-up | Home |
 |---|---|
-| Inspector edits bypass undo | M18.2 |
-| Plugin-staged resources reach only the startup world | M18.1 |
-| `event_input_action` has only a Pressed output | M19 |
-| Animation content: jump, fall, land and cast clips, strafing, FK/IK split, pelvis-drop cap, additive layers | M19 |
-| Graph plan cache is invalidated wholesale | M19, with the gameplay nodes |
-| `physics_rapier` cannot be stripped from exports | M18.2 |
-| Play As Listen Server shows nothing in the console while the module builds, up to minutes the first time; the build dialog streams the same command | M18 |
 | `game_client/src/app.rs` is 9,514 lines | Split when a milestone next changes it substantially |
 | The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml` | Upgrade in a PR of its own that also fixes the new lints |
 | A headless run has no audio at all; Kira's mock backend would keep audio emitters ticking | The first replay that needs audio state (none in M11.4) |
-| No Duplicate in the editor has an undo entry | M18.2 |
-| SSAO at its default bias (0.025) darkens nothing beyond 1.5 m, because the shader compares it with stored depth. Turning it on costs time and shows nothing | M15, with the lighting: a bias in metres |
-| A replay has no raw mouse-look step, and `ViewportClick` has nothing to select: the editor viewport has no click-to-select | M18, with viewport picking |
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
 | Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
-| A client keeps one login per module name for all servers that are not on this machine, and deletes it when a server refuses it: joining a second one with the same module name loses the first one's player | M17, before players have accounts on more than one server |
 | `scripts/export_windows.ps1` rewrites tracked files (`build/export/`, a collision manifest), so an export leaves the checkout changed | The next change to the export |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
 | The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |
 | A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
-| Named, but opened by no test (the list is in `docs/KNOWLEDGE.md` ▸ Replay Gotchas ▸ "What no test opens"): a plugin's panel, parts of the graph editor that need a running graph or a key that does not fire, the Animation Player | M18, when those surfaces are next changed |
-| Shift with a letter never fires a shortcut: the pressed key arrives as `C`, the keymap binds `c`. Dead in the editor: the graph's Shift+C (comment) and Shift+W/A/S/D (align) | M18 |
-| The panel of a carried dock tab is drawn under the pointer with live widgets, so the release can click one of them | M18 |
-| In the Scene layout the Assets tab opens in the Hierarchy's narrow column, where its toolbar is clipped | M18 |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
-| `--scene` is ignored by the windowed editor | M18 |
-| The G-buffer debug views (keys 0 to 5, command palette) set a value that no pass reads, so they show nothing | M15, whose passes need them |
-| `cast_shadows`, `receive_shadows` and the material factors of a `MeshRenderer` are saved and editable, but the renderer does not read them | M15 for the shadows; the factors when the Inspector's schema lands (M18) |
-| Normal, roughness and occlusion textures load as sRGB. No content has any | M16, with cooked textures |
-| The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |
+| An exported game probably shows the fallback for every material: materials are read from a content folder on disk, not from the pak | The next change to the export |
 
 ---
 
