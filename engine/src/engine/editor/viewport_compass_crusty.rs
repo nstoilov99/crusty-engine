@@ -101,7 +101,7 @@ pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera, enabled: bool) 
                 gap.x.hypot(gap.y) < BALL
             });
             // From where the camera already is, go to the other side.
-            let there = camera.forward().dot(end.axis) < -0.999;
+            let there = camera.is_looking_from(end.axis);
             let to = if there { -end.axis } else { end.axis };
             if show_end(ui, end, *at, to, enabled && !covered) {
                 picked = Some(to);

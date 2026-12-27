@@ -2327,23 +2327,7 @@ impl App {
 
                     // F1: toggle cursor capture during play mode
                     if keycode == Some(KeyCode::F1) && self.play_mode() == PlayMode::Playing {
-                        if self.editor.play.cursor_released {
-                            // Re-capture cursor
-                            self.core.capture_cursor();
-                            if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                                im.set_use_raw_mouse(true);
-                            }
-                            self.editor.play.cursor_released = false;
-                            log::info!("Cursor captured (F1)");
-                        } else {
-                            // Release cursor
-                            self.core.release_cursor();
-                            if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                                im.set_use_raw_mouse(false);
-                            }
-                            self.editor.play.cursor_released = true;
-                            log::info!("Cursor released (F1)");
-                        }
+                        self.give_mouse_to_game(self.editor.play.cursor_released);
                     }
 
                     if keycode == Some(KeyCode::KeyS)
@@ -2369,11 +2353,7 @@ impl App {
                 }
                 // Release play-mode cursor on unfocus
                 if self.game_has_mouse() {
-                    self.core.release_cursor();
-                    if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                        im.set_use_raw_mouse(false);
-                    }
-                    self.editor.play.cursor_released = true;
+                    self.give_mouse_to_game(false);
                 }
             }
             _ => {}
@@ -8000,11 +7980,7 @@ impl App {
         // (reads from the PlayerInput component's mapping_context field)
 
         // Capture cursor for mouse look during gameplay
-        self.editor.play.cursor_released = false;
-        self.core.capture_cursor();
-        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-            im.set_use_raw_mouse(true);
-        }
+        self.give_mouse_to_game(true);
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Edit,
@@ -8092,11 +8068,7 @@ impl App {
             }
         }
 
-        // Release cursor capture
-        self.core.release_cursor();
-        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-            im.set_use_raw_mouse(false);
-        }
+        self.give_mouse_to_game(false);
 
         self.core.game_world.reset_transients(false);
 
@@ -8171,6 +8143,7 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = true;
         }
+        self.give_mouse_to_game(false);
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Playing,
@@ -8201,6 +8174,7 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = false;
         }
+        self.give_mouse_to_game(true);
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Paused,
@@ -8208,6 +8182,20 @@ impl App {
         });
 
         log::info!("Play mode resumed");
+    }
+
+    /// Hide and hold the pointer for the game's mouse look, or give it back to
+    /// the editor.
+    fn give_mouse_to_game(&mut self, to_game: bool) {
+        if to_game {
+            self.core.capture_cursor();
+        } else {
+            self.core.release_cursor();
+        }
+        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
+            im.set_use_raw_mouse(to_game);
+        }
+        self.editor.play.cursor_released = !to_game;
     }
 
     /// The game runs and has not let go of the mouse (F1).

@@ -129,7 +129,12 @@ pub(crate) fn paint_circle(ui: &mut Ui, rect: Rect, on: f32, hover: f32, focused
     paint.push(PaintCmd::Rrect(outer));
 
     if on > 0.01 {
-        let inner = rect.shrink(size * 0.5 * (1.0 - on)).shrink(size * 0.22);
+        let inset = size * 0.5 * (1.0 - on);
+        let inner = Rect::from_min_size(
+            Pos2::new(rect.min.x + inset, rect.min.y + inset),
+            Vec2::splat(size - inset * 2.0),
+        )
+        .shrink(size * 0.22);
         let color = p.accent_active.with_alpha(p.accent_active.a * on);
         let dot = RectShape::fill(inner, Rounding::same(inner.width() * 0.5), color);
         paint.push(PaintCmd::Rrect(dot));

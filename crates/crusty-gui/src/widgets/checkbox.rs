@@ -181,7 +181,12 @@ pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
             // Dash: half box width, 2px tall, centered.
             Rect::from_center_size(rect.center(), Vec2::new(size * 0.5 * on, 2.0))
         } else {
-            rect.shrink(size * 0.5 * (1.0 - on)).shrink(size * 0.22)
+            let inset = size * 0.5 * (1.0 - on);
+            Rect::from_min_size(
+                Pos2::new(rect.min.x + inset, rect.min.y + inset),
+                Vec2::splat(size - inset * 2.0),
+            )
+            .shrink(size * 0.22)
         };
         paint.push(PaintCmd::Rrect(RectShape::fill(mark, rounding, mark_color)));
     }

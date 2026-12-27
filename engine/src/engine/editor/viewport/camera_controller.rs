@@ -402,6 +402,21 @@ impl EditorCamera {
     /// Look at the target from the side that `axis`, a world axis, points to,
     /// from as far away as now.
     pub fn look_from(&mut self, axis: Vec3) {
+        self.position = self.position_from(axis);
+        self.orbit_distance = (self.target - self.position).length();
+    }
+
+    /// Whether [`look_from`](Self::look_from) would leave the camera about
+    /// where it is.
+    pub fn is_looking_from(&self, axis: Vec3) -> bool {
+        let distance = (self.target - self.position).length();
+        let rounding = 4.0 * self.target.abs().max_element() * f32::EPSILON;
+        let gap = self.position_from(axis).distance(self.position);
+        gap < distance * 0.045 + rounding
+    }
+
+    fn position_from(&self, axis: Vec3) -> Vec3 {
+        let distance = (self.target - self.position).length();
         let mut side = axis;
         if axis.z.abs() > 0.5 {
             // Straight down there is no telling which way is up on screen. Lean
@@ -414,12 +429,10 @@ impl EditorCamera {
             };
             // Far from the origin, enough that the lean is not rounded away.
             let step = self.target.abs().max_element() * f32::EPSILON;
-            let distance = (self.target - self.position).length();
             let lean = (4.0 * step / distance).clamp(0.01, 1.0);
             side = (axis - heading * lean).normalize();
         }
-        self.orbit_distance = (self.target - self.position).length();
-        self.position = self.target + side * self.orbit_distance;
+        self.target + side * distance
     }
 
     /// Rotate the camera view direction. A positive yaw turns left, which is
@@ -555,5 +568,10 @@ mod tests {
         camera.position = Vec3::new(99_999.75, 0.0, 0.0);
         camera.look_from(Vec3::Z);
         assert!(camera.view_matrix().is_finite());
+        for side in [Vec3::Z, Vec3::NEG_Z] {
+            camera.look_from(side);
+            assert!(camera.is_looking_from(side), "there already: {side}");
+            assert!(!camera.is_looking_from(-side), "not there: {side}");
+        }
     }
 }
