@@ -1,6 +1,6 @@
 // Click Play: the picture jumps from the editor's camera to the game's.
 (steps: [
-    (frame: 5, do: Click(widget: "menu/play")),
+    (frame: 5, do: Click(widget: "toolbar/play")),
     (frame: 8, do: Capture("jump")),
     (frame: 10, do: Capture("after")),
 ])

@@ -16,7 +16,8 @@ use crate::paint::{PaintCmd, RectShape};
 
 const MENU_WIDTH: f32 = 200.0;
 /// Menu rows are a fixed 24px tall (Crusty Design System).
-const MENU_ROW_H: f32 = 24.0;
+/// Height of a [`Ui::menu_item`] row.
+pub const MENU_ROW_H: f32 = 24.0;
 
 impl Ui<'_> {
     /// Lay out a horizontal menu bar across the available width. Put

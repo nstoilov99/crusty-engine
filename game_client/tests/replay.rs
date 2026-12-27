@@ -356,9 +356,9 @@ mod editor {
         let paths = paths(&tree);
         for known in [
             "menu/File",
-            "menu/play",
+            "toolbar/play",
             "status/Console",
-            "status/command",
+            "toolbar/search",
             "dock/tabs/hierarchy",
             "dock/tabs/inspector/close",
             "dock/split/hierarchy+viewport:0",
@@ -404,10 +404,12 @@ mod editor {
         let tree = dump(
             "dump-selected",
             "14",
-            // Without the bottom panel every row of the Hierarchy is in view.
+            // Hide the bottom panel, and scroll to the end of the Hierarchy.
             Some(
                 "(steps: [
                 (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+                (frame: 2, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
+                (frame: 3, do: Scroll(-20)),
                 (frame: 5, do: Click(widget: \"dock/hierarchy/entities/Player\")),
             ])",
             ),
@@ -906,7 +908,7 @@ mod editor {
             (frame: 13, do: Tap(key: Escape)),
             (frame: 15, do: Tap(key: Escape)),
 
-            (frame: 18, do: Click(widget: \"status/command\")),
+            (frame: 18, do: Click(widget: \"toolbar/search\")),
             (frame: 23, do: AssertNamed),
             (frame: 24, do: Type(\"Save Scene As\")),
             (frame: 27, do: AssertWidget(widget: \"command palette/File: Save Scene As\", checked: true)),
@@ -964,9 +966,9 @@ mod editor {
                 (frame: 9, do: Tap(key: Escape)),
                 // Without the bottom panel every row of the Hierarchy is in view.
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
-                (frame: 21, do: Click(widget: \"menu/play settings\")),
+                (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 26, do: AssertWidget(widget: \"menu/play settings/Mode\")),
+                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode\")),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 30, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
                 (frame: 34, do: Tap(key: F2)),
@@ -1043,10 +1045,12 @@ mod editor {
              (frame: 19, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
              (frame: 24, do: AssertNamed),
              (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
-             (frame: 25, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
-             (frame: 30, do: AssertNamed),",
+             (frame: 24, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
+             (frame: 25, do: Scroll(-20)),
+             (frame: 27, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
+             (frame: 32, do: AssertNamed),",
         );
-        let mut frame = 31;
+        let mut frame = 33;
         add_all(
             &mut steps,
             &mut frame,

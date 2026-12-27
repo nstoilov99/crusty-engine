@@ -4,19 +4,16 @@ use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::{
-    show_tooltip_for, Button, ComboBox, Label, Popup, SelectableValue, TextEdit,
-};
+use crusty_gui::widgets::{Button, ComboBox, Label, SelectableValue, TextEdit};
 
 use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
-use super::icons::{own_colors, paint_icon};
+use super::form_row_crusty::{form_row, form_row_value};
 use super::menu_bar::MenuAction;
-use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
 use super::{CommandHistory, EditorTab};
 use crate::engine::ecs::resources::PlayMode;
@@ -52,22 +49,18 @@ pub struct MenuBarCtx<'a> {
     pub theme: &'a EditorTheme,
     pub has_selection: bool,
     pub has_clipboard: bool,
-    pub play_settings: &'a mut PlaySettings,
     /// Active scene name for the centered "<scene> — Crusty" identity.
     pub scene_name: &'a str,
     /// `(tab id, title)` for each live plugin panel (39.8 D6). Listed under
     /// View ▸ Panels after the built-ins, so a plugin's panel is reachable
     /// the same way every other panel is.
     pub plugin_panels: &'a [(String, String)],
-    /// The project's gameplay systems are not running because their plugin
-    /// did not build (39.8 D7 cascade). Shows a hint beside the transport.
-    pub gameplay_disabled: bool,
     /// The key that hides and shows the bottom panel, when it has one.
     pub bottom_panel_key: Option<String>,
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
-    // Everything in the bar is under `menu`: `menu/File/Exit`, `menu/play`.
+    // Everything in the bar is under `menu`: `menu/File/Exit`.
     ui.named("menu", |ui| menu_bar_body(ui, bar_rect, ctx))
 }
 
@@ -93,9 +86,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         theme,
         has_selection,
         has_clipboard,
-        play_settings,
         scene_name,
-        gameplay_disabled,
         ..
     } = ctx;
 
@@ -329,78 +320,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 let dim = ui.style().palette.text_secondary;
                 Label::new("Rust Game Engine").color(dim).show(ui);
             });
-
-            // Ruling §5.8: a hint, not a modal, and driven by the *active*
-            // runtime plugin set — before a restart, gameplay may still be
-            // live even though the manifest already says otherwise.
-            if gameplay_disabled {
-                let text = "gameplay disabled by plugin configuration";
-                let font = ui.style().fonts.body;
-                let w = ui.text_mut().measure(text, font, None).x;
-                // Just left of the transport cluster (3 buttons + caret).
-                let cluster_w = 26.0 * 3.0 + 2.0 * 3.0 + 20.0;
-                let x = rect.max.x - 16.0 - cluster_w - w;
-                ui.painter().text(
-                    Pos2::new(x, rect.min.y + (rect.height() - font * 1.25) * 0.5),
-                    text,
-                    font,
-                    theme.palette.status.warning,
-                    None,
-                );
-            }
-
-            render_play_controls(ui, rect, s, play_mode, icons, play_settings, &mut action);
         },
     );
 
     action
-}
-
-const BUILD_LABEL_W: f32 = 64.0;
-
-/// Fixed-label-column row for the Build Game flyout: label painted
-/// vertically centered against the field height, field gets the remaining
-/// width so nothing overflows the flyout.
-fn build_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui, f32)) {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let dim = style.palette.text_secondary;
-    let row_h = font + 12.0; // combo trigger height; TextEdit is font + 10
-    let field_w = ui.available().width() - BUILD_LABEL_W;
-    let top = ui.cursor().y;
-    ui.horizontal(|ui| {
-        let start = ui.cursor();
-        ui.painter().text(
-            Pos2::new(start.x, start.y + (row_h - font * 1.25) * 0.5),
-            label,
-            font,
-            dim,
-            None,
-        );
-        ui.set_cursor(Pos2::new(start.x + BUILD_LABEL_W, start.y));
-        // The label names the row's field: `Build Game/Target`.
-        ui.named_field(label.trim_end_matches(':'), |ui| field(ui, field_w));
-    });
-    let advanced = ui.cursor().y - top;
-    if advanced < row_h {
-        ui.add_space(row_h - advanced);
-    }
-}
-
-/// Read-only value text aligned like the widgets in [`build_row`].
-fn build_row_value(ui: &mut Ui, text: &str) {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let row_h = font + 12.0;
-    let w = ui.text_mut().measure(text, font, None).x;
-    let rect = ui.allocate(Vec2::new(w, row_h));
-    ui.painter().text(
-        Pos2::new(rect.min.x, rect.min.y + (row_h - font * 1.25) * 0.5),
-        text,
-        font,
-        style.palette.text,
-        None,
-    );
 }
 
 /// Body of the `File > Build Game` flyout: settings while idle, progress /
@@ -411,14 +334,14 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         BuildState::Building | BuildState::CopyingContent
     );
 
-    build_row(ui, "Platform:", |ui, _| {
-        build_row_value(ui, build_dialog.settings.platform.label());
+    form_row(ui, "Platform:", |ui, _| {
+        form_row_value(ui, build_dialog.settings.platform.label());
     });
 
     let target = &mut build_dialog.settings.target;
-    build_row(ui, "Target:", |ui, w| {
+    form_row(ui, "Target:", |ui, w| {
         if is_building {
-            build_row_value(ui, target.label());
+            form_row_value(ui, target.label());
         } else {
             ComboBox::new("build_target_menu")
                 .selected_text(target.label())
@@ -439,9 +362,9 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
     // MP Server publishes the WASM module — no exe profile or output dir.
     if target != BuildTarget::MpServer {
         let profile = &mut build_dialog.settings.profile;
-        build_row(ui, "Profile:", |ui, w| {
+        form_row(ui, "Profile:", |ui, w| {
             if is_building {
-                build_row_value(ui, profile.label());
+                form_row_value(ui, profile.label());
             } else {
                 ComboBox::new("build_profile_menu")
                     .selected_text(profile.label())
@@ -454,9 +377,9 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         });
 
         let output_dir = &mut build_dialog.settings.output_dir;
-        build_row(ui, "Output:", |ui, w| {
+        form_row(ui, "Output:", |ui, w| {
             if is_building {
-                build_row_value(ui, output_dir);
+                form_row_value(ui, output_dir);
             } else {
                 TextEdit::new(output_dir).width(w).show(ui);
             }
@@ -465,18 +388,18 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
 
     if target != BuildTarget::Standalone {
         let server_uri = &mut build_dialog.settings.server_uri;
-        build_row(ui, "Server:", |ui, w| {
+        form_row(ui, "Server:", |ui, w| {
             if is_building {
-                build_row_value(ui, server_uri);
+                form_row_value(ui, server_uri);
             } else {
                 TextEdit::new(server_uri).width(w).show(ui);
             }
         });
 
         let module = &mut build_dialog.settings.module;
-        build_row(ui, "Module:", |ui, w| {
+        form_row(ui, "Module:", |ui, w| {
             if is_building {
-                build_row_value(ui, module);
+                form_row_value(ui, module);
             } else {
                 TextEdit::new(module).width(w).show(ui);
             }
@@ -530,208 +453,4 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
             }
         }
     }
-}
-
-/// Right-aligned Play | Pause | Stop cluster (Godot-style), drawn at fixed
-/// positions inside the strip so it doesn't depend on the menu row cursor.
-fn render_play_controls(
-    ui: &mut Ui,
-    bar: Rect,
-    s: f32,
-    play_mode: PlayMode,
-    icons: &HashMap<String, TextureId>,
-    settings: &mut PlaySettings,
-    action: &mut MenuAction,
-) {
-    // Mockup transport: three 26×22 buttons + 20×22 settings caret.
-    let _ = s;
-    let (bw, bh, gap, caret_w) = (26.0, 22.0, 2.0, 20.0);
-    let x0 = bar.max.x - 8.0 - (bw * 3.0 + gap * 3.0 + caret_w);
-    let y0 = bar.min.y + (bar.height() - bh) * 0.5;
-    let slot = |i: usize| {
-        let w = if i == 3 { caret_w } else { bw };
-        Rect::from_min_size(Pos2::new(x0 + i as f32 * (bw + gap), y0), Vec2::new(w, bh))
-    };
-
-    let (play, pause, stop) = match play_mode {
-        PlayMode::Edit => (
-            ("Play (F5)", MenuAction::Play),
-            ("Pause (F6) - not playing", MenuAction::None),
-            ("Stop (F5) - not playing", MenuAction::None),
-        ),
-        PlayMode::Playing => (
-            ("Already playing", MenuAction::None),
-            ("Pause (F6)", MenuAction::Pause),
-            ("Stop (F5)", MenuAction::Stop),
-        ),
-        PlayMode::Paused => (
-            ("Resume (F6)", MenuAction::Resume),
-            ("Already paused", MenuAction::None),
-            ("Stop (F5)", MenuAction::Stop),
-        ),
-    };
-    let buttons = [
-        PlayButton::transport("play", "\u{25B6}", play),
-        PlayButton::transport("pause", "\u{23F8}", pause),
-        PlayButton::transport("stop", "\u{23F9}", stop),
-    ];
-
-    for (i, b) in buttons.iter().enumerate() {
-        let rect = slot(i);
-        // The slot, not the tooltip: the tooltip changes with the mode.
-        ui.name_next(["play", "pause", "stop"][i]);
-        if play_icon_button(ui, rect, icons.get(b.icon).copied(), b) && b.enabled {
-            *action = b.action.clone();
-        }
-    }
-
-    render_play_settings_dropdown(ui, slot(3), play_mode, icons, settings);
-}
-
-/// Chevron trigger + anchored popup with the net-play settings (M9.6).
-/// Editable only in edit mode; while playing the values render read-only.
-fn render_play_settings_dropdown(
-    ui: &mut Ui,
-    rect: Rect,
-    play_mode: PlayMode,
-    icons: &HashMap<String, TextureId>,
-    settings: &mut PlaySettings,
-) {
-    let chevron = PlayButton {
-        icon: "caret-down",
-        fallback: "\u{25BE}",
-        tint: ui.style().palette.text_secondary,
-        enabled: true,
-        tooltip: "Play settings",
-        action: MenuAction::None,
-    };
-    let popup_id = ui.alloc_id("play_settings_popup");
-    ui.name_next("play settings");
-    if play_icon_button(ui, rect, icons.get(chevron.icon).copied(), &chevron) {
-        Popup::toggle(ui, popup_id);
-    }
-
-    let locked = play_mode != PlayMode::Edit;
-    // The popup's rows are under the button that opens it.
-    ui.named("play settings", |ui| {
-        Popup::new(popup_id, rect, 240.0).show(ui, |ui| {
-            build_row(ui, "Mode:", |ui, w| {
-                if locked {
-                    build_row_value(ui, settings.mode.label());
-                } else {
-                    ComboBox::new("play_mode_combo")
-                        .selected_text(settings.mode.label())
-                        .width(w)
-                        .show_ui(ui, |ui| {
-                            for m in [
-                                NetPlayMode::Standalone,
-                                NetPlayMode::Client,
-                                NetPlayMode::ListenServer,
-                            ] {
-                                SelectableValue::new(&mut settings.mode, m, m.label()).show(ui);
-                            }
-                        });
-                }
-            });
-
-            if settings.mode != NetPlayMode::Standalone {
-                build_row(ui, "Host:", |ui, w| {
-                    if locked {
-                        build_row_value(ui, &settings.host);
-                    } else {
-                        TextEdit::new(&mut settings.host).width(w).show(ui);
-                    }
-                });
-                build_row(ui, "Module:", |ui, w| {
-                    if locked {
-                        build_row_value(ui, &settings.module);
-                    } else {
-                        TextEdit::new(&mut settings.module).width(w).show(ui);
-                    }
-                });
-                build_row(ui, "Players:", |ui, w| {
-                    if locked {
-                        build_row_value(ui, &settings.player_count.to_string());
-                    } else {
-                        ComboBox::new("play_players_combo")
-                            .selected_text(settings.player_count.to_string())
-                            .width(w)
-                            .show_ui(ui, |ui| {
-                                for n in 1..=4u8 {
-                                    SelectableValue::new(
-                                        &mut settings.player_count,
-                                        n,
-                                        n.to_string(),
-                                    )
-                                    .show(ui);
-                                }
-                            });
-                    }
-                });
-            }
-        })
-    });
-}
-
-struct PlayButton<'a> {
-    icon: &'a str,
-    fallback: &'a str,
-    tint: Color,
-    /// Shows hover and takes clicks.
-    enabled: bool,
-    tooltip: &'a str,
-    action: MenuAction,
-}
-
-impl<'a> PlayButton<'a> {
-    /// A transport button: enabled, and drawn in its own colours, exactly
-    /// when it has an action in the current play mode.
-    fn transport(
-        icon: &'a str,
-        fallback: &'a str,
-        (tooltip, action): (&'a str, MenuAction),
-    ) -> Self {
-        let enabled = action != MenuAction::None;
-        Self {
-            icon,
-            fallback,
-            tint: own_colors(!enabled),
-            enabled,
-            tooltip,
-            action,
-        }
-    }
-}
-
-fn play_icon_button(ui: &mut Ui, rect: Rect, icon: Option<TextureId>, b: &PlayButton) -> bool {
-    let id = ui.alloc_id(("menu_play_btn", b.tooltip));
-    let resp = ui.interact(id, rect);
-    ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, b.tooltip, rect);
-    if resp.hovered && b.enabled {
-        let style = ui.style();
-        ui.painter()
-            .rect_filled(rect, style.rounding.small, style.palette.hover);
-    }
-
-    if let Some(texture) = icon {
-        paint_icon(ui, texture, rect.center(), 16.0, b.tint);
-    } else {
-        let size = 12.0;
-        let text_size = ui.text_mut().measure(b.fallback, size, None);
-        ui.painter().text(
-            Pos2::new(
-                rect.center().x - text_size.x * 0.5,
-                rect.center().y - text_size.y * 0.5,
-            ),
-            b.fallback,
-            size,
-            b.tint,
-            None,
-        );
-    }
-
-    if resp.hovered {
-        show_tooltip_for(ui, rect, b.tooltip);
-    }
-    resp.clicked
 }

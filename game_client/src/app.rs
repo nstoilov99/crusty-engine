@@ -36,9 +36,9 @@ use rust_engine::engine::editor::{
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
     EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, ImportDialogAction,
     ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InputSettingsPanel,
-    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, PasteCommand,
-    ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
-    SecondaryWindowKind, Selection, ViewportSettings, ViewportTexture, WindowConfig,
+    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, NewEntity, ProfilerPanel,
+    RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
+    Selection, SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
@@ -2336,26 +2336,7 @@ impl App {
                             .resource::<InputManager>()
                             .is_some_and(|im| im.is_winit_key_pressed(KeyCode::ControlLeft))
                     {
-                        // Ctrl+S saves the focused graph tab when one has focus,
-                        // otherwise the active scene.
-                        #[cfg(feature = "editor")]
-                        let saved_graph = if let Some(key) = self.active_graph_key() {
-                            self.save_document(SecondaryWindowKind::Graph, &key);
-                            true
-                        } else if let Some(key) = self.active_curve_key() {
-                            self.save_document(SecondaryWindowKind::Curve, &key);
-                            true
-                        } else if let Some(key) = self.active_blend_space_key() {
-                            self.save_document(SecondaryWindowKind::BlendSpace, &key);
-                            true
-                        } else {
-                            false
-                        };
-                        #[cfg(not(feature = "editor"))]
-                        let saved_graph = false;
-                        if !saved_graph {
-                            self.save_active_scene();
-                        }
+                        self.save_focused();
                     }
                 }
             }
@@ -2905,6 +2886,18 @@ impl App {
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
+        let (save_name, save_unsaved, save_blocked) = match self.save_target() {
+            Some((_, key)) => {
+                let tab = self.edit_target_document().unwrap_or_default();
+                let unsaved = editor_dirty.contains(&tab);
+                (key, unsaved, None)
+            }
+            None => (
+                current_scene_name.clone(),
+                active_dirty || self.editor.ui.settings.project_dirty(),
+                (self.play_mode() != PlayMode::Edit).then_some("stop play mode first"),
+            ),
+        };
 
         // Compute layout rects for the crusty pass, in points.
         use rust_engine::engine::editor::dock_crusty::{Pos2 as CPos2, Rect as CRect};
@@ -2925,15 +2918,20 @@ impl App {
         } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
+        let crusty_toolbar_rect = CRect::from_min_max(
+            CPos2::new(0.0, crusty_menu_bar_rect.max.y),
+            CPos2::new(
+                screen_w,
+                crusty_menu_bar_rect.max.y
+                    + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
+            ),
+        );
         let crusty_status_bar_rect = CRect::from_min_max(
             CPos2::new(0.0, screen_h - 28.0),
             CPos2::new(screen_w, screen_h),
         );
 
         let is_hovering_files = self.crusty_gui.is_hovering_external_files();
-
-        let mut menu_action = MenuAction::None;
-        let toolbar_action = MenuAction::None;
 
         // Apply edited input bindings back to the InputSubsystem
         if let Some(new_set) = self.editor.ui.input_settings_panel.take_pending_apply() {
@@ -2953,21 +2951,17 @@ impl App {
             }
         }
 
-        if menu_action == MenuAction::None && toolbar_action != MenuAction::None {
-            menu_action = toolbar_action;
-        }
-        // Crusty menu actions are recorded after this match runs (the crusty
-        // layout is at the end of the frame), so apply last frame's here.
-        if menu_action == MenuAction::None {
-            menu_action = std::mem::replace(&mut self.crusty_menu_action, MenuAction::None);
-        }
-
-        match menu_action {
+        // Menu and toolbar actions are recorded after this match runs (the
+        // crusty layout is at the end of the frame), so apply last frame's.
+        match std::mem::replace(&mut self.crusty_menu_action, MenuAction::None) {
             MenuAction::None => {}
             MenuAction::NewScene => {
                 let _ = self.create_new_scene();
             }
             MenuAction::SaveScene => self.save_active_scene(),
+            MenuAction::Save => self.save_focused(),
+            MenuAction::AddEntity(what) => self.add_entity(&what),
+            MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
             MenuAction::CookCollision => self.cook_scene_collision(),
             MenuAction::Exit => self.exit_if_allowed(),
             MenuAction::Undo => self.handle_editor_action(EditorAction::Undo),
@@ -3855,6 +3849,9 @@ impl App {
             use rust_engine::engine::editor::inspector_crusty::{
                 inspector_panel, InspectorPanelCtx,
             };
+            use rust_engine::engine::editor::main_toolbar_crusty::{
+                main_toolbar, MainToolbarCtx, SaveTarget,
+            };
             use rust_engine::engine::editor::menu_bar_crusty::{menu_bar_panel, MenuBarCtx};
             use rust_engine::engine::editor::mesh_editor_crusty::{
                 mesh_editor_panel, MeshEditorPanelCtx,
@@ -4263,14 +4260,32 @@ impl App {
                         theme: &theme,
                         has_selection,
                         has_clipboard,
-                        play_settings: &mut settings.prefs.play,
                         scene_name: &current_scene_name,
                         plugin_panels: &plugin_panel_entries,
-                        gameplay_disabled,
                         bottom_panel_key: bottom_panel_key.clone(),
                     },
                 );
-                if status_bar_panel(
+                let toolbar_action = main_toolbar(
+                    ui,
+                    crusty_toolbar_rect,
+                    MainToolbarCtx {
+                        play_mode: current_play_mode,
+                        icons,
+                        theme: &theme,
+                        play_settings: &mut settings.prefs.play,
+                        gameplay_disabled,
+                        save: SaveTarget {
+                            name: &save_name,
+                            unsaved: save_unsaved,
+                            blocked: save_blocked,
+                        },
+                        assets: &asset_browser.registry,
+                    },
+                );
+                if toolbar_action != MenuAction::None {
+                    crusty_menu_action = toolbar_action;
+                }
+                status_bar_panel(
                     ui,
                     crusty_status_bar_rect,
                     StatusBarCtx {
@@ -4281,13 +4296,11 @@ impl App {
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
                     },
-                ) {
-                    command_palette.open();
-                }
+                );
 
-                // Dock: everything between the menu and status strips.
+                // Dock: everything between the toolbar and status strips.
                 let dock_rect = CRect::from_min_max(
-                    CPos2::new(crusty_screen_rect.min.x, crusty_menu_bar_rect.max.y),
+                    CPos2::new(crusty_screen_rect.min.x, crusty_toolbar_rect.max.y),
                     CPos2::new(crusty_screen_rect.max.x, crusty_status_bar_rect.min.y),
                 );
                 let ext = float_ext.take().or_else(|| {
@@ -6973,6 +6986,32 @@ impl App {
         self.close_requested_floats();
     }
 
+    /// The document that Ctrl+S and the Save button write, `None` when that is
+    /// the scene.
+    fn save_target(&self) -> Option<(SecondaryWindowKind, String)> {
+        #[cfg(feature = "editor")]
+        {
+            use SecondaryWindowKind as K;
+            let graph = self.active_graph_key().map(|key| (K::Graph, key));
+            graph
+                .or_else(|| self.active_curve_key().map(|key| (K::Curve, key)))
+                .or_else(|| {
+                    self.active_blend_space_key()
+                        .map(|key| (K::BlendSpace, key))
+                })
+        }
+        #[cfg(not(feature = "editor"))]
+        None
+    }
+
+    /// Ctrl+S and the Save button.
+    fn save_focused(&mut self) {
+        match self.save_target() {
+            Some((kind, key)) => self.save_document(kind, &key),
+            None => self.save_active_scene(),
+        }
+    }
+
     fn save_active_scene(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Save Scene", "stop play mode first");
@@ -8282,20 +8321,49 @@ impl App {
                 .ok()
                 .map(|p| p.0)
         });
-        let mut cmd = PasteCommand::new(
-            self.core.game_world.hecs(),
-            self.editor.scene.clipboard.clone(),
-            target_parent,
-        );
+        let data = self.editor.scene.clipboard.clone();
+        self.spawn_undoable(data, target_parent, "Paste");
+    }
+
+    /// Add an entry of the toolbar's Add menu to the scene.
+    fn add_entity(&mut self, what: &NewEntity) {
+        if self.play_mode() != PlayMode::Edit {
+            self.push_action_unavailable("Add", "stop play mode first");
+            return;
+        }
+        let world = self.core.game_world.hecs();
+        match what.build(world, &self.editor.viewport.camera) {
+            Ok(data) => {
+                self.spawn_undoable(data, None, "Add");
+                // A graph may be in front: show the scene, and give it the
+                // keys, so that Ctrl+Z takes the entity back.
+                let scene = self.editor.scene.registry.active_id;
+                self.editor.ui.crusty_dock.open_viewport_tab(scene);
+            }
+            Err(error) => {
+                let message = format!("Could not add {}: {error}", what.label());
+                self.editor
+                    .console
+                    .messages
+                    .push(LogMessage::error(message.clone()));
+                self.editor.services.toasts.error(message);
+            }
+        }
+    }
+
+    /// Spawn `data` under `parent` as one entry on the undo history, and
+    /// select it.
+    fn spawn_undoable(&mut self, data: Vec<EntityData>, parent: Option<hecs::Entity>, verb: &str) {
+        let mut cmd = SpawnSubtreeCommand::new(self.core.game_world.hecs(), data, parent, verb);
         cmd.execute(self.core.game_world.hecs_mut());
-        let pasted = cmd.roots(self.core.game_world.hecs());
+        let spawned = cmd.roots(self.core.game_world.hecs());
         let desc = cmd.description().to_string();
         self.editor
             .scene
             .command_history
             .push_executed(Box::new(cmd));
         self.editor.scene.selection.clear();
-        for entity in pasted {
+        for entity in spawned {
             self.editor.scene.selection.add(entity);
         }
         self.post_history_change();
