@@ -52,7 +52,9 @@ resvg = { version = "0.45", optional = true, default-features = false }
 bytemuck = "1.24.0"
 
 gltf = "1.4"
-# 4.0.5 refuses a file whose vertex colours have alpha.
+# 4.0.5 refuses a file whose vertex colours have alpha (Twinklebear/tobj#78).
+# Unpin once model_loader_obj's `vertex_colours_with_alpha_do_not_stop_an_import`
+# passes on a newer release.
 tobj = "=4.0.3"
 ufbx = "0.10"
 
