@@ -20,17 +20,18 @@ impl FrameUniforms {
     /// `shadow_from_relative` is the shadow map's clip space from camera-relative
     /// space (`shadow::shadow_from_relative`), `None` when the light casts no
     /// shadow. `last` is the last frame's camera, `None` when nothing is known of
-    /// it. Both cameras have this frame's jitter in their projection.
+    /// it. Both cameras get this frame's jitter (`camera.jitter`) in their
+    /// projection.
     pub fn new(
         camera: &CameraView,
         shadow_from_relative: Option<Mat4>,
         last: Option<&CameraView>,
         render_size: Vec2,
     ) -> Self {
-        let clip_from_relative = |camera: &CameraView| {
-            let mut rotation = camera.view;
+        let clip_from_relative = |view: &CameraView| {
+            let mut rotation = view.view;
             rotation.w_axis = Vec4::W;
-            camera.projection * rotation
+            view.jittered_projection(camera.jitter, render_size) * rotation
         };
         let has_last = last.is_some();
         let last = last.unwrap_or(camera);

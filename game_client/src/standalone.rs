@@ -825,7 +825,7 @@ impl StandaloneApp {
                 size.height as f32,
             );
             Shot {
-                world: self.game_world.shot(),
+                cut: self.game_world.shot(),
                 camera,
             }
         };

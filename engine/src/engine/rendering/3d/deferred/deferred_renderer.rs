@@ -94,34 +94,62 @@ pub struct DeferredRenderer {
 }
 
 /// A buffer's address and the offset in it. The set keeps the buffer, so no
-/// other one gets its address.
+/// other one gets its address. `(0, 0)` is no buffer.
 type BoundBuffer = (usize, u64);
 
-/// The set 0 of one mesh pass, for each ring slot:
-/// `{ palette region, frame uniforms, instance region, what the view sees }`,
-/// and for the camera's the palette and instance regions of the last frame.
-/// Rebuilt only when one of these is another buffer (growth): no per-frame
-/// descriptor allocation.
+/// The buffers in the set 0 of a mesh pass, by binding.
+struct MeshBindings<'a> {
+    /// Binding 0.
+    palette: &'a Subbuffer<[u8]>,
+    /// Binding 1.
+    uniforms: &'a Subbuffer<[u8]>,
+    /// Binding 2.
+    instances: &'a Subbuffer<[u8]>,
+    /// Binding 3: what the pass's view sees.
+    visible: &'a Subbuffer<[u8]>,
+    /// Bindings 4 and 5 of the geometry pass: the palette and instance regions
+    /// of the last frame. `None` for the shadow pass, which has no such
+    /// bindings.
+    last: Option<(&'a Subbuffer<[u8]>, &'a Subbuffer<[u8]>)>,
+}
+
+impl MeshBindings<'_> {
+    /// By binding, from 0 on.
+    fn buffers(&self) -> impl Iterator<Item = &Subbuffer<[u8]>> {
+        let last = self.last.map(|(region, instances)| [region, instances]);
+        [self.palette, self.uniforms, self.instances, self.visible]
+            .into_iter()
+            .chain(last.into_iter().flatten())
+    }
+
+    fn key(&self) -> [BoundBuffer; 6] {
+        let mut key = [(0, 0); 6];
+        for (slot, buffer) in key.iter_mut().zip(self.buffers()) {
+            *slot = (Arc::as_ptr(buffer.buffer()) as usize, buffer.offset());
+        }
+        key
+    }
+}
+
+/// The set 0 of one mesh pass, for each ring slot ([`MeshBindings`]). Rebuilt
+/// only when one of its buffers is another (growth): no per-frame descriptor
+/// allocation.
 #[derive(Default)]
 struct PassMeshSet {
     /// The buffers in the set, by binding.
-    sets: [Option<(Vec<BoundBuffer>, Arc<DescriptorSet>)>; FRAME_SLOTS],
+    sets: [Option<([BoundBuffer; 6], Arc<DescriptorSet>)>; FRAME_SLOTS],
 }
 
 impl PassMeshSet {
-    /// This slot's (cached) set-0 descriptor set, with `buffers` at the
-    /// bindings from 0 on.
+    /// This slot's (cached) set-0 descriptor set of `bindings`.
     fn bind(
         &mut self,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
         layout: Arc<DescriptorSetLayout>,
         slot: usize,
-        buffers: &[&Subbuffer<[u8]>],
+        bindings: &MeshBindings<'_>,
     ) -> Result<Arc<DescriptorSet>, Box<dyn std::error::Error>> {
-        let key: Vec<BoundBuffer> = buffers
-            .iter()
-            .map(|b| (Arc::as_ptr(b.buffer()) as usize, b.offset()))
-            .collect();
+        let key = bindings.key();
         if let Some((cached, set)) = &self.sets[slot] {
             if *cached == key {
                 return Ok(set.clone());
@@ -131,8 +159,8 @@ impl PassMeshSet {
             descriptor_set_allocator.clone(),
             layout,
             (0..)
-                .zip(buffers)
-                .map(|(binding, &buffer)| WriteDescriptorSet::buffer(binding, buffer.clone())),
+                .zip(bindings.buffers())
+                .map(|(binding, buffer)| WriteDescriptorSet::buffer(binding, buffer.clone())),
             [],
         )?;
         self.sets[slot] = Some((key, set.clone()));
@@ -206,16 +234,21 @@ impl MeshSetCache {
 pub(crate) const CAMERA_VIEW: u32 = 0;
 pub(crate) const SHADOW_VIEW: u32 = 1;
 
-/// What a frame's meshes are culled for: the camera, and the shadow map unless
-/// the light casts none. `shadow_from_relative` is the shadow pass's matrix,
-/// so that both see the same box.
-fn cull_views(camera: &CameraView, shadow_from_relative: Option<Mat4>) -> Vec<CullView> {
+/// What a frame's meshes are culled for: the camera (`view_proj`, as the passes
+/// draw with it, at `camera_position`), and the shadow map unless the light
+/// casts none. `shadow_from_relative` is the shadow pass's matrix, so that both
+/// see the same box.
+fn cull_views(
+    view_proj: Mat4,
+    camera_position: Vec3,
+    shadow_from_relative: Option<Mat4>,
+) -> Vec<CullView> {
     let mut views = vec![CullView {
-        frustum: Frustum::from_view_projection(camera.view_projection()),
+        frustum: Frustum::from_view_projection(view_proj),
         every_skinned: false,
     }];
     if let Some(shadow_from_relative) = shadow_from_relative {
-        let relative_from_world = Mat4::from_translation(-camera.position);
+        let relative_from_world = Mat4::from_translation(-camera_position);
         views.push(CullView {
             frustum: Frustum::from_view_projection(shadow_from_relative * relative_from_world),
             every_skinned: true,
@@ -844,8 +877,6 @@ impl DeferredRenderer {
         self.frame_uniforms.write(slot, uniforms)?;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
-        let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
-        let (region, instances) = (region.as_bytes(), instances.as_bytes());
         let camera_visible = draws
             .visible(CAMERA_VIEW)
             .ok_or("the camera's view was not culled")?;
@@ -854,24 +885,31 @@ impl DeferredRenderer {
         let shadow_visible = draws
             .visible(SHADOW_VIEW)
             .unwrap_or_else(|| camera_visible.clone());
+        let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
+        let (palette, instances) = (region.as_bytes(), instances.as_bytes());
         let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
             self.geometry_pass.layout().set_layouts()[0].clone(),
             slot,
-            &[
-                region,
+            &MeshBindings {
+                palette,
                 uniforms,
                 instances,
-                camera_visible.as_bytes(),
-                last_region.as_bytes(),
-                last_instances.as_bytes(),
-            ],
+                visible: camera_visible.as_bytes(),
+                last: Some((last_region.as_bytes(), last_instances.as_bytes())),
+            },
         )?;
         let shadow_set = self.mesh_sets.shadow.bind(
             &self.descriptor_set_allocator,
             self.shadow_pass.layout().set_layouts()[0].clone(),
             slot,
-            &[region, uniforms, instances, shadow_visible.as_bytes()],
+            &MeshBindings {
+                palette,
+                uniforms,
+                instances,
+                visible: shadow_visible.as_bytes(),
+                last: None,
+            },
         )?;
         Ok(PreparedFrame {
             slot,
@@ -913,13 +951,12 @@ impl DeferredRenderer {
         let last_camera = self
             .last_camera
             .replace(*camera)
-            .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()))
-            .map(|last| last.jittered(camera.jitter, render_size));
+            .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()));
         self.render_counters.has_last_frame = last_camera.is_some().into();
-        // Every pass, so that what they draw agrees with the depth.
-        let camera = &camera.jittered(camera.jitter, render_size);
+        // The jitter goes into every pass, so that what they draw agrees with
+        // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
-        let view_proj = camera.view_projection();
+        let view_proj = camera.jittered_projection(camera.jitter, render_size) * camera.view;
         // Once, for the shadow pass and the cull alike.
         let shadow = (light.shadow_enabled > 0.5)
             .then(|| shadow_from_relative(light.directional_light_dir.into(), camera.position));
@@ -944,7 +981,7 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(camera, shadow);
+        let views = cull_views(view_proj, camera_pos, shadow);
         let PreparedFrame {
             slot,
             draws,
@@ -2311,8 +2348,8 @@ mod tests {
                     .iter()
                     .position(|t| std::ptr::eq(t.mesh, thing.mesh))
                     .expect("itself at least");
-                self.list.start_entity(thing.entity, thing.palette.len());
                 self.list.add(
+                    Some((thing.entity, thing.palette.len())),
                     mesh_index,
                     thing.mesh,
                     thing.model.to_cols_array_2d(),
@@ -2605,8 +2642,8 @@ mod tests {
         camera.shot.camera = Some(other);
         assert!(still(&moves(&mut stage, &camera, &both)), "another camera");
         assert!(!still(&moves(&mut stage, &camera, &both)));
-        camera.shot.world += 1;
-        assert!(still(&moves(&mut stage, &camera, &both)), "another world");
+        camera.shot.cut += 1;
+        assert!(still(&moves(&mut stage, &camera, &both)), "another cut");
         assert!(!still(&moves(&mut stage, &camera, &both)));
 
         stage.renderer.resize(SIZE[0], 200).expect("resized");

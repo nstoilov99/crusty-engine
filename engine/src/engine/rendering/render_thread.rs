@@ -1677,9 +1677,9 @@ mod tests {
         let mut middles = Vec::new();
         for frame_number in 0..2 {
             let mut list = DrawList::default();
-            list.add(0, &square, ground.to_cols_array_2d(), 0, 0);
+            list.add(None, 0, &square, ground.to_cols_array_2d(), 0, 0);
             if frame_number == 1 {
-                list.add(0, &square, caster.to_cols_array_2d(), 0, 0);
+                list.add(None, 0, &square, caster.to_cols_array_2d(), 0, 0);
             }
             let mut frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");

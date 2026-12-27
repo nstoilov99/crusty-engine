@@ -162,7 +162,6 @@ pub fn prepare_mesh_data(
             0
         };
 
-        draw_list.start_entity(entity, bones);
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
                 if let Some(hashes) = &mut hashes {
@@ -180,7 +179,8 @@ pub fn prepare_mesh_data(
                     _ => 0,
                 };
 
-                draw_list.add(mesh_idx, gpu_mesh, model, palette_base, material);
+                let owner = Some((entity, bones));
+                draw_list.add(owner, mesh_idx, gpu_mesh, model, palette_base, material);
             }
         }
     }

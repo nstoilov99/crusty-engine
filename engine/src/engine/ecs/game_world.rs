@@ -305,7 +305,8 @@ impl GameWorld {
 
     // === Camera cuts ===
 
-    /// Another number for each world, and after each [`cut`](Self::cut).
+    /// The number of the cut the current shot began with: another for each
+    /// world, and after each [`cut`](Self::cut), whatever it was for.
     pub fn shot(&self) -> u64 {
         self.shot
     }

@@ -820,10 +820,11 @@ What anti-aliasing over several frames needs (M16). Nothing reads it yet.
   instance, `last` is `NO_LAST`. For the whole frame, `has_last` in the frame's
   uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
   after a packet that was not drawn, and in another **shot**.
-- **A shot** (`CameraView::shot`) is a world and the camera entity that shows
-  it. `GameWorld::shot` changes with every `GameWorld::cut()`, which
-  `after_world_populated` calls, because entities of new contents can have the
-  ids of old ones. Whatever makes the camera jump calls it too.
+- **A shot** (`CameraView::shot`) is the cut it began with and the camera
+  entity that shows it. `GameWorld::shot` changes with every `GameWorld::cut()`,
+  which `after_world_populated` calls, because entities of new contents can
+  have the ids of old ones. Whatever makes the camera jump calls it too (Focus
+  Selection, Play).
 - **Jitter** (`CameraView::jitter`, in render pixels, zero by default) moves the
   picture. The renderer puts it in the projection that every pass uses, so what
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:

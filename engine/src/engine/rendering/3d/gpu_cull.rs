@@ -73,7 +73,7 @@ pub struct DrawList {
     meshes: Vec<DrawnMesh>,
     /// By `mesh_index`: 1 + the place in `meshes`, 0 for none.
     places: Vec<u32>,
-    /// Whose instances are added now, and where its next one was in the last
+    /// Whose instance was added last, and where its next one was in the last
     /// frame if that one had the same.
     owner: Option<Owner>,
     next_last: usize,
@@ -113,27 +113,26 @@ impl Drop for FrameDraws<'_> {
 }
 
 impl DrawList {
-    /// The instances added from here on are those of `entity`, whose palette
-    /// has `bones` matrices. Together with the mesh this tells which instance of
-    /// the last frame is the same one. Without an owner they are all new.
-    pub fn start_entity(&mut self, entity: hecs::Entity, bones: usize) {
-        self.owner = Some(Owner { entity, bones });
-        let id = entity.id() as usize;
-        if self.first.len() <= id {
-            self.first.resize(id + 1, 0);
-        }
-        let first = self.instances.len() as u32;
-        self.next_last = std::mem::replace(&mut self.first[id], first) as usize;
-    }
-
+    /// An instance of `mesh`. `owner` is whose it is: the entity, and how many
+    /// matrices its palette has. Together with the mesh this tells which
+    /// instance of the last frame is the same one; an entity's instances come
+    /// one after the other. Without an owner the instance is new every frame.
     pub fn add(
         &mut self,
+        owner: Option<(hecs::Entity, usize)>,
         mesh_index: usize,
         mesh: &GpuMesh,
         model: [[f32; 4]; 4],
         palette_base: u32,
         material: u32,
     ) {
+        let owner = owner.map(|(entity, bones)| Owner { entity, bones });
+        if owner != self.owner {
+            self.owner = owner;
+            if let Some(owner) = owner {
+                self.start_entity(owner.entity);
+            }
+        }
         if self.places.len() <= mesh_index {
             self.places.resize(mesh_index + 1, 0);
         }
@@ -162,6 +161,17 @@ impl DrawList {
             last: if same { last as u32 } else { NO_LAST },
         });
         drawn.instance_count += 1;
+    }
+
+    /// The first instance of `entity` this frame is the next one added: notes
+    /// where it is, and where the entity's first one was in the last frame.
+    fn start_entity(&mut self, entity: hecs::Entity) {
+        let id = entity.id() as usize;
+        if self.first.len() <= id {
+            self.first.resize(id + 1, 0);
+        }
+        let first = self.instances.len() as u32;
+        self.next_last = std::mem::replace(&mut self.first[id], first) as usize;
     }
 
     /// Ends the frame: its instances and its meshes, together so that neither
@@ -1060,7 +1070,7 @@ mod tests {
         let mut list = DrawList::default();
         for round in 0..2 {
             let mut add = |index, mesh| {
-                list.add(index, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+                list.add(None, index, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
             };
             // Another first one each time, so a place left over would show.
             if round == 1 {
@@ -1104,9 +1114,9 @@ mod tests {
         // Entities with their bones and the meshes they show.
         let mut last = |things: &[(hecs::Entity, usize, &[usize])]| {
             for &(entity, bones, meshes) in things {
-                list.start_entity(entity, bones);
                 for &index in meshes {
-                    list.add(index, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+                    let owner = Some((entity, bones));
+                    list.add(owner, index, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
                 }
             }
             let frame = list.finish();
@@ -1129,10 +1139,14 @@ mod tests {
         let d = world.spawn(());
         assert_eq!(d.id(), b.id());
         assert_eq!(last(&[(d, 0, &[2]), (a, 5, &[1, 2])]), [NEW, 1, 2]);
-        // Without an owner there is nothing to go by.
+        // Without an owner there is nothing to go by, also right after one.
         for _ in 0..2 {
-            list.add(1, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
-            assert_eq!(list.finish().instances()[0].last, NEW);
+            let model = Mat4::IDENTITY.to_cols_array_2d();
+            list.add(Some((a, 5)), 1, &mesh, model, 0, 0);
+            list.add(None, 1, &mesh, model, 0, 0);
+            list.add(None, 1, &mesh, model, 0, 0);
+            let last: Vec<_> = list.finish().instances().iter().map(|i| i.last).collect();
+            assert_eq!(last[1..], [NEW, NEW]);
         }
     }
 

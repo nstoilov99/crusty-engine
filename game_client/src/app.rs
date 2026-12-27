@@ -2607,7 +2607,7 @@ impl App {
         }
 
         let mut shot = Shot {
-            world: self.core.game_world.shot(),
+            cut: self.core.game_world.shot(),
             camera: None,
         };
         if self.play_mode() != PlayMode::Edit {
@@ -4939,11 +4939,11 @@ impl App {
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
         }
-        // The interface can cut too (Focus Selection, Stop). Then the camera is
-        // from after the cut and the meshes are from before it, so the next
-        // frame starts again as well.
+        // The interface can cut too (Focus Selection, Play, Stop). Then the
+        // camera is from after the cut and the meshes are from before it, so
+        // the next frame starts again as well.
         packet.camera.shot = Shot {
-            world: self.core.game_world.shot(),
+            cut: self.core.game_world.shot(),
             ..shot
         };
         if packet.camera.shot != shot {
@@ -7817,7 +7817,10 @@ impl App {
 
         self.core.current_debug_view = DebugView::None;
 
+        // The camera jumps to the game's; the frame being built would otherwise
+        // take the picture before it for its last one.
         self.sync_camera_from_ecs();
+        self.core.game_world.cut();
 
         // Mapping context activation is handled by PlayerInputSystem
         // (reads from the PlayerInput component's mapping_context field)
