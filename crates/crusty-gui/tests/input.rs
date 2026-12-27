@@ -241,6 +241,31 @@ fn click_clears_keyboard_focus() {
     ctx.end_frame();
 }
 
+#[test]
+fn a_hidden_widget_loses_focus_on_request_only() {
+    let mut ctx = Context::new();
+    let id = crusty_gui::id::Id::new("field");
+
+    // Drawn (registered as focusable): focus stays.
+    ctx.begin_frame(input_at(0.0, vec![]));
+    ctx.memory.register_focusable(id, None);
+    ctx.memory.focused_widget = Some(id);
+    ctx.end_frame();
+    assert_eq!(ctx.memory.focused_widget, Some(id));
+
+    // Scrolled away (not registered): a rename in that row goes on.
+    ctx.begin_frame(input_at(0.1, vec![]));
+    ctx.end_frame();
+    assert_eq!(ctx.memory.focused_widget, Some(id));
+
+    // Hidden: the host takes the keyboard from it.
+    ctx.begin_frame(input_at(0.2, vec![]));
+    ctx.drop_absent_focus();
+    let out = ctx.end_frame();
+    assert_eq!(ctx.memory.focused_widget, None);
+    assert!(!out.wants_keyboard);
+}
+
 fn tab(shift: bool) -> Event {
     Event::Key {
         key: Key::Tab,

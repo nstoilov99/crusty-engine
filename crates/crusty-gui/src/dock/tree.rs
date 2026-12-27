@@ -38,6 +38,11 @@ pub struct Leaf {
     /// gets the strip's row back; the triangle restores it. Persisted.
     #[cfg_attr(feature = "serde", serde(default))]
     pub tabs_hidden: bool,
+    /// The whole leaf is folded away: it takes no space and its neighbour
+    /// gets the room, but its tabs stay in the tree. Bringing one of them to
+    /// the front ([`DockNode::activate_tab`]) shows it again. Persisted.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub collapsed: bool,
 }
 
 impl Leaf {
@@ -46,7 +51,20 @@ impl Leaf {
             tabs,
             active,
             tabs_hidden: false,
+            collapsed: false,
         }
+    }
+
+    /// Append `tab` and make it the active tab, unfolding the leaf.
+    pub fn push_active(&mut self, tab: impl Into<TabId>) {
+        self.insert_active(self.tabs.len(), tab);
+    }
+
+    /// Put `tab` at `index` and make it the active tab, unfolding the leaf.
+    pub fn insert_active(&mut self, index: usize, tab: impl Into<TabId>) {
+        self.tabs.insert(index, tab.into());
+        self.active = index;
+        self.collapsed = false;
     }
 }
 
@@ -109,22 +127,20 @@ impl DockNode {
             return;
         }
         match self.smallest_leaf_mut() {
-            Some(leaf) => {
-                leaf.tabs.push(tab);
-                leaf.active = leaf.tabs.len() - 1;
-            }
+            Some(leaf) => leaf.push_active(tab),
             None => *self = DockNode::leaf(tab),
         }
     }
 
-    /// Make `tab` the active (front) tab of whichever leaf holds it, so
-    /// re-opening an already-docked panel surfaces it instead of doing
-    /// nothing. Returns `true` if the tab was found.
+    /// Make `tab` the active (front) tab of whichever leaf holds it and
+    /// unfold that leaf, so re-opening an already-docked panel surfaces it
+    /// instead of doing nothing. Returns `true` if the tab was found.
     pub fn activate_tab(&mut self, tab: &str) -> bool {
         match self {
             DockNode::Leaf(leaf) => {
                 if let Some(i) = leaf.tabs.iter().position(|t| t == tab) {
                     leaf.active = i;
+                    leaf.collapsed = false;
                     true
                 } else {
                     false
@@ -160,6 +176,38 @@ impl DockNode {
         match self {
             DockNode::Leaf(leaf) => leaf.tabs_hidden && leaf.tabs.iter().any(|t| t == tab),
             DockNode::Split(split) => split.first.tabs_hidden(tab) || split.second.tabs_hidden(tab),
+        }
+    }
+
+    /// True when nothing under this node takes any space.
+    pub fn is_collapsed(&self) -> bool {
+        match self {
+            DockNode::Leaf(leaf) => leaf.collapsed,
+            DockNode::Split(split) => split.first.is_collapsed() && split.second.is_collapsed(),
+        }
+    }
+
+    /// Unfold every leaf.
+    pub(super) fn expand_all(&mut self) {
+        match self {
+            DockNode::Leaf(leaf) => leaf.collapsed = false,
+            DockNode::Split(split) => {
+                split.first.expand_all();
+                split.second.expand_all();
+            }
+        }
+    }
+
+    /// True when `tab` can be seen: it is in front in a leaf that is not
+    /// folded away.
+    pub fn is_tab_showing(&self, tab: &str) -> bool {
+        match self {
+            DockNode::Leaf(leaf) => {
+                !leaf.collapsed && leaf.tabs.get(leaf.active).is_some_and(|t| t == tab)
+            }
+            DockNode::Split(split) => {
+                split.first.is_tab_showing(tab) || split.second.is_tab_showing(tab)
+            }
         }
     }
 

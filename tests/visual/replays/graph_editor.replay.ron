@@ -1,11 +1,7 @@
 // The graph editor on content/graphs/runner_demo.graph: open it from the
 // Assets tab, select a node and frame it, move the node, undo the move.
 (steps: [
-    // Open. The Assets tab starts beside the Hierarchy, one card wide, so
-    // the file is found by typing part of its name.
-    (frame: 3, do: Click(widget: "status/Assets")),
-    (frame: 8, do: Click(widget: "dock/assets/folders/Content/expand")),
-    (frame: 12, do: Click(widget: "dock/assets/folders/graphs")),
+    // Open. The file is found by typing part of its name.
     (frame: 16, do: Click(widget: "dock/assets/search")),
     (frame: 20, do: Type("runner")),
     (frame: 22, do: DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")),

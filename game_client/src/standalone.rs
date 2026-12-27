@@ -454,7 +454,7 @@ impl StandaloneApp {
             self._mesh_indices[0],
             scene_relative,
         ) {
-            Ok((loaded, _roots)) => loaded,
+            Ok((name, _roots)) => name.is_some(),
             Err(e) if self.output.is_headless() => {
                 return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
             }
@@ -599,24 +599,20 @@ impl StandaloneApp {
         width: f32,
         height: f32,
     ) -> Option<hecs::Entity> {
-        for (entity, (_transform, camera)) in world.query::<(&Transform, &Camera)>().iter() {
-            if !camera.active {
-                continue;
-            }
-            let world = cache.get_world(entity);
+        let entity = rust_engine::engine::camera::active_camera(world)?;
+        let camera = world.get::<&Camera>(entity).ok()?;
+        let world_mat = cache.get_world(entity);
 
-            let pos = world.w_axis.truncate();
-            let forward = world.x_axis.truncate();
+        let pos = world_mat.w_axis.truncate();
+        let forward = world_mat.x_axis.truncate();
 
-            renderer.camera_3d.position = pos;
-            renderer.camera_3d.target = pos + forward;
-            renderer.camera_3d.fov = camera.fov.to_radians();
-            renderer.camera_3d.near = camera.near;
-            renderer.camera_3d.far = camera.far;
-            renderer.camera_3d.set_viewport_size(width, height);
-            return Some(entity);
-        }
-        None
+        renderer.camera_3d.position = pos;
+        renderer.camera_3d.target = pos + forward;
+        renderer.camera_3d.fov = camera.fov.to_radians();
+        renderer.camera_3d.near = camera.near;
+        renderer.camera_3d.far = camera.far;
+        renderer.camera_3d.set_viewport_size(width, height);
+        Some(entity)
     }
 
     pub fn begin_frame(&mut self) {

@@ -62,6 +62,8 @@ pub struct MenuBarCtx<'a> {
     /// The project's gameplay systems are not running because their plugin
     /// did not build (39.8 D7 cascade). Shows a hint beside the transport.
     pub gameplay_disabled: bool,
+    /// The key that hides and shows the bottom panel, when it has one.
+    pub bottom_panel_key: Option<String>,
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
@@ -259,10 +261,18 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     (EditorTab::AnimPreview, "Anim Preview"),
                 ];
                 for (tab, name) in &panels {
-                    let is_open = dock_state.is_tab_open(tab);
-                    if ui.menu_item(format!(" {}", name)) && !is_open {
+                    if ui.menu_item(format!(" {}", name)) {
                         dock_state.open_tab(tab.clone());
                     }
+                }
+
+                let key = ctx.bottom_panel_key.as_deref().unwrap_or_default();
+                let row = match dock_state.is_bottom_panel_showing() {
+                    true => " Hide Bottom Panel",
+                    false => " Show Bottom Panel",
+                };
+                if ui.menu_item_shortcut(row, key, true) {
+                    dock_state.toggle_bottom_panel();
                 }
 
                 // Plugin-contributed panels (39.8 D6), below the built-ins.
@@ -272,8 +282,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                         let Some(tab) = super::dock_crusty::parse_tab(tab_id) else {
                             continue;
                         };
-                        let is_open = dock_state.is_tab_open(&tab);
-                        if ui.menu_item(format!(" {}", title)) && !is_open {
+                        if ui.menu_item(format!(" {}", title)) {
                             dock_state.open_tab(tab);
                         }
                     }

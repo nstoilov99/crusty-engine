@@ -225,7 +225,7 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
                 center,
                 style.fonts.body * 0.30,
                 (style.fonts.body * 0.12).max(1.5),
-                is_open,
+                crate::widgets::ChevronDirection::disclosure(is_open),
                 chev_color,
             );
         }

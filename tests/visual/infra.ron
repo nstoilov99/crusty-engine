@@ -78,12 +78,21 @@
         replay: "tests/visual/replays/dock_move.replay.ron",
         size: (1280, 720),
     ),
+    // Hide and show the panel along the bottom: by key and by chip.
+    (
+        name: "bottom_panel",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 58,
+        replay: "tests/visual/replays/bottom_panel.replay.ron",
+        size: (1280, 720),
+    ),
     // The editor at UI scale 1.5: panels, text, icons and the gizmo.
     (
         name: "ui_scale",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 56,
+        frames: 66,
         replay: "tests/visual/replays/ui_scale.replay.ron",
         size: (1920, 1080),
     ),

@@ -121,31 +121,58 @@ pub(crate) fn focus_interact(ui: &mut Ui, id: crate::id::Id, clicked: bool) -> (
     (focused, activated)
 }
 
-/// Append a disclosure chevron centered at `center`. `half` is the
+/// Which way a [`paint_chevron`] points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChevronDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl ChevronDirection {
+    /// The disclosure convention: down when `open`, right when closed.
+    pub fn disclosure(open: bool) -> Self {
+        if open { Self::Down } else { Self::Right }
+    }
+}
+
+/// Append a chevron centered at `center`, pointing `toward`. `half` is the
 /// half-extent of the glyph; `width` the stroke width. Drawn as two strokes
-/// (a down "v" when `open`, a right ">" when closed) so it never depends on
-/// a font's arrow glyph — which some fonts substitute with a color emoji.
-pub(crate) fn paint_chevron(
+/// so it never depends on a font's arrow glyph — which some fonts substitute
+/// with a color emoji.
+pub fn paint_chevron(
     paint: &mut Vec<PaintCmd>,
     center: Pos2,
     half: f32,
     width: f32,
-    open: bool,
+    toward: ChevronDirection,
     color: Color,
 ) {
     let (cx, cy) = (center.x, center.y);
-    let (a, mid, b) = if open {
-        (
-            Pos2::new(cx - half, cy - half * 0.5),
-            Pos2::new(cx, cy + half * 0.5),
-            Pos2::new(cx + half, cy - half * 0.5),
-        )
-    } else {
-        (
-            Pos2::new(cx - half * 0.5, cy - half),
-            Pos2::new(cx + half * 0.5, cy),
-            Pos2::new(cx - half * 0.5, cy + half),
-        )
+    // The tip is a quarter-glyph from the center; the feet the other way.
+    let q = half * 0.5;
+    let (a, mid, b) = match toward {
+        ChevronDirection::Down => (
+            Pos2::new(cx - half, cy - q),
+            Pos2::new(cx, cy + q),
+            Pos2::new(cx + half, cy - q),
+        ),
+        ChevronDirection::Up => (
+            Pos2::new(cx - half, cy + q),
+            Pos2::new(cx, cy - q),
+            Pos2::new(cx + half, cy + q),
+        ),
+        ChevronDirection::Right => (
+            Pos2::new(cx - q, cy - half),
+            Pos2::new(cx + q, cy),
+            Pos2::new(cx - q, cy + half),
+        ),
+        ChevronDirection::Left => (
+            Pos2::new(cx + q, cy - half),
+            Pos2::new(cx - q, cy),
+            Pos2::new(cx + q, cy + half),
+        ),
     };
     paint.push(PaintCmd::Line {
         from: a,

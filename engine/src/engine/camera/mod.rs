@@ -1,11 +1,13 @@
 use glam::{Mat4, Vec3};
 
+mod active;
 mod camera_3d;
 mod projection;
 mod screen;
 mod view;
 
 pub use super::math::axes::right_of;
+pub use active::active_camera;
 pub use camera_3d::*;
 pub use projection::scene_projection;
 pub use screen::{world_to_screen, OffScreen};

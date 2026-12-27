@@ -11,7 +11,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 
-use super::dock_crusty::CrustyDockLayout;
+use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::theme::EditorTheme;
 use super::EditorTab;
 
@@ -23,6 +23,8 @@ pub struct StatusBarCtx<'a> {
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
     pub icons: &'a HashMap<String, TextureId>,
+    /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
+    pub bottom_panel_key: Option<&'a str>,
 }
 
 const CHIP_H: f32 = 22.0;
@@ -48,15 +50,11 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
     let mut x = rect.min.x + 8.0;
 
-    // ── panel toggle chips (icon + label, per the mockup). The last flag
-    // says whether the icon has colours of its own (`docs/editor-ui-style.md`
-    // ▸ Drawing an icon in a panel); the others take the text colour.
-    let chips = [
-        (EditorTab::Console, "Console", "list-view", false),
-        (EditorTab::AssetBrowser, "Assets", "grid-view", false),
-        (EditorTab::Profiler, "Profiler", "profiler", true),
-    ];
-    for (tab, label, icon, own_colors) in chips {
+    // ── panel toggle chips (icon + label, per the mockup)
+    for tab in BOTTOM_PANELS {
+        let Some((label, icon, own_colors)) = chip_look(&tab) else {
+            continue;
+        };
         let errors = if tab == EditorTab::Console {
             ctx.error_count
         } else {
@@ -143,6 +141,18 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     field_resp.clicked
 }
 
+/// Label and icon of a bottom panel's chip. The flag says whether the icon has
+/// colours of its own (`docs/editor-ui-style.md` ▸ Drawing an icon in a panel);
+/// the others take the text colour.
+fn chip_look(tab: &EditorTab) -> Option<(&'static str, &'static str, bool)> {
+    match tab {
+        EditorTab::AssetBrowser => Some(("Assets", "grid-view", false)),
+        EditorTab::Console => Some(("Console", "list-view", false)),
+        EditorTab::Profiler => Some(("Profiler", "profiler", true)),
+        _ => None,
+    }
+}
+
 /// What one panel toggle chip shows.
 struct Chip<'a> {
     tab: EditorTab,
@@ -187,15 +197,16 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
     let id = ui.alloc_id(("status_chip", label));
     let resp = ui.interact(id, chip);
 
-    let is_open = ctx.dock_state.is_tab_open(&tab);
+    // Lit for the panel that can be seen: all three are open most of the time.
+    let is_showing = ctx.dock_state.is_tab_showing(&tab);
     if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, label, chip) {
-        node.checked = Some(is_open);
+        node.checked = Some(is_showing);
     }
-    if is_open || resp.hovered {
+    if is_showing || resp.hovered {
         ui.painter()
             .rect_filled(chip, style.rounding.small, style.palette.hover);
     }
-    let text_col = if is_open {
+    let text_col = if is_showing {
         style.palette.text
     } else {
         style.palette.text_secondary
@@ -251,12 +262,17 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
         );
     }
 
+    if resp.hovered {
+        let tip = match ctx.bottom_panel_key {
+            _ if !is_showing => format!("Show {label}"),
+            _ if !ctx.dock_state.is_bottom_tab(&tab) => format!("Close {label}"),
+            Some(key) => format!("Hide the bottom panel ({key})"),
+            None => "Hide the bottom panel".to_string(),
+        };
+        crusty_gui::widgets::show_tooltip_for(ui, chip, &tip);
+    }
     if resp.clicked {
-        if is_open {
-            ctx.dock_state.remove_tab(&tab);
-        } else {
-            ctx.dock_state.open_tab(tab);
-        }
+        ctx.dock_state.toggle_panel(tab);
     }
 
     chip.max.x + 4.0
@@ -280,4 +296,16 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
     ui.painter()
         .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
         .x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bottom_panel_has_a_chip() {
+        for tab in BOTTOM_PANELS {
+            assert!(chip_look(&tab).is_some(), "{tab:?}");
+        }
+    }
 }
