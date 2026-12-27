@@ -85,7 +85,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
-| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | |
+| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | |
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
@@ -441,8 +441,7 @@ scene with 1,024 lights.
   cascade draws the right casters is shown by the counters and tests of M15.2.
 - **The shadow term does not change:** with the sun held still, at fixed points in
   every cascade and in the bands between them. Two causes of change remain with any
-  cascades, and the owner has to approve their limits before this plan merges.
-  A sample is one point at one step of the camera, against the same point one step
+  cascades; the owner approved limits for them on 2026-12-27. A sample is one point at one step of the camera, against the same point one step
   before; the term runs from 0 to 1.
   *Rounding:* at most 0.5% of the samples differ by more than 1/255, and none by more
   than 0.05. *The bands,* where one cascade fades into the next and which move with the
@@ -484,7 +483,7 @@ scene with 1,024 lights.
 **Order:** by number. M15.2 and M15.3 do not need each other, but both change
 the lighting shader, and `bench_lights` is measured with the final shadows.
 
-**Hot paths:** `FramePacket` (M15.1, M15.2, M15.3, M15.5), the components in
+**Hot paths:** `FramePacket` (M15.1, M15.2, M15.3, M15.5, M15.6), the components in
 `engine/src/engine/ecs` with the scene format (M15.2, M15.3, M15.5, M15.6),
 `game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
@@ -501,8 +500,8 @@ in `tools/xtask` belong to other tracks; whoever holds them is told before the P
   add cascades and lights per cluster.
 - SSAO compares distances along the view in metres: bias and range check
   (CRU-129). The presets get a new value in metres; the old one has no equivalent.
-- SSAO and its blur read the edge of the screen beyond it, not the opposite side.
-  The noise still repeats.
+- A sample beyond the edge of the screen occludes nothing. The blur reads the edge
+  pixel there, not the opposite side. The noise still repeats.
 - The engine's tests that need a device fail in the local gate and in CI when there
   is none, as `game_client`'s do. Today they skip, and the tasks below rest on them.
 
@@ -536,8 +535,8 @@ in `tools/xtask` belong to other tracks; whoever holds them is told before the P
   more towards the sun for casters; what is farther casts nothing.
 - A layer of 2,048² for each cascade, a cull view for each, one pass for each.
   A pixel takes the smallest box that holds it on all three axes with the filter's
-  margin, and fades linearly into the next over the box's outer 128 texels, measured
-  in the box itself. The last one fades to no shadow.
+  margin, and fades linearly into the next over the 128 texels inside that margin,
+  measured in the box itself. The last one fades to no shadow.
 - The bias is a distance along the surface's normal, in texels of the cascade, so
   one value fits all four; the rasterizer's slope bias stays. The field
   gets a new name, so that a value in the old unit is dropped when a file is read.
@@ -561,11 +560,12 @@ skinned meshes for each cascade.
 - The task starts with the stability test, on today's one box. If its rounding is
   above the limit in the gate, the owner is asked before anything else is built.
 - Test on a device, through the lighting shader's own shadow function for a list of
-  points and not through pixels: the shadow term at 1,000 fixed points, on shadow edges and in
-  every cascade and fade band, while the camera walks across texel borders, orbits
-  and turns, at the origin and at 4 km. The sun stands still.
-- Test: a floor alone is fully lit in every cascade with the sun 5° to 90° high, and
-  beside a box the term is below 0.5 within 3 texels.
+  points and not through pixels: the shadow term at 1,000 fixed points, on shadow
+  edges and in every cascade and fade band, while the camera walks across texel
+  borders, orbits and turns, at the origin and at 4 km. The sun stands still.
+- Test: a floor alone is fully lit in every cascade with the sun 5° to 90° high, the
+  map's axes along the floor's slope and at 45° to it. With the sun 5° to 60° high, the
+  term is below 0.5 within 3 texels of a box, on the side away from the sun.
 - Test: for each cascade, a caster outside the next smaller box is counted in this
   one and the larger ones, and its shadow shows; also behind the camera and far
   towards the sun. One with the switch off does not cast, and a surface that does not
@@ -679,6 +679,7 @@ lights; a test of the cone itself, unless the 64 or the 1.5 ms need it.
   is not written, so a scene does not change by looking at it.
 - The axes of the shadow boxes follow the sun's arc, so they do not flip when it
   passes overhead.
+- The background below the horizon has the horizon's colour on that side.
 - Ambient light comes from the sky, one colour from above and one from below.
 - The hour runs in Play with the game's time, and anything may set it: a shared
   clock for all players can come later without a change here. `--hour` sets it in
@@ -694,8 +695,10 @@ direction and reflections (M20); what a new scene starts with (CRU-76).
 **Acceptance:**
 - Tests, in linear light: overhead at noon blue > green > red, and the horizon
   brighter; near the setting sun red > green > blue; at midnight below 1% of noon.
-- Test: over a day in steps of one minute of its clock, midnight included, sunlight and both
-  ambient colours change by at most 3% of their highest value for each step.
+- Test: over a day in steps of one minute of its clock, midnight included, sunlight
+  and both ambient colours change in each channel by at most 6% of its highest value for each
+  step. A sun that is cut off at the horizon fails that.
+- The floor test of M15.2 passes along the sun's arc.
 - Scenes without a `Sky` are unchanged, byte for byte.
 - Playing for a while leaves the scene unmodified in the editor.
 - A capture of the greybox world at 12, 17, 19 and 21 o'clock.
@@ -712,8 +715,8 @@ direction and reflections (M20); what a new scene starts with (CRU-76).
   above a base. It is integrated along the ray by formula, not in steps. Density,
   base and falloff are fields of `Sky`.
 - Its colour is the sky's in that direction, without the disc; for a ray that points
-  down, the sky's at the horizon on that side. The background below the horizon has the
-  same colour, so far ground fades into what is behind it.
+  down, the sky's at the horizon on that side. So far ground fades into what is behind
+  it.
 - The demo: a scenario with the greybox sweep from day to dusk, with fog, and
   `bench_lights` as the night scene.
 - The whole gate, measured once more on the RTX 5080, and the new baseline.
