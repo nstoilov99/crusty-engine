@@ -88,9 +88,9 @@ pub struct StandaloneApp {
     /// Streamed collision chunks (visual/debug parity; prediction keeps its
     /// own full `ChunkStore`).
     collision: CollisionWorld,
-    /// Geometry pipeline layout, kept for deferred material resolution
-    /// (M9.6: net sessions load the world after the handshake).
-    geom_layout: Arc<vulkano::pipeline::PipelineLayout>,
+    /// The geometry pass's pipeline layout, kept for deferred material
+    /// resolution (M9.6: net sessions load the world after the handshake).
+    geometry_layout: Arc<vulkano::pipeline::PipelineLayout>,
     /// False while a net session waits for the server-announced scene.
     world_ready: bool,
     plane_mesh_index: usize,
@@ -360,13 +360,14 @@ impl StandaloneApp {
             crusty_text: Some(hud.text_handle()),
         });
 
-        let geom_layout = match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
+        let geometry_layout = match render_thread.wait_for_ready(std::time::Duration::from_secs(10))
+        {
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                material_layout,
+                geometry_layout,
                 ..
             }) => {
                 log::info!("standalone: render thread ready");
-                material_layout
+                geometry_layout
             }
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
                 message,
@@ -422,7 +423,7 @@ impl StandaloneApp {
             materials,
             world_streamer,
             collision: CollisionWorld::new(),
-            geom_layout,
+            geometry_layout,
             failed_paths: HashSet::new(),
             world_ready: false,
             plane_mesh_index,
@@ -546,7 +547,7 @@ impl StandaloneApp {
             cmd_allocator: self.renderer.gpu.command_buffer_allocator.clone(),
             queue: self.renderer.gpu.queue.clone(),
             device: self.renderer.gpu.device.clone(),
-            geom_layout: self.geom_layout.clone(),
+            geometry_layout: self.geometry_layout.clone(),
         };
         crate::asset_resolve::resolve_material_sets(
             self.game_world.hecs_mut(),

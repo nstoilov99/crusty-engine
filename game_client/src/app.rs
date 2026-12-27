@@ -94,8 +94,9 @@ pub struct CoreApp {
     /// `on_world_loaded` callbacks that run at every content moment, and the
     /// per-plugin records the Plugin Manager reads.
     pub plugin_set: rust_engine::engine::plugins::PluginSet,
-    /// What a material's descriptor set has to fit.
-    pub material_layout: Arc<vulkano::pipeline::PipelineLayout>,
+    /// The geometry pass's pipeline layout; a material's descriptor set is
+    /// made for its set 1.
+    pub geometry_layout: Arc<vulkano::pipeline::PipelineLayout>,
     /// What the render thread draws with. A changed shader is rebuilt here.
     pub pipelines: Arc<PipelineRegistry>,
     pub skinning: SkinningBackend,
@@ -817,10 +818,10 @@ impl App {
             crusty_text: Some(crusty_gui.text_handle()),
         });
 
-        let (material_layout, pipelines, crusty_icons, crusty_viewport_texture) =
+        let (geometry_layout, pipelines, crusty_icons, crusty_viewport_texture) =
             match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
                 Ok(RenderEvent::RenderThreadReady {
-                    material_layout,
+                    geometry_layout,
                     pipelines,
                     crusty_icons,
                     crusty_viewport_texture,
@@ -828,7 +829,7 @@ impl App {
                 }) => {
                     log::info!("editor: render thread ready");
                     (
-                        material_layout,
+                        geometry_layout,
                         pipelines,
                         crusty_icons,
                         crusty_viewport_texture,
@@ -854,7 +855,7 @@ impl App {
             game_world,
             schedule,
             plugin_set,
-            material_layout,
+            geometry_layout,
             pipelines,
             skinning,
             game_loop: GameLoop::new(),
@@ -2073,7 +2074,7 @@ impl App {
             cmd_allocator: self.core.renderer.gpu.command_buffer_allocator.clone(),
             queue: self.core.renderer.gpu.queue.clone(),
             device: self.core.renderer.gpu.device.clone(),
-            geom_layout: self.core.material_layout.clone(),
+            geometry_layout: self.core.geometry_layout.clone(),
         }
     }
 

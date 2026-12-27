@@ -180,9 +180,10 @@ pub struct CapturedFrame {
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
-        /// Set 1 of the geometry pass: what a material's descriptor set has
-        /// to fit.
-        material_layout: Arc<PipelineLayout>,
+        /// The geometry pass's pipeline layout; a material's descriptor set
+        /// is made for its set 1. A rebuilt geometry pipeline keeps the whole
+        /// layout.
+        geometry_layout: Arc<PipelineLayout>,
         /// What the thread draws with, where the editor puts a pipeline whose
         /// shader has changed.
         #[cfg(feature = "editor")]

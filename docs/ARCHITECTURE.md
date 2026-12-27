@@ -727,15 +727,21 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
 - **A fence slot owns its packet** (`InFlight` in `gpu_context.rs`). Whatever
   the packet holds by `Arc`, its meshes above all, lives until the GPU is done
   with the frame. A float window does the same with its previews.
-- **Uploads cross outside the packet** (`GeometryStore`, one of the few
-  pieces of state the two threads share, with `SharedTextRenderer`,
-  `RenderHealth` and, in the editor, `PipelineRegistry`: an `ArcSwap` per
-  pipeline, which the main thread stores a rebuilt shader's pipeline into and
-  the render thread loads once per frame): the main thread adds a mesh, the
-  render thread copies it in a submission of its own before the next frame
-  it submits. In the store and not in a packet, so a dropped packet loses no
-  upload. The store is in `GpuContext`, beside the queue it depends on: the one
-  part of `rendering/3d` that `rendering/common` knows.
+- **State shared outside the packet**: everything else crosses in
+  `FramePacket`. The exceptions are
+  - `GeometryStore`: its upload queue (the bullet below);
+  - `SharedTextRenderer`: a mutex; layout shapes text on the main thread,
+    the renderer flushes glyph uploads when it records;
+  - `RenderHealth`: a count of presented frames and the first failure,
+    written by the render thread and read by a `--smoke` run;
+  - `PipelineRegistry` (editor only): an `ArcSwap` per pipeline; the main
+    thread stores a rebuilt shader's pipeline, the render thread loads it
+    once per frame.
+- **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
+  a mesh, the render thread copies it in a submission of its own before the
+  next frame it submits. In the store and not in a packet, so a dropped packet
+  loses no upload. The store is in `GpuContext`, beside the queue it depends
+  on: the one part of `rendering/3d` that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers. Growth does

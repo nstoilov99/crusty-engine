@@ -329,7 +329,7 @@ impl RenderThread {
         });
 
         let ready_event = RenderEvent::RenderThreadReady {
-            material_layout: deferred_renderer.material_layout(),
+            geometry_layout: deferred_renderer.geometry_layout(),
             #[cfg(feature = "editor")]
             pipelines: deferred_renderer.pipelines().clone(),
             #[cfg(feature = "editor")]

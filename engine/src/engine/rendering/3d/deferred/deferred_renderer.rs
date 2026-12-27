@@ -1220,9 +1220,9 @@ impl DeferredRenderer {
         &self.render_counters
     }
 
-    /// Set 1 of the geometry pass: what a material's descriptor set has to
-    /// fit. A rebuilt geometry pipeline keeps it.
-    pub fn material_layout(&self) -> Arc<PipelineLayout> {
+    /// The geometry pass's pipeline layout; a material's descriptor set is
+    /// made for its set 1. A rebuilt geometry pipeline keeps the whole layout.
+    pub fn geometry_layout(&self) -> Arc<PipelineLayout> {
         self.geometry_pass.layout()
     }
 
