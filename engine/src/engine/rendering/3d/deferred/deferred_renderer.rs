@@ -2245,7 +2245,8 @@ pub struct PostProcessingSettings {
     /// chain depth, currently 6). Fewer mips = tighter, cheaper bloom.
     pub bloom_mip_count: u32,
     pub ssao_enabled: bool,
-    /// How far away something can be and still occlude, in metres.
+    /// Where occluders are looked for around a point, in metres. Something further
+    /// from it along the view counts less.
     pub ssao_radius: f32,
     /// How far something must rise out of a surface to occlude it, in metres.
     pub ssao_bias: f32,
@@ -2950,6 +2951,7 @@ mod tests {
                 * Mat4::from_scale(Vec3::new(8.0, 8.0, 1.0));
             [thing(floor, wide), thing(a_box, box_at(y))]
         };
+        stage.settings.exposure_mode = ExposureMode::Auto;
         let views = DebugView::ALL.map(|(view, _)| view);
         let pictures = views.map(|view| {
             stage.debug_view = view;
@@ -2958,6 +2960,11 @@ mod tests {
             stage.draw(&camera, &things(0.2));
             stage.picture()
         });
+        // The first frame after a view has all of the picture again.
+        stage.debug_view = DebugView::None;
+        stage.draw(&camera, &things(0.2));
+        assert!(stage.picture() == pictures[DebugView::None as usize]);
+
         let shown = |view: DebugView, pixel: Vec2| {
             let at = pixel.as_uvec2();
             let [b, g, r, _] = pictures[view as usize][(at.y * SIZE[0] + at.x) as usize];
@@ -3085,17 +3092,37 @@ mod tests {
             let beside = PLACE + Vec3::new(-0.6, 0.0, 0.0);
             let pixel = (on_screen(&camera, Mat4::IDENTITY, beside) * LARGE as f32).as_uvec2();
             let there = picture[(pixel.y * size[0] + pixel.x) as usize];
-            eprintln!("{distance} m: {there}");
             assert!((195..=215).contains(&there), "{distance} m: {there}");
         }
 
+        // With the lower corner of the box this far right of the left edge.
+        let middle = camera(5.0, 45.0);
+        let corner = PLACE + Vec3::new(-0.5, 0.5, 0.0);
+        let moved = |pixels: f32| {
+            let x = |point| on_screen(&middle, Mat4::IDENTITY, point).x * LARGE as f32;
+            let aside = Vec3::Y * ((x(corner) - pixels) / (x(corner + Vec3::Y) - x(corner)));
+            let mut camera = camera(5.0, 45.0);
+            camera.position += aside;
+            camera.target += aside;
+            camera
+        };
+        // The floor beside it. With only a strip of the box in the picture, most
+        // samples that it hides are beyond the edge, and occlude nothing.
+        let beside = PLACE + Vec3::new(-0.4, 0.55, 0.0);
+        let mut there = |pixels: f32| {
+            let camera = moved(pixels);
+            let picture = occlusion(&camera, &[floor, a_box]);
+            let at = (on_screen(&camera, Mat4::IDENTITY, beside) * LARGE as f32).as_uvec2();
+            picture[(at.y * size[0] + at.x) as usize]
+        };
+        let [whole, strip] = [900.0, 8.0].map(&mut there);
+        assert!(
+            strip > whole + 15,
+            "{strip} beside a strip, {whole} beside the box"
+        );
+
         // A box over the left edge darkens nothing at the right one.
-        let mut camera = camera(5.0, 45.0);
-        let aside = on_screen(&camera, Mat4::IDENTITY, PLACE + Vec3::Y).x - SIZE[0] as f32 / 2.0;
-        let aside = Vec3::Y * (SIZE[0] as f32 / 2.0 / aside);
-        camera.position += aside;
-        camera.target += aside;
-        let picture = occlusion(&camera, &[floor, a_box]);
+        let picture = occlusion(&moved(100.0), &[floor, a_box]);
         let column = |x: u32| picture.iter().skip(x as usize).step_by(size[0] as usize);
         let [left, right] = [0, size[0] - 1].map(|x| column(x).min().copied());
         assert!(

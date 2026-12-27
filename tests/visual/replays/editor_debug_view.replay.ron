@@ -1,0 +1,7 @@
+// Ambient occlusion in the viewport by its key, and the picture again.
+(steps: [
+    (frame: 5, do: Tap(key: Digit7)),
+    (frame: 7, do: Capture("occlusion")),
+    (frame: 9, do: Tap(key: Digit0)),
+    (frame: 11, do: Capture("picture")),
+])

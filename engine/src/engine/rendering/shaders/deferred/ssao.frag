@@ -32,14 +32,13 @@ void main() {
     vec3 relative_pos = relative_position(frag_uv, depth);
     vec3 world_normal = normalize(texture(g_normal, frag_uv).rgb);
 
-    // Remap [0,1] -> [-1,1] so random_vec covers all quadrants — otherwise the
-    // Gram-Schmidt tangent below collapses to a near-fixed direction, producing
-    // tile-aligned bands in shadowed areas.
-    vec2 rg = texelFetch(noise_texture, ivec2(gl_FragCoord.xy) % 4, 0).rg * 2.0 - 1.0;
-    vec3 random_vec = vec3(0.0, rg);
-
-    // Construct TBN from world normal + noise rotation
-    vec3 tangent = normalize(random_vec - world_normal * dot(random_vec, world_normal));
+    // The kernel is turned about the normal by another angle in each pixel of a
+    // 4x4 tile; the blur takes the pattern out.
+    vec3 aside = abs(world_normal.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 u = normalize(cross(aside, world_normal));
+    vec3 v = cross(world_normal, u);
+    vec2 turn = normalize(texelFetch(noise_texture, ivec2(gl_FragCoord.xy) % 4, 0).rg * 2.0 - 1.0);
+    vec3 tangent = u * turn.x + v * turn.y;
     vec3 bitangent = cross(tangent, world_normal);
     mat3 TBN = mat3(tangent, bitangent, world_normal);
 
@@ -53,9 +52,12 @@ void main() {
     for (int i = 0; i < 64; ++i) {
         vec3 sample_offset = TBN * kernel.samples[i].xyz;
         vec4 sample_clip = clip * vec4(relative_pos + sample_offset * params.radius, 1.0);
+        // Nothing is known of what is behind the camera or beside the picture.
+        if (!(sample_clip.w > 0.0)) {
+            continue;
+        }
         vec2 uv = sample_clip.xy / sample_clip.w * 0.5 + 0.5;
-        // Nothing is known of what is beside the picture or behind the camera.
-        if (sample_clip.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+        if (!(all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))))) {
             continue;
         }
         ivec2 texel = ivec2(uv * params.screen_size);
@@ -65,8 +67,9 @@ void main() {
         }
 
         // The surface seen there hides the sample if it is nearer. It also has to
-        // rise out of the plane of this pixel's own surface: seen at a low angle,
-        // a floor is metres nearer in the next pixel, and does not occlude itself.
+        // rise out of the plane through this pixel: seen at a low angle, a floor is
+        // metres nearer in the next pixel, and does not occlude itself. The plane
+        // is the normal map's, so one that tilts it far darkens a flat surface.
         vec3 surface = relative_position((vec2(texel) + 0.5) / params.screen_size, surface_depth);
         float there = dot(ahead, surface);
         if (there < sample_clip.w && dot(surface - relative_pos, world_normal) > params.bias) {

@@ -132,8 +132,8 @@ mod tests {
     use crate::engine::core::{create_logical_device, select_physical_device};
     use crate::engine::rendering::common::gpu_context::skip_device_test;
 
-    /// `--validate` must notice a real mistake. Skips where the layer is not
-    /// installed; the Linux CI job installs it.
+    /// `--validate` must notice a real mistake. Needs the layer
+    /// (`skip_device_test`).
     #[test]
     fn a_validation_error_is_counted() {
         let options = InstanceOptions {

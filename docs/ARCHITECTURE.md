@@ -146,7 +146,9 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
    │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
-   │   ├── lighting: reads gbuffer, writes target
+   │   ├── lighting: reads gbuffer, writes the HDR picture
+   │   ├── composite: reads the HDR picture, writes target
+   │   │   (or debug_view: reads gbuffer, writes target)
    │   ├── grid (optional): reads depth, modifies target
    │   └── debug_draw (optional): reads depth, modifies target
    ├── Mark target as output
@@ -158,7 +160,8 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
 4. Execute Passes (in graph-determined order)
    ├── Shadow Pass → Shadow map
    ├── Geometry Pass → G-Buffer
-   ├── Lighting Pass → Target image
+   ├── Lighting Pass → HDR picture (not with a debug view)
+   ├── Composite Pass, or Debug View Pass → Target image
    ├── Grid Pass (if visible) → Overlay on target
    └── Debug Draw Pass (if lines exist) → Overlay on target
 
@@ -803,7 +806,7 @@ element 0 of every palette region).
 
 ### Velocity and jitter
 
-What anti-aliasing over several frames needs (M16). Nothing reads it yet.
+What anti-aliasing over several frames needs (M16). Only its debug view reads it yet.
 
 - **The velocity target** of the G-buffer says how far what a pixel shows has
   moved on screen since the last frame, in render pixels. The vertex shader

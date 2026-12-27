@@ -223,7 +223,8 @@ let sun = DirectionalLight {
   `dot(ahead, relative_position(…))` in `ssao.frag` is the distance along the view.
 - **A floor seen at a low angle is metres nearer in the next pixel.** A bias along
   the view cannot tell that from a step, so SSAO asks how far something rises out of
-  the pixel's own surface.
+  the plane through the pixel. That plane has the normal map's direction: a map that
+  tilts it by 20° or more darkens a flat surface as much as a contact does.
 - **The shadow box moves in whole texels** of a grid anchored at the world's
   origin (`shadow_from_relative`), so the shadows of still things do not swim
   when the camera moves. Two images compare only when their offset is a whole
@@ -1381,12 +1382,14 @@ pub struct EntityRef {
   "Render: Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which
-  shows colours. So a capture can be measured. `debug_view.frag` says what each
+  shows colours. So a capture can be measured (in the editor without the grid, which
+  is drawn over the view). `debug_view.frag` says what each
   channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
 - **The occlusion view computes occlusion** even when the settings have it off. The
   lit picture is then not computed at all, so do not take timings with a view on.
-- **A new view** is one entry in `DebugView::ALL`, one case in the shader, a key and a
-  palette command.
+- **A new view** is a variant with an entry in `DebugView::ALL`, a case in the shader, a
+  key and a palette command. One of a new target also needs that target in
+  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph.
 
 ## Build Directory Gotchas (M12.2)
 
