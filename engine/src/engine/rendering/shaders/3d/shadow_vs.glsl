@@ -19,22 +19,28 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
 #define FRAME_BINDING 1
 #include "../deferred/frame_uniforms.glsl"
 
-// Per-instance metadata SSBO ring region (instanced draws, Task 41.5 P7).
-// 80 B std430 stride — must match `skinning::InstanceData` and gbuffer.vert.
+// The frame's instances, 96 bytes each: `skinning::InstanceData` on the Rust
+// side. `visible` has those this view draws, in the order of the draws
+// (`cull/cull.glsl`).
 struct InstanceData {
     mat4 model;
     uint palette_base;
-    uint _pad0;
-    uint _pad1;
-    uint _pad2;
+    uint material;
+    uint mesh;
+    uint rank;
+    uint last;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
 } instances;
+layout(set = 0, binding = 3) readonly buffer Visible {
+    uint visible[];
+};
 
 void main() {
-    mat4 model = instances.data[gl_InstanceIndex].model;
-    uint palette_base = instances.data[gl_InstanceIndex].palette_base;
+    uint instance = visible[gl_InstanceIndex];
+    mat4 model = instances.data[instance].model;
+    uint palette_base = instances.data[instance].palette_base;
 
     // Skinning: compute blended bone matrix
     mat4 skin_matrix =
@@ -46,5 +52,5 @@ void main() {
     vec4 skinned_pos = skin_matrix * vec4(position, 1.0);
 
     // Transform vertex to light space
-    gl_Position = frame.shadow_from_relative * relative_from_model(model, skinned_pos);
+    gl_Position = frame.shadow_from_relative * relative_from_model(model, skinned_pos, frame.camera_position);
 }

@@ -11,12 +11,13 @@ use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
+use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
-    despawn_recursive, TransformCache, TransformPropagationSystem,
+    despawn_recursive, get_world_transform, TransformCache, TransformPropagationSystem,
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -52,7 +53,7 @@ use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
 use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{MeshRenderData, SkinningBackend};
+use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::{load_scene, save_scene, scene_serializer, EntityData};
@@ -94,9 +95,6 @@ pub struct CoreApp {
     /// `on_world_loaded` callbacks that run at every content moment, and the
     /// per-plugin records the Plugin Manager reads.
     pub plugin_set: rust_engine::engine::plugins::PluginSet,
-    /// The geometry pass's pipeline layout; a material's descriptor set is
-    /// made for its set 1.
-    pub geometry_layout: Arc<vulkano::pipeline::PipelineLayout>,
     /// What the render thread draws with. A changed shader is rebuilt here.
     pub pipelines: Arc<PipelineRegistry>,
     pub skinning: SkinningBackend,
@@ -106,14 +104,13 @@ pub struct CoreApp {
     pub mesh_indices: Vec<usize>,
     pub plane_mesh_index: usize,
     pub cube_mesh_index: usize,
-    mesh_data_buffer: Vec<MeshRenderData>,
-    shadow_caster_buffer: Vec<MeshRenderData>,
+    draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
     frame_number: u64,
     pub render_thread: Option<RenderThread>,
-    /// Material descriptor-set cache and `.matinst` bookkeeping.
-    pub materials: crate::asset_resolve::MaterialStore,
+    /// Every material that entities name, and the table made of them.
+    pub materials: MaterialStore,
     #[cfg(debug_assertions)]
     pub debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer,
     /// Cached collision-wireframe GPU lines, keyed by (collision generation,
@@ -306,6 +303,8 @@ pub struct App {
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
+    /// What was wrong with the materials in the last frame.
+    material_errors: Vec<String>,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
@@ -817,10 +816,10 @@ impl App {
             crusty_text: Some(crusty_gui.text_handle()),
         });
 
-        let (geometry_layout, pipelines, crusty_icons, crusty_viewport_texture) =
+        let (material_layout, pipelines, crusty_icons, crusty_viewport_texture) =
             match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
                 Ok(RenderEvent::RenderThreadReady {
-                    geometry_layout,
+                    material_layout,
                     pipelines,
                     crusty_icons,
                     crusty_viewport_texture,
@@ -828,7 +827,7 @@ impl App {
                 }) => {
                     log::info!("editor: render thread ready");
                     (
-                        geometry_layout,
+                        material_layout,
                         pipelines,
                         crusty_icons,
                         crusty_viewport_texture,
@@ -845,6 +844,7 @@ impl App {
                 }
             };
 
+        let materials = MaterialStore::new(renderer.gpu.clone(), material_layout)?;
         let core = CoreApp {
             output: start.into_output(&renderer),
             renderer,
@@ -854,7 +854,6 @@ impl App {
             game_world,
             schedule,
             plugin_set,
-            geometry_layout,
             pipelines,
             skinning,
             game_loop: GameLoop::new(),
@@ -863,12 +862,11 @@ impl App {
             mesh_indices,
             plane_mesh_index,
             cube_mesh_index,
-            mesh_data_buffer: Vec::with_capacity(64),
-            shadow_caster_buffer: Vec::with_capacity(64),
+            draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,
             render_thread: Some(render_thread),
-            materials: crate::asset_resolve::MaterialStore::default(),
+            materials,
             #[cfg(debug_assertions)]
             debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer::new(),
             #[cfg(debug_assertions)]
@@ -1031,6 +1029,7 @@ impl App {
             // M9.6 P3: in the editor a net session exists only between
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
+            material_errors: Vec::new(),
             net: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
@@ -1721,13 +1720,11 @@ impl App {
                 let Some(entity) = self.editor.scene.selection.primary() else {
                     return;
                 };
-                if let Ok(transform) = self.core.game_world.hecs().get::<&Transform>(entity) {
-                    let center = glam::Vec3::new(
-                        transform.position.x,
-                        transform.position.y,
-                        transform.position.z,
-                    );
+                let world = self.core.game_world.hecs();
+                if world.satisfies::<&Transform>(entity).unwrap_or(false) {
+                    let center = get_world_transform(world, entity).w_axis.truncate();
                     self.editor.viewport.camera.focus_on(center, 2.0);
+                    self.core.game_world.camera_cut();
                 }
             }
             EditorAction::FindEntityByName => {
@@ -1931,7 +1928,7 @@ impl App {
         }
         self.update_world_streaming();
         self.resolve_mesh_paths();
-        self.resolve_material_sets();
+        self.resolve_materials();
 
         let delta_time = self.core.game_loop.tick();
 
@@ -1940,7 +1937,7 @@ impl App {
         }
 
         // Task 41.5 P4: the previous frame's viewport camera feeds animation
-        // significance bucketing (Y-up render space — `camera_3d` mirrors the
+        // significance bucketing (`camera_3d` mirrors the
         // viewport camera during render; absent ⇒ machines run at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
@@ -2065,31 +2062,26 @@ impl App {
         );
     }
 
-    fn material_gpu(&self) -> crate::asset_resolve::MaterialGpu {
-        crate::asset_resolve::MaterialGpu {
-            allocator: self.core.renderer.gpu.memory_allocator.clone(),
-            ds_allocator: self.core.renderer.gpu.descriptor_set_allocator.clone(),
-            cmd_allocator: self.core.renderer.gpu.command_buffer_allocator.clone(),
-            queue: self.core.renderer.gpu.queue.clone(),
-            device: self.core.renderer.gpu.device.clone(),
-            geometry_layout: self.core.geometry_layout.clone(),
-        }
-    }
-
-    /// Load `.material` / `.matinst` files referenced by MeshRenderers and cache their
-    /// GPU descriptor sets so `prepare_mesh_data` can bind them.
-    fn resolve_material_sets(&mut self) {
-        let gpu = self.material_gpu();
-        crate::asset_resolve::resolve_material_sets(
-            self.core.game_world.hecs_mut(),
+    /// Load the materials that entities name, so `prepare_mesh_data` finds them.
+    fn resolve_materials(&mut self) {
+        let errors = crate::asset_resolve::resolve_materials(
+            self.core.game_world.hecs(),
             &self.core.asset_manager,
-            &gpu,
             &mut self.core.materials,
         );
+        // A table that cannot be made fails again in every frame.
+        for error in errors.iter().filter(|e| !self.material_errors.contains(e)) {
+            eprintln!("{error}");
+            let message = LogMessage::error(error.clone());
+            self.editor.console.messages.push(message);
+        }
+        self.material_errors = errors;
     }
 
     fn process_hot_reload(&mut self) {
         let mut changed_shaders = std::collections::BTreeSet::new();
+        let mut changed_materials = std::collections::BTreeSet::new();
+        let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 ReloadEvent::ModelChanged {
@@ -2111,9 +2103,6 @@ impl App {
                     }
                     println!("Auto-reload complete: {}", path);
                 }
-                ReloadEvent::TextureChanged { path } => {
-                    println!("Texture auto-reloaded: {}", path);
-                }
                 ReloadEvent::AudioChanged { path } => {
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     if let Some(queue) = self.core.game_world.resource_mut::<AudioReloadQueue>() {
@@ -2122,33 +2111,16 @@ impl App {
                     println!("Audio auto-reload queued: {}", path);
                 }
                 ReloadEvent::ReloadFailed { path, error } => {
-                    eprintln!("Auto-reload failed for {}: {}", path, error);
+                    failed.insert(asset_source::content_key(&path), error);
                 }
-                ReloadEvent::MaterialInstanceChanged { path } => {
-                    // Evict the instance; resolve_material_sets rebuilds it
-                    // next frame from the changed file. Watcher paths are
-                    // absolute with forward slashes, cache keys are
-                    // content-relative and may use backslashes.
-                    let matches_event = |key: &str| path.ends_with(&key.replace('\\', "/"));
-                    let stale: Vec<String> = self
-                        .core
-                        .materials
-                        .matinst_ids
-                        .keys()
-                        .filter(|k| matches_event(k))
-                        .cloned()
-                        .collect();
-                    for key in &stale {
-                        if let Some(id) = self.core.materials.matinst_ids.remove(key) {
-                            self.core.materials.manager.remove_instance(id);
-                        }
-                        self.core.materials.cache.remove(key);
+                // `resolve_materials` loads what shows the file again, in this
+                // frame.
+                ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
+                    let file = asset_source::content_key(&path);
+                    failed.remove(&file);
+                    if self.core.materials.file_changed(&file) {
+                        changed_materials.insert(file);
                     }
-                    println!("Material instance changed: {}", path);
-                    self.editor.console.messages.push(LogMessage::info(format!(
-                        "Material instance reloaded: {}",
-                        path,
-                    )));
                 }
                 ReloadEvent::GraphChanged { path } => {
                     #[cfg(feature = "editor")]
@@ -2189,7 +2161,19 @@ impl App {
                 }
             }
         }
-        // One save is several events.
+        // One save is several events, and the first may find half a file.
+        for (path, error) in failed {
+            let error = format!("Auto-reload failed for {path}: {error}");
+            eprintln!("{error}");
+            self.editor.console.messages.push(LogMessage::error(error));
+        }
+        for file in changed_materials {
+            println!("Material changed: {file}");
+            self.editor
+                .console
+                .messages
+                .push(LogMessage::info(format!("Material changed: {file}")));
+        }
         if !changed_shaders.is_empty() {
             self.rebuild_shaders(|pipelines, compiler, device| {
                 let paths = changed_shaders.iter().map(|path| path.as_ref());
@@ -2613,8 +2597,12 @@ impl App {
             }
         }
 
+        let mut shot = Shot {
+            cut: self.core.game_world.camera_cut_id(),
+            camera: None,
+        };
         if self.play_mode() != PlayMode::Edit {
-            self.sync_camera_from_ecs();
+            shot.camera = self.sync_camera_from_ecs();
         }
 
         self.core.renderer.camera_3d.position = self.editor.viewport.camera.position;
@@ -2630,21 +2618,16 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
+        let prepared = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
-            &self.core.renderer,
-            &mut self.core.mesh_data_buffer,
-            &mut self.core.shadow_caster_buffer,
             transform_cache,
             &mut self.core.skinning,
             self.core.frame_number,
-            &self.core.materials.cache,
+            &self.core.materials,
+            &mut self.core.draw_list,
             self.core.output.captures(self.core.frame_number),
-        );
-        self.core
-            .output
-            .set_visible_fingerprint(visible_fingerprint);
+        )?;
         let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
 
         {
@@ -2760,12 +2743,8 @@ impl App {
                 });
             }
             if collision.debug_draw_chunks {
-                use rust_engine::engine::utils::coords::convert_position_yup_to_zup;
-                let camera_pos = self.editor.viewport.camera.position;
-                let origin = convert_position_yup_to_zup(camera_pos);
-                let dir = convert_position_yup_to_zup(
-                    (self.editor.viewport.camera.target - camera_pos).normalize_or_zero(),
-                );
+                let origin = self.editor.viewport.camera.position;
+                let dir = (self.editor.viewport.camera.target - origin).normalize_or_zero();
                 if dir.length_squared() > 0.0 {
                     if let Some(hit) = collision.store().raycast(origin, dir, 1000.0) {
                         let p = hit.position;
@@ -2810,8 +2789,8 @@ impl App {
         let window_size = self.core.output.size();
         let (vp_w, vp_h) = self.editor.viewport.size;
         let mut packet = FramePacket::build_editor(
-            std::mem::take(&mut self.core.mesh_data_buffer),
-            std::mem::take(&mut self.core.shadow_caster_buffer),
+            prepared.meshes,
+            self.core.materials.table().clone(),
             light_data,
             self.editor.viewport.camera.view(),
             self.editor.viewport.grid_visible && is_editing,
@@ -2821,7 +2800,8 @@ impl App {
             self.core.frame_number,
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
-        packet.palette = Some(palette_frame);
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
         self.core.frame_number += 1;
 
         let physics_ref = self
@@ -3927,14 +3907,8 @@ impl App {
             // rebind must not immediately fire its new action.
             let graph_keymap_snapshot = self.editor.services.keymap.clone();
             // Editor camera position, snapshotted for the GS-3 instance picker
-            // (its distance column). Render space is Y-up; the world the
-            // entities live in is Z-up, so it converts on the way out.
-            let graph_camera = {
-                let p = rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-                    vp.camera.position,
-                );
-                [p.x, p.y, p.z]
-            };
+            // (its distance column).
+            let graph_camera = vp.camera.position.to_array();
             let graph_keymap = &graph_keymap_snapshot;
             let graph_clipboard = &mut self.editor.scene.graph_clipboard;
             // 45-A P7: bind each open graph tab to a running instance of it.
@@ -4935,6 +4909,16 @@ impl App {
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
         }
+        // The interface can cut too (Focus Selection, Play, Stop). Then the
+        // camera is from after the cut and the meshes are from before it, so
+        // the next frame starts again as well.
+        packet.camera.shot = Shot {
+            cut: self.core.game_world.camera_cut_id(),
+            ..shot
+        };
+        if packet.camera.shot != shot {
+            self.core.game_world.camera_cut();
+        }
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {
@@ -4955,7 +4939,7 @@ impl App {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return Err("no viewport panel is showing".into());
         }
-        rust_engine::engine::adapters::world_to_screen(
+        rust_engine::engine::camera::world_to_screen(
             viewport.camera.view_projection_matrix(),
             world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
@@ -6319,12 +6303,7 @@ impl App {
         };
         let graph_prefs = editor.ui.settings.prefs.graph;
         let graph_sel_outline = editor.services.theme.palette.selection.outline;
-        let graph_camera = {
-            let p = rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-                editor.viewport.camera.position,
-            );
-            [p.x, p.y, p.z]
-        };
+        let graph_camera = editor.viewport.camera.position.to_array();
         // 45-A P7 execution binding, same rule as the docked path.
         let graph_camera_pos = graph_camera;
         let graph_debug_tabs: Vec<GraphDebugTab> = graph_editors
@@ -7005,14 +6984,13 @@ impl App {
         result
     }
 
-    /// Per-frame world streaming around the editor camera (Z-up center).
+    /// Per-frame world streaming around the editor camera.
     /// Inert for scenes without a world manifest.
     fn update_world_streaming(&mut self) {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        use rust_engine::engine::utils::coords::convert_position_yup_to_zup;
-        let center = convert_position_yup_to_zup(self.editor.viewport.camera.position);
+        let center = self.editor.viewport.camera.position;
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
         if let Some(event) = output.zone_changed {
@@ -7801,7 +7779,10 @@ impl App {
 
         self.core.current_debug_view = DebugView::None;
 
+        // The camera jumps to the game's; the frame being built would otherwise
+        // take the picture before it for its last one.
         self.sync_camera_from_ecs();
+        self.core.game_world.camera_cut();
 
         // Mapping context activation is handled by PlayerInputSystem
         // (reads from the PlayerInput component's mapping_context field)
@@ -8026,8 +8007,8 @@ impl App {
     }
 
     /// Syncs the editor camera from the first active ECS Camera entity,
-    /// matching the standalone build's behavior exactly.
-    fn sync_camera_from_ecs(&mut self) {
+    /// matching the standalone build's behavior exactly, and returns that entity.
+    fn sync_camera_from_ecs(&mut self) -> Option<hecs::Entity> {
         let (vp_w, vp_h) = self.editor.viewport.size;
         let world = self.core.game_world.hecs();
         let cache = self
@@ -8040,14 +8021,10 @@ impl App {
             if !camera.active {
                 continue;
             }
-            let render_mat = cache.get_render(entity);
+            let world = cache.get_world(entity);
 
-            let pos = render_mat.w_axis.truncate();
-            let forward = glam::Vec3::new(
-                -render_mat.z_axis.x,
-                -render_mat.z_axis.y,
-                -render_mat.z_axis.z,
-            );
+            let pos = world.w_axis.truncate();
+            let forward = world.x_axis.truncate();
 
             self.editor.viewport.camera.position = pos;
             self.editor.viewport.camera.target = pos + forward;
@@ -8058,8 +8035,9 @@ impl App {
                 .viewport
                 .camera
                 .set_viewport_size(vp_w as f32, vp_h as f32);
-            return;
+            return Some(entity);
         }
+        None
     }
 
     /// Selected entities minus any whose ancestor is also selected —

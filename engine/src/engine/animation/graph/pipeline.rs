@@ -29,9 +29,9 @@ use super::plan::{
     PlanState, PoseSource, ANIM_ANY_STATE_TYPE_ID, ANIM_CLIP_TYPE_ID, ANIM_ENTRY_TYPE_ID,
     ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID,
     ANIM_TRANSITION_TYPE_ID, CLIP_NAME_PROP, CLIP_PROP, GRAPH_PROP, IK_ANKLE_OFFSET_PROP,
-    IK_AXIS_X_PROP, IK_AXIS_Y_PROP, IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP,
-    IK_PELVIS_PROP, IK_SOLVER_LOOK_AT, IK_SOLVER_PROP, IK_SOLVER_TWO_BONE, IK_WEIGHT_PARAM_PROP,
-    POSE_PIN, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SLOT_TRIGGER_PROP,
+    IK_AXIS_DEFAULT, IK_AXIS_X_PROP, IK_AXIS_Y_PROP, IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP,
+    IK_MAX_ANGLE_PROP, IK_PELVIS_PROP, IK_SOLVER_LOOK_AT, IK_SOLVER_PROP, IK_SOLVER_TWO_BONE,
+    IK_WEIGHT_PARAM_PROP, POSE_PIN, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SLOT_TRIGGER_PROP,
 };
 
 // ---------------------------------------------------------------------------
@@ -473,9 +473,9 @@ pub(super) fn compile_ik_chains(
                     ));
                 }
                 let axis = glam::Vec3::new(
-                    float_prop(&n.properties, IK_AXIS_X_PROP).unwrap_or(0.0),
-                    float_prop(&n.properties, IK_AXIS_Y_PROP).unwrap_or(0.0),
-                    float_prop(&n.properties, IK_AXIS_Z_PROP).unwrap_or(1.0),
+                    float_prop(&n.properties, IK_AXIS_X_PROP).unwrap_or(IK_AXIS_DEFAULT.x),
+                    float_prop(&n.properties, IK_AXIS_Y_PROP).unwrap_or(IK_AXIS_DEFAULT.y),
+                    float_prop(&n.properties, IK_AXIS_Z_PROP).unwrap_or(IK_AXIS_DEFAULT.z),
                 );
                 if axis.length_squared() < 1e-8 {
                     return Err(format!("IK chain '{name}': the aim axis is zero"));

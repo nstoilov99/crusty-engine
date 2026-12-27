@@ -8,11 +8,11 @@ void main() {
     vec3 normal = normalize(frag_normal);
 
     // Directional light from upper-right-front
-    vec3 light_dir = normalize(vec3(0.5, 0.7, 0.5));
+    vec3 light_dir = normalize(vec3(-0.5, 0.5, 0.7));
     float diffuse = max(dot(normal, light_dir), 0.0);
 
     // Fill light from opposite side (softer)
-    vec3 fill_dir = normalize(vec3(-0.3, 0.2, -0.6));
+    vec3 fill_dir = normalize(vec3(0.6, -0.3, 0.2));
     float fill = max(dot(normal, fill_dir), 0.0) * 0.3;
 
     // Neutral gray base color

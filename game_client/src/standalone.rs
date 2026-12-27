@@ -4,8 +4,8 @@
 
 use super::{game_setup, render_loop};
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::AnimationUpdateSystem;
+use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -24,7 +24,7 @@ use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{MeshRenderData, SkinningBackend};
+use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
@@ -53,8 +53,7 @@ pub struct StandaloneApp {
     pub current_debug_view: DebugView,
     pub _camera_distance: f32,
     pub _mesh_indices: Vec<usize>,
-    mesh_data_buffer: Vec<MeshRenderData>,
-    shadow_caster_buffer: Vec<MeshRenderData>,
+    draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
     schedule: Schedule,
@@ -78,7 +77,7 @@ pub struct StandaloneApp {
     /// with the HUD it lives in the connection chip).
     #[cfg(not(feature = "hud"))]
     net_title_status: String,
-    materials: crate::asset_resolve::MaterialStore,
+    materials: MaterialStore,
     /// What was still missing after the last [`Self::resolve_assets`], so that no
     /// frame tries it again.
     failed_paths: HashSet<String>,
@@ -88,9 +87,6 @@ pub struct StandaloneApp {
     /// Streamed collision chunks (visual/debug parity; prediction keeps its
     /// own full `ChunkStore`).
     collision: CollisionWorld,
-    /// The geometry pass's pipeline layout, kept for deferred material
-    /// resolution (M9.6: net sessions load the world after the handshake).
-    geometry_layout: Arc<vulkano::pipeline::PipelineLayout>,
     /// False while a net session waits for the server-announced scene.
     world_ready: bool,
     plane_mesh_index: usize,
@@ -205,10 +201,6 @@ impl StandaloneApp {
         let [width, height] = start.size();
 
         let skinning = SkinningBackend::new(renderer.gpu.memory_allocator.clone())?;
-
-        // Scene-referenced meshes/materials resolve inside `load_world` (once
-        // per world load, not per frame like the editor).
-        let materials = crate::asset_resolve::MaterialStore::default();
 
         // Set camera from first Camera entity, or use default
         {
@@ -360,14 +352,15 @@ impl StandaloneApp {
             crusty_text: Some(hud.text_handle()),
         });
 
-        let geometry_layout = match render_thread.wait_for_ready(std::time::Duration::from_secs(10))
-        {
+        // The world's meshes and materials resolve inside `load_world` (once
+        // per world load, not per frame like the editor).
+        let materials = match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                geometry_layout,
+                material_layout,
                 ..
             }) => {
                 log::info!("standalone: render thread ready");
-                geometry_layout
+                MaterialStore::new(renderer.gpu.clone(), material_layout)?
             }
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
                 message,
@@ -407,8 +400,7 @@ impl StandaloneApp {
             current_debug_view: DebugView::None,
             _camera_distance: 5.0,
             _mesh_indices: mesh_indices,
-            mesh_data_buffer: Vec::with_capacity(64),
-            shadow_caster_buffer: Vec::with_capacity(64),
+            draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
             plugin_set,
@@ -423,7 +415,6 @@ impl StandaloneApp {
             materials,
             world_streamer,
             collision: CollisionWorld::new(),
-            geometry_layout,
             failed_paths: HashSet::new(),
             world_ready: false,
             plane_mesh_index,
@@ -533,7 +524,7 @@ impl StandaloneApp {
         crate::asset_resolve::unresolved_paths(
             self.game_world.hecs(),
             &meshes,
-            &self.materials,
+            |path| self.materials.is_current(path),
             known,
         )
     }
@@ -541,20 +532,14 @@ impl StandaloneApp {
     /// Load the meshes and materials that entities name and nobody loaded yet.
     fn resolve_assets(&mut self) {
         crate::asset_resolve::resolve_mesh_paths(self.game_world.hecs_mut(), &self.asset_manager);
-        let gpu = crate::asset_resolve::MaterialGpu {
-            allocator: self.renderer.gpu.memory_allocator.clone(),
-            ds_allocator: self.renderer.gpu.descriptor_set_allocator.clone(),
-            cmd_allocator: self.renderer.gpu.command_buffer_allocator.clone(),
-            queue: self.renderer.gpu.queue.clone(),
-            device: self.renderer.gpu.device.clone(),
-            geometry_layout: self.geometry_layout.clone(),
-        };
-        crate::asset_resolve::resolve_material_sets(
-            self.game_world.hecs_mut(),
+        let errors = crate::asset_resolve::resolve_materials(
+            self.game_world.hecs(),
             &self.asset_manager,
-            &gpu,
             &mut self.materials,
         );
+        for error in errors {
+            eprintln!("{error}");
+        }
         self.failed_paths = self.unresolved_paths(&HashSet::new());
     }
 
@@ -613,15 +598,15 @@ impl StandaloneApp {
         cache: &TransformCache,
         width: f32,
         height: f32,
-    ) {
+    ) -> Option<hecs::Entity> {
         for (entity, (_transform, camera)) in world.query::<(&Transform, &Camera)>().iter() {
             if !camera.active {
                 continue;
             }
-            let render_mat = cache.get_render(entity);
+            let world = cache.get_world(entity);
 
-            let pos = render_mat.w_axis.truncate();
-            let forward = -render_mat.z_axis.truncate();
+            let pos = world.w_axis.truncate();
+            let forward = world.x_axis.truncate();
 
             renderer.camera_3d.position = pos;
             renderer.camera_3d.target = pos + forward;
@@ -629,8 +614,9 @@ impl StandaloneApp {
             renderer.camera_3d.near = camera.near;
             renderer.camera_3d.far = camera.far;
             renderer.camera_3d.set_viewport_size(width, height);
-            return;
+            return Some(entity);
         }
+        None
     }
 
     pub fn begin_frame(&mut self) {
@@ -677,7 +663,7 @@ impl StandaloneApp {
         }
 
         // Task 41.5 P4: the previous frame's camera feeds animation
-        // significance bucketing (Y-up render space, the same camera the
+        // significance bucketing (the same camera the
         // mesh path culls with; absent ⇒ machines evaluate at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
@@ -707,11 +693,7 @@ impl StandaloneApp {
             .net
             .as_ref()
             .and_then(|n| n.local_pos())
-            .unwrap_or_else(|| {
-                rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-                    self.renderer.camera_3d.position,
-                )
-            });
+            .unwrap_or(self.renderer.camera_3d.position);
         let travel = self.smoke.as_ref().map(|smoke| smoke.travel());
         let center = center + travel.unwrap_or_default();
         let geometry = self.renderer.gpu.geometry.clone();
@@ -825,43 +807,43 @@ impl StandaloneApp {
             return Ok(());
         }
 
-        {
+        let shot = {
             let tc = self
                 .game_world
                 .resource::<TransformCache>()
                 .expect("TransformCache resource missing");
-            Self::sync_camera_from_ecs(
+            let camera = Self::sync_camera_from_ecs(
                 &mut self.renderer,
                 self.game_world.hecs(),
                 tc,
                 size.width as f32,
                 size.height as f32,
             );
-        }
+            Shot {
+                cut: self.game_world.camera_cut_id(),
+                camera,
+            }
+        };
         if let Some((path, dt)) = &self.camera_path {
             let (from, to) = path.at(self.frame_number as f32 * dt);
-            let to_render = |p: glam::Vec3| render_adapter::position_to_render(&p);
-            self.renderer.camera_3d.position = to_render(from);
-            self.renderer.camera_3d.target = to_render(to);
+            self.renderer.camera_3d.position = from;
+            self.renderer.camera_3d.target = to;
         }
 
         let tc = self
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let (palette_frame, visible_fingerprint) = render_loop::prepare_mesh_data(
+        let prepared = render_loop::prepare_mesh_data(
             self.game_world.hecs(),
             &self.asset_manager,
-            &self.renderer,
-            &mut self.mesh_data_buffer,
-            &mut self.shadow_caster_buffer,
             tc,
             &mut self.skinning,
             self.frame_number,
-            &self.materials.cache,
+            &self.materials,
+            &mut self.draw_list,
             self.output.captures(self.frame_number),
-        );
-        self.output.set_visible_fingerprint(visible_fingerprint);
+        )?;
         let light_data = render_loop::prepare_light_data(self.game_world.hecs());
 
         {
@@ -881,17 +863,21 @@ impl StandaloneApp {
         let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
         let mut packet = FramePacket::build_standalone(
-            std::mem::take(&mut self.mesh_data_buffer),
-            std::mem::take(&mut self.shadow_caster_buffer),
+            prepared.meshes,
+            self.materials.table().clone(),
             light_data,
-            self.renderer.camera_3d.view(),
+            CameraView {
+                shot,
+                ..self.renderer.camera_3d.view()
+            },
             false,
             debug_draw_data,
             [size.width, size.height],
             self.frame_number,
             std::mem::take(&mut self.plankton_emitter_buffer),
         );
-        packet.palette = Some(palette_frame);
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
         packet.post_processing = self.post_processing.clone();
         self.frame_number += 1;
 
@@ -961,7 +947,7 @@ impl crate::replay::Host for StandaloneApp {
     /// Through the game camera, onto the whole frame.
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         let size = self.output.size();
-        rust_engine::engine::adapters::world_to_screen(
+        rust_engine::engine::camera::world_to_screen(
             self.renderer.camera_3d.view_projection_matrix(),
             world.into(),
             [0.0, 0.0, size.width as f32, size.height as f32],

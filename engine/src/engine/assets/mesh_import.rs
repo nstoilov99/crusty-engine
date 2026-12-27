@@ -9,21 +9,23 @@
 
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
-    RawAnimationClip, VertexBoneData,
+    RawAnimationClip, VertexBoneData, FROM_Y_UP,
 };
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::engine::utils::atomic_file::atomic_write;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 // ──────────────────────────────────────────────────────────────
 // Constants
 // ──────────────────────────────────────────────────────────────
 
 const MESH_MAGIC: &[u8; 4] = b"RMSH";
-const MESH_VERSION: u32 = 2;
+/// v3 holds the game's axes (X forward, Y right, Z up). Older files are Y-up
+/// and are converted when they are read.
+const MESH_VERSION: u32 = 3;
 
 /// Size of the file header in bytes.
 const HEADER_SIZE: usize = 24;
@@ -35,8 +37,8 @@ const FLAG_HAS_BONES: u32 = 1;
 
 const ANIM_MAGIC: &[u8; 4] = b"RANM";
 /// v2 appends the anim event marker list per clip (Task 41); v1 files load
-/// with no markers.
-const ANIM_VERSION: u32 = 2;
+/// with no markers. v3 holds the game's axes, as `.mesh` v3 does.
+const ANIM_VERSION: u32 = 3;
 
 // ──────────────────────────────────────────────────────────────
 // Import settings
@@ -170,8 +172,8 @@ pub fn import_model_to_mesh(
     let mut model = super::model_loader::load_model(&source_path.to_string_lossy())?;
 
     // 2. Apply import settings (scale, flip UVs, axis conversion)
-    //    FBX and glTF loaders already convert to Y-up internally, so skip
-    //    the user's axis conversion to prevent double-conversion.
+    //    FBX and glTF say which way is up, and their loaders heed it, so the
+    //    setting is for the formats that do not.
     let ext = source_path
         .extension()
         .and_then(|e| e.to_str())
@@ -180,7 +182,7 @@ pub fn import_model_to_mesh(
     let mut effective_settings = settings.clone();
     if matches!(ext.as_str(), "fbx" | "gltf" | "glb") && settings.up_axis == UpAxis::ZUp {
         log::info!(
-            "Import: overriding up_axis to YUp for .{} (loader already converts to Y-up)",
+            "Import: ignoring the Z-up setting for .{} (the file says which way is up)",
             ext
         );
         effective_settings.up_axis = UpAxis::YUp;
@@ -288,28 +290,20 @@ fn write_clips(anim_path: &Path, model: &mut Model) -> io::Result<usize> {
     Ok(model.animations.len())
 }
 
+/// For a file whose Z is up and Y forward although its format is read as Y-up:
+/// turns what [`super::model_loader::load_model`] made of it the right way up.
+const FROM_Z_UP_SOURCE: Mat3 = Mat3::from_cols(Vec3::NEG_Z, Vec3::Y, Vec3::X);
+
 /// Apply import settings to a loaded Model in-place.
 pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
     let need_scale = (settings.scale - 1.0).abs() > f32::EPSILON;
-    let need_axis = settings.up_axis == UpAxis::ZUp;
+
+    if settings.up_axis == UpAxis::ZUp {
+        model.change_basis(FROM_Z_UP_SOURCE);
+    }
 
     for mesh in &mut model.meshes {
         for v in &mut mesh.vertices {
-            // Axis conversion: Z-up → Y-up (swap Y and Z, negate new Z)
-            if need_axis {
-                let y = v.position[1];
-                v.position[1] = v.position[2];
-                v.position[2] = -y;
-
-                let ny = v.normal[1];
-                v.normal[1] = v.normal[2];
-                v.normal[2] = -ny;
-
-                let ty = v.tangent[1];
-                v.tangent[1] = v.tangent[2];
-                v.tangent[2] = -ty;
-            }
-
             // Scale
             if need_scale {
                 v.position[0] *= settings.scale;
@@ -324,7 +318,7 @@ pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
         }
 
         // Recompute bounds after transform
-        if need_scale || need_axis {
+        if need_scale {
             let (center, radius) = super::model_loader::compute_bounding_sphere(&mesh.vertices);
             mesh.center = center;
             mesh.radius = radius;
@@ -344,24 +338,9 @@ pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
         }
     }
 
-    // Transform bone inverse bind matrices and animation keyframes
-    if (need_scale || need_axis) && !model.bones.is_empty() {
-        let axis_mat = if need_axis {
-            // Z-up → Y-up: swap Y/Z, negate new Z
-            Mat4::from_cols_array(&[
-                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-            ])
-        } else {
-            Mat4::IDENTITY
-        };
-        let scale_mat = if need_scale {
-            Mat4::from_scale(Vec3::splat(settings.scale))
-        } else {
-            Mat4::IDENTITY
-        };
-        let transform = axis_mat * scale_mat;
+    if need_scale {
+        let transform = Mat4::from_scale(Vec3::splat(settings.scale));
         let inv_transform = transform.inverse();
-
         for bone in &mut model.bones {
             // Similarity transform: ibm' = transform * ibm * inv_transform
             // This ensures palette' * pos' = S * palette * pos (correctly scaled skinning).
@@ -369,32 +348,10 @@ pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
             // doesn't commute with the translation component of affine transforms.
             bone.inverse_bind_matrix = transform * bone.inverse_bind_matrix * inv_transform;
         }
-    }
-
-    // Transform animation keyframes
-    if need_scale || need_axis {
         for clip in &mut model.animations {
             for ch in &mut clip.channels {
                 for (_, pos) in &mut ch.position_keys {
-                    if need_axis {
-                        let y = pos.y;
-                        pos.y = pos.z;
-                        pos.z = -y;
-                    }
-                    if need_scale {
-                        *pos *= settings.scale;
-                    }
-                }
-                if need_axis {
-                    for (_, rot) in &mut ch.rotation_keys {
-                        let y = rot.y;
-                        *rot = Quat::from_xyzw(rot.x, rot.z, -y, rot.w);
-                    }
-                }
-                for (_, scl) in &mut ch.scale_keys {
-                    if need_axis {
-                        std::mem::swap(&mut scl.y, &mut scl.z);
-                    }
+                    *pos *= settings.scale;
                 }
             }
         }
@@ -402,15 +359,15 @@ pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
 }
 
 // ──────────────────────────────────────────────────────────────
-// .mesh binary writer (v2: bones + skinning)
+// .mesh binary writer
 // ──────────────────────────────────────────────────────────────
 
-/// Write a `Model` to a `.mesh` binary file (v2 format).
+/// Write a `Model` to a `.mesh` binary file.
 pub fn write_mesh_binary(path: &Path, model: &Model) -> io::Result<()> {
     crate::engine::utils::atomic_file::atomic_write(path, mesh_binary_bytes(model))
 }
 
-/// Serialize a `Model` to `.mesh` (RMSH v2) bytes without touching disk.
+/// Serialize a `Model` to `.mesh` bytes without touching disk.
 pub fn mesh_binary_bytes(model: &Model) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
 
@@ -547,114 +504,29 @@ fn write_material(buf: &mut Vec<u8>, mat: &ImportedMaterial) {
 }
 
 // ──────────────────────────────────────────────────────────────
-// .mesh binary reader (v1 + v2 backward compat)
+// .mesh binary reader (and of the older versions)
 // ──────────────────────────────────────────────────────────────
 
 /// Load a `Model` from a `.mesh` binary file on disk.
-///
-/// The render pipeline expects vertex data in Y-up (render space), which
-/// matches what FBX/glTF loaders produce.  The model matrix handles the
-/// Z-up game-space → Y-up conversion via `C * M_zup * C_inv`.
-///
-/// The only case requiring correction is when an FBX/glTF source was
-/// imported with `up_axis: ZUp` — the import applied a redundant Z-up
-/// conversion on top of the loader's Y-up output.  We undo that here.
 pub fn load_mesh_binary(path: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
     let mut model = load_mesh_binary_from_bytes(&data, path.to_string_lossy().as_ref())?;
-
-    // Check sidecar for double axis conversion that needs undoing
-    let sidecar_path = PathBuf::from(format!("{}.ron", path.display()));
-    if let Ok(text) = std::fs::read_to_string(&sidecar_path) {
-        if let Ok(meta) = ron::from_str::<MeshImportMeta>(&text) {
-            let src_ext = Path::new(&meta.source)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if meta.settings.up_axis == UpAxis::ZUp
-                && matches!(src_ext.as_str(), "fbx" | "gltf" | "glb")
-            {
-                log::info!(
-                    "Undoing double axis conversion for {:?} (FBX/glTF + ZUp)",
-                    path
-                );
-                undo_double_axis_conversion(&mut model);
-            }
-        }
+    if read_u32(&data, 4) < 3 && was_converted_twice(path) {
+        model.change_basis(FROM_Z_UP_SOURCE.transpose());
     }
-
     Ok(model)
 }
 
-/// Reverse the Z-up→Y-up axis swap that was erroneously applied to data
-/// which was already in Y-up (from ufbx / glTF loaders).
-///
-/// Forward was: `(x, y, z) → (x, z, -y)`.  Inverse: `(x, y, z) → (x, -z, y)`.
-fn undo_double_axis_conversion(model: &mut Model) {
-    // Undo vertex positions, normals, tangents
-    for mesh in &mut model.meshes {
-        for v in &mut mesh.vertices {
-            let y = v.position[1];
-            v.position[1] = -v.position[2];
-            v.position[2] = y;
-
-            let ny = v.normal[1];
-            v.normal[1] = -v.normal[2];
-            v.normal[2] = ny;
-
-            let ty = v.tangent[1];
-            v.tangent[1] = -v.tangent[2];
-            v.tangent[2] = ty;
-        }
-
-        // Recompute bounds
-        let (center, radius) = super::model_loader::compute_bounding_sphere(&mesh.vertices);
-        mesh.center = center;
-        mesh.radius = radius;
-        let mut aabb_min = Vec3::splat(f32::MAX);
-        let mut aabb_max = Vec3::splat(f32::MIN);
-        for v in &mesh.vertices {
-            let p = Vec3::from(v.position);
-            aabb_min = aabb_min.min(p);
-            aabb_max = aabb_max.max(p);
-        }
-        if !mesh.vertices.is_empty() {
-            mesh.aabb_min = aabb_min;
-            mesh.aabb_max = aabb_max;
-        }
-    }
-
-    // Undo bone inverse bind matrices
-    if !model.bones.is_empty() {
-        // Forward applied similarity transform: ibm' = transform * ibm * inv_transform
-        // Undo: ibm = inv_transform * ibm' * transform
-        let axis_mat = Mat4::from_cols_array(&[
-            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-        ]);
-        let inv_axis = axis_mat.inverse();
-        for bone in &mut model.bones {
-            bone.inverse_bind_matrix = inv_axis * bone.inverse_bind_matrix * axis_mat;
-        }
-    }
-
-    // Undo animation keyframes (these were also double-converted during import)
-    for clip in &mut model.animations {
-        for ch in &mut clip.channels {
-            for (_, pos) in &mut ch.position_keys {
-                let y = pos.y;
-                pos.y = -pos.z;
-                pos.z = y;
-            }
-            for (_, rot) in &mut ch.rotation_keys {
-                let y = rot.y;
-                *rot = Quat::from_xyzw(rot.x, -rot.z, y, rot.w);
-            }
-            for (_, scl) in &mut ch.scale_keys {
-                std::mem::swap(&mut scl.y, &mut scl.z);
-            }
-        }
-    }
+/// Whether the import that wrote `mesh_path` (before v3) turned an FBX or glTF
+/// as if its Z were up, on top of what the loader had done already.
+fn was_converted_twice(mesh_path: &Path) -> bool {
+    load_mesh_sidecar(mesh_path).is_ok_and(|meta| {
+        let source = meta.source.to_ascii_lowercase();
+        meta.settings.up_axis == UpAxis::ZUp
+            && [".fbx", ".gltf", ".glb"]
+                .iter()
+                .any(|e| source.ends_with(e))
+    })
 }
 
 /// Load a `Model` from in-memory `.mesh` binary data.
@@ -903,6 +775,9 @@ pub fn load_mesh_binary_from_bytes(
         animations: Vec::new(),
     };
     model.rebuild_legacy_textures();
+    if version < 3 {
+        model.change_basis(FROM_Y_UP);
+    }
 
     Ok(model)
 }
@@ -1173,7 +1048,15 @@ pub fn load_anim_binary(
     path: &Path,
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
-    load_anim_binary_from_bytes(&data)
+    let (bone_names, mut clips) = load_anim_binary_from_bytes(&data)?;
+    // Only v1 clips can be from that time. Later ones may have been imported on
+    // their own, next to such a mesh.
+    if read_u32(&data, 4) == 1 && was_converted_twice(&path.with_extension("mesh")) {
+        for clip in &mut clips {
+            clip.change_basis(FROM_Z_UP_SOURCE.transpose());
+        }
+    }
+    Ok((bone_names, clips))
 }
 
 /// Load animation clips from in-memory `.anim` binary data.
@@ -1328,6 +1211,12 @@ pub fn load_anim_binary_from_bytes(
             channels,
             events,
         });
+    }
+
+    if version < 3 {
+        for clip in &mut clips {
+            clip.change_basis(FROM_Y_UP);
+        }
     }
 
     Ok((bone_names, clips))
@@ -1522,7 +1411,7 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_mesh_v2_with_bones() {
+    fn roundtrip_mesh_with_bones() {
         let original = make_test_model_with_skeleton();
 
         let temp_dir = std::env::temp_dir().join("rust_engine_test_mesh_v2");
@@ -1577,6 +1466,96 @@ mod tests {
         assert_eq!(loaded.meshes.len(), 1);
         assert_eq!(loaded.meshes[0].vertices.len(), 3);
         assert_eq!(loaded.name, "test2");
+    }
+
+    /// What `write` puts into a file, with `version` in its header.
+    fn file_of_version(
+        name: &str,
+        version: u32,
+        write: impl Fn(&Path) -> io::Result<()>,
+    ) -> Vec<u8> {
+        let dir = std::env::temp_dir().join(format!("rust_engine_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join(name);
+        write(&path).expect("write failed");
+        let mut data = std::fs::read(&path).expect("read failed");
+        std::fs::remove_dir_all(&dir).expect("removed");
+        data[4..8].copy_from_slice(&version.to_le_bytes());
+        data
+    }
+
+    /// The files from before v3 hold Y-up data with -Z forward.
+    #[test]
+    fn a_v2_mesh_is_turned_into_the_games_axes() {
+        let mut y_up = make_test_model_with_skeleton();
+        // One to the right, two up, three to the front.
+        let mesh = &mut y_up.meshes[0];
+        mesh.vertices[1].position = [1.0, 2.0, -3.0];
+        (mesh.aabb_min, mesh.aabb_max) = (Vec3::new(0.0, 0.0, -3.0), Vec3::new(1.0, 2.0, 0.0));
+        let data = file_of_version("v2.mesh", 2, |path| write_mesh_binary(path, &y_up));
+        let loaded = load_mesh_binary_from_bytes(&data, "v2.mesh").expect("loads");
+
+        let mesh = &loaded.meshes[0];
+        assert_eq!(mesh.vertices[1].position, [3.0, 1.0, 2.0]);
+        assert_eq!(mesh.vertices[1].normal, [0.0, 0.0, 1.0], "up is up");
+        assert_eq!(mesh.vertices[1].tangent, [0.0, 1.0, 0.0, -1.0]);
+        assert_eq!(mesh.indices, y_up.meshes[0].indices);
+        assert_eq!(mesh.aabb_min, Vec3::ZERO);
+        assert_eq!(mesh.aabb_max, Vec3::new(3.0, 1.0, 2.0));
+        assert_eq!(
+            loaded.bones[1].inverse_bind_matrix,
+            Mat4::from_translation(Vec3::NEG_Z)
+        );
+
+        // The same file as v3 is taken as it is.
+        let data = file_of_version("v3.mesh", 3, |path| write_mesh_binary(path, &y_up));
+        let loaded = load_mesh_binary_from_bytes(&data, "v3.mesh").expect("loads");
+        assert_eq!(loaded.meshes[0].vertices[1].position, [1.0, 2.0, -3.0]);
+    }
+
+    #[test]
+    fn a_v2_anim_is_turned_into_the_games_axes() {
+        let clips = vec![RawAnimationClip {
+            name: "Old".to_string(),
+            duration_seconds: 1.0,
+            channels: vec![AnimationChannel {
+                bone_index: 0,
+                position_keys: vec![(0.0, Vec3::new(1.0, 2.0, -3.0))],
+                // A quarter turn to the left, seen from above.
+                rotation_keys: vec![(0.0, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))],
+                scale_keys: vec![(0.0, Vec3::new(1.0, 2.0, 3.0))],
+            }],
+            events: vec![],
+        }];
+        let data = file_of_version("v2.anim", 2, |path| write_anim_binary(path, &clips, &[]));
+        let (_, loaded) = load_anim_binary_from_bytes(&data).expect("loads");
+
+        let channel = &loaded[0].channels[0];
+        assert_eq!(channel.position_keys[0].1, Vec3::new(3.0, 1.0, 2.0));
+        assert_eq!(channel.scale_keys[0].1, Vec3::new(3.0, 1.0, 2.0));
+        let turned = channel.rotation_keys[0].1 * Vec3::X;
+        assert!((turned - Vec3::NEG_Y).length() < 1e-6, "{turned}");
+    }
+
+    /// A file with Z up and Y to the front, in a format that has no word for it.
+    #[test]
+    fn the_z_up_setting_puts_a_model_on_its_feet() {
+        let obj = "v 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\n";
+        let mut model = super::super::model_loader::load_model_from_bytes(obj.as_bytes(), "a.obj")
+            .expect("loads");
+        let at = |model: &Model| -> Vec<Vec3> {
+            let vertices = &model.meshes[0].vertices;
+            vertices.iter().map(|v| v.position.into()).collect()
+        };
+        // Without the setting: X right, Y up, Z to the back.
+        assert_eq!(at(&model), [Vec3::Y, Vec3::Z, Vec3::NEG_X]);
+
+        let settings = MeshImportSettings {
+            up_axis: UpAxis::ZUp,
+            ..Default::default()
+        };
+        apply_import_settings(&mut model, &settings);
+        assert_eq!(at(&model), [Vec3::Y, Vec3::X, Vec3::Z]);
     }
 
     #[test]

@@ -33,6 +33,7 @@ use super::mesh_editor::{MeshEditorData, MeshEditorPanel, MeshPreviewState};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::mesh_import::MaterialSlot;
 use crate::engine::assets::AssetId;
+use crate::engine::camera::right_of;
 
 const TOOLBAR_H: f32 = 28.0;
 const DETAILS_W: f32 = 300.0;
@@ -1071,9 +1072,9 @@ pub fn orbit_controls(ui: &mut Ui, rect: Rect, id: Id, preview: &mut MeshPreview
     // Middle-drag pans.
     if mid_drag && (delta.x != 0.0 || delta.y != 0.0) {
         let pan_speed = preview.orbit_distance * 0.002;
-        let forward = (preview.orbit_target - camera_position(preview)).normalize();
-        let right = forward.cross(Vec3::Y).normalize();
-        let up = right.cross(forward).normalize();
+        let forward = (preview.orbit_target - preview.camera_position()).normalize();
+        let right = right_of(forward, Vec3::Z);
+        let up = forward.cross(right);
         preview.orbit_target -= right * delta.x * pan_speed;
         preview.orbit_target += up * delta.y * pan_speed;
         moved = true;
@@ -1089,13 +1090,6 @@ pub fn orbit_controls(ui: &mut Ui, rect: Rect, id: Id, preview: &mut MeshPreview
         moved = true;
     }
     moved
-}
-
-fn camera_position(preview: &MeshPreviewState) -> Vec3 {
-    let x = preview.orbit_distance * preview.orbit_pitch.cos() * preview.orbit_yaw.sin();
-    let y = preview.orbit_distance * preview.orbit_pitch.sin();
-    let z = preview.orbit_distance * preview.orbit_pitch.cos() * preview.orbit_yaw.cos();
-    preview.orbit_target + Vec3::new(x, y, z)
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────

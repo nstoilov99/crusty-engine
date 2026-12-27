@@ -90,9 +90,10 @@ conversation use these words with exactly these meanings.
 - **Bench world**: static boxes generated from a fixed seed, not `--seed`
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
-- **Pre-M14 goldens**: what the renderer drew and counted before M14
-  (`tests/visual/pre-m14/`). Compared beside the goldens until M14 is
-  closed, and never blessed.
+- **Shot**: a world and the camera that shows it. What the renderer keeps from
+  one frame for the next ends with the shot; `GameWorld::camera_cut()` starts another.
+- **Velocity target**: how far each pixel's surface moved on screen since the
+  last frame, in render pixels.
 - **Visible fingerprint**: one number for the set of meshes the camera's
   culling let through, whatever order they are drawn in.
 - **Baseline**: the committed times a bench is compared with, and the machine
