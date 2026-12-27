@@ -64,6 +64,31 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     );
 }
 
+/// Add puts its entity in the scene, also from a curve's tab, and then the
+/// scene has the keys: Ctrl+Z takes the entity back.
+#[test]
+fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-add", &["curves/duck_hop.curve"]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("duck_hop")"#,
+            r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
+            r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Point Light")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
+        ],
+    );
+}
+
 const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
 
 /// Docked somewhere else, and with the Console moved to the scene's tabs,

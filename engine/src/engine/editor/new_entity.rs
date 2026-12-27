@@ -1,0 +1,246 @@
+//! What the main toolbar's Add menu creates.
+
+use std::collections::HashSet;
+
+use glam::{Quat, Vec3};
+use hecs::World;
+
+use super::viewport::EditorCamera;
+use crate::engine::ecs::components::{
+    Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Transform,
+};
+use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
+use crate::engine::scene::scene_format::ComponentData;
+use crate::engine::scene::scene_serializer::serialize_subtree;
+use crate::engine::scene::{EntityData, Prefab};
+
+/// Ground nearer than this is under the camera, and further than
+/// [`FAR`] a new entity would be a speck.
+const NEAR: f32 = 1.0;
+const FAR: f32 = 50.0;
+/// How far ahead a new entity goes when the camera looks at no ground.
+const AHEAD: f32 = 10.0;
+
+/// One entry of the Add menu.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NewEntity {
+    Empty,
+    Cube,
+    Sphere,
+    PointLight,
+    DirectionalLight,
+    Camera,
+    /// A prefab, by its path in the content folder.
+    Prefab(String),
+}
+
+impl NewEntity {
+    /// The entries that need no asset, in menu order.
+    pub const BUILT_IN: [Self; 6] = [
+        Self::Empty,
+        Self::Cube,
+        Self::Sphere,
+        Self::PointLight,
+        Self::DirectionalLight,
+        Self::Camera,
+    ];
+
+    /// The menu row, and the name of the entity it makes.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Empty => "Empty",
+            Self::Cube => "Cube",
+            Self::Sphere => "Sphere",
+            Self::PointLight => "Point Light",
+            Self::DirectionalLight => "Directional Light",
+            Self::Camera => "Camera",
+            Self::Prefab(path) => path,
+        }
+    }
+
+    /// The entity, ready to spawn into `world`: in front of `view`, and with a
+    /// name nothing in `world` has yet.
+    pub fn build(&self, world: &World, view: &EditorCamera) -> Result<Vec<EntityData>, String> {
+        let (ground, on_ground) = place(view.position, view.forward());
+        let at = |lift: f32| Transform {
+            position: ground + Vec3::Z * if on_ground { lift } else { 0.0 },
+            ..Default::default()
+        };
+
+        // The scene format's own writer turns the components into scene data.
+        let mut scratch = World::new();
+        let entity = match self {
+            Self::Prefab(path) => return prefab(path, world, ground),
+            Self::Empty => scratch.spawn((at(0.0),)),
+            Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
+            Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
+            Self::PointLight => scratch.spawn((at(2.0), PointLight::default())),
+            Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
+            Self::Camera => {
+                let forward = view.forward();
+                let camera = Camera {
+                    // A second active camera would take the picture from the
+                    // one the game has.
+                    active: crate::engine::camera::active_camera(world).is_none(),
+                    ..Default::default()
+                };
+                let transform = Transform {
+                    rotation: Quat::from_rotation_z(forward.y.atan2(forward.x)),
+                    ..at(1.5)
+                };
+                scratch.spawn((transform, camera))
+            }
+        };
+        let name = Name::new(unique_name(world, self.label()));
+        scratch
+            .insert(entity, (name, EntityGuid::new()))
+            .map_err(|e| e.to_string())?;
+        Ok(serialize_subtree(&scratch, entity))
+    }
+}
+
+fn primitive(mesh: &str) -> MeshRenderer {
+    MeshRenderer {
+        mesh_path: mesh.to_string(),
+        metallic_factor: 0.0,
+        ..Default::default()
+    }
+}
+
+fn prefab(path: &str, world: &World, at: Vec3) -> Result<Vec<EntityData>, String> {
+    let file = std::path::Path::new("content").join(path);
+    let mut data = Prefab::load(&file.to_string_lossy())
+        .map_err(|e| e.to_string())?
+        .template;
+    data.name = unique_name(world, &data.name);
+    let position = data.components.iter_mut().find_map(|c| match c {
+        ComponentData::Transform { position, .. } => Some(position),
+        _ => None,
+    });
+    match position {
+        Some(position) => *position = at.to_array(),
+        None => data.components.push(ComponentData::Transform {
+            position: at.to_array(),
+            rotation: Quat::IDENTITY.to_array(),
+            scale: Vec3::ONE.to_array(),
+        }),
+    }
+    Ok(vec![data])
+}
+
+/// Where the camera looks at the ground (z = 0), or a point ahead of it when
+/// that is too near, too far or nowhere. The flag tells which one it is.
+fn place(eye: Vec3, forward: Vec3) -> (Vec3, bool) {
+    let distance = -eye.z / forward.z;
+    if (NEAR..=FAR).contains(&distance) {
+        let hit = eye + forward * distance;
+        return (Vec3::new(hit.x, hit.y, 0.0), true);
+    }
+    (eye + forward * AHEAD, false)
+}
+
+/// `base`, or `base 2`, `base 3`… when that is taken.
+fn unique_name(world: &World, base: &str) -> String {
+    let mut query = world.query::<&Name>();
+    let taken: HashSet<&str> = query.iter().map(|(_, name)| name.0.as_str()).collect();
+    if !taken.contains(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|name| !taken.contains(name.as_str()))
+        .unwrap_or_else(|| base.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::editor::{CommandHistory, SpawnSubtreeCommand};
+
+    /// The camera as a new scene has it: 10 m back and 5 m up, looking at the
+    /// origin.
+    fn view() -> EditorCamera {
+        EditorCamera::new(1280.0, 720.0)
+    }
+
+    fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
+        let data = what.build(world, &view()).expect("buildable");
+        let mut cmd = SpawnSubtreeCommand::new(world, data, None, "Add");
+        crate::engine::editor::commands::Command::execute(&mut cmd, world);
+        let roots = cmd.roots(world);
+        history.push_executed(Box::new(cmd));
+        assert_eq!(roots.len(), 1);
+        roots[0]
+    }
+
+    #[test]
+    fn every_entry_is_one_undo_step_named_after_what_it_adds() {
+        for what in NewEntity::BUILT_IN {
+            let mut world = World::new();
+            let mut history = CommandHistory::new(10);
+            let entity = add(&mut world, &mut history, &what);
+            assert_eq!(world.get::<&Name>(entity).unwrap().0, what.label());
+            assert_eq!(
+                history.undo_description(),
+                Some(format!("Add {}", what.label()).as_str())
+            );
+            history.undo(&mut world);
+            assert_eq!(world.len(), 0);
+            history.redo(&mut world);
+            assert_eq!(world.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_cube_stands_on_the_ground_where_the_camera_looks() {
+        let mut world = World::new();
+        let mut history = CommandHistory::new(10);
+        let cube = add(&mut world, &mut history, &NewEntity::Cube);
+        let position = world.get::<&Transform>(cube).unwrap().position;
+        assert!(position.abs_diff_eq(Vec3::new(0.0, 0.0, 0.5), 1e-4));
+        assert_eq!(
+            world.get::<&MeshRenderer>(cube).unwrap().mesh_path,
+            PRIMITIVE_CUBE
+        );
+    }
+
+    #[test]
+    fn a_camera_that_sees_no_near_ground_gets_the_entity_ahead_of_it() {
+        let eye = Vec3::new(0.0, 0.0, 5.0);
+        let down = Vec3::new(1.0, 0.0, -1.0).normalize();
+        assert_eq!(place(eye, down), (Vec3::new(5.0, 0.0, 0.0), true));
+        // Level, up, almost level, and straight down from just above.
+        for (eye, forward) in [
+            (eye, Vec3::X),
+            (eye, Vec3::new(1.0, 0.0, 1.0).normalize()),
+            (eye, Vec3::new(1.0, 0.0, -0.01).normalize()),
+            (Vec3::Z * 0.5, Vec3::NEG_Z),
+            (Vec3::ZERO, Vec3::X),
+        ] {
+            assert_eq!(place(eye, forward), (eye + forward * AHEAD, false));
+        }
+    }
+
+    #[test]
+    fn names_do_not_repeat() {
+        let mut world = World::new();
+        let mut history = CommandHistory::new(10);
+        let names: Vec<String> = (0..3)
+            .map(|_| {
+                let e = add(&mut world, &mut history, &NewEntity::Cube);
+                world.get::<&Name>(e).unwrap().0.clone()
+            })
+            .collect();
+        assert_eq!(names, ["Cube", "Cube 2", "Cube 3"]);
+    }
+
+    #[test]
+    fn a_new_camera_leaves_the_picture_to_the_one_that_has_it() {
+        let mut world = World::new();
+        let mut history = CommandHistory::new(10);
+        let first = add(&mut world, &mut history, &NewEntity::Camera);
+        let second = add(&mut world, &mut history, &NewEntity::Camera);
+        assert!(world.get::<&Camera>(first).unwrap().active);
+        assert!(!world.get::<&Camera>(second).unwrap().active);
+    }
+}

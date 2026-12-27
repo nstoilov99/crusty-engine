@@ -100,12 +100,15 @@ pub mod inspector_crusty;
 mod inspector_panel;
 pub mod keymap;
 pub mod local_server;
+#[cfg(feature = "editor")]
+pub mod main_toolbar_crusty;
 mod menu_bar;
 #[cfg(feature = "editor")]
 pub mod menu_bar_crusty;
 pub mod mesh_editor;
 #[cfg(feature = "editor")]
 pub mod mesh_editor_crusty;
+mod new_entity;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
@@ -153,6 +156,7 @@ pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use input_settings_panel::InputSettingsPanel;
 pub use inspector_panel::*;
 pub use menu_bar::*;
+pub use new_entity::NewEntity;
 pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,

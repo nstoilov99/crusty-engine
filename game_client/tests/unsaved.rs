@@ -238,6 +238,34 @@ fn save_as_replaces_another_scene_only_on_request() {
     assert_ne!(content(&dir, "scenes/main.scene"), before);
 }
 
+/// The Save button writes what Ctrl+S writes: the document in front, and the
+/// scene when that is in front.
+#[test]
+fn the_save_button_saves_what_is_in_front() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-toolbar", &["curves/duck_hop.curve"]);
+    let curve = content(&dir, "curves/duck_hop.curve");
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &OPEN_THE_CURVE,
+        &[EDIT_THE_CURVE, r#"Click(widget: "toolbar/save")"#],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_ne!(content(&dir, "curves/duck_hop.curve"), curve);
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 1);
+
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &[r#"Click(widget: "toolbar/save")"#],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 2);
+}
+
 /// Playing and stopping changes nothing about what is saved, and the
 /// running game is never written over the scene.
 #[test]
@@ -250,7 +278,7 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
     let steps = [
         &DUPLICATE_THE_DUCK[..],
         &[
-            r#"Click(widget: "menu/play")"#,
+            r#"Click(widget: "toolbar/play")"#,
             r#"Tap(key: F1)"#,
             r#"MoveTo(At(640, 300))"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
