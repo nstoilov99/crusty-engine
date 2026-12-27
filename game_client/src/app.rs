@@ -258,13 +258,12 @@ pub struct GraphResolverDocs {
         std::collections::BTreeMap<String, rust_engine::engine::node_graph::curve_asset::CurveDoc>,
 }
 
-/// General editor UI state: dock, profiler, icons, overlays.
+/// General editor UI state: dock, profiler, overlays.
 pub struct EditorUIState {
     /// Crusty dock layout — drives the editor panel layout.
     pub crusty_dock: rust_engine::engine::editor::dock_crusty::CrustyDockLayout,
     pub show_stat_fps: bool,
     pub show_profiler: bool,
-    pub icons_loaded: bool,
     pub profiler_panel: ProfilerPanel,
     pub input_settings_panel: InputSettingsPanel,
     /// Editor Preferences + Project Settings windows (M10 P7).
@@ -317,7 +316,7 @@ pub struct App {
     /// Main-thread half of the crusty-gui integration — the editor's sole UI.
     #[cfg(feature = "editor")]
     pub crusty_gui: rust_engine::engine::gui::crusty::CrustyGui,
-    /// Hierarchy icon textures uploaded by the render thread at startup
+    /// Editor icon textures uploaded by the render thread at startup
     /// (SVG stem → crusty TextureId).
     #[cfg(feature = "editor")]
     pub crusty_icons:
@@ -985,7 +984,6 @@ impl App {
                 crusty_dock,
                 show_stat_fps: false,
                 show_profiler: false,
-                icons_loaded: false,
                 profiler_panel,
                 input_settings_panel: InputSettingsPanel::new(),
                 settings: settings_state,
@@ -2599,11 +2597,6 @@ impl App {
             }
         }
 
-        if !self.editor.ui.icons_loaded {
-            self.editor.services.load_icons_crusty();
-            self.editor.ui.icons_loaded = true;
-        }
-
         let mut shot = Shot {
             cut: self.core.game_world.camera_cut_id(),
             camera: None,
@@ -2970,15 +2963,6 @@ impl App {
                     .console
                     .messages
                     .push(LogMessage::info(format!("World streaming: {mode}")));
-            }
-            #[cfg(feature = "editor-debug")]
-            MenuAction::ToggleIconInspector => {
-                // Icon Inspector was a secondary-window tool tied to the old
-                // UI runtime; removed along with that runtime.
-                self.push_action_unavailable(
-                    "Icon Inspector",
-                    "the inspector window is not available in this build",
-                );
             }
             #[cfg(feature = "editor-debug")]
             MenuAction::ToggleShowcase => {
@@ -4062,7 +4046,6 @@ impl App {
             let mesh_textures = &self.crusty_mesh_textures;
             let blend_textures = &self.crusty_blend_textures;
             let icons = &self.crusty_icons;
-            let icon_registry = self.editor.services.icons.clone();
             // Both driven by the *active* runtime plugin set (39.8 §5.8/D7),
             // never by a pending manifest edit.
             let physics_inactive = !self
@@ -4236,7 +4219,6 @@ impl App {
                                         selection: sel,
                                         play_mode: current_play_mode,
                                         icons,
-                                        registry: &icon_registry,
                                         world_object: world_object_info.as_ref(),
                                         has_keys: key_owner == KeyOwner::Scene,
                                     },
@@ -6276,7 +6258,6 @@ impl App {
         let asset_browser = &mut editor.scene.asset_browser;
         let profiler = &mut editor.ui.profiler_panel;
         let sel = &mut editor.scene.selection;
-        let icon_registry = editor.services.icons.clone();
         let dormant = &editor.scene.registry.dormant;
         let input_settings = &mut editor.ui.input_settings_panel;
         let action_set = action_set_snapshot.as_ref();
@@ -6500,7 +6481,6 @@ impl App {
                                 selection: sel,
                                 play_mode,
                                 icons,
-                                registry: &icon_registry,
                                 world_object: world_object_info.as_ref(),
                                 has_keys: true,
                             },

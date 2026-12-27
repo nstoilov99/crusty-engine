@@ -3,14 +3,17 @@ use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
-    AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo,
+    AutoCommandBufferBuilder, BufferImageCopy, CommandBufferUsage, CopyBufferToImageInfo,
     PrimaryCommandBufferAbstract,
 };
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
-use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
+use vulkano::image::{
+    mip_level_extent, Image, ImageAspects, ImageCreateInfo, ImageSubresourceLayers, ImageType,
+    ImageUsage,
+};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::sync::GpuFuture;
 
@@ -70,7 +73,8 @@ pub fn load_texture(
     Ok((image_view, sampler))
 }
 
-/// Uploads image data from CPU to GPU
+/// Uploads the data of an uncompressed 2D image from CPU to GPU. `data` holds
+/// every mip level of the image, one after the other, the largest first.
 pub fn upload_texture_data(
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
@@ -100,7 +104,37 @@ pub fn upload_texture_data(
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    builder.copy_buffer_to_image(CopyBufferToImageInfo::buffer_image(staging_buffer, image))?;
+    // One region per mip level, packed one after the other.
+    let mut offset = 0;
+    let regions = (0..image.mip_levels())
+        .filter_map(|mip_level| {
+            let extent = mip_level_extent(image.extent(), mip_level)?;
+            let region = BufferImageCopy {
+                buffer_offset: offset,
+                image_subresource: ImageSubresourceLayers {
+                    aspects: ImageAspects::COLOR,
+                    mip_level,
+                    array_layers: 0..1,
+                },
+                image_extent: extent,
+                ..Default::default()
+            };
+            offset += u64::from(extent[0]) * u64::from(extent[1]) * image.format().block_size();
+            Some(region)
+        })
+        .collect();
+    if offset != data.len() as u64 {
+        return Err(format!(
+            "texture data is {} bytes, the image's {} mip level(s) need {offset}",
+            data.len(),
+            image.mip_levels()
+        )
+        .into());
+    }
+    builder.copy_buffer_to_image(CopyBufferToImageInfo {
+        regions,
+        ..CopyBufferToImageInfo::buffer_image(staging_buffer, image)
+    })?;
 
     let command_buffer = builder.build()?;
 

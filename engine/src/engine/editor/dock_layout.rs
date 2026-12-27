@@ -190,8 +190,6 @@ impl EditorTab {
             K::InputAction => EditorTab::InputActionEditor(key),
             K::InputContext => EditorTab::InputContextEditor(key),
             K::Plugin => EditorTab::Plugin(key),
-            #[cfg(feature = "editor-debug")]
-            K::IconInspector => return None,
         })
     }
 }

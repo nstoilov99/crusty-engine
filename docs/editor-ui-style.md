@@ -1,83 +1,70 @@
-# Editor UI Style Guide
+# Editor Icons
 
 > The visual design system (tokens, state ladder, elevation, selection,
 > accent budget, settings-window anatomy) lives in
-> **`../crates/crusty-gui/docs/DESIGN.md`**. This file only documents the
-> engine-side icon pipeline.
+> **`../crates/crusty-gui/docs/DESIGN.md`**. This file is about the icons.
 
-## Icon System
+Every icon is an SVG in `engine/icons`, looked up by its file name:
+`icons.get("folder")`. The editor loads the whole folder at startup, so a new
+icon needs only a new file. To add one, use the `add-icon` skill
+(`.claude/skills/add-icon/SKILL.md`): it has the icon drawn in this style and
+compared with the others.
 
-Icons are classified into three rendering modes:
+The icons are the engine's own and drawn from scratch. Do not add icons from
+an icon site or a library, and do not trace one.
 
-- **Chrome:** Monochrome UI glyphs (folder, chevron, play/pause, etc.), tinted per interaction
-  state (Default, Hovered, Active, Disabled, Accent). Used for UI affordances.
-- **Typed:** Category-colored icons for asset/entity types. Each icon belongs to one of 10
-  categories (Geometry, Lights, Cameras, VFX, Audio, Animation, Materials, Scripting, Physics, UI).
-  Used for "what kind of thing is this."
-- **Severity:** Semantic state badges (Error, Warning, Success, Info). Used for status indicators.
+## Look
 
-All icons render as **white source pixels tinted at draw time**. The tint color is resolved from
-the `IconPalette` based on the icon's class. Per-icon overrides can customize individual icons.
+Flat and simple, like the icons in Godot and Unreal: you see one and know what
+it is without a label. It has to read at **16 px**; judge it there first.
 
-### Default Palette
+- **At most two colours.** White and grey-blue do not count, and shades of one
+  colour count once. One plain colour is fine. Only the gizmo icons (`move`,
+  `rotation`, `scale`) have three: X red, Y green, Z blue, with Z up.
+- **No** gradients, glow, shadows, transparency, text, outlines around
+  everything, or decoration that says nothing.
+- **Say the type or the action**, not the shape of a widget. Two icons that are
+  shown side by side must differ in silhouette, not only in colour.
 
-| Category   | Color   | Hex       |
-|------------|---------|-----------|
-| Geometry   | Grey    | `#A8B0BA` |
-| Lights     | Amber   | `#FFC857` |
-| Cameras    | Blue    | `#5B9BD5` |
-| VFX        | Orange  | `#E07856` |
-| Audio      | Green   | `#62C370` |
-| Animation  | Pink    | `#E66BB8` |
-| Materials  | Purple  | `#A47AE8` |
-| Scripting  | Teal    | `#4FC1B6` |
-| Physics    | Lime    | `#9DCC4D` |
-| UI         | Salmon  | `#F08C7E` |
+## Shape
 
-| Severity | Color  | Hex       |
-|----------|--------|-----------|
-| Error    | Red    | `#E56B6B` |
-| Warning  | Yellow | `#E6C04F` |
-| Success  | Green  | `#6ECB7C` |
-| Info     | Blue   | `#6EA8E8` |
+- Canvas `viewBox="0 0 24 24"`, all ink inside 1–23, about 21 units across.
+- Put important edges on multiples of 1.5: that is one pixel at 16 px. Leave
+  1.5 units between separate parts.
+- Lines 2–3 units wide with round ends. Corners 0.75–1 on small parts and
+  2–2.5 on large bodies. Dots at least 3 units wide.
+- Cubes are seen from above, with vertical sides; an edge that goes back rises
+  0.54 for every 1 across. The top is lightest, then the left side, then the
+  right.
 
-| Chrome State | Color   | Hex       |
-|--------------|---------|-----------|
-| Default      | Light   | `#C0C4CC` |
-| Hovered      | Bright  | `#E6E8EC` |
-| Active       | White   | `#FFFFFF` |
-| Disabled     | Dim     | `#60646C` |
-| Accent       | Blue    | `#4FA3E8` |
+## Palette
 
-### Icon Inspector (Dev Tool)
+| Used for | Colours, light to dark |
+|---|---|
+| Tools, buttons, paper, supports | `#E6EFF9` `#9FB5CF` |
+| Entities and bodies | `#FFB962` `#FF9137` `#FF8035` |
+| Scene, prefab, camera, texture, code, Z axis, info | `#77CBFF` `#509BFF` `#5376B9` |
+| Terrain, Y axis, play, success | `#52DA93` `#38B68A` `#28977E` |
+| Folder, light, warning | `#FFC546` `#E89727` |
+| Mesh, sound | `#57DDCA` |
+| Material, particle stars | `#B99AFF` `#845ADF` |
+| Animation, particles | `#F486BC` |
+| X axis, stop, error | `#FF646F` |
 
-The Icon Inspector (`Debug > Icon Inspector`, requires `--features editor-debug`) is the
-canonical tool for verifying palette changes before they land.
+The tests in `engine/src/engine/editor/icons.rs` read this table. They fail on another canvas, a
+colour outside this table or too many colours.
 
-**Workflow:**
-1. Open the Icon Inspector from the Debug menu
-2. Experiment with category/severity/chrome colors using the color pickers
-3. Click individual icons to access per-icon tint overrides and tint mode toggles
-4. Click **Export Palette** to copy a drop-in `default_dark()` Rust snippet to the clipboard
-5. Paste over `IconPalette::default_dark()` in `icon_classes.rs` and commit through code review
+## Drawing an icon in a panel
 
-The inspector does **not** auto-save. Closing the window or restarting the editor returns to
-the palette defined in `IconPalette::default_dark()`. This is intentional: palette decisions
-go through normal code review.
+Use `icons::paint_icon`. It puts the icon on whole pixels; show it at 16 px in
+rows and toolbars. There are two kinds of tint:
 
-### Adding a New Icon
+| Icon | Tint |
+|---|---|
+| Drawn in white and grey-blue (`add`, `search`, `snap-grid`, …) | The text colour of the control: `text_secondary`, `text` when hovered, `text_disabled` |
+| Has colours of its own (`folder`, `mesh`, `move`, `play`, …) | `icons::own_colors(dimmed)`: as drawn, or faded when the thing is disabled or hidden. Show hover and selection with the background |
 
-1. Decide its class (Chrome / Typed / Severity)
-2. Add the variant to `IconKind` in `engine/src/engine/editor/widgets/mod.rs`
-3. Implement `class()`, `category()`, `severity()`, `display_name()`, `fallback_text()`
-4. Add the variant to `IconKind::ALL`
-5. Add a PNG to `engine/icons/` and map it in `IconRegistry::load()`
-6. Verify in the Icon Inspector
+Asset types map to icons in `asset_browser_crusty::type_icon_stem`, entities in
+`HierarchyPanel::entity_icon_stem`.
 
-### Key Files
-
-| File | Contents |
-|------|----------|
-| `engine/src/engine/editor/icon_classes.rs` | `IconClass`, `TypeCategory`, `Severity`, `ChromeState`, `TintMode`, `IconPalette` |
-| `engine/src/engine/editor/widgets/mod.rs` | `IconKind` enum, `IconRegistry`, `UiExt` trait |
-| `engine/src/engine/editor/icon_inspector/mod.rs` | Icon Inspector window (editor-debug only) |
+`logo.png` is the engine's logo and not part of the set.
