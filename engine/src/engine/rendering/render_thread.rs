@@ -329,6 +329,8 @@ impl RenderThread {
         });
 
         let ready_event = RenderEvent::RenderThreadReady {
+            material_layout: deferred_renderer.material_layout(),
+            #[cfg(feature = "editor")]
             pipelines: deferred_renderer.pipelines().clone(),
             #[cfg(feature = "editor")]
             viewport_texture: viewport_texture.as_ref().map(|vt| vt.image_view()),
@@ -1248,7 +1250,6 @@ impl Drop for PaletteSlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 
     #[test]
     fn a_swapchain_is_outgrown_when_the_window_has_another_size_now() {
@@ -1320,9 +1321,10 @@ mod tests {
         )
     }
 
-    fn wait_ready(rt: &RenderThread) -> Arc<PipelineRegistry> {
+    /// The `RenderThreadReady` event, with what the thread handed over.
+    fn wait_ready(rt: &RenderThread) -> RenderEvent {
         match rt.wait_for_ready(std::time::Duration::from_secs(60)) {
-            Ok(RenderEvent::RenderThreadReady { pipelines, .. }) => pipelines,
+            Ok(ready @ RenderEvent::RenderThreadReady { .. }) => ready,
             Ok(RenderEvent::RenderError { message }) => panic!("render thread: {message}"),
             Ok(_) => panic!("expected RenderThreadReady"),
             Err(e) => panic!("{e}"),
@@ -1350,7 +1352,9 @@ mod tests {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
-        let pipelines = wait_ready(&rt);
+        let RenderEvent::RenderThreadReady { pipelines, .. } = wait_ready(&rt) else {
+            unreachable!()
+        };
         let compiler = ShaderCompiler::new().expect("compiler");
         let rebuilt = |files: &[&str]| {
             let before = pipelines.get(PipelineId::Geometry);

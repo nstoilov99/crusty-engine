@@ -728,8 +728,10 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   the packet holds by `Arc`, its meshes above all, lives until the GPU is done
   with the frame. A float window does the same with its previews.
 - **Uploads cross outside the packet** (`GeometryStore`, one of the few
-  pieces of state the two threads share through a mutex, with
-  `SharedTextRenderer` and `RenderHealth`): the main thread adds a mesh, the
+  pieces of state the two threads share, with `SharedTextRenderer`,
+  `RenderHealth` and, in the editor, `PipelineRegistry`: an `ArcSwap` per
+  pipeline, which the main thread stores a rebuilt shader's pipeline into and
+  the render thread loads once per frame): the main thread adds a mesh, the
   render thread copies it in a submission of its own before the next frame
   it submits. In the store and not in a packet, so a dropped packet loses no
   upload. The store is in `GpuContext`, beside the queue it depends on: the one

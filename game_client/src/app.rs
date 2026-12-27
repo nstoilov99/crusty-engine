@@ -46,9 +46,9 @@ use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
-use rust_engine::engine::rendering::frame_packet::FramePacket;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
+use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
 use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
@@ -94,6 +94,8 @@ pub struct CoreApp {
     /// `on_world_loaded` callbacks that run at every content moment, and the
     /// per-plugin records the Plugin Manager reads.
     pub plugin_set: rust_engine::engine::plugins::PluginSet,
+    /// What a material's descriptor set has to fit.
+    pub material_layout: Arc<vulkano::pipeline::PipelineLayout>,
     /// What the render thread draws with. A changed shader is rebuilt here.
     pub pipelines: Arc<PipelineRegistry>,
     pub skinning: SkinningBackend,
@@ -815,30 +817,33 @@ impl App {
             crusty_text: Some(crusty_gui.text_handle()),
         });
 
-        let (pipelines, crusty_icons, crusty_viewport_texture) = match render_thread
-            .wait_for_ready(std::time::Duration::from_secs(10))
-        {
-            Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                pipelines,
-                crusty_icons,
-                crusty_viewport_texture,
-                ..
-            }) => {
-                log::info!("editor: render thread ready");
-                (pipelines, crusty_icons, crusty_viewport_texture)
-            }
-            Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
-                message,
-            }) => {
-                return Err(format!("render thread init failed: {}", message).into());
-            }
-            Ok(_) => {
-                return Err("render thread sent another event before it was ready".into());
-            }
-            Err(e) => {
-                return Err(format!("render thread did not become ready: {}", e).into());
-            }
-        };
+        let (material_layout, pipelines, crusty_icons, crusty_viewport_texture) =
+            match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
+                Ok(RenderEvent::RenderThreadReady {
+                    material_layout,
+                    pipelines,
+                    crusty_icons,
+                    crusty_viewport_texture,
+                    ..
+                }) => {
+                    log::info!("editor: render thread ready");
+                    (
+                        material_layout,
+                        pipelines,
+                        crusty_icons,
+                        crusty_viewport_texture,
+                    )
+                }
+                Ok(RenderEvent::RenderError { message }) => {
+                    return Err(format!("render thread init failed: {}", message).into());
+                }
+                Ok(_) => {
+                    return Err("render thread sent another event before it was ready".into());
+                }
+                Err(e) => {
+                    return Err(format!("render thread did not become ready: {}", e).into());
+                }
+            };
 
         let core = CoreApp {
             output: start.into_output(&renderer),
@@ -849,6 +854,7 @@ impl App {
             game_world,
             schedule,
             plugin_set,
+            material_layout,
             pipelines,
             skinning,
             game_loop: GameLoop::new(),
@@ -2067,7 +2073,7 @@ impl App {
             cmd_allocator: self.core.renderer.gpu.command_buffer_allocator.clone(),
             queue: self.core.renderer.gpu.queue.clone(),
             device: self.core.renderer.gpu.device.clone(),
-            geom_layout: self.core.pipelines.geometry_layout(),
+            geom_layout: self.core.material_layout.clone(),
         }
     }
 

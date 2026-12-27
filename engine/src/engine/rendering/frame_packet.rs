@@ -7,6 +7,7 @@
 
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
+#[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::{
     MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
@@ -14,6 +15,7 @@ use crate::engine::rendering::rendering_3d::{
 use std::sync::Arc;
 #[cfg(feature = "editor")]
 use vulkano::image::view::ImageView;
+use vulkano::pipeline::PipelineLayout;
 
 /// The render mode determines which code path the render thread uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,8 +180,12 @@ pub struct CapturedFrame {
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
-        /// What the thread draws with: the layout materials have to fit, and
-        /// where the editor puts a pipeline whose shader has changed.
+        /// Set 1 of the geometry pass: what a material's descriptor set has
+        /// to fit.
+        material_layout: Arc<PipelineLayout>,
+        /// What the thread draws with, where the editor puts a pipeline whose
+        /// shader has changed.
+        #[cfg(feature = "editor")]
         pipelines: Arc<PipelineRegistry>,
         #[cfg(feature = "editor")]
         viewport_texture: Option<Arc<ImageView>>,

@@ -18,8 +18,8 @@ use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::gpu_timer::GpuTimer;
 use crate::engine::rendering::graph::RenderGraph;
 #[cfg(feature = "editor")]
-use crate::engine::rendering::pipeline_registry::shader_dir;
-use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+use crate::engine::rendering::pipeline_registry::{PipelineError, ShaderSources};
+use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::material::{
     create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
@@ -46,7 +46,7 @@ use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreate
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-use vulkano::pipeline::{Pipeline, PipelineBindPoint};
+use vulkano::pipeline::{Pipeline, PipelineBindPoint, PipelineLayout};
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 pub struct DeferredRenderer {
@@ -484,36 +484,22 @@ impl DeferredRenderer {
             let (gbuffer_rp, layout) = (gbuffer.render_pass.clone(), geometry_pass.layout());
 
             pipeline_registry.register(
-                crate::engine::rendering::pipeline_registry::PipelineId::Geometry,
+                PipelineId::Geometry,
                 geometry_pipeline,
                 #[cfg(feature = "editor")]
-                vec![
-                    shader_dir().join("deferred/gbuffer.vert"),
-                    shader_dir().join("deferred/gbuffer.frag"),
-                    shader_dir().join("deferred/frame_uniforms.glsl"),
-                ],
+                ShaderSources::new(
+                    "deferred/gbuffer.vert",
+                    "deferred/gbuffer.frag",
+                    &["deferred/frame_uniforms.glsl"],
+                ),
                 #[cfg(feature = "editor")]
-                Box::new(move |compiler, device| {
-                    use crate::engine::rendering::pipeline_registry::PipelineError;
-                    use crate::engine::rendering::shader_compiler::ShaderKind;
-                    let vs_spirv = compiler
-                        .compile(
-                            &shader_dir().join("deferred/gbuffer.vert"),
-                            ShaderKind::Vertex,
-                        )
-                        .map_err(PipelineError::Shader)?;
-                    let fs_spirv = compiler
-                        .compile(
-                            &shader_dir().join("deferred/gbuffer.frag"),
-                            ShaderKind::Fragment,
-                        )
-                        .map_err(PipelineError::Shader)?;
+                Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
                         device.clone(),
                         gbuffer_rp.clone(),
                         layout.clone(),
-                        &vs_spirv,
-                        &fs_spirv,
+                        vs,
+                        fs,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -525,36 +511,22 @@ impl DeferredRenderer {
             let (lighting_rp, layout) = (lighting_pass.render_pass(), lighting_pass.layout());
 
             pipeline_registry.register(
-                crate::engine::rendering::pipeline_registry::PipelineId::Lighting,
+                PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                vec![
-                    shader_dir().join("deferred/lighting.vert"),
-                    shader_dir().join("deferred/lighting.frag"),
-                    shader_dir().join("deferred/frame_uniforms.glsl"),
-                ],
+                ShaderSources::new(
+                    "deferred/lighting.vert",
+                    "deferred/lighting.frag",
+                    &["deferred/frame_uniforms.glsl"],
+                ),
                 #[cfg(feature = "editor")]
-                Box::new(move |compiler, device| {
-                    use crate::engine::rendering::pipeline_registry::PipelineError;
-                    use crate::engine::rendering::shader_compiler::ShaderKind;
-                    let vs_spirv = compiler
-                        .compile(
-                            &shader_dir().join("deferred/lighting.vert"),
-                            ShaderKind::Vertex,
-                        )
-                        .map_err(PipelineError::Shader)?;
-                    let fs_spirv = compiler
-                        .compile(
-                            &shader_dir().join("deferred/lighting.frag"),
-                            ShaderKind::Fragment,
-                        )
-                        .map_err(PipelineError::Shader)?;
+                Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
                         device.clone(),
                         lighting_rp.clone(),
                         layout.clone(),
-                        &vs_spirv,
-                        &fs_spirv,
+                        vs,
+                        fs,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -1248,8 +1220,15 @@ impl DeferredRenderer {
         &self.render_counters
     }
 
-    /// The pipelines this renderer draws with. Another thread may rebuild one:
-    /// the next frame takes the new one.
+    /// Set 1 of the geometry pass: what a material's descriptor set has to
+    /// fit. A rebuilt geometry pipeline keeps it.
+    pub fn material_layout(&self) -> Arc<PipelineLayout> {
+        self.geometry_pass.layout()
+    }
+
+    /// The pipelines this renderer draws with. The editor's main thread
+    /// rebuilds one when its shader changes: the next frame takes the new one.
+    #[cfg(feature = "editor")]
     pub fn pipelines(&self) -> &Arc<PipelineRegistry> {
         &self.pipeline_registry
     }
