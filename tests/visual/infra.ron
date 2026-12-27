@@ -110,7 +110,7 @@
         name: "layout_menu",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 64,
+        frames: 75,
         replay: "tests/visual/replays/layout_menu.replay.ron",
         size: (1280, 720),
     ),

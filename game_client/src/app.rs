@@ -1758,8 +1758,9 @@ impl App {
                 self.editor.ui.crusty_dock.toggle_bottom_panel();
             }
             EditorAction::ResetLayoutToDefault => {
-                self.editor.ui.crusty_dock.reset();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset(document);
+                self.layout_changed();
                 self.editor
                     .console
                     .messages
@@ -3010,18 +3011,21 @@ impl App {
                 }
             }
             MenuAction::ResetLayout => {
-                self.editor.ui.crusty_dock.reset();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset(document);
+                self.layout_changed();
                 println!("Layout reset to default");
             }
             MenuAction::ResetAllLayouts => {
-                self.editor.ui.crusty_dock.reset_all();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset_all(document);
+                self.layout_changed();
                 println!("All layouts reset to default");
             }
             MenuAction::ChooseLayout(layout) => {
-                self.editor.ui.crusty_dock.choose_layout(layout);
-                self.write_layout();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.choose_layout(layout, document);
+                self.layout_changed();
             }
             MenuAction::SaveLayoutAs => {
                 use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutDialog;
@@ -3030,8 +3034,9 @@ impl App {
                 ui.save_layout_dialog = Some(SaveLayoutDialog::new(&current));
             }
             MenuAction::DeleteLayout(name) => {
-                self.editor.ui.crusty_dock.delete_layout(&name);
-                self.write_layout();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.delete_layout(&name, document);
+                self.layout_changed();
             }
             MenuAction::Play => self.enter_play_mode(),
             MenuAction::Pause => self.pause_play_mode(),
@@ -7374,6 +7379,20 @@ impl App {
                 .messages
                 .push(LogMessage::error(format!("Cook Collision failed: {error}"))),
         }
+    }
+
+    /// After another layout: a panel that is in a window of its own stays there
+    /// and is not docked as well.
+    #[cfg(feature = "editor")]
+    fn layout_changed(&mut self) {
+        let mut floating = Vec::new();
+        for window in self.crusty_floats.values() {
+            window.tree.collect_tabs(&mut floating);
+        }
+        for tab in floating {
+            self.editor.ui.crusty_dock.close_tab(&tab);
+        }
+        self.write_layout();
     }
 
     /// Write the layout file, so that a choice in the layout menu is there

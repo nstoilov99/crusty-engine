@@ -2,6 +2,7 @@
 //! for the name of a layout.
 
 use crusty_gui::context::Ui;
+use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{Button, Label, Popup, SelectableValue, TextEdit};
@@ -59,7 +60,12 @@ fn layout_rows(
 ) {
     let row = |ui: &mut Ui, layout: &LayoutName, action: &mut MenuAction| {
         let mut chosen = current;
-        SelectableValue::new(&mut chosen, layout, layout.label()).show(ui);
+        let row = SelectableValue::new(&mut chosen, layout, layout.label()).show(ui);
+        if row.clicked {
+            // The row goes with the menu. With the focus, it would keep the
+            // keys from the editor.
+            ui.ctx_mut().memory.focused_widget = None;
+        }
         if chosen != current {
             *action = MenuAction::ChooseLayout(layout.clone());
         }
@@ -135,7 +141,8 @@ pub fn save_layout_panel(
             .keep_focus_on_submit(true)
             .request_focus(std::mem::take(&mut dialog.just_opened))
             .show_full(ui);
-        if out.cancelled {
+        // Also when the name does not have the focus.
+        if out.cancelled || ui.ctx().input.key_pressed(Key::Escape) {
             answer = Some(SaveLayoutAnswer::Cancel);
         }
         let name = dialog.name.trim();
@@ -176,5 +183,9 @@ pub fn save_layout_panel(
             }
         });
     });
+    if answer.is_some() {
+        // The dialog is gone in the next frame, and the keys are the editor's.
+        ui.ctx_mut().memory.focused_widget = None;
+    }
     answer
 }

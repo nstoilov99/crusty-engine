@@ -27,6 +27,11 @@
     (frame: 50, do: AssertWidget(widget: "dock/tabs/inspector", exists: false)),
     (frame: 51, do: Click(widget: "menu/layout")),
     (frame: 55, do: Click(widget: "menu/layout/Delete this layout")),
+
+    // As it was left, and as it came.
     (frame: 61, do: AssertWidget(widget: "menu/layout", text: "Layout: Level design")),
-    (frame: 61, do: AssertWidget(widget: "dock/tabs/inspector")),
+    (frame: 61, do: AssertWidget(widget: "dock/tabs/inspector", exists: false)),
+    (frame: 62, do: Click(widget: "menu/layout")),
+    (frame: 66, do: Click(widget: "menu/layout/Reset this layout")),
+    (frame: 72, do: AssertWidget(widget: "dock/tabs/inspector")),
 ])

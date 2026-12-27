@@ -357,7 +357,9 @@ Gotchas:
   layout it leaves, so each layout is found as it was left; Reset Layout goes back to how it came or
   was saved (`own`). Every change of the live tree, of profile or of layout, goes through
   `exchange_tree`, which moves the documents over. `chosen`, `own` and `shelved` are optional in the
-  file, so it is still v2.
+  file, so it is still v2. The host passes `focused_document`, or a click in a side panel before the
+  choice would bring another document to the front, and with it another scene. A panel in a float
+  window is taken out of the new tree (`App::layout_changed`).
 - **The bottom panel is a heuristic.** `bottom_leaf` picks the leaf with the most of
   Assets, Console and Profiler. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and

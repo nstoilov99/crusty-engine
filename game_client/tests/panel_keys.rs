@@ -109,6 +109,76 @@ fn ctrl_z_still_undoes_after_a_click_on_save() {
     );
 }
 
+/// The layout menu and its dialog do not keep the keys either.
+#[test]
+fn ctrl_z_still_undoes_after_a_choice_of_layout() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-layout", &[]);
+    let add = [
+        r#"Click(widget: "toolbar/add")"#,
+        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "menu/layout")"#,
+    ];
+    let undo = [
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+    ];
+    let choose = [r#"Click(widget: "menu/layout/Debug")"#];
+    let save = [
+        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Type("Mine")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "menu/layout", text: "Layout: Mine")"#,
+    ];
+    // Escape, also when the name does not have the focus.
+    let cancel = [
+        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"AssertWidget(widget: "Save Layout As/name")"#,
+        r#"Tap(key: Tab)"#,
+        r#"Tap(key: Escape)"#,
+        r#"AssertWidget(widget: "Save Layout As/name", exists: false)"#,
+    ];
+    for steps in [&choose[..], &save, &cancel] {
+        run(&dir, &[&add[..], steps, &undo].concat());
+    }
+}
+
+/// Delete in the name of a layout takes a letter, not the node that is selected
+/// in the graph behind the dialog.
+#[test]
+fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-layout-graph", &["graphs/demo.graph"]);
+    let open = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("demo")"#,
+        r#"DoubleClick(widget: "dock/assets/items/graphs|demo.graph")"#,
+        r#"Click(widget: "dock/graph:graphs|demo.graph/nodes/calc")"#,
+    ];
+    let delete = r#"Tap(key: Delete)"#;
+    let quit = [
+        r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
+        r#"Type("quit")"#,
+        r#"Tap(key: Enter)"#,
+    ];
+    let named = [
+        r#"Click(widget: "menu/layout")"#,
+        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        delete,
+        r#"Tap(key: Escape)"#,
+    ];
+    let asks = r#"AssertWidget(widget: "Unsaved Changes/Save")"#;
+    // Without the dialog it does, and the editor asks before it quits.
+    run(&dir, &[&open[..], &[delete], &quit, &[asks]].concat());
+    let asked_not = r#"AssertWidget(widget: "Unsaved Changes/Save", exists: false)"#;
+    run(&dir, &[&open[..], &named, &quit, &[asked_not]].concat());
+}
+
 /// A project with more prefabs than fit under the Add menu: the last one is
 /// reached by scrolling.
 #[test]

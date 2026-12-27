@@ -54,7 +54,9 @@ impl Popup {
                 self.anchor.height(),
                 2.0,
             );
-            let scratch = Rect::from_min_size(pos, Vec2::new(self.width, 600.0));
+            // As high as the screen: rows below it could not be clicked.
+            let height = ui.ctx().screen_rect().height().max(600.0);
+            let scratch = Rect::from_min_size(pos, Vec2::new(self.width, height));
 
             // Body commands go to the main list first, then move to the
             // overlay above a background fill (same trick as ComboBox).
