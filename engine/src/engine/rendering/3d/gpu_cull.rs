@@ -12,6 +12,7 @@
 
 use super::geometry_store::MeshGeometry;
 use super::mesh_manager::GpuMesh;
+use super::shadow::CASCADES;
 use super::skinning::{InstanceData, NO_LAST};
 use crate::engine::math::{Aabb, Frustum};
 use crate::engine::rendering::common::gpu_context::{lock_queue_submit, GpuContext};
@@ -668,11 +669,11 @@ impl GpuCull {
 
 impl Size {
     /// `visible` is bound for one view alone, at an offset that a storage
-    /// buffer may have: 256 bytes on every device. Five views are what a frame
-    /// with a shadow needs; nothing depends on it, since [`IndirectDraws`]
-    /// knows how many were culled.
+    /// buffer may have: 256 bytes on every device. The camera and each cascade
+    /// are what a frame with a shadow needs; nothing depends on it, since
+    /// [`IndirectDraws`] knows how many were culled.
     const LEAST: Size = Size {
-        views: 5,
+        views: 1 + CASCADES as u32,
         instances: 256,
         meshes: 64,
         blocks: 4,

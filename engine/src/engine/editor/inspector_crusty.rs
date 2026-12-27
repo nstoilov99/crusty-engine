@@ -1947,7 +1947,7 @@ fn edit_directional_light(
                 &mut light.shadow_normal_offset,
                 0.05,
                 0.0..=10.0,
-                "",
+                " texels",
             );
         }
     })

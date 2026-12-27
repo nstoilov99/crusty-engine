@@ -242,7 +242,7 @@ impl MeshSetCache {
 /// The places in the list of views to cull for.
 pub(crate) const CAMERA_VIEW: u32 = 0;
 /// The first cascade; the others follow.
-pub(crate) const SHADOW_VIEW: u32 = 1;
+pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera (`view_proj`, as the passes
 /// draw with it, at `camera_position`), and the shadow's cascades unless the
@@ -907,7 +907,7 @@ impl DeferredRenderer {
             },
         )?;
         let mut shadow_sets = Vec::new();
-        for (view, sets) in (SHADOW_VIEW..).zip(&mut self.mesh_sets.shadow) {
+        for (view, sets) in (FIRST_CASCADE_VIEW..).zip(&mut self.mesh_sets.shadow) {
             let Some(visible) = draws.visible(view) else {
                 break;
             };
@@ -1435,7 +1435,7 @@ impl DeferredRenderer {
                 )?;
             // SAFETY: the pass, its pipeline and its set, which has this cascade's
             // list, are bound above.
-            let calls = unsafe { draws.draw(builder, SHADOW_VIEW + cascade as u32) }?;
+            let calls = unsafe { draws.draw(builder, FIRST_CASCADE_VIEW + cascade as u32) }?;
             builder.end_render_pass(SubpassEndInfo::default())?;
             let mut counters = counters.borrow_mut();
             counters.draw_calls += calls;
