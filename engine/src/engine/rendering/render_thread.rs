@@ -13,7 +13,7 @@ use crate::engine::rendering::frame_packet::{
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, SHADOW_VIEW,
+    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1151,7 +1151,7 @@ impl FrameAck<'_> {
         for (view, seen) in (0..).zip(&seen) {
             let name = match view {
                 CAMERA_VIEW => "camera".into(),
-                _ => format!("cascade {}", view - SHADOW_VIEW),
+                _ => format!("cascade {}", view - FIRST_CASCADE_VIEW),
             };
             println!(
                 "culling  frame {}, {name}: {} of {} instances differ from the CPU's test",
@@ -1162,7 +1162,7 @@ impl FrameAck<'_> {
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
-        for (cascade, seen) in seen[SHADOW_VIEW as usize..].iter().enumerate() {
+        for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;
             self.counters.shadow_triangles[cascade] = seen.triangles;
         }

@@ -1,8 +1,7 @@
 //! The sun's shadow at points of the world, through the function that the
 //! lighting shader calls.
 
-use super::tests::{some_entities, Stage, Thing, SIZE};
-use super::DebugView;
+use super::{some_entities, DebugView, Stage, Thing, SIZE};
 use crate::engine::camera::{Camera3D, CameraView};
 use crate::engine::ecs::components::DirectionalLight;
 use crate::engine::rendering::rendering_3d::shadow::{

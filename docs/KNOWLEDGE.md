@@ -247,7 +247,7 @@ let sun = DirectionalLight {
   into the wall, so the floor gets about a quarter less sun within 4 texels. And the
   normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
   high sun, a flat floor loses about a tenth of it.
-- **Test shadows through `Probe`** (`shadow_tests.rs`): it asks the lighting
+- **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
   shader's own function about a list of points, without pixels.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that

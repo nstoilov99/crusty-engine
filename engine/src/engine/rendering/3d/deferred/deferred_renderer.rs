@@ -241,8 +241,8 @@ impl MeshSetCache {
 
 /// The places in the list of views to cull for.
 pub(crate) const CAMERA_VIEW: u32 = 0;
-/// The first cascade; the others follow.
-pub(crate) const SHADOW_VIEW: u32 = 1;
+/// The other cascades follow.
+pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera (`view_proj`, as the passes
 /// draw with it, at `camera_position`), and the shadow's cascades unless the
@@ -907,7 +907,7 @@ impl DeferredRenderer {
             },
         )?;
         let mut shadow_sets = Vec::new();
-        for (view, sets) in (SHADOW_VIEW..).zip(&mut self.mesh_sets.shadow) {
+        for (view, sets) in (FIRST_CASCADE_VIEW..).zip(&mut self.mesh_sets.shadow) {
             let Some(visible) = draws.visible(view) else {
                 break;
             };
@@ -1435,7 +1435,7 @@ impl DeferredRenderer {
                 )?;
             // SAFETY: the pass, its pipeline and its set, which has this cascade's
             // list, are bound above.
-            let calls = unsafe { draws.draw(builder, SHADOW_VIEW + cascade as u32) }?;
+            let calls = unsafe { draws.draw(builder, FIRST_CASCADE_VIEW + cascade as u32) }?;
             builder.end_render_pass(SubpassEndInfo::default())?;
             let mut counters = counters.borrow_mut();
             counters.draw_calls += calls;
@@ -2311,11 +2311,11 @@ impl Default for PostProcessingSettings {
 }
 
 #[cfg(test)]
-#[path = "shadow_tests.rs"]
-mod shadow_tests;
-
-#[cfg(test)]
 mod tests {
+    /// The sun's shadow at points of the world. A child, so that it reaches the
+    /// renderer's passes and `Stage` as this module does.
+    mod shadow;
+
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
@@ -2356,39 +2356,39 @@ mod tests {
     }
 
     /// A renderer with what it needs to draw a scene to a picture.
-    pub(super) struct Stage {
-        pub(super) gpu: Arc<GpuContext>,
-        pub(super) renderer: DeferredRenderer,
-        pub(super) materials: MaterialStore,
-        pub(super) target: Arc<Image>,
-        pub(super) skinning: SkinningBackend,
-        pub(super) list: DrawList,
-        pub(super) settings: PostProcessingSettings,
-        pub(super) shadows: ShadowSettings,
-        pub(super) debug_view: DebugView,
-        pub(super) light: SceneLight,
+    struct Stage {
+        gpu: Arc<GpuContext>,
+        renderer: DeferredRenderer,
+        materials: MaterialStore,
+        target: Arc<Image>,
+        skinning: SkinningBackend,
+        list: DrawList,
+        settings: PostProcessingSettings,
+        shadows: ShadowSettings,
+        debug_view: DebugView,
+        light: SceneLight,
         /// What everything is made of.
-        pub(super) material: u32,
-        pub(super) frame: u64,
+        material: u32,
+        frame: u64,
         /// Of the last frame, in the rings.
-        pub(super) slot: usize,
+        slot: usize,
         /// The last frame, and what it was made of.
         last: Option<(RecordedFrame, Vec<DrawnMesh>, Vec<InstanceData>)>,
     }
 
     /// One mesh in the scene. An empty palette is a mesh that is not skinned.
     #[derive(Clone, Copy)]
-    pub(super) struct Thing<'a> {
-        pub(super) entity: hecs::Entity,
-        pub(super) mesh: &'a GpuMesh,
-        pub(super) model: Mat4,
-        pub(super) palette: &'a [Mat4],
+    struct Thing<'a> {
+        entity: hecs::Entity,
+        mesh: &'a GpuMesh,
+        model: Mat4,
+        palette: &'a [Mat4],
     }
 
-    pub(super) const SIZE: [u32; 2] = [320, 180];
+    const SIZE: [u32; 2] = [320, 180];
 
     impl Stage {
-        pub(super) fn new() -> Option<Self> {
+        fn new() -> Option<Self> {
             let gpu = GpuContext::for_tests()?;
             let renderer = DeferredRenderer::new(
                 gpu.device.clone(),
@@ -2461,7 +2461,7 @@ mod tests {
         }
 
         /// Cubes of 1 m in one mesh, each at a place and moved by a joint.
-        pub(super) fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
+        fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
             let (mut vertices, mut indices) = (Vec::new(), Vec::new());
             for &(at, joint) in cubes {
                 let (cube, cube_indices) = create_cube();
@@ -2477,7 +2477,7 @@ mod tests {
         }
 
         /// Draws a frame and waits for it.
-        pub(super) fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
+        fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
             use vulkano::sync::GpuFuture;
             self.gpu.geometry.upload().expect("uploaded");
             self.skinning.begin_frame(self.frame).expect("a region");
@@ -2545,7 +2545,7 @@ mod tests {
         }
 
         /// What each view of the last frame saw, by the GPU and the CPU alike.
-        pub(super) fn seen(&self) -> Vec<SeenByView> {
+        fn seen(&self) -> Vec<SeenByView> {
             let (frame, meshes, instances) = self.last.as_ref().expect("a frame");
             let check = CullCheck {
                 instances: instances.clone(),
@@ -2581,7 +2581,7 @@ mod tests {
                 .collect()
         }
 
-        pub(super) fn picture(&self) -> Vec<[u8; 4]> {
+        fn picture(&self) -> Vec<[u8; 4]> {
             let picture = read_back(&self.gpu, &self.target).expect("the picture");
             bytemuck::pod_collect_to_vec(&picture)
         }
@@ -2597,7 +2597,7 @@ mod tests {
         camera
     }
 
-    pub(super) fn some_entities<const N: usize>() -> [hecs::Entity; N] {
+    fn some_entities<const N: usize>() -> [hecs::Entity; N] {
         let mut world = hecs::World::new();
         std::array::from_fn(|_| world.spawn(()))
     }
