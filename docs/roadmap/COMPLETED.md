@@ -4906,7 +4906,7 @@ switches changed none.
 
 - At the foot of a lit wall the floor gets about a quarter less sun, within 4 texels.
 - The offset follows the normal with the normal map in it, as SSAO does (CRU-159).
-- Skinned meshes are drawn into all four cascades.
+- Skinned meshes that cast shadows are drawn into all four cascades.
 
 ---
 

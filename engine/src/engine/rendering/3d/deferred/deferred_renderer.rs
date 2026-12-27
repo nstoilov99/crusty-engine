@@ -32,7 +32,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
     cascades, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
 };
 use crate::engine::rendering::rendering_3d::skinning::{
-    FrameRegions, InstanceData, SkinnedPaletteFrame, NO_LAST,
+    FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
 use crate::engine::rendering::rendering_3d::MaterialTable;
 use glam::{Mat4, Vec2, Vec3, Vec4};
@@ -226,7 +226,7 @@ impl MeshSetCache {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
-                shadows: 0,
+                shadows: CASTS_SHADOWS | RECEIVES_SHADOWS,
             }],
         )?;
         Ok(Self {
@@ -2353,7 +2353,8 @@ mod tests {
         same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
             emissive_factor metallic_factor roughness_factor
             albedo normal metallic_roughness ao);
-        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material mesh rank last);
+        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material
+            mesh rank last shadows);
     }
 
     /// A renderer with what it needs to draw a scene to a picture.

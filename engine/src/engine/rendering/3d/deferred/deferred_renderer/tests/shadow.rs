@@ -677,6 +677,10 @@ fn an_instance_can_cast_no_shadow_and_receive_none() {
     assert_eq!((seen, sun), (vec![2, 1, 1, 1, 1], Some(1.0)));
     assert!(picture == lit, "nothing casts a shadow on the floor");
 
+    let (picture, seen, _) = look(true, &[floor], &[]);
+    assert_eq!(seen, [2, 1, 1, 1, 1]);
+    assert!(picture == shaded, "what casts none can receive one");
+
     let (picture, seen, sun) = look(true, &[], &[floor]);
     assert!(sun < Some(0.01), "the shadow is there: {sun:?}");
     assert_eq!(seen, [2; 5]);
