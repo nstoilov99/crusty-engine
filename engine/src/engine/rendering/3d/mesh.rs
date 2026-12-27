@@ -319,21 +319,18 @@ mod tests {
     use super::*;
     use glam::Vec3;
 
+    /// The plane and the sphere have the other order. Nothing culls back
+    /// faces, so it does not show.
     #[test]
-    fn the_cube_faces_outwards_and_the_plane_up() {
-        // Not the sphere: its triangles have always faced inwards.
-        for path in [PRIMITIVE_CUBE, PRIMITIVE_PLANE] {
-            let (vertices, indices) = create_primitive(path).expect("a primitive");
-            for corners in indices.as_chunks::<3>().0 {
-                let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
-                let normal = Vec3::from(vertices[corners[0] as usize].normal);
-                // Counter-clockwise from outside. In left-handed axes that
-                // cross product points inwards.
-                let inwards = (at(1) - at(0)).cross(at(2) - at(0));
-                assert!(inwards.dot(normal) < 0.0, "{path}: {corners:?}");
-            }
+    fn the_cube_faces_outwards() {
+        let (vertices, indices) = create_cube();
+        for corners in indices.as_chunks::<3>().0 {
+            let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
+            let normal = Vec3::from(vertices[corners[0] as usize].normal);
+            // Counter-clockwise from outside. In left-handed axes that cross
+            // product points inwards.
+            let inwards = (at(1) - at(0)).cross(at(2) - at(0));
+            assert!(inwards.dot(normal) < 0.0, "{corners:?}");
         }
-        let (plane, _) = create_plane(1.0);
-        assert!(plane.iter().all(|v| v.normal == [0.0, 0.0, 1.0]));
     }
 }

@@ -5,9 +5,8 @@ over hecs, Rapier physics, node-graph authoring (animation graphs, visual
 scripting), an in-house editor UI (`crusty-gui`), and server-authoritative
 multiplayer on SpacetimeDB.
 
-**Coordinate system: Z-up, X-forward.** Game logic is Z-up everywhere; the
-`render_adapter` module converts to Vulkan's Y-up at render time. Details and
-gotchas: `docs/KNOWLEDGE.md` ▸ Coordinate System.
+**Coordinate system: Z-up, X-forward,** from game logic to shaders. Models are
+turned into these axes when they load. Details and gotchas: `docs/KNOWLEDGE.md` ▸ Coordinate System.
 
 ## Build and run
 

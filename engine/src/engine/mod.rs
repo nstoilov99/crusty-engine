@@ -78,7 +78,7 @@ pub use rendering::rendering_3d::{
     create_cube, create_plane, AmbientLight, DirectionalLight, GpuMesh, MeshManager, PointLight,
 };
 pub use scene::*;
-pub use utils::*; // GameLoop, coords functions
+pub use utils::*; // GameLoop
 
 // Commonly used external types (optional, for convenience)
 pub use glam::{Mat4, Vec2, Vec3};
