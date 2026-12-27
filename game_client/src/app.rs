@@ -28,7 +28,6 @@ use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
-use rust_engine::engine::editor::theme::Density;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
@@ -38,6 +37,8 @@ use rust_engine::engine::editor::{
     SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection,
     ViewportSettings, ViewportTexture, WindowConfig,
 };
+#[cfg(feature = "editor")]
+use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -68,6 +69,15 @@ use winit::window::CursorGrabMode;
 
 const MIN_VIEWPORT_SIZE_FOR_CAMERA: u32 = 50;
 const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
+
+/// Physical pixels per point for the editor UI in `window`: the display
+/// scaling of the monitor it is on times the user's UI scale. The main window
+/// and every floating window use this, so they cannot disagree. Headless has
+/// no display scaling.
+#[cfg(feature = "editor")]
+fn editor_scale(window: Option<&Arc<winit::window::Window>>, ui_scale: f32) -> f32 {
+    ui_scale * window.map_or(1.0, |w| w.scale_factor() as f32)
+}
 
 /// Saved editor state for restoring after play mode ends.
 pub(crate) struct PrePlayCameraState {
@@ -367,6 +377,10 @@ pub struct App {
         winit::window::WindowId,
         rust_engine::engine::editor::crusty_window::CrustyFloatWindow,
     >,
+    /// The user's UI scale that the main window draws at, which the float
+    /// windows follow. Behind the setting while its slider is dragged.
+    #[cfg(feature = "editor")]
+    applied_ui_scale: f32,
     /// Mesh-preview render targets registered with the render thread's
     /// crusty renderer, keyed by mesh editor key. `id` is None while the
     /// registration round-trips via `RenderEvent::CrustyNativeRegistered`.
@@ -1057,6 +1071,8 @@ impl App {
             #[cfg(feature = "editor")]
             crusty_floats: std::collections::HashMap::new(),
             #[cfg(feature = "editor")]
+            applied_ui_scale: 1.0,
+            #[cfg(feature = "editor")]
             crusty_mesh_textures: std::collections::HashMap::new(),
             #[cfg(feature = "editor")]
             crusty_blend_textures: std::collections::HashMap::new(),
@@ -1167,12 +1183,8 @@ impl App {
         if force
             || new.theme_preset != old.theme_preset
             || new.popover_translucent != old.popover_translucent
-            || new.ui_scale != old.ui_scale
         {
-            // `ui_scale` is the one master knob; density presets are named
-            // values of it, so prefs are the single source of truth.
-            let mut theme = new.theme_preset.theme().with_ui_scale(new.ui_scale);
-            theme.density = Density::from_ui_scale(theme.metrics.ui_scale).unwrap_or(theme.density);
+            let mut theme = new.theme_preset.theme();
             if !new.popover_translucent {
                 theme.metrics.popover_alpha = 1.0;
             }
@@ -2188,10 +2200,6 @@ impl App {
         #[cfg(feature = "editor")]
         {
             self.crusty_gui.handle_file_event(event);
-            if let WindowEvent::Resized(new_size) = event {
-                self.crusty_gui
-                    .set_screen_size(new_size.width as f32, new_size.height as f32);
-            }
         }
         if let Some(input) = HostInput::from_window_event(event) {
             self.handle_input(&input);
@@ -2835,15 +2843,23 @@ impl App {
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
 
-        // Compute layout rects for the crusty pass in physical pixels
-        // (crusty runs at pixels_per_point = 1.0, so the values below are the
-        // exact screen coordinates the panels draw to).
+        // Compute layout rects for the crusty pass, in points.
         use rust_engine::engine::editor::dock_crusty::{Pos2 as CPos2, Rect as CRect};
+        let ui_scale = self.editor.ui.settings.prefs.ui_scale;
         let size = self.core.output.size();
-        let screen_w = size.width as f32;
-        let screen_h = size.height as f32;
-        let crusty_screen_rect =
-            CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, screen_h));
+        self.crusty_gui
+            .set_screen_size(size.width as f32, size.height as f32);
+        if self
+            .crusty_gui
+            .request_scale(editor_scale(self.core.output.window(), ui_scale))
+        {
+            self.applied_ui_scale = ui_scale;
+        }
+        let crusty_screen_rect = self.crusty_gui.screen_rect();
+        let CPos2 {
+            x: screen_w,
+            y: screen_h,
+        } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
         let crusty_status_bar_rect = CRect::from_min_max(
@@ -3793,11 +3809,14 @@ impl App {
                     if let (Some(drag), Some(screen)) = (&fw.drag_out, fw.drag_screen_pos()) {
                         float_ext = Some(dock_crusty::ExternalDrag {
                             tab_id: drag.tab.clone(),
-                            pointer: dock_crusty::Pos2::new(
+                            pointer: self.crusty_gui.to_points(dock_crusty::Pos2::new(
                                 screen.x - main_origin.x as f32,
                                 screen.y - main_origin.y as f32,
-                            ),
-                            grab: drag.grab,
+                            )),
+                            // The two windows can have different scales.
+                            grab: self
+                                .crusty_gui
+                                .size_to_points(fw.gui.size_to_pixels(drag.grab)),
                             released: fw.released,
                             force: false,
                             ghost: false,
@@ -4931,8 +4950,8 @@ impl App {
         Ok(())
     }
 
-    /// A Z-up world position as pixels in the viewport panel, through the
-    /// editor camera.
+    /// A Z-up world position as the window's pixel it is drawn at, through
+    /// the editor camera.
     fn world_to_viewport(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         let viewport = &self.editor.viewport;
         let rect = viewport.rect;
@@ -4944,6 +4963,7 @@ impl App {
             world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         )
+        .map(|[x, y]| self.crusty_gui.to_pixels(CPos2::new(x, y)).into())
         .map_err(|why| why.to_string())
     }
 
@@ -6139,10 +6159,16 @@ impl App {
                 }
             }
             // Tab strip roughly under the cursor, where the ghost card was.
+            let CPos2 { x, y } = self
+                .crusty_gui
+                .to_pixels(req.main_local - CVec2::new(60.0, 14.0));
             let pos = winit::dpi::PhysicalPosition::new(
-                main_origin.x + req.main_local.x as i32 - 60,
-                main_origin.y + req.main_local.y as i32 - 14,
+                main_origin.x + x as i32,
+                main_origin.y + y as i32,
             );
+            let CVec2 { x: w, y: h } = self
+                .crusty_gui
+                .size_to_pixels(CVec2::new(w as f32, h as f32));
             // Borderless: the dock tab bar doubles as the title bar
             // (Unreal-style); move/resize/caption buttons are hand-rolled
             // in CrustyFloatWindow.
@@ -6226,6 +6252,9 @@ impl App {
         // A floated Details/Variables panel follows the main dock's focused
         // graph, same as a docked one (ticket 02).
         let focused_graph_key = self.focused_graph_key();
+        // Not the setting: it changes on every frame of a slider drag, and each
+        // change means a new glyph atlas and all text shaped again.
+        let ui_scale = self.applied_ui_scale;
 
         let Self {
             crusty_floats,
@@ -6352,6 +6381,8 @@ impl App {
         let mut float_blend_space_opens: Vec<String> = Vec::new();
 
         for fw in crusty_floats.values_mut() {
+            fw.gui
+                .request_scale(editor_scale(Some(&fw.window), ui_scale));
             let mut tabs = Vec::new();
             fw.tree.collect_tabs(&mut tabs);
 

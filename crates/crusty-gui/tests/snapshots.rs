@@ -18,6 +18,7 @@ use common::{click, release};
 use crusty_gui::context::Ui;
 use crusty_gui::input::Event;
 use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::text::TextRenderer;
 
 #[test]
 fn widgets_basic() {
@@ -289,4 +290,14 @@ fn canvas_pan_zoom_nodes() {
         });
     });
     h.snapshot("canvas_pan_zoom_nodes", &paint);
+}
+
+/// The glyph atlas grows with the scale, but not past what the device can
+/// allocate.
+#[test]
+fn a_huge_scale_keeps_the_glyph_atlas_within_the_device() {
+    let h = harness_or_skip!([64, 64]);
+    let mut text = TextRenderer::new(h.device.clone(), [1024, 16]);
+    text.set_pixels_per_point(64.0);
+    assert!(text.measure("still works", 12.0, None).x > 0.0);
 }

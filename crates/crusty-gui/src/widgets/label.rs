@@ -38,8 +38,8 @@ impl Label {
         self
     }
 
-    pub fn size(mut self, size_px: f32) -> Self {
-        self.size = Some(size_px);
+    pub fn size(mut self, font_size: f32) -> Self {
+        self.size = Some(font_size);
         self
     }
 

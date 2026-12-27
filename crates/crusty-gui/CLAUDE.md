@@ -4,8 +4,11 @@ In-house immediate-mode GUI **library** (egui replacement) for the Crusty engine
 This repo is the library + demo, not the editor — panels, undo/redo, play mode,
 ECS and the asset browser live in `../rust-engine`.
 
-Pure 2D screen-space UI: y-down, `pixels_per_point` 1.0. The engine's Z-up
-convention does not apply here.
+Pure 2D screen-space UI, y-down. Layout and `PaintCmd`s are in points; the
+host turns the finished list into physical pixels with `scale_to_pixels` and
+sets `TextRenderer::set_pixels_per_point` so glyphs are shaped at their real
+size. The library's own `shell` and demo do not: they lay out in pixels, at
+`pixels_per_point` 1.0. The engine's Z-up convention does not apply here.
 
 ## Source of truth
 `ROADMAP.md` — phases, what's done, what's next. Current: **Phase 16** — the
