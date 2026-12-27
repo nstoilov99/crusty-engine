@@ -4173,10 +4173,12 @@ impl App {
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let full_size = crusty_dock.is_full_size();
             let focused_document = self.focused_document.clone();
-            // Its debugger has keys of its own, F11 to resume among them.
-            let graph_takes_keys = graph_exec
-                .iter()
-                .any(|(key, viz)| viz.paused.is_some() && focused_graph_key.as_ref() == Some(key));
+            // A paused graph has keys of its own, F11 to resume among them, and
+            // takes them also when only the pointer is on it.
+            let graph_takes_keys = graph_exec.iter().any(|(key, viz)| {
+                viz.paused.is_some()
+                    && crusty_dock.is_tab_showing(&EditorTab::GraphEditor(key.clone()))
+            });
             let can_show_wireframe = self.core.renderer.gpu.caps.fill_mode_non_solid;
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;

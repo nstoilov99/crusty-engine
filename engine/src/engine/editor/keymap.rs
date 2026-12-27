@@ -979,9 +979,10 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // context is consulted and without looking at modifiers — so F5,
         // Shift+F5 and Ctrl+F5 all toggle play, and a GraphTab binding on any
         // of them would resume the debugger *and* end the session that owns
-        // it. F6 is Pause/Resume play for the same reason. F11 is free, keeps
-        // the debugger in the function-key family the other two Debugging
-        // actions already live in, and is one key from Step.
+        // it. F6 is Pause/Resume play for the same reason. F11 keeps the
+        // debugger in the function-key family the other two Debugging actions
+        // already live in, and is one key from Step. It is Full Size too: the
+        // host leaves the key to a paused graph that is showing.
         //
         // Step keeps the mockup's F10 exactly: nothing binds it, and no
         // Canvas-context binding shadows it (the P6c lesson — a Canvas chord
