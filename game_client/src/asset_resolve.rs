@@ -179,8 +179,16 @@ pub fn resolve_materials(
         .ok();
         store.insert(path, material, files);
     }
-    if let Err(e) = store.update() {
-        errors.push(format!("Failed to upload the materials: {e}"));
+    match store.update() {
+        Ok(without) if !without.is_empty() => errors.push(format!(
+            "{} textures is the most, so these materials have none: {}",
+            MaterialStore::MAX_TEXTURES,
+            without.join(", ")
+        )),
+        Ok(_) => {}
+        Err(e) => errors.push(format!(
+            "Failed to upload the materials, so the old ones stay in use: {e}"
+        )),
     }
     errors
 }
