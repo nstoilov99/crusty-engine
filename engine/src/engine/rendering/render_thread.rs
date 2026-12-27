@@ -1661,14 +1661,15 @@ mod tests {
             if frame_number == 1 {
                 list.add(0, &square, caster.to_cols_array_2d(), 0, 0);
             }
+            let frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");
-            skinning.write_instances(list.instances()).expect("written");
+            skinning.write_instances(frame.instances).expect("written");
             let mut packet = empty_packet(&store, frame_number);
             packet.cull_check = Some(CullCheck {
-                instances: list.instances().to_vec(),
-                hashes: vec![0; list.instances().len()],
+                instances: frame.instances.to_vec(),
+                hashes: vec![0; frame.instances.len()],
             });
-            packet.meshes = list.take_meshes();
+            packet.meshes = frame.meshes;
             packet.palette = Some(skinning.end_frame());
             packet.light_data.shadow_enabled = 1.0;
             packet.camera = camera.view();

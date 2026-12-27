@@ -830,6 +830,14 @@ impl DeferredRenderer {
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let uniforms = self.frame_uniforms.buffer(slot);
+        let camera_visible = draws
+            .visible(CAMERA_VIEW)
+            .ok_or("the camera's view was not culled")?;
+        // The set is written whether the light casts a shadow or not; the pass
+        // is recorded only if it does. Without one, the camera's list fills it.
+        let shadow_visible = draws
+            .visible(SHADOW_VIEW)
+            .unwrap_or_else(|| camera_visible.clone());
         let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
             self.geometry_pass.layout().set_layouts()[0].clone(),
@@ -837,7 +845,7 @@ impl DeferredRenderer {
             &region,
             &instances,
             uniforms,
-            &draws.visible(CAMERA_VIEW),
+            &camera_visible,
         )?;
         let shadow_set = self.mesh_sets.shadow.bind(
             &self.descriptor_set_allocator,
@@ -846,7 +854,7 @@ impl DeferredRenderer {
             &region,
             &instances,
             uniforms,
-            &draws.visible(SHADOW_VIEW),
+            &shadow_visible,
         )?;
         Ok(PreparedFrame {
             slot,

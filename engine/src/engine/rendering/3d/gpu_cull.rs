@@ -64,16 +64,35 @@ pub struct DrawnMesh {
     pub instance_count: u32,
 }
 
-/// Collects the instances of a frame in any order, and their meshes.
+/// Collects the instances of a frame in any order, and their meshes. The list
+/// keeps its memory from frame to frame: [`finish`](Self::finish) ends a frame,
+/// and the next [`add`](Self::add) starts the one after.
 #[derive(Default)]
 pub struct DrawList {
     instances: Vec<InstanceData>,
     meshes: Vec<DrawnMesh>,
     /// By `mesh_index`: 1 + the place in `meshes`, 0 for none.
     places: Vec<u32>,
+    /// `finish` was called since the last `add`: the instances are the last
+    /// frame's, kept only for the borrow `finish` gave out.
+    finished: bool,
+}
+
+/// What a frame of a [`DrawList`] draws. The instances are the list's until the
+/// next frame begins.
+pub struct FrameDraws<'a> {
+    pub instances: &'a [InstanceData],
+    pub meshes: Vec<DrawnMesh>,
 }
 
 impl DrawList {
+    /// Drops the last frame's instances, if a frame was finished.
+    fn begin(&mut self) {
+        if std::mem::take(&mut self.finished) {
+            self.instances.clear();
+        }
+    }
+
     pub fn add(
         &mut self,
         mesh_index: usize,
@@ -82,6 +101,7 @@ impl DrawList {
         palette_base: u32,
         material: u32,
     ) {
+        self.begin();
         if self.places.len() <= mesh_index {
             self.places.resize(mesh_index + 1, 0);
         }
@@ -106,17 +126,19 @@ impl DrawList {
         drawn.instance_count += 1;
     }
 
-    pub fn instances(&self) -> &[InstanceData] {
-        &self.instances
-    }
-
-    /// Empties the list for the next frame, and gives its meshes.
-    pub fn take_meshes(&mut self) -> Vec<DrawnMesh> {
-        self.instances.clear();
+    /// Ends the frame: its instances and its meshes, together so that neither
+    /// is read without the other. Once more without an `add` between, the frame
+    /// is empty.
+    pub fn finish(&mut self) -> FrameDraws<'_> {
+        self.begin();
+        self.finished = true;
         for mesh in &self.meshes {
             self.places[mesh.mesh_index] = 0;
         }
-        std::mem::take(&mut self.meshes)
+        FrameDraws {
+            meshes: std::mem::take(&mut self.meshes),
+            instances: &self.instances,
+        }
     }
 }
 
@@ -216,6 +238,8 @@ struct SlotBuffers {
 /// The draws of one frame, once the passes have run.
 pub struct IndirectDraws {
     size: Size,
+    /// How many views were culled: the buffers have room for `size.views`.
+    views: u32,
     visible: Subbuffer<[u32]>,
     commands: Subbuffer<[DrawIndexedIndirectCommand]>,
     counts: Subbuffer<[u32]>,
@@ -225,15 +249,19 @@ pub struct IndirectDraws {
 
 impl IndirectDraws {
     /// What the instances of `view`'s draws count in: `gl_InstanceIndex` is a
-    /// place in here, and there is the instance.
-    pub fn visible(&self, view: u32) -> Subbuffer<[u32]> {
+    /// place in here, and there is the instance. `None` for a view that was not
+    /// culled this frame.
+    pub fn visible(&self, view: u32) -> Option<Subbuffer<[u32]>> {
+        if view >= self.views {
+            return None;
+        }
         let start = u64::from(view * self.size.instances);
         let end = start + u64::from(self.size.instances);
-        self.visible.clone().slice(start..end)
+        Some(self.visible.clone().slice(start..end))
     }
 
     /// Records the draws of `view`, one call for each block, and returns how
-    /// many calls that are.
+    /// many calls that are. An error for a view that was not culled.
     ///
     /// # Safety
     /// `builder` is in a render pass, and has bound a pipeline that reads
@@ -247,6 +275,9 @@ impl IndirectDraws {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         view: u32,
     ) -> Result<u32, Box<dyn Error>> {
+        if view >= self.views {
+            return Err(format!("view {view} was not culled this frame").into());
+        }
         let limit = builder
             .device()
             .physical_device()
@@ -552,6 +583,7 @@ impl GpuCull {
         }
         Ok(IndirectDraws {
             size,
+            views: need.views,
             visible: buffers.visible.clone(),
             commands: buffers.commands.clone(),
             counts: buffers.counts.clone(),
@@ -562,7 +594,9 @@ impl GpuCull {
 
 impl Size {
     /// `visible` is bound for one view alone, at an offset that a storage
-    /// buffer may have: 256 bytes on every device.
+    /// buffer may have: 256 bytes on every device. Two views are what a frame
+    /// with a shadow needs; nothing depends on it, since [`IndirectDraws`]
+    /// knows how many were culled.
     const LEAST: Size = Size {
         views: 2,
         instances: 256,
@@ -969,9 +1003,10 @@ mod tests {
             add(7, &small);
             add(3, &large);
             add(7, &small);
-            let places: Vec<_> = list.instances().iter().map(|i| (i.mesh, i.rank)).collect();
-            let meshes = list.take_meshes();
-            let counts: Vec<_> = meshes
+            let frame = list.finish();
+            let places: Vec<_> = frame.instances.iter().map(|i| (i.mesh, i.rank)).collect();
+            let counts: Vec<_> = frame
+                .meshes
                 .iter()
                 .map(|m| (m.mesh_index, m.instance_count, m.bounds.max.x))
                 .collect();
@@ -982,7 +1017,47 @@ mod tests {
                 assert_eq!(places, [(0, 0), (1, 0), (0, 1), (1, 1)]);
                 assert_eq!(counts, [(3, 2, 2.0), (7, 2, 1.0)]);
             }
-            assert!(list.instances().is_empty());
+            let again = list.finish();
+            assert!(again.instances.is_empty() && again.meshes.is_empty());
         }
+    }
+
+    #[test]
+    fn a_view_that_was_not_culled_has_no_list() {
+        let Some(mut scene) = Scene::new(10) else {
+            return;
+        };
+        let gpu = scene.gpu.clone();
+        let instances = Buffer::from_iter(
+            gpu.memory_allocator.clone(),
+            BufferCreateInfo {
+                usage: BufferUsage::STORAGE_BUFFER,
+                ..Default::default()
+            },
+            AllocationCreateInfo {
+                memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+                ..Default::default()
+            },
+            scene.instances.clone(),
+        )
+        .expect("a buffer");
+        let mut builder = AutoCommandBufferBuilder::primary(
+            gpu.command_buffer_allocator.clone(),
+            gpu.queue.queue_family_index(),
+            CommandBufferUsage::OneTimeSubmit,
+        )
+        .expect("a builder");
+        let draws = scene
+            .cull
+            .record(
+                &mut builder,
+                0,
+                &instances,
+                &scene.meshes,
+                &[view(50.0, false)],
+            )
+            .expect("recorded");
+        assert!(draws.visible(0).is_some());
+        assert!(draws.visible(1).is_none(), "room for it, but not culled");
     }
 }

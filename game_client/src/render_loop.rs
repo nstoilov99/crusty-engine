@@ -78,7 +78,8 @@ pub struct PreparedMeshes {
 /// slots via `skinning.sync()` (the render thread does); it is an error if that
 /// thread has ended.
 ///
-/// `draw_list` is empty before and after; the caller keeps it for its memory.
+/// `draw_list` has no open frame before and after; the caller keeps it for its
+/// memory.
 /// With `want_check`, the frame checks the GPU's culling and counts what the
 /// views see.
 #[allow(clippy::too_many_arguments)]
@@ -181,15 +182,14 @@ pub fn prepare_mesh_data(
         }
     }
 
+    let frame = draw_list.finish();
     let cull_check = hashes.map(|hashes| CullCheck {
-        instances: draw_list.instances().to_vec(),
+        instances: frame.instances.to_vec(),
         hashes,
     });
-    let written = skinning.write_instances(draw_list.instances());
-    let meshes = draw_list.take_meshes();
-    written?;
+    skinning.write_instances(frame.instances)?;
     Ok(PreparedMeshes {
-        meshes,
+        meshes: frame.meshes,
         palette: skinning.end_frame(),
         cull_check,
     })
