@@ -90,8 +90,8 @@ impl CommandBuffer {
     #[inline]
     pub fn mark_transform_dirty(&mut self, entity: Entity) {
         // Not `push`: in release builds that made each command on the stack and
-        // copied it, 2 to 2.5 ns more per moved entity. Measure before
-        // simplifying this.
+        // copied it, 2 to 2.5 ns more per moved entity (rustc 1.100.1). Run
+        // the `claw_bench` example before simplifying this.
         self.commands.extend(std::iter::once_with(|| {
             EcsCommand::MarkTransformDirty(entity)
         }));

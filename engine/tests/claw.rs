@@ -203,6 +203,30 @@ fn a_script_that_fails_stops_alone_and_a_new_version_restarts_it() {
     assert_eq!(xs(&game), before.map(|x| x + 2.0));
 }
 
+/// A library does not list who moved while every row does, and a row that has
+/// stopped ends a call. 600 rows are three calls.
+#[test]
+fn whoever_moved_is_marked_and_nobody_else() {
+    const PICKY: &str = "component Picky { void Update(float dt) {
+        if (Position.X < 300.0) { Position.Z += 1; }
+        if (Position.X == 100.0 || Position.X == 400.0) { Position.Z += 1; Fail(\"no\"); }
+    } }";
+    let mut game = Game::new("marks", &[("Picky.claw", PICKY)], &[]);
+    let all: Vec<_> = (0..600)
+        .map(|i| game.spawn("", i as f32, "Picky.claw"))
+        .collect();
+    let mut marked = |game: &mut Game| {
+        game.tick(1);
+        let of = |e: &&hecs::Entity| game.world.remove_one::<TransformDirty>(**e).is_ok();
+        let marked: Vec<_> = all.iter().filter(of).copied().collect();
+        marked.iter().map(|e| game.at(*e).x as i32).collect()
+    };
+    let first: Vec<i32> = marked(&mut game);
+    assert_eq!(first, (0..300).chain([400]).collect::<Vec<_>>());
+    let second: Vec<i32> = marked(&mut game);
+    assert_eq!(second, (0..300).filter(|x| *x != 100).collect::<Vec<_>>());
+}
+
 /// Begin Play, then the node, with these values typed into its pins.
 fn graph_calling(type_id: &str, pins: &[(&str, PropValue)]) -> GraphDoc {
     let node = |id, type_id: &str| NodeInst {

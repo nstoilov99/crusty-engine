@@ -702,6 +702,11 @@ impl System for ClawScriptSystem {
                 // SAFETY: inside both columns, which nothing else uses now.
                 unsafe {
                     let rows = rows_at.add(from).cast::<Row>();
+                    // One that has stopped ends a call, see `Module::update`.
+                    if (*rows).flags & STOPPED != 0 {
+                        from += 1;
+                        continue;
+                    }
                     let at = (*rows).script;
                     let script = &mut rt.scripts[at as usize];
                     // A row exists only once its script is loaded.
@@ -711,9 +716,10 @@ impl System for ClawScriptSystem {
                     };
                     let position = &raw mut (*transforms_at.add(from)).position;
                     let n = (len - from).min(BLOCK);
-                    from += (library.0.update)(&batch(rows, n, position.cast(), script, at));
+                    let ran = (library.0.update)(&batch(rows, n, position.cast(), script, at));
+                    mark_moved(rows, ran, &moved[..moved_len], commands);
+                    from += ran.max(1);
                 }
-                mark_moved(&moved, moved_len, commands);
             }
         }
 
@@ -753,8 +759,8 @@ impl System for ClawScriptSystem {
                 let at = (*row).script;
                 let b = batch(row, 1, position.cast(), script, at);
                 (library.0.call)(&b, node, args.as_ptr());
+                mark_moved(row, 1, &moved[..moved_len], commands);
             }
-            mark_moved(&moved, moved_len, commands);
         }
 
         let mut logs = Vec::new();
@@ -783,11 +789,18 @@ impl System for ClawScriptSystem {
     }
 }
 
-fn mark_moved(moved: &[u64], len: usize, commands: &mut CommandBuffer) {
-    for bits in &moved[..len] {
-        if let Some(e) = hecs::Entity::from_bits(*bits) {
-            commands.mark_transform_dirty(e);
-        }
+/// Who of the `ran` rows moved: `moved`, or everybody if that is as many.
+///
+/// # Safety
+/// `rows` leads to `ran` rows that nothing else uses.
+unsafe fn mark_moved(rows: *const Row, ran: usize, moved: &[u64], commands: &mut CommandBuffer) {
+    // Never `DANGLING`, as these come from the rows; skipping would be slower.
+    let entity = |bits| hecs::Entity::from_bits(bits).unwrap_or(hecs::Entity::DANGLING);
+    if moved.len() == ran {
+        let rows = std::slice::from_raw_parts(rows, ran);
+        commands.mark_transforms_dirty(rows.iter().map(|r| entity(r.entity)));
+    } else {
+        commands.mark_transforms_dirty(moved.iter().map(|bits| entity(*bits)));
     }
 }
 

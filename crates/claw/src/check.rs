@@ -483,9 +483,13 @@ impl<'a> Gen<'a> {
             methods.push_str(&self.function(m, true));
         }
         let has = |n: &str| c.methods.iter().any(|m| m.name == n);
-        let start = if has("Start") { "s.m_Start(cx);" } else { "" };
+        let start = if has("Start") {
+            "(*s).m_Start(cx);"
+        } else {
+            ""
+        };
         let update = if has("Update") {
-            "s.m_Update(cx, b.dt);"
+            "(*s).m_Update(cx, b.dt);"
         } else {
             ""
         };
@@ -531,30 +535,41 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
     let at = core::cell::Cell::new((0, 0));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
+        // `script` and `flags` of a row that runs this script and has started.
+        let plain = b.script as u64 | (STARTED as u64) << 32;
+        let mut last = NOBODY;
         let mut movers = 0;
         for i in 0..b.len {{
             let mut moved = false;
-            let cx = Cx::of(b, i, &mut moved);
+            let cx = Cx::of(b, i, &mut moved, &mut last);
             let row = cx.row;
-            if (*row).script != b.script {{ return (i, movers); }}
-            if (*row).flags & STOPPED != 0 {{ continue; }}
-            let s = &mut *(b.states as *mut State).add((*row).slot as usize);
+            // Not a reference yet: the row may be another script's.
+            let s = (b.states as *mut State).wrapping_add((*row).slot as usize);
             let here = OnUnwind((i, movers), &at);
-            if (*row).flags & STARTED == 0 {{
-                (*row).flags |= STARTED;
+            let word = (*row).script as u64 | ((*row).flags as u64) << 32;
+            if word != plain {{
+                cold();
+                // Only a row that has yet to start goes on.
+                if word != b.script as u64 {{ return (i, movers); }}
+                (*row).flags = STARTED;
                 {start}
             }}
             {update}
             core::mem::forget(here);
-            *b.moved.add(movers) = (*row).entity;
+            // While everybody moves nobody is written down, see `Batch::moved`.
+            if movers != i {{
+                *b.moved.add(movers) = (*row).entity;
+            }} else if !moved {{
+                everybody(b, i);
+            }}
             movers += moved as usize;
         }}
         (b.len, movers)
     }}));
     let (done, movers) = run.unwrap_or_else(|e| {{
         let (i, movers) = at.get();
-        let mut moved = true;
-        let cx = Cx::of(b, i, &mut moved);
+        let (mut moved, mut last) = (true, NOBODY);
+        let cx = Cx::of(b, i, &mut moved, &mut last);
         cx.stop(e);
         // It may have moved before it failed.
         *b.moved.add(movers) = (*cx.row).entity;
@@ -566,15 +581,14 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
 
 unsafe extern "C" fn call(b: *const Batch, which: usize, args: *const [u32; 4]) {{
     let b = &*b;
-    let mut moved = false;
-    let cx = Cx::of(b, 0, &mut moved);
+    let (mut moved, mut last) = (false, NOBODY);
+    let cx = Cx::of(b, 0, &mut moved, &mut last);
     let s = &mut *(b.states as *mut State).add((*cx.row).slot as usize);
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match which {{
         {arms}
         _ => {{}}
     }}));
     if let Err(e) = run {{ cx.stop(e) }}
-    *b.moved = (*cx.row).entity;
     *b.moved_len = moved as usize;
 }}
 

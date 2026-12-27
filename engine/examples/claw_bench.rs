@@ -22,6 +22,9 @@ use rust_engine::engine::scripting::ClawScript;
 
 const COUNT: usize = 20_000;
 const TURNS: usize = 400;
+/// hecs hands out entities faster in batches than one by one, so the Rust
+/// versions use them. The size hardly matters.
+const BATCH: u32 = 4096;
 
 const DRIFT: &str = "component Drift {
     float speed = 1.5; float age;
@@ -36,14 +39,19 @@ struct Drift {
     age: f32,
 }
 fn drift(world: &hecs::World, dt: f32, commands: &mut CommandBuffer) {
-    for (e, (d, t)) in world.query::<(&mut Drift, &mut Transform)>().iter() {
-        d.age += dt;
-        if d.age > 4.0 {
-            d.age = 0.0;
-            d.speed = -d.speed;
+    for batch in world
+        .query::<(&mut Drift, &mut Transform)>()
+        .iter_batched(BATCH)
+    {
+        for (e, (d, t)) in batch {
+            d.age += dt;
+            if d.age > 4.0 {
+                d.age = 0.0;
+                d.speed = -d.speed;
+            }
+            t.position.x += d.speed * dt;
+            commands.mark_transform_dirty(e);
         }
-        t.position.x += d.speed * dt;
-        commands.mark_transform_dirty(e);
     }
 }
 
@@ -65,16 +73,21 @@ struct Orbit {
     steps: i32,
 }
 fn orbit(world: &hecs::World, dt: f32, commands: &mut CommandBuffer) {
-    for (e, (o, t)) in world.query::<(&mut Orbit, &mut Transform)>().iter() {
-        let mut at = t.position;
-        let h = dt / o.steps as f32;
-        for _ in 0..o.steps {
-            let d = at.length() + 0.5;
-            o.velocity += at * (-4.0 / (d * d * d)) * h;
-            at += o.velocity * h;
+    for batch in world
+        .query::<(&mut Orbit, &mut Transform)>()
+        .iter_batched(BATCH)
+    {
+        for (e, (o, t)) in batch {
+            let mut at = t.position;
+            let h = dt / o.steps as f32;
+            for _ in 0..o.steps {
+                let d = at.length() + 0.5;
+                o.velocity += at * (-4.0 / (d * d * d)) * h;
+                at += o.velocity * h;
+            }
+            t.position = at;
+            commands.mark_transform_dirty(e);
         }
-        t.position = at;
-        commands.mark_transform_dirty(e);
     }
 }
 
@@ -97,23 +110,28 @@ fn door(world: &hecs::World, dt: f32, commands: &mut CommandBuffer) {
         .iter()
         .map(|(e, t)| (e, t.position))
         .collect();
-    for (e, (d, t)) in world.query::<(&mut Door, &mut Transform)>().iter() {
-        let player = d.player.and_then(|p| match seen {
-            Some((e, at)) if e == p => at,
-            _ => {
-                let at = players.iter().find(|(e, _)| *e == p).map(|(_, at)| *at);
-                seen = Some((p, at));
-                at
+    for batch in world
+        .query::<(&mut Door, &mut Transform)>()
+        .iter_batched(BATCH)
+    {
+        for (e, (d, t)) in batch {
+            let player = d.player.and_then(|p| match seen {
+                Some((e, at)) if e == p => at,
+                _ => {
+                    let at = players.iter().find(|(e, _)| *e == p).map(|(_, at)| *at);
+                    seen = Some((p, at));
+                    at
+                }
+            });
+            let near = player.is_some_and(|p| (p - d.home).length() < d.open_at);
+            if !d.locked && near {
+                d.opened = (d.opened + dt).min(2.5 / d.speed);
+            } else {
+                d.opened = (d.opened - dt).max(0.0);
             }
-        });
-        let near = player.is_some_and(|p| (p - d.home).length() < d.open_at);
-        if !d.locked && near {
-            d.opened = (d.opened + dt).min(2.5 / d.speed);
-        } else {
-            d.opened = (d.opened - dt).max(0.0);
+            t.position.z = d.home.z + (d.opened * d.speed).clamp(0.0, 2.5);
+            commands.mark_transform_dirty(e);
         }
-        t.position.z = d.home.z + (d.opened * d.speed).clamp(0.0, 2.5);
-        commands.mark_transform_dirty(e);
     }
 }
 
@@ -222,14 +240,16 @@ fn speed(root: &Path) {
         native(&rust_world, dt, &mut CommandBuffer::new());
 
         let (mut best_rust, mut best_claw) = (Duration::MAX, Duration::MAX);
+        // One buffer for all turns, as the schedule has for all frames.
+        let mut commands = CommandBuffer::new();
         for _ in 0..TURNS {
-            let mut commands = CommandBuffer::new();
+            commands.clear();
             let start = Instant::now();
             native(black_box(&rust_world), dt, &mut commands);
             best_rust = best_rust.min(start.elapsed());
             black_box(&commands);
 
-            let mut commands = CommandBuffer::new();
+            commands.clear();
             let start = Instant::now();
             system.run(black_box(&script_world), &mut resources, &mut commands);
             best_claw = best_claw.min(start.elapsed());

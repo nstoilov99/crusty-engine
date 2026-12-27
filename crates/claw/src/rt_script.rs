@@ -25,14 +25,20 @@ pub struct Cx {
     pub host: *mut Host,
     /// Lives in the loop, where it costs nothing.
     pub moved: *mut bool,
+    /// The entity it looked at last, and where that is: lives there too.
+    pub last: *mut Last,
 }
+
+pub type Last = (u64, *const Vec3);
+/// Entity 0 does not exist.
+pub const NOBODY: Last = (0, core::ptr::null());
 
 impl Cx {
     /// # Safety
     /// `i` is a row of `b`.
     #[inline(always)]
-    pub unsafe fn of(b: &Batch, i: usize, moved: *mut bool) -> Self {
-        Self { row: b.rows.add(i), position: b.positions.add(i * b.stride) as *mut Vec3, host: b.host, moved }
+    pub unsafe fn of(b: &Batch, i: usize, moved: *mut bool, last: *mut Last) -> Self {
+        Self { row: b.rows.add(i), position: b.positions.add(i * b.stride) as *mut Vec3, host: b.host, moved, last }
     }
     #[inline(always)]
     pub fn entity(&self) -> Entity {
@@ -52,11 +58,14 @@ impl Cx {
     #[inline(always)]
     pub fn position_of(&self, e: Entity) -> Option<Vec3> {
         unsafe {
-            let seen = &raw mut (*self.host).seen[e.get() as usize % SEEN];
-            if (*seen).entity != e.get() {
-                self.look_up(e, seen);
+            if (*self.last).0 != e.get() {
+                let seen = &raw mut (*self.host).seen[e.get() as usize % SEEN];
+                if (*seen).entity != e.get() {
+                    self.look_up(e, seen);
+                }
+                *self.last = (e.get(), (*seen).position);
             }
-            (*seen).position.as_ref().copied()
+            (*self.last).1.as_ref().copied()
         }
     }
     #[cold]
@@ -93,5 +102,20 @@ impl Cx {
             (*self.row).flags |= STOPPED;
             ((*self.host).failed)((*self.host).ctx, (*self.row).entity, line, why.as_ptr(), why.len())
         }
+    }
+}
+
+/// Whatever calls it is rarely reached, and the compiler lays the code out so.
+#[cold]
+pub fn cold() {}
+
+/// The first `n` rows moved, and then one did not: write them down after all.
+/// # Safety
+/// `b` has `n` rows and room for as many.
+#[cold]
+#[inline(never)]
+pub unsafe fn everybody(b: &Batch, n: usize) {
+    for j in 0..n {
+        *b.moved.add(j) = (*b.rows.add(j)).entity;
     }
 }

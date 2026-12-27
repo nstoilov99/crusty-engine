@@ -6,7 +6,7 @@ use super::rt_core::Vec3;
 use core::ffi::c_void;
 
 /// Raised with every change to this file, checked when a library is loaded.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// `Row::flags`: `Start` has run.
 pub const STARTED: u32 = 1;
@@ -19,10 +19,11 @@ pub const STOPPED: u32 = 2;
 pub struct Row {
     pub entity: u64,
     /// Which script this row runs; the engine numbers them.
+    /// Next to `flags`, so that a script tests both at once.
     pub script: u32,
+    pub flags: u32,
     /// Where its fields are, counted in states of that script.
     pub slot: u32,
-    pub flags: u32,
     pub pad: u32,
 }
 
@@ -71,7 +72,8 @@ pub struct Batch {
     pub states: *mut u8,
     pub script: u32,
     pub dt: f32,
-    /// Filled by the script: who moved. Has room for `len`.
+    /// Filled by the script: who moved, and how many. Has room for `len`. If
+    /// every row it ran moved, it counts them and writes nobody down.
     pub moved: *mut u64,
     pub moved_len: *mut usize,
     pub host: *mut Host,
@@ -124,8 +126,9 @@ pub struct Module {
     /// Writes the default fields and says 0, or the line that failed. Always
     /// the same answer: defaults see neither the world nor other fields.
     pub init: unsafe extern "C" fn(*mut u8) -> u32,
-    /// Runs rows up to the first one of another script and says how many. A
-    /// script that fails ends the call, and counts as run.
+    /// Runs rows up to the first one that has stopped or belongs to another
+    /// script, and says how many. One that fails ends the call, and counts as
+    /// run.
     pub update: unsafe extern "C" fn(*const Batch) -> usize,
     /// Calls a node function on the first row. Arguments are 16 bytes each.
     pub call: unsafe extern "C" fn(*const Batch, usize, *const [u32; 4]),
