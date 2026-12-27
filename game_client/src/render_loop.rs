@@ -552,7 +552,9 @@ mod tests {
         let [spot, point] = [lights[0], lights[1]];
         assert_eq!(spot.position, Vec3::X * 4100.0);
         assert_eq!(spot.radius, SpotLight::default().radius);
-        assert!(spot.direction.distance(Vec3::NEG_Z) < 1e-6);
+        let cone = spot.cone.expect("a spot light");
+        assert!(cone.direction.distance(Vec3::NEG_Z) < 1e-6);
+        assert!(point.cone.is_none());
         assert_eq!(point.position, Vec3::X * 4003.0);
         assert_eq!(point.color, Vec3::new(4.0, 2.0, 1.0));
     }

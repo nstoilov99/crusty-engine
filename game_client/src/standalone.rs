@@ -497,7 +497,8 @@ impl StandaloneApp {
             crate::bench_world::spawn(world, &self.asset_manager, self.bench_world)?;
         }
         if self.bench_lights > 0 {
-            crate::bench_world::spawn_lights(self.game_world.hecs_mut(), self.bench_lights);
+            let world = self.game_world.hecs_mut();
+            crate::bench_world::spawn_lights(world, self.bench_lights, self.bench_world);
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.

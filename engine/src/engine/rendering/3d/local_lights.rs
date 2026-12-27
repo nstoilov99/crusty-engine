@@ -15,11 +15,17 @@ pub struct LocalLight {
     /// Times the intensity.
     pub color: Vec3,
     pub falloff: LightFalloff,
-    /// Of a spot light, with unit length.
+    /// Of a spot light.
+    pub cone: Option<Cone>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Cone {
+    /// Unit length.
     pub direction: Vec3,
+    /// The cosines of the angles where the light is full and where it ends.
+    pub inner_cos: f32,
     pub outer_cos: f32,
-    /// `1 / (inner_cos - outer_cos)`
-    pub cone_scale: f32,
 }
 
 impl LocalLight {
@@ -29,10 +35,7 @@ impl LocalLight {
             radius: light.radius,
             color: light.color * light.intensity,
             falloff: light.falloff,
-            direction: Vec3::ZERO,
-            // Every angle is inside.
-            outer_cos: -2.0,
-            cone_scale: 1.0,
+            cone: None,
         }
     }
 
@@ -46,23 +49,31 @@ impl LocalLight {
             radius: light.radius,
             color: light.color * light.intensity,
             falloff: light.falloff,
-            direction,
-            outer_cos,
-            // Two equal angles are a hard edge.
-            cone_scale: 1.0 / (inner_cos - outer_cos).max(1e-5),
+            cone: Some(Cone {
+                direction,
+                inner_cos,
+                outer_cos,
+            }),
         }
     }
 
     /// As the shader gets it.
     pub fn relative_to(&self, camera: Vec3) -> lighting_fs::LocalLight {
+        // For a point light every angle is inside.
+        let cone = self.cone.unwrap_or(Cone {
+            direction: Vec3::ZERO,
+            inner_cos: -1.0,
+            outer_cos: -2.0,
+        });
         lighting_fs::LocalLight {
             position: (self.position - camera).into(),
             radius: self.radius,
             color: self.color.into(),
             falloff: self.falloff as u32,
-            direction: self.direction.into(),
-            outer_cos: self.outer_cos,
-            cone_scale: self.cone_scale,
+            direction: cone.direction.into(),
+            outer_cos: cone.outer_cos,
+            // Two equal angles are a hard edge.
+            cone_scale: 1.0 / (cone.inner_cos - cone.outer_cos).max(1e-5),
         }
     }
 }

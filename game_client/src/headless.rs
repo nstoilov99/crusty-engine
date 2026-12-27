@@ -211,6 +211,11 @@ impl HeadlessOptions {
         if offset != Vec2::ZERO && camera_path.is_some() {
             return Err("--offset does not move a --camera-path".into());
         }
+        let bench_world = parsed(args, "--bench-world", 0)?;
+        let bench_lights = parsed(args, "--bench-lights", 0)?;
+        if bench_lights > 0 && bench_world == 0 {
+            return Err("--bench-lights needs --bench-world <n>".into());
+        }
         Ok(Some(Self {
             size,
             frames,
@@ -226,8 +231,8 @@ impl HeadlessOptions {
             timings,
             preset,
             camera_path,
-            bench_world: parsed(args, "--bench-world", 0)?,
-            bench_lights: parsed(args, "--bench-lights", 0)?,
+            bench_world,
+            bench_lights,
             offset,
         }))
     }
@@ -844,6 +849,7 @@ mod tests {
         for (bad, names) in [
             (vec!["--bench-world", "many"], "--bench-world"),
             (vec!["--bench-lights", "many"], "--bench-lights"),
+            (vec!["--bench-lights", "8"], "--bench-world"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
             // The path says where the camera is, and would stay behind.

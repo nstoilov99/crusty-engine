@@ -144,7 +144,16 @@ impl FrameUniformRing {
         layout: &Arc<PipelineLayout>,
         index: usize,
     ) -> Result<Vec<Arc<DescriptorSet>>, Box<dyn std::error::Error>> {
-        self.sets_with(descriptor_set_allocator, layout, index, |_| None)
+        let layout = &layout.set_layouts()[index];
+        let set = |uniforms: &Subbuffer<FrameUniforms>| {
+            Ok(DescriptorSet::new(
+                descriptor_set_allocator.clone(),
+                layout.clone(),
+                [WriteDescriptorSet::buffer(0, uniforms.clone())],
+                [],
+            )?)
+        };
+        self.buffers.iter().map(set).collect()
     }
 
     /// For a pass whose set `index` has the lights beside the uniforms, at
@@ -155,32 +164,22 @@ impl FrameUniformRing {
         layout: &Arc<PipelineLayout>,
         index: usize,
     ) -> Result<Vec<Arc<DescriptorSet>>, Box<dyn std::error::Error>> {
-        self.sets_with(descriptor_set_allocator, layout, index, |slot| {
-            Some(WriteDescriptorSet::buffer(
-                LOCAL_LIGHTS_BINDING,
-                self.local_lights[slot].clone(),
-            ))
-        })
-    }
-
-    /// The uniforms at binding 0 and what `more` adds for the slot.
-    fn sets_with(
-        &self,
-        descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
-        layout: &Arc<PipelineLayout>,
-        index: usize,
-        more: impl Fn(usize) -> Option<WriteDescriptorSet>,
-    ) -> Result<Vec<Arc<DescriptorSet>>, Box<dyn std::error::Error>> {
         let layout = &layout.set_layouts()[index];
-        let set = |(slot, buffer): (usize, &Subbuffer<FrameUniforms>)| {
-            let writes = std::iter::once(WriteDescriptorSet::buffer(0, buffer.clone()));
+        let set = |(uniforms, lights): (&Subbuffer<FrameUniforms>, &Subbuffer<LocalLights>)| {
             Ok(DescriptorSet::new(
                 descriptor_set_allocator.clone(),
                 layout.clone(),
-                writes.chain(more(slot)),
+                [
+                    WriteDescriptorSet::buffer(0, uniforms.clone()),
+                    WriteDescriptorSet::buffer(LOCAL_LIGHTS_BINDING, lights.clone()),
+                ],
                 [],
             )?)
         };
-        self.buffers.iter().enumerate().map(set).collect()
+        self.buffers
+            .iter()
+            .zip(&self.local_lights)
+            .map(set)
+            .collect()
     }
 }

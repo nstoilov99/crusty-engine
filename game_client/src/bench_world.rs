@@ -108,9 +108,9 @@ fn spawn_instances(world: &mut hecs::World, n: usize) {
     }
 }
 
-/// Lights over the field of 10,000 boxes: of four, three are point lights and one
+/// Lights over the field of `boxes` boxes: of four, three are point lights and one
 /// is a spot light, which shines down at an angle. The sun becomes a moon.
-pub fn spawn_lights(world: &mut hecs::World, n: usize) {
+pub fn spawn_lights(world: &mut hecs::World, n: usize, boxes: usize) {
     for (_, sun) in world.query_mut::<&mut DirectionalLight>() {
         sun.color = Vec3::new(0.6, 0.7, 1.0);
         sun.intensity = 0.05;
@@ -118,7 +118,7 @@ pub fn spawn_lights(world: &mut hecs::World, n: usize) {
     // 16-9-25: 74° down, by numbers that are the same everywhere.
     let down = Quat::from_xyzw(0.0, 0.6, 0.0, 0.8);
     let mut random = Random::new(SEED);
-    let half = side(10_000) as u64 * CELL as u64 / 2;
+    let half = side(boxes) as u64 * CELL as u64 / 2;
     for i in 0..n {
         let [x, y] = [(); 2].map(|()| random.sixteenths(-(half as f32), half * 2 * 16));
         let color = [(); 3].map(|()| random.sixteenths(0.25, 12)).into();
@@ -325,7 +325,7 @@ mod tests {
     fn of_four_lights_one_is_a_spot_light_and_the_sun_is_dim() {
         let mut world = hecs::World::new();
         world.spawn((DirectionalLight::default(),));
-        spawn_lights(&mut world, 1024);
+        spawn_lights(&mut world, 1024, 10_000);
         assert_eq!(world.query_mut::<&PointLight>().into_iter().count(), 768);
         assert_eq!(world.query_mut::<&SpotLight>().into_iter().count(), 256);
         for (_, (transform, _)) in world.query_mut::<(&Transform, &SpotLight)>() {
