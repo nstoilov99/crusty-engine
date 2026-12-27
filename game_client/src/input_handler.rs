@@ -6,7 +6,6 @@
 use glam::Vec3;
 use rust_engine::engine::input::action::KeyCode;
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::DeferredRenderer;
 use rust_engine::InputManager;
 use rust_engine::Renderer;
 
@@ -81,11 +80,7 @@ pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, loo
 ///
 /// Uses lookup table instead of 6 repetitive if-blocks.
 #[allow(dead_code)]
-pub fn handle_debug_views(
-    input: &InputManager,
-    deferred_renderer: &mut DeferredRenderer,
-    current_view: &mut DebugView,
-) {
+pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
     let view_mappings: &[(KeyCode, DebugView, &str)] = &[
         (KeyCode::Digit0, DebugView::None, "Normal rendering"),
         (KeyCode::Digit2, DebugView::Normal, "Normal buffer"),
@@ -97,7 +92,6 @@ pub fn handle_debug_views(
     for (key, view, name) in view_mappings {
         if input.is_key_just_pressed(*key) {
             *current_view = *view;
-            deferred_renderer.set_debug_view(*view);
             println!("Debug: {}", name);
             break;
         }

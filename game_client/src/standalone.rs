@@ -24,14 +24,11 @@ use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{
-    DeferredRenderer, MeshRenderData, SkinningBackend,
-};
+use rust_engine::engine::rendering::rendering_3d::{MeshRenderData, SkinningBackend};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
-use vulkano::descriptor_set::DescriptorSet;
 use winit::event::WindowEvent;
 use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
@@ -56,7 +53,6 @@ pub struct StandaloneApp {
     pub current_debug_view: DebugView,
     pub _camera_distance: f32,
     pub _mesh_indices: Vec<usize>,
-    default_material_set: Arc<DescriptorSet>,
     mesh_data_buffer: Vec<MeshRenderData>,
     shadow_caster_buffer: Vec<MeshRenderData>,
     plankton_emitter_buffer:
@@ -92,9 +88,9 @@ pub struct StandaloneApp {
     /// Streamed collision chunks (visual/debug parity; prediction keeps its
     /// own full `ChunkStore`).
     collision: CollisionWorld,
-    /// Geometry pipeline layout, kept for deferred material resolution
-    /// (M9.6: net sessions load the world after the handshake).
-    geom_layout: Arc<vulkano::pipeline::PipelineLayout>,
+    /// The geometry pass's pipeline layout, kept for deferred material
+    /// resolution (M9.6: net sessions load the world after the handshake).
+    geometry_layout: Arc<vulkano::pipeline::PipelineLayout>,
     /// False while a net session waits for the server-announced scene.
     world_ready: bool,
     plane_mesh_index: usize,
@@ -208,30 +204,10 @@ impl StandaloneApp {
 
         let [width, height] = start.size();
 
-        // Create a temporary DeferredRenderer to extract the geometry pipeline for SkinningBackend
-        // and the default material descriptor set. The render thread creates its own
-        // DeferredRenderer for actual rendering.
-        let (geometry_pipeline, default_material_set) = {
-            let tmp = DeferredRenderer::new(
-                renderer.gpu.device.clone(),
-                renderer.gpu.queue.clone(),
-                renderer.gpu.memory_allocator.clone(),
-                renderer.gpu.command_buffer_allocator.clone(),
-                renderer.gpu.descriptor_set_allocator.clone(),
-                width,
-                height,
-            )?;
-            (tmp.geometry_pipeline(), tmp.default_material_set().clone())
-        };
-
         let skinning = SkinningBackend::new(renderer.gpu.memory_allocator.clone())?;
 
         // Scene-referenced meshes/materials resolve inside `load_world` (once
         // per world load, not per frame like the editor).
-        let geom_layout = {
-            use vulkano::pipeline::Pipeline;
-            geometry_pipeline.layout().clone()
-        };
         let materials = crate::asset_resolve::MaterialStore::default();
 
         // Set camera from first Camera entity, or use default
@@ -384,11 +360,14 @@ impl StandaloneApp {
             crusty_text: Some(hud.text_handle()),
         });
 
-        match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
+        let geometry_layout = match render_thread.wait_for_ready(std::time::Duration::from_secs(10))
+        {
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
+                geometry_layout,
                 ..
             }) => {
                 log::info!("standalone: render thread ready");
+                geometry_layout
             }
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
                 message,
@@ -396,12 +375,12 @@ impl StandaloneApp {
                 return Err(format!("render thread init failed: {}", message).into());
             }
             Ok(_) => {
-                log::warn!("standalone: unexpected event while waiting for render thread ready");
+                return Err("render thread sent another event before it was ready".into());
             }
             Err(e) => {
                 return Err(format!("render thread did not become ready: {}", e).into());
             }
-        }
+        };
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
@@ -428,7 +407,6 @@ impl StandaloneApp {
             current_debug_view: DebugView::None,
             _camera_distance: 5.0,
             _mesh_indices: mesh_indices,
-            default_material_set,
             mesh_data_buffer: Vec::with_capacity(64),
             shadow_caster_buffer: Vec::with_capacity(64),
             plankton_emitter_buffer: Vec::with_capacity(32),
@@ -445,7 +423,7 @@ impl StandaloneApp {
             materials,
             world_streamer,
             collision: CollisionWorld::new(),
-            geom_layout,
+            geometry_layout,
             failed_paths: HashSet::new(),
             world_ready: false,
             plane_mesh_index,
@@ -569,7 +547,7 @@ impl StandaloneApp {
             cmd_allocator: self.renderer.gpu.command_buffer_allocator.clone(),
             queue: self.renderer.gpu.queue.clone(),
             device: self.renderer.gpu.device.clone(),
-            geom_layout: self.geom_layout.clone(),
+            geometry_layout: self.geometry_layout.clone(),
         };
         crate::asset_resolve::resolve_material_sets(
             self.game_world.hecs_mut(),
@@ -880,7 +858,6 @@ impl StandaloneApp {
             tc,
             &mut self.skinning,
             self.frame_number,
-            &self.default_material_set,
             &self.materials.cache,
             self.output.captures(self.frame_number),
         );

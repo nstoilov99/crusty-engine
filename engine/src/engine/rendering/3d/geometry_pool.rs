@@ -8,12 +8,19 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+/// How many elements a block has room for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockSize {
+    pub vertices: u32,
+    pub indices: u32,
+}
+
 /// Where the pool gets the memory of a block: buffers on the GPU, or nothing
 /// at all in a test.
 pub trait BlockSource: Send + Sync + 'static {
     type Block: Clone + Send + Sync;
     type Error;
-    fn create(&self, vertices: u32, indices: u32) -> Result<Self::Block, Self::Error>;
+    fn create(&self, size: BlockSize) -> Result<Self::Block, Self::Error>;
 }
 
 /// The free parts of one buffer, by offset. Neighbours are always joined.
@@ -74,8 +81,8 @@ struct Entry<B> {
 /// Blocks of a fixed size, made when they are needed.
 pub struct GeometryPool<S: BlockSource> {
     source: S,
-    /// Vertices and indices of a normal block.
-    block_size: [u32; 2],
+    /// Of a normal block.
+    block_size: BlockSize,
     /// By number. A number is not used again while the pool lives.
     blocks: Mutex<(u32, BTreeMap<u32, Entry<S::Block>>)>,
 }
@@ -93,7 +100,7 @@ pub struct PoolRange<S: BlockSource> {
 }
 
 impl<S: BlockSource> GeometryPool<S> {
-    pub fn new(source: S, block_size: [u32; 2]) -> Arc<Self> {
+    pub fn new(source: S, block_size: BlockSize) -> Arc<Self> {
         Arc::new(Self {
             source,
             block_size,
@@ -120,16 +127,20 @@ impl<S: BlockSource> GeometryPool<S> {
         let (block_number, first_vertex, first_index) = match found {
             Some(found) => found,
             None => {
-                let fits = vertex_count <= self.block_size[0] && index_count <= self.block_size[1];
+                let normal = self.block_size;
+                let fits = vertex_count <= normal.vertices && index_count <= normal.indices;
                 let size = if fits {
-                    self.block_size
+                    normal
                 } else {
-                    [vertex_count, index_count]
+                    BlockSize {
+                        vertices: vertex_count,
+                        indices: index_count,
+                    }
                 };
                 let entry = Entry {
-                    block: self.source.create(size[0], size[1])?,
-                    vertices: FreeList::new(size[0]),
-                    indices: FreeList::new(size[1]),
+                    block: self.source.create(size)?,
+                    vertices: FreeList::new(size.vertices),
+                    indices: FreeList::new(size.indices),
                 };
                 let number = *next;
                 *next += 1;
@@ -186,17 +197,21 @@ mod tests {
     struct NoMemory;
 
     impl BlockSource for NoMemory {
-        type Block = [u32; 2];
+        type Block = BlockSize;
         type Error = std::convert::Infallible;
-        fn create(&self, vertices: u32, indices: u32) -> Result<[u32; 2], Self::Error> {
-            Ok([vertices, indices])
+        fn create(&self, size: BlockSize) -> Result<BlockSize, Self::Error> {
+            Ok(size)
         }
     }
 
     type Range = Arc<PoolRange<NoMemory>>;
 
     fn pool() -> Arc<GeometryPool<NoMemory>> {
-        GeometryPool::new(NoMemory, [100, 300])
+        let size = BlockSize {
+            vertices: 100,
+            indices: 300,
+        };
+        GeometryPool::new(NoMemory, size)
     }
 
     fn allocate(pool: &Arc<GeometryPool<NoMemory>>, vertices: u32, indices: u32) -> Range {
@@ -251,7 +266,7 @@ mod tests {
         let small = allocate(&pool, 1, 1);
         let large = allocate(&pool, 250, 30);
         assert_ne!(large.block_number, small.block_number);
-        assert_eq!(large.block, [250, 30]);
+        assert_eq!((large.block.vertices, large.block.indices), (250, 30));
         drop(large);
         assert_eq!(pool.block_count(), 1);
     }
@@ -288,8 +303,8 @@ mod tests {
                     old.index_count
                 ));
             }
-            assert!(new.first_vertex + new.vertex_count <= new.block[0]);
-            assert!(new.first_index + new.index_count <= new.block[1]);
+            assert!(new.first_vertex + new.vertex_count <= new.block.vertices);
+            assert!(new.first_index + new.index_count <= new.block.indices);
             live.push(new);
         }
         assert!(live.len() > 100, "the run reached many meshes at once");

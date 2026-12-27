@@ -87,22 +87,13 @@ impl AssetManager {
     ///
     /// If `name` is provided, the mesh is registered under that path so
     /// `MeshRenderer.mesh_path` can reference it (e.g. `"__primitive__/Cube"`).
-    pub fn upload_procedural_mesh(
-        &self,
-        vertices: &[Vertex3D],
-        indices: &[u32],
-    ) -> Result<usize, Box<dyn std::error::Error>> {
-        self.upload_procedural_mesh_named(vertices, indices, None)
-    }
-
-    /// Add procedural geometry with an optional content-relative name.
-    pub fn upload_procedural_mesh_named(
+    pub fn add_procedural_mesh(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
         name: Option<&str>,
     ) -> Result<usize, Box<dyn std::error::Error>> {
-        crate::profile_scope!("upload_procedural_mesh");
+        crate::profile_scope!("add_procedural_mesh");
 
         // Compute bounding sphere for frustum culling
         let (center, radius) = compute_bounding_sphere(vertices);

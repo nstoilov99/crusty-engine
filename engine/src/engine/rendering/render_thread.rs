@@ -329,6 +329,9 @@ impl RenderThread {
         });
 
         let ready_event = RenderEvent::RenderThreadReady {
+            geometry_layout: deferred_renderer.geometry_layout(),
+            #[cfg(feature = "editor")]
+            pipelines: deferred_renderer.pipelines().clone(),
             #[cfg(feature = "editor")]
             viewport_texture: viewport_texture.as_ref().map(|vt| vt.image_view()),
             #[cfg(feature = "editor")]
@@ -1318,9 +1321,10 @@ mod tests {
         )
     }
 
-    fn wait_ready(rt: &RenderThread) {
+    /// The `RenderThreadReady` event, with what the thread handed over.
+    fn wait_ready(rt: &RenderThread) -> RenderEvent {
         match rt.wait_for_ready(std::time::Duration::from_secs(60)) {
-            Ok(RenderEvent::RenderThreadReady { .. }) => {}
+            Ok(ready @ RenderEvent::RenderThreadReady { .. }) => ready,
             Ok(RenderEvent::RenderError { message }) => panic!("render thread: {message}"),
             Ok(_) => panic!("expected RenderThreadReady"),
             Err(e) => panic!("{e}"),
@@ -1333,6 +1337,58 @@ mod tests {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
+        rt.shutdown();
+    }
+
+    /// The main thread rebuilds what this thread draws with, for the file the
+    /// watcher names: one of a pipeline's own, or one that both include.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn a_changed_shader_reaches_the_thread_that_draws() {
+        use crate::engine::rendering::pipeline_registry::{shader_dir, PipelineId};
+        use crate::engine::rendering::rendering_3d::{MeshRenderData, Vertex3D};
+        use crate::engine::rendering::shader_compiler::ShaderCompiler;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
+        let RenderEvent::RenderThreadReady { pipelines, .. } = wait_ready(&rt) else {
+            unreachable!()
+        };
+        let compiler = ShaderCompiler::new().expect("compiler");
+        let rebuilt = |files: &[&str]| {
+            let before = pipelines.get(PipelineId::Geometry);
+            let paths: Vec<_> = files.iter().map(|file| shader_dir().join(file)).collect();
+            let paths = paths.iter().map(|path| path.as_path());
+            let results = pipelines.rebuild_for_shaders(paths, &compiler, &gpu.device);
+            for result in &results {
+                assert!(result.outcome.is_ok(), "{:?}", result.outcome);
+            }
+            let changed = !Arc::ptr_eq(&before, &pipelines.get(PipelineId::Geometry));
+            (results.len(), changed)
+        };
+        assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
+        assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
+        assert_eq!(rebuilt(&["deferred/bloom_blur.frag"]), (0, false));
+        assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
+        let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
+        assert_eq!(rebuilt(&both), (1, true));
+
+        let mut packet = empty_packet(1);
+        packet.mesh_data.push(MeshRenderData {
+            geometry: gpu
+                .geometry
+                .add(&[Vertex3D::default(); 3], &[0, 1, 2])
+                .expect("a mesh"),
+            mesh_index: 0,
+            material_index: 0,
+            first_instance: 0,
+            instance_count: 1,
+            material_descriptor_set: None,
+        });
+        assert!(rt.send(packet).is_ok());
+        let frame = rt.wait_frame_finished(1).expect("frame renders");
+        assert_eq!(frame.counters.geometry_direct_draws, 1);
         rt.shutdown();
     }
 

@@ -109,9 +109,12 @@ records command buffers and presents. The only data crossing is `FramePacket`
 except the crusty `SharedTextRenderer` mutex (layout shapes text on main,
 renderer flushes glyph uploads on record), `RenderHealth` (a count of
 presented frames and the first failure: written by the render thread, read
-by a `--smoke` run) and the upload queue in `GeometryStore` (main adds a
-mesh, the render thread copies it before the next frame it submits: a
-dropped packet must not lose an upload).
+by a `--smoke` run), the upload queue in `GeometryStore` (main adds a mesh,
+the render thread copies it before the next frame it submits: a dropped packet
+must not lose an upload) and, in the editor, `PipelineRegistry` (the render
+thread draws with its pipelines; the main thread swaps in the one of a changed
+shader). `docs/ARCHITECTURE.md` ▸ Palette SSBO ring ▸ "State shared outside
+the packet" has the same list.
 
 ## GUI (crusty-gui)
 
