@@ -24,7 +24,7 @@ use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
 use crusty_gui::context::Ui;
-use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE, STRIP};
+use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{paint_chevron, ChevronDirection, Label};
@@ -152,9 +152,10 @@ pub fn is_document_id(id: &str) -> bool {
 pub const TAB_BAR_H: f32 = 30.0;
 
 /// Documents share a tab bar with documents and side panels with side panels
-/// ([`DockArea::can_join`]). Either can be docked beside the other.
-pub fn can_join(carried: &str, first_tab: &str) -> bool {
-    is_document_id(carried) == (first_tab == STRIP || is_document_id(first_tab))
+/// ([`DockArea::can_join`]). Either can be docked beside the other. A leaf
+/// without tabs is the document strip.
+pub fn can_join(carried: &str, first_tab: Option<&str>) -> bool {
+    is_document_id(carried) == first_tab.is_none_or(is_document_id)
 }
 
 /// The panels that share the bottom of the window, in the order of their tabs.
@@ -476,9 +477,12 @@ impl CrustyDockLayout {
         self.state.focused_tab = Some(id);
     }
 
-    /// Dock a tab that is not docked ([`redock_tab`]). A document is in front
-    /// then, so it gets the focus too: the scene that is drawn and the
-    /// document that is edited follow the focus.
+    /// Dock a tab that is not docked, such as one returning from a float
+    /// window: documents join the document strip and Assets, Console and
+    /// Profiler the bottom panel; other panels go into the smallest leaf of
+    /// side panels. A document is in front then, so it gets the focus too:
+    /// the scene that is drawn and the document that is edited follow the
+    /// focus.
     pub fn redock(&mut self, tab: String) {
         redock_tab(&mut self.tree, tab.as_str());
         if is_document_id(&tab) {
@@ -659,10 +663,6 @@ fn settle_strip(tree: &mut DockNode) {
             DockNode::Leaf(leaf) => {
                 leaf.strip = *leaves_before_strip == Some(0);
                 *leaves_before_strip = leaves_before_strip.and_then(|n| n.checked_sub(1));
-                if leaf.tabs.is_empty() && !leaf.strip {
-                    // For `close_tab`, which takes the leaf out with it.
-                    leaf.tabs.push(DOCUMENTS_TAB.to_string());
-                }
             }
             DockNode::Split(s) => {
                 mark(&mut s.first, leaves_before_strip);
@@ -673,7 +673,7 @@ fn settle_strip(tree: &mut DockNode) {
     let mut index = strip_leaf_index(tree);
     let found = index.is_some();
     mark(tree, &mut index);
-    while tree.close_tab(DOCUMENTS_TAB) {}
+    tree.prune_empty_leaves();
     if !found {
         let mut strip = Leaf::new(Vec::new(), 0);
         strip.strip = true;
@@ -970,15 +970,19 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         Pos2::new(bar.max.x - 4.0 - size.x, bar.center().y - size.y * 0.5),
         size,
     );
-    // Don't draw over the tabs when the strip is packed.
+    // Don't draw over the tabs when the strip is packed, and there is nothing
+    // to hide in a strip without tabs.
+    let Some(anchor) = slot.anchor.as_deref() else {
+        return false;
+    };
     if rect.min.x < slot.end_x + 4.0 {
         return false;
     }
     // One per leaf, told apart by the leaf's first tab.
     let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.named("hide tabs", |ui| {
-            ui.name_next(&slot.anchor);
-            ui.interact(Id::ROOT.with(("dock_hide_tabs", &slot.anchor)), rect)
+            ui.name_next(anchor);
+            ui.interact(Id::ROOT.with(("dock_hide_tabs", anchor)), rect)
         })
     });
     let style = ui.style();
@@ -1167,8 +1171,9 @@ pub fn missing_document_panel(ui: &mut Ui, what: &str, key: &str, reason: Option
 
 /// Dock a tab that is not docked, such as one returning from a float window:
 /// documents join the document strip and Assets, Console and Profiler the
-/// bottom panel; other panels go into the smallest leaf of side panels.
-pub fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) {
+/// bottom panel; other panels go into the smallest leaf of side panels. The
+/// focus is [`CrustyDockLayout::redock`]'s, the only way in from outside.
+fn redock_tab(tree: &mut DockNode, tab: impl Into<crusty_gui::dock::TabId>) {
     let tab = tab.into();
     if tree.contains_tab(&tab) {
         return;
@@ -1558,14 +1563,18 @@ mod tests {
     #[test]
     fn a_tab_joins_only_its_own_kind() {
         for (carried, first_tab, joins) in [
-            ("graph:g.graph", "viewport:0", true),
-            ("graph:g.graph", STRIP, true),
-            ("graph:g.graph", "inspector", false),
-            ("console", "inspector", true),
-            ("console", "viewport:0", false),
-            ("console", STRIP, false),
+            ("graph:g.graph", Some("viewport:0"), true),
+            ("graph:g.graph", None, true),
+            ("graph:g.graph", Some("inspector"), false),
+            ("console", Some("inspector"), true),
+            ("console", Some("viewport:0"), false),
+            ("console", None, false),
         ] {
-            assert_eq!(can_join(carried, first_tab), joins, "{carried} {first_tab}");
+            assert_eq!(
+                can_join(carried, first_tab),
+                joins,
+                "{carried} {first_tab:?}"
+            );
         }
     }
 

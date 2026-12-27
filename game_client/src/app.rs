@@ -1189,10 +1189,7 @@ impl App {
             let mut tabs = Vec::new();
             fw.tree.collect_tabs(&mut tabs);
             for tab in tabs {
-                rust_engine::engine::editor::dock_crusty::redock_tab(
-                    &mut self.editor.ui.crusty_dock.tree,
-                    tab,
-                );
+                self.editor.ui.crusty_dock.redock(tab);
             }
         }
         #[cfg(feature = "editor")]
@@ -4669,13 +4666,17 @@ impl App {
                 // Button at the right end of every tab bar: hides that leaf's
                 // strip (the corner triangle restores it).
                 for slot in &resp.tab_bar_slots {
-                    if crusty_dock.bottom_tabs().contains(&slot.anchor) {
+                    // The strip without tabs has none to hide.
+                    let Some(anchor) = &slot.anchor else {
+                        continue;
+                    };
+                    if crusty_dock.bottom_tabs().contains(anchor) {
                         let key = bottom_panel_key.as_deref();
                         if dock_crusty::hide_panel_button(ui, slot, key) {
                             crusty_dock.toggle_bottom_panel();
                         }
                     } else if dock_crusty::hide_tabs_button(ui, slot) {
-                        crusty_dock.tree.set_tabs_hidden(&slot.anchor, true);
+                        crusty_dock.tree.set_tabs_hidden(anchor, true);
                     }
                 }
 

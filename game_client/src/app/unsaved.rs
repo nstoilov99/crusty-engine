@@ -492,7 +492,7 @@ impl App {
                 if is_asset_document(&tab) {
                     self.request_close_document(&tab);
                 } else {
-                    dock_crusty::redock_tab(&mut self.editor.ui.crusty_dock.tree, tab);
+                    self.editor.ui.crusty_dock.redock(tab);
                 }
             }
         }

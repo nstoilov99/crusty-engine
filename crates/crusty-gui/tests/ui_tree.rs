@@ -512,7 +512,7 @@ fn a_strip_has_its_tabs_in_a_row_of_its_own() {
             });
             response = DockArea::new(&mut root, &mut state)
                 .strip(row)
-                .can_join(&|tab, first| (tab == "doc") == (first != "panel"))
+                .can_join(&|tab, first| (tab == "doc") == (first != Some("panel")))
                 .external_drag(ext)
                 .show_in(ui, below, |ui, tab| {
                     ui.button(format!("Refresh {tab}"));

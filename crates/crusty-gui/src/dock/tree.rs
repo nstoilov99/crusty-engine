@@ -52,8 +52,9 @@ pub struct Leaf {
 }
 
 /// What an empty [`Leaf::strip`] is called where another leaf goes by its
-/// first tab.
-pub const STRIP: &str = "strip";
+/// first tab: in the drop-target path (`dock/drop/strip`) and in
+/// [`Leaf::is_called`]. Never shown to a host as a tab id.
+pub(super) const STRIP: &str = "strip";
 
 impl Leaf {
     pub fn new(tabs: Vec<TabId>, active: usize) -> Self {
@@ -202,6 +203,31 @@ impl DockNode {
         }
     }
 
+    /// True for a leaf with no tabs that is not the strip: the one node a
+    /// tree does not keep.
+    pub(super) fn is_empty_leaf(&self) -> bool {
+        matches!(self, DockNode::Leaf(leaf) if leaf.tabs.is_empty() && !leaf.strip)
+    }
+
+    /// Take out every empty leaf that is not the strip and close up its
+    /// split, as [`close_tab`](Self::close_tab) does for the leaf it empties.
+    /// A tree of nothing but empty leaves is left as one.
+    pub fn prune_empty_leaves(&mut self) {
+        let DockNode::Split(split) = self else {
+            return;
+        };
+        split.first.prune_empty_leaves();
+        split.second.prune_empty_leaves();
+        let survivor = if split.first.is_empty_leaf() {
+            &mut split.second
+        } else if split.second.is_empty_leaf() {
+            &mut split.first
+        } else {
+            return;
+        };
+        *self = std::mem::replace(survivor, DockNode::tabs([]));
+    }
+
     /// True when nothing under this node takes any space.
     pub fn is_collapsed(&self) -> bool {
         match self {
@@ -254,6 +280,41 @@ impl DockNode {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    fn tabs(node: &DockNode) -> Vec<TabId> {
+        let mut out = Vec::new();
+        node.collect_tabs(&mut out);
+        out
+    }
+
+    #[test]
+    fn empty_leaves_go_and_the_strip_stays() {
+        let mut strip = Leaf::new(vec![], 0);
+        strip.strip = true;
+        let mut tree = DockNode::split_h(
+            0.5,
+            DockNode::split_v(0.5, DockNode::tabs([]), DockNode::leaf("a")),
+            DockNode::split_v(0.5, DockNode::Leaf(strip), DockNode::tabs([])),
+        );
+        tree.prune_empty_leaves();
+        let DockNode::Split(split) = &tree else {
+            panic!("the strip and `a` stay, got {tree:?}")
+        };
+        assert_eq!(tabs(&split.first), ["a"]);
+        assert!(matches!(&*split.second, DockNode::Leaf(leaf) if leaf.strip));
+    }
+
+    #[test]
+    fn a_tree_of_empty_leaves_is_one_empty_leaf() {
+        let mut tree = DockNode::split_h(0.5, DockNode::tabs([]), DockNode::tabs([]));
+        tree.prune_empty_leaves();
+        assert!(tree.is_empty_leaf());
     }
 }
 

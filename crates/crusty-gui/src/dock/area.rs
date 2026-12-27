@@ -115,9 +115,9 @@ pub struct DetachedTab {
 /// trailing widgets (e.g. a "+" new-tab button) after the last tab.
 #[derive(Clone)]
 pub struct TabBarSlot {
-    /// First tab of the leaf, identifying which leaf this bar belongs to
-    /// ([`STRIP`](crate::dock::STRIP) for a strip with no tabs).
-    pub anchor: TabId,
+    /// First tab of the leaf, identifying which leaf this bar belongs to.
+    /// `None` for the [`Leaf::strip`] while it has no tabs.
+    pub anchor: Option<TabId>,
     /// The bar of the [`Leaf::strip`].
     pub strip: bool,
     /// X just past the last tab — where a trailing widget should start.
@@ -156,7 +156,7 @@ struct LayoutOpts<'t> {
     dirty_color: Color,
     min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
-    can_join: Option<&'t dyn Fn(&str, &str) -> bool>,
+    can_join: Option<&'t dyn Fn(&str, Option<&str>) -> bool>,
 }
 
 impl LayoutOpts<'_> {
@@ -179,8 +179,10 @@ impl LayoutOpts<'_> {
         })
     }
 
-    fn joins(&self, carried: &str, anchor: &str) -> bool {
-        self.can_join.is_none_or(|can| can(carried, anchor))
+    /// True when `carried` may be a tab of `leaf` ([`DockArea::can_join`]).
+    fn joins(&self, carried: &str, leaf: &Leaf) -> bool {
+        let first = leaf.tabs.first().map(String::as_str);
+        self.can_join.is_none_or(|can| can(carried, first))
     }
 
     fn title<'a>(&'a self, tab: &'a str) -> &'a str {
@@ -240,7 +242,7 @@ pub struct DockArea<'a> {
     dirty_color: Color,
     min_panel_width: Option<&'a dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
-    can_join: Option<&'a dyn Fn(&str, &str) -> bool>,
+    can_join: Option<&'a dyn Fn(&str, Option<&str>) -> bool>,
 }
 
 impl<'a> DockArea<'a> {
@@ -272,10 +274,10 @@ impl<'a> DockArea<'a> {
     }
 
     /// Which tabs may share a leaf: asked with the carried tab and the first
-    /// tab of the leaf under it ([`STRIP`](crate::dock::STRIP) for a strip
-    /// with no tabs). Where they may not, the tab can still be dropped beside
-    /// the leaf. Every tab may join any leaf by default.
-    pub fn can_join(mut self, can: &'a dyn Fn(&str, &str) -> bool) -> Self {
+    /// tab of the leaf under it, `None` for the [`Leaf::strip`] while it has
+    /// no tabs. Where they may not, the tab can still be dropped beside the
+    /// leaf. Every tab may join any leaf by default.
+    pub fn can_join(mut self, can: &'a dyn Fn(&str, Option<&str>) -> bool) -> Self {
         self.can_join = Some(can);
         self
     }
@@ -362,7 +364,7 @@ impl<'a> DockArea<'a> {
     {
         let mut response = DockResponse::default();
         // The host skips empty windows, so this only guards stray callers.
-        if is_empty_leaf(self.root) {
+        if self.root.is_empty_leaf() {
             return response;
         }
         // With every leaf folded away there would be nothing left to click.
@@ -455,7 +457,7 @@ impl<'a> DockArea<'a> {
                 //   • center button  → dock as a tab into the leaf
                 //   • leaf body      → float (becomes its own window)
                 // The two that dock it as a tab only where it may join.
-                let joins = opts.joins(&ext.tab_id, &anchor);
+                let joins = opts.joins(&ext.tab_id, leaf);
                 let tab_bar_rect = opts.tab_bar(leaf, leaf_rect);
                 let in_tab_bar = tab_bar_rect.contains(ext.pointer);
                 let over_tab_bar = in_tab_bar && joins;
@@ -662,7 +664,7 @@ fn record_drop_targets(
     let Some(anchor) = leaf.anchor() else {
         return;
     };
-    let joins = opts.joins(carried, anchor);
+    let joins = opts.joins(carried, leaf);
     let bar = opts.tab_bar(leaf, rect);
     let below = match opts.strip_of(leaf) {
         Some(_) => rect.min.y,
@@ -805,9 +807,9 @@ fn show_leaf<F>(
         ctx.paint.push(PaintCmd::PopClip);
         // Where the tabs end, so the host can place trailing widgets (e.g. a
         // "+" new-tab button) in the leftover bar space.
-        if let Some(anchor) = leaf.anchor() {
+        if leaf.anchor().is_some() {
             response.tab_bar_slots.push(TabBarSlot {
-                anchor: anchor.to_string(),
+                anchor: leaf.tabs.first().cloned(),
                 strip: leaf.strip,
                 end_x,
                 bar_rect: tab_bar,
@@ -1539,7 +1541,7 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
                     false
                 }
             };
-            if removed_first && is_empty_leaf(node_first(node)) {
+            if removed_first && node_first(node).is_empty_leaf() {
                 collapse_to(node, true);
                 return true;
             }
@@ -1553,7 +1555,7 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
                     false
                 }
             };
-            if removed_second && is_empty_leaf(node_second(node)) {
+            if removed_second && node_second(node).is_empty_leaf() {
                 collapse_to(node, false);
             }
             removed_second
@@ -1580,10 +1582,6 @@ fn node_second(n: &DockNode) -> &DockNode {
         DockNode::Split(s) => &s.second,
         DockNode::Leaf(_) => n,
     }
-}
-
-fn is_empty_leaf(n: &DockNode) -> bool {
-    matches!(n, DockNode::Leaf(l) if l.tabs.is_empty() && !l.strip)
 }
 
 /// Replace a Split node with one of its children — used after removing
