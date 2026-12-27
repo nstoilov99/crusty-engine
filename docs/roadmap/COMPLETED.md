@@ -4744,6 +4744,13 @@ that deleted them.
 | GPU shadow | 0.033, 0.033 | 0.017, 0.017 | 0.017, 0.017 |
 | GPU cull | none | 0.015, 0.015 | 0.016, 0.015 |
 
+**Small scenes got slower,** by more than the 5% (10% at p99) that `bench --check`
+allows: the culling and two synchronisation steps cost a fixed amount. Recording
+takes up to 0.036 ms more per frame (`bench_empty`, 25%), the whole GPU 0.011 in
+the greybox scene (7%) and 0.035 in `crowd` (3%). The owner accepted that on
+2026-12-27, and `benchmarks/baseline-5080.json` holds the new times, measured at
+`3e12e0a`.
+
 **Decisions**
 
 - **The host names the shot, the renderer decides.** `Shot` holds a number that
@@ -4751,6 +4758,9 @@ that deleted them.
   message to the render thread that could be lost with a packet.
 - **An instance finds its last one by entity, bones and mesh,** in a table by
   entity id, not a hash map: every instance looks, every frame.
+- **The streaming fly-through may fly three times,** each in a new world, and one
+  flight has to stay within the limits, which are the same. One frame in one
+  flight lost its core on CI three times. The owner approved it on 2026-12-27.
 - **Velocity is 0 where nothing was drawn,** also while the camera turns. Whoever
   reads the target rebuilds that motion from the camera.
 
