@@ -1,0 +1,35 @@
+# Once a week: has a dependency got a security or soundness advisory?
+# Not a job of ci.yml, because a new advisory would turn a PR red that has
+# nothing to do with it.
+name: Advisories
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: 0.22.3
+      SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cargo-deny
+        run: |
+          name=cargo-deny-$VERSION-x86_64-unknown-linux-musl
+          curl -sSfL -o "$RUNNER_TEMP/deny.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/deny.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Check the lockfiles
+        run: bash scripts/check_advisories.sh
