@@ -422,9 +422,10 @@ impl EditorCamera {
         self.position = self.target + side * self.orbit_distance;
     }
 
-    /// Rotate the camera view direction. A positive pitch looks up.
+    /// Rotate the camera view direction. A positive yaw turns left, which is
+    /// against the left-handed axes, and a positive pitch looks up.
     fn rotate_view(&mut self, yaw: f32, pitch: f32) {
-        let direction = Quat::from_axis_angle(self.up, yaw) * (self.target - self.position);
+        let direction = Quat::from_axis_angle(self.up, -yaw) * (self.target - self.position);
         let distance = direction.length();
 
         // Never past vertical: the picture would turn over.
@@ -476,6 +477,30 @@ mod tests {
             assert!((now - distance).abs() < 1e-4);
             assert!(camera.view_matrix().is_finite());
         }
+    }
+
+    #[test]
+    fn the_view_follows_the_mouse() {
+        let moved = |x, y, look_drag| {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            let (forward, right) = (camera.forward(), camera.right());
+            let mut input = InputManager::new();
+            input.handle_mouse_move(0.0, 0.0);
+            input.clear_transient_state();
+            input.handle_mouse_move(x, y);
+            if look_drag {
+                camera.process_look_drag_mode(&input, 0.0, 1.0);
+            } else {
+                camera.process_fly_mode(&input, 0.0, 1.0);
+            }
+            let now = camera.forward();
+            (now.dot(right), now.z - forward.z)
+        };
+        assert!(moved(20.0, 0.0, false).0 > 0.01, "right");
+        assert!(moved(-20.0, 0.0, false).0 < -0.01, "left");
+        assert!(moved(0.0, 20.0, false).1 < -0.01, "down");
+        assert!(moved(0.0, -20.0, false).1 > 0.01, "up");
+        assert!(moved(20.0, 0.0, true).0 > 0.01, "right, with LMB");
     }
 
     #[test]
