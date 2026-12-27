@@ -8,7 +8,9 @@ mod common;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::physics::{Collider, RigidBody};
-use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string, Prefab};
+use rust_engine::engine::scene::{
+    load_scene_from_string, serialize_entity_to_string, serialize_scene_to_string, Prefab,
+};
 
 use common::assert_approx_eq;
 
@@ -183,6 +185,33 @@ fn point_light_roundtrip() {
         common::assert_approx_eq(light.intensity, 5.0, 0.01);
         common::assert_approx_eq(light.radius, 20.0, 0.01);
     }
+}
+
+#[test]
+fn a_spot_light_survives_scenes_and_prefabs() {
+    let light = SpotLight {
+        color: glam::Vec3::new(1.0, 0.5, 0.25),
+        intensity: 5.0,
+        radius: 20.0,
+        inner_angle: 12.5,
+        outer_angle: 60.0,
+        falloff: LightFalloff::InverseSquare,
+    };
+    let mut world = hecs::World::new();
+    let entity = world.spawn((
+        Name::new("Spot"),
+        EntityGuid::new(),
+        Transform::default(),
+        light,
+    ));
+
+    let mut loaded = roundtrip(&world, &[entity]);
+    let template = serialize_entity_to_string(&world, entity).expect("a template");
+    let prefab = format!(r#"(name: "Spot", description: "", template: {template})"#);
+    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
+    prefab.instantiate(&mut loaded);
+    let lights: Vec<_> = loaded.query::<&SpotLight>().iter().map(|e| *e.1).collect();
+    assert_eq!(lights, [light; 2]);
 }
 
 #[test]

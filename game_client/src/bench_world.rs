@@ -8,9 +8,7 @@
 
 use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::assets::model_loader::change_vertex_basis;
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
-use rust_engine::engine::math::axes::FROM_Y_UP;
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::run_seed::splitmix64;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -65,7 +63,7 @@ pub fn spawn(
     n: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
-        let (vertices, indices) = game_mesh(mesh);
+        let (vertices, indices) = build_mesh(mesh);
         assets.add_procedural_mesh(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
     spawn_instances(world, n);
@@ -93,7 +91,7 @@ fn spawn_instances(world: &mut hecs::World, n: usize) {
         let position = Vec3::new(
             first + (i % side) as f32 * CELL + random.sixteenths(-0.5, 16),
             first + (i / side) as f32 * CELL + random.sixteenths(-0.5, 16),
-            half_size(mesh).y * scale,
+            half_size(mesh).z * scale,
         );
         world.spawn((
             Transform::new(position)
@@ -108,19 +106,11 @@ fn spawn_instances(world: &mut hecs::World, n: usize) {
     }
 }
 
-/// Half a box's size in metres, in the axes of a mesh (Y is up).
+/// Half a box's size in metres.
 fn half_size(mesh: u64) -> Vec3 {
     let mut random = Random::new(mesh);
-    let mut side = || random.sixteenths(0.25, 12);
-    Vec3::new(side(), side(), side())
-}
-
-/// [`build_mesh`] in the game's axes. The old renderer was measured with meshes
-/// whose Y is up and Z points back, and a test holds them to the bit.
-fn game_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
-    let (mut vertices, indices) = build_mesh(mesh);
-    change_vertex_basis(&mut vertices, FROM_Y_UP);
-    (vertices, indices)
+    let [y, z, x] = [(); 3].map(|()| random.sixteenths(0.25, 12));
+    Vec3::new(x, y, z)
 }
 
 /// A box of 12 to 192 triangles, 36 on average.
@@ -135,14 +125,14 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
     };
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for (normal, tangent) in [
-        (Vec3::Z, Vec3::X),
-        (Vec3::NEG_Z, Vec3::NEG_X),
-        (Vec3::X, Vec3::NEG_Z),
-        (Vec3::NEG_X, Vec3::Z),
+        (Vec3::NEG_X, Vec3::Y),
+        (Vec3::X, Vec3::NEG_Y),
         (Vec3::Y, Vec3::X),
-        (Vec3::NEG_Y, Vec3::X),
+        (Vec3::NEG_Y, Vec3::NEG_X),
+        (Vec3::Z, Vec3::Y),
+        (Vec3::NEG_Z, Vec3::Y),
     ] {
-        let up = normal.cross(tangent);
+        let up = tangent.cross(normal);
         let first = vertices.len() as u32;
         for row in 0..=squares {
             for column in 0..=squares {
@@ -155,7 +145,7 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
                     position: (corner * half).to_array(),
                     normal: normal.to_array(),
                     uv: [u, v],
-                    tangent: tangent.extend(1.0).to_array(),
+                    tangent: tangent.extend(-1.0).to_array(),
                     ..Default::default()
                 });
             }
@@ -235,14 +225,14 @@ mod tests {
             turn.iter().for_each(|x| add(&x.to_bits().to_le_bytes()));
         }
         let hash = fnv1a_64(&bytes);
-        assert_eq!(hash, 0xf539_b0ec_d8c3_e881, "{hash:#x}");
+        assert_eq!(hash, 0x070e_bbbf_a0de_25e9, "{hash:#x}");
     }
 
     #[test]
     fn meshes_are_closed_boxes_with_few_triangles() {
         let mut triangles = 0;
         for mesh in 0..MESHES {
-            let (vertices, indices) = game_mesh(mesh);
+            let (vertices, indices) = build_mesh(mesh);
             triangles += indices.len() / 3;
             for corners in indices.as_chunks::<3>().0 {
                 let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
@@ -263,7 +253,7 @@ mod tests {
             pairs.insert((m.mesh_path.clone(), m.material_paths[0].clone()));
             let mesh = m.mesh_path["bench/".len()..].parse().expect("a number");
             // As wide as its longer side, whichever way it is turned.
-            let half = half_size(mesh).x.max(half_size(mesh).z) * t.scale.x;
+            let half = half_size(mesh).x.max(half_size(mesh).y) * t.scale.x;
             boxes.push((t.position.truncate(), half));
         }
         assert!(pairs.len() > 990, "{} batches", pairs.len());
@@ -291,7 +281,7 @@ mod tests {
             cache.propagate(&mut world);
             let boxes: HashMap<_, _> = (0..MESHES)
                 .map(|mesh| {
-                    let corners = game_mesh(mesh)
+                    let corners = build_mesh(mesh)
                         .0
                         .into_iter()
                         .map(|v| Vec3::from(v.position));

@@ -258,6 +258,36 @@ impl Default for PointLight {
     }
 }
 
+/// Spot light component. It shines along the entity's forward axis (+X).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotLight {
+    #[serde(with = "vec3_serde")]
+    pub color: Vec3,
+    pub intensity: f32,
+    /// How far it reaches, in metres.
+    pub radius: f32,
+    /// In degrees from the axis: the light is full inside the inner angle and ends
+    /// at the outer one.
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+    /// Attenuation falloff model
+    pub falloff: LightFalloff,
+}
+
+impl Default for SpotLight {
+    fn default() -> Self {
+        Self {
+            color: Vec3::ONE,
+            intensity: 1.0,
+            radius: 10.0,
+            inner_angle: 30.0,
+            outer_angle: 45.0,
+            falloff: LightFalloff::default(),
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }

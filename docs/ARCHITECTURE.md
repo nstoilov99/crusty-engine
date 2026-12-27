@@ -269,6 +269,7 @@ them where the plugin registers it.
 | `Camera` | Camera parameters (FOV, near, far) |
 | `DirectionalLight` | Sun-like light |
 | `PointLight` | Local light source |
+| `SpotLight` | Cone of light along the entity's forward axis |
 | `RigidBody` | Physics body |
 | `Collider` | Physics collision shape |
 

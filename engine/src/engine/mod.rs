@@ -74,9 +74,7 @@ pub use input::{
 };
 pub use physics::{Collider, ColliderShape, PhysicsWorld, RigidBody, RigidBodyType, Velocity};
 pub use rendering::common::*; // Renderer, framebuffer functions, etc.
-pub use rendering::rendering_3d::{
-    create_cube, create_plane, AmbientLight, DirectionalLight, GpuMesh, MeshManager, PointLight,
-};
+pub use rendering::rendering_3d::{create_cube, create_plane, GpuMesh, MeshManager};
 pub use scene::*;
 pub use utils::*; // GameLoop
 
