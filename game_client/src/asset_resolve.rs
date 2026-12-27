@@ -318,7 +318,11 @@ mod material_tests {
     fn a_missing_texture_is_the_fallback_and_is_waited_for() {
         let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
             Ok(renderer) => renderer,
-            Err(e) => return eprintln!("skipping: {e}"),
+            Err(e) => {
+                let required = std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some();
+                assert!(!required, "CRUSTY_REQUIRE_GPU_TESTS is set, but: {e}");
+                return eprintln!("skipping: {e}");
+            }
         };
         let asset_manager = AssetManager::new(&renderer.gpu);
         let view = || {

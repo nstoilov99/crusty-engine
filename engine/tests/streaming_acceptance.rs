@@ -25,9 +25,21 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
+/// `None` without a Vulkan device. The local gate and CI set
+/// `CRUSTY_REQUIRE_GPU_TESTS`: there the test fails instead.
+fn headless_renderer() -> Option<Renderer> {
+    let why = match Renderer::new_headless([64, 48], false) {
+        Ok(renderer) => return Some(renderer),
+        Err(why) => why,
+    };
+    let required = std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some();
+    assert!(!required, "CRUSTY_REQUIRE_GPU_TESTS is set, but: {why}");
+    eprintln!("skipping: {why}");
+    None
+}
+
 fn headless_geometry() -> Option<Arc<GeometryStore>> {
-    let renderer = Renderer::new_headless([64, 48], false).ok()?;
-    Some(renderer.gpu.geometry.clone())
+    Some(headless_renderer()?.gpu.geometry.clone())
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -163,7 +175,6 @@ impl Harness {
 fn synchronous_streaming_finishes_inside_one_update() {
     init_content();
     let Some(geometry) = headless_geometry() else {
-        eprintln!("skipping: no Vulkan device");
         return;
     };
     let mut h = Harness::new(geometry);
@@ -307,7 +318,6 @@ fn streamed_collision_matches_full_load() {
 fn streamed_cell_guids_stable_across_reload() {
     init_content();
     let Some(geometry) = headless_geometry() else {
-        eprintln!("skipping: no Vulkan device");
         return;
     };
     let mut h = Harness::new(geometry);
@@ -379,7 +389,6 @@ fn flythrough_streaming_stays_within_budget() {
     const FLIGHTS: usize = 3;
     for flight in 1..=FLIGHTS {
         let Some(geometry) = headless_geometry() else {
-            eprintln!("skipping: no Vulkan device");
             return;
         };
         let (worst, fly, base) = fly_across(Harness::new(geometry));
@@ -457,12 +466,8 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
 
     const SIZE: [u32; 2] = [64, 48];
     init_content();
-    let renderer = match Renderer::new_headless(SIZE, false) {
-        Ok(renderer) => renderer,
-        Err(e) => {
-            eprintln!("skipping: {e}");
-            return;
-        }
+    let Some(renderer) = headless_renderer() else {
+        return;
     };
     let mut skinning =
         SkinningBackend::new(renderer.gpu.memory_allocator.clone()).expect("the rings");

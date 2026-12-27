@@ -66,15 +66,18 @@ pub struct Harness {
 }
 
 /// Build a [`Harness`], or return from the test when this machine has no usable
-/// Vulkan device (GitHub's Windows runners have no ICD). Linux CI installs Mesa's
-/// lavapipe, so the GPU-backed tests still run for real there and on the build
-/// server; locally every dev machine has a GPU.
+/// Vulkan device. The local gate and CI set `CRUSTY_REQUIRE_GPU_TESTS`: there the
+/// test fails instead.
 #[macro_export]
 macro_rules! harness_or_skip {
     ($size:expr) => {
         match $crate::common::Harness::try_new($size) {
             Some(h) => h,
             None => {
+                assert!(
+                    std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_none(),
+                    "CRUSTY_REQUIRE_GPU_TESTS is set, but there is no Vulkan device"
+                );
                 eprintln!("skipping: no Vulkan device available on this machine");
                 return;
             }

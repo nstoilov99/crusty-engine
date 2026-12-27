@@ -170,37 +170,15 @@ mod tests {
     use vulkano::format::Format;
     use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 
-    /// `None` when the host has no Vulkan driver (hosted Windows runners).
+    /// One that nothing else allocates from.
     fn try_allocator() -> Option<Arc<GpuAllocator>> {
-        use vulkano::device::{DeviceCreateInfo, QueueCreateInfo, QueueFlags};
-        use vulkano::instance::{Instance, InstanceCreateInfo};
-
-        let library = vulkano::VulkanLibrary::new().ok()?;
-        let instance = Instance::new(library, InstanceCreateInfo::default()).ok()?;
-        let physical = instance.enumerate_physical_devices().ok()?.next()?;
-        let queue_family_index = physical
-            .queue_family_properties()
-            .iter()
-            .position(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))?
-            as u32;
-        let (device, _queues) = Device::new(
-            physical,
-            DeviceCreateInfo {
-                queue_create_infos: vec![QueueCreateInfo {
-                    queue_family_index,
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-        )
-        .ok()?;
-        Some(Arc::new(GpuAllocator::new_default(device)))
+        let gpu = super::super::GpuContext::for_tests()?;
+        Some(Arc::new(GpuAllocator::new_default(gpu.device.clone())))
     }
 
     #[test]
     fn counts_what_was_asked_for_and_forgets_it_when_freed() {
         let Some(allocator) = try_allocator() else {
-            eprintln!("skipping: no Vulkan driver available");
             return;
         };
         assert_eq!(allocator.live_bytes(), 0);

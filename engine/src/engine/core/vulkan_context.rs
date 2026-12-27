@@ -130,6 +130,7 @@ mod tests {
     use super::*;
     use crate::engine::core::device_caps::REQUIRED;
     use crate::engine::core::{create_logical_device, select_physical_device};
+    use crate::engine::rendering::common::gpu_context::skip_device_test;
 
     /// `--validate` must notice a real mistake. Skips where the layer is not
     /// installed; the Linux CI job installs it.
@@ -139,16 +140,13 @@ mod tests {
             headless: true,
             validate: true,
         };
-        let Ok(vulkan) = VulkanContext::new("validation test", options) else {
-            eprintln!("skipping: no Vulkan driver or no validation layer");
-            return;
+        let vulkan = match VulkanContext::new("validation test", options) {
+            Ok(vulkan) => vulkan,
+            Err(e) => return skip_device_test(e),
         };
         let physical_device = match select_physical_device(vulkan.instance.clone(), None) {
             Ok(device) => device,
-            Err(e) => {
-                eprintln!("skipping: {e}");
-                return;
-            }
+            Err(e) => return skip_device_test(e),
         };
         let device = create_logical_device(physical_device, None)
             .expect("device")
