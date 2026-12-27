@@ -14,26 +14,29 @@
 ## Critical: Coordinate System
 
 ```
-Game World (Z-up)          Vulkan Render (Y-up)
-      Z (Up/Blue)                Y (Up)
-      |                          |
-      |                          |
-      +------ Y (Right/Green)    +------ X (Right)
-     /                          /
-    X (Forward/Red)           -Z (Forward)
+      Z (Up/Blue)
+      |
+      |
+      +------ Y (Right/Green)
+     /
+    X (Forward/Red)
 ```
 
-**Conversion**: All game logic uses Z-up. The `render_adapter` module converts to Y-up at render time.
+**One set of axes everywhere**: game logic, physics, animation, meshes in memory,
+`FramePacket` and shaders. Nothing converts at render time. The axes are
+**left-handed**, so glam's right-handed `look_at_rh`/`look_to_rh` mirror the
+picture: build a view with `camera::view_matrix`.
 
-- Use `local_matrix_zup()` for hierarchy composition
-- Use `model_matrix()` or `world_matrix_to_render()` for rendering
+- Models are turned into these axes once, when they load (`assets::model_loader`)
+- Compose hierarchies with `Transform::local_matrix()`; draw with
+  `TransformCache::get_world()`
 - Gizmo colors: X=Red, Y=Green, Z=Blue
 
 ## Before Making Changes
 
 1. **Read relevant docs** in `docs/` folder for the subsystem you're modifying
 2. **Check existing patterns** in similar files
-3. **Maintain Z-up convention** - never mix coordinate systems
+3. **Maintain the Z-up convention** - there is no second coordinate system
 4. **Run the local gate.** Before each commit: `pwsh scripts/ci_local.ps1 -Quick` (or `bash scripts/ci_local.sh --quick`) — fmt + clippy `-D warnings` on both feature sets. Before a merge: the full script, which mirrors CI, on Linux and on Windows. CI itself runs only for the `run-ci` label (`ROADMAP.md` ▸ Merge policy and PR evidence)
 5. **Prove visual and editor work with the harness.** It needs no GPU and no screen on Linux: both commands build the client themselves, and `smoke` starts its own virtual display.
 
@@ -67,7 +70,7 @@ Game World (Z-up)          Vulkan Render (Y-up)
 ### Don't
 - Use `unwrap()` in production code (use `?` or handle errors)
 - Use `Box<dyn Component>` in ECS (type-safe storage only)
-- Mix coordinate systems (Z-up for logic, Y-up only for Vulkan)
+- Convert between axes outside model loading, or use a right-handed view matrix
 - Add behavior to components (put logic in systems)
 
 ## Module Overview
@@ -81,7 +84,6 @@ src/engine/
 ├── physics/     # Rapier 3D integration
 ├── assets/      # Asset loading and management
 ├── gui/         # crusty-gui integration (main-thread layout / render-thread seam)
-├── adapters/    # Coordinate conversion (Z-up ↔ Y-up)
 └── camera/      # Camera systems
 ```
 
@@ -173,7 +175,7 @@ in `ROADMAP.md` ▸ Status board, finished tasks (with deferred ledgers) in
 ## Patched Dependencies
 
 These crates are forked/patched in `crates/`:
-- `transform-gizmo` - Modified for Z-up coordinate system
+- `transform-gizmo` - Modified for Z-up; goes away with our own gizmo (CRU-98)
 - `emath` - only remains as a dependency of the `transform-gizmo` fork (egui itself is gone)
 
 ## Code style

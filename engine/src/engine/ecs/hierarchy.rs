@@ -214,20 +214,13 @@ pub fn despawn_recursive(world: &mut World, entity: Entity) {
     let _ = world.despawn(entity);
 }
 
-/// Calculate world transform for an entity in Z-up space (recursive up the hierarchy).
+/// Calculate world transform for an entity (recursive up the hierarchy).
 ///
-/// Returns the composed world matrix in the game's native Z-up coordinate system.
 /// This correctly handles non-uniform scaling combined with rotation in hierarchies.
-///
-/// For rendering, convert the result using `render_adapter::world_matrix_to_render()`:
-/// ```ignore
-/// let world_zup = get_world_transform(world, entity);
-/// let render_matrix = render_adapter::world_matrix_to_render(&world_zup);
-/// ```
 pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
     let local_transform = world
         .get::<&Transform>(entity)
-        .map(|t| t.local_matrix_zup())
+        .map(|t| t.local_matrix())
         .unwrap_or(Mat4::IDENTITY);
 
     // Check for parent
@@ -245,14 +238,8 @@ pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
 /// hierarchy top-down and compute every entity's world-space matrix.  All
 /// downstream consumers (mesh submission, camera sync, editor gizmos) then
 /// read from the cache with zero recursion.
-///
-/// Stores both Z-up world matrices and Y-up render matrices to avoid
-/// recomputation each frame.
 pub struct TransformCache {
-    /// World transforms in Z-up space (for game logic, physics)
     world_cache: HashMap<Entity, Mat4>,
-    /// Render transforms in Y-up space (for GPU submission)
-    render_cache: HashMap<Entity, Mat4>,
     /// When true, the next propagation must be a full rebuild
     /// (set on spawn, despawn, reparent, scene load, play-mode transitions).
     needs_full: bool,
@@ -262,7 +249,6 @@ impl TransformCache {
     pub fn new() -> Self {
         Self {
             world_cache: HashMap::new(),
-            render_cache: HashMap::new(),
             needs_full: true, // first propagation must be full
         }
     }
@@ -321,7 +307,6 @@ impl TransformCache {
 
     fn propagate_full_inner(&mut self, world: &World) {
         self.world_cache.clear();
-        self.render_cache.clear();
 
         // Seed with all root entities (no Parent component).
         let mut queue: Vec<(Entity, Mat4)> = Vec::new();
@@ -334,12 +319,9 @@ impl TransformCache {
             if !entities_with_parents.contains(&entity) {
                 let local = world
                     .get::<&Transform>(entity)
-                    .map(|t| t.local_matrix_zup())
+                    .map(|t| t.local_matrix())
                     .unwrap_or(Mat4::IDENTITY);
                 self.world_cache.insert(entity, local);
-                let render =
-                    crate::engine::adapters::render_adapter::world_matrix_to_render(&local);
-                self.render_cache.insert(entity, render);
                 queue.push((entity, local));
             }
         }
@@ -358,13 +340,10 @@ impl TransformCache {
             for child in children {
                 let local = world
                     .get::<&Transform>(child)
-                    .map(|t| t.local_matrix_zup())
+                    .map(|t| t.local_matrix())
                     .unwrap_or(Mat4::IDENTITY);
                 let child_world = parent_world * local;
                 self.world_cache.insert(child, child_world);
-                let render =
-                    crate::engine::adapters::render_adapter::world_matrix_to_render(&child_world);
-                self.render_cache.insert(child, render);
                 queue.push((child, child_world));
             }
         }
@@ -416,13 +395,10 @@ impl TransformCache {
 
             let local = world
                 .get::<&Transform>(root)
-                .map(|t| t.local_matrix_zup())
+                .map(|t| t.local_matrix())
                 .unwrap_or(Mat4::IDENTITY);
             let root_world = parent_world * local;
             self.world_cache.insert(root, root_world);
-            let render =
-                crate::engine::adapters::render_adapter::world_matrix_to_render(&root_world);
-            self.render_cache.insert(root, render);
 
             // BFS children
             let mut queue: Vec<(Entity, Mat4)> = vec![(root, root_world)];
@@ -439,36 +415,21 @@ impl TransformCache {
                 for child in children {
                     let child_local = world
                         .get::<&Transform>(child)
-                        .map(|t| t.local_matrix_zup())
+                        .map(|t| t.local_matrix())
                         .unwrap_or(Mat4::IDENTITY);
                     let child_world = pw * child_local;
                     self.world_cache.insert(child, child_world);
-                    let child_render =
-                        crate::engine::adapters::render_adapter::world_matrix_to_render(
-                            &child_world,
-                        );
-                    self.render_cache.insert(child, child_render);
                     queue.push((child, child_world));
                 }
             }
         }
     }
 
-    /// Get cached world transform in Z-up space.
+    /// Get cached world transform.
     ///
     /// Returns identity if the entity was not seen during [`propagate`].
     pub fn get_world(&self, entity: Entity) -> Mat4 {
         self.world_cache
-            .get(&entity)
-            .copied()
-            .unwrap_or(Mat4::IDENTITY)
-    }
-
-    /// Get cached render transform in Y-up space.
-    ///
-    /// Returns identity if the entity was not seen during [`propagate`].
-    pub fn get_render(&self, entity: Entity) -> Mat4 {
-        self.render_cache
             .get(&entity)
             .copied()
             .unwrap_or(Mat4::IDENTITY)

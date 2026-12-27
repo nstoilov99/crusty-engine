@@ -1,4 +1,4 @@
-//! Per-cell terrain mesh emission (RMSH, Y-up render-local convention).
+//! Per-cell terrain mesh emission (RMSH).
 //!
 //! Cell (cx, cy) covers world `[cx·64, (cx+1)·64) × [cy·64, (cy+1)·64)` with
 //! 33×33 vertices on the integer global grid — vertex (i, j) is global sample
@@ -9,7 +9,6 @@
 use glam::Vec3;
 use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
-use rust_engine::engine::utils::coords::convert_position_zup_to_yup;
 
 use crate::height::height_at;
 use crate::params::{CELL_QUADS, SPACING};
@@ -25,9 +24,9 @@ pub fn cell_mesh_path(cx: i32, cy: i32) -> String {
     format!("models/greybox/{}.mesh", cell_mesh_name(cx, cy))
 }
 
-/// Terrain normal (Z-up) from central differences on the global grid —
+/// Terrain normal from central differences on the global grid —
 /// neighbor cells sample the same integers, so seam normals match too.
-fn normal_zup(gx: i32, gy: i32) -> Vec3 {
+fn normal(gx: i32, gy: i32) -> Vec3 {
     let dx = (height_at(gx + 1, gy) - height_at(gx - 1, gy)) / (2.0 * SPACING);
     let dy = (height_at(gx, gy + 1) - height_at(gx, gy - 1)) / (2.0 * SPACING);
     Vec3::new(-dx, -dy, 1.0).normalize()
@@ -43,22 +42,20 @@ pub fn cell_model(cx: i32, cy: i32) -> Model {
         for i in 0..VERTS {
             let gx = cx * CELL_QUADS + i;
             let gy = cy * CELL_QUADS + j;
-            let pos_zup = Vec3::new(gx as f32 * SPACING, gy as f32 * SPACING, height_at(gx, gy));
-            let p = convert_position_zup_to_yup(pos_zup);
-            let n = convert_position_zup_to_yup(normal_zup(gx, gy));
+            let p = Vec3::new(gx as f32 * SPACING, gy as f32 * SPACING, height_at(gx, gy));
+            let n = normal(gx, gy);
             min = min.min(p);
             max = max.max(p);
             vertices.push(Vertex3D {
                 position: p.to_array(),
                 normal: n.to_array(),
                 uv: [i as f32 / CELL_QUADS as f32, j as f32 / CELL_QUADS as f32],
-                tangent: [1.0, 0.0, 0.0, 1.0],
+                tangent: [0.0, 1.0, 0.0, -1.0],
                 ..Default::default()
             });
         }
     }
 
-    // Same winding relationship as the engine's up-facing Plane primitive.
     let idx = |i: i32, j: i32| (j * VERTS + i) as u32;
     let mut indices = Vec::with_capacity((CELL_QUADS * CELL_QUADS * 6) as usize);
     for j in 0..CELL_QUADS {
@@ -143,10 +140,6 @@ mod tests {
         let m = cell_model(-4, -4);
         // First vertex is global sample (-128, -128) → world (-256, -256, h).
         let p = m.meshes[0].vertices[0].position;
-        let zup = rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-            glam::Vec3::from_array(p),
-        );
-        assert_eq!(zup.x, -256.0);
-        assert_eq!(zup.y, -256.0);
+        assert_eq!(p[..2], [-256.0, -256.0]);
     }
 }

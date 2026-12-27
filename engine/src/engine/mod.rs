@@ -38,9 +38,6 @@ pub mod collision;
 // World streaming: zone & chunk lifecycle (M4)
 pub mod world;
 
-// Coordinate system adapters (Z-up ↔ Y-up conversion)
-pub mod adapters;
-
 // Editor systems and UI panels (editor only)
 #[cfg(feature = "editor")]
 pub mod editor;
@@ -81,7 +78,7 @@ pub use rendering::rendering_3d::{
     create_cube, create_plane, AmbientLight, DirectionalLight, GpuMesh, MeshManager, PointLight,
 };
 pub use scene::*;
-pub use utils::*; // GameLoop, coords functions
+pub use utils::*; // GameLoop
 
 // Commonly used external types (optional, for convenience)
 pub use glam::{Mat4, Vec2, Vec3};

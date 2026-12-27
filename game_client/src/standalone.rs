@@ -4,7 +4,6 @@
 
 use super::{game_setup, render_loop};
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
@@ -604,10 +603,10 @@ impl StandaloneApp {
             if !camera.active {
                 continue;
             }
-            let render_mat = cache.get_render(entity);
+            let world = cache.get_world(entity);
 
-            let pos = render_mat.w_axis.truncate();
-            let forward = -render_mat.z_axis.truncate();
+            let pos = world.w_axis.truncate();
+            let forward = world.x_axis.truncate();
 
             renderer.camera_3d.position = pos;
             renderer.camera_3d.target = pos + forward;
@@ -664,7 +663,7 @@ impl StandaloneApp {
         }
 
         // Task 41.5 P4: the previous frame's camera feeds animation
-        // significance bucketing (Y-up render space, the same camera the
+        // significance bucketing (the same camera the
         // mesh path culls with; absent ⇒ machines evaluate at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
@@ -694,11 +693,7 @@ impl StandaloneApp {
             .net
             .as_ref()
             .and_then(|n| n.local_pos())
-            .unwrap_or_else(|| {
-                rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-                    self.renderer.camera_3d.position,
-                )
-            });
+            .unwrap_or(self.renderer.camera_3d.position);
         let travel = self.smoke.as_ref().map(|smoke| smoke.travel());
         let center = center + travel.unwrap_or_default();
         let geometry = self.renderer.gpu.geometry.clone();
@@ -831,9 +826,8 @@ impl StandaloneApp {
         };
         if let Some((path, dt)) = &self.camera_path {
             let (from, to) = path.at(self.frame_number as f32 * dt);
-            let to_render = |p: glam::Vec3| render_adapter::position_to_render(&p);
-            self.renderer.camera_3d.position = to_render(from);
-            self.renderer.camera_3d.target = to_render(to);
+            self.renderer.camera_3d.position = from;
+            self.renderer.camera_3d.target = to;
         }
 
         let tc = self
@@ -953,7 +947,7 @@ impl crate::replay::Host for StandaloneApp {
     /// Through the game camera, onto the whole frame.
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         let size = self.output.size();
-        rust_engine::engine::adapters::world_to_screen(
+        rust_engine::engine::camera::world_to_screen(
             self.renderer.camera_3d.view_projection_matrix(),
             world.into(),
             [0.0, 0.0, size.width as f32, size.height as f32],

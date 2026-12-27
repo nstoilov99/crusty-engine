@@ -1,9 +1,11 @@
 //! Transform gizmo integration using transform-gizmo
 //!
-//! Uses a forked version of transform-gizmo that natively supports Z-up coordinates.
-//! No coordinate conversion is needed - transforms are passed directly.
+//! The fork draws and drags in the world's own axes with Z up, so transforms go
+//! in and out as they are. It takes the world for right-handed, though, and ours
+//! is left-handed: the view vectors it is given have the right-hand side turned
+//! round (see `view_right`). CRU-98 replaces the fork with our own gizmo.
 
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use transform_gizmo::{
     mint::{Quaternion, RowMatrix4, Vector3, Vector4},
@@ -172,32 +174,14 @@ impl GizmoHandler {
         let transform: Transform = *transform_ref;
         drop(transform_ref);
 
-        // Adapt Y-up view matrix to work with Z-up world coordinates (for MVP projection)
-        let view_adapted = adapt_view_matrix_for_zup(view_matrix);
-        let view = mat4_to_row_matrix4(view_adapted);
+        let view = mat4_to_row_matrix4(view_matrix);
         let proj = mat4_to_row_matrix4(projection_matrix);
 
-        // Extract camera orientation vectors from Y-up view matrix and convert to Z-up world space
-        // View matrix rows (from look_at_rh): row0=right, row1=up, row2=back
-        let up_yup = Vec3::new(
-            view_matrix.x_axis.y,
-            view_matrix.y_axis.y,
-            view_matrix.z_axis.y,
-        );
-        let back_yup = Vec3::new(
-            view_matrix.x_axis.z,
-            view_matrix.y_axis.z,
-            view_matrix.z_axis.z,
-        );
-
-        // Convert Y-up direction vectors to Z-up: (x, y, z) → (-z, x, y)
-        // This maps: Y-up X(right)→Z-up Y(right), Y-up Y(up)→Z-up Z(up), Y-up Z(back)→Z-up -X(back)
-        let view_up = Vec3::new(-up_yup.z, up_yup.x, up_yup.y);
-        let view_back = Vec3::new(-back_yup.z, back_yup.x, back_yup.y);
-        let view_forward = -view_back; // Forward points into scene
-
-        // Compute right from forward × up to ensure correct handedness in Z-up
-        // (The direct conversion of right_yup gives wrong handedness)
+        // The rows of the view matrix are right, up and back.
+        let view_up = view_matrix.row(1).truncate();
+        let view_forward = -view_matrix.row(2).truncate();
+        // Points left, unlike `camera::right_of`: the library computes with the
+        // cross products of a right-handed world, and this is its right.
         let view_right = view_forward.cross(view_up);
 
         // Configure gizmo with explicit view vector overrides for correct view-aligned elements
@@ -412,35 +396,6 @@ impl Default for GizmoHandler {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Adapt a Y-up view matrix to work with Z-up world coordinates
-///
-/// The camera produces a Y-up view matrix (Vulkan convention).
-/// The ECS uses Z-up coordinates. This function multiplies the
-/// view matrix by a basis change matrix so that Z-up world
-/// positions are correctly transformed to camera space.
-///
-/// Coordinate systems:
-/// - Y-up (camera): X=right, Y=up, Z=back (towards camera)
-/// - Z-up (world):  X=forward, Y=right, Z=up
-///
-/// To convert a Z-up world position to Y-up for the view matrix:
-/// - Y-up X (right)  = Z-up Y (right)
-/// - Y-up Y (up)     = Z-up Z (up)
-/// - Y-up Z (back)   = -Z-up X (forward negated = back)
-fn adapt_view_matrix_for_zup(view_yup: Mat4) -> Mat4 {
-    // Basis change matrix: converts Z-up world coordinates to Y-up
-    // Each column says where each Z-up axis goes in Y-up space
-    // Column-major format: each Vec4 is a column
-    let zup_to_yup = Mat4::from_cols(
-        Vec4::new(0.0, 0.0, -1.0, 0.0), // Z-up X (forward) → Y-up -Z (back)
-        Vec4::new(1.0, 0.0, 0.0, 0.0),  // Z-up Y (right)   → Y-up X (right)
-        Vec4::new(0.0, 1.0, 0.0, 0.0),  // Z-up Z (up)      → Y-up Y (up)
-        Vec4::new(0.0, 0.0, 0.0, 1.0),
-    );
-
-    view_yup * zup_to_yup
 }
 
 /// Convert a crusty screen-space [`Rect`](crusty_gui::math::Rect) into the

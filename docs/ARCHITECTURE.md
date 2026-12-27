@@ -90,21 +90,20 @@ src/engine/
 │   ├── mod.rs          # EguiVulkanoIntegration
 │   └── renderer.rs     # egui render pass
 │
-├── adapters/       # Coordinate system conversion
-│   └── render_adapter.rs   # Z-up ↔ Y-up conversion
-│
 ├── camera/         # Camera systems
-│   └── camera_3d.rs
+│   ├── mod.rs          # The view matrix
+│   ├── camera_3d.rs
+│   └── screen.rs       # World position to pixel
 │
 ├── input/          # Input handling
 │   └── mod.rs          # InputManager, key/mouse state
 │
 ├── math/           # Math utilities
 │   ├── frustum.rs      # Frustum culling
+│   ├── axes.rs         # The engine's axes, and the way into them
 │   └── exact_rot.rs    # Rotation formulas for `Transform`s (not glam's)
 │
 └── utils/          # General utilities
-    ├── coords.rs       # Coordinate conversion helpers
     └── game_loop.rs    # Fixed timestep game loop
 ```
 
@@ -289,31 +288,24 @@ Parent-child relationships with cached world transforms:
 
 ## Coordinate System
 
-### Game World (Z-up)
 - **X** = Forward (Red)
 - **Y** = Right (Green)
 - **Z** = Up (Blue)
 
-### Vulkan Render (Y-up)
-- **X** = Right
-- **Y** = Up
-- **-Z** = Forward (into screen)
+Every part of the engine uses these axes: game logic, physics, animation, meshes
+in memory, `FramePacket` and shaders. They are left-handed (`docs/KNOWLEDGE.md` ▸
+These Axes Are Left-Handed). Axes change in two places only:
 
-### Conversion
+- **When a model loads.** glTF is Y-up, OBJ is taken as Y-up unless the import says
+  otherwise, and ufbx turns every FBX Y-up. `load_model` then turns
+  vertices, skeleton and clips once, with `Model::change_basis`. `.mesh` and
+  `.anim` files hold the game's axes from version 3 on; older ones are converted
+  the same way.
+- **In the view matrix.** `camera::view_matrix` goes from the world to view space
+  (X right, Y up, Z towards the viewer), which the projection expects.
 
-All game logic uses Z-up. The `render_adapter` module converts to Y-up at render time using basis change matrices:
-
-```rust
-// In render_adapter.rs
-pub fn world_matrix_to_render(world_matrix_zup: &Mat4) -> Mat4 {
-    let c = get_basis_change_matrix();
-    let c_inv = c.transpose();  // C is orthogonal
-    c * *world_matrix_zup * c_inv
-}
-```
-
-Physics is not converted. Rapier has no up axis of its own and runs in Z-up:
-gravity is `(0, 0, -9.81)` and capsules are `capsule_z`.
+Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
+`capsule_z`.
 
 ## Editor Architecture
 
@@ -864,8 +856,8 @@ pass.
 alloc); (2) `refresh_palette_from_model_space` does `palette[i] =
 model_space[i] * inverse_bind[i]` and bumps `revision`. Retained model
 space is the IK substrate and gives bone sockets
-(`SkeletonInstance::socket(name)`) for free. The space is the mesh's local
-**Y-up render space** — pre-inverse-bind, the same space `debug_draw.rs`
+(`SkeletonInstance::socket(name)`) for free. The space is the mesh's
+**own space** — pre-inverse-bind, the same space `debug_draw.rs`
 now reads directly instead of inverting binds. Phase 2 alone is the
 re-entry point after IK edits model space.
 
@@ -891,7 +883,7 @@ Machine tick, slot tick and event collection run **every frame** (cheap, no
 sampling); only pose evaluation + palette recompute sit behind the gate, so
 a short play-once can never start, fire and end invisibly. Significance
 comes from a serial pre-pass reading `AnimViewInfo` (camera position +
-frustum, Y-up, previous frame's camera; absent ⇒ full rate — tests, tools
+frustum, previous frame's camera; absent ⇒ full rate — tests, tools
 and previews are unaffected): distance buckets with intervals `[1, 2, 4,
 8]` frames, hysteresis, and entity-id stagger so buckets don't beat.
 Off-frustum entities clamp to the slowest interval rather than freezing
@@ -927,11 +919,10 @@ chains apply in wire order — see ▸ Animation Pipeline.
   an anchored message.
   `weight_param` is a declared Float, so states fade IK through the normal
   parameter contract; weight 0 skips the solve and all writes.
-- **Targets**: `IkTargets` (world Z-up, keyed by chain name) is resolved to
-  mesh Y-up model space in a serial pre-pass (`entity_render⁻¹ *
-  zup_to_yup(target)` — `Point` goals through `transform_point3`, `Offset`
-  deltas through `transform_vector3`; `entity_render` from
-  `TransformCache::get_render` — previous frame, the accepted render-path
+- **Targets**: `IkTargets` (world space, keyed by chain name) is resolved to
+  model space in a serial pre-pass (`entity_world⁻¹ * target` — `Point` goals
+  through `transform_point3`, `Offset` deltas through `transform_vector3`;
+  `entity_world` from `TransformCache::get_world` — previous frame, the accepted render-path
   latency). That pre-pass is the only place IK touches `Resources`.
 - **`apply_ik` order**: record each two-bone chain's *animated* tip, apply
   the pelvis offset (bone matrix + descendant re-walk) **before** the leg

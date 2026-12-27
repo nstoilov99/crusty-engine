@@ -13,18 +13,25 @@ This document records significant architectural decisions made during engine dev
 ### Context
 
 Game engines use different coordinate systems. Common conventions:
-- Y-up (Unity, Unreal, DirectX default)
-- Z-up (Blender, 3ds Max, engineering/CAD)
+- Y-up (Unity, Godot, glTF)
+- Z-up (Unreal, Blender, 3ds Max, engineering/CAD)
 
-Vulkan uses a Y-up, right-handed coordinate system with -Z forward.
+Vulkan only fixes clip space. Which way is up in the world is the engine's choice.
 
 ### Decision
 
-Use **Z-up** for all game logic, converting to Y-up only at render time.
+Use **Z-up** everywhere, from game logic to shaders.
+
+*Changed 2026-12-27 (CRU-97):* the renderer was Y-up before, and each world matrix,
+light and camera was converted every frame on its way there. The view matrix does
+that now, at no cost. Nobody has to know which side of the boundary a value is on,
+and M15 to M20 add their data in one set of axes.
 
 - X = Forward (Red)
 - Y = Right (Green)
 - Z = Up (Blue)
+
+These axes are left-handed, as in Unreal.
 
 ### Rationale
 
@@ -35,19 +42,9 @@ Use **Z-up** for all game logic, converting to Y-up only at render time.
 
 ### Consequences
 
-- Requires coordinate conversion at render boundary
 - All transform math must be Z-up aware
+- Models from Y-up formats are converted when they load
 - Gizmo library needed patching for Z-up support
-- Team must understand both coordinate systems
-
-### Implementation
-
-Conversion handled in `render_adapter.rs` using basis change matrices:
-```rust
-pub fn world_matrix_to_render(world_zup: &Mat4) -> Mat4 {
-    C * world_zup * C_inv
-}
-```
 
 ---
 

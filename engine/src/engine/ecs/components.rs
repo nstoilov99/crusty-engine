@@ -33,31 +33,12 @@ impl Transform {
         self
     }
 
-    /// Build the local transform matrix in Z-up space (no coordinate conversion).
-    ///
-    /// This composes Translation * Rotation * Scale in the game's native Z-up
-    /// coordinate system. Use this for:
-    /// - Hierarchy composition (parent * child matrices)
-    /// - Physics calculations
-    /// - Any game logic that needs world-space matrices
-    ///
-    /// For rendering, convert the result using `render_adapter::world_matrix_to_render()`.
-    pub fn local_matrix_zup(&self) -> Mat4 {
+    /// Translation * rotation * scale.
+    pub fn local_matrix(&self) -> Mat4 {
         let translation = Mat4::from_translation(self.position);
         let rotation = Mat4::from_mat3(exact_rot::quat_to_mat3(self.rotation));
         let scale = Mat4::from_scale(self.scale);
         translation * rotation * scale
-    }
-
-    /// Calculate the model matrix for this transform, converted to render space (Y-up).
-    ///
-    /// **Note**: This returns only the LOCAL transform. For entities with parents,
-    /// use `hierarchy::get_world_transform()` followed by `render_adapter::world_matrix_to_render()`.
-    ///
-    /// ECS uses Z-up coordinates. Vulkan uses Y-up for rendering.
-    /// Delegates to render_adapter for centralized coordinate conversion.
-    pub fn model_matrix(&self) -> Mat4 {
-        crate::engine::adapters::render_adapter::transform_to_model_matrix(self)
     }
 }
 
@@ -228,7 +209,7 @@ pub struct DirectionalLight {
 impl Default for DirectionalLight {
     fn default() -> Self {
         Self {
-            direction: Vec3::NEG_Y,
+            direction: Vec3::NEG_Z,
             color: Vec3::ONE,
             intensity: 1.0,
             shadow_enabled: false,
@@ -777,7 +758,7 @@ mod tests {
     #[test]
     fn transform_local_matrix_identity() {
         let t = Transform::default();
-        let mat = t.local_matrix_zup();
+        let mat = t.local_matrix();
         let expected = Mat4::IDENTITY;
 
         for i in 0..4 {
@@ -795,7 +776,7 @@ mod tests {
     #[test]
     fn transform_local_matrix_translation() {
         let t = Transform::new(Vec3::new(5.0, 10.0, 15.0));
-        let mat = t.local_matrix_zup();
+        let mat = t.local_matrix();
 
         // Translation is in the last column
         assert!((mat.w_axis.x - 5.0).abs() < 1e-5);
@@ -806,7 +787,7 @@ mod tests {
     #[test]
     fn transform_local_matrix_scale() {
         let t = Transform::new(Vec3::ZERO).with_scale(Vec3::new(2.0, 3.0, 4.0));
-        let mat = t.local_matrix_zup();
+        let mat = t.local_matrix();
         let det = mat.determinant();
 
         assert!(
@@ -822,7 +803,7 @@ mod tests {
         let rot = Quat::from_axis_angle(axis / axis.length(), 0.7);
         let rot = rot.normalize();
         let t = Transform::new(Vec3::ZERO).with_rotation(rot);
-        let mat = t.local_matrix_zup();
+        let mat = t.local_matrix();
 
         // Extract 3x3 rotation part and check orthogonality
         let col0 = mat.x_axis.truncate();

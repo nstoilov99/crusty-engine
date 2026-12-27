@@ -37,11 +37,11 @@ void main() {
     // Gram-Schmidt tangent below collapses to a near-fixed direction, producing
     // tile-aligned bands in shadowed areas.
     vec2 rg = texture(noise_texture, frag_uv * noise_scale).rg * 2.0 - 1.0;
-    vec3 random_vec = vec3(rg, 0.0);
+    vec3 random_vec = vec3(0.0, rg);
 
     // Construct TBN from world normal + noise rotation
     vec3 tangent = normalize(random_vec - world_normal * dot(random_vec, world_normal));
-    vec3 bitangent = cross(world_normal, tangent);
+    vec3 bitangent = cross(tangent, world_normal);
     mat3 TBN = mat3(tangent, bitangent, world_normal);
 
     float occlusion = 0.0;
