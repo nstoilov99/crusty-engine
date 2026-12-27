@@ -235,7 +235,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
         ambient_intensity: 0.3,
     };
 
-    if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
+    if let Some(dir_light) = EcsDirectionalLight::sun(world) {
         // Not `normalize`, which rounds differently: the goldens are exact.
         let direction = dir_light.direction / dir_light.direction.length();
         light_data.directional_light_dir = [direction.x, direction.y, direction.z];

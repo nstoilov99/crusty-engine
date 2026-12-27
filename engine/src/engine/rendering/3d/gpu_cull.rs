@@ -106,6 +106,20 @@ pub struct Instance {
     pub receives_shadows: bool,
 }
 
+impl Instance {
+    /// An instance of `model` with the fallback palette and material, casting
+    /// and receiving shadows: what an unconfigured `MeshRenderer` means.
+    pub const fn new(model: Mat4) -> Self {
+        Self {
+            model: model.to_cols_array_2d(),
+            palette_base: 0,
+            material: 0,
+            casts_shadows: true,
+            receives_shadows: true,
+        }
+    }
+}
+
 /// `None` is nobody's instance, which no other is the same as.
 type Known = Option<(Owner, usize)>;
 
@@ -1069,13 +1083,7 @@ mod tests {
         assert_eq!(seen, 3000);
     }
 
-    const INSTANCE: Instance = Instance {
-        model: Mat4::IDENTITY.to_cols_array_2d(),
-        palette_base: 0,
-        material: 0,
-        casts_shadows: true,
-        receives_shadows: true,
-    };
+    const INSTANCE: Instance = Instance::new(Mat4::IDENTITY);
 
     #[test]
     fn the_list_gives_each_mesh_a_place_and_each_instance_a_rank() {

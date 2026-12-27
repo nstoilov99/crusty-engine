@@ -2507,11 +2507,11 @@ mod tests {
                     mesh_index,
                     thing.mesh,
                     Instance {
-                        model: thing.model.to_cols_array_2d(),
                         palette_base,
                         material: self.material,
                         casts_shadows: !self.not_casting.contains(&thing.entity),
                         receives_shadows: !self.not_receiving.contains(&thing.entity),
+                        ..Instance::new(thing.model)
                     },
                 );
             }

@@ -1715,12 +1715,7 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
-        // The renderer takes the first light too.
-        let sun_casts_shadows = world
-            .query::<&DirectionalLight>()
-            .iter()
-            .next()
-            .is_some_and(|(_, light)| light.shadow_enabled);
+        let sun_casts_shadows = DirectionalLight::sun(world).is_some_and(|sun| sun.shadow_enabled);
         for (e, (rt, transform)) in world
             .query::<(&mut AnimGraphRuntime, Option<&Transform>)>()
             .iter()
