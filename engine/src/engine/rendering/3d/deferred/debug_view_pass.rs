@@ -40,26 +40,33 @@ pub enum DebugView {
 }
 
 impl DebugView {
-    /// Every view with its name, as `--debug-view` takes it, in the order of
-    /// the numbers (`tests::all_is_in_the_order_of_the_numbers`).
-    pub const ALL: [(Self, &'static str); 7] = [
-        (Self::None, "none"),
-        (Self::Normal, "normal"),
-        (Self::Albedo, "albedo"),
-        (Self::Material, "material"),
-        (Self::Depth, "depth"),
-        (Self::Velocity, "velocity"),
-        (Self::Occlusion, "occlusion"),
+    /// Every view with its name, as `--debug-view` takes it, and the label the
+    /// editor shows, in the order of the numbers
+    /// (`tests::all_is_in_the_order_of_the_numbers`). The palette and the key
+    /// table come from this list.
+    pub const ALL: [(Self, &'static str, &'static str); 7] = [
+        (Self::None, "none", "None"),
+        (Self::Normal, "normal", "Normal"),
+        (Self::Albedo, "albedo", "Albedo"),
+        (Self::Material, "material", "Material"),
+        (Self::Depth, "depth", "Depth"),
+        (Self::Velocity, "velocity", "Velocity"),
+        (Self::Occlusion, "occlusion", "Ambient Occlusion"),
     ];
+
+    /// The label the editor shows.
+    pub fn label(self) -> &'static str {
+        Self::ALL[self as usize].2
+    }
 }
 
 impl std::str::FromStr for DebugView {
     type Err = String;
 
     fn from_str(name: &str) -> Result<Self, String> {
-        let found = Self::ALL.iter().find(|(_, n)| *n == name);
-        found.map(|(view, _)| *view).ok_or_else(|| {
-            let names = Self::ALL.map(|(_, name)| name).join(", ");
+        let found = Self::ALL.iter().find(|(_, n, _)| *n == name);
+        found.map(|(view, _, _)| *view).ok_or_else(|| {
+            let names = Self::ALL.map(|(_, name, _)| name).join(", ");
             format!("no view '{name}', only {names}")
         })
     }
@@ -154,11 +161,11 @@ impl super::pass::DeferredPass for DebugViewPass {
 mod tests {
     use super::DebugView;
 
-    /// The shader's `VIEW_*` constants and `pictures[view as usize]` in the
-    /// renderer's tests count on it.
+    /// The shader's `VIEW_*` constants, `label` and `pictures[view as usize]`
+    /// in the renderer's tests count on it.
     #[test]
     fn all_is_in_the_order_of_the_numbers() {
-        for (i, (view, name)) in DebugView::ALL.iter().enumerate() {
+        for (i, (view, name, _)) in DebugView::ALL.iter().enumerate() {
             assert_eq!(*view as usize, i, "{name}");
         }
     }
