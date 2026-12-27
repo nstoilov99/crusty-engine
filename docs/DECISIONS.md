@@ -183,7 +183,7 @@ Use **deferred rendering** with G-buffer.
 |------------|--------|----------|
 | RT0 | RGBA16F | World normal XYZ |
 | RT1 | RGBA8 | Albedo RGB, roughness A |
-| RT2 | RGBA8 | Metallic R, ambient occlusion G |
+| RT2 | RGBA8 | Metallic R, ambient occlusion G, receives shadows B (0 or 1, since M15.2) |
 | RT3 | R11G11B10F | Emissive |
 | RT4 | RG16F | Velocity: pixels moved on screen since the last frame, without jitter (since M14.6) |
 | Depth | D32F | Reversed depth, from which the position is rebuilt (since M14.2) |
