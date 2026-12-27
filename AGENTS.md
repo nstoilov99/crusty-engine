@@ -19,7 +19,8 @@ act on; prefix nothing, add no praise, one finding per comment.
 - Everything is Z-up and left-handed (X forward, Y right, Z up): logic, physics,
   meshes in memory, `FramePacket`, shaders. Flag any conversion of axes outside
   model loading (`assets::model_loader`, `assets::mesh_import`), and any view
-  matrix not built with `camera::view_matrix` (glam's `_rh` ones mirror).
+  matrix not built with `camera::view_matrix` (glam's `_rh` ones mirror). Tests
+  of pure maths, such as frustum planes, may use any.
 - Hierarchy composition must go through `local_matrix()`; rendering through
   `TransformCache::get_world()`.
 
