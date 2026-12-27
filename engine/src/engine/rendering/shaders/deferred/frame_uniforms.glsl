@@ -13,7 +13,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     // How wide a texel of each cascade is, in metres. 0 if there is no shadow.
     vec4 shadow_texels;
     // From that clip space to texels from the middle of the box, a cube: `clip * xyz`,
-    // and `w` more in depth. `x` is also half its width.
+    // and `w` more in depth. `x` and `y` are half the map's width, in every cascade.
     vec4 shadow_box_from_clip[SHADOW_CASCADES];
     // The last frame's `clip_from_relative`, with this frame's jitter: the jitter
     // is then no motion.
