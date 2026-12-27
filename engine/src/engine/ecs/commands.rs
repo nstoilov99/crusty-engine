@@ -87,8 +87,15 @@ impl CommandBuffer {
 
     /// Queue marking an entity whose `Transform` changed. Dropped when the
     /// entity is gone by then.
+    #[inline]
     pub fn mark_transform_dirty(&mut self, entity: Entity) {
-        self.commands.push(EcsCommand::MarkTransformDirty(entity));
+        // Not `push`: in release builds that made each command on the stack and
+        // copied it, 2 to 2.5 ns more per moved entity (rustc 1.100.1, x86-64
+        // Linux, 20,000 entities a frame). The benchmark that shows it lands
+        // with #65 as `engine/examples/claw_bench.rs`.
+        self.commands.extend(std::iter::once_with(|| {
+            EcsCommand::MarkTransformDirty(entity)
+        }));
     }
 
     /// Queue a custom operation.

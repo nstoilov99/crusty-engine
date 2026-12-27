@@ -1,3 +1,4 @@
+use crate::engine::math::axes::{swaps_axes, FROM_Y_UP};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use std::path::Path;
@@ -109,6 +110,7 @@ impl Default for ImportedMaterial {
 impl RawAnimationClip {
     /// [`Model::change_basis`] for the keyframes.
     pub(crate) fn change_basis(&mut self, basis: Mat3) {
+        debug_assert!(swaps_axes(basis), "{basis}");
         // A mirrored frame turns the other way.
         let turn = basis.determinant();
         let size = basis.abs();
@@ -173,12 +175,13 @@ impl Model {
         }
     }
 
-    /// Moves everything in the model to other axes. `basis` holds only 0, 1 and
-    /// -1, so no digit is lost.
+    /// Moves everything in the model to other axes. `basis` must only swap and
+    /// mirror axes ([`swaps_axes`]). No digit is lost then.
     ///
     /// The order of the indices stays: a mirrored mesh in a mirrored world
     /// looks the same on screen, with the same faces to the front.
     pub(crate) fn change_basis(&mut self, basis: Mat3) {
+        debug_assert!(swaps_axes(basis), "{basis}");
         for mesh in &mut self.meshes {
             change_vertex_basis(&mut mesh.vertices, basis);
             mesh.center = basis * mesh.center;
@@ -400,19 +403,9 @@ pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> 
     normals
 }
 
-/// From the axes of glTF, OBJ and (through ufbx) FBX to the game's: X right,
-/// Y up, -Z forward becomes X forward, Y right, Z up. The one place where the
-/// engine changes axes is a model on its way in.
-///
-/// It mirrors: the source is right-handed and the game's axes are left-handed.
-pub const FROM_Y_UP: Mat3 = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::NEG_X);
-
-/// Where a character faces whose source file has +Z in front, which is how
-/// glTF and Mixamo files come.
-pub const MODEL_FRONT: Vec3 = Vec3::NEG_X;
-
-/// [`Model::change_basis`] for vertices alone.
+/// [`Model::change_basis`] for vertices alone, with the same demand on `basis`.
 pub fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
+    debug_assert!(swaps_axes(basis), "{basis}");
     let handedness = basis.determinant();
     for v in vertices {
         v.position = (basis * Vec3::from(v.position)).into();
@@ -468,11 +461,6 @@ pub fn load_model_from_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_front_of_a_model_is_the_files_z() {
-        assert_eq!(FROM_Y_UP * Vec3::Z, MODEL_FRONT);
-    }
 
     /// A posed vertex and its bitangent come out the same, whether the pose is
     /// applied before or after the change of axes.

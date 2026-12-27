@@ -8,8 +8,9 @@
 
 use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::assets::model_loader::{change_vertex_basis, FROM_Y_UP};
+use rust_engine::engine::assets::model_loader::change_vertex_basis;
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
+use rust_engine::engine::math::axes::FROM_Y_UP;
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::run_seed::splitmix64;
 use std::f32::consts::FRAC_1_SQRT_2;
