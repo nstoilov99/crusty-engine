@@ -2680,6 +2680,13 @@ impl App {
             self.core.output.captures(self.core.frame_number),
         )?;
         let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
+        let console = &mut self.editor.console.messages;
+        let local_lights = render_loop::prepare_local_lights(
+            self.core.game_world.hecs(),
+            transform_cache,
+            self.editor.viewport.camera.position,
+            |message| console.push(LogMessage::warning(message)),
+        );
 
         {
             let tc = self
@@ -2853,6 +2860,7 @@ impl App {
         );
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.local_lights = local_lights;
         packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 

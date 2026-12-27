@@ -1,5 +1,5 @@
 //! `--bench-world <n>`: fill the scene with `n` static boxes, for a frame
-//! that costs the CPU something.
+//! that costs the CPU something. `--bench-lights <n>`: night, with `n` lights.
 //!
 //! The world is the same on every system and in every build, because its
 //! numbers are compared with earlier ones. So there is no `sin` or `cos` in
@@ -8,7 +8,9 @@
 
 use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
+use rust_engine::engine::ecs::components::{
+    DirectionalLight, LightFalloff, MeshRenderer, PointLight, SpotLight, Transform,
+};
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::run_seed::splitmix64;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -104,6 +106,53 @@ fn spawn_instances(world: &mut hecs::World, n: usize) {
             },
         ));
     }
+}
+
+/// Lights over the field of 10,000 boxes: of four, three are point lights and one
+/// is a spot light, which shines down at an angle. The sun becomes a moon.
+pub fn spawn_lights(world: &mut hecs::World, n: usize) {
+    for (_, sun) in world.query_mut::<&mut DirectionalLight>() {
+        sun.color = Vec3::new(0.6, 0.7, 1.0);
+        sun.intensity = 0.05;
+    }
+    // 16-9-25: 74° down, by numbers that are the same everywhere.
+    let down = Quat::from_xyzw(0.0, 0.6, 0.0, 0.8);
+    let mut random = Random::new(SEED);
+    let half = side(10_000) as u64 * CELL as u64 / 2;
+    for i in 0..n {
+        let [x, y] = [(); 2].map(|()| random.sixteenths(-(half as f32), half * 2 * 16));
+        let color = [(); 3].map(|()| random.sixteenths(0.25, 12)).into();
+        let falloff = match random.below(3) {
+            0 => LightFalloff::Linear,
+            1 => LightFalloff::Quadratic,
+            _ => LightFalloff::InverseSquare,
+        };
+        if i % 4 == 3 {
+            let inner_angle = random.sixteenths(10.0, 20 * 16);
+            let transform = Transform::new(Vec3::new(x, y, random.sixteenths(5.0, 48)))
+                .with_rotation(TURNS[random.below(4) as usize] * down);
+            let light = SpotLight {
+                color,
+                intensity: random.sixteenths(16.0, 256),
+                radius: random.sixteenths(10.0, 96),
+                inner_angle,
+                outer_angle: inner_angle + random.sixteenths(5.0, 160),
+                falloff,
+            };
+            world.spawn((transform, light));
+        } else {
+            let transform = Transform::new(Vec3::new(x, y, random.sixteenths(3.0, 32)));
+            let light = PointLight {
+                color,
+                intensity: random.sixteenths(8.0, 128),
+                radius: random.sixteenths(6.0, 96),
+                falloff,
+                ..PointLight::default()
+            };
+            world.spawn((transform, light));
+        }
+    }
+    println!("bench: {n} lights");
 }
 
 /// Half a box's size in metres.
@@ -266,6 +315,24 @@ mod tests {
                 let apart = (other.0 - *at).abs().max_element();
                 assert!(apart > half + other.1, "box {i}");
             }
+        }
+    }
+
+    #[test]
+    fn of_four_lights_one_is_a_spot_light_and_the_sun_is_dim() {
+        let mut world = hecs::World::new();
+        world.spawn((DirectionalLight::default(),));
+        spawn_lights(&mut world, 1024);
+        assert_eq!(world.query_mut::<&PointLight>().into_iter().count(), 768);
+        assert_eq!(world.query_mut::<&SpotLight>().into_iter().count(), 256);
+        for (_, (transform, _)) in world.query_mut::<(&Transform, &SpotLight)>() {
+            assert!((transform.rotation * Vec3::X).z < -0.9);
+        }
+        for (_, transform) in world.query_mut::<&Transform>() {
+            assert!(transform.position.truncate().abs().max_element() <= 200.0);
+        }
+        for (_, sun) in world.query_mut::<&DirectionalLight>() {
+            assert!(sun.intensity < 0.1);
         }
     }
 

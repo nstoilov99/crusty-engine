@@ -14,8 +14,10 @@ use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
+    MAX_LOCAL_LIGHTS,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use glam::Vec3;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -636,6 +638,7 @@ impl RenderThread {
                             &packet.meshes,
                             &packet.materials,
                             &packet.light_data,
+                            &packet.local_lights,
                             render_target,
                             packet.grid_visible,
                             &packet.camera,
@@ -797,6 +800,7 @@ impl RenderThread {
                         &packet.meshes,
                         &packet.materials,
                         &packet.light_data,
+                        &packet.local_lights,
                         render_target,
                         packet.grid_visible,
                         &packet.camera,
@@ -1162,6 +1166,13 @@ impl FrameAck<'_> {
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
+        let frustum = &views[CAMERA_VIEW as usize].frustum;
+        let lights = packet.local_lights.iter().take(MAX_LOCAL_LIGHTS);
+        let in_view = lights.filter(|light| {
+            let position = packet.camera.position + Vec3::from(light.position);
+            frustum.contains_sphere(position, light.radius)
+        });
+        self.counters.lights_in_view = in_view.count() as u32;
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;
             self.counters.shadow_triangles[cascade] = seen.triangles;
@@ -1224,7 +1235,7 @@ fn read_back_rgba(
     })
 }
 
-/// The bytes of a finished image of 4 bytes a texel.
+/// The bytes of a finished image.
 pub(crate) fn read_back(
     gpu: &GpuContext,
     target: &Arc<Image>,
@@ -1247,7 +1258,7 @@ pub(crate) fn read_back(
                 | MemoryTypeFilter::HOST_RANDOM_ACCESS,
             ..Default::default()
         },
-        u64::from(width) * u64::from(height) * 4,
+        u64::from(width) * u64::from(height) * target.format().block_size(),
     )?;
     let mut copy = AutoCommandBufferBuilder::primary(
         gpu.command_buffer_allocator.clone(),

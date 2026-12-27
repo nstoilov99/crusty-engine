@@ -50,5 +50,8 @@ It runs the standalone client with these flags, which need `--headless`:
 `--bench-world <n>`
 - Adds `n` static boxes to the scene, of 50 meshes and 20 materials, always the same ones; made for `scenes/bench/bench.scene`
 
+`--bench-lights <n>`
+- Makes night and adds `n` lights over the boxes of `--bench-world 10000`: of four, three are point lights and one is a spot light
+
 `--offset <x>,<y>`
 - Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`

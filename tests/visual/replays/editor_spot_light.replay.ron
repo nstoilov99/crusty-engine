@@ -1,0 +1,15 @@
+// A spot light from the Add menu, made bright, and then turned.
+(steps: [
+    (frame: 3, do: Click(widget: "toolbar/add")),
+    (frame: 7, do: Click(widget: "toolbar/add/Spot Light")),
+    (frame: 12, do: AssertWidget(widget: "dock/hierarchy/entities/Spot Light", checked: true)),
+    (frame: 12, do: AssertWidget(widget: "dock/inspector/Transform/Rotation/y", value: "90°")),
+    (frame: 13, do: Click(widget: "dock/inspector/Spot Light/Intensity")),
+    (frame: 17, do: Type("60")),
+    (frame: 19, do: Tap(key: Enter)),
+    (frame: 24, do: Capture("down")),
+    (frame: 25, do: Click(widget: "dock/inspector/Transform/Rotation/y")),
+    (frame: 29, do: Type("45")),
+    (frame: 31, do: Tap(key: Enter)),
+    (frame: 36, do: Capture("turned")),
+])

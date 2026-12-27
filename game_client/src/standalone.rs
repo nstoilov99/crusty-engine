@@ -44,6 +44,8 @@ pub struct StandaloneApp {
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
     /// `--bench-world`.
     bench_world: usize,
+    /// `--bench-lights`.
+    bench_lights: usize,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -393,6 +395,7 @@ impl StandaloneApp {
             shadows,
             camera_path,
             bench_world: headless.map_or(0, |o| o.bench_world),
+            bench_lights: headless.map_or(0, |o| o.bench_lights),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -490,6 +493,9 @@ impl StandaloneApp {
         if self.bench_world > 0 {
             let world = self.game_world.hecs_mut();
             crate::bench_world::spawn(world, &self.asset_manager, self.bench_world)?;
+        }
+        if self.bench_lights > 0 {
+            crate::bench_world::spawn_lights(self.game_world.hecs_mut(), self.bench_lights);
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.
@@ -843,6 +849,12 @@ impl StandaloneApp {
             self.output.captures(self.frame_number),
         )?;
         let light_data = render_loop::prepare_light_data(self.game_world.hecs());
+        let local_lights = render_loop::prepare_local_lights(
+            self.game_world.hecs(),
+            tc,
+            self.renderer.camera_3d.position,
+            |message| eprintln!("render: {message}"),
+        );
 
         {
             let tc = self
@@ -876,6 +888,7 @@ impl StandaloneApp {
         );
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.local_lights = local_lights;
         packet.post_processing = self.post_processing.clone();
         packet.shadows = self.shadows.clone();
         packet.debug_view = self.debug_view;

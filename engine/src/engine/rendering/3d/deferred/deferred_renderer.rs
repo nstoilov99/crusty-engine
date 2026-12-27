@@ -34,12 +34,14 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::MaterialTable;
+use crate::engine::rendering::rendering_3d::{
+    LocalLight, LocalLights, MaterialTable, MAX_LOCAL_LIGHTS,
+};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
-use vulkano::buffer::Subbuffer;
+use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::{
     allocator::StandardCommandBufferAllocator, AutoCommandBufferBuilder, CommandBufferUsage,
     PrimaryAutoCommandBuffer, RenderPassBeginInfo, SubpassBeginInfo, SubpassContents,
@@ -91,6 +93,8 @@ pub struct DeferredRenderer {
     mesh_sets: MeshSetCache,
     cull: GpuCull,
     frame_uniforms: FrameUniformRing,
+    /// One for each slot, like the uniforms.
+    local_lights: Vec<Subbuffer<LocalLights>>,
     /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -298,7 +302,8 @@ fn create_hdr_target(
             image_type: ImageType::Dim2d,
             format: Format::R16G16B16A16_SFLOAT,
             extent: [width, height, 1],
-            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
+            // `TRANSFER_SRC`: the tests read it.
+            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED | ImageUsage::TRANSFER_SRC,
             ..Default::default()
         },
         AllocationCreateInfo::default(),
@@ -306,12 +311,29 @@ fn create_hdr_target(
     ImageView::new_default(image).map_err(|e| e.into())
 }
 
+fn new_local_light_buffer(
+    allocator: &Arc<GpuAllocator>,
+) -> Result<Subbuffer<LocalLights>, Box<dyn std::error::Error>> {
+    Ok(Buffer::new_unsized(
+        allocator.clone(),
+        BufferCreateInfo {
+            usage: BufferUsage::STORAGE_BUFFER,
+            ..Default::default()
+        },
+        AllocationCreateInfo {
+            memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
+                | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+            ..Default::default()
+        },
+        MAX_LOCAL_LIGHTS as u64,
+    )?)
+}
+
 fn create_ssao_fallback(
     allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::command_buffer::CopyBufferToImageInfo;
 
     let image = Image::new(
@@ -616,8 +638,22 @@ impl DeferredRenderer {
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
-        let lighting_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
+        let local_lights = (0..FRAME_SLOTS)
+            .map(|_| new_local_light_buffer(&allocator))
+            .collect::<Result<Vec<_>, _>>()?;
+        let lighting_frame_sets = (0..FRAME_SLOTS)
+            .map(|slot| {
+                DescriptorSet::new(
+                    descriptor_set_allocator.clone(),
+                    lighting_pass.layout().set_layouts()[3].clone(),
+                    [
+                        WriteDescriptorSet::buffer(0, frame_uniforms.buffer(slot).clone()),
+                        WriteDescriptorSet::buffer(1, local_lights[slot].clone()),
+                    ],
+                    [],
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let debug_view_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
 
@@ -653,6 +689,7 @@ impl DeferredRenderer {
             mesh_sets,
             cull,
             frame_uniforms,
+            local_lights,
             ssao_frame_sets,
             lighting_frame_sets,
             debug_view_frame_sets,
@@ -850,6 +887,7 @@ impl DeferredRenderer {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
+        local_lights: &[LocalLight],
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
@@ -888,6 +926,15 @@ impl DeferredRenderer {
             instances: instances.clone(),
         });
         self.frame_uniforms.write(slot, uniforms)?;
+        {
+            let mut buffer = self.local_lights[slot].write()?;
+            let lights = &local_lights[..local_lights.len().min(MAX_LOCAL_LIGHTS)];
+            buffer.count = (lights.len() as u32).into();
+            for (to, light) in buffer.lights.iter_mut().zip(lights) {
+                *to = (*light).into();
+            }
+            self.render_counters.lights = lights.len() as u32;
+        }
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
@@ -947,6 +994,7 @@ impl DeferredRenderer {
         meshes: &[DrawnMesh],
         materials: &MaterialTable,
         light: &SceneLight,
+        local_lights: &[LocalLight],
         target: RenderTarget,
         grid_visible: bool,
         camera: &CameraView,
@@ -1008,7 +1056,14 @@ impl DeferredRenderer {
             crate::profile_scope!("cull");
             let uniforms =
                 FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
-            self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
+            self.prepare_frame(
+                &mut builder,
+                palette,
+                uniforms,
+                local_lights,
+                meshes,
+                &views,
+            )?
         };
         if let Some(timer) = timer.as_deref_mut() {
             timer.mark(&mut builder, "cull")?;
@@ -2315,6 +2370,7 @@ impl Default for PostProcessingSettings {
 mod tests {
     /// The sun's shadow at points of the world. A child, so that it reaches the
     /// renderer's passes and `Stage` as this module does.
+    mod local_lights;
     mod shadow;
 
     use super::*;
@@ -2369,6 +2425,7 @@ mod tests {
         shadows: ShadowSettings,
         debug_view: DebugView,
         light: SceneLight,
+        local_lights: Vec<LocalLight>,
         /// What everything is made of.
         material: u32,
         /// Those with a switch off (`MeshRenderer`).
@@ -2423,6 +2480,7 @@ mod tests {
                     ambient_intensity: 0.0,
                     shadow_enabled: 0.0,
                 },
+                local_lights: Vec::new(),
                 material: 0,
                 not_casting: Vec::new(),
                 not_receiving: Vec::new(),
@@ -2527,6 +2585,7 @@ mod tests {
                     &drawn.meshes,
                     self.materials.table(),
                     &self.light,
+                    &self.local_lights,
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
@@ -2572,18 +2631,6 @@ mod tests {
         }
 
         fn velocity(&self) -> Vec<Vec2> {
-            let half = |bits: u16| {
-                let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
-                let size = match exponent {
-                    0 => mantissa * 2f32.powi(-24),
-                    _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
-                };
-                if bits >> 15 == 1 {
-                    -size
-                } else {
-                    size
-                }
-            };
             let velocity = read_back(&self.gpu, self.renderer.gbuffer.velocity.image());
             let velocity: Vec<[u16; 2]> = bytemuck::pod_collect_to_vec(&velocity.expect("read"));
             velocity
@@ -2592,9 +2639,32 @@ mod tests {
                 .collect()
         }
 
+        /// The light before exposure and tone mapping.
+        fn hdr(&self) -> Vec<Vec3> {
+            let hdr = read_back(&self.gpu, self.renderer.hdr_target.image());
+            let hdr: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&hdr.expect("read"));
+            hdr.into_iter()
+                .map(|[r, g, b, _]| Vec3::new(half(r), half(g), half(b)))
+                .collect()
+        }
+
         fn picture(&self) -> Vec<[u8; 4]> {
             let picture = read_back(&self.gpu, &self.target).expect("the picture");
             bytemuck::pod_collect_to_vec(&picture)
+        }
+    }
+
+    /// The number that a half float is.
+    fn half(bits: u16) -> f32 {
+        let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+        let size = match exponent {
+            0 => mantissa * 2f32.powi(-24),
+            _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
+        };
+        if bits >> 15 == 1 {
+            -size
+        } else {
+            size
         }
     }
 

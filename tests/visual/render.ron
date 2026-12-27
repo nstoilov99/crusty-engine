@@ -20,6 +20,16 @@
         args: ["--bench-world", "100000", "--camera-path", "benchmarks/bench_100k.camera.ron", "--dt", "4"],
         limits: {"gpu_memory_bytes": 3000000000},
     ),
+    // 1,024 point and spot lights at night.
+    (
+        name: "bench_lights",
+        scene: "scenes/bench/bench.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor",
+        args: ["--bench-world", "10000", "--bench-lights", "1024", "--camera-path", "benchmarks/bench_lights.camera.ron"],
+        limits: {"gpu_memory_bytes": 3000000000},
+    ),
     // The reference scene with ambient occlusion.
     (
         name: "reference_ssao",
@@ -69,6 +79,15 @@
         features: ["editor"],
         frames: 12,
         replay: "tests/visual/replays/editor_play.replay.ron",
+        size: (1280, 720),
+    ),
+    // A spot light, placed and turned.
+    (
+        name: "editor_spot_light",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 38,
+        replay: "tests/visual/replays/editor_spot_light.replay.ron",
         size: (1280, 720),
     ),
     // A debug view, by its flag in the game and by its keys in the editor.

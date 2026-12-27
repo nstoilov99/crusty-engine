@@ -11,7 +11,7 @@ use crate::engine::debug_draw::DebugDrawData;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DebugView, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight,
+    CullCheck, DebugView, DrawnMesh, LocalLight, MaterialTable, PostProcessingSettings, SceneLight,
     SkinnedPaletteFrame,
 };
 use std::sync::Arc;
@@ -94,6 +94,10 @@ pub struct FramePacket {
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
+    /// Point and spot lights, relative to `camera`. No more than
+    /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS)
+    /// are drawn.
+    pub local_lights: Vec<LocalLight>,
     pub camera: CameraView,
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
@@ -246,6 +250,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            local_lights: Vec::new(),
             camera,
             grid_visible,
             debug_draw,
@@ -294,6 +299,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            local_lights: Vec::new(),
             camera,
             grid_visible,
             debug_draw,

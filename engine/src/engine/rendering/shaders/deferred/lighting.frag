@@ -20,6 +20,21 @@ layout(push_constant) uniform LightData {
     float shadow_enabled;
 } lights;
 
+struct LocalLight {
+    vec3 position; // relative to the camera
+    float radius;
+    vec3 color; // times the intensity
+    uint falloff;
+    vec3 direction; // of a spot light, unit length
+    float outer_cos;
+    float cone_scale; // 1 / (inner_cos - outer_cos)
+};
+
+layout(std430, set = 3, binding = 1) readonly buffer LocalLights {
+    uint count;
+    LocalLight lights[];
+} local_lights;
+
 #define FRAME_SET 3
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
@@ -66,6 +81,47 @@ vec3 fresnel_schlick(float cos_theta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
+// What a surface sends to the eye of the light that comes from L.
+vec3 reflected(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness, float metallic) {
+    vec3 H = normalize(V + L);
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
+    float NDF = distribution_GGX(N, H, roughness);
+    float G = geometry_smith(N, V, L, roughness);
+    vec3 F = fresnel_schlick(max(dot(H, V), 0.0), F0);
+
+    vec3 numerator = NDF * G * F;
+    float NdotV = max(dot(N, V), 0.0);
+    float NdotL = max(dot(N, L), 0.0);
+    float denominator = 4.0 * NdotV * NdotL + 0.0001;
+    vec3 specular = numerator / denominator;
+
+    vec3 kS = F;
+    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+
+    return (kD * albedo / PI + specular) * radiance * NdotL;
+}
+
+// The share of a light that is left at a distance, by its falloff (`LightFalloff`).
+// Exactly 0 from the radius on.
+float distance_share(LocalLight light, float distance) {
+    float x = min(distance / light.radius, 1.0);
+    if (light.falloff == 0) {
+        return 1.0 - x;
+    }
+    if (light.falloff == 1) {
+        return (1.0 - x) * (1.0 - x);
+    }
+    float window = 1.0 - x * x * x * x;
+    return window * window / (distance * distance + 1.0);
+}
+
+// The same for the angle: exactly 0 from the outer one on, 1 for a point light.
+float cone_share(LocalLight light, vec3 L) {
+    float x = clamp((dot(-L, light.direction) - light.outer_cos) * light.cone_scale, 0.0, 1.0);
+    return x * x;
+}
+
 void main() {
     // Reversed depth: 0 is where nothing was drawn.
     float depth = texture(g_depth, frag_uv).r;
@@ -85,25 +141,8 @@ void main() {
     vec3 N = normalize(normal);
     vec3 V = normalize(-relative_pos);
     vec3 L = normalize(-lights.directional_light_dir);
-    vec3 H = normalize(V + L);
-
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
     vec3 radiance = lights.directional_light_color * lights.directional_light_intensity;
-
-    float NDF = distribution_GGX(N, H, roughness);
-    float G = geometry_smith(N, V, L, roughness);
-    vec3 F = fresnel_schlick(max(dot(H, V), 0.0), F0);
-
-    vec3 numerator = NDF * G * F;
-    float NdotV = max(dot(N, V), 0.0);
-    float NdotL = max(dot(N, L), 0.0);
-    float denominator = 4.0 * NdotV * NdotL + 0.0001;
-    vec3 specular = numerator / denominator;
-
-    vec3 kS = F;
-    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
-
-    vec3 Lo = (kD * albedo / PI + specular) * radiance * NdotL;
+    vec3 Lo = reflected(N, V, L, radiance, albedo, roughness, metallic);
 
     bool shadowed = lights.shadow_enabled > 0.5 && material.b > 0.5;
     float shadow = shadowed
@@ -117,6 +156,20 @@ void main() {
     vec3 emissive = texture(g_emissive, frag_uv).rgb;
 
     vec3 color = ambient + shadow * Lo + emissive;
+
+    for (uint i = 0; i < local_lights.count; i++) {
+        LocalLight light = local_lights.lights[i];
+        vec3 to_light = light.position - relative_pos;
+        float distance = length(to_light);
+        if (distance >= light.radius) {
+            continue;
+        }
+        vec3 L = to_light / max(distance, 1e-4);
+        float share = distance_share(light, distance) * cone_share(light, L);
+        if (share > 0.0) {
+            color += reflected(N, V, L, light.color * share, albedo, roughness, metallic);
+        }
+    }
 
     out_color = vec4(color, 1.0);
 }
