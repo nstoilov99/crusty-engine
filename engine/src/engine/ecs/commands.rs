@@ -88,7 +88,11 @@ impl CommandBuffer {
     /// Queue marking an entity whose `Transform` changed. Dropped when the
     /// entity is gone by then.
     pub fn mark_transform_dirty(&mut self, entity: Entity) {
-        self.commands.push(EcsCommand::MarkTransformDirty(entity));
+        // Built in place: `push` builds it on the stack and copies it, which
+        // took most of the time of a system that moves many entities.
+        self.commands.extend(std::iter::once_with(|| {
+            EcsCommand::MarkTransformDirty(entity)
+        }));
     }
 
     /// Queue a custom operation.
