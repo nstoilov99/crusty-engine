@@ -126,7 +126,7 @@ pub fn prepare_mesh_data(
                 continue;
             };
 
-        let model = transform_cache.get_world(entity).to_cols_array_2d();
+        let model = transform_cache.get_world(entity);
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
@@ -235,7 +235,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
         ambient_intensity: 0.3,
     };
 
-    if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
+    if let Some(dir_light) = rust_engine::engine::ecs::lights::sun(world) {
         // Not `normalize`, which rounds differently: the goldens are exact.
         let direction = dir_light.direction / dir_light.direction.length();
         light_data.directional_light_dir = [direction.x, direction.y, direction.z];

@@ -25,8 +25,8 @@ struct Mesh {
 };
 struct View {
     vec4 planes[6];     // a point is inside if dot(xyz, p) + w >= 0
-    uint shadow;        // it sees what casts one; every skinned one of those, since
-                        // their boxes do not follow the animation
+    uint cascade;       // a shadow's: it sees what casts one; every skinned one of
+                        // those, since their boxes do not follow the animation
     uint _pad0;
     uint _pad1;
     uint _pad2;

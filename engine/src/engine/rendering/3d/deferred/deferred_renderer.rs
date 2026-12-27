@@ -255,14 +255,14 @@ fn cull_views(
 ) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(view_proj),
-        shadow: false,
+        cascade: false,
     }];
     let relative_from_world = Mat4::from_translation(-camera_position);
     for cascade in cascades.into_iter().flatten() {
         let clip_from_world = cascade.clip_from_relative * relative_from_world;
         views.push(CullView {
             frustum: Frustum::from_view_projection(clip_from_world),
-            shadow: true,
+            cascade: true,
         });
     }
     views
@@ -2507,11 +2507,11 @@ mod tests {
                     mesh_index,
                     thing.mesh,
                     Instance {
-                        model: thing.model.to_cols_array_2d(),
                         palette_base,
                         material: self.material,
                         casts_shadows: !self.not_casting.contains(&thing.entity),
                         receives_shadows: !self.not_receiving.contains(&thing.entity),
+                        ..Instance::new(thing.model)
                     },
                 );
             }

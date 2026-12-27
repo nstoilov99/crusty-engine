@@ -21,6 +21,7 @@ use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
+use crate::engine::ecs::lights;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
@@ -312,8 +313,8 @@ pub struct ArmedIkChain {
 /// transform path accepts. Absent ⇒ no throttling: every machine evaluates
 /// its pose every frame (tests, tools, hosts that never insert it).
 ///
-/// While the sun casts shadows, an entity off screen counts as one on it: its
-/// shadow may be in view, and which are is known only on the render thread. It
+/// While the sun casts shadows, an entity off screen that casts one counts as one
+/// on it: its shadow may be in view, and which are is known only on the render thread. It
 /// never freezes: without a shadow it goes to the slowest rate.
 pub struct AnimViewInfo {
     pub camera_pos: glam::Vec3,
@@ -332,8 +333,8 @@ const BUCKET_HYSTERESIS: f32 = 1.15;
 /// Radius of the visibility test sphere: pads the frustum so characters
 /// half-off the screen edge still count as visible.
 const VIS_RADIUS: f32 = 2.0;
-/// Eval interval for entities outside the camera frustum, when the sun casts no
-/// shadows ([`AnimViewInfo`]).
+/// Eval interval for entities outside the camera frustum that cast no shadow
+/// ([`AnimViewInfo`]).
 const OFFSCREEN_INTERVAL: u32 = 8;
 
 /// The bucket for `distance`, given the entity currently sits in `current`.
@@ -1715,14 +1716,13 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
-        // The renderer takes the first light too.
-        let sun_casts_shadows = world
-            .query::<&DirectionalLight>()
-            .iter()
-            .next()
-            .is_some_and(|(_, light)| light.shadow_enabled);
-        for (e, (rt, transform)) in world
-            .query::<(&mut AnimGraphRuntime, Option<&Transform>)>()
+        let sun_casts_shadows = lights::sun(world).is_some_and(|sun| sun.shadow_enabled);
+        for (e, (rt, transform, mesh)) in world
+            .query::<(
+                &mut AnimGraphRuntime,
+                Option<&Transform>,
+                Option<&MeshRenderer>,
+            )>()
             .iter()
         {
             if rt.disabled.is_some() {
@@ -1743,7 +1743,8 @@ impl System for AnimGraphSystem {
             rt.throttle.was_visible = visible;
             let distance = pos.distance(view.camera_pos);
             rt.throttle.bucket = significance_bucket(distance, rt.throttle.bucket);
-            let interval = if visible || sun_casts_shadows {
+            let casts_shadow = sun_casts_shadows && mesh.is_none_or(|mesh| mesh.cast_shadows);
+            let interval = if visible || casts_shadow {
                 BUCKET_INTERVALS[rt.throttle.bucket as usize]
             } else {
                 OFFSCREEN_INTERVAL

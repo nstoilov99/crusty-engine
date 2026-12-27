@@ -899,9 +899,9 @@ comes from a serial pre-pass reading `AnimViewInfo` (camera position +
 frustum, previous frame's camera; absent ⇒ full rate — tests, tools
 and previews are unaffected): distance buckets with intervals `[1, 2, 4,
 8]` frames, hysteresis, and entity-id stagger so buckets don't beat.
-While the sun casts shadows, an entity off screen gets the interval for its
-distance too: its shadow may be in view, and only the render thread knows which
-are. Without shadows it gets the slowest one, and never freezes. Forced evaluation overrides the bucket: active
+While the sun casts shadows, an entity off screen that casts one gets the interval
+for its distance too: its shadow may be in view, and only the render thread knows
+which are. Others get the slowest one, and never freeze. Forced evaluation overrides the bucket: active
 crossfade/transition, active play-once, an event fired this tick, first
 visible frame, first frame after arming, and the external hook
 (`throttle.force_eval_external`, set by serial systems — foot-lock edges

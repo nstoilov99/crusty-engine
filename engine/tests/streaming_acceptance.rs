@@ -498,14 +498,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     // Draws every mesh there is, and returns the triangles and the memory.
     let mut draw = |h: &Harness| {
         for (slot, mesh) in (0..).map_while(|slot| Some((slot, h.meshes.get(slot)?))) {
-            let instance = Instance {
-                model: Mat4::IDENTITY.to_cols_array_2d(),
-                palette_base: 0,
-                material: 0,
-                casts_shadows: true,
-                receives_shadows: true,
-            };
-            list.add(None, slot, mesh, instance);
+            list.add(None, slot, mesh, Instance::new(Mat4::IDENTITY));
         }
         let mut drawn = list.finish();
         let check = CullCheck {

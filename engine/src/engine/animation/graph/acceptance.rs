@@ -4258,27 +4258,32 @@ fn entering_the_frustum_forces_an_immediate_evaluation() {
 /// A shadow can be on screen when what casts it is not.
 #[test]
 fn off_screen_the_rate_follows_the_distance_while_the_sun_casts_shadows() {
-    for (shadow_enabled, near, far) in [(true, 8, 1), (false, 1, 1)] {
+    for (shadow_enabled, expected) in [(true, [8, 1, 1]), (false, [1; 3])] {
         let mut h = throttled_harness(two_state_doc());
         h.world.spawn((DirectionalLight {
             shadow_enabled,
             ..Default::default()
         },));
-        let [near_one, far_one] = [-5.0, -200.0].map(|x| {
+        // Near, far, and near without a shadow of its own.
+        let entities = [(-5.0, true), (-200.0, true), (-5.0, false)].map(|(x, cast_shadows)| {
+            let mesh = MeshRenderer {
+                cast_shadows,
+                ..Default::default()
+            };
             h.world.spawn((
                 ahead(x),
+                mesh,
                 AnimGraphRunner::new(GRAPH),
                 SkeletonInstance::from_bones(synthetic_bones()),
             ))
         });
         h.tick(); // arm
-        let before = [near_one, far_one].map(|e| revision_of(&h, e));
+        let before = entities.map(|e| revision_of(&h, e));
         for _ in 0..8 {
             h.tick();
         }
-        let after = [near_one, far_one].map(|e| revision_of(&h, e));
-        let evaluated = [after[0] - before[0], after[1] - before[1]];
-        assert_eq!(evaluated, [near, far], "shadows: {shadow_enabled}");
+        let evaluated = [0, 1, 2].map(|i| revision_of(&h, entities[i]) - before[i]);
+        assert_eq!(evaluated, expected, "shadows: {shadow_enabled}");
     }
 }
 
