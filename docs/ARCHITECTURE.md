@@ -427,7 +427,7 @@ Scenes are saved as RON (Rusty Object Notation):
             ),
             mesh_renderer: Some((
                 mesh_index: 0,
-                material_index: 0,
+                material_paths: ["materials/brick.material"],
             )),
         ),
     ],
@@ -838,7 +838,8 @@ pass.
 
 - **`MaterialStore`** (main thread) knows the materials by path. A material
   keeps its index for good; index 0 is the fallback. `asset_resolve` loads
-  what a new `MeshRenderer` names, once.
+  what a `MeshRenderer` names, and loads it again when one of its files
+  changes.
 - **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
   set and buffer, when a material was added or replaced, and the packet carries
   the table its instances' indices belong to. Frames in flight keep theirs.

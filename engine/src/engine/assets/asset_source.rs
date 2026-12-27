@@ -131,6 +131,10 @@ pub fn resolve(relative: &str) -> PathBuf {
 /// Handles absolute paths (`C:/foo/content/models/Duck.glb` -> `models/Duck.glb`),
 /// relative paths (`content/models/Duck.glb` -> `models/Duck.glb`),
 /// and already-relative paths (`models/Duck.glb` -> `models/Duck.glb`).
+///
+/// This is a path: it keeps `.`, `..` and the case, so [`read_bytes`] and
+/// [`resolve`] open the file it names. For a key to a cache or a watcher's
+/// event, which two spellings of one file must share, use [`content_key`].
 pub fn to_content_relative(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     if let Some(idx) = normalized.find("/content/") {
@@ -144,6 +148,10 @@ pub fn to_content_relative(path: &str) -> String {
 
 /// What a content file is known by, however its path is spelled: absolute as
 /// the file watcher reports it, or relative with `..` as a material names it.
+///
+/// This is an identity, not a path: it resolves `.` and `..` and, on Windows,
+/// lowercases, so never open a file by it. To get at the file, keep the path
+/// or use [`to_content_relative`].
 pub fn content_key(path: &str) -> String {
     let root = match ASSET_SOURCE.get() {
         Some(AssetSource::Filesystem { content_root }) => content_root.to_string_lossy(),

@@ -87,7 +87,11 @@ pub struct MeshRenderer {
     /// Runtime-resolved GPU mesh index (not serialized)
     #[serde(skip)]
     pub mesh_index: usize,
-    /// Not used, and not serialized: a material goes by its path
+    /// Unused since M14.4: a material goes by its path (`material_paths`), and
+    /// nothing reads this. It is still written as `material_index: 0` by the
+    /// scene format (`scene_format::ComponentData::MeshRenderer`) and prefabs
+    /// until M18.2 drops it everywhere (M14.4's deferred ledger in
+    /// `docs/roadmap/COMPLETED.md`).
     #[serde(skip)]
     pub material_index: usize,
     /// Whether this mesh is rendered

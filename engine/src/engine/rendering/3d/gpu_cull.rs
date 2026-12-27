@@ -278,7 +278,10 @@ impl IndirectDraws {
     /// # Safety
     /// `builder` is in a render pass, and has bound a pipeline that reads
     /// `Vertex3D` and all it needs but the mesh. It finds its instances through
-    /// [`visible`](Self::visible) of the same view.
+    /// [`visible`](Self::visible) of the same view. Whatever the bound sets
+    /// reference without vulkano knowing (a `MaterialTable`'s textures) must
+    /// outlive the GPU's use of the command buffer, since the buffer does not
+    /// hold it.
     pub unsafe fn draw(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,

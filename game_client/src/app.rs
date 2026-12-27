@@ -304,6 +304,8 @@ pub struct App {
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
+    /// What was wrong with the materials in the last frame.
+    material_errors: Vec<String>,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
@@ -1029,6 +1031,7 @@ impl App {
             // M9.6 P3: in the editor a net session exists only between
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
+            material_errors: Vec::new(),
             net: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
@@ -2070,10 +2073,13 @@ impl App {
             &self.core.asset_manager,
             &mut self.core.materials,
         );
-        for error in errors {
+        // A table that cannot be made fails again in every frame.
+        for error in errors.iter().filter(|e| !self.material_errors.contains(e)) {
             eprintln!("{error}");
-            self.editor.console.messages.push(LogMessage::error(error));
+            let message = LogMessage::error(error.clone());
+            self.editor.console.messages.push(message);
         }
+        self.material_errors = errors;
     }
 
     fn process_hot_reload(&mut self) {
@@ -2109,7 +2115,7 @@ impl App {
                     println!("Audio auto-reload queued: {}", path);
                 }
                 ReloadEvent::ReloadFailed { path, error } => {
-                    failed.insert(path, error);
+                    failed.insert(asset_source::content_key(&path), error);
                 }
                 // `resolve_materials` loads what shows the file again, in this
                 // frame.

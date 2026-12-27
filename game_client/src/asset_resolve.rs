@@ -158,10 +158,8 @@ pub fn resolve_materials(
             }
         }
     }
-    if paths.is_empty() {
-        return errors;
-    }
-    let Some(content_root) = rust_engine::engine::assets::asset_source::content_root_path() else {
+    let content_root = rust_engine::engine::assets::asset_source::content_root_path();
+    let Some(content_root) = content_root else {
         return errors;
     };
     for path in &paths {
@@ -179,8 +177,17 @@ pub fn resolve_materials(
         .ok();
         store.insert(path, material, files);
     }
-    if let Err(e) = store.update() {
-        errors.push(format!("Failed to upload the materials: {e}"));
+    // Also without a new one: the last table may have failed.
+    match store.update() {
+        Ok(without) if !without.is_empty() => errors.push(format!(
+            "{} textures is the most, so these materials have none: {}",
+            MaterialStore::MAX_TEXTURES,
+            without.join(", ")
+        )),
+        Ok(_) => {}
+        Err(e) => errors.push(format!(
+            "Failed to upload the materials, so the old ones stay in use: {e}"
+        )),
     }
     errors
 }
