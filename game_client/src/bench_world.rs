@@ -158,6 +158,8 @@ pub fn spawn_lights(world: &mut hecs::World, n: usize) {
 /// Half a box's size in metres.
 fn half_size(mesh: u64) -> Vec3 {
     let mut random = Random::new(mesh);
+    // Drawn in the old Y-up order (width, height, depth), so the bench boxes, and
+    // their goldens, stay the same.
     let [y, z, x] = [(); 3].map(|()| random.sixteenths(0.25, 12));
     Vec3::new(x, y, z)
 }
@@ -194,6 +196,7 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
                     position: (corner * half).to_array(),
                     normal: normal.to_array(),
                     uv: [u, v],
+                    // w = -1 keeps the handedness the old Y-up basis change produced.
                     tangent: tangent.extend(-1.0).to_array(),
                     ..Default::default()
                 });

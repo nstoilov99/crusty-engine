@@ -116,8 +116,8 @@ pub struct Cascade {
     /// [`CASTER_REACH`] past the box.
     pub clip_from_relative: Mat4,
     /// From that clip space to texels from the middle of the box: `clip * xyz`, and
-    /// `w` more in depth. The box ends at 1 in clip space, so `x` is also half its
-    /// width; it is a cube.
+    /// `w` more in depth. The box ends at 1 in clip space, so `x` and `y` are half the
+    /// map's width, the same for every cascade.
     pub box_from_clip: Vec4,
     /// How wide a texel is, in metres.
     pub texel: f32,
