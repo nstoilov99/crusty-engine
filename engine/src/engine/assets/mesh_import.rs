@@ -9,8 +9,9 @@
 
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
-    RawAnimationClip, VertexBoneData, FROM_Y_UP,
+    RawAnimationClip, VertexBoneData,
 };
+use crate::engine::math::axes::FROM_Y_UP;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::engine::utils::atomic_file::atomic_write;
 use glam::{Mat3, Mat4, Quat, Vec3};

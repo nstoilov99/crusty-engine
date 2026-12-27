@@ -1,3 +1,4 @@
+use crate::engine::math::axes::FROM_Y_UP;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use std::path::Path;
@@ -400,17 +401,6 @@ pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> 
     normals
 }
 
-/// From the axes of glTF, OBJ and (through ufbx) FBX to the game's: X right,
-/// Y up, -Z forward becomes X forward, Y right, Z up. The one place where the
-/// engine changes axes is a model on its way in.
-///
-/// It mirrors: the source is right-handed and the game's axes are left-handed.
-pub const FROM_Y_UP: Mat3 = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::NEG_X);
-
-/// Where a character faces whose source file has +Z in front, which is how
-/// glTF and Mixamo files come.
-pub const MODEL_FRONT: Vec3 = Vec3::NEG_X;
-
 /// [`Model::change_basis`] for vertices alone.
 pub fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
     let handedness = basis.determinant();
@@ -468,11 +458,6 @@ pub fn load_model_from_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_front_of_a_model_is_the_files_z() {
-        assert_eq!(FROM_Y_UP * Vec3::Z, MODEL_FRONT);
-    }
 
     /// A posed vertex and its bitangent come out the same, whether the pose is
     /// applied before or after the change of axes.

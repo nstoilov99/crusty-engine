@@ -175,7 +175,7 @@ in `ROADMAP.md` ▸ Status board, finished tasks (with deferred ledgers) in
 ## Patched Dependencies
 
 These crates are forked/patched in `crates/`:
-- `transform-gizmo` - Modified for Z-up coordinate system
+- `transform-gizmo` - Modified for Z-up; goes away with our own gizmo (CRU-98)
 - `emath` - only remains as a dependency of the `transform-gizmo` fork (egui itself is gone)
 
 ## Code style

@@ -15,7 +15,7 @@
 use glam::{Mat4, Quat, Vec3};
 
 use crate::engine::animation::components::LocalBoneTransform;
-use crate::engine::assets::model_loader::MODEL_FRONT;
+use crate::engine::math::axes::MODEL_FRONT;
 
 const EPS: f32 = 1e-6;
 
