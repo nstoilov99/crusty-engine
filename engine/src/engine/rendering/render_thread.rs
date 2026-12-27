@@ -1528,7 +1528,7 @@ mod tests {
     #[test]
     fn a_queued_frame_keeps_its_materials() {
         use crate::engine::math::Aabb;
-        use crate::engine::rendering::rendering_3d::material::create_default_texture_with_format;
+        use crate::engine::rendering::rendering_3d::material::solid_texture;
         use crate::engine::rendering::rendering_3d::{
             CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D, NO_LAST,
         };
@@ -1562,14 +1562,7 @@ mod tests {
             .add(&corners, &[0, 1, 2, 0, 2, 3])
             .expect("a mesh");
         let one_color = |rgba: [u8; 4]| {
-            create_default_texture_with_format(
-                gpu.memory_allocator.clone(),
-                gpu.command_buffer_allocator.clone(),
-                gpu.queue.clone(),
-                rgba,
-                vulkano::format::Format::R8G8B8A8_SRGB,
-            )
-            .expect("a texture")
+            solid_texture(&gpu, rgba, vulkano::format::Format::R8G8B8A8_SRGB).expect("a texture")
         };
 
         let red_file = one_color([255, 0, 0, 255]);
