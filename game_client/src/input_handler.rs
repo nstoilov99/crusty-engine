@@ -75,9 +75,7 @@ pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, loo
     }
 }
 
-/// Handle debug view toggles (keys 0-5)
-///
-/// Uses lookup table instead of 6 repetitive if-blocks.
+/// Handle debug view toggles (keys 0 and 2-7)
 #[allow(dead_code)]
 pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
     let view_mappings: &[(KeyCode, DebugView, &str)] = &[
@@ -86,6 +84,8 @@ pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
         (KeyCode::Digit3, DebugView::Albedo, "Albedo buffer"),
         (KeyCode::Digit4, DebugView::Material, "Material buffer"),
         (KeyCode::Digit5, DebugView::Depth, "Depth buffer"),
+        (KeyCode::Digit6, DebugView::Velocity, "Velocity buffer"),
+        (KeyCode::Digit7, DebugView::Occlusion, "Ambient occlusion"),
     ];
 
     for (key, view, name) in view_mappings {

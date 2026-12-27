@@ -10,7 +10,8 @@ use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
+    CullCheck, DebugView, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight,
+    SkinnedPaletteFrame,
 };
 use std::sync::Arc;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
@@ -96,6 +97,7 @@ pub struct FramePacket {
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
     pub post_processing: PostProcessingSettings,
+    pub debug_view: DebugView,
     pub plankton_emitters: Vec<PlanktonEmitterFrameData>,
 
     /// This frame's regions of the palette and instance rings, and its slot.
@@ -246,6 +248,7 @@ impl FramePacket {
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
+            debug_view: DebugView::None,
             plankton_emitters,
             palette: None,
             #[cfg(any(feature = "editor", feature = "hud"))]
@@ -292,6 +295,7 @@ impl FramePacket {
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
+            debug_view: DebugView::None,
             plankton_emitters,
             palette: None,
             crusty_paint: None,

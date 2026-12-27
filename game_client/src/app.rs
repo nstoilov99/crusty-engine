@@ -918,7 +918,7 @@ impl App {
             pipelines,
             skinning,
             game_loop: GameLoop::new(),
-            current_debug_view: DebugView::None,
+            current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             camera_distance: 5.0,
             mesh_indices,
             plane_mesh_index,
@@ -2872,6 +2872,7 @@ impl App {
         );
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
         let physics_ref = self

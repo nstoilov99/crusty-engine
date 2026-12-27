@@ -234,6 +234,16 @@ impl CommandRegistry {
                 EditorAction::SwitchDebugView(DebugView::Depth),
             ),
             Command::new(
+                "render.debug_velocity",
+                "Render: Debug View Velocity",
+                EditorAction::SwitchDebugView(DebugView::Velocity),
+            ),
+            Command::new(
+                "render.debug_occlusion",
+                "Render: Debug View Ambient Occlusion",
+                EditorAction::SwitchDebugView(DebugView::Occlusion),
+            ),
+            Command::new(
                 "render.toggle_wireframe",
                 "Render: Toggle Wireframe",
                 EditorAction::ToggleWireframe,
