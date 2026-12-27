@@ -10,9 +10,9 @@ A pass touches three sites (pass file, constructor + `passes_mut()`, one
 
 ## Rules that are not negotiable
 
-- Game space is Z-up; convert once, before packing into `FramePacket`, with
-  `engine/src/engine/adapters/render_adapter.rs` (`world_matrix_to_render`,
-  `position_to_render`, `direction_to_render`). Shaders see Y-up only.
+- Shaders see the game's axes: X forward, Y right, Z up, left-handed. Nothing is
+  converted on the way into `FramePacket`. View space is X right, Y up, Z towards
+  the viewer (`camera::view_matrix`).
 - The main thread does logic and UI layout; the render thread records and
   submits. Anything the pass needs per frame is an owned, `Send` field on
   `FramePacket` (`rendering/frame_packet.rs`), filled on the main thread and

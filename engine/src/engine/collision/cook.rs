@@ -38,7 +38,7 @@ use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 
 use crate::engine::assets::collision_geometry::{
-    model_collision_geometry_zup, primitive_collision_geometry_zup,
+    model_collision_geometry, primitive_collision_geometry,
 };
 use crate::engine::assets::model_loader::Model;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Transform};
@@ -171,7 +171,7 @@ fn gather_mesh_triangles(
     let mut out = Vec::new();
     for (guid, mesh_path, m) in sources {
         let geoms = if mesh_path.starts_with("__primitive__/") {
-            let Some(geom) = primitive_collision_geometry_zup(&mesh_path) else {
+            let Some(geom) = primitive_collision_geometry(&mesh_path) else {
                 warnings.push(format!(
                     "entity {guid}: unknown primitive mesh '{mesh_path}' — skipped"
                 ));
@@ -185,7 +185,7 @@ fn gather_mesh_triangles(
                 ));
                 continue;
             };
-            let (geoms, skinned) = model_collision_geometry_zup(&model);
+            let (geoms, skinned) = model_collision_geometry(&model);
             if skinned > 0 {
                 warnings.push(format!(
                     "entity {guid}: mesh '{mesh_path}' has {skinned} skinned submesh(es) — skipped"

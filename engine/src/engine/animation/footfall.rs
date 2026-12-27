@@ -164,20 +164,20 @@ pub fn author_footfall_events(
 
     let spine = (index_of("mixamorig:Hips"), index_of("mixamorig:Head"));
     let mut skel = SkeletonInstance::from_bones(bones);
-    // The skeleton's up axis (mesh-local Y-up by convention — verified from
+    // The skeleton's up axis (Z by convention — verified from
     // the bind pose: the axis the spine runs along).
     let up = match spine {
         (Some(hips), Some(head)) => {
             let d = (skel.model_space[head].w_axis - skel.model_space[hips].w_axis).abs();
-            if d.y >= d.x && d.y >= d.z {
-                1
-            } else if d.z >= d.x {
+            if d.z >= d.x && d.z >= d.y {
                 2
+            } else if d.y >= d.x {
+                1
             } else {
                 0
             }
         }
-        _ => 1,
+        _ => 2,
     };
 
     let mut report = vec![format!(

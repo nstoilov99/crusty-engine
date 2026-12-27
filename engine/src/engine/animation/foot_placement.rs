@@ -29,7 +29,6 @@ use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 use crate::engine::physics::{PhysicsWorld, RigidBody, RigidBodyHandle};
-use crate::engine::utils::coords::{convert_position_yup_to_zup, convert_position_zup_to_yup};
 use glam::Vec3;
 
 /// Tuning constants for I-D4, in one place. World units ≈ meters.
@@ -109,7 +108,7 @@ pub fn terrain_delta(
 pub fn place_feet(
     rt: &mut AnimGraphRuntime,
     targets: &mut IkTargets,
-    entity_render: glam::Mat4,
+    entity_world: glam::Mat4,
     dt: f32,
     active: bool,
     ray: &mut dyn FnMut(glam::Vec3) -> Option<(glam::Vec3, glam::Vec3)>,
@@ -136,8 +135,8 @@ pub fn place_feet(
         return;
     }
 
-    let inv = entity_render.inverse();
-    let entity_z = convert_position_yup_to_zup(entity_render.w_axis.truncate()).z;
+    let inv = entity_world.inverse();
+    let entity_z = entity_world.w_axis.z;
     // Interruption rule (b), Task 41.7 / U1: a **whole-body** Play Once
     // started on the last tick (the slot's `started` read surface) — its
     // overlay will hide the walk, and a suppressed `_up` would strand the
@@ -158,8 +157,7 @@ pub fn place_feet(
         // The animated (pre-IK) foot from the last evaluation — absent only
         // before the first one.
         let fresh = chain.animated_tip.and_then(|tip| {
-            let foot_world =
-                convert_position_yup_to_zup((entity_render * tip.extend(1.0)).truncate());
+            let foot_world = entity_world.transform_point3(tip);
             let (point, normal) = ray(foot_world + glam::Vec3::Z * RAY_START_ABOVE)?;
             let delta = terrain_delta(point.z, entity_z, normal, foot.ankle_offset);
             Some(Contact {
@@ -239,11 +237,9 @@ pub fn place_feet(
     if let Some(p) = &mut rt.pelvis {
         let goal = lowest.clamp(-MAX_PELVIS_DROP, 0.0);
         p.offset += (goal - p.offset) * (dt * PELVIS_RATE).min(1.0);
-        // World drop → the mesh's Y-up model space through the entity
+        // World drop → the mesh's model space through the entity
         // matrix; `apply_ik` adds this to the pelvis bone pre-solve.
-        p.model_offset = inv.transform_vector3(convert_position_zup_to_yup(glam::Vec3::new(
-            0.0, 0.0, p.offset,
-        )));
+        p.model_offset = inv.transform_vector3(glam::Vec3::Z * p.offset);
     }
 }
 
@@ -330,13 +326,13 @@ impl System for FootPlacementSystem {
             if rt.disabled.is_some() || !rt.ik.iter().any(|c| c.foot.is_some()) {
                 continue;
             }
-            // The entity's Y-up render matrix — previous frame via the
+            // The entity's world matrix — previous frame via the
             // cache (the accepted render-path latency), the entity's own
             // `Transform` without one (tests).
-            let entity_render = match cache {
-                Some(c) => c.get_render(e),
+            let entity_world = match cache {
+                Some(c) => c.get_world(e),
                 None => transform
-                    .map(|t| t.model_matrix())
+                    .map(|t| t.local_matrix())
                     .unwrap_or(glam::Mat4::IDENTITY),
             };
             // No `RigidBody` on the rig or its parent ⇒ no exclusion
@@ -359,7 +355,7 @@ impl System for FootPlacementSystem {
                     glam::Vec3::new(hit.normal.x, hit.normal.y, hit.normal.z),
                 ))
             };
-            place_feet(rt, targets, entity_render, dt, active, &mut cast);
+            place_feet(rt, targets, entity_world, dt, active, &mut cast);
         }
     }
 
@@ -389,8 +385,7 @@ mod tests {
     use std::sync::Arc;
 
     /// A runtime with one armed foot chain "foot_l" whose animated tip sits
-    /// at model Y-up (0, 0.1, 0) — world Z-up (0, 0, 0.1) under an identity
-    /// entity matrix — plus a pelvis on bone 0.
+    /// at (0, 0, 0.1), under an identity entity matrix, plus a pelvis on bone 0.
     fn foot_rt() -> AnimGraphRuntime {
         let plan = Arc::new(AnimGraphPlan::default());
         AnimGraphRuntime {
@@ -413,9 +408,9 @@ mod tests {
                 weight_param: "ik".into(),
                 resolved: None,
                 foot: Some(FootState::new(0.1)),
-                animated_tip: Some(Vec3::new(0.0, 0.1, 0.0)),
-                animated_root: Some(Vec3::new(0.0, 0.9, 0.0)),
-                animated_mid: Some(Vec3::new(0.0, 0.5, 0.2)),
+                animated_tip: Some(Vec3::Z * 0.1),
+                animated_root: Some(Vec3::Z * 0.9),
+                animated_mid: Some(Vec3::new(-0.2, 0.0, 0.5)),
                 pole_dir: None,
             }],
             pelvis: Some(PelvisState {
@@ -482,8 +477,7 @@ mod tests {
             "contact 0.3 below the entity plane lowers the pelvis: {}",
             p.offset
         );
-        // World Z-up drop → identity-entity model Y-up: (0, −0.3, 0).
-        assert!((p.model_offset - Vec3::new(0.0, -0.3, 0.0)).length() < 1e-5);
+        assert!((p.model_offset - Vec3::new(0.0, 0.0, -0.3)).length() < 1e-5);
     }
 
     #[test]

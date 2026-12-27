@@ -23,11 +23,10 @@ void main() {
     vec2 v = verts[gl_VertexIndex];
     float grid_extent = pc.camera_pos.w;
 
-    // Large ground plane centered on camera (Y=0 in render space = Z=0 in game space)
+    // Large ground plane centered on camera, at Z = 0
     world_pos = vec3(
-        pc.camera_pos.x + v.x * grid_extent,
-        0.0,
-        pc.camera_pos.z + v.y * grid_extent
+        pc.camera_pos.xy + v * grid_extent,
+        0.0
     );
 
     gl_Position = pc.view_proj * vec4(world_pos, 1.0);

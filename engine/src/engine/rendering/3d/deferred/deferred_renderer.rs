@@ -2116,8 +2116,7 @@ impl DeferredRenderer {
 }
 
 /// The scene's light for one frame, and the push constants of `lighting.frag`.
-/// Y-up render space; the light falls along the direction, which need not have
-/// unit length.
+/// The light falls along the direction, which need not have unit length.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, vulkano::buffer::BufferContents)]
 pub struct SceneLight {
@@ -2274,7 +2273,7 @@ mod tests {
                 list: DrawList::default(),
                 settings: PostProcessingSettings::default(),
                 light: SceneLight {
-                    directional_light_dir: [0.0, -1.0, 0.0],
+                    directional_light_dir: [0.0, 0.0, -1.0],
                     shadow_bias: 0.0,
                     directional_light_color: [1.0; 3],
                     directional_light_intensity: 1.0,
@@ -2433,12 +2432,12 @@ mod tests {
     }
 
     /// Far from the origin, where a world position has no digits to spare.
-    const PLACE: Vec3 = Vec3::new(3000.0, 50.0, -2000.0);
+    const PLACE: Vec3 = Vec3::new(2000.0, 3000.0, 50.0);
 
     /// Looks at [`PLACE`] from 10 m away; a metre there is about 22 pixels.
     fn front() -> Camera3D {
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-        (camera.position, camera.target) = (PLACE + Vec3::Z * 10.0, PLACE);
+        (camera.position, camera.target) = (PLACE - Vec3::X * 10.0, PLACE);
         camera
     }
 
@@ -2463,15 +2462,15 @@ mod tests {
         };
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         // A body, and an arm beside it.
-        let figure = stage.cubes(&[(Vec3::ZERO, 0), (Vec3::X * 1.5, 1)]);
+        let figure = stage.cubes(&[(Vec3::ZERO, 0), (Vec3::Y * 1.5, 1)]);
         let at = Mat4::from_translation(PLACE);
-        let turned = at * Mat4::from_translation(Vec3::new(1.5, -0.7, 1.0));
-        let turned = turned * Mat4::from_rotation_y(0.3) * Mat4::from_scale(Vec3::splat(1.3));
+        let turned = at * Mat4::from_translation(Vec3::new(-1.0, 1.5, -0.7));
+        let turned = turned * Mat4::from_rotation_z(-0.3) * Mat4::from_scale(Vec3::splat(1.3));
         let rest = [Mat4::IDENTITY; 2];
-        let arm_up = [Mat4::IDENTITY, Mat4::from_translation(Vec3::Y * 0.8)];
+        let arm_up = [Mat4::IDENTITY, Mat4::from_translation(Vec3::Z * 0.8)];
         let mut beside = front();
-        beside.position += Vec3::new(0.6, 0.5, 1.0);
-        beside.target += Vec3::new(1.2, 0.0, 0.0);
+        beside.position += Vec3::new(-1.0, 0.6, 0.5);
+        beside.target += Vec3::new(0.0, 1.2, 0.0);
 
         // The mesh, where it is and how its joints are in both frames, the
         // cameras, and the middle of a face that is seen, with its joint.
@@ -2484,8 +2483,8 @@ mod tests {
             usize,
             bool,
         );
-        let body = Vec3::Z * 0.5;
-        let arm = Vec3::new(1.5, 0.0, 0.5);
+        let body = Vec3::X * -0.5;
+        let arm = Vec3::new(-0.5, 1.5, 0.0);
         let cases: [Case; 4] = [
             (
                 "a moving box",
@@ -2535,7 +2534,7 @@ mod tests {
                 };
                 let beside = Thing {
                     entity: other,
-                    model: Mat4::from_translation(PLACE - Vec3::X * 4.0),
+                    model: Mat4::from_translation(PLACE - Vec3::Y * 4.0),
                     ..thing
                 };
                 // They change places, so that neither has its last index.
@@ -2547,8 +2546,8 @@ mod tests {
             let velocity = stage.velocity();
             for corner in [
                 Vec3::ZERO,
-                Vec3::new(0.3, 0.3, 0.0),
-                Vec3::new(-0.3, 0.2, 0.0),
+                Vec3::new(0.0, 0.3, 0.3),
+                Vec3::new(0.0, -0.3, 0.2),
             ] {
                 let [last, now] = [0, 1].map(|frame: usize| {
                     let (model, palette) = places[frame];
@@ -2596,14 +2595,14 @@ mod tests {
         };
 
         let mut away = front();
-        away.target = away.position + Vec3::Z;
+        away.target = away.position - Vec3::X;
         assert!(velocity_after(away).iter().all(|v| *v == Vec2::ZERO));
 
         // The front of the cube was half a millimetre before the camera and 5 m
         // to its side: millions of pixels, more than a half float holds.
         let mut close = front();
-        close.position = PLACE + Vec3::new(5.0, 0.0, 0.5005);
-        close.target = close.position - Vec3::Z;
+        close.position = PLACE + Vec3::new(-0.5005, 5.0, 0.0);
+        close.target = close.position + Vec3::X;
         let velocity = velocity_after(close);
         let longest = velocity.iter().map(|v| v.abs().max_element());
         assert_eq!(longest.fold(0.0, f32::max), 65504.0);
@@ -2624,7 +2623,7 @@ mod tests {
             let thing = |(row, &entity): (usize, &hecs::Entity)| Thing {
                 entity,
                 mesh: &cube,
-                model: Mat4::from_translation(PLACE + Vec3::new(offset, row as f32 * 1.5, 0.0)),
+                model: Mat4::from_translation(PLACE + Vec3::new(0.0, offset, row as f32 * 1.5)),
                 palette: &[],
             };
             let things: Vec<_> = entities.iter().enumerate().map(thing).collect();
@@ -2685,7 +2684,7 @@ mod tests {
             bloom_enabled: false,
             ..Default::default()
         };
-        stage.light.directional_light_dir = Vec3::new(-0.4, -1.0, -0.6).normalize().into();
+        stage.light.directional_light_dir = Vec3::new(0.6, -0.4, -1.0).normalize().into();
         stage.light.shadow_bias = 0.005;
         stage.light.shadow_enabled = 1.0;
         stage.light.ambient_color = [0.2; 3];
@@ -2696,17 +2695,17 @@ mod tests {
             entity,
             mesh: &cube,
             model: Mat4::from_translation(PLACE + at)
-                * Mat4::from_rotation_y(0.5)
+                * Mat4::from_rotation_z(-0.5)
                 * Mat4::from_scale(size),
             palette: &[],
         };
         let things = [
-            thing(ground, Vec3::Y * -2.0, Vec3::new(12.0, 0.5, 12.0)),
-            thing(low, Vec3::new(-1.0, -1.0, 0.0), Vec3::ONE),
-            thing(high, Vec3::new(1.0, 0.5, 1.0), Vec3::new(0.7, 2.0, 0.7)),
+            thing(ground, Vec3::Z * -2.0, Vec3::new(12.0, 12.0, 0.5)),
+            thing(low, Vec3::new(0.0, -1.0, -1.0), Vec3::ONE),
+            thing(high, Vec3::new(-1.0, 1.0, 0.5), Vec3::new(0.7, 0.7, 2.0)),
         ];
         let mut camera = front();
-        camera.position += Vec3::new(1.0, 3.0, 0.0);
+        camera.position += Vec3::new(0.0, 1.0, 3.0);
         let mut camera = camera.view();
         stage.draw(&camera, &things);
         let plain = stage.picture();
@@ -2747,19 +2746,19 @@ mod tests {
             return;
         };
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-        camera.position = Vec3::new(3.0, 2.0, 7.0);
-        camera.target = camera.position + Vec3::new(0.3, -0.1, -1.0);
+        camera.position = Vec3::new(-7.0, 3.0, 2.0);
+        camera.target = camera.position + Vec3::new(1.0, 0.3, -0.1);
         let camera = camera.view();
-        let ahead = camera.position + Vec3::new(0.3, -0.1, -1.0).normalize() * 500.0;
+        let ahead = camera.position + Vec3::new(1.0, 0.3, -0.1).normalize() * 500.0;
 
         const RIGID: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
         // As a mesh file may have them; the sum is divided out.
         const NOT_ONE: [f32; 4] = [0.5, 0.25, 0.0, 0.0];
         for (normal, joint_weights) in [
-            (Vec3::Z, RIGID),
-            (Vec3::new(0.6, 0.2, 0.7).normalize(), RIGID),
-            (Vec3::new(0.0, 1.0, 0.1).normalize(), RIGID),
-            (Vec3::Z, NOT_ONE),
+            (Vec3::NEG_X, RIGID),
+            (Vec3::new(-0.7, 0.6, 0.2).normalize(), RIGID),
+            (Vec3::new(-0.1, 0.0, 1.0).normalize(), RIGID),
+            (Vec3::NEG_X, NOT_ONE),
         ] {
             let (u, v) = normal.any_orthonormal_pair();
             let corner = |a: f32, b: f32| Vertex3D {
@@ -2775,7 +2774,7 @@ mod tests {
                 corner(1.0, 1.0),
                 corner(-1.0, 1.0),
             ];
-            let mesh = stage.mesh(&vertices, &[0, 1, 2, 0, 2, 3]);
+            let mesh = stage.mesh(&vertices, &[0, 2, 1, 0, 3, 2]);
             let [entity] = some_entities();
             let thing = Thing {
                 entity,

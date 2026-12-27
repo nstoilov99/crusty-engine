@@ -14,7 +14,7 @@ pub struct SkeletonInstance {
     /// Per-bone local-space transforms (SQT), indexed by bone index.
     pub local_transforms: Vec<LocalBoneTransform>,
     /// Per-bone model-space matrices (FK phase 1 output), indexed by bone
-    /// index. This is the mesh's local **Y-up render space** — the space the
+    /// index. This is the mesh's own space — the one the
     /// inverse-bind matrices map out of. Retained across frames (allocated
     /// once, reused); the substrate for IK and bone sockets.
     pub model_space: Vec<Mat4>,
@@ -161,10 +161,8 @@ impl SkeletonInstance {
     /// Model-space matrix of the named bone (a "socket" for attachments),
     /// valid after the last `compute_palette` / `compute_model_space`.
     ///
-    /// The matrix is in the mesh's local **Y-up render space**. To place
-    /// something in the game world, multiply by the entity's Y-up render
-    /// matrix and convert Y-up → Z-up, exactly as
-    /// `animation/debug_draw.rs::joint_positions` does.
+    /// The matrix is in the mesh's own space. To place something in the game
+    /// world, multiply by the entity's world matrix.
     pub fn socket(&self, bone_name: &str) -> Option<Mat4> {
         self.bones
             .iter()

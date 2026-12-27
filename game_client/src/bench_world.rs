@@ -63,7 +63,7 @@ pub fn spawn(
     n: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
-        let (vertices, indices) = build_mesh(mesh);
+        let (vertices, indices) = in_game_axes(build_mesh(mesh));
         assets.add_procedural_mesh(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
     spawn_instances(world, n);
@@ -111,6 +111,20 @@ fn half_size(mesh: u64) -> Vec3 {
     let mut random = Random::new(mesh);
     let mut side = || random.sixteenths(0.25, 12);
     Vec3::new(side(), side(), side())
+}
+
+/// The old renderer was measured with meshes whose Y is up and Z points back,
+/// and a test holds them to the bit, so they turn into the game's axes here.
+fn in_game_axes((mut vertices, indices): (Vec<Vertex3D>, Vec<u32>)) -> (Vec<Vertex3D>, Vec<u32>) {
+    for v in &mut vertices {
+        for [x, y, z] in [&mut v.position, &mut v.normal] {
+            (*x, *y, *z) = (-*z, *x, *y);
+        }
+        let [x, y, z, w] = v.tangent;
+        // The game's axes are left-handed, so the bitangent's sign turns too.
+        v.tangent = [-z, x, y, -w];
+    }
+    (vertices, indices)
 }
 
 /// A box of 12 to 192 triangles, 36 on average.
@@ -164,7 +178,6 @@ mod tests {
     use super::*;
     use crate::camera_path::CameraPath;
     use game_shared::hash::fnv1a_64;
-    use rust_engine::engine::adapters::render_adapter::position_to_render;
     use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::ecs::hierarchy::TransformCache;
     use rust_engine::engine::math::Aabb;
@@ -281,24 +294,24 @@ mod tests {
             cache.propagate(&mut world);
             let boxes: HashMap<_, _> = (0..MESHES)
                 .map(|mesh| {
-                    (
-                        mesh_path(mesh),
-                        Aabb::new(-half_size(mesh), half_size(mesh)),
-                    )
+                    let half = half_size(mesh);
+                    // In the game's axes, as `in_game_axes` turns the mesh.
+                    let half = Vec3::new(half.z, half.x, half.y);
+                    (mesh_path(mesh), Aabb::new(-half, half))
                 })
                 .collect();
             let boxes: Vec<_> = world
                 .query::<&MeshRenderer>()
                 .iter()
-                .map(|(e, m)| boxes[&m.mesh_path].transformed(&cache.get_render(e)))
+                .map(|(e, m)| boxes[&m.mesh_path].transformed(&cache.get_world(e)))
                 .collect();
             // Every half second of the 16 that `cargo xtask bench` measures.
             for step in 0..32 {
                 let (from, to) = path.at(step as f32 * 0.5);
                 let mut camera = Camera3D::new(1920.0, 1080.0);
                 camera.fov = 60f32.to_radians();
-                camera.position = position_to_render(&from);
-                camera.target = position_to_render(&to);
+                camera.position = from;
+                camera.target = to;
                 let frustum = camera.frustum();
                 let seen = boxes.iter().filter(|b| frustum.contains_aabb(b.min, b.max));
                 let share = seen.count() as f32 / n as f32;

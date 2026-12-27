@@ -1,10 +1,10 @@
 //! IK solvers (Task 41.5 P5, I-D2). Pure functions over model-space
 //! matrices — no ECS, no assets, no `Resources`.
 //!
-//! **Space:** everything here is the mesh's local **Y-up model space** — the
+//! **Space:** everything here is the mesh's **model space** — the
 //! retained `SkeletonInstance::model_space` (FK phase 1 output,
-//! pre-inverse-bind). Callers convert world Z-up targets before calling
-//! (I-D1: `target_model = entity_render⁻¹ * zup_to_yup(target_world)`).
+//! pre-inverse-bind). Callers convert world targets before calling
+//! (I-D1: `target_model = entity_world⁻¹ * target_world`).
 //!
 //! **Scale:** solvers operate on rotations and derived joint positions only.
 //! Each output matrix is recomposed from the input's own decomposed scale, a
@@ -188,7 +188,7 @@ pub fn rewalk_descendants(
 mod tests {
     use super::*;
 
-    // The acceptance chain, in Y-up mesh space: root at the origin, mid one
+    // The acceptance chain, in mesh space: root at the origin, mid one
     // unit up, tip two units up — a straight l1 = l2 = 1 arm.
     fn chain() -> (Mat4, Mat4, Mat4) {
         (

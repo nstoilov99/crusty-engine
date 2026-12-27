@@ -1724,9 +1724,7 @@ impl App {
                 };
                 let world = self.core.game_world.hecs();
                 if world.satisfies::<&Transform>(entity).unwrap_or(false) {
-                    let place = get_world_transform(world, entity).w_axis.truncate();
-                    let center =
-                        rust_engine::engine::adapters::render_adapter::position_to_render(&place);
+                    let center = get_world_transform(world, entity).w_axis.truncate();
                     self.editor.viewport.camera.focus_on(center, 2.0);
                     self.core.game_world.camera_cut();
                 }
@@ -1941,7 +1939,7 @@ impl App {
         }
 
         // Task 41.5 P4: the previous frame's viewport camera feeds animation
-        // significance bucketing (Y-up render space — `camera_3d` mirrors the
+        // significance bucketing (`camera_3d` mirrors the
         // viewport camera during render; absent ⇒ machines run at full rate).
         {
             use rust_engine::engine::animation::graph::AnimViewInfo;
@@ -2752,12 +2750,8 @@ impl App {
                 });
             }
             if collision.debug_draw_chunks {
-                use rust_engine::engine::utils::coords::convert_position_yup_to_zup;
-                let camera_pos = self.editor.viewport.camera.position;
-                let origin = convert_position_yup_to_zup(camera_pos);
-                let dir = convert_position_yup_to_zup(
-                    (self.editor.viewport.camera.target - camera_pos).normalize_or_zero(),
-                );
+                let origin = self.editor.viewport.camera.position;
+                let dir = (self.editor.viewport.camera.target - origin).normalize_or_zero();
                 if dir.length_squared() > 0.0 {
                     if let Some(hit) = collision.store().raycast(origin, dir, 1000.0) {
                         let p = hit.position;
@@ -3929,14 +3923,8 @@ impl App {
             // rebind must not immediately fire its new action.
             let graph_keymap_snapshot = self.editor.services.keymap.clone();
             // Editor camera position, snapshotted for the GS-3 instance picker
-            // (its distance column). Render space is Y-up; the world the
-            // entities live in is Z-up, so it converts on the way out.
-            let graph_camera = {
-                let p = rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-                    vp.camera.position,
-                );
-                [p.x, p.y, p.z]
-            };
+            // (its distance column).
+            let graph_camera = vp.camera.position.to_array();
             let graph_keymap = &graph_keymap_snapshot;
             let graph_clipboard = &mut self.editor.scene.graph_clipboard;
             // 45-A P7: bind each open graph tab to a running instance of it.
@@ -4969,7 +4957,7 @@ impl App {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return Err("no viewport panel is showing".into());
         }
-        rust_engine::engine::adapters::world_to_screen(
+        rust_engine::engine::camera::world_to_screen(
             viewport.camera.view_projection_matrix(),
             world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
@@ -6334,12 +6322,7 @@ impl App {
         };
         let graph_prefs = editor.ui.settings.prefs.graph;
         let graph_sel_outline = editor.services.theme.palette.selection.outline;
-        let graph_camera = {
-            let p = rust_engine::engine::utils::coords::convert_position_yup_to_zup(
-                editor.viewport.camera.position,
-            );
-            [p.x, p.y, p.z]
-        };
+        let graph_camera = editor.viewport.camera.position.to_array();
         // 45-A P7 execution binding, same rule as the docked path.
         let graph_camera_pos = graph_camera;
         let graph_debug_tabs: Vec<GraphDebugTab> = graph_editors
@@ -7021,14 +7004,13 @@ impl App {
         result
     }
 
-    /// Per-frame world streaming around the editor camera (Z-up center).
+    /// Per-frame world streaming around the editor camera.
     /// Inert for scenes without a world manifest.
     fn update_world_streaming(&mut self) {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        use rust_engine::engine::utils::coords::convert_position_yup_to_zup;
-        let center = convert_position_yup_to_zup(self.editor.viewport.camera.position);
+        let center = self.editor.viewport.camera.position;
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
         if let Some(event) = output.zone_changed {
@@ -8059,14 +8041,10 @@ impl App {
             if !camera.active {
                 continue;
             }
-            let render_mat = cache.get_render(entity);
+            let world = cache.get_world(entity);
 
-            let pos = render_mat.w_axis.truncate();
-            let forward = glam::Vec3::new(
-                -render_mat.z_axis.x,
-                -render_mat.z_axis.y,
-                -render_mat.z_axis.z,
-            );
+            let pos = world.w_axis.truncate();
+            let forward = world.x_axis.truncate();
 
             self.editor.viewport.camera.position = pos;
             self.editor.viewport.camera.target = pos + forward;

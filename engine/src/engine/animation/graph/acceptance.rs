@@ -4015,20 +4015,20 @@ fn the_demo_blend_space_compiles_from_a_state() {
 // rate-limited by significance bucket. `SkeletonInstance::revision` bumps
 // exactly once per pose evaluation, so it is the observable for "did this
 // frame evaluate". The harness has no `TransformCache`, so positions come
-// from the entities' `Transform` (Z-up; +X converts to straight ahead of the
-// test camera below at that distance).
+// from the entities' `Transform` (+X is straight ahead of the
+// test camera below).
 
-/// A camera at the render-space origin looking down -Z (the Y-up forward).
+/// A camera at the origin looking forward.
 fn view_looking_forward() -> AnimViewInfo {
     let vp = Mat4::perspective_rh(60f32.to_radians(), 1.6, 0.1, 1000.0)
-        * Mat4::look_at_rh(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        * crate::engine::camera::view_matrix(Vec3::ZERO, Vec3::X, Vec3::Z);
     AnimViewInfo {
         camera_pos: Vec3::ZERO,
         frustum: crate::engine::math::Frustum::from_view_projection(vp),
     }
 }
 
-/// A Z-up transform `x` meters straight ahead of the test camera.
+/// A transform `x` meters straight ahead of the test camera.
 fn ahead(x: f32) -> Transform {
     Transform::new(glam::Vec3::new(x, 0.0, 0.0))
 }
@@ -4261,15 +4261,15 @@ fn entering_the_frustum_forces_an_immediate_evaluation() {
 //
 // The compiler carries chains as bone *names*; arming resolves them against
 // the entity's skeleton and refuses on a missing bone; the serial pass
-// converts world Z-up `IkTargets` through the entity render matrix (the
+// converts world `IkTargets` through the entity's world matrix (the
 // harness has no `TransformCache`, so the documented `Transform` fallback is
 // what runs); the stage itself sits inside the eval gate, after FK phase 1.
 
-/// Three-bone Y-up arm: upper at the origin, lower one unit up, hand two
+/// Three-bone arm: upper at the origin, lower one unit up, hand two
 /// units up (l1 = l2 = 1) — plus a "tool" hanging half a unit above the hand
 /// for the descendant re-walk test.
 fn ik_bones() -> Vec<BoneData> {
-    let bind = |y: f32| Mat4::from_translation(Vec3::new(0.0, y, 0.0)).inverse();
+    let bind = |up: f32| Mat4::from_translation(Vec3::Z * up).inverse();
     vec![
         BoneData {
             name: "upper".into(),
@@ -4334,7 +4334,7 @@ fn ik_chains_compile_into_the_plan() {
     assert_eq!(c.solver, plan::PlanIkSolver::TwoBone, "the default solver");
     assert_eq!(c.weight_param, "ik");
 
-    // Look-at: one bone, default axis +Z, default clamp 90° carried as
+    // Look-at: one bone, the default axis, default clamp 90° carried as
     // radians in the plan.
     let p = compile_anim_graph(&ik_doc(&[
         (plan::IK_BONES_PROP, PropValue::Str("hand".into())),
@@ -4348,7 +4348,7 @@ fn ik_chains_compile_into_the_plan() {
     .plan;
     match p.ik_chains[0].solver {
         plan::PlanIkSolver::LookAt { axis, max_angle } => {
-            assert!((axis - Vec3::Z).length() < 1e-6);
+            assert!((axis - plan::IK_AXIS_DEFAULT).length() < 1e-6);
             assert!((max_angle - 90f32.to_radians()).abs() < 1e-6);
         }
         ref other => panic!("expected LookAt, got {other:?}"),
@@ -4492,12 +4492,10 @@ fn bone_pos(h: &Harness, e: hecs::Entity, i: usize) -> Vec3 {
         .2
 }
 
-/// End to end: the entity sits at Z-up (2, 0, 0); world-space targets
-/// convert through the entity render matrix (Transform fallback — no
-/// `TransformCache` in the harness) into the mesh's Y-up model space. The
-/// model-space goal is (1, 1, 0) with a +X pole:
-///   yup (1,1,0) at entity zup (2,0,0) → world zup (2, 1, 1);
-///   pole yup (1,0,0) → world zup (2, 1, 0).
+/// End to end: the entity sits at (2, 0, 0); world-space targets convert
+/// through its world matrix (Transform fallback — no `TransformCache` in the
+/// harness) into the mesh's model space, where the goal is (0, 1, 1) with a
+/// +Y pole.
 #[test]
 fn ik_reaches_the_target_and_weight_zero_skips_entirely() {
     let mut h = ik_harness(&two_bone_props("upper, lower, hand"));
@@ -4521,7 +4519,7 @@ fn ik_reaches_the_target_and_weight_zero_skips_entirely() {
     }
     let hand = bone_pos(&h, e, 2);
     assert!(
-        (hand - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-4,
+        (hand - Vec3::Z * 2.0).length() < 1e-4,
         "weight 0 leaves the animated pose untouched: {hand}"
     );
 
@@ -4534,11 +4532,11 @@ fn ik_reaches_the_target_and_weight_zero_skips_entirely() {
     h.tick();
     let hand = bone_pos(&h, e, 2);
     assert!(
-        (hand - Vec3::new(1.0, 1.0, 0.0)).length() < 1e-3,
+        (hand - Vec3::new(0.0, 1.0, 1.0)).length() < 1e-3,
         "tip on target: {hand}"
     );
-    // +X pole → the elbow bent toward +X.
-    assert!(bone_pos(&h, e, 1).x > 0.1, "elbow follows the pole");
+    // +Y pole → the elbow bent toward +Y.
+    assert!(bone_pos(&h, e, 1).y > 0.1, "elbow follows the pole");
 
     // Half weight blends between the animated and solved poses.
     h.world
@@ -4549,7 +4547,7 @@ fn ik_reaches_the_target_and_weight_zero_skips_entirely() {
     h.tick();
     let hand = bone_pos(&h, e, 2);
     assert!(
-        hand.x > 0.05 && hand.x < 0.95 && hand.y < 2.0,
+        hand.y > 0.05 && hand.y < 0.95 && hand.z < 2.0,
         "half weight is strictly between rest and solved: {hand}"
     );
 }
@@ -4560,8 +4558,6 @@ fn ik_reaches_the_target_and_weight_zero_skips_entirely() {
 fn ik_rewalks_descendants_below_the_chain() {
     let mut h = ik_harness(&two_bone_props("upper, lower, hand"));
     let mut targets = IkTargets::default();
-    // Entity at the origin: model yup (1,1,0) → world zup (0,1,1);
-    // pole yup (1,0,0) → world zup (0,1,0).
     targets.set("arm", Vec3::new(0.0, 1.0, 1.0), Vec3::new(0.0, 1.0, 0.0));
     let e = h.world.spawn((
         Transform::new(glam::Vec3::ZERO),
@@ -4580,8 +4576,8 @@ fn ik_rewalks_descendants_below_the_chain() {
     let sk = h.world.get::<&SkeletonInstance>(e).unwrap();
     let hand = sk.model_space[2];
     let tool = sk.model_space[3].to_scale_rotation_translation().2;
-    // tool = hand * its rest local (half a unit up the hand's own Y).
-    let expected = (hand * Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0)))
+    // tool = hand * its rest local (half a unit up the hand's own Z).
+    let expected = (hand * Mat4::from_translation(Vec3::Z * 0.5))
         .to_scale_rotation_translation()
         .2;
     assert!(
@@ -4589,12 +4585,12 @@ fn ik_rewalks_descendants_below_the_chain() {
         "tool {tool} vs {expected}"
     );
     assert!(
-        (tool - Vec3::new(0.0, 2.5, 0.0)).length() > 0.3,
+        (tool - Vec3::Z * 2.5).length() > 0.3,
         "the tool really moved off its rest position"
     );
 }
 
-/// Look-at end to end: the hand's local +Z aims at a target off to model +X,
+/// Look-at end to end: the hand's local -X aims at a target off to model +Y,
 /// under the default 90° clamp.
 #[test]
 fn look_at_runs_end_to_end() {
@@ -4607,7 +4603,6 @@ fn look_at_runs_end_to_end() {
         (plan::IK_WEIGHT_PARAM_PROP, PropValue::Str("ik".into())),
     ]);
     let mut targets = IkTargets::default();
-    // Model yup (5, 2, 0) at the origin entity → world zup (0, 5, 2).
     targets.set("arm", Vec3::new(0.0, 5.0, 2.0), Vec3::ZERO);
     let e = h.world.spawn((
         Transform::new(glam::Vec3::ZERO),
@@ -4625,10 +4620,10 @@ fn look_at_runs_end_to_end() {
     let rot = h.world.get::<&SkeletonInstance>(e).unwrap().model_space[2]
         .to_scale_rotation_translation()
         .1;
-    let fwd = rot * Vec3::Z;
+    let fwd = rot * Vec3::NEG_X;
     assert!(
-        (fwd - Vec3::X).length() < 1e-3,
-        "the hand's +Z aims at the target: {fwd}"
+        (fwd - Vec3::Y).length() < 1e-3,
+        "the hand's -X aims at the target: {fwd}"
     );
 }
 
@@ -4712,7 +4707,7 @@ fn arming_refuses_a_missing_pelvis_bone() {
 }
 
 /// Arm a foot-chain entity at the origin, evaluate once (records the
-/// animated tip at model (0, 2, 0)) and switch the chain fully on.
+/// animated tip at model (0, 0, 2)) and switch the chain fully on.
 fn armed_foot_entity(h: &mut Harness) -> hecs::Entity {
     let e = h.world.spawn((
         Transform::new(glam::Vec3::ZERO),
@@ -4731,7 +4726,7 @@ fn armed_foot_entity(h: &mut Harness) -> hecs::Entity {
         );
         assert_eq!(
             rt.ik[0].animated_tip,
-            Some(Vec3::new(0.0, 2.0, 0.0)),
+            Some(Vec3::new(0.0, 0.0, 2.0)),
             "the pre-IK tip was recorded"
         );
     }
@@ -4781,16 +4776,16 @@ fn foot_placement_drops_the_pelvis_and_offsets_the_pre_pelvis_tip() {
     }
     h.tick();
 
-    // Model space (Y-up): the pelvis bone dropped the smoothed 0.3 and the
-    // tip sits 0.3 below its animated (0, 2, 0) — not 0.6.
+    // Model space: the pelvis bone dropped the smoothed 0.3 and the
+    // tip sits 0.3 below its animated (0, 0, 2) — not 0.6.
     let root = bone_pos(&h, e, 0);
     assert!(
-        (root - Vec3::new(0.0, -0.3, 0.0)).length() < 1e-3,
+        (root - Vec3::new(0.0, 0.0, -0.3)).length() < 1e-3,
         "pelvis dropped before the solve: {root}"
     );
     let tip = bone_pos(&h, e, 2);
     assert!(
-        (tip - Vec3::new(0.0, 1.7, 0.0)).length() < 1e-3,
+        (tip - Vec3::new(0.0, 0.0, 1.7)).length() < 1e-3,
         "the foot conformed by the terrain delta on the pre-pelvis tip: {tip}"
     );
 }
@@ -4831,8 +4826,7 @@ fn a_held_point_out_of_reach_falls_back_and_requests_release() {
         let mut rt = h.world.get::<&mut AnimGraphRuntime>(e).unwrap();
         let foot = rt.ik[0].foot.as_mut().unwrap();
         foot.locked = true;
-        // 5 m from the hip; the leg is 2 long. World Z-up (0, 0, 5) is
-        // model (0, 5, 0) under the identity entity.
+        // 5 m from the hip; the leg is 2 long.
         foot.held = Some(HeldContact {
             point: Vec3::new(0.0, 0.0, 5.0),
             contact_z: 0.0,
@@ -4841,8 +4835,8 @@ fn a_held_point_out_of_reach_falls_back_and_requests_release() {
     h.tick();
     let tip = bone_pos(&h, e, 2);
     assert!(
-        (tip - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-3,
-        "the zero offset stood in, no straightened reach toward (0,5,0): {tip}"
+        (tip - Vec3::new(0.0, 0.0, 2.0)).length() < 1e-3,
+        "the zero offset stood in, no straightened reach toward (0,0,5): {tip}"
     );
     {
         let rt = h.world.get::<&AnimGraphRuntime>(e).unwrap();
@@ -4865,8 +4859,7 @@ fn a_held_point_out_of_reach_falls_back_and_requests_release() {
         assert!(rt.throttle.force_eval_external);
     }
 
-    // A held point within reach is used as-is: world (0, 0, 1.5) → model
-    // (0, 1.5, 0), 1.5 < 0.98 × 2.
+    // A held point within reach is used as-is: 1.5 < 0.98 × 2.
     {
         let mut rt = h.world.get::<&mut AnimGraphRuntime>(e).unwrap();
         let foot = rt.ik[0].foot.as_mut().unwrap();
@@ -4880,7 +4873,7 @@ fn a_held_point_out_of_reach_falls_back_and_requests_release() {
     h.tick();
     let tip = bone_pos(&h, e, 2);
     assert!(
-        (tip - Vec3::new(0.0, 1.5, 0.0)).length() < 1e-3,
+        (tip - Vec3::new(0.0, 0.0, 1.5)).length() < 1e-3,
         "held point in reach is planted: {tip}"
     );
     assert!(
@@ -5844,7 +5837,6 @@ fn unreachable_pipeline_nodes_warn_and_are_ignored() {
 
 use crate::engine::animation::foot_placement::place_feet;
 use crate::engine::scripting::normalize_graph_path;
-use crate::engine::utils::coords::convert_position_zup_to_yup;
 
 /// Clips on the [`ik_bones`] skeleton (upper, lower, hand, tool), served by
 /// `MapAssets` under `anims/ik/<name>`: translation `x` on `lower`, `x / 2`
@@ -6209,13 +6201,12 @@ fn parity_host_doc() -> GraphDoc {
     host
 }
 
-/// World Z-up goals under an identity entity: model Y-up `(3, 9, 0)` and
-/// `(6, 6, 0)` (zup `(x, y, z)` → yup `(y, z, −x)`), both inside the walk
+/// Goals under an identity entity, so in model space too, both inside the walk
 /// clip's reach (bone lengths 10 and 5), with poles off the hip–target line.
-const HOST_TARGET: Vec3 = Vec3::new(0.0, 3.0, 9.0);
-const HOST_POLE: Vec3 = Vec3::new(0.0, 3.0, 0.0);
-const CHILD_TARGET: Vec3 = Vec3::new(0.0, 6.0, 6.0);
-const CHILD_POLE: Vec3 = Vec3::new(0.0, 6.0, 0.0);
+const HOST_TARGET: Vec3 = Vec3::new(3.0, 9.0, 0.0);
+const HOST_POLE: Vec3 = Vec3::new(3.0, 0.0, 0.0);
+const CHILD_TARGET: Vec3 = Vec3::new(6.0, 6.0, 0.0);
+const CHILD_POLE: Vec3 = Vec3::new(6.0, 0.0, 0.0);
 
 /// Enter the nested state, walk inside it, fire every slot (host and
 /// lifted, one replacing another), leave, re-enter.
@@ -6324,10 +6315,9 @@ fn a_migrated_slot_and_nested_fixture_evaluates_identically() {
         before.hits, 2,
         "the host cast and the lifted child attack each hit once"
     );
-    let expected = convert_position_zup_to_yup(CHILD_TARGET);
     assert!(
-        (before.hand - expected).length() < 1e-2,
-        "host chain first, lifted child chain last: hand {} vs {expected}",
+        (before.hand - CHILD_TARGET).length() < 1e-2,
+        "host chain first, lifted child chain last: hand {} vs {CHILD_TARGET}",
         before.hand
     );
 }

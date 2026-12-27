@@ -10,7 +10,6 @@ use crate::engine::animation::SkeletonInstance;
 use crate::engine::debug_draw::DebugDrawBuffer;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::TransformCache;
-use crate::engine::utils::coords::convert_position_yup_to_zup;
 use hecs::World;
 
 /// Bone line color (cyan).
@@ -38,7 +37,7 @@ pub fn submit_skeleton_debug_draws(
         if !skeleton.debug_draw_visible || skeleton.bones.is_empty() {
             continue;
         }
-        let entity_mat = transform_cache.get_render(entity);
+        let entity_mat = transform_cache.get_world(entity);
         submit_one(skeleton, &joint_positions(skeleton, entity_mat), buffer);
     }
 }
@@ -64,7 +63,7 @@ pub fn submit_ik_debug_draws(
         if !skeleton.debug_draw_visible || rt.ik.is_empty() {
             continue;
         }
-        let entity_mat = transform_cache.get_render(entity);
+        let entity_mat = transform_cache.get_world(entity);
         for chain in &rt.ik {
             let held = chain
                 .foot
@@ -85,9 +84,9 @@ pub fn submit_ik_debug_draws(
             };
             let effector = held.or_else(|| match t.goal {
                 IkGoal::Point(p) => Some(p),
-                IkGoal::Offset(d) => chain.animated_tip.map(|tip| {
-                    convert_position_yup_to_zup((entity_mat * tip.extend(1.0)).truncate()) + d
-                }),
+                IkGoal::Offset(d) => chain
+                    .animated_tip
+                    .map(|tip| entity_mat.transform_point3(tip) + d),
             });
             let Some(effector) = effector.map(|p| p.to_array()) else {
                 continue;
@@ -109,20 +108,17 @@ fn cross_overlay(buffer: &mut DebugDrawBuffer, p: [f32; 3], s: f32, color: [f32;
     buffer.line_overlay([x, y, z - s], [x, y, z + s], color);
 }
 
-/// World-space joint positions in Z-up game space, indexed like `bones`.
+/// World-space joint positions, indexed like `bones`.
 ///
-/// `entity_render` is the entity's Y-up render matrix — the same `model`
+/// `entity_world` is the entity's world matrix — the same `model`
 /// the skinning shader multiplies by, so the joints land exactly where
 /// the skinned mesh is drawn. `model_space[i]` is the retained FK phase-1
 /// output (pre-inverse-bind), whose translation is the joint.
-fn joint_positions(skeleton: &SkeletonInstance, entity_render: glam::Mat4) -> Vec<[f32; 3]> {
+fn joint_positions(skeleton: &SkeletonInstance, entity_world: glam::Mat4) -> Vec<[f32; 3]> {
     skeleton
         .model_space
         .iter()
-        .map(|model_bone| {
-            let render_pos = entity_render * model_bone.w_axis;
-            convert_position_yup_to_zup(render_pos.truncate()).to_array()
-        })
+        .map(|model_bone| (entity_world * model_bone.w_axis).truncate().to_array())
         .collect()
 }
 
@@ -145,13 +141,11 @@ fn submit_one(skeleton: &SkeletonInstance, positions: &[[f32; 3]], buffer: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::adapters::render_adapter::world_matrix_to_render;
     use crate::engine::assets::model_loader::BoneData;
     use glam::{Mat4, Vec3};
 
     fn two_bone_skeleton() -> SkeletonInstance {
-        // Y-up mesh space (what the cooked mesh and its bones live in):
-        // root at the origin, child one unit *up* the mesh.
+        // Root at the origin, child one unit *up* the mesh.
         let mut skeleton = SkeletonInstance::from_bones(vec![
             BoneData {
                 name: "root".into(),
@@ -161,7 +155,7 @@ mod tests {
             BoneData {
                 name: "head".into(),
                 parent_index: Some(0),
-                inverse_bind_matrix: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)).inverse(),
+                inverse_bind_matrix: Mat4::from_translation(Vec3::Z).inverse(),
             },
         ]);
         // `from_bones` filled the retained `model_space` (the input joint
@@ -172,11 +166,10 @@ mod tests {
     }
 
     #[test]
-    fn joints_come_out_in_zup_game_space_where_the_mesh_is_drawn() {
+    fn joints_come_out_where_the_mesh_is_drawn() {
         let skeleton = two_bone_skeleton();
         // Entity sits at game (2, 3, 0) — forward 2, right 3, on the floor.
-        let world_zup = glam::Mat4::from_translation(glam::Vec3::new(2.0, 3.0, 0.0));
-        let entity = world_matrix_to_render(&world_zup);
+        let entity = Mat4::from_translation(Vec3::new(2.0, 3.0, 0.0));
 
         let pos = joint_positions(&skeleton, entity);
         assert_eq!(pos[0], [2.0, 3.0, 0.0]);

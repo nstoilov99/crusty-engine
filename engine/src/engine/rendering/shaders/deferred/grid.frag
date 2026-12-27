@@ -12,7 +12,7 @@ layout(location = 0) out vec4 out_color;
 
 layout(push_constant) uniform PushConstants {
     mat4 view_proj;
-    vec4 camera_pos;     // xyz = camera position (render space), w = grid_extent
+    vec4 camera_pos;     // xyz = camera position, w = grid_extent
     vec4 grid_params;    // x = base spacing, y = unused, z = fade_start, w = fade_end
 } pc;
 
@@ -31,13 +31,13 @@ float axis_line(float coord_v, float width_px) {
 }
 
 void main() {
-    vec2 coord = world_pos.xz;
+    vec2 coord = world_pos.xy;
 
     // Camera-height aware outer fade.
-    float cam_height = max(abs(pc.camera_pos.y), 1.0);
+    float cam_height = max(abs(pc.camera_pos.z), 1.0);
     float fade_start = pc.grid_params.z + cam_height * 0.5;
     float fade_end   = pc.grid_params.w + cam_height * 2.0;
-    float dist = length(pc.camera_pos.xz - coord);
+    float dist = length(pc.camera_pos.xy - coord);
     float dist_fade = 1.0 - smoothstep(fade_start, fade_end, dist);
     // Soften the falloff curve so the outer edge dissolves rather than
     // forming a hard ring.
@@ -45,7 +45,7 @@ void main() {
 
     // Wide horizon fade — gradual transition, no visible band.
     vec3 view_dir = normalize(world_pos - pc.camera_pos.xyz);
-    float horizon_fade = smoothstep(0.0, 0.35, abs(view_dir.y));
+    float horizon_fade = smoothstep(0.0, 0.35, abs(view_dir.z));
 
     // Logarithmic LOD selection.
     float base = max(pc.grid_params.x, 1e-4);

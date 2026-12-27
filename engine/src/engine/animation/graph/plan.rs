@@ -202,12 +202,15 @@ pub const IK_SOLVER_LOOK_AT: &str = "look_at";
 /// fades the chain — 0 skips the solve entirely (I-D5), 1 is fully solved.
 /// States fade IK through the existing parameter contract.
 pub const IK_WEIGHT_PARAM_PROP: &str = "weight_param";
-/// Look-at properties (`Float`): the bone-local aim axis (defaults 0,0,1 —
-/// mesh-space +Z) and the clamp in **degrees** (default 90; the compiled
-/// plan carries radians).
+/// Look-at properties (`Float`): the bone-local aim axis (default
+/// [`IK_AXIS_DEFAULT`]) and the clamp in **degrees** (default 90; the
+/// compiled plan carries radians).
 pub const IK_AXIS_X_PROP: &str = "axis_x";
 pub const IK_AXIS_Y_PROP: &str = "axis_y";
 pub const IK_AXIS_Z_PROP: &str = "axis_z";
+/// Where a character faces whose source file has +Z in front, which is how
+/// glTF and Mixamo files come.
+pub const IK_AXIS_DEFAULT: glam::Vec3 = glam::Vec3::NEG_X;
 pub const IK_MAX_ANGLE_PROP: &str = "max_angle";
 /// Foot-placement properties (Task 41.5 P6, I-D4) — two-bone chains only.
 /// `foot` (`Bool`, default false) marks the chain as a foot:

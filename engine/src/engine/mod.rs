@@ -38,9 +38,6 @@ pub mod collision;
 // World streaming: zone & chunk lifecycle (M4)
 pub mod world;
 
-// Coordinate system adapters (Z-up ↔ Y-up conversion)
-pub mod adapters;
-
 // Editor systems and UI panels (editor only)
 #[cfg(feature = "editor")]
 pub mod editor;
