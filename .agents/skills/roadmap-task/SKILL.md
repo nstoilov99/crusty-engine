@@ -34,8 +34,8 @@ Linear. Do not create a file per task.
    the status board's **Claimed** column and name any hot-path PR you will
    need.
 
-**If the milestone is still an outline** (M15 and later), expand it first, in
-`ROADMAP.md`, to the level of M11–M14: tasks with goal, scope, out of scope,
+**If the milestone is still an outline** (M16 and later), expand it first, in
+`ROADMAP.md`, to the level of M11–M15: tasks with goal, scope, out of scope,
 dependencies, acceptance and how to verify. Open that as a docs-only PR, run
 the `council` skill on it, and merge it before any code PR. The milestone's
 planning issue in Linear lists what else to do: decide on every open issue in the
