@@ -1,0 +1,30 @@
+#version 450
+#include "cull.glsl"
+
+// Counts the bits before each word of a chunk, and those of the whole chunk.
+// Workgroup (chunk, view).
+layout(local_size_x = 256) in;
+
+shared uint sums[WORDS_PER_CHUNK];
+
+void main() {
+    uint i = gl_LocalInvocationIndex;
+    uint word = gl_WorkGroupID.x * WORDS_PER_CHUNK + i;
+    uint at = gl_WorkGroupID.y * push.words + word;
+    uint count = word < push.words ? bitCount(seen[at]) : 0u;
+    sums[i] = count;
+    // Each step adds the last sum of the lower half to the upper half.
+    for (uint half_size = 1; half_size < WORDS_PER_CHUNK; half_size *= 2) {
+        barrier();
+        if ((i & half_size) != 0) {
+            sums[i] += sums[(i | (half_size - 1)) - half_size];
+        }
+    }
+    barrier();
+    if (word < push.words) {
+        before[at] = sums[i] - count;
+    }
+    if (i == WORDS_PER_CHUNK - 1) {
+        chunk_before[gl_WorkGroupID.y * push.chunks + gl_WorkGroupID.x] = sums[i];
+    }
+}

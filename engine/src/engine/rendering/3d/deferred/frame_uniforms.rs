@@ -3,9 +3,8 @@
 
 use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::rendering_3d::shadow::shadow_from_relative;
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec4};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -18,18 +17,19 @@ use vulkano::pipeline::PipelineLayout;
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
 
 impl FrameUniforms {
-    /// `light_direction` is `None` when the light casts no shadow.
-    pub fn new(camera: &CameraView, light_direction: Option<Vec3>) -> Self {
+    /// `shadow_from_relative` is the shadow map's clip space from camera-relative
+    /// space (`shadow::shadow_from_relative`), `None` when the light casts no
+    /// shadow.
+    pub fn new(camera: &CameraView, shadow_from_relative: Option<Mat4>) -> Self {
         let mut rotation = camera.view;
         rotation.w_axis = Vec4::W;
         let clip_from_relative = camera.projection * rotation;
-        let shadow = light_direction.map_or(Mat4::IDENTITY, |direction| {
-            shadow_from_relative(direction, camera.position)
-        });
         Self {
             clip_from_relative: clip_from_relative.to_cols_array_2d(),
             relative_from_clip: clip_from_relative.inverse().to_cols_array_2d(),
-            shadow_from_relative: shadow.to_cols_array_2d(),
+            shadow_from_relative: shadow_from_relative
+                .unwrap_or(Mat4::IDENTITY)
+                .to_cols_array_2d(),
             camera_position: camera.position.into(),
         }
     }

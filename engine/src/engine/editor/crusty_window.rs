@@ -30,7 +30,7 @@ use super::dock_crusty::{self, DockArea};
 use super::dock_layout::EditorTab;
 use crate::engine::core::swapchain::{create_swapchain, recreate_swapchain};
 use crate::engine::gui::crusty::{CrustyGui, CrustyRenderer};
-use crate::engine::rendering::common::gpu_context::{present, InFlight};
+use crate::engine::rendering::common::gpu_context::{InFlight, Presents};
 use crate::engine::rendering::frame_packet::PreviewPass;
 
 /// Request to spawn a float window for a torn-off tab, produced by the main
@@ -59,6 +59,7 @@ pub struct CrustyFloatWindow {
     recreate_swapchain: bool,
     /// The last frame, with the previews it draws.
     previous_frame: Option<InFlight<Vec<PreviewPass>>>,
+    presents: Presents,
     pub gui: CrustyGui,
     renderer: CrustyRenderer,
     /// This window's own icon uploads (TextureIds are registry-local).
@@ -143,6 +144,7 @@ impl CrustyFloatWindow {
             images,
             recreate_swapchain: false,
             previous_frame: None,
+            presents: Presents::default(),
             gui,
             renderer,
             icons,
@@ -516,7 +518,7 @@ impl CrustyFloatWindow {
         // SAFETY: flush succeeded — all command buffers submitted.
         unsafe { future.signal_finished() };
 
-        match present(
+        match self.presents.present(
             &submit_guard,
             future.boxed(),
             queue.clone(),
