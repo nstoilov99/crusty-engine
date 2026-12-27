@@ -17,9 +17,9 @@ float cascade_weight(int cascade, vec3 clip) {
 }
 
 // How much of a point's shadow each cascade gives. What is missing to 1 has no
-// shadow: nothing past the last cascade casts one. The point is relative to the
-// camera, and on its surface, not off it (`sun_shadow`): that would move the edges of
-// the boxes.
+// shadow: nothing past the last cascade casts one, and in a frame without a shadow
+// the boxes have no size. The point is relative to the camera, and on its surface,
+// not off it (`sun_shadow`): that would move the edges of the boxes.
 vec4 cascade_weights(vec3 relative_pos) {
     vec4 weights = vec4(0.0);
     float rest = 1.0;

@@ -39,7 +39,7 @@ const vec3 CASCADE_COLORS[SHADOW_CASCADES] = vec3[](
 // The cascades that shade a point, blended as their shadows are. Dark grey is a point
 // that none shades.
 vec3 cascade_color(vec3 relative_pos) {
-    vec4 weights = frame.shadow_texels[0] > 0.0 ? cascade_weights(relative_pos) : vec4(0.0);
+    vec4 weights = cascade_weights(relative_pos);
     vec3 color = (1.0 - dot(weights, vec4(1.0))) * vec3(0.1);
     for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
         color += weights[cascade] * CASCADE_COLORS[cascade];
