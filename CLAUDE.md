@@ -130,8 +130,8 @@ use `println!` for temporary diagnostics (and remove before commit).
 ## Current Development Focus
 
 What is next and what blocks it lives in Linear (`docs/roadmap/ROADMAP.md` ▸
-Order of work and blockers); what is claimed and done in the same file ▸ Status
-board (nothing here repeats it); finished tasks (with deferred ledgers) in
+Order of work and blockers). A claim is an open draft PR. Finished milestones are
+in `ROADMAP.md` ▸ Status board, finished tasks (with deferred ledgers) in
 `docs/roadmap/COMPLETED.md`.
 
 - Goal: one engine for an MMO with a large seamless world and for large
