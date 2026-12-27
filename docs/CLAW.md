@@ -110,20 +110,20 @@ Ryzen 7 9700X; the runners are GitHub's hosted Windows machines.
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
-ns per entity and frame, 20,000 entities, recording who moved included, best of
-400 turns, the range of three runs on the idle build server:
+ns per entity and frame, 20,000 entities, the whole system with recording who
+moved, best of 400 turns, the range of four runs on the idle build server:
 
 | Script | Rust | Claw | |
 |---|---|---|---|
-| `Drift`, three lines | 1.29 to 1.31 | 1.19 | 8 to 9% less |
-| `Orbit`, all maths | 315.9 to 316.0 | 316.4 to 316.5 | 0.1 to 0.2% more |
-| `Door` | 2.38 to 2.43 | 1.91 to 1.93 | 20 to 21% less |
+| `Drift`, three lines | 1.30 to 1.35 | 1.29 to 1.30 | the same |
+| `Orbit`, all maths | 316.0 to 316.1 | 316.7 | 0.2% more |
+| `Door` | 2.42 to 2.45 | 2.01 to 2.04 | 16 to 18% less |
 
 This does not make Claw faster than Rust. The generated loop is the one a
 careful person would write, with everything about a row tested at once and the
-moved rows handed over in one piece; Rust can do the same. How the compiler
-lays out so small a loop moves either side by 10% and more: the best `Door` in
-Rust seen in any build took 2.08 ns.
+moved rows handed over in one piece. How the compiler lays out so small a loop
+moves either side by 10% and more: the best `Door` in Rust seen in any build
+took 2.08 ns.
 
 Until 2026-12-27 `Door` took more than twice as long as this Rust version and
 `Drift` 3.5 times. Most of that was not in the scripts: the runner compared the
