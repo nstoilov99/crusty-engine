@@ -8,10 +8,11 @@ layout(set = SHADOW_SET, binding = 0) uniform sampler2DArrayShadow shadow_map;
 // so the edge of a shadow is about 8 texels wide.
 float filtered_shadow(int cascade, vec3 clip) {
     vec2 uv = clip.xy * 0.5 + 0.5;
+    vec2 step = 1.5 / vec2(textureSize(shadow_map, 0).xy);
     float lit = 0.0;
     for (int x = -2; x <= 2; ++x) {
         for (int y = -2; y <= 2; ++y) {
-            vec2 offset = vec2(x, y) * 1.5 / frame.shadow_map_size;
+            vec2 offset = vec2(x, y) * step;
             // No implicit derivatives: neighbours may be in other cascades.
             lit += textureGrad(
                 shadow_map, vec4(uv + offset, cascade, clip.z), vec2(0.0), vec2(0.0));

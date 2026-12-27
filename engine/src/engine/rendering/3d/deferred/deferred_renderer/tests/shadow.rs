@@ -333,15 +333,10 @@ fn a_moving_camera_does_not_move_the_shadows() {
 /// texels along the axis where that is most.
 fn moved_texels(stage: &Stage, from: Vec3, to: Vec3) -> [f32; CASCADES] {
     let [from, to] = [from, to].map(|camera| {
-        let of_camera = |cascade: Cascade| cascade.clip_from_relative.project_point3(from - camera);
+        let of_camera = |cascade: Cascade| cascade.texels_from_middle(from - camera);
         cascades(LIGHT, camera, &stage.shadows).map(of_camera)
     });
-    let sizes = stage.shadows.cascade_sizes;
-    std::array::from_fn(|i| {
-        let across = sizes[i] / 2.0;
-        let metres = (to[i] - from[i]) * Vec3::new(across, across, sizes[i] + CASTER_REACH);
-        metres.abs().max_element() / texels(stage)[i]
-    })
+    std::array::from_fn(|i| (to[i] - from[i]).abs().max_element())
 }
 
 /// A plane through a point, as the sun sees it: `degrees` high over it, with the map's

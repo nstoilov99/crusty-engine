@@ -9,12 +9,9 @@ const float SHADOW_FADE = 128.0;
 // How much of the shadow at `clip`, in a cascade's clip space, that cascade
 // gives: 1 well inside its box, 0 outside. The next one gives the rest.
 float cascade_weight(int cascade, vec3 clip) {
-    float texel = frame.shadow_texels[cascade];
-    float half_size = 0.5 * frame.shadow_map_size;
-    // The clip space also holds the casters between the box and the sun.
-    float depth_range = texel * frame.shadow_map_size + frame.shadow_caster_reach;
-    float depth = (clip.z - 1.0) * depth_range / texel + half_size;
-    vec3 from_middle = abs(vec3(clip.xy * half_size, depth));
+    vec4 box_from_clip = frame.shadow_box_from_clip[cascade];
+    float half_size = box_from_clip.x;
+    vec3 from_middle = abs(clip * box_from_clip.xyz + vec3(0.0, 0.0, box_from_clip.w));
     float farthest = max(max(from_middle.x, from_middle.y), from_middle.z);
     return clamp((half_size - SHADOW_FILTER - farthest) / SHADOW_FADE, 0.0, 1.0);
 }

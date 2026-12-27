@@ -3,9 +3,7 @@
 
 use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::rendering_3d::shadow::{
-    Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
-};
+use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
 use glam::{Vec2, Vec4};
 use std::sync::Arc;
@@ -45,12 +43,13 @@ impl FrameUniforms {
                 cascades.map(|cascade| cascade.clip_from_relative.to_cols_array_2d())
             }),
             shadow_texels: cascades.map_or([0.0; CASCADES], |all| all.map(|c| c.texel)),
-            shadow_map_size: SHADOW_MAP_SIZE as f32,
-            shadow_caster_reach: CASTER_REACH,
+            shadow_box_from_clip: cascades.map_or([[0.0; 4]; CASCADES], |all| {
+                all.map(|cascade| cascade.box_from_clip.to_array())
+            }),
             last_clip_from_relative: last_clip_from_relative.to_cols_array_2d(),
             camera_position: camera.position.into(),
             has_last: has_last.into(),
-            last_camera_position: last.position.to_array(),
+            last_camera_position: last.position.to_array().into(),
             render_size: render_size.into(),
         }
     }

@@ -1,6 +1,6 @@
 use crate::engine::camera::view_matrix;
 use crate::engine::rendering::common::GpuAllocator;
-use glam::{DMat4, Mat4, Vec3};
+use glam::{DMat4, DVec4, Mat4, Vec3, Vec4};
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::format::Format;
@@ -115,8 +115,20 @@ pub struct Cascade {
     /// Camera-relative position to the clip space of its layer. That space goes
     /// [`CASTER_REACH`] past the box.
     pub clip_from_relative: Mat4,
+    /// From that clip space to texels from the middle of the box: `clip * xyz`, and
+    /// `w` more in depth.
+    pub box_from_clip: Vec4,
     /// How wide a texel is, in metres.
     pub texel: f32,
+}
+
+#[cfg(test)]
+impl Cascade {
+    /// Where a point is, in texels from the middle of the box.
+    pub(crate) fn texels_from_middle(&self, relative: Vec3) -> Vec3 {
+        let clip = self.clip_from_relative.project_point3(relative);
+        clip * self.box_from_clip.truncate() + Vec3::Z * self.box_from_clip.w
+    }
 }
 
 /// The cascades for light that falls along `direction`.
@@ -146,8 +158,11 @@ pub fn cascades(
         let box_from_relative = DMat4::from_translation(past_texel) * light;
         let near = -half - f64::from(CASTER_REACH);
         let clip_from_box = DMat4::orthographic_rh(-half, half, -half, half, near, half);
+        // The clip space's depth goes from 0 at `near` to 1 at `half`.
+        let box_from_clip = DVec4::new(half, half, half - near, near) / texel;
         Cascade {
             clip_from_relative: (clip_from_box * box_from_relative).as_mat4(),
+            box_from_clip: box_from_clip.as_vec4(),
             texel: texel as f32,
         }
     })
@@ -161,14 +176,8 @@ mod tests {
 
     /// In texels of each cascade, from the middle of its box.
     fn texels(world: Vec3, camera: Vec3) -> [Vec3; CASCADES] {
-        let settings = ShadowSettings::default();
-        let mut cascades = cascades(LIGHT, camera, &settings).into_iter();
-        settings.cascade_sizes.map(|size| {
-            let cascade = cascades.next().expect("one for each size");
-            let clip = cascade.clip_from_relative.project_point3(world - camera);
-            let depth = (clip.z - 1.0) * (size + CASTER_REACH) + size / 2.0;
-            Vec3::new(clip.x * size / 2.0, clip.y * size / 2.0, depth) / cascade.texel
-        })
+        cascades(LIGHT, camera, &ShadowSettings::default())
+            .map(|cascade| cascade.texels_from_middle(world - camera))
     }
 
     #[test]

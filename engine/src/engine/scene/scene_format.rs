@@ -782,6 +782,8 @@ pub enum ComponentData {
         intensity: f32,
         #[serde(default)]
         shadow_enabled: bool,
+        /// In texels. Older files have `shadow_bias` instead, in metres. It is
+        /// ignored on purpose, and this gets its default.
         #[serde(default = "default_shadow_normal_offset")]
         shadow_normal_offset: f32,
     },
