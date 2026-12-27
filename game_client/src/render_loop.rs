@@ -295,7 +295,7 @@ fn local_lights(
 ) -> (Vec<LocalLight>, usize) {
     let mut lights = Vec::new();
     let mut add = |entity, light: LocalLight| {
-        // Without a size it lights nothing, and the shader divides by it.
+        // Without a size it lights nothing, and would take the place of one that does.
         if light.radius > 0.0 && is_editor_visible(world, entity) {
             lights.push((entity, light));
         }
