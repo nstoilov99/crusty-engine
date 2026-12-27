@@ -17,9 +17,11 @@ harness has. If you have none, say so and leave the change to the owner.
 - **New issues go to Backlog, without the `agent` label.** An issue in Todo with
   that label is picked up by an unattended agent within minutes; only do that when
   the owner asks.
-- **Blockers** are "blocks" relations, not sentences in the description.
-- **Close** an issue through its last PR: `Fixes CRU-97` in the description.
-  Earlier PRs say `Part of CRU-97`.
+- **Blockers** are "blocks" relations, not sentences in the description. A blocker
+  is open until its issue is completed, canceled or a duplicate. `ready.sh` counts
+  the same way.
+- **Close** an issue through a PR: `docs/roadmap/ROADMAP.md` ▸ **Merge policy and
+  PR evidence**, item 7.
 
 ## Where specs actually live
 

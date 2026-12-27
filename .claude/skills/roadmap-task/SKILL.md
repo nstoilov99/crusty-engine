@@ -97,11 +97,11 @@ full local gate on both, or CI for a big change.
 
 `CLAUDE.md` is not touched: Linear is the only record of what is next.
 
-In Linear: `Fixes CRU-<n>` goes in the description of the task's last PR only,
-because its merge closes the issue and frees whatever waits for it. Earlier PRs say
-`Part of CRU-<n>`. Deferred work that belongs to a milestone becomes an issue in
-that milestone's project, and a blocker if it has to be done before the milestone
-starts.
+In Linear: name the issue in the PR description as `ROADMAP.md` ▸ **Merge policy
+and PR evidence**, item 7, asks. If this is the milestone's last task, name its
+close-out issue too: the next milestones wait for it. Deferred work that belongs
+to a milestone becomes an issue in that milestone's project, and a blocker if it
+has to be done before the milestone starts.
 
 Then run `/code-review` against `main`, complete the PR evidence and follow
 the merge rules, both in `ROADMAP.md` ▸ **Merge policy and PR evidence**.
