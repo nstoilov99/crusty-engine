@@ -113,7 +113,8 @@ by a `--smoke` run), the upload queue in `GeometryStore` (main adds a mesh,
 the render thread copies it before the next frame it submits: a dropped packet
 must not lose an upload) and, in the editor, `PipelineRegistry` (the render
 thread draws with its pipelines; the main thread swaps in the one of a changed
-shader). `docs/ARCHITECTURE.md` ▸ Palette SSBO ring has the same list.
+shader). `docs/ARCHITECTURE.md` ▸ Palette SSBO ring ▸ "State shared outside
+the packet" has the same list.
 
 ## GUI (crusty-gui)
 
