@@ -1,10 +1,12 @@
-//! Editor menu-bar action enum.
+//! Editor menu-bar and toolbar action enum.
 //!
 //! The old menu-bar rendering fns were removed; the crusty analog lives in
 //! `menu_bar_crusty`. This file now only exports the `MenuAction` enum shared
 //! between both paths.
 
-/// Actions that can be triggered from the menu bar
+use super::new_entity::NewEntity;
+
+/// Actions that can be triggered from the menu bar and the main toolbar
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuAction {
     /// No action
@@ -13,6 +15,12 @@ pub enum MenuAction {
     NewScene,
     /// Save the current scene
     SaveScene,
+    /// Save what Ctrl+S saves: the focused document, else the scene
+    Save,
+    /// Add an entity to the scene, in front of the camera
+    AddEntity(NewEntity),
+    /// Open the command palette
+    OpenCommandPalette,
     /// Cook the current scene's static collision to `content/collision/<scene>/`
     CookCollision,
     /// Exit the application

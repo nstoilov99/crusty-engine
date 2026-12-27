@@ -1,7 +1,7 @@
 use crate::animation::approach_half_life;
 use crate::context::Ui;
-use crate::math::{Color, Pos2, Vec2};
-use crate::paint::{PaintCmd, RectShape};
+use crate::math::{Color, Pos2, Rect, Vec2};
+use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
 
 /// Visual role per the design system's button family.
@@ -21,8 +21,21 @@ pub enum ButtonVariant {
     Ghost,
 }
 
+/// Edge of a button's icon, and the gap between it and the label.
+const ICON: f32 = 16.0;
+const ICON_GAP: f32 = 6.0;
+/// Room for the caret, and half its width.
+const CARET: f32 = 10.0;
+const CARET_HALF: f32 = 3.0;
+
 pub struct Button {
     text: String,
+    icon: Option<TextureId>,
+    icon_tint: Option<Color>,
+    caret: bool,
+    tooltip: Option<String>,
+    rect: Option<Rect>,
+    takes_focus: bool,
     size: Option<f32>,
     min_size: Option<Vec2>,
     exact_size: Option<Vec2>,
@@ -37,6 +50,12 @@ impl Button {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            icon: None,
+            icon_tint: None,
+            caret: false,
+            tooltip: None,
+            rect: None,
+            takes_focus: true,
             size: None,
             min_size: None,
             exact_size: None,
@@ -64,6 +83,46 @@ impl Button {
     /// (like egui's `add_sized`). The label stays centered.
     pub fn exact_size(mut self, size: Vec2) -> Self {
         self.exact_size = Some(size);
+        self
+    }
+
+    /// An icon before the label, or alone when the label is empty. It takes
+    /// the label's colour.
+    pub fn icon(mut self, icon: Option<TextureId>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// Override the icon's colour: white for one with colours of its own.
+    pub fn icon_tint(mut self, tint: Color) -> Self {
+        self.icon_tint = Some(tint);
+        self
+    }
+
+    /// A small triangle after the label: the button opens a menu.
+    pub fn caret(mut self) -> Self {
+        self.caret = true;
+        self
+    }
+
+    /// Shown while the pointer is over the button, also when it is disabled.
+    /// It names a button without a label.
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// Draw it here instead of at the layout's cursor, which stays.
+    pub fn at(mut self, rect: Rect) -> Self {
+        self.rect = Some(rect);
+        self
+    }
+
+    /// Leave the keyboard to whatever has it. A focused widget keeps the
+    /// host's shortcuts from working, and Space or Enter presses it again:
+    /// right in a dialog, wrong in a toolbar.
+    pub fn takes_focus(mut self, takes_focus: bool) -> Self {
+        self.takes_focus = takes_focus;
         self
     }
 
@@ -112,20 +171,52 @@ impl Button {
         self
     }
 
-    pub fn show(self, ui: &mut Ui) -> Response {
+    /// The size `show` takes when no rect is given: icon, label and caret
+    /// with the style's padding, or `min_size`/`exact_size` when set. For a
+    /// host that places its buttons itself (`at`) and sizes the row to them.
+    pub fn desired_size(&self, ui: &mut Ui) -> Vec2 {
+        self.measure(ui).size
+    }
+
+    fn measure(&self, ui: &mut Ui) -> Measured {
         let style = ui.style();
         let font_size = self.size.unwrap_or(style.fonts.body);
+        let text = ui.text_mut().measure(&self.text, font_size, None);
+        let icon_w = match (self.icon, self.text.is_empty()) {
+            (None, _) => 0.0,
+            (Some(_), true) => ICON,
+            (Some(_), false) => ICON + ICON_GAP,
+        };
+        let content_w = icon_w + text.x + if self.caret { CARET } else { 0.0 };
+        let min = self.min_size.unwrap_or(Vec2::ZERO);
+        let size = self.exact_size.unwrap_or(Vec2::new(
+            (content_w + style.spacing.button_padding.x * 2.0).max(min.x),
+            (text.y + style.spacing.button_padding.y * 2.0).max(min.y),
+        ));
+        Measured {
+            font_size,
+            text,
+            icon_w,
+            content_w,
+            size,
+        }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let style = ui.style();
         let id = ui.alloc_id(&self.text);
 
-        let text_size = ui.text_mut().measure(&self.text, font_size, None);
-        let min = self.min_size.unwrap_or(Vec2::ZERO);
-        let button_size = self.exact_size.unwrap_or(Vec2::new(
-            (text_size.x + style.spacing.button_padding.x * 2.0).max(min.x),
-            (text_size.y + style.spacing.button_padding.y * 2.0).max(min.y),
-        ));
-        let rect = ui.allocate(button_size);
+        let Measured {
+            font_size,
+            text: text_size,
+            icon_w,
+            content_w,
+            size: button_size,
+        } = self.measure(ui);
+        let rect = self.rect.unwrap_or_else(|| ui.allocate(button_size));
 
-        let hovered = self.enabled && ui.contains_pointer(rect);
+        let pointed_at = ui.contains_pointer(rect);
+        let hovered = self.enabled && pointed_at;
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_released = ui.ctx().input.pointer_released;
         let pointer_down = ui.ctx().input.pointer_down;
@@ -139,7 +230,11 @@ impl Button {
         if pointer_released && is_active && hovered {
             clicked = true;
         }
-        let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
+        let (focused, activated) = if self.takes_focus {
+            crate::widgets::focus_interact(ui, id, clicked)
+        } else {
+            (false, false)
+        };
         if self.enabled && activated {
             clicked = true;
         }
@@ -177,7 +272,16 @@ impl Button {
             border_hover: Color,
             text: Color,
         }
-        let c = if !self.enabled {
+        let c = if !self.enabled && self.variant == ButtonVariant::Ghost {
+            Colors {
+                base: Color::TRANSPARENT,
+                hover: Color::TRANSPARENT,
+                press: Color::TRANSPARENT,
+                border: Color::TRANSPARENT,
+                border_hover: Color::TRANSPARENT,
+                text: p.text_disabled,
+            }
+        } else if !self.enabled {
             Colors {
                 base: p.header,
                 hover: p.header,
@@ -230,7 +334,7 @@ impl Button {
                     text: p.danger,
                 },
                 ButtonVariant::Ghost => Colors {
-                    base: Color::TRANSPARENT,
+                    base: p.hover.with_alpha(0.0),
                     hover: p.hover,
                     press: darken(p.hover, 0.04),
                     border: Color::TRANSPARENT,
@@ -247,8 +351,18 @@ impl Button {
         } else {
             lerp_color(c.border, c.border_hover, hover_anim)
         };
-        let shape = RectShape::fill(rect, style.rounding.widget, fill)
-            .with_stroke(style.metrics.border, stroke);
+        // A plain fill is opaque whatever its alpha says: these two show what is
+        // under them.
+        let see_through = matches!(
+            self.variant,
+            ButtonVariant::Ghost | ButtonVariant::DangerOutline
+        ) && !self.toggled;
+        let shape = if see_through {
+            RectShape::fill_translucent(rect, style.rounding.widget, fill)
+        } else {
+            RectShape::fill(rect, style.rounding.widget, fill)
+        }
+        .with_stroke(style.metrics.border, stroke);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
 
         let text_color = self.text_color.unwrap_or(
@@ -258,8 +372,30 @@ impl Button {
                 c.text
             },
         );
+        let left = rect.min.x + (rect.width() - content_w) * 0.5;
+        let mid_y = rect.center().y + press_anim * 1.0;
+        if let Some(texture) = self.icon {
+            let center = Pos2::new(left + ICON * 0.5, mid_y);
+            let icon = PaintCmd::Image {
+                rect: ui.ctx().snap_square(center, ICON),
+                uv_min: Pos2::new(0.0, 0.0),
+                uv_max: Pos2::new(1.0, 1.0),
+                tint: self.icon_tint.unwrap_or(text_color),
+                texture,
+            };
+            ui.ctx_mut().paint.push(icon);
+        }
+        if self.caret {
+            let c = Pos2::new(left + content_w - CARET_HALF, mid_y);
+            ui.painter().triangle(
+                Pos2::new(c.x - CARET_HALF, c.y - CARET_HALF * 0.5),
+                Pos2::new(c.x + CARET_HALF, c.y - CARET_HALF * 0.5),
+                Pos2::new(c.x, c.y + CARET_HALF * 0.5),
+                text_color,
+            );
+        }
         let text_pos = Pos2::new(
-            rect.min.x + (rect.width() - text_size.x) * 0.5,
+            left + icon_w,
             rect.min.y + (rect.height() - text_size.y) * 0.5 + press_anim * 1.0,
         );
         let Ui { ctx, text, .. } = ui;
@@ -272,9 +408,16 @@ impl Button {
             None,
         );
 
-        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Button, &self.text, rect) {
+        let label = match &self.tooltip {
+            Some(tooltip) if self.text.is_empty() => tooltip,
+            _ => &self.text,
+        };
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Button, label, rect) {
             node.enabled = self.enabled;
             node.checked = self.toggled.then_some(true);
+        }
+        if let Some(tooltip) = self.tooltip.filter(|_| pointed_at) {
+            super::show_tooltip_for(ui, rect, &tooltip);
         }
         Response {
             id,
@@ -286,6 +429,15 @@ impl Button {
             press_anim,
         }
     }
+}
+
+/// What a button's content measures, and the rect that fits it.
+struct Measured {
+    font_size: f32,
+    text: Vec2,
+    icon_w: f32,
+    content_w: f32,
+    size: Vec2,
 }
 
 pub(crate) fn lighten(c: Color, amt: f32) -> Color {

@@ -64,6 +64,77 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     );
 }
 
+/// Add puts its entity in the scene, also from a curve's tab, and then the
+/// scene has the keys: Ctrl+Z takes the entity back.
+#[test]
+fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-add", &["curves/duck_hop.curve"]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("duck_hop")"#,
+            r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
+            r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Point Light")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
+        ],
+    );
+}
+
+/// A toolbar button does not keep the keys after a click on it.
+#[test]
+fn ctrl_z_still_undoes_after_a_click_on_save() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-toolbar", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Cube")"#,
+            r#"Click(widget: "toolbar/save")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+        ],
+    );
+}
+
+/// A project with more prefabs than fit under the Add menu: the last one is
+/// reached by scrolling.
+#[test]
+fn a_long_prefab_list_scrolls() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("add-many-prefabs", &["prefabs/graph_cube.prefab"]);
+    let prefabs = dir.join("content/prefabs");
+    for n in 10..50 {
+        let copy = prefabs.join(format!("crate_{n}.prefab"));
+        std::fs::copy(prefabs.join("graph_cube.prefab"), copy).expect("writable");
+    }
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Prefab")"#,
+            r#"MoveTo(Widget("toolbar/add/Prefab/prefabs|crate_12.prefab"))"#,
+            "Scroll(-60)",
+            r#"Click(widget: "toolbar/add/Prefab/prefabs|graph_cube.prefab")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
+        ],
+    );
+}
+
 const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
 
 /// Docked somewhere else, and with the Console moved to the scene's tabs,

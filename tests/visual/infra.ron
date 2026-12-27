@@ -87,6 +87,15 @@
         replay: "tests/visual/replays/bottom_panel.replay.ron",
         size: (1280, 720),
     ),
+    // Add, undo, play, pause, stop and search from the main toolbar.
+    (
+        name: "main_toolbar",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 78,
+        replay: "tests/visual/replays/main_toolbar.replay.ron",
+        size: (1280, 720),
+    ),
     // The editor at UI scale 1.5: panels, text, icons and the gizmo.
     (
         name: "ui_scale",

@@ -24,7 +24,8 @@ toggle(s), the active tab underline. If a screen feels like it needs more accent
 better layout instead.
 
 - DO: 2px active-tab top edge; toggled tool button (`accent_soft` fill + accent border + accent
-  icon); checked checkbox/toggle; slider & progress fill; live profiler chips.
+  icon); checked checkbox/toggle; slider & progress fill; live profiler chips; the fill of the
+  one primary button of a view (Play in the main toolbar, Save in a dialog).
 - DON'T: menu hover, selected rows, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection
@@ -107,7 +108,7 @@ the list; footer = mono count + key hints.
 
 Edit menu: History (undo/redo label the verb + object, Undo History…) · Edit (clipboard) ·
 Configuration (Editor Preferences… ⌘, / Keyboard Shortcuts… / Project Settings… ⇧⌘, / Plugins…).
-No in-menu search — the command palette (status-bar `>` field) is the searchable command surface.
+No in-menu search — the command palette (the main toolbar's search field) is the searchable command surface.
 Unavailable items disable, never hide.
 
 One settings-window shell, two documents, told apart only by the title-bar scope chip:

@@ -63,6 +63,8 @@ mod dock_layout;
 /// Generic doc-local undo/redo stack shared by the curve and blend space editors.
 pub mod edit_stack;
 pub mod editor_prefs;
+#[cfg(feature = "editor")]
+mod form_row_crusty;
 pub mod graph_anim_chip;
 pub mod graph_anim_edge;
 /// Per-document layouts ticket 02: the focused graph's Details and
@@ -100,12 +102,15 @@ pub mod inspector_crusty;
 mod inspector_panel;
 pub mod keymap;
 pub mod local_server;
+#[cfg(feature = "editor")]
+pub mod main_toolbar_crusty;
 mod menu_bar;
 #[cfg(feature = "editor")]
 pub mod menu_bar_crusty;
 pub mod mesh_editor;
 #[cfg(feature = "editor")]
 pub mod mesh_editor_crusty;
+mod new_entity;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
@@ -153,6 +158,7 @@ pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use input_settings_panel::InputSettingsPanel;
 pub use inspector_panel::*;
 pub use menu_bar::*;
+pub use new_entity::NewEntity;
 pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,
