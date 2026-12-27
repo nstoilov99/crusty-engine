@@ -1820,6 +1820,11 @@ impl App {
             EditorAction::SwitchDebugView(view) => {
                 self.core.current_debug_view = view;
             }
+            EditorAction::ToggleWireframe if !self.core.renderer.gpu.caps.fill_mode_non_solid => {
+                self.editor.console.messages.push(LogMessage::warning(
+                    "Wireframe: this GPU's driver cannot draw meshes as lines",
+                ));
+            }
             EditorAction::ToggleWireframe => {
                 let shading = &mut self.editor.viewport.settings.shading;
                 *shading = match shading {
@@ -2729,9 +2734,11 @@ impl App {
         // Plugin debug overlays (39.8 D7): the collider wireframes come from
         // `RapierPhysicsPlugin`, so with it disabled nothing is drawn and this
         // path never mentions physics.
-        lines.all_colliders = shows.collision_visible;
+        let options = rust_engine::engine::debug_draw::DebugDrawOptions {
+            all_colliders: shows.collision_visible,
+        };
         if shows.gizmos_visible || shows.collision_visible {
-            self.core.plugin_set.run_debug_draw(world, lines);
+            self.core.plugin_set.run_debug_draw(world, options, lines);
         }
         if shows.gizmos_visible {
             use rust_engine::engine::{animation, audio, ecs};
@@ -4161,6 +4168,7 @@ impl App {
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let full_size = crusty_dock.is_full_size();
+            let can_show_wireframe = self.core.renderer.gpu.caps.fill_mode_non_solid;
             // While the game has the mouse, it has the keys too.
             let game_has_keys =
                 current_play_mode == PlayMode::Playing && !self.editor.play.cursor_released;
@@ -4349,6 +4357,7 @@ impl App {
                                             play_mode: current_play_mode,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
+                                            can_show_wireframe,
                                             full_size,
                                             full_size_key: full_size_key.as_deref(),
                                             show_stat_fps: *show_stat_fps,

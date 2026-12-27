@@ -16,6 +16,6 @@ pub mod api;
 pub mod primitives;
 pub mod renderer;
 
-pub use api::DebugDrawBuffer;
+pub use api::{DebugDrawBuffer, DebugDrawOptions};
 pub use primitives::DebugLineData;
 pub use renderer::{DebugDrawData, DebugDrawPass, DebugLinePushConstants, DebugLineVertex};

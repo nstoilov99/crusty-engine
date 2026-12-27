@@ -132,6 +132,7 @@ pub mod toasts_crusty;
 pub mod viewport;
 #[cfg(feature = "editor")]
 pub mod viewport_compass_crusty;
+#[cfg(feature = "editor")]
 pub mod viewport_crusty;
 mod viewport_texture;
 mod window_config;

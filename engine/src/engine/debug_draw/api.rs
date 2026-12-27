@@ -12,15 +12,19 @@ struct PersistentLine {
     remaining: f32,
 }
 
+/// What the viewer asked to see of the overlays that plugins draw.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DebugDrawOptions {
+    /// Every collider, and not only those with their own Debug Draw on.
+    pub all_colliders: bool,
+}
+
 /// Immediate-mode debug draw buffer. Accumulates lines per frame.
 ///
 /// - `line()` / `line_overlay()` add one-frame lines (cleared each frame)
 /// - `line_persistent()` adds lines that decay over `lifetime` seconds
 /// - `update(dt)` ticks persistent lifetimes; `drain()` returns all lines for rendering
 pub struct DebugDrawBuffer {
-    /// Whether the viewer asked to see every collider, and not only those
-    /// with their own Debug Draw on.
-    pub all_colliders: bool,
     depth_lines: Vec<DebugLineData>,
     overlay_lines: Vec<DebugLineData>,
     persistent: Vec<PersistentLine>,
@@ -29,7 +33,6 @@ pub struct DebugDrawBuffer {
 impl DebugDrawBuffer {
     pub fn new() -> Self {
         Self {
-            all_colliders: false,
             depth_lines: Vec::new(),
             overlay_lines: Vec::new(),
             persistent: Vec::new(),

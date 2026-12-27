@@ -1462,11 +1462,13 @@ mod tests {
             (results.len(), changed)
         };
         assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
-        assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
+        assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (3, true));
+        assert_eq!(rebuilt(&["deferred/wireframe.frag"]), (1, false));
         assert_eq!(rebuilt(&["deferred/ssao.frag"]), (0, false));
         assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
         let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
-        assert_eq!(rebuilt(&both), (1, true));
+        // The filled pipeline and the wireframe.
+        assert_eq!(rebuilt(&both), (2, true));
 
         let mut packet = empty_packet(&materials(&gpu, &ready), 1);
         packet.meshes.push(DrawnMesh {

@@ -1,6 +1,6 @@
 //! Central pipeline registry for hot-reloadable graphics pipelines.
 //!
-//! Only Geometry and Lighting pipelines are registered here — other passes
+//! Only the Geometry (filled and wireframe) and Lighting pipelines are registered here — other passes
 //! keep their own `Arc<GraphicsPipeline>` fields unchanged.
 
 use std::collections::HashMap;
@@ -68,6 +68,8 @@ fn add_with_includes(path: &Path, files: &mut Vec<PathBuf>) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PipelineId {
     Geometry,
+    /// The same meshes as lines, on a device that can.
+    GeometryWireframe,
     Lighting,
 }
 
@@ -139,7 +141,7 @@ impl RegistryEntry {
     }
 }
 
-/// Central registry that owns Geometry and Lighting pipelines behind `ArcSwap`.
+/// Central registry that owns the pipelines of [`PipelineId`] behind `ArcSwap`.
 ///
 /// On editor builds, each entry also stores its shader sources and a closure
 /// that makes a fresh pipeline from their compiled SPIR-V.

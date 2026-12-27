@@ -20,8 +20,6 @@ pub const REQUIRED: DeviceFeatures = DeviceFeatures {
     shader_sampled_image_array_dynamic_indexing: true,
     shader_sampled_image_array_non_uniform_indexing: true,
     descriptor_binding_variable_descriptor_count: true,
-    // The editor's wireframe view.
-    fill_mode_non_solid: cfg!(feature = "editor"),
     ..DeviceFeatures::empty()
 };
 
@@ -61,8 +59,9 @@ fn check_support(
     Err(format!("lacks {:?}", REQUIRED.difference(supported)))
 }
 
-/// The chosen device: optional features, which are detected and not enabled,
-/// and the limits that differ between the devices we support.
+/// The chosen device: optional features, which are detected and not enabled
+/// unless their comment says so, and the limits that differ between the devices
+/// we support.
 #[derive(Clone, Debug)]
 pub struct DeviceCaps {
     pub name: String,
@@ -73,6 +72,8 @@ pub struct DeviceCaps {
     pub acceleration_structure: bool,
     pub mesh_shader: bool,
     pub sparse_binding: bool,
+    /// For the editor's wireframe view. The editor enables it.
+    pub fill_mode_non_solid: bool,
     /// Upper bound for the sampled images of one set. The other sets of the pipeline layout count too, so ask
     /// `Device::descriptor_set_layout_support` about the real layout.
     pub max_bindless_textures: u32,
@@ -104,6 +105,7 @@ impl DeviceCaps {
             // vulkano sets the feature for NVIDIA's older extension too.
             mesh_shader: features.mesh_shader && device.supported_extensions().ext_mesh_shader,
             sparse_binding: features.sparse_binding,
+            fill_mode_non_solid: features.fill_mode_non_solid,
             max_bindless_textures,
             max_samplers: properties.max_sampler_allocation_count,
             max_draw_indirect_count: properties.max_draw_indirect_count,
@@ -153,12 +155,8 @@ mod tests {
 
     #[test]
     fn missing_features_are_named() {
-        let editors = DeviceFeatures {
-            fill_mode_non_solid: true,
-            ..DeviceFeatures::empty()
-        };
         assert_eq!(
-            check_support(V1_2, V1_2, &editors).unwrap_err(),
+            check_support(V1_2, V1_2, &DeviceFeatures::empty()).unwrap_err(),
             "lacks [descriptorBindingVariableDescriptorCount, drawIndirectCount, \
              drawIndirectFirstInstance, multiDrawIndirect, runtimeDescriptorArray, \
              shaderDrawParameters, shaderSampledImageArrayDynamicIndexing, \

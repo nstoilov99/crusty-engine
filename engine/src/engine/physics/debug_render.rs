@@ -2,11 +2,11 @@
 //!
 //! Iterates ECS entities with `Transform + Collider` components and submits
 //! wireframe lines for colliders that have `debug_draw_visible` enabled, or
-//! for all of them when the buffer asks for that.
+//! for all of them when the viewer asks for that.
 //! All geometry is generated directly in Z-up game space from the ECS data.
 
 use crate::engine::debug_draw::primitives::{box_lines, capsule_lines, sphere_lines};
-use crate::engine::debug_draw::DebugDrawBuffer;
+use crate::engine::debug_draw::{DebugDrawBuffer, DebugDrawOptions};
 use crate::engine::ecs::components::Transform;
 use crate::engine::physics::components::{Collider, ColliderShape};
 use glam::Vec3;
@@ -15,14 +15,18 @@ use hecs::World;
 const COLLIDER_COLOR: [f32; 4] = [0.0, 1.0, 0.0, 0.5];
 
 /// Submit collider debug wireframes for all entities with `debug_draw_visible`,
-/// or with any collider when [`DebugDrawBuffer::all_colliders`] is set.
+/// or with any collider when the options ask for all.
 ///
 /// Reads shape, position and rotation from ECS components, which is what the
 /// physics world makes a body from: it ignores the scale.
 /// No Rapier physics access needed.
-pub fn submit_collider_debug_draws(world: &World, buffer: &mut DebugDrawBuffer) {
+pub fn submit_collider_debug_draws(
+    world: &World,
+    options: DebugDrawOptions,
+    buffer: &mut DebugDrawBuffer,
+) {
     for (_entity, (transform, collider)) in world.query::<(&Transform, &Collider)>().iter() {
-        if !collider.debug_draw_visible && !buffer.all_colliders {
+        if !collider.debug_draw_visible && !options.all_colliders {
             continue;
         }
 

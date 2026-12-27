@@ -61,6 +61,8 @@ pub struct ViewportPanelCtx<'a> {
     /// The host leaf's tab strip is hidden — the corner triangle occupies
     /// the top-left corner, so the tools step past it.
     pub strip_hidden: bool,
+    /// The device can draw meshes as lines.
+    pub can_show_wireframe: bool,
     /// The viewport has the whole dock to itself.
     pub full_size: bool,
     /// The chord that switches `full_size`.
@@ -405,7 +407,13 @@ fn draw_overlay(
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, 1.0, settings, icons);
     }
-    view_menu(ui, overlay.view, view_button, settings);
+    view_menu(
+        ui,
+        overlay.view,
+        view_button,
+        settings,
+        ctx.can_show_wireframe,
+    );
     if let Some(rect) = overlay.speed {
         let icon = icons.get("camera-speed").copied();
         let at = group(ui, rect);
@@ -636,7 +644,13 @@ fn view_button(icons: &HashMap<String, TextureId>) -> Button {
 
 /// The View button and its menu: how the scene is drawn, and what is drawn
 /// with it.
-fn view_menu(ui: &mut Ui, rect: Rect, button: Button, settings: &mut ViewportSettings) {
+fn view_menu(
+    ui: &mut Ui,
+    rect: Rect,
+    button: Button,
+    settings: &mut ViewportSettings,
+    can_show_wireframe: bool,
+) {
     let at = group(ui, rect);
     let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
     let id = Id::new("vp_view_menu");
@@ -645,8 +659,9 @@ fn view_menu(ui: &mut Ui, rect: Rect, button: Button, settings: &mut ViewportSet
     popup(ui, id, button.rect, 150.0, button.clicked, |ui| {
         ui.named("view menu", |ui| {
             ui.menu_group_header("Shading");
-            for (shading, label) in [(Shading::Lit, "Lit"), (Shading::Wireframe, "Wireframe")] {
-                Radio::new(&mut settings.shading, shading, label).show(ui);
+            Radio::new(&mut settings.shading, Shading::Lit, "Lit").show(ui);
+            if can_show_wireframe {
+                Radio::new(&mut settings.shading, Shading::Wireframe, "Wireframe").show(ui);
             }
             ui.menu_group_header("Show");
             for (shown, label) in [
