@@ -155,7 +155,8 @@ let mesh_index = mesh_manager.add_mesh(gpu_mesh);
 // Reference in component
 entity.insert(MeshRenderer {
     mesh_index,
-    material_index: 0,
+    material_paths: vec!["materials/brick.material".into()],
+    ..Default::default()
 });
 ```
 

@@ -4,7 +4,7 @@
 use crate::engine::assets::asset_source::content_key;
 use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::GpuAllocator;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
@@ -179,8 +179,10 @@ impl TableBuilder {
             let views =
                 |m: &Material| [&m.albedo, &m.normal, &m.metallic_roughness, &m.ao].map(Arc::clone);
             let mut own = views(material);
-            let new = own.iter().filter(|v| !slots.contains_key(&Arc::as_ptr(v)));
-            if textures.len() + new.count() > MAX_TEXTURES as usize {
+            // One texture may be in several places.
+            let new: HashSet<_> = own.iter().map(Arc::as_ptr).collect();
+            let new = new.iter().filter(|v| !slots.contains_key(*v)).count();
+            if textures.len() + new > MAX_TEXTURES as usize {
                 without.push(index as u32);
                 own = views(&materials[0]);
             }
@@ -251,6 +253,8 @@ struct Loaded {
 /// the material was added.
 pub struct MaterialStore {
     builder: TableBuilder,
+    /// By the [`content_key`] of the path, so that a material has one identity
+    /// however a scene spells its path.
     by_path: HashMap<String, Loaded>,
     /// By index. The first is the fallback.
     materials: Vec<Material>,
@@ -299,11 +303,17 @@ impl MaterialStore {
         &self.materials[0]
     }
 
-    /// Loaded, and none of its files has changed since.
-    pub fn is_current(&self, path: &str) -> bool {
+    /// What was loaded for `path`, however it is spelled. Most paths are their
+    /// own key, so the first lookup does not allocate: a draw asks every frame.
+    fn loaded(&self, path: &str) -> Option<&Loaded> {
         self.by_path
             .get(path)
-            .is_some_and(|loaded| !loaded.outdated)
+            .or_else(|| self.by_path.get(&content_key(path)))
+    }
+
+    /// Loaded, and none of its files has changed since.
+    pub fn is_current(&self, path: &str) -> bool {
+        self.loaded(path).is_some_and(|loaded| !loaded.outdated)
     }
 
     /// Adds the material of `path`, read from `files`, or puts it in the place
@@ -311,8 +321,9 @@ impl MaterialStore {
     /// keeps that one, or stands for the fallback. Either way it is current
     /// until one of `files` changes.
     pub fn insert(&mut self, path: &str, material: Option<Material>, files: Vec<String>) {
+        let path = content_key(path);
         let mut files: Vec<_> = files.iter().map(|file| content_key(file)).collect();
-        let known = self.by_path.get(path).map(|loaded| loaded.index);
+        let known = self.by_path.get(&path).map(|loaded| loaded.index);
         let index = match (known, material) {
             (Some(index), Some(material)) => {
                 self.materials[index as usize] = material;
@@ -320,7 +331,7 @@ impl MaterialStore {
             }
             (Some(index), None) => {
                 // It is still made of those it was read from before.
-                files.extend(self.by_path.remove(path).into_iter().flat_map(|l| l.files));
+                files.extend(self.by_path.remove(&path).into_iter().flat_map(|l| l.files));
                 files.sort();
                 files.dedup();
                 index
@@ -333,7 +344,7 @@ impl MaterialStore {
         };
         self.changed = true;
         self.by_path.insert(
-            path.to_string(),
+            path,
             Loaded {
                 index,
                 files,
@@ -358,32 +369,30 @@ impl MaterialStore {
     /// The index for an instance. `None` if nobody loaded `path`, or if no
     /// table could be made with it.
     pub fn index(&self, path: &str) -> Option<u32> {
-        let index = self.by_path.get(path)?.index;
+        let index = self.loaded(path)?.index;
         (index < self.table.len).then_some(index)
     }
 
-    /// Makes a new table if a material was added or replaced. It is an error if
-    /// some have to do without their textures; if no table can be made, the old
-    /// one stays in use.
-    pub fn update(&mut self) -> Result<(), Box<dyn Error>> {
-        if !std::mem::take(&mut self.changed) {
-            return Ok(());
+    /// Makes a new table if a material was added or replaced. Gives the paths
+    /// of the materials that have the fallback's textures in it, because their
+    /// own do not fit, in order. If no table can be made, the old one stays in
+    /// use until the next call tries again, and that is the error.
+    pub fn update(&mut self) -> Result<Vec<String>, Box<dyn Error>> {
+        if !self.changed {
+            return Ok(Vec::new());
         }
         let (table, without) = self.builder.build(&self.materials)?;
+        self.changed = false;
         self.table = table;
-        if without.is_empty() {
-            return Ok(());
-        }
         let names = self.by_path.iter();
         let names = names.filter(|(_, loaded)| without.contains(&loaded.index));
-        let mut names: Vec<_> = names.map(|(path, _)| path.as_str()).collect();
+        let mut names: Vec<_> = names.map(|(path, _)| path.clone()).collect();
         names.sort_unstable();
-        Err(format!(
-            "{MAX_TEXTURES} textures is the most, so these materials have none: {}",
-            names.join(", ")
-        )
-        .into())
+        Ok(names)
     }
+
+    /// The most textures all materials together may have in a table.
+    pub const MAX_TEXTURES: u32 = MAX_TEXTURES;
 
     /// For the packet whose instances have indices from this store.
     pub fn table(&self) -> &Arc<MaterialTable> {
@@ -526,22 +535,56 @@ mod tests {
         let image = store.fallback().albedo.image().clone();
         for i in 0..MAX_TEXTURES {
             let albedo = ImageView::new_default(image.clone()).expect("a view");
+            // In two places, and still one texture.
             let material = Material {
+                normal: albedo.clone(),
                 albedo,
                 ..store.fallback().clone()
             };
             store.insert(&i.to_string(), Some(material), Vec::new());
         }
         // The fallback has four of the slots.
-        let error = store.update().expect_err("too many").to_string();
-        assert!(error.ends_with(": 4092, 4093, 4094, 4095"), "{error}");
+        let without = store.update().expect("a table");
+        assert_eq!(without, ["4092", "4093", "4094", "4095"]);
         assert_eq!(store.table()._textures.len(), MAX_TEXTURES as usize);
         assert_eq!(store.index("4095"), Some(MAX_TEXTURES + 1));
 
         // The others still change.
         let before = store.table().clone();
         store.insert("a", rough(&store, 0.2), Vec::new());
-        store.update().expect_err("still too many");
+        assert_eq!(store.update().expect("a table").len(), 4);
         assert!(!Arc::ptr_eq(&before, store.table()));
+    }
+
+    #[test]
+    fn a_table_that_could_not_be_made_is_tried_again() {
+        let Some(mut store) = store() else { return };
+        let table = store.table().clone();
+        store.insert("a", rough(&store, 0.1), Vec::new());
+        // A layout without the parameters, so no set can be made.
+        let device = store.builder.gpu.device.clone();
+        let mut other = material_set_layout(&device).expect("a layout");
+        other.bindings.remove(&PARAMS);
+        let other = DescriptorSetLayout::new(device, other).expect("a layout");
+        let layout = std::mem::replace(&mut store.builder.layout, other);
+        store.update().expect_err("no table");
+        assert!(Arc::ptr_eq(&table, store.table()));
+        assert_eq!(store.index("a"), None);
+
+        store.builder.layout = layout;
+        store.update().expect("a table");
+        assert_eq!(store.index("a"), Some(1));
+    }
+
+    #[test]
+    fn a_path_names_one_material_however_it_is_spelled() {
+        let Some(mut store) = store() else { return };
+        store.insert("walls\\brick.material", rough(&store, 0.1), Vec::new());
+        store.insert("./walls/brick.material", rough(&store, 0.2), Vec::new());
+        store.update().expect("a table");
+        assert_eq!(store.materials.len(), 2, "one material");
+        assert_eq!(store.index("walls/brick.material"), Some(1));
+        assert!(store.is_current("walls\\brick.material"));
+        assert_eq!(store.materials[1].roughness_factor, 0.2);
     }
 }

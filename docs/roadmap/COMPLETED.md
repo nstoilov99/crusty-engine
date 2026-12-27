@@ -4559,7 +4559,7 @@ PRs had the usual three reviewers.
   scope for M14; `verify`'s memory counter would show it.
 
 ### M14.4 Bindless materials
-**Status:** ✅ **Complete** (2026-12-26), in @@PR1@@ (one renderer) and @@PR2@@ (the
+**Status:** ✅ **Complete** (2026-12-27), in [#69](https://github.com/nstoilov99/crusty-engine/pull/69) (one renderer) and [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (the
 material table).
 
 **Goal:** changing the material is an index, not a descriptor set.
@@ -4581,7 +4581,13 @@ material table).
 
 **On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
 
-@@PC@@
+| | Before M14 | M14.3 | M14.4 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 6.65, 6.67 | 5.78, 5.76 |
+| Recording (`record_ms`) | 3.96, 3.98 | 3.58, 3.59 | 0.338, 0.339 |
+| GPU, whole frame | 0.241, 0.240 | 0.183, 0.183 | 0.187, 0.187 |
+| GPU geometry | 0.080, 0.080 | 0.064, 0.064 | 0.060, 0.060 |
+| GPU shadow | 0.033, 0.033 | 0.034, 0.034 | 0.043, 0.043 |
 
 **Decisions**
 
@@ -4602,7 +4608,7 @@ material table).
 | A texture replaced and a factor changed while a frame that shows it is queued; a missing texture shows the fallback | ✅ Tests |
 | Editor: a changed shader, a reloaded texture and a changed `.matinst` appear in the viewport | ✅ Live, with captures in the PRs |
 | Editor GPU memory falls by the second renderer's targets | ✅ Memory counters of the editor scenarios |
-| Record time of `bench_10k` not above M14.1's | @@PCV@@ |
+| Record time of `bench_10k` not above M14.1's | ✅ 8.5%: 0.34 ms against 3.96 (RTX 5080) |
 
 **Found on the way:** a run with the validation layer's synchronisation checks,
 which no gate does, showed that the lighting pass did not wait for the last
@@ -4613,6 +4619,11 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 - A loaded material and its textures stay loaded. M16.
 - Exported games probably show the fallback for every material. In the roadmap's
   ledger.
+- `MeshRenderer::material_index` is unused, but the component, the scene
+  format, prefabs, `greybox_gen` and the roundtrip tests still carry it
+  (`material_index: 0` in every `.scene` and `.prefab`). M18.2, which
+  describes components by a schema, drops it; the scene format reads the old
+  key with `#[serde(default)]` so old files still load.
 
 ### M14.5 GPU culling and indirect draws
 **Status:** ✅ **Complete** (2026-12-26), in @@PR5@@.
@@ -4634,7 +4645,14 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 
 **On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
 
-@@PC5@@
+| | Before M14 | M14.4 | M14.5 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 5.78, 5.76 | 0.98, 1.02 |
+| Recording (`record_ms`) | 3.96, 3.98 | 0.338, 0.339 | 0.208, 0.214 |
+| GPU, whole frame | 0.241, 0.240 | 0.187, 0.187 | 0.178, 0.179 |
+| GPU geometry | 0.080, 0.080 | 0.060, 0.060 | 0.059, 0.059 |
+| GPU shadow | 0.033, 0.033 | 0.043, 0.043 | 0.017, 0.017 |
+| GPU cull | none | none | 0.015, 0.015 |
 
 **Decisions**
 
@@ -4657,7 +4675,7 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 | `bench_10k`: instances, triangles, fingerprint equal M14.1's | ✅ Counters |
 | Images byte for byte those of M14.4 | ✅ No image was blessed again |
 | Nothing in view, all in view, a caster behind the camera, equal commands in repeated runs | ✅ Tests |
-| Record time at most 25% of M14.1's; the rest not above; the cull at most 0.1 ms | @@PCV5@@ |
+| Record time at most 25% of M14.1's; the rest not above; the cull at most 0.1 ms | ✅ 5.3%; every other time lower; the cull 0.015 ms (RTX 5080) |
 
 **Found on the way,** all older than this task and fixed in it
 
