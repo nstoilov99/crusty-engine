@@ -136,6 +136,12 @@ impl Pos2 {
     }
 }
 
+impl From<Pos2> for [f32; 2] {
+    fn from(p: Pos2) -> Self {
+        [p.x, p.y]
+    }
+}
+
 impl core::ops::Add<Vec2> for Pos2 {
     type Output = Self;
     #[inline]

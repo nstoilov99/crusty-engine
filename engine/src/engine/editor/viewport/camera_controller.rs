@@ -6,10 +6,10 @@
 //! - Pan: MMB or LMB+RMB
 //! - Dolly: Scroll wheel
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
-use crate::engine::camera::{scene_projection, CameraView};
+use crate::engine::camera::{look_at, right_of, scene_projection, CameraView, Shot};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
 
@@ -29,15 +29,12 @@ pub enum CameraControlMode {
 }
 
 /// Editor camera with Unreal-style controls
-///
-/// Works in Y-up render space (Vulkan native).
-/// Position and target are stored in Y-up coordinates.
 pub struct EditorCamera {
-    /// Camera position (Y-up render space)
+    /// Camera position
     pub position: Vec3,
-    /// What the camera looks at / orbits around (Y-up render space)
+    /// What the camera looks at / orbits around
     pub target: Vec3,
-    /// Up direction (always Vec3::Y in Y-up space)
+    /// Up direction (always Z)
     pub up: Vec3,
     /// Field of view in radians
     pub fov: f32,
@@ -70,10 +67,10 @@ impl EditorCamera {
     /// Creates a new editor camera
     pub fn new(viewport_width: f32, viewport_height: f32) -> Self {
         Self {
-            // Y-up: elevated 5 units in +Y, back 10 units in +Z
-            position: Vec3::new(0.0, 5.0, 10.0),
+            // 5 units up and 10 units back, looking forward at the origin
+            position: Vec3::new(-10.0, 0.0, 5.0),
             target: Vec3::ZERO,
-            up: Vec3::Y,
+            up: Vec3::Z,
             fov: 45.0_f32.to_radians(),
             aspect_ratio: viewport_width / viewport_height,
             near: 0.1,
@@ -97,7 +94,7 @@ impl EditorCamera {
 
     /// Creates view matrix (world → camera space)
     pub fn view_matrix(&self) -> Mat4 {
-        Mat4::look_at_rh(self.position, self.target, self.up)
+        look_at(self.position, self.target, self.up)
     }
 
     /// Camera → clip space, as [`scene_projection`] has it: Y down, depth 1 at
@@ -130,6 +127,8 @@ impl EditorCamera {
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,
+            jitter: Vec2::ZERO,
+            shot: Shot::default(),
         }
     }
 
@@ -258,7 +257,7 @@ impl EditorCamera {
     /// Fly mode: RMB + WASD/QE for movement, mouse for look
     fn process_fly_mode(&mut self, input: &InputManager, delta_time: f32, camera_speed: f32) {
         let forward = (self.target - self.position).normalize();
-        let right = forward.cross(self.up).normalize();
+        let right = right_of(forward, self.up);
 
         // Use camera_speed from viewport settings, scaled by multiplier (scroll adjustment)
         let speed = camera_speed * self.fly_speed_multiplier * delta_time * 10.0;
@@ -317,8 +316,8 @@ impl EditorCamera {
         let distance = offset.length().max(0.1);
 
         // Spherical coordinates
-        let mut yaw = offset.z.atan2(offset.x);
-        let mut pitch = (offset.y / distance).clamp(-0.999, 0.999).asin();
+        let mut yaw = offset.y.atan2(offset.x);
+        let mut pitch = (offset.z / distance).clamp(-0.999, 0.999).asin();
 
         yaw -= dx * self.mouse_sensitivity;
         let dy = if self.invert_y { -dy } else { dy };
@@ -328,8 +327,8 @@ impl EditorCamera {
         self.position = self.target
             + Vec3::new(
                 yaw.cos() * pitch.cos() * distance,
-                pitch.sin() * distance,
                 yaw.sin() * pitch.cos() * distance,
+                pitch.sin() * distance,
             );
 
         self.orbit_distance = distance;
@@ -343,8 +342,8 @@ impl EditorCamera {
         }
 
         let forward = (self.target - self.position).normalize();
-        let right = forward.cross(self.up).normalize();
-        let up = right.cross(forward);
+        let right = right_of(forward, self.up);
+        let up = forward.cross(right);
 
         // Scale with distance and camera speed setting
         let pan_speed = 0.01 * self.orbit_distance * camera_speed;
@@ -389,7 +388,7 @@ impl EditorCamera {
     /// Focus camera on a target position
     ///
     /// # Arguments
-    /// * `center` - World position to focus on (Y-up render space)
+    /// * `center` - World position to focus on
     /// * `bounds_radius` - Approximate radius of the object to frame
     pub fn focus_on(&mut self, center: Vec3, bounds_radius: f32) {
         let direction = (self.position - self.target).normalize();
@@ -405,13 +404,14 @@ impl EditorCamera {
         let direction = self.target - self.position;
         let distance = direction.length();
 
-        // Apply yaw (around world Y-up axis)
-        let yaw_rotation = Quat::from_rotation_y(yaw);
+        // Positive turns left and up, which is against the axes: they are
+        // left-handed.
+        let yaw_rotation = Quat::from_rotation_z(-yaw);
         let new_dir = yaw_rotation * direction;
 
         // Apply pitch (around local right axis)
-        let right = new_dir.normalize().cross(self.up).normalize();
-        let pitch_rotation = Quat::from_axis_angle(right, pitch);
+        let right = right_of(new_dir.normalize(), self.up);
+        let pitch_rotation = Quat::from_axis_angle(right, -pitch);
         let final_dir = pitch_rotation * new_dir;
 
         // Prevent flipping (don't let camera go past vertical)
@@ -428,6 +428,6 @@ impl EditorCamera {
 
     /// Get the right direction (normalized)
     pub fn right(&self) -> Vec3 {
-        self.forward().cross(self.up).normalize()
+        right_of(self.forward(), self.up)
     }
 }

@@ -14,32 +14,35 @@
 ## Critical: Coordinate System
 
 ```
-Game World (Z-up)          Vulkan Render (Y-up)
-      Z (Up/Blue)                Y (Up)
-      |                          |
-      |                          |
-      +------ Y (Right/Green)    +------ X (Right)
-     /                          /
-    X (Forward/Red)           -Z (Forward)
+      Z (Up/Blue)
+      |
+      |
+      +------ Y (Right/Green)
+     /
+    X (Forward/Red)
 ```
 
-**Conversion**: All game logic uses Z-up. The `render_adapter` module converts to Y-up at render time.
+**One set of axes everywhere**: game logic, physics, animation, meshes in memory,
+`FramePacket` and shaders. Nothing converts at render time. The axes are
+**left-handed**, so glam's right-handed `look_at_rh`/`look_to_rh` mirror the
+picture: build a view with `camera::view_matrix`.
 
-- Use `local_matrix_zup()` for hierarchy composition
-- Use `model_matrix()` or `world_matrix_to_render()` for rendering
+- Models are turned into these axes once, when they load (`assets::model_loader`)
+- Compose hierarchies with `Transform::local_matrix()`; draw with
+  `TransformCache::get_world()`
 - Gizmo colors: X=Red, Y=Green, Z=Blue
 
 ## Before Making Changes
 
 1. **Read relevant docs** in `docs/` folder for the subsystem you're modifying
 2. **Check existing patterns** in similar files
-3. **Maintain Z-up convention** - never mix coordinate systems
+3. **Maintain the Z-up convention** - there is no second coordinate system
 4. **Run the local gate.** Before each commit: `pwsh scripts/ci_local.ps1 -Quick` (or `bash scripts/ci_local.sh --quick`) — fmt + clippy `-D warnings` on both feature sets. Before a merge: the full script, which mirrors CI, on Linux and on Windows. CI itself runs only for the `run-ci` label (`ROADMAP.md` ▸ Merge policy and PR evidence)
 5. **Prove visual and editor work with the harness.** It needs no GPU and no screen on Linux: both commands build the client themselves, and `smoke` starts its own virtual display.
 
    ```bash
    cargo xtask verify   # headless scenarios against golden images and counters; exit 0 = all match
-   cargo xtask smoke    # the game and the editor in a real window: 120 frames, one resize; exit 0 = both passed
+   cargo xtask smoke    # the game, a streamed world and the editor in a real window: 120 frames, one resize; exit 0 = all passed
    ```
 
    The full local gate (`bash scripts/ci_local.sh`, `pwsh scripts/ci_local.ps1`) ends with both, and so do the Linux and the Windows CI job. On Linux and in CI they run on Mesa's software renderer (lavapipe), so a pass proves the engine's side and not a real GPU; images are compared on Linux only. A change to a golden (`tests/visual/golden/`) is itself something to review. Linux packages they need beyond the build's own: `mesa-vulkan-drivers vulkan-validationlayers xvfb libxkbcommon-x11-0`. A failure names the folder with the captures or the log. How to read one, add a scenario or drive the editor from a script: `docs/KNOWLEDGE.md` ▸ Visual Verification Gotchas, Replay Gotchas, Smoke Test Gotchas, Windows Harness Gotchas. To look at the running app yourself, use the `run-app` skill (`.claude/skills/run-app/SKILL.md`).
@@ -67,7 +70,7 @@ Game World (Z-up)          Vulkan Render (Y-up)
 ### Don't
 - Use `unwrap()` in production code (use `?` or handle errors)
 - Use `Box<dyn Component>` in ECS (type-safe storage only)
-- Mix coordinate systems (Z-up for logic, Y-up only for Vulkan)
+- Convert between axes outside model loading, or use a right-handed view matrix
 - Add behavior to components (put logic in systems)
 
 ## Module Overview
@@ -81,7 +84,6 @@ src/engine/
 ├── physics/     # Rapier 3D integration
 ├── assets/      # Asset loading and management
 ├── gui/         # crusty-gui integration (main-thread layout / render-thread seam)
-├── adapters/    # Coordinate conversion (Z-up ↔ Y-up)
 └── camera/      # Camera systems
 ```
 
@@ -107,9 +109,14 @@ Main thread does game logic, ECS and UI layout (CPU-only); the render thread
 records command buffers and presents. The only data crossing is `FramePacket`
 (bounded(2) crossbeam channel) — all fields owned, no shared mutable state,
 except the crusty `SharedTextRenderer` mutex (layout shapes text on main,
-renderer flushes glyph uploads on record) and `RenderHealth` (a count of
+renderer flushes glyph uploads on record), `RenderHealth` (a count of
 presented frames and the first failure: written by the render thread, read
-by a `--smoke` run).
+by a `--smoke` run), the upload queue in `GeometryStore` (main adds a mesh,
+the render thread copies it before the next frame it submits: a dropped packet
+must not lose an upload) and, in the editor, `PipelineRegistry` (the render
+thread draws with its pipelines; the main thread swaps in the one of a changed
+shader). `docs/ARCHITECTURE.md` ▸ Palette SSBO ring ▸ "State shared outside
+the packet" has the same list.
 
 ## GUI (crusty-gui)
 
@@ -124,8 +131,9 @@ use `println!` for temporary diagnostics (and remove before commit).
 
 ## Current Development Focus
 
-What is next, claimed and done lives in `docs/roadmap/ROADMAP.md` ▸ Status
-board (nothing here repeats it); finished tasks (with deferred ledgers) in
+What is next and what blocks it lives in Linear (`docs/roadmap/ROADMAP.md` ▸
+Order of work and blockers). A claim is an open draft PR. Finished milestones are
+in `ROADMAP.md` ▸ Status board, finished tasks (with deferred ledgers) in
 `docs/roadmap/COMPLETED.md`.
 
 - Goal: one engine for an MMO with a large seamless world and for large
@@ -167,7 +175,7 @@ board (nothing here repeats it); finished tasks (with deferred ledgers) in
 ## Patched Dependencies
 
 These crates are forked/patched in `crates/`:
-- `transform-gizmo` - Modified for Z-up coordinate system
+- `transform-gizmo` - Modified for Z-up; goes away with our own gizmo (CRU-98)
 - `emath` - only remains as a dependency of the `transform-gizmo` fork (egui itself is gone)
 
 ## Code style

@@ -73,6 +73,11 @@ impl Frustum {
         }
     }
 
+    /// Each points inside.
+    pub fn planes(&self) -> &[Plane; 6] {
+        &self.planes
+    }
+
     /// Test if a sphere is visible (inside or intersecting the frustum)
     ///
     /// Returns true if the sphere is at least partially inside the frustum.
@@ -95,6 +100,14 @@ impl Frustum {
     /// entire AABB is outside.
     #[inline]
     pub fn contains_aabb(&self, aabb_min: Vec3, aabb_max: Vec3) -> bool {
+        self.aabb_margin(aabb_min, aabb_max) >= 0.0
+    }
+
+    /// How far the AABB could move before [`contains_aabb`](Self::contains_aabb)
+    /// changes its mind: negative for one that is outside.
+    #[inline]
+    pub fn aabb_margin(&self, aabb_min: Vec3, aabb_max: Vec3) -> f32 {
+        let mut margin = f32::INFINITY;
         for plane in &self.planes {
             // p-vertex: choose the component from min or max that is most
             // aligned with the plane normal.
@@ -115,11 +128,9 @@ impl Frustum {
                     aabb_min.z
                 },
             );
-            if plane.distance_to_point(p) < 0.0 {
-                return false;
-            }
+            margin = margin.min(plane.distance_to_point(p));
         }
-        true
+        margin
     }
 
     /// Test if a point is inside the frustum

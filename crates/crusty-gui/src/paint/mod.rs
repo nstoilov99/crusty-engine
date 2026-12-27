@@ -7,7 +7,9 @@ mod painter;
 mod tessellator;
 mod texture;
 
-pub use command::{Glow, PaintCmd, RectShape, Shadow, Stroke, paint_hash, scale_alpha};
+pub use command::{
+    Glow, PaintCmd, RectShape, Shadow, Stroke, paint_hash, scale_alpha, scale_to_pixels,
+};
 pub use mesh::{Mesh, Vertex};
 pub use painter::Painter;
 pub use tessellator::Tessellator;

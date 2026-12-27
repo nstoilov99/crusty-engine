@@ -19,8 +19,7 @@ use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
 use vulkano::image::Image;
-use vulkano::swapchain::{self, PresentFuture, Surface, Swapchain, SwapchainPresentInfo};
-use vulkano::sync::future::FenceSignalFuture;
+use vulkano::swapchain::{self, Surface, Swapchain, SwapchainPresentInfo};
 use vulkano::sync::GpuFuture;
 use vulkano::{Validated, VulkanError};
 use winit::dpi::PhysicalPosition;
@@ -31,7 +30,7 @@ use super::dock_crusty::{self, DockArea};
 use super::dock_layout::EditorTab;
 use crate::engine::core::swapchain::{create_swapchain, recreate_swapchain};
 use crate::engine::gui::crusty::{CrustyGui, CrustyRenderer};
-use crate::engine::rendering::common::gpu_context::present;
+use crate::engine::rendering::common::gpu_context::{InFlight, Presents};
 use crate::engine::rendering::frame_packet::PreviewPass;
 
 /// Request to spawn a float window for a torn-off tab, produced by the main
@@ -39,7 +38,7 @@ use crate::engine::rendering::frame_packet::PreviewPass;
 pub struct CrustyWindowRequest {
     /// Crusty dock tab id (see `dock_crusty::tab_id`).
     pub tab: String,
-    /// Cursor position in the *main window's* client space at release, so
+    /// Cursor position in the *main window's* client space (points) at release, so
     /// the new window can appear under the cursor.
     pub main_local: Pos2,
 }
@@ -48,7 +47,7 @@ pub struct CrustyWindowRequest {
 /// until release (cross-window re-dock drag).
 pub struct DragOut {
     pub tab: String,
-    /// Cursor offset within the window's client area at pickup.
+    /// Cursor offset within the window's client area at pickup, in points.
     pub grab: Vec2,
 }
 
@@ -58,13 +57,9 @@ pub struct CrustyFloatWindow {
     swapchain: Arc<Swapchain>,
     images: Vec<Arc<Image>>,
     recreate_swapchain: bool,
-    /// The frame the GPU may still be drawing, with the previews it draws:
-    /// one value, so their meshes are let go only when the fence is (the
-    /// same shape as the render thread's `InFlight`).
-    previous_frame: Option<(
-        FenceSignalFuture<PresentFuture<Box<dyn GpuFuture>>>,
-        Vec<PreviewPass>,
-    )>,
+    /// The last frame, with the previews it draws.
+    previous_frame: Option<InFlight<Vec<PreviewPass>>>,
+    presents: Presents,
     pub gui: CrustyGui,
     renderer: CrustyRenderer,
     /// This window's own icon uploads (TextureIds are registry-local).
@@ -82,12 +77,12 @@ pub struct CrustyFloatWindow {
     /// unsaved edits to ask about.
     pub close_tab: Option<String>,
     pub drag_out: Option<DragOut>,
-    /// Last client-space cursor position.
+    /// Last client-space cursor position, in points like the UI's own.
     cursor: Pos2,
-    /// The same cursor in screen space, fixed at event time (window origin
-    /// plus client position). A window that is *moved* under a stationary
-    /// cursor gets no new `CursorMoved`, so a client-space value goes stale
-    /// the moment the window follows it — see `frame`.
+    /// The same cursor in screen space, in physical pixels, fixed at event
+    /// time (window origin plus client position). A window that is *moved*
+    /// under a stationary cursor gets no new `CursorMoved`, so a client-space
+    /// value goes stale the moment the window follows it — see `frame`.
     cursor_screen: Option<Pos2>,
     /// Left button released since the last frame.
     pub released: bool,
@@ -148,6 +143,7 @@ impl CrustyFloatWindow {
             images,
             recreate_swapchain: false,
             previous_frame: None,
+            presents: Presents::default(),
             gui,
             renderer,
             icons,
@@ -176,12 +172,13 @@ impl CrustyFloatWindow {
                     .set_screen_size(size.width as f32, size.height as f32);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Pos2::new(position.x as f32, position.y as f32);
+                let pixels = Pos2::new(position.x as f32, position.y as f32);
+                self.cursor = self.gui.to_points(pixels);
                 self.cursor_screen = self
                     .window
                     .inner_position()
                     .ok()
-                    .map(|o| Pos2::new(o.x as f32 + self.cursor.x, o.y as f32 + self.cursor.y));
+                    .map(|o| Pos2::new(o.x as f32 + pixels.x, o.y as f32 + pixels.y));
                 self.update_resize_zone();
                 self.gui.handle_event(event);
             }
@@ -216,9 +213,8 @@ impl CrustyFloatWindow {
         let zone = if self.window.is_maximized() {
             None
         } else {
-            let size = self.window.inner_size();
-            let (w, h) = (size.width as f32, size.height as f32);
-            let (x, y) = (self.cursor.x, self.cursor.y);
+            let Vec2 { x: w, y: h } = self.gui.screen_rect().size();
+            let Pos2 { x, y } = self.cursor;
             let (l, r) = (x < RESIZE_BORDER, x > w - RESIZE_BORDER);
             let (t, b) = (y < RESIZE_BORDER, y > h - RESIZE_BORDER);
             // Corners get a wider grab area along the adjacent edges.
@@ -270,10 +266,10 @@ impl CrustyFloatWindow {
     /// Register or re-point a mesh-preview render target with this window's
     /// private texture registry. Returns the registry-local id.
     ///
-    /// `has_preview` = this window executes the key's preview this frame. A
+    /// `has_preview` = this window submits the key's preview this frame. A
     /// view is only (re)bound when that preview is chained in the same
     /// submission — a freshly created/resized target is still in Undefined
-    /// layout, and sampling it without its preview is a validation panic.
+    /// layout, and sampling it before it is drawn is a validation panic.
     /// Without the preview we keep sampling the previous view (valid layout).
     pub fn ensure_mesh_texture(
         &mut self,
@@ -381,9 +377,10 @@ impl CrustyFloatWindow {
         // window flying off-screen.
         if let (Some(drag), Some(cursor)) = (&self.drag_out, self.cursor_screen) {
             // Borderless window: the client origin is the outer origin.
+            let grab = self.gui.size_to_pixels(drag.grab);
             let target = PhysicalPosition::new(
-                (cursor.x - drag.grab.x).round() as i32,
-                (cursor.y - drag.grab.y).round() as i32,
+                (cursor.x - grab.x).round() as i32,
+                (cursor.y - grab.y).round() as i32,
             );
             if self.window.inner_position().ok() != Some(target) {
                 self.window.set_outer_position(target);
@@ -400,8 +397,7 @@ impl CrustyFloatWindow {
             thumb_ids,
             ..
         } = self;
-        let rect =
-            Rect::from_min_size(Pos2::ZERO, Vec2::new(size.width as f32, size.height as f32));
+        let rect = gui.screen_rect();
         let mut detached = None;
         let mut close_tab = None;
         let mut caption = CaptionAction::default();
@@ -445,11 +441,11 @@ impl CrustyFloatWindow {
         // At most one float frame in flight: frames here are pumped from
         // OS modal move/resize loops, where an unbounded backlog of pending
         // presents on the shared queue can wedge a later flush for good.
-        if let Some((fence, prev_previews)) = self.previous_frame.take() {
-            if fence.wait(Some(Duration::from_secs(1))).is_err() {
-                self.previous_frame = Some((fence, prev_previews));
+        if let Some(previous) = &self.previous_frame {
+            if previous.wait(Some(Duration::from_secs(1))).is_err() {
                 return Ok(());
             }
+            self.previous_frame = None;
         }
         if self.recreate_swapchain {
             match recreate_swapchain(device.clone(), self.surface.clone(), self.swapchain.clone()) {
@@ -518,16 +514,18 @@ impl CrustyFloatWindow {
             queue.with(|mut q| q.wait_idle()).ok();
             return Ok(());
         }
-        // SAFETY: flush succeeded — all CBs submitted.
+        // SAFETY: flush succeeded — all command buffers submitted.
         unsafe { future.signal_finished() };
 
-        match present(
+        match self.presents.present(
             &submit_guard,
             future.boxed(),
             queue.clone(),
             SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
         ) {
-            Ok(f) => self.previous_frame = Some((f, previews)),
+            Ok(f) => {
+                self.previous_frame = Some(InFlight::new(f, previews));
+            }
             Err(e) => {
                 log::warn!("crusty float window present failed: {e:?}");
                 self.recreate_swapchain = true;

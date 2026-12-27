@@ -1,0 +1,9 @@
+// Select an entity and focus the camera on it, by the command palette.
+(steps: [
+    (frame: 5, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 12, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+    (frame: 17, do: Type("Focus Selection")),
+    (frame: 21, do: Tap(key: Enter)),
+    (frame: 21, do: Capture("jump")),
+    (frame: 23, do: Capture("after")),
+])

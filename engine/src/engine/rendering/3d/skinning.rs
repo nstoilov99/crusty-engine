@@ -4,46 +4,41 @@
 //! One large storage buffer holds every skeleton's palette back-to-back.
 //! It is split into [`PALETTE_RING_REGIONS`] independently-written regions.
 //! Region reuse is gated on the renderer's 3-slot fence ring: the main thread
-//! writes frame N's palettes into region `N % 4` after the render thread has
-//! reclaimed the fence of frame N-4 — published through [`PaletteRingSync`]
-//! (marked when a fence-ring slot is reclaimed, or immediately when a frame
-//! is consumed without GPU work). [`SkinningBackend::begin_frame`] blocks on
-//! that marker.
+//! writes frame N's palettes into region `N % 5` after the render thread has
+//! reclaimed the fences of the two frames that read it: N-5, which filled it,
+//! and N-4, which read it as its last frame's, for the velocity target. That is
+//! published through [`PaletteRingSync`] (marked when a fence-ring slot is
+//! reclaimed, or immediately when a frame is consumed without GPU work).
+//! [`SkinningBackend::begin_frame`] blocks on those markers.
 //!
-//! Why 4 regions against a 3-slot fence ring (P1 ruling): the renderer
-//! reclaims a fence-ring slot *lazily* — frame N-3's fence is taken at the
-//! start of processing frame N's packet. With only 3 regions the main thread
-//! would have to wait for that reclaim before it could build (and send)
-//! frame N — a producer/consumer deadlock. One region of slack matches the
-//! actual reclaim point: frame N needs frame N-4 done, which the renderer
-//! publishes while processing frame N-1 (already sent). Every index is
-//! derived from the packet's `frame_number` (regions `% 4`, fence slots
-//! `% 3`) — there is no second ring counter to drift.
+//! Why 5 regions against a 3-slot fence ring: the renderer reclaims a
+//! fence-ring slot *lazily* — frame N-3's fence is taken at the start of
+//! processing frame N's packet. With 4 regions the main thread would have to
+//! wait for that reclaim (N-3 reads what N-4 wrote) before it could build (and
+//! send) frame N — a producer/consumer deadlock. Frame N-4 is done while the
+//! renderer processes frame N-1, which is already sent. Every index is derived
+//! from the packet's `frame_number` (regions `% 5`, fence slots `% 3`) — there
+//! is no second ring counter to drift.
 //!
 //! Draws address palettes with a flat `palette_base` index into the frame's
 //! region — no dynamic offsets, no per-entity descriptor sets. Element 0 of
 //! every region is the identity matrix, so static meshes use
 //! `palette_base = 0`.
 //!
-//! A second ring buffer with the same region/sync discipline holds per-draw
-//! [`InstanceData`] (Task 41.5 P7): batched draws address it by
-//! `gl_InstanceIndex`, which carries `model` + `palette_base` per instance —
-//! push constants dropped entirely. Frames are done atomically, so the one
-//! [`PaletteRingSync`] handshake gates both buffers; the instance buffer is a
-//! parallel cursor in this backend rather than a generic ring allocator
-//! because the palette side carries residency (upload-gate) state the
-//! instance side has no use for — the shared parts are two small helpers.
+//! A second ring buffer with the same region/sync discipline holds the frame's
+//! [`InstanceData`], written in one go. Frames are done atomically, so the one
+//! [`PaletteRingSync`] handshake gates both buffers.
 //!
 //! Growth: if a frame needs more elements than a region holds, a new (larger)
 //! buffer is allocated on the spot and the current frame's writes are copied
 //! over. In-flight frames keep the old buffer alive through their descriptor
-//! sets (Arc), so growth needs no fence wait of its own — but the ring wait
+//! sets (Arc), and so does the next frame, which finds its last regions there:
+//! growth needs no fence wait of its own — but the ring wait
 //! keeps running afterwards: with two ring buffers gated by one handshake, a
 //! "fresh regions" wait-skip would only be sound if *both* buffers were just
-//! replaced, and the steady-state wait is free (frame N-4 is long reclaimed).
+//! replaced, and the steady-state wait is free (both frames are long reclaimed).
 
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use crate::engine::rendering::common::GpuAllocator;
 use glam::Mat4;
@@ -59,10 +54,10 @@ use vulkano::DeviceSize;
 /// by `frame_number % PALETTE_RING_SLOTS`.
 pub const PALETTE_RING_SLOTS: usize = 3;
 
-/// Palette ring regions — one more than the fence ring because fence slots
-/// are reclaimed lazily (see module docs). Regions are indexed by
+/// Palette ring regions — two more than the fence ring: the next frame reads a
+/// region too, and fence slots are reclaimed lazily (see module docs). Regions are indexed by
 /// `frame_number % PALETTE_RING_REGIONS`.
-pub const PALETTE_RING_REGIONS: usize = 4;
+pub const PALETTE_RING_REGIONS: usize = 5;
 
 /// Bytes per palette matrix (column-major mat4).
 const MAT_BYTES: DeviceSize = 64;
@@ -77,34 +72,49 @@ const IDENTITY_MAT: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
-/// Per-draw-instance metadata for instanced skinned draws (Task 41.5 P7),
-/// addressed by `gl_InstanceIndex` in `gbuffer.vert` / `shadow_vs.glsl`.
+/// One instance of a mesh. `gbuffer.vert` and `shadow_vs.glsl` find it through
+/// the list that `gpu_cull` writes for their view.
 ///
 /// std430 layout — must match the shader-side `InstanceData` struct exactly:
 /// `mat4 model` (64 B, offset 0) + `uint palette_base` (4 B, offset 64) +
-/// 12 B explicit padding = **80 B stride** (std430 rounds the struct to the
-/// mat4's 16-byte alignment).
+/// `uint material`, `uint mesh`, `uint rank`, `uint last` = 84 B, which the
+/// matrix's alignment makes a **96 B stride**.
 #[derive(Clone, Copy, vulkano::buffer::BufferContents)]
-#[repr(C)]
+#[repr(C, align(16))]
 pub struct InstanceData {
     /// Model (world) matrix, column-major.
     pub model: [[f32; 4]; 4],
     /// Flat index of this instance's palette in the frame's palette region
     /// (0 = identity, static meshes).
     pub palette_base: u32,
-    /// Explicit std430 tail padding.
-    pub _pad: [u32; 3],
+    /// The material's index in the packet's `MaterialTable`.
+    pub material: u32,
+    /// The mesh's place in the frame's list of meshes (`gpu_cull`).
+    pub mesh: u32,
+    /// Its place among the instances of that mesh.
+    pub rank: u32,
+    /// Its place in the last frame's region, or [`NO_LAST`].
+    pub last: u32,
 }
+
+/// The instance was not in the last frame: it has no velocity.
+pub const NO_LAST: u32 = u32::MAX;
 
 /// Cross-thread release markers for the palette ring.
 ///
-/// `state[slot]` holds `seq + 1` of the newest frame on that slot whose GPU
+/// `done[slot]` holds `seq + 1` of the newest frame on that slot whose GPU
 /// work is provably finished (0 = none yet). The render thread publishes via
 /// [`mark_done`](Self::mark_done); the main thread blocks in
 /// [`wait_done`](Self::wait_done) before rewriting a region.
 pub struct PaletteRingSync {
-    state: Mutex<[u64; PALETTE_RING_SLOTS]>,
+    state: Mutex<RingState>,
     cv: Condvar,
+}
+
+#[derive(Default)]
+struct RingState {
+    done: [u64; PALETTE_RING_SLOTS],
+    stopped: bool,
 }
 
 impl Default for PaletteRingSync {
@@ -116,7 +126,7 @@ impl Default for PaletteRingSync {
 impl PaletteRingSync {
     pub fn new() -> Self {
         Self {
-            state: Mutex::new([0; PALETTE_RING_SLOTS]),
+            state: Default::default(),
             cv: Condvar::new(),
         }
     }
@@ -124,36 +134,39 @@ impl PaletteRingSync {
     /// Frame `seq` (which used region `slot`) is finished on the GPU — its
     /// region may be rewritten.
     pub fn mark_done(&self, slot: usize, seq: u64) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state[slot] < seq + 1 {
-            state[slot] = seq + 1;
+        let mut state = self.lock();
+        if state.done[slot] < seq + 1 {
+            state.done[slot] = seq + 1;
             self.cv.notify_all();
         }
     }
 
-    /// Block until frame `seq` on `slot` has been marked done. Returns
-    /// `false` on timeout (render thread stalled or gone).
-    pub fn wait_done(&self, slot: usize, seq: u64, timeout: Duration) -> bool {
-        let deadline = std::time::Instant::now() + timeout;
-        let mut state = self
-            .state
-            .lock()
+    /// The render thread has ended: nobody waits for it any more.
+    pub fn stop(&self) {
+        self.lock().stopped = true;
+        self.cv.notify_all();
+    }
+
+    /// Block until frame `seq` on `slot` has been marked done. `false` if the
+    /// render thread ended before that.
+    ///
+    /// Without a timeout, so the render thread must never block without bound
+    /// while it holds a slot: a wait of its own that may (the swapchain
+    /// acquire) has one, and gives the frame up when it passes.
+    pub fn wait_done(&self, slot: usize, seq: u64) -> bool {
+        let state = self
+            .cv
+            .wait_while(self.lock(), |state| {
+                state.done[slot] < seq + 1 && !state.stopped
+            })
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        while state[slot] < seq + 1 {
-            let now = std::time::Instant::now();
-            if now >= deadline {
-                return false;
-            }
-            let (guard, _) = self
-                .cv
-                .wait_timeout(state, deadline - now)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state = guard;
-        }
-        true
+        state.done[slot] > seq
+    }
+
+    fn lock(&self) -> MutexGuard<'_, RingState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -167,6 +180,16 @@ pub struct SkinnedPaletteFrame {
     pub region: Subbuffer<[[f32; 16]]>,
     pub instances: Subbuffer<[InstanceData]>,
     pub slot: usize,
+    /// The same two slices of the frame before, for `InstanceData::last`. They
+    /// can be of another buffer. `None` for the first frame.
+    pub last: Option<FrameRegions>,
+}
+
+/// The regions one frame wrote: its palettes and its instances.
+#[derive(Clone)]
+pub struct FrameRegions {
+    pub palette: Subbuffer<[[f32; 16]]>,
+    pub instances: Subbuffer<[InstanceData]>,
 }
 
 /// What one ring region currently holds, in frame write order: one entry per
@@ -202,8 +225,8 @@ pub struct SkinningBackend {
     region_capacity: DeviceSize,
     /// Alignment expressed in matrices (>= 1).
     align_mats: DeviceSize,
-    /// Instance-metadata ring (P7): same 4 regions, same sync markers, own
-    /// cursor/capacity/growth. No residency — instance data (models) changes
+    /// Instance-metadata ring (P7): same regions, same sync markers, own
+    /// capacity and growth. No residency — instance data (models) changes
     /// every frame, so every write copies.
     inst_buffer: Subbuffer<[InstanceData]>,
     /// Instance-region capacity in instances; region byte offsets are kept
@@ -211,9 +234,7 @@ pub struct SkinningBackend {
     inst_capacity: DeviceSize,
     /// Instance-capacity granularity (>= 1) that keeps region offsets aligned.
     inst_align: DeviceSize,
-    /// Instances written into the current region.
-    inst_cursor: DeviceSize,
-    /// First frame sequence of the process — the first 4 frames skip the
+    /// First frame sequence of the process — the first 5 frames skip the
     /// ring wait (no prior occupant). Not reset on growth: with two ring
     /// buffers behind one handshake the skip would only be sound if both
     /// were just replaced (see module docs).
@@ -225,7 +246,8 @@ pub struct SkinningBackend {
     /// Per-region contents for the upload gate, index-aligned with the ring
     /// regions (see [`RegionResidency`]).
     residency: [RegionResidency; PALETTE_RING_REGIONS],
-    warned_wait: bool,
+    /// The frame that ended last, with its regions.
+    last: Option<(u64, FrameRegions)>,
 }
 
 impl SkinningBackend {
@@ -245,7 +267,7 @@ impl SkinningBackend {
         let region_capacity = round_up(INITIAL_REGION_MATS, align_mats);
         let buffer = Self::alloc_buffer(&allocator, region_capacity)?;
 
-        // Instance stride is 80 B (not a divisor of the alignment), so the
+        // Instance stride is 96 B (not a divisor of the alignment), so the
         // capacity granularity that keeps region byte offsets aligned is
         // `align / gcd(stride, align)` instances.
         let inst_stride = std::mem::size_of::<InstanceData>() as DeviceSize;
@@ -262,13 +284,12 @@ impl SkinningBackend {
             inst_buffer,
             inst_capacity,
             inst_align,
-            inst_cursor: 0,
             epoch_start_seq: 0,
             cur_seq: 0,
             cur_slot: 0,
             cursor: 1,
             residency: Default::default(),
-            warned_wait: false,
+            last: None,
         })
     }
 
@@ -278,7 +299,7 @@ impl SkinningBackend {
         &self.sync
     }
 
-    /// Allocate a ring buffer of `4 * capacity` matrices and write the
+    /// Allocate a ring buffer of `5 * capacity` matrices and write the
     /// identity matrix into element 0 of each region.
     fn alloc_buffer(
         allocator: &Arc<GpuAllocator>,
@@ -305,7 +326,7 @@ impl SkinningBackend {
         Ok(buffer)
     }
 
-    /// Allocate an instance-metadata ring buffer of `4 * capacity` instances.
+    /// Allocate an instance-metadata ring buffer of `5 * capacity` instances.
     /// No identity element — every draw's instances are written each frame.
     fn alloc_inst_buffer(
         allocator: &Arc<GpuAllocator>,
@@ -327,38 +348,29 @@ impl SkinningBackend {
     }
 
     /// Open frame `seq` (the packet's `frame_number`): claims region
-    /// `seq % 4` of both rings (palette + instance metadata), blocking until
-    /// frame `seq - 4` — the region's previous occupant — has been marked
-    /// done (its fence reclaimed, or it never submitted GPU work).
-    pub fn begin_frame(&mut self, seq: u64) {
+    /// `seq % 5` of both rings (palette + instance metadata), blocking until
+    /// frames `seq - 5` — the region's previous occupant — and `seq - 4`, which
+    /// reads it as its last one, have been marked done (fence reclaimed, or
+    /// never submitted GPU work: that says nothing about the frame before). An
+    /// error if the render thread has ended, since nobody marks them then.
+    pub fn begin_frame(&mut self, seq: u64) -> Result<(), Box<dyn std::error::Error>> {
         let slot = (seq % PALETTE_RING_REGIONS as u64) as usize;
         if seq >= self.epoch_start_seq + PALETTE_RING_REGIONS as u64 {
-            let gate = seq - PALETTE_RING_REGIONS as u64;
-            let gate_fence_slot = (gate % PALETTE_RING_SLOTS as u64) as usize;
-            if !self
-                .sync
-                .wait_done(gate_fence_slot, gate, Duration::from_secs(2))
-            {
-                // Anti-deadlock escape hatch: writing the region anyway can
-                // race a merely-stalled (not dead) render thread's GPU reads.
-                if !self.warned_wait {
-                    eprintln!(
-                        "skinning: palette ring wait timed out (render thread stalled?) — proceeding"
-                    );
-                    self.warned_wait = true;
+            let occupant = seq - PALETTE_RING_REGIONS as u64;
+            for gate in [occupant, occupant + 1] {
+                let gate_fence_slot = (gate % PALETTE_RING_SLOTS as u64) as usize;
+                if !self.sync.wait_done(gate_fence_slot, gate) {
+                    return Err("the render thread has ended".into());
                 }
-            } else {
-                // Warn once per stall episode, not once per process.
-                self.warned_wait = false;
             }
         }
         self.cur_seq = seq;
         self.cur_slot = slot;
         self.cursor = 1;
-        self.inst_cursor = 0;
         let res = &mut self.residency[slot];
         res.cursor = 0;
         res.prefix_ok = true;
+        Ok(())
     }
 
     /// Write one skeleton's palette into the current frame's region and
@@ -425,49 +437,51 @@ impl SkinningBackend {
         Ok(base)
     }
 
-    /// Append one draw instance's metadata to the current frame's instance
-    /// region and return its flat instance index (region-relative — the value
-    /// `gl_InstanceIndex` takes when the draw's `first_instance` points at
-    /// the run's first entry). Call in draw order between `begin_frame` and
-    /// `end_frame`; consecutive calls are contiguous, which is what makes a
-    /// batch's `first_instance..+instance_count` range valid.
-    pub fn write_instance(
+    /// Writes the frame's instances, all in one go: they start at the
+    /// beginning of the region.
+    pub fn write_instances(
         &mut self,
-        model: [[f32; 4]; 4],
-        palette_base: u32,
-    ) -> Result<u32, Box<dyn std::error::Error>> {
-        if self.inst_cursor + 1 > self.inst_capacity {
-            self.grow_instances(self.inst_cursor + 1)?;
+        instances: &[InstanceData],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let count = instances.len() as DeviceSize;
+        if count > self.inst_capacity {
+            // Frames in flight keep the old buffer, as in `grow`.
+            let capacity = round_up(count.max(self.inst_capacity * 2), self.inst_align);
+            self.inst_buffer = Self::alloc_inst_buffer(&self.allocator, capacity)?;
+            self.inst_capacity = capacity;
         }
-        let index = self.inst_cursor as u32;
-        let start = self.cur_slot as DeviceSize * self.inst_capacity + self.inst_cursor;
-        let sub = self.inst_buffer.clone().slice(start..start + 1);
-        {
-            let mut guard = sub.write()?;
-            guard[0] = InstanceData {
-                model,
-                palette_base,
-                _pad: [0; 3],
-            };
+        if count > 0 {
+            let start = self.cur_slot as DeviceSize * self.inst_capacity;
+            let region = self.inst_buffer.clone().slice(start..start + count);
+            region.write()?.copy_from_slice(instances);
         }
-        self.inst_cursor += 1;
-        Ok(index)
+        Ok(())
     }
 
     /// Close the frame: the region slices + slot for the `FramePacket`.
-    pub fn end_frame(&self) -> SkinnedPaletteFrame {
+    pub fn end_frame(&mut self) -> SkinnedPaletteFrame {
         let start = self.cur_slot as DeviceSize * self.region_capacity;
         let inst_start = self.cur_slot as DeviceSize * self.inst_capacity;
+        let region = self
+            .buffer
+            .clone()
+            .slice(start..start + self.region_capacity);
+        let instances = self
+            .inst_buffer
+            .clone()
+            .slice(inst_start..inst_start + self.inst_capacity);
+        let ended = FrameRegions {
+            palette: region.clone(),
+            instances: instances.clone(),
+        };
+        let last = self.last.replace((self.cur_seq, ended));
         SkinnedPaletteFrame {
-            region: self
-                .buffer
-                .clone()
-                .slice(start..start + self.region_capacity),
-            instances: self
-                .inst_buffer
-                .clone()
-                .slice(inst_start..inst_start + self.inst_capacity),
+            region,
+            instances,
             slot: self.cur_slot,
+            last: last
+                .filter(|(seq, _)| seq + 1 == self.cur_seq)
+                .map(|(_, regions)| regions),
         }
     }
 
@@ -508,31 +522,6 @@ impl SkinningBackend {
                 res.prefix_ok = true;
             }
         }
-        Ok(())
-    }
-
-    /// Reallocate the instance ring with room for at least `needed` instances
-    /// per region and carry the current frame's writes over (same discipline
-    /// as [`grow`](Self::grow); no residency to fix up).
-    fn grow_instances(&mut self, needed: DeviceSize) -> Result<(), Box<dyn std::error::Error>> {
-        let new_capacity = round_up(needed.max(self.inst_capacity * 2), self.inst_align);
-        let new_buffer = Self::alloc_inst_buffer(&self.allocator, new_capacity)?;
-        if self.inst_cursor > 0 {
-            let old_start = self.cur_slot as DeviceSize * self.inst_capacity;
-            let new_start = self.cur_slot as DeviceSize * new_capacity;
-            let src = self
-                .inst_buffer
-                .clone()
-                .slice(old_start..old_start + self.inst_cursor);
-            let dst = new_buffer
-                .clone()
-                .slice(new_start..new_start + self.inst_cursor);
-            let src_guard = src.read()?;
-            let mut dst_guard = dst.write()?;
-            dst_guard.copy_from_slice(&src_guard);
-        }
-        self.inst_buffer = new_buffer;
-        self.inst_capacity = new_capacity;
         Ok(())
     }
 
@@ -612,14 +601,106 @@ mod tests {
     #[test]
     fn ring_sync_marks_and_waits() {
         let sync = PaletteRingSync::new();
-        assert!(!sync.wait_done(0, 0, Duration::from_millis(10)));
         sync.mark_done(0, 0);
-        assert!(sync.wait_done(0, 0, Duration::from_millis(10)));
+        assert!(sync.wait_done(0, 0));
         // Monotone: an older seq can't regress the marker.
         sync.mark_done(0, 5);
         sync.mark_done(0, 2);
-        assert!(sync.wait_done(0, 5, Duration::from_millis(10)));
-        assert!(!sync.wait_done(0, 6, Duration::from_millis(10)));
+        assert!(sync.wait_done(0, 5));
+
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| sync.wait_done(0, 6));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(!waits.is_finished(), "it waits as long as it takes");
+            sync.mark_done(0, 6);
+            assert!(waits.join().expect("no panic"));
+
+            let waits = scope.spawn(|| sync.wait_done(0, 7));
+            sync.stop();
+            assert!(!waits.join().expect("no panic"), "nobody will mark it");
+        });
+        assert!(sync.wait_done(0, 6), "what was done stays done");
+    }
+
+    /// Frame 5 writes where frame 0 did, and frame 1 reads that as its last
+    /// frame's. One of the two being done says nothing of the other.
+    #[test]
+    fn a_region_is_rewritten_once_both_its_readers_are_done() {
+        use crate::engine::rendering::common::GpuContext;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        for order in [[0, 1], [1, 0]] {
+            let mut rings = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+            let sync = rings.sync().clone();
+            let frames: Vec<_> = (0..5)
+                .map(|seq| {
+                    rings.begin_frame(seq).expect("nobody had it before");
+                    rings.end_frame()
+                })
+                .collect();
+            let last = frames[1].last.as_ref().expect("frame 0's");
+            assert_eq!(last.palette, frames[0].region);
+            assert!(last.instances == frames[0].instances);
+
+            std::thread::scope(|scope| {
+                let begins = scope.spawn(|| {
+                    rings.begin_frame(5).expect("free in the end");
+                    rings.end_frame()
+                });
+                for seq in order {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    assert!(!begins.is_finished(), "{order:?}: before {seq} is done");
+                    sync.mark_done(seq as usize, seq);
+                }
+                let frame = begins.join().expect("no panic");
+                assert_eq!(frame.region, frames[0].region);
+            });
+        }
+    }
+
+    /// The frame after one that made the rings larger finds that one's regions,
+    /// and so does the one that made them larger: in the old buffers.
+    #[test]
+    fn the_last_regions_survive_growth() {
+        use crate::engine::rendering::common::GpuContext;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut rings = SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings");
+        let mut draw = |seq: u64, count: usize| {
+            let model = Mat4::from_translation(glam::Vec3::splat(seq as f32));
+            let instance = InstanceData {
+                model: model.to_cols_array_2d(),
+                palette_base: 1,
+                material: 0,
+                mesh: 0,
+                rank: 0,
+                last: NO_LAST,
+            };
+            rings.begin_frame(seq).expect("a region");
+            let base = rings.write_palette(1, seq, &vec![model; count]);
+            assert_eq!(base.expect("a palette"), 1);
+            let written = rings.write_instances(&vec![instance; count]);
+            written.expect("the instances");
+            rings.end_frame()
+        };
+        draw(0, 10);
+        let larger = draw(1, 1000);
+        let after = draw(2, 1000);
+        for (frame, last_seq, count) in [(&larger, 0.0, 10), (&after, 1.0, 1000)] {
+            let last = frame.last.as_ref().expect("the last frame");
+            let palette = last.palette.read().expect("the palettes");
+            let instances = last.instances.read().expect("the instances");
+            assert_eq!(palette[count][12], last_seq, "the last matrix");
+            assert_eq!(instances[count - 1].model[3][0], last_seq);
+        }
+        assert_ne!(
+            larger.last.expect("a frame").palette.buffer(),
+            larger.region.buffer()
+        );
+
+        assert!(draw(4, 1).last.is_none(), "frame 3 is missing");
     }
 
     #[test]
@@ -629,11 +710,11 @@ mod tests {
         assert_eq!(round_up(1, 1), 1);
     }
 
-    /// The shader-side std430 `InstanceData` stride is 80 B; the Rust struct
-    /// must match exactly (explicit tail padding, no compiler surprises).
+    /// The shader-side std430 `InstanceData` stride is 96 B; the Rust struct
+    /// must match exactly (padded by its alignment).
     #[test]
     fn instance_data_layout() {
-        assert_eq!(std::mem::size_of::<InstanceData>(), 80);
+        assert_eq!(std::mem::size_of::<InstanceData>(), 96);
         assert_eq!(std::mem::offset_of!(InstanceData, model), 0);
         assert_eq!(std::mem::offset_of!(InstanceData, palette_base), 64);
     }

@@ -1,11 +1,10 @@
 //! Density presets for the editor theme.
 //!
 //! DESIGN.md ▸ Metrics & density: density is not its own set of factors — it
-//! is a named value of the one master knob, `Metrics::ui_scale`. Compact
+//! is a named value of the one master knob, `EditorPrefs::ui_scale`. Compact
 //! 0.85 / Comfortable 1.0 / Spacious 1.15; OS display scaling multiplies on
-//! top. Everything geometric (spacing, fonts, row heights, radii) derives
-//! from it at draw time, so a preset can never scale fonts and spacing by
-//! two different amounts again.
+//! top. It scales the whole UI, so a preset can never scale fonts and spacing
+//! by two different amounts.
 
 /// Density mode — a named `ui_scale`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -47,8 +46,7 @@ impl Density {
     }
 }
 
-/// Base spacing tokens (Comfortable). Scaled by `ui_scale` at the crusty
-/// seam — see `theme::mod`'s scale-model note.
+/// Spacing tokens, in points.
 #[derive(Clone, Debug)]
 pub struct SpacingTokens {
     /// Horizontal gap between adjacent widgets
@@ -79,19 +77,6 @@ impl SpacingTokens {
             indent: 18.0,
         }
     }
-
-    /// Returns a copy scaled by the given factor.
-    pub fn scaled(&self, factor: f32) -> Self {
-        Self {
-            item_spacing_x: self.item_spacing_x * factor,
-            item_spacing_y: self.item_spacing_y * factor,
-            button_padding_x: self.button_padding_x * factor,
-            button_padding_y: self.button_padding_y * factor,
-            interact_size_y: self.interact_size_y * factor,
-            window_margin: self.window_margin * factor,
-            indent: self.indent * factor,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -112,13 +97,5 @@ mod tests {
             assert_eq!(Density::from_ui_scale(d.ui_scale()), Some(d));
         }
         assert_eq!(Density::from_ui_scale(1.07), None);
-    }
-
-    #[test]
-    fn spacing_scales_correctly() {
-        let base = SpacingTokens::comfortable();
-        let compact = base.scaled(Density::Compact.ui_scale());
-        assert!((compact.item_spacing_x - 6.8).abs() < 0.01);
-        assert!((compact.interact_size_y - 18.7).abs() < 0.01);
     }
 }

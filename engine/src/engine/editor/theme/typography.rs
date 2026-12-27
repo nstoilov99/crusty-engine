@@ -26,17 +26,6 @@ impl Typography {
             mono: 12.0,
         }
     }
-
-    /// Returns a scaled copy by the given factor.
-    pub fn scaled(&self, factor: f32) -> Self {
-        Self {
-            heading_large: self.heading_large * factor,
-            heading: self.heading * factor,
-            body: self.body * factor,
-            caption: self.caption * factor,
-            mono: self.mono * factor,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -49,12 +38,5 @@ mod tests {
         assert_eq!(typo.heading_large, 18.0);
         assert_eq!(typo.body, 12.0);
         assert_eq!(typo.caption, 10.5);
-    }
-
-    #[test]
-    fn scaling_applies_factor() {
-        let base = Typography::comfortable();
-        let scaled = base.scaled(0.93);
-        assert!((scaled.body - 12.0 * 0.93).abs() < 0.01);
     }
 }

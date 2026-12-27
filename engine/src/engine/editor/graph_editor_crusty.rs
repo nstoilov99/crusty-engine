@@ -839,10 +839,10 @@ pub(super) fn config_rows(
     use crate::engine::animation::graph::plan::{
         ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID,
         ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID, CLIP_NAME_PROP, CLIP_PROP, DURATION_PROP,
-        GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_X_PROP, IK_AXIS_Y_PROP, IK_AXIS_Z_PROP,
-        IK_BONES_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP, IK_PELVIS_PROP, IK_SOLVER_LOOK_AT,
-        IK_SOLVER_PROP, IK_SOLVER_TWO_BONE, IK_WEIGHT_PARAM_PROP, PRIORITY_PROP, SLOT_FADE_IN_PROP,
-        SLOT_FADE_OUT_PROP, SLOT_TRIGGER_PROP, SPACE_PROP, SPEED_PROP,
+        GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_DEFAULT, IK_AXIS_X_PROP, IK_AXIS_Y_PROP,
+        IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP, IK_PELVIS_PROP,
+        IK_SOLVER_LOOK_AT, IK_SOLVER_PROP, IK_SOLVER_TWO_BONE, IK_WEIGHT_PARAM_PROP, PRIORITY_PROP,
+        SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SLOT_TRIGGER_PROP, SPACE_PROP, SPEED_PROP,
     };
     use crate::engine::animation::graph::{
         ALIAS_GLOBAL_PROP, ANIM_PIPE_LAYER_TYPE_ID, ANIM_PIPE_MACHINE_TYPE_ID,
@@ -1177,9 +1177,9 @@ pub(super) fn config_rows(
             ));
             if solver == IK_SOLVER_LOOK_AT {
                 for (key, label, default) in [
-                    (IK_AXIS_X_PROP, "Axis X", 0.0),
-                    (IK_AXIS_Y_PROP, "Axis Y", 0.0),
-                    (IK_AXIS_Z_PROP, "Axis Z", 1.0),
+                    (IK_AXIS_X_PROP, "Axis X", IK_AXIS_DEFAULT.x),
+                    (IK_AXIS_Y_PROP, "Axis Y", IK_AXIS_DEFAULT.y),
+                    (IK_AXIS_Z_PROP, "Axis Z", IK_AXIS_DEFAULT.z),
                     (IK_MAX_ANGLE_PROP, "Max Angle", 90.0),
                 ] {
                     out.push((

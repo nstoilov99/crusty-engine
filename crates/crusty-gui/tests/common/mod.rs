@@ -53,7 +53,7 @@ const TOLERANCE: Tolerance = Tolerance {
 };
 
 pub struct Harness {
-    device: Arc<Device>,
+    pub device: Arc<Device>,
     queue: Arc<Queue>,
     mem_alloc: Arc<StandardMemoryAllocator>,
     cmd_alloc: Arc<StandardCommandBufferAllocator>,

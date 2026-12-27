@@ -7,11 +7,13 @@
 
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
-use crate::engine::rendering::rendering_3d::{
-    MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
-};
 #[cfg(feature = "editor")]
+use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+use crate::engine::rendering::rendering_3d::{
+    CullCheck, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
+};
 use std::sync::Arc;
+use vulkano::descriptor_set::layout::DescriptorSetLayout;
 #[cfg(feature = "editor")]
 use vulkano::image::view::ImageView;
 
@@ -37,7 +39,7 @@ pub struct EmissionParameters {
     pub lifetime_max: f32,
 }
 
-/// Force parameters for a single plankton emitter (Y-up render space).
+/// Force parameters for a single plankton emitter.
 #[derive(Debug, Clone)]
 pub struct ForceParameters {
     pub gravity: [f32; 3],
@@ -81,11 +83,14 @@ pub struct PlanktonEmitterFrameData {
 /// All data needed by the render thread to produce one frame.
 pub struct FramePacket {
     // Scene data
-    pub mesh_data: Vec<MeshRenderData>,
-    /// All shadow-casting meshes, NOT camera-frustum culled. Off-screen
-    /// casters must still render into the shadow map or their shadows
-    /// pop in/out as the camera turns.
-    pub shadow_caster_data: Vec<MeshRenderData>,
+    /// The meshes of the frame's instances, which are in `palette`, neither
+    /// culled nor sorted: the GPU picks what each view draws.
+    pub meshes: Vec<DrawnMesh>,
+    /// Asks a headless frame to hold the GPU's culling against the CPU's, and
+    /// to count what the views see.
+    pub cull_check: Option<CullCheck>,
+    /// What the instances' material indices count in.
+    pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
     pub camera: CameraView,
     pub grid_visible: bool,
@@ -93,8 +98,8 @@ pub struct FramePacket {
     pub post_processing: PostProcessingSettings,
     pub plankton_emitters: Vec<PlanktonEmitterFrameData>,
 
-    /// This frame's bone-palette SSBO ring region + fence-ring slot
-    /// (Task 41.5 P1). `None` renders every mesh with the identity palette.
+    /// This frame's regions of the palette and instance rings, and its slot.
+    /// `None` (tests) stands for one instance of the first mesh, at the origin.
     pub palette: Option<SkinnedPaletteFrame>,
 
     /// crusty-gui paint list — the editor's sole UI pass, and the
@@ -178,6 +183,12 @@ pub struct CapturedFrame {
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
+        /// For the `MaterialStore`.
+        material_layout: Arc<DescriptorSetLayout>,
+        /// What the thread draws with, where the editor puts a pipeline whose
+        /// shader has changed.
+        #[cfg(feature = "editor")]
+        pipelines: Arc<PipelineRegistry>,
         #[cfg(feature = "editor")]
         viewport_texture: Option<Arc<ImageView>>,
         /// Hierarchy icon set uploaded by the render thread: SVG file stem
@@ -216,8 +227,8 @@ impl FramePacket {
     /// Build a standalone-mode frame packet from prepared render data.
     #[allow(clippy::too_many_arguments)]
     pub fn build_standalone(
-        mesh_data: Vec<MeshRenderData>,
-        shadow_caster_data: Vec<MeshRenderData>,
+        meshes: Vec<DrawnMesh>,
+        materials: Arc<MaterialTable>,
         light_data: SceneLight,
         camera: CameraView,
         grid_visible: bool,
@@ -227,8 +238,9 @@ impl FramePacket {
         plankton_emitters: Vec<PlanktonEmitterFrameData>,
     ) -> Self {
         Self {
-            mesh_data,
-            shadow_caster_data,
+            meshes,
+            cull_check: None,
+            materials,
             light_data,
             camera,
             grid_visible,
@@ -260,8 +272,8 @@ impl FramePacket {
     #[cfg(feature = "editor")]
     #[allow(clippy::too_many_arguments)]
     pub fn build_editor(
-        mesh_data: Vec<MeshRenderData>,
-        shadow_caster_data: Vec<MeshRenderData>,
+        meshes: Vec<DrawnMesh>,
+        materials: Arc<MaterialTable>,
         light_data: SceneLight,
         camera: CameraView,
         grid_visible: bool,
@@ -272,8 +284,9 @@ impl FramePacket {
         plankton_emitters: Vec<PlanktonEmitterFrameData>,
     ) -> Self {
         Self {
-            mesh_data,
-            shadow_caster_data,
+            meshes,
+            cull_check: None,
+            materials,
             light_data,
             camera,
             grid_visible,

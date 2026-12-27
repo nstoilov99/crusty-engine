@@ -89,7 +89,7 @@ impl AnimGraphRunner {
 
 /// Where a chain's effector should go (Task 41.6 P6). Positions are
 /// **world Z-up** inside [`IkTarget`]; the serial resolution pass converts
-/// them into the mesh's Y-up model space ([`ResolvedIkTarget`]) — the
+/// them into the mesh's model space ([`ResolvedIkTarget`]) — the
 /// `Point` through the entity render matrix, the `Offset` as a vector
 /// (no translation).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,7 +137,7 @@ impl IkTarget {
 /// entry simply does not solve this frame.
 ///
 /// Positions are **world Z-up**; the runner converts them into the mesh's
-/// Y-up model space each frame through the entity's render matrix (I-D1,
+/// model space each frame through the entity's world matrix (I-D1,
 /// previous-frame `TransformCache` latency accepted).
 #[derive(Debug, Clone, Default)]
 pub struct IkTargets {
@@ -152,7 +152,7 @@ impl IkTargets {
     }
 }
 
-/// A frame's resolved targets for one chain, in the mesh's **Y-up model
+/// A frame's resolved targets for one chain, in the mesh's **model
 /// space** — what the solvers consume directly.
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedIkTarget {
@@ -255,7 +255,7 @@ impl FootState {
 /// The cosmetic pelvis drop (P6, I-D4). `offset` (world Z, ≤ 0) is smoothed
 /// by `FootPlacementSystem` toward the lowest foot contact below the
 /// entity's ground plane; `model_offset` is the same drop converted into
-/// the mesh's Y-up model space (through the entity render matrix), which is
+/// the mesh's model space (through the entity's world matrix), which is
 /// what the IK stage applies to the pelvis bone before the leg chains
 /// solve. Cosmetic only — the entity/collider never move from animation
 /// (non-goal: root motion).
@@ -305,8 +305,8 @@ pub struct ArmedIkChain {
 // Update-rate throttling (Task 41.5 P4, S-D4)
 // ---------------------------------------------------------------------------
 
-/// The camera's view of the world for significance bucketing, in **Y-up
-/// render space** (the same camera `prepare_mesh_data` culls with). Written
+/// The camera's view of the world for significance bucketing
+/// (the camera that the renderer culls with). Written
 /// by the host every frame before the schedule runs — it carries the
 /// *previous* frame's camera, the same one-frame latency the render
 /// transform path accepts. Absent ⇒ no throttling: every machine evaluates
@@ -1372,7 +1372,7 @@ fn tick_entity(
 }
 
 /// The IK stage (I-D1/I-D5): for each armed chain with a resolved target
-/// and a positive weight, solve in the mesh's Y-up model space, blend
+/// and a positive weight, solve in the mesh's model space, blend
 /// solved vs animated by the weight parameter, write the chain bones'
 /// corrected matrices and re-walk their descendants (P2 caveat: FK phase 2
 /// never auto-updates them). Chains apply in the pipeline's wire order
@@ -1560,7 +1560,7 @@ fn two_bone_goal(
         None => {
             let dir = ik::bend_direction(hip, knee, foot, STRAIGHT_KNEE_EPS)
                 .or(chain.pole_dir)
-                .unwrap_or(glam::Vec3::Y);
+                .unwrap_or(glam::Vec3::Z);
             chain.pole_dir = Some(dir);
             knee + dir * KNEE_POLE_DISTANCE
         }
@@ -1730,17 +1730,10 @@ impl System for AnimGraphSystem {
                 rt.throttle.eval_this_frame = true;
                 continue;
             };
-            let pos =
-                match cache {
-                    Some(c) => c.get_render(e).w_axis.truncate(),
-                    None => transform
-                        .map(|t| {
-                            crate::engine::utils::coords::convert_position_zup_to_yup(
-                                glam::Vec3::new(t.position.x, t.position.y, t.position.z),
-                            )
-                        })
-                        .unwrap_or(glam::Vec3::ZERO),
-                };
+            let pos = match cache {
+                Some(c) => c.get_world(e).w_axis.truncate(),
+                None => transform.map(|t| t.position).unwrap_or(glam::Vec3::ZERO),
+            };
             let visible = view.frustum.contains_sphere(pos, VIS_RADIUS);
             let first_visible = visible && !rt.throttle.was_visible;
             rt.throttle.was_visible = visible;
@@ -1760,11 +1753,11 @@ impl System for AnimGraphSystem {
 
         // 2.6. IK target resolution (Task 41.5 P5, I-D1): gameplay's world
         //    Z-up effector/pole become this frame's mesh-space targets —
-        //    `target_model = entity_render⁻¹ * zup_to_yup(target_world)`.
+        //    `target_model = entity_world⁻¹ * target_world`.
         //    Serial by design, like the significance pass: `TransformCache`
         //    lives in `Resources`, which the parallel section must not
         //    touch; `tick_entity` reads only the `resolved` slots written
-        //    here. `entity_render` is the previous frame's render matrix
+        //    here. `entity_world` is the previous frame's world matrix
         //    (the accepted render-path latency), with the entity's own
         //    `Transform` as the cache-less fallback (tests).
         for (e, (rt, targets, transform)) in world
@@ -1778,16 +1771,14 @@ impl System for AnimGraphSystem {
             if rt.disabled.is_some() || rt.ik.is_empty() {
                 continue;
             }
-            let entity_render = match cache {
-                Some(c) => c.get_render(e),
+            let entity_world = match cache {
+                Some(c) => c.get_world(e),
                 None => transform
-                    .map(|t| t.model_matrix())
+                    .map(|t| t.local_matrix())
                     .unwrap_or(glam::Mat4::IDENTITY),
             };
-            let inv = entity_render.inverse();
-            let to_model = |p: glam::Vec3| {
-                inv.transform_point3(crate::engine::utils::coords::convert_position_zup_to_yup(p))
-            };
+            let inv = entity_world.inverse();
+            let to_model = |p: glam::Vec3| inv.transform_point3(p);
             for chain in &mut rt.ik {
                 chain.resolved =
                     targets
@@ -1796,9 +1787,7 @@ impl System for AnimGraphSystem {
                             goal: match t.goal {
                                 IkGoal::Point(p) => IkGoal::Point(to_model(p)),
                                 // A displacement: rotate/scale only, no translation.
-                                IkGoal::Offset(d) => IkGoal::Offset(inv.transform_vector3(
-                                    crate::engine::utils::coords::convert_position_zup_to_yup(d),
-                                )),
+                                IkGoal::Offset(d) => IkGoal::Offset(inv.transform_vector3(d)),
                             },
                             pole: t.pole.map(to_model),
                         });

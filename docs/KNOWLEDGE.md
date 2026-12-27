@@ -6,36 +6,41 @@ This document contains conventions, patterns, common gotchas, and tribal knowled
 
 ### The Golden Rule
 
-**All game logic uses Z-up. Never mix coordinate systems.**
+**Everything is Z-up, from game logic to shaders. There is no second set of axes.**
 
 ```
-Game World (Z-up)              Vulkan Render (Y-up)
-      Z (Up/Blue)                    Y (Up)
-      |                              |
-      |                              |
-      +------ Y (Right/Green)        +------ X (Right)
-     /                              /
-    X (Forward/Red)               -Z (Forward)
+      Z (Up/Blue)
+      |
+      |
+      +------ Y (Right/Green)
+     /
+    X (Forward/Red)
 ```
 
-### When to Use Each Matrix Function
+Meshes, skeletons and clips are turned into these axes once, when they load.
+After that a position means the same thing everywhere.
 
-| Function | Use Case |
-|----------|----------|
-| `local_matrix_zup()` | Hierarchy composition, physics, game logic |
-| `model_matrix()` | Simple entities without parents (rendering) |
-| `world_matrix_to_render()` | Convert final world matrix for rendering |
+### These Axes Are Left-Handed (CRU-97)
 
-### Common Mistakes
+- **X × Y points up, and yet Y is on the right.** glam's formulas do not care,
+  but every picture of a right-handed world does. `forward × up` points **left**;
+  right is `up × forward` (`camera::right_of`).
+- **Build a view with `camera::look_at` or `camera::view_matrix`.** glam's `look_at_rh` and `look_to_rh`
+  give a mirrored picture. View space is the usual one (X right, Y up, Z towards
+  the viewer), so projections stay right-handed (`perspective_rh`).
+- **A front face is counter-clockwise on the screen, as in glTF.** Computed in the
+  game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh.
+- **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent
+  is `cross(normal, tangent) * w` and a cross product turns in a mirror.
+- **What faced +Z in a glTF or Mixamo file faces −X in the engine.** That is the
+  default aim axis of a look-at chain (`IK_AXIS_DEFAULT`). An aim axis that a graph
+  from before CRU-97 names itself has to be turned by hand: `(x, y, z)` becomes
+  `(-z, x, y)`.
 
-```rust
-// WRONG: Mixing coordinate systems
-let world = parent.model_matrix() * child.local_matrix_zup();
+### Old `.mesh` and `.anim` Files
 
-// CORRECT: Compose in Z-up, convert at the end
-let world_zup = parent.local_matrix_zup() * child.local_matrix_zup();
-let render_matrix = world_matrix_to_render(&world_zup);
-```
+Version 3 of both holds the game's axes. Older files are Y-up and are converted
+when they load, so they need no re-import. A re-import writes version 3.
 
 ### Rotate a `Transform` With `math::exact_rot` (M12.3)
 
@@ -47,8 +52,7 @@ let render_matrix = world_matrix_to_render(&world_zup);
   `quat_to_mat3` scales by the squared length and glam's matrix does not.
   Nothing normalizes what scenes, prefabs and graph scripts hold.
 - **Animation is the exception:** sampling, skinning and IK use glam's
-  formulas, and so does `convert_transform_zup_to_yup`. Their goldens were
-  made that way, so do not "fix" them.
+  formulas. Their goldens were made that way, so do not "fix" them.
 - **What notices a mistake:** the goldens, which have no tolerance, on what is
   drawn. Nothing does for cooked collision or a number that is saved or shown.
 - **"To the last bit" holds on x86-64.** On ARM, glam's matrix product rounds
@@ -155,21 +159,21 @@ let mesh_index = mesh_manager.add_mesh(gpu_mesh);
 // Reference in component
 entity.insert(MeshRenderer {
     mesh_index,
-    material_index: 0,
+    material_paths: vec!["materials/brick.material".into()],
+    ..Default::default()
 });
 ```
 
 ### Material Setup
 
+An entity names a `.material` or `.matinst` by path. `asset_resolve` loads it
+into the `MaterialStore`, and the frame's instances carry the index.
+
 ```rust
-// Materials are indexed, not stored in components
-let material = PbrMaterial {
-    albedo: [1.0, 0.0, 0.0, 1.0],  // Red
-    metallic: 0.0,
-    roughness: 0.5,
-    ..Default::default()
-};
-let material_index = material_manager.add(material);
+store.insert("materials/red.material", Some(material), files); // `files` it was read from
+store.update()?;                                // a new table, if anything changed
+let index = store.index("materials/red.material"); // stays the same after a reload
+let table = store.table().clone();              // goes in the packet with the indices
 ```
 
 ### Light Direction Convention
@@ -177,7 +181,7 @@ let material_index = material_manager.add(material);
 ```rust
 // Direction points FROM light TO scene (like sun rays)
 let sun = DirectionalLight {
-    direction: Vec3::new(0.5, -0.5, -1.0).normalize(),  // Z-up space
+    direction: Vec3::new(0.5, -0.5, -1.0).normalize(),
     color: Vec3::new(1.0, 0.98, 0.95),
     intensity: 2.0,
 };
@@ -222,6 +226,22 @@ let sun = DirectionalLight {
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy.
 
+### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
+
+The editor recompiles the G-buffer and the lighting shaders when their files
+change; the other passes need a build.
+
+- There is one `DeferredRenderer`, on the render thread. The main thread gets
+  its `Arc<PipelineRegistry>` with `RenderEvent::RenderThreadReady`, builds the
+  new pipeline and puts it in; the next frame recorded uses it.
+- A shader with an error changes nothing: the last good pipeline draws on, and
+  the message is in the Console.
+- A rebuilt pipeline keeps the pass's layout, so a shader may stop using a
+  binding, as when half of it is commented out. One that needs a new binding,
+  or other vertex or instance data, needs a build.
+- The files watched are those of the checkout the editor was **built** in
+  (`pipeline_registry::shader_dir`), not those of the current directory.
+
 ## Editor Patterns
 
 ### Panel State
@@ -241,6 +261,25 @@ impl MyPanel {
     }
 }
 ```
+
+### Points and Pixels
+
+The editor lays out in points. `CrustyGui::request_scale` (the monitor's display scaling times the
+user's UI scale, from `editor_scale` in `app.rs`) is the only place where they become pixels:
+
+- **Never multiply a size by a scale in a panel.** The paint list is scaled as a whole, and text is
+  shaped at its real pixel size. The `s = row_height / 22.0` factors still in the graph editor and
+  a few other panels are leftovers from before this rule; they are always 1.0 and must not be
+  copied.
+- **Input arrives in points.** What comes from the window itself does not: `InputManager`,
+  `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
+  `CrustyGui::to_points` / `to_pixels` (`size_to_…` for a size), never by hand.
+- **An image rendered for a panel** (the viewport, a preview) takes its size from
+  `Context::pixel_size(rect)`, or it is drawn at the wrong resolution. An icon is placed with
+  `Context::snap_square`, so it is the same number of pixels wide wherever it lands.
+- **A new scale waits for the mouse button.** `request_scale` keeps it and applies it at the next
+  `layout` with no button held; otherwise the slider that sets it moves away from under the
+  pointer. Float windows follow the UI scale the main window has applied, not the setting.
 
 ### Selection System
 
@@ -591,13 +630,12 @@ pub struct EntityRef {
   needing camera data, `TransformCache`, or structural changes goes in a
   serial pre-pass that lands results as component state (that is exactly
   what the significance pre-pass and IK target resolution do).
-- **`model_space` (and everything IK) is mesh-local Y-up render space** —
-  pre-inverse-bind, not game Z-up. Converting a world Z-up target:
-  `target_model = entity_render⁻¹ * zup_to_yup(target_world)` with
-  `entity_render = TransformCache::get_render` — which is the *previous*
+- **`model_space` (and everything IK) is mesh-local** — pre-inverse-bind.
+  Converting a world target: `target_model = entity_world⁻¹ * target_world`
+  with `entity_world = TransformCache::get_world` — which is the *previous*
   frame's transform (accepted one-frame latency, same as the render path).
-  Going the other way (sockets → world): entity render matrix then
-  yup→zup, as `debug_draw.rs::joint_positions` does.
+  Going the other way (sockets → world): multiply by the entity's world matrix,
+  as `debug_draw.rs::joint_positions` does.
 - **Editing a bone's model-space matrix does not move its children.**
   Phase-1 FK ran already; descendants keep their stale model matrices until
   you call `ik::rewalk_descendants` over the edited set (recomputing them
@@ -827,6 +865,15 @@ pub struct EntityRef {
 - **`CARGO_INCREMENTAL` must match between `ci.yml` and `ai-fix.yml`.** The
   fixer restores the Linux job's cache, and cargo keeps separate artifacts
   for each setting, so a mismatch rebuilds every workspace crate.
+- **A dependency update has to build on a clean machine.** Look at the new
+  packages in the lockfile diff: a crate's defaults can grow a system library.
+  Kira 0.12.6 wants D-Bus on Linux for the audio thread's priority, so
+  `engine/Cargo.toml` names its features one by one. A default can also become
+  a feature: without `cpal-realtime` Windows would lose that priority.
+- **`scripts/check_advisories.sh` checks every lockfile we build with** against
+  rustsec.org; `advisories.yml` runs it every Monday. What `deny.toml` ignores
+  has a reason beside it. For one package: `cargo update -p <name>`, with
+  `--manifest-path server/game_module/Cargo.toml` for the server.
 
 ## Headless Gotchas (M11.2)
 
@@ -852,8 +899,8 @@ pub struct EntityRef {
 - **New random ids go through `utils::run_seed::new_uuid()`**, not
   `Uuid::new_v4()`.
 - **Never sort or batch by an address.** `Arc::as_ptr` differs between runs.
-  `render_loop.rs` numbers materials by first use in the frame
-  (`MaterialOrder`); do the same for any new key.
+  Number things by their first use, or by an index that stays, as
+  `render_loop.rs` does with submeshes.
 - **A new user file needs the `user_files::ignored()` check** in both its
   loader (return the default) and its saver (return `Ok(())`). Otherwise a
   headless run reads someone's settings or rewrites a tracked file.
@@ -896,10 +943,8 @@ pub struct EntityRef {
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
 - **`--bless` does not get past everything.** A counter above its scenario's
-  `limits`, an image that differs from the scenario in `golden_of`, and whatever
-  differs from `tests/visual/pre-m14/` still fail. That folder holds what the
-  renderer drew before M14, within 2 per channel and 0.05% of the pixels, and
-  counters that M14 must not change. Nothing writes there.
+  `limits` and an image that differs from the scenario in `golden_of` still
+  fail.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the
@@ -943,9 +988,14 @@ pub struct EntityRef {
   `ci_local.ps1` runs it on the developer's own GPU (equal on an RTX 5080,
   2026-12-26): a counter that differs there is a counter to fix, not a
   golden to fork.
+- **The counters of what is seen come from the CPU's test,** and only in a
+  captured frame: instances, triangles and the fingerprint. The GPU culls, and
+  a driver may round otherwise at a frustum plane. `verify` prints how many
+  instances of each view the GPU decided otherwise (`culling  frame N, …`), and
+  the run fails above 0.1%, or if one is further than 1 cm from a plane.
 - **`visible_fingerprint` says whether the same things are in view.** It is a
-  sum over the entity, mesh path and submesh of everything the camera's
-  culling let through, so neither the draw order nor the way draws are put
+  sum over the entity, mesh path and submesh of everything the camera
+  sees, so neither the draw order nor the way draws are put
   together changes it. When it changes and nothing in the scene did, culling
   did. Another component or entity in the scene can change entity ids, and
   with them the number.
@@ -1070,7 +1120,7 @@ pub struct EntityRef {
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.
-- **`ViewportClick` has nothing to select yet.** It projects a Z-up world
+- **`ViewportClick` has nothing to select yet.** It projects a world
   position into the viewport panel and clicks there, but the editor has no
   click-to-select: only the gizmo and the camera react.
 - **There is no raw mouse-look step.** A headless standalone run never
@@ -1163,19 +1213,22 @@ pub struct EntityRef {
 ## Smoke Test Gotchas (M11.5)
 
 - **Run it.** `cargo xtask smoke` builds the game and the editor and runs
-  each in a window with `--smoke --validate`. It exits 0 when both passed, 1
+  the game, the game with a streamed world, and the editor in a window with
+  `--smoke --validate`. It exits 0 when all passed, 1
   when a run failed and 2 when it could not run at all (a failed build, no
   `xvfb-run`). On Linux it needs `xvfb` and `libxkbcommon-x11-0`; winit
   loads the second at run time, so the build does not ask for it.
 - **Read a failure.** The last 15 lines of the client's output are printed
-  and the whole log is `target/smoke/<game|editor>.log` (in CI, the `smoke`
+  and the whole log is `target/smoke/<game|world|editor>.log` (in CI, the `smoke`
   artifact). The client's last line is `Error: smoke: …` and says which
   check failed: the window "stayed" its size, "no swapchain was made for
   it", "no frame was presented to it", "the render thread stopped", or the
-  render thread's own first failure.
+  render thread's own first failure. In the `world` run also "no world was
+  loaded to stream", "no cell of the world went out and another in", or
+  `streamer:` with the streamer's first warning.
 - **What it proves, and what it does not.** A window opens, a swapchain is
   made for it, the renderer follows a resize, the validation layer stays
-  quiet, and the process exits by itself. It compares no image and uses the
+  quiet, also about synchronisation (`LAYER_SETTINGS`), and the process exits by itself. It compares no image and uses the
   real clock, so it says nothing about what was drawn: that is `verify`.
 - **It is not a replay.** `--smoke` refuses `--headless`, `--replay`,
   `--connect` and `--bench-secs`. Input in a window is still tested by
@@ -1194,7 +1247,7 @@ pub struct EntityRef {
   swapchain if the window really has another size now. The packet's size
   alone would not do: it is a frame or two old, and remaking for it would
   drop every frame of a drag.
-- **Present through `gpu_context::present`.** On an RTX 5080 the driver
+- **Present through `gpu_context::Presents`.** On an RTX 5080 the driver
   rejects the present that follows a resize as out of date. vulkano 0.35's
   `then_swapchain_present(..).then_signal_fence_and_flush()` then sends the
   rejected present twice more while it drops the futures, and the smoke
@@ -1305,23 +1358,19 @@ pub struct EntityRef {
 
 ## Renderer Comparison Gotchas (M14.1)
 
-- **The bench worlds are frozen until M14 is closed.** The generator, the
-  files in `content/scenes/bench/`, both camera paths and the generator's
-  fixed `SEED` (not `--seed`) decide what the old renderer's numbers mean. Change one and the
-  comparison is with something else; a test pins the world's hash.
-- **When Mesa changes, `tests/visual/pre-m14/` is made again from the tag
-  `pre-m14`**, never from the current renderer: check the tag out in a
-  worktree, run `cargo xtask verify --bless` there on the new driver, and
-  copy the images of the scenarios that `pre-m14/` holds from that
-  worktree's `golden/`. That bless may end with 1, because the folder it
-  replaces no longer matches. The counters there stay.
+- **Changing a bench world breaks the comparison with every earlier number.**
+  The generator, the files in `content/scenes/bench/`, both camera paths and the
+  generator's fixed `SEED` (not `--seed`) decide what the numbers mean; a test
+  pins the world's hash. Bless `verify` and `bench` again after a change.
+- **The renderer before M14 is the tag `pre-m14`.** Its images and counters were
+  in `tests/visual/pre-m14/` until M14 was closed and are in the history.
 - **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
   compares it with stored depth, where 0.025 is a long way.
   `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
   holds SSAO to something: without it 0.4% of the pixels are off by more than
   2, eight times the tolerance.
-- **Compare record time in one session.** Build and measure the tag twice
-  beside the new renderer; the committed baseline is for `bench --check`.
+- **Compare record time in one session.** Build the old commit and measure it
+  twice beside the new one; the committed baseline is for `bench --check`.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
   lavapipe, most of it shadows. Keep the captured frames few.
 
@@ -1370,9 +1419,7 @@ pub struct EntityRef {
   ask `Device::descriptor_set_layout_support` about the real layout.
 - **Memory the CPU writes is not written again while a queued packet or a
   frame on the GPU can still read it:** uniforms, instances, staging memory,
-  material parameters. Make a new buffer, or a ring of regions,
-  or give the memory an owner that a packet or a `PreviewPass` holds by `Arc`,
-  as `MeshGeometry` has: the render thread drops a packet only after its fence. How many depends
+  material parameters. Make a new buffer, or a ring of regions. How many depends
   on who writes. The render thread needs one for each of its 3 fence slots,
   because it frees a slot before it records into it. The main thread needs one
   more, like the palette ring's 4: a slot is freed only when the next packet
@@ -1382,6 +1429,88 @@ pub struct EntityRef {
   conflict although the GPU still reads, and a headless run waits for each
   frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
   or a broken mesh. Test the code that hands out the regions.
+
+- **What is written once and read for many frames gets an owner,** which a packet
+  or a `PreviewPass` holds by `Arc`: the render thread drops a packet only after
+  its fence. `MeshGeometry` is one, and whoever draws a mesh holds it until the
+  GPU is done. Its range of the shared block goes to the next mesh as soon as the
+  last holder drops it. vulkano keeps the block alive, not the range, so a holder
+  that lets go early draws another mesh's triangles, and nothing reports it.
+- **A copy needs no barrier of yours.** vulkano starts every command buffer with
+  one for each buffer range it uses, against all that was submitted before to
+  the queue. That holds for what vulkano records and tracks itself; it does not
+  order the CPU's writes, which the rule above is about.
+
+## Material Table and Synchronisation Gotchas (M14.4)
+
+- **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).
+  The array's slots look empty to vulkano, so its checked draws refuse the set.
+  What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
+  until the GPU is done (the packet does), and an index comes from the same
+  store as the table.
+- **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
+  at start. A material whose textures no longer fit keeps its factors, gets the
+  fallback's textures and is named in an error: in the editor's Console, or on
+  stderr.
+- **A draw still costs vulkano a look at every slot,** written or not: about
+  0.2 ns for each, so 1 ms for 1,000 draws at the limit. The scene is one call
+  for each block and view; keep it that way.
+- **A file is matched by `asset_source::content_key`,** never by the text of a
+  path: the watcher, an entity and a material each spell it their own way.
+- **A render pass that states one external dependency loses the implicit one**
+  for that direction. One written only for the textures left the attachments'
+  first transition waiting for nothing. State what the attachments need, too.
+- **`cargo xtask smoke` checks synchronisation** (since M14.5): the validation
+  layer names a command that does not wait for the one whose result it uses.
+  lavapipe runs one thing after another, so nothing else here would notice; a
+  real GPU shows it, and not reliably. Three things the check does not see:
+  textures in the material table's array, what only happens between two frames
+  of a headless run (each waits for the one before), and passes that none of
+  the three runs draws.
+- **vulkano 0.35 does not see that a shader reads an image whose sampler has a
+  binding of its own.** It takes the sampler for what is read, so its barrier
+  before the draw lets the shader see nothing new. A pass that samples such
+  images states the dependency itself, as `crusty-gui`'s `ui_render_pass` does:
+  WGSL has no other form. In GLSL, use `sampler2D`.
+- **vulkano 0.35 presents without a semaphore** behind anything but the bare
+  acquire. `gpu_context::Presents` gives it one, and keeps it until the same
+  image is presented again.
+
+## GPU Culling Gotchas (M14.5)
+
+- **A new view is one more `CullView`** (`cull_views` in `deferred_renderer.rs`):
+  a frustum, and whether skinned meshes always count. Its pass binds
+  `IndirectDraws::visible(view)` and calls `draw(builder, view)`.
+- **The order of the draws is part of the picture.** Two surfaces at the same
+  depth go to the one drawn first. A place in `visible` comes from the mesh's
+  index and the instance's rank, never from which thread was first: no
+  `atomicAdd` that hands out places.
+- **`draw_indexed_indirect_count` has no checks,** neither vulkano's nor the
+  driver's. The buffers have room for every instance in every view, and each
+  frame in flight has its own (`SlotBuffers`).
+- **`gl_InstanceIndex` is a place in `visible`,** not an instance. A new
+  shader that draws the scene reads `instances[visible[gl_InstanceIndex]]`.
+- **An object that vanishes at the edge of the screen has wrong bounds.** The
+  GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
+  instance's matrix.
+
+## Velocity Gotchas (M14.6)
+
+- **A camera that jumps needs `GameWorld::camera_cut()`:** a teleport, a respawn, a
+  cut in a cutscene. Without it the target holds a jump of half the screen as
+  motion. Another camera entity and new contents are cuts by themselves.
+  A respawn of the own player does not cut yet.
+- **`InstanceData::last` counts in the frame before's region**
+  (`SkinnedPaletteFrame::last`), which can be in another buffer. Only the
+  geometry pass has it bound.
+- **Whatever keeps a region longer needs more regions.** A frame that reads the
+  region of two frames ago makes it 6, and one more gate in `begin_frame`.
+- **Where depth is 0 the velocity is 0,** also while the camera turns. Whoever
+  reads the target rebuilds that motion from the camera.
+- **Do not test a velocity for exactly 0.** It is the difference of two
+  projections, and a driver may round one of them differently.
+- **Particles, the grid and debug lines write no velocity.** Grid and debug lines
+  are drawn over the finished picture, with the jitter in it.
 
 ## Local Server Gotchas (M12.5)
 
@@ -1549,12 +1678,9 @@ for entity in entities {
     draw(entity);
 }
 
-// GOOD: Sort by material, batch
-entities.sort_by_key(|e| e.material_index);
-for (material, group) in entities.group_by(|e| e.material_index) {
-    bind_material(material);
-    draw_batch(group);
-}
+// GOOD: put every instance in the frame's list. The GPU culls it and draws all
+// that shares a vertex and index block with one call (`3d/gpu_cull.rs`).
+draws.add(mesh_index, mesh, model, palette_base, material);
 ```
 
 ## Common Errors and Fixes
@@ -1589,7 +1715,7 @@ let world_pos = hierarchy::get_world_transform(world, entity);
 ```rust
 // Model matrix not applied
 // FIX: Check push constants include model matrix
-push_constants.model = world_matrix_to_render(&world_transform);
+push_constants.model = world_transform;
 ```
 
 ### Physics Body Doesn't Move
@@ -1617,18 +1743,10 @@ fn test_damage_system() {
 }
 ```
 
-### Integration Tests
+### Tests Of Loaded Models
 
-```rust
-// Test coordinate conversion round-trip
-#[test]
-fn test_coordinate_conversion() {
-    let pos_zup = Vec3::new(1.0, 2.0, 3.0);
-    let pos_yup = position_to_render(&pos_zup);
-    // Verify mapping: X→-Z, Y→X, Z→Y
-    assert_eq!(pos_yup, Vec3::new(2.0, 3.0, -1.0));
-}
-```
+A test that loads a model gets the game's axes: glTF's `(x, y, z)` arrives as
+`(-z, x, y)`.
 
 ## Debugging Tips
 

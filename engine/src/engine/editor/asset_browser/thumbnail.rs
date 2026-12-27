@@ -509,7 +509,7 @@ fn generate_anim_thumbnail(
     };
 
     // Load the animation data
-    let (_bone_names, mut clips) = match load_anim_binary(anim_path) {
+    let (_bone_names, clips) = match load_anim_binary(anim_path) {
         Ok(data) => data,
         Err(e) => {
             log::warn!("Thumbnail: failed to load anim {:?}: {}", anim_path, e);
@@ -517,43 +517,6 @@ fn generate_anim_thumbnail(
             return generate_model_from_loaded(id, model, gpu_ctx, renderer);
         }
     };
-
-    // Undo double axis conversion on animation keyframes if needed.
-    // load_mesh_binary already corrected the mesh data; the .anim keyframes
-    // need the same correction to stay consistent.
-    {
-        use crate::engine::assets::mesh_import::{MeshImportMeta, UpAxis};
-        let sidecar = std::path::PathBuf::from(format!("{}.ron", mesh_path.display()));
-        if let Ok(text) = std::fs::read_to_string(&sidecar) {
-            if let Ok(meta) = ron::from_str::<MeshImportMeta>(&text) {
-                let src_ext = std::path::Path::new(&meta.source)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if meta.settings.up_axis == UpAxis::ZUp
-                    && matches!(src_ext.as_str(), "fbx" | "gltf" | "glb")
-                {
-                    for clip in &mut clips {
-                        for ch in &mut clip.channels {
-                            for (_, pos) in &mut ch.position_keys {
-                                let y = pos.y;
-                                pos.y = -pos.z;
-                                pos.z = y;
-                            }
-                            for (_, rot) in &mut ch.rotation_keys {
-                                let y = rot.y;
-                                *rot = glam::Quat::from_xyzw(rot.x, -rot.z, y, rot.w);
-                            }
-                            for (_, scl) in &mut ch.scale_keys {
-                                std::mem::swap(&mut scl.y, &mut scl.z);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     // Apply the first frame of the first clip if we have bones and skinning
     if let Some(clip) = clips.first() {

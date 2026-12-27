@@ -5,186 +5,186 @@ pub fn create_cube() -> (Vec<Vertex3D>, Vec<u32>) {
     // 8 unique vertices (cube corners)
     // But we need 24 (4 per face) for proper normals
     let vertices = vec![
-        // Front face (Z+) - tangent points right (X+)
-        Vertex3D {
-            position: [-0.5, -0.5, 0.5],
-            normal: [0.0, 0.0, 1.0],
-            uv: [0.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [0.5, -0.5, 0.5],
-            normal: [0.0, 0.0, 1.0],
-            uv: [1.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [0.5, 0.5, 0.5],
-            normal: [0.0, 0.0, 1.0],
-            uv: [1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [-0.5, 0.5, 0.5],
-            normal: [0.0, 0.0, 1.0],
-            uv: [0.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
-        // Back face (Z-) - tangent points left (X-)
-        Vertex3D {
-            position: [0.5, -0.5, -0.5],
-            normal: [0.0, 0.0, -1.0],
-            uv: [0.0, 1.0],
-            tangent: [-1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
+        // Back face (X-) - tangent points right (Y+)
         Vertex3D {
             position: [-0.5, -0.5, -0.5],
-            normal: [0.0, 0.0, -1.0],
-            uv: [1.0, 1.0],
-            tangent: [-1.0, 0.0, 0.0, 1.0],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
             position: [-0.5, 0.5, -0.5],
-            normal: [0.0, 0.0, -1.0],
-            uv: [1.0, 0.0],
-            tangent: [-1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [0.5, 0.5, -0.5],
-            normal: [0.0, 0.0, -1.0],
-            uv: [0.0, 0.0],
-            tangent: [-1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
-        // Right face (X+) - tangent points back (Z-)
-        Vertex3D {
-            position: [0.5, -0.5, 0.5],
-            normal: [1.0, 0.0, 0.0],
-            uv: [0.0, 1.0],
-            tangent: [0.0, 0.0, -1.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [0.5, -0.5, -0.5],
-            normal: [1.0, 0.0, 0.0],
-            uv: [1.0, 1.0],
-            tangent: [0.0, 0.0, -1.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [0.5, 0.5, -0.5],
-            normal: [1.0, 0.0, 0.0],
-            uv: [1.0, 0.0],
-            tangent: [0.0, 0.0, -1.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [0.5, 0.5, 0.5],
-            normal: [1.0, 0.0, 0.0],
-            uv: [0.0, 0.0],
-            tangent: [0.0, 0.0, -1.0, 1.0],
-            ..Default::default()
-        },
-        // Left face (X-) - tangent points forward (Z+)
-        Vertex3D {
-            position: [-0.5, -0.5, -0.5],
-            normal: [-1.0, 0.0, 0.0],
-            uv: [0.0, 1.0],
-            tangent: [0.0, 0.0, 1.0, 1.0],
-            ..Default::default()
-        },
-        Vertex3D {
-            position: [-0.5, -0.5, 0.5],
             normal: [-1.0, 0.0, 0.0],
             uv: [1.0, 1.0],
-            tangent: [0.0, 0.0, 1.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
             position: [-0.5, 0.5, 0.5],
             normal: [-1.0, 0.0, 0.0],
             uv: [1.0, 0.0],
-            tangent: [0.0, 0.0, 1.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
-            position: [-0.5, 0.5, -0.5],
+            position: [-0.5, -0.5, 0.5],
             normal: [-1.0, 0.0, 0.0],
             uv: [0.0, 0.0],
-            tangent: [0.0, 0.0, 1.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
-        // Top face (Y+) - tangent points right (X+)
+        // Front face (X+) - tangent points left (Y-)
         Vertex3D {
-            position: [-0.5, 0.5, 0.5],
-            normal: [0.0, 1.0, 0.0],
+            position: [0.5, 0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
             uv: [0.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [0.0, -1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [0.5, -0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+            uv: [1.0, 1.0],
+            tangent: [0.0, -1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [0.5, -0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+            uv: [1.0, 0.0],
+            tangent: [0.0, -1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
             position: [0.5, 0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+            uv: [0.0, 0.0],
+            tangent: [0.0, -1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        // Right face (Y+) - tangent points forward (X+)
+        Vertex3D {
+            position: [-0.5, 0.5, -0.5],
             normal: [0.0, 1.0, 0.0],
-            uv: [1.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            tangent: [1.0, 0.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
             position: [0.5, 0.5, -0.5],
             normal: [0.0, 1.0, 0.0],
-            uv: [1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            tangent: [1.0, 0.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
-            position: [-0.5, 0.5, -0.5],
+            position: [0.5, 0.5, 0.5],
+            normal: [0.0, 1.0, 0.0],
+            uv: [1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [-0.5, 0.5, 0.5],
             normal: [0.0, 1.0, 0.0],
             uv: [0.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [1.0, 0.0, 0.0, -1.0],
             ..Default::default()
         },
-        // Bottom face (Y-) - tangent points right (X+)
-        Vertex3D {
-            position: [-0.5, -0.5, -0.5],
-            normal: [0.0, -1.0, 0.0],
-            uv: [0.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
-            ..Default::default()
-        },
+        // Left face (Y-) - tangent points back (X-)
         Vertex3D {
             position: [0.5, -0.5, -0.5],
             normal: [0.0, -1.0, 0.0],
-            uv: [1.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            tangent: [-1.0, 0.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
-            position: [0.5, -0.5, 0.5],
+            position: [-0.5, -0.5, -0.5],
             normal: [0.0, -1.0, 0.0],
-            uv: [1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            tangent: [-1.0, 0.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
             position: [-0.5, -0.5, 0.5],
             normal: [0.0, -1.0, 0.0],
+            uv: [1.0, 0.0],
+            tangent: [-1.0, 0.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [0.5, -0.5, 0.5],
+            normal: [0.0, -1.0, 0.0],
             uv: [0.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [-1.0, 0.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        // Top face (Z+) - tangent points right (Y+)
+        Vertex3D {
+            position: [-0.5, -0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [-0.5, 0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [0.5, 0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [0.5, -0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        // Bottom face (Z-) - tangent points right (Y+)
+        Vertex3D {
+            position: [0.5, -0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [0.5, 0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [1.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [-0.5, 0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [1.0, 0.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
+            ..Default::default()
+        },
+        Vertex3D {
+            position: [-0.5, -0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 0.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
     ];
 
     // 6 faces × 2 triangles × 3 indices = 36 indices
     let indices = vec![
-        // Front
-        0, 1, 2, 2, 3, 0, // Back
+        // Back
+        0, 1, 2, 2, 3, 0, // Front
         4, 5, 6, 6, 7, 4, // Right
         8, 9, 10, 10, 11, 8, // Left
         12, 13, 14, 14, 15, 12, // Top
@@ -195,38 +195,38 @@ pub fn create_cube() -> (Vec<Vertex3D>, Vec<u32>) {
     (vertices, indices)
 }
 
-/// Generates a ground plane (XZ plane)
+/// Generates a ground plane (XY plane)
 pub fn create_plane(size: f32) -> (Vec<Vertex3D>, Vec<u32>) {
     let half = size / 2.0;
 
-    // Plane facing up (Y+) with tangent pointing right (X+)
+    // Plane facing up (Z+) with tangent pointing right (Y+)
     let vertices = vec![
         Vertex3D {
-            position: [-half, 0.0, -half],
-            normal: [0.0, 1.0, 0.0],
+            position: [half, -half, 0.0],
+            normal: [0.0, 0.0, 1.0],
             uv: [0.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
-            position: [half, 0.0, -half],
-            normal: [0.0, 1.0, 0.0],
+            position: [half, half, 0.0],
+            normal: [0.0, 0.0, 1.0],
             uv: [1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
-            position: [half, 0.0, half],
-            normal: [0.0, 1.0, 0.0],
+            position: [-half, half, 0.0],
+            normal: [0.0, 0.0, 1.0],
             uv: [1.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
         Vertex3D {
-            position: [-half, 0.0, half],
-            normal: [0.0, 1.0, 0.0],
+            position: [-half, -half, 0.0],
+            normal: [0.0, 0.0, 1.0],
             uv: [0.0, 1.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             ..Default::default()
         },
     ];
@@ -272,22 +272,22 @@ pub fn create_sphere(segments: u32, rings: u32) -> (Vec<Vertex3D>, Vec<u32>) {
             let sin_phi = phi.sin();
             let cos_phi = phi.cos();
 
-            let x = cos_phi * sin_theta;
-            let y = cos_theta;
-            let z = sin_phi * sin_theta;
+            let x = -sin_phi * sin_theta;
+            let y = cos_phi * sin_theta;
+            let z = cos_theta;
 
             let u = seg as f32 / segments as f32;
             let v = ring as f32 / rings as f32;
 
             // Tangent in the direction of increasing phi
-            let tx = -sin_phi;
-            let tz = cos_phi;
+            let tx = -cos_phi;
+            let ty = -sin_phi;
 
             vertices.push(Vertex3D {
                 position: [x * 0.5, y * 0.5, z * 0.5],
                 normal: [x, y, z],
                 uv: [u, v],
-                tangent: [tx, 0.0, tz, 1.0],
+                tangent: [tx, ty, 0.0, -1.0],
                 ..Default::default()
             });
         }
@@ -312,4 +312,25 @@ pub fn create_sphere(segments: u32, rings: u32) -> (Vec<Vertex3D>, Vec<u32>) {
     }
 
     (vertices, indices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    /// The plane and the sphere have the other order. Nothing culls back
+    /// faces, so it does not show.
+    #[test]
+    fn the_cube_faces_outwards() {
+        let (vertices, indices) = create_cube();
+        for corners in indices.as_chunks::<3>().0 {
+            let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
+            let normal = Vec3::from(vertices[corners[0] as usize].normal);
+            // Counter-clockwise from outside. In left-handed axes that cross
+            // product points inwards.
+            let inwards = (at(1) - at(0)).cross(at(2) - at(0));
+            assert!(inwards.dot(normal) < 0.0, "{corners:?}");
+        }
+    }
 }

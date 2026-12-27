@@ -46,6 +46,7 @@ pub struct PassPipelineBuilder {
     /// Blend/write state applied to every color attachment of the subpass.
     /// `None` = depth-only pass (no color blend state at all).
     color_attachment: Option<ColorBlendAttachmentState>,
+    layout: Option<Arc<PipelineLayout>>,
 }
 
 impl PassPipelineBuilder {
@@ -68,7 +69,14 @@ impl PassPipelineBuilder {
             rasterization: RasterizationState::default(),
             depth_stencil: None,
             color_attachment: Some(ColorBlendAttachmentState::default()),
+            layout: None,
         }
+    }
+
+    /// Use this layout instead of the one the shaders describe.
+    pub fn layout(mut self, layout: Arc<PipelineLayout>) -> Self {
+        self.layout = Some(layout);
+        self
     }
 
     /// Vertex buffer layout (mesh passes). Default: no vertex input.
@@ -123,11 +131,14 @@ impl PassPipelineBuilder {
             PipelineShaderStageCreateInfo::new(self.fs),
         ];
 
-        let layout = PipelineLayout::new(
-            self.device.clone(),
-            PipelineDescriptorSetLayoutCreateInfo::from_stages(&stages)
-                .into_pipeline_layout_create_info(self.device.clone())?,
-        )?;
+        let layout = match self.layout {
+            Some(layout) => layout,
+            None => PipelineLayout::new(
+                self.device.clone(),
+                PipelineDescriptorSetLayoutCreateInfo::from_stages(&stages)
+                    .into_pipeline_layout_create_info(self.device.clone())?,
+            )?,
+        };
 
         let subpass =
             Subpass::from(self.render_pass.clone(), 0).ok_or("render pass has no subpass 0")?;

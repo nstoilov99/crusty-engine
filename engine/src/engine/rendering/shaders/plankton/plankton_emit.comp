@@ -46,7 +46,7 @@ vec3 rand_unit_vector(inout uint seed) {
     float z = rand_float(seed) * 2.0 - 1.0;
     float a = rand_float(seed) * 6.28318530718;
     float r = sqrt(1.0 - z * z);
-    return vec3(r * cos(a), r * sin(a), z);
+    return vec3(-z, r * cos(a), r * sin(a));
 }
 
 // Sample spawn position based on emission shape
@@ -64,10 +64,10 @@ vec3 sample_shape(inout uint rng) {
             // Cone: params.x = angle_rad, params.y = radius
             float angle = params.shape_params.x;
             float radius = params.shape_params.y;
-            // Spawn on a disk of given radius in local XZ plane
+            // Spawn on a disk of given radius in local XY plane
             float disk_r = radius * sqrt(rand_float(rng));
             float disk_angle = rand_float(rng) * 6.28318530718;
-            return vec3(disk_r * cos(disk_angle), 0.0, disk_r * sin(disk_angle));
+            return vec3(-disk_r * sin(disk_angle), disk_r * cos(disk_angle), 0.0);
         }
         case 3u: {
             // Box: params.xyz = half_extents
@@ -95,7 +95,7 @@ vec3 sample_velocity(inout uint rng) {
         float z = mix(cos_angle, 1.0, rand_float(rng));
         float phi = rand_float(rng) * 6.28318530718;
         float sin_theta = sqrt(1.0 - z * z);
-        vec3 cone_dir = vec3(sin_theta * cos(phi), z, sin_theta * sin(phi));
+        vec3 cone_dir = vec3(-sin_theta * sin(phi), sin_theta * cos(phi), z);
         return cone_dir * length(vel_base) + rand_unit_vector(rng) * variance;
     }
 

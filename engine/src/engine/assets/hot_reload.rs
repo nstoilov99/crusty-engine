@@ -1,7 +1,7 @@
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::RwLock;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 
@@ -31,8 +31,8 @@ pub enum ReloadEvent {
     ShaderChanged {
         path: String,
     },
-    /// A material instance definition (.matinst) was modified.
-    MaterialInstanceChanged {
+    /// A material (.material, .matinst) was modified.
+    MaterialChanged {
         path: String,
     },
     /// A node graph document (.graph / .subgraph) was modified.
@@ -72,8 +72,8 @@ impl HotReloadWatcher {
         }
     }
 
-    /// Start watching a directory for changes
-    pub fn watch_directory(&mut self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    /// Start watching these directories for changes
+    pub fn watch(&mut self, directories: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
         let assets = self.assets.clone();
         let watched_paths = self.watched_paths.clone();
         let reload_sender = self.reload_sender.clone();
@@ -91,13 +91,13 @@ impl HotReloadWatcher {
                                 let normalized_path = path_str.replace('\\', "/");
 
                                 // Shader source files trigger rebuild regardless of tracking
+                                let lower_case = normalized_path.to_lowercase();
                                 {
-                                    let ext = Path::new(&normalized_path)
+                                    let ext = Path::new(&lower_case)
                                         .extension()
                                         .and_then(|e| e.to_str())
-                                        .unwrap_or("")
-                                        .to_lowercase();
-                                    if matches!(ext.as_str(), "vert" | "frag" | "comp" | "glsl") {
+                                        .unwrap_or("");
+                                    if matches!(ext, "vert" | "frag" | "comp" | "glsl") {
                                         let _ = reload_sender.send(ReloadEvent::ShaderChanged {
                                             path: normalized_path.clone(),
                                         });
@@ -105,14 +105,36 @@ impl HotReloadWatcher {
                                     }
                                 }
 
-                                // Material instance definitions trigger reload regardless of tracking
-                                if normalized_path.ends_with(".matinst")
-                                    || normalized_path.ends_with(".matinst.ron")
+                                // So do materials
+                                if [".material", ".matinst", ".material.ron", ".matinst.ron"]
+                                    .iter()
+                                    .any(|ext| lower_case.ends_with(ext))
                                 {
-                                    let _ =
-                                        reload_sender.send(ReloadEvent::MaterialInstanceChanged {
-                                            path: normalized_path.clone(),
-                                        });
+                                    let _ = reload_sender.send(ReloadEvent::MaterialChanged {
+                                        path: normalized_path.clone(),
+                                    });
+                                    continue;
+                                }
+
+                                // And textures: whoever shows one gets it anew
+                                if [".png", ".jpg", ".jpeg"]
+                                    .iter()
+                                    .any(|ext| lower_case.ends_with(ext))
+                                {
+                                    // The watcher's may be relative to the working
+                                    // directory, and the content root is joined to
+                                    // what a texture is opened by.
+                                    let path =
+                                        super::asset_source::below_content_root(&normalized_path);
+                                    let _ = reload_sender.send(
+                                        match assets.textures.reload_if_loaded(&path) {
+                                            Ok(()) => ReloadEvent::TextureChanged { path },
+                                            Err(e) => ReloadEvent::ReloadFailed {
+                                                path,
+                                                error: e.to_string(),
+                                            },
+                                        },
+                                    );
                                     continue;
                                 }
 
@@ -161,35 +183,12 @@ impl HotReloadWatcher {
                                         .clone();
 
                                     // Determine asset type and reload (use tracked_path for consistency)
-                                    if tracked_path.ends_with(".png")
-                                        || tracked_path.ends_with(".jpg")
-                                        || tracked_path.ends_with(".jpeg")
-                                    {
-                                        match assets.textures.reload(&tracked_path) {
-                                            Ok(_) => {
-                                                let _ = reload_sender.send(
-                                                    ReloadEvent::TextureChanged {
-                                                        path: tracked_path.clone(),
-                                                    },
-                                                );
-                                            }
-                                            Err(e) => {
-                                                eprintln!("Failed to reload texture: {}", e);
-                                                let _ =
-                                                    reload_sender.send(ReloadEvent::ReloadFailed {
-                                                        path: tracked_path.clone(),
-                                                        error: e.to_string(),
-                                                    });
-                                            }
-                                        }
-                                    } else if {
-                                        let ext = Path::new(&tracked_path)
-                                            .extension()
-                                            .and_then(|e| e.to_str())
-                                            .unwrap_or("")
-                                            .to_lowercase();
-                                        matches!(ext.as_str(), "gltf" | "glb" | "fbx" | "obj")
-                                    } {
+                                    let ext = Path::new(&tracked_path)
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .unwrap_or("")
+                                        .to_lowercase();
+                                    if matches!(ext.as_str(), "gltf" | "glb" | "fbx" | "obj") {
                                         match assets.reload_model_gpu(&tracked_path) {
                                             Ok((new_indices, model_handle)) => {
                                                 let _ =
@@ -208,14 +207,8 @@ impl HotReloadWatcher {
                                                     });
                                             }
                                         }
-                                    } else if {
-                                        let ext = Path::new(&tracked_path)
-                                            .extension()
-                                            .and_then(|e| e.to_str())
-                                            .unwrap_or("")
-                                            .to_lowercase();
-                                        matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac")
-                                    } {
+                                    } else if matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac")
+                                    {
                                         // Audio files are reloaded lazily by AudioSystem
                                         let _ = reload_sender.send(ReloadEvent::AudioChanged {
                                             path: tracked_path.clone(),
@@ -233,9 +226,10 @@ impl HotReloadWatcher {
         // Store watcher to keep it alive
         self._watcher = Some(watcher);
 
-        // Start watching the directory
         if let Some(watcher) = &mut self._watcher {
-            watcher.watch(Path::new(path), RecursiveMode::Recursive)?;
+            for directory in directories {
+                watcher.watch(directory, RecursiveMode::Recursive)?;
+            }
         }
 
         Ok(())

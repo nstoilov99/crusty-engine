@@ -1,0 +1,26 @@
+// Set the UI scale with its slider, then use the larger editor: the
+// pointer, the names and the gizmo must all agree on where things are.
+(steps: [
+    (frame: 3, do: Click(widget: "menu/Edit")),
+    (frame: 8, do: Click(widget: "menu/Edit/Editor Preferences…")),
+    (frame: 16, do: MoveTo(Widget("Editor Preferences/UI scale"))),
+    (frame: 17, do: MouseDown(Left)),
+    (frame: 18, do: MoveTo(At(1500.0, 420.0))),
+    (frame: 21, do: MouseUp(Left)),
+    // The value stays, although it is none of the density presets.
+    (frame: 25, do: AssertWidget(widget: "Editor Preferences/UI scale/value", value: "1.500x")),
+    (frame: 25, do: AssertWidget(widget: "Editor Preferences/Density", value: "Custom")),
+    (frame: 26, do: Click(widget: "Editor Preferences/close")),
+    // The panel along the bottom covers the end of the list: hide it for the
+    // click, and bring it back.
+    (frame: 30, do: Click(widget: "dock/hide bottom panel")),
+    (frame: 36, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 42, do: Click(widget: "status/Assets")),
+    (frame: 47, do: AssertWidget(widget: "dock/tabs/assets", checked: true)),
+    (frame: 48, do: Click(widget: "dock/viewport:0/translate")),
+    (frame: 53, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "0.0")),
+    // The gizmo's Y arrow.
+    (frame: 54, do: Drag(from: At(985.0, 396.0), to: At(1085.0, 396.0))),
+    (frame: 64, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "1.436")),
+    (frame: 64, do: Capture("large")),
+])
