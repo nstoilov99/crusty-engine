@@ -74,8 +74,10 @@ What the audit found between this state and the goal:
 An agent claims a milestone by opening a draft PR titled with the milestone
 id (`M13: …`) before it starts; open PRs are the lock, so check them first.
 The **Claimed** column records that PR's link once it merges. Each PR updates
-only its own milestone's row and section. Unfinished milestones have no status
-here: the Linear project whose name starts with the milestone's id has it.
+only its own milestone's row and section. For an unfinished milestone the table
+only points at Linear: the project whose name starts with its id has the status.
+**Depends on**, here and in the sections below, says what a milestone builds on;
+the order that binds is the blockers in Linear. Fix this file if the two differ.
 
 | ID | Milestone | Track | Depends on | Status | Claimed |
 |---|---|---|---|---|---|
@@ -157,12 +159,15 @@ milestone's close-out blocks the planning of the milestones that need it.
    planning issue decides for each: fix it first (it then blocks the first task),
    make it part of a task, or move it out with a comment that says why.
 4. **A milestone closes when its gate is met and its project has no other open
-   issue.**
+   issue.** The PR that moves its last section to `COMPLETED.md` says `Fixes` for
+   the close-out issue. That frees the planning of the milestones that need it.
 
 Each fact has one home. Status, order, blockers and bugs are in Linear. Goals,
-scope, design and gates are here. Put issue ids (`CRU-97`) in this file, not
-copies of what they say. On the agent server, `~/agent-board/ready.sh M15` lists
-the open issues of a milestone and what each one waits for.
+scope, design and gates are here. This file does not list a milestone's issues:
+read its Linear project before you expand or start it. Name an issue here
+(`CRU-97`) only where a goal or a gate depends on it. On the agent server,
+`~/agent-board/ready.sh M15` lists the open issues of a milestone and what each one
+waits for.
 
 ### How much detail each milestone has
 

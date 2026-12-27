@@ -19,6 +19,8 @@ use rapier3d::prelude::{
 };
 use std::collections::HashMap;
 
+// TODO(CRU-102): Rapier's own types are glam from 0.32 on. The upgrade removes these
+// four and their copies in `game_shared/src/collision/store.rs`.
 fn to_na(v: Vec3) -> Vector3<f32> {
     Vector3::new(v.x, v.y, v.z)
 }
