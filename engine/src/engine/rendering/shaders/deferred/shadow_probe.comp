@@ -38,13 +38,14 @@ void main() {
     }
     Point point = points[gl_GlobalInvocationID.x];
     vec3 relative_pos = point.position.xyz - frame.camera_position;
-    float rest = 1.0;
-    float cascade = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        vec3 clip = (frame.shadow_from_relative[i] * vec4(relative_pos, 1.0)).xyz;
-        rest *= 1.0 - cascade_weight(i, clip);
-        cascade += rest;
+    vec3 normal = point.normal.xyz;
+    // The walk `sun_shadow` takes, offset and all.
+    CascadeShares shares = cascade_shares(
+        relative_pos, shadow_offset(normal, sun.to_sun, sun.shadow_normal_offset));
+    float cascade = float(SHADOW_CASCADES) * shares.none;
+    for (int i = 0; i < SHADOW_CASCADES; ++i) {
+        cascade += float(i) * shares.of[i];
     }
     shades[gl_GlobalInvocationID.x] = Shade(
-        sun_shadow(relative_pos, point.normal.xyz, sun.to_sun, sun.shadow_normal_offset), cascade);
+        sun_shadow(relative_pos, normal, sun.to_sun, sun.shadow_normal_offset), cascade);
 }

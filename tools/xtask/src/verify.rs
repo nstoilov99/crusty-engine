@@ -303,21 +303,24 @@ fn total(value: &serde_json::Value) -> Option<u64> {
     }
 }
 
-/// One line per frame that draws more shadows than its cascades can need: each is
-/// drawn like the opaque meshes at most.
+/// One line per cascade of a frame that draws more shadows than it can need: a
+/// cascade is drawn like the opaque meshes at most.
 fn shadow_draws_over(actual: &[FrameCounters]) -> Vec<String> {
     let mut lines = Vec::new();
     for frame in actual {
-        let draws = |name| frame.counters.get(name).and_then(total).unwrap_or(0);
-        let (shadow, opaque) = (
-            draws("shadow_indirect_draws"),
-            draws("geometry_indirect_draws"),
-        );
-        if shadow > 4 * opaque {
-            lines.push(format!(
-                "frame {}: {shadow} shadow draws, more than four times the {opaque} opaque ones",
-                frame.frame
-            ));
+        let counter = |name| frame.counters.get(name);
+        let opaque = counter("geometry_indirect_draws")
+            .and_then(total)
+            .unwrap_or(0);
+        let cascades = counter("shadow_indirect_draws").and_then(|v| v.as_array());
+        for (cascade, draws) in cascades.into_iter().flatten().enumerate() {
+            let shadow = total(draws).unwrap_or(0);
+            if shadow > opaque {
+                lines.push(format!(
+                    "frame {}: cascade {cascade} has {shadow} shadow draws, more than the {opaque} opaque ones",
+                    frame.frame
+                ));
+            }
         }
     }
     lines
@@ -609,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_has_at_most_four_shadow_draws_for_each_opaque_one() {
+    fn a_cascade_has_at_most_one_shadow_draw_for_each_opaque_one() {
         let drawn = |shadow: serde_json::Value| {
             let mut frame = frame(7, &[("geometry_indirect_draws", 2)]);
             let name = "shadow_indirect_draws".to_string();
@@ -617,9 +620,13 @@ mod tests {
             shadow_draws_over(&[frame])
         };
         assert!(drawn([2, 2, 2, 2].into_iter().collect()).is_empty());
-        let over = drawn([2, 2, 2, 3].into_iter().collect());
+        // Fewer in one cascade do not make room in another.
+        let over = drawn([1, 2, 2, 3].into_iter().collect());
         assert_eq!(over.len(), 1);
-        assert!(over[0].starts_with("frame 7: 9 shadow draws"), "{over:?}");
+        assert!(
+            over[0].starts_with("frame 7: cascade 3 has 3 shadow draws"),
+            "{over:?}"
+        );
     }
 
     /// A 4x2 image of one grey level.

@@ -12,8 +12,6 @@ pub mod pass;
 pub mod pass_pipeline;
 pub mod plankton;
 pub mod shadow_pass;
-#[cfg(test)]
-mod shadow_tests;
 pub mod ssao_pass;
 
 pub use deferred_renderer::*;

@@ -227,9 +227,12 @@ let sun = DirectionalLight {
   tilts it by 20° or more darkens a flat surface as much as a contact does.
 - **The sun's shadow has four cascades** (`shadow::cascades`): cubes around the
   camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
-  takes the smallest cube that holds it and fades into the next over 128 texels
-  (`shadow_cascades.glsl`). The sizes are in the quality preset. The debug view
-  `cascades` colours them.
+  takes the smallest cube that holds it and fades into the next over 128 texels:
+  `cascade_shares` in `shadow_cascades.glsl` is the one walk through them, which the
+  lighting, the debug view `cascades` and the test probe share. The count is
+  `SHADOW_CASCADES` in `frame_uniforms.glsl`, and `shadow::CASCADES` in Rust; the
+  generated uniform struct fails to compile when they differ. The sizes are in the
+  quality preset.
 - **A cube moves in whole texels** of a grid anchored at the world's origin, across
   the light and along it, so the shadows of still things do not swim when the
   camera moves. Two images compare only when their offset is a whole number of texels
@@ -242,8 +245,10 @@ let sun = DirectionalLight {
   rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
   shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
   where the sun is low.
-- **Test shadows through `Probe`** (`shadow_tests.rs`): it asks the lighting
-  shader's own function about a list of points, without pixels.
+- **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks
+  the lighting shader's own function about a list of points, without pixels. The
+  tests are a child of `deferred_renderer::tests`, so nothing of the renderer is
+  made visible for them.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy.

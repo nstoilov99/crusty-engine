@@ -18,23 +18,24 @@ float filtered_shadow(int cascade, vec3 clip) {
     return lit / 25.0;
 }
 
-// How much of the sun reaches a point: 0 to 1. The point is relative to the
-// camera. It is looked up off its surface, so that the surface does not shade
-// itself: `normal_offset` texels at most, and the less the more it faces the sun.
-float sun_shadow(vec3 relative_pos, vec3 normal, vec3 to_sun, float normal_offset) {
+// How far off its surface a point's shadow is looked up, in texels, so that the
+// surface does not shade itself: `normal_offset` at most, and the less the more
+// it faces the sun.
+vec3 shadow_offset(vec3 normal, vec3 to_sun, float normal_offset) {
     float facing = dot(normal, to_sun);
-    vec3 offset = normal * normal_offset * sqrt(max(1.0 - facing * facing, 0.0));
+    return normal * normal_offset * sqrt(max(1.0 - facing * facing, 0.0));
+}
+
+// How much of the sun reaches a point: 0 to 1. The point is relative to the
+// camera, and is looked up off its surface (`shadow_offset`).
+float sun_shadow(vec3 relative_pos, vec3 normal, vec3 to_sun, float normal_offset) {
+    CascadeShares shares = cascade_shares(relative_pos, shadow_offset(normal, to_sun, normal_offset));
     float lit = 0.0;
-    float rest = 1.0;
-    for (int cascade = 0; cascade < 4 && rest > 0.0; ++cascade) {
-        vec3 point = relative_pos + offset * frame.shadow_texels[cascade];
-        vec3 clip = (frame.shadow_from_relative[cascade] * vec4(point, 1.0)).xyz;
-        float weight = rest * cascade_weight(cascade, clip);
-        if (weight > 0.0) {
-            lit += weight * filtered_shadow(cascade, clip);
-            rest -= weight;
+    for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
+        if (shares.of[cascade] > 0.0) {
+            lit += shares.of[cascade] * filtered_shadow(cascade, shares.clip[cascade]);
         }
     }
     // Past the last cascade nothing casts a shadow.
-    return lit + rest;
+    return lit + shares.none;
 }

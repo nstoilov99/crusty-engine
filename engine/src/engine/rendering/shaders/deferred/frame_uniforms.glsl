@@ -3,13 +3,18 @@
 //
 // Relative means world axes around the camera's position, so that no large
 // numbers meet far from the origin.
+
+// The cascades of the sun's shadow map: `shadow::CASCADES`. Rust fills the arrays
+// below from that constant, so the two cannot differ and compile.
+#define SHADOW_CASCADES 4
+
 layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     mat4 clip_from_relative;
     mat4 relative_from_clip;
     // To the clip space of each cascade of the shadow map (`shadow::Cascade`).
-    mat4 shadow_from_relative[4];
+    mat4 shadow_from_relative[SHADOW_CASCADES];
     // How wide a texel of each cascade is, in metres. 0 if there is no shadow.
-    vec4 shadow_texels;
+    vec4 shadow_texels;  // SHADOW_CASCADES of them
     // The last frame's `clip_from_relative`, with this frame's jitter: the jitter
     // is then no motion.
     mat4 last_clip_from_relative;
