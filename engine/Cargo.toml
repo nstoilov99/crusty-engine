@@ -52,7 +52,8 @@ resvg = { version = "0.45", optional = true, default-features = false }
 bytemuck = "1.24.0"
 
 gltf = "1.4"
-tobj = "4.0"
+# 4.0.5 refuses a file whose vertex colours have alpha.
+tobj = "=4.0.3"
 ufbx = "0.10"
 
 # Small vector optimization
@@ -94,9 +95,9 @@ mint = "0.5"
 arboard = { version = "3.4", optional = true }
 
 # Audio engine
-# The defaults without `cpal-realtime` and `cpal-realtime-dbus`: on Linux those
-# need the D-Bus development files to build.
-kira = { version = "0.12.6", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
+# The defaults without `cpal-realtime-dbus`, which needs the D-Bus development
+# files on Linux. `cpal-realtime` raises the audio thread's priority on Windows.
+kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal-realtime", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
 
 # Gamepad input
 gilrs = "0.11"

@@ -823,7 +823,8 @@ pub struct EntityRef {
 - **A dependency update has to build on a clean machine.** Look at the new
   packages in the lockfile diff: a crate's defaults can grow a system library.
   Kira 0.12.6 wants D-Bus on Linux for the audio thread's priority, so
-  `engine/Cargo.toml` names its features one by one.
+  `engine/Cargo.toml` names its features one by one. A default can also become
+  a feature: without `cpal-realtime` Windows would lose that priority.
 - **`scripts/check_advisories.sh` checks the four lockfiles** against
   rustsec.org; `advisories.yml` runs it every Monday. What `deny.toml` ignores
   has a reason beside it. For one package: `cargo update -p <name>`, with
