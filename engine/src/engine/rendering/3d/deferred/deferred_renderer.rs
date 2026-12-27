@@ -2150,8 +2150,9 @@ mod tests {
     /// within 1 cm of the surface at about 500 m. A GPU may round a triangle's
     /// corners to a grid inside the pixel before it works out depth, and a pixel
     /// covers 2.3 m here: 4.5 mm on an RTX 5080, so hardware gets the 1 cm.
-    /// lavapipe shows 0.12 mm and is held to 1 mm, so that a loss of precision
-    /// shows on CI before it reaches the limit.
+    /// A software rasterizer (device type `Cpu`; lavapipe on CI shows 0.12 mm)
+    /// is held to 1 mm, so that a loss of precision shows on CI before it
+    /// reaches the limit.
     #[test]
     fn a_position_rebuilt_from_depth_is_on_its_surface() {
         use crate::engine::camera::Camera3D;
@@ -2204,9 +2205,10 @@ mod tests {
         };
         let ahead = camera.position + Vec3::new(0.3, -0.1, -1.0).normalize() * 500.0;
         let properties = gpu.device.physical_device().properties();
-        let grid_bits = properties.sub_pixel_precision_bits;
         let software = properties.device_type == PhysicalDeviceType::Cpu;
         let bound = if software { 0.001 } else { 0.01 };
+        // Printed only, so a failure on an unknown device is readable.
+        let grid_bits = properties.sub_pixel_precision_bits;
 
         const RIGID: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
         // As a mesh file may have them; the sum is divided out.
