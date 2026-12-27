@@ -1192,7 +1192,7 @@ pub struct EntityRef {
   swapchain if the window really has another size now. The packet's size
   alone would not do: it is a frame or two old, and remaking for it would
   drop every frame of a drag.
-- **Present through `gpu_context::present`.** On an RTX 5080 the driver
+- **Present through `gpu_context::Presents`.** On an RTX 5080 the driver
   rejects the present that follows a resize as out of date. vulkano 0.35's
   `then_swapchain_present(..).then_signal_fence_and_flush()` then sends the
   rejected present twice more while it drops the futures, and the smoke
