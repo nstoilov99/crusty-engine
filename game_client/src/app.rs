@@ -46,9 +46,9 @@ use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
-use rust_engine::engine::rendering::frame_packet::FramePacket;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
+use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
 use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
@@ -814,32 +814,35 @@ impl App {
             crusty_text: Some(crusty_gui.text_handle()),
         });
 
-        let (pipelines, crusty_icons, crusty_viewport_texture) = match render_thread
-            .wait_for_ready(std::time::Duration::from_secs(10))
-        {
-            Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                pipelines,
-                crusty_icons,
-                crusty_viewport_texture,
-                ..
-            }) => {
-                log::info!("editor: render thread ready");
-                (pipelines, crusty_icons, crusty_viewport_texture)
-            }
-            Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
-                message,
-            }) => {
-                return Err(format!("render thread init failed: {}", message).into());
-            }
-            Ok(_) => {
-                return Err("render thread sent another event before it was ready".into());
-            }
-            Err(e) => {
-                return Err(format!("render thread did not become ready: {}", e).into());
-            }
-        };
+        let (material_layout, pipelines, crusty_icons, crusty_viewport_texture) =
+            match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
+                Ok(RenderEvent::RenderThreadReady {
+                    material_layout,
+                    pipelines,
+                    crusty_icons,
+                    crusty_viewport_texture,
+                    ..
+                }) => {
+                    log::info!("editor: render thread ready");
+                    (
+                        material_layout,
+                        pipelines,
+                        crusty_icons,
+                        crusty_viewport_texture,
+                    )
+                }
+                Ok(RenderEvent::RenderError { message }) => {
+                    return Err(format!("render thread init failed: {}", message).into());
+                }
+                Ok(_) => {
+                    return Err("render thread sent another event before it was ready".into());
+                }
+                Err(e) => {
+                    return Err(format!("render thread did not become ready: {}", e).into());
+                }
+            };
 
-        let materials = MaterialStore::new(renderer.gpu.clone(), pipelines.material_layout())?;
+        let materials = MaterialStore::new(renderer.gpu.clone(), material_layout)?;
         let core = CoreApp {
             output: start.into_output(&renderer),
             renderer,
