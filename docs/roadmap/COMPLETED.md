@@ -4802,7 +4802,7 @@ editor's interface reached the renderer a frame late. The new scenario
 ## M15: Clustered lights, cascaded shadows, sky and fog
 
 ### M15.1 Debug views and ambient occlusion
-**Status:** ✅ **Complete** (2026-12-27), in [#PR](https://github.com/nstoilov99/crusty-engine/pull/PR).
+**Status:** ✅ **Complete** (2026-12-27), in [#78](https://github.com/nstoilov99/crusty-engine/pull/78).
 
 **Goal:** a pass can be looked at by itself, and SSAO works at any distance.
 
