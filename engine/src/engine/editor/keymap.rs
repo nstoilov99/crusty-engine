@@ -642,14 +642,6 @@ impl Keymap {
         out
     }
 
-    /// Whether one key press can mean `a` in one context and `b` in another.
-    pub fn share_a_chord(&self, a: Action, b: Action) -> bool {
-        let others = self.chords_for(b);
-        self.chords_for(a)
-            .iter()
-            .any(|chord| others.contains(chord))
-    }
-
     /// True when `action` was pressed this frame. Its presses are taken out of
     /// `input`, so that no widget acts on the same key, and holding the key
     /// down counts once.
@@ -990,7 +982,7 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // it. F6 is Pause/Resume play for the same reason. F11 keeps the
         // debugger in the function-key family the other two Debugging actions
         // already live in, and is one key from Step. It is Full Size too: the
-        // host leaves the key to a paused graph that is showing.
+        // host acts on it after the panels, when no graph took it.
         //
         // Step keeps the mockup's F10 exactly: nothing binds it, and no
         // Canvas-context binding shadows it (the P6c lesson — a Canvas chord
@@ -1611,11 +1603,6 @@ mod tests {
                     "{want} must survive the Canvas context, not just GraphTab"
                 );
             }
-
-            // Full Size has F11 too, and the host leaves it to a paused graph.
-            // Bound to another key, it is nobody else's.
-            assert!(km.share_a_chord(Action::TOGGLE_FULL_SIZE, Action::DEBUG_RESUME));
-            assert!(!km.share_a_chord(Action::TOGGLE_FULL_SIZE, Action::DEBUG_STEP));
 
             // Nothing claims the play-transport keys, in any context.
             for taken in ["F5", "F6", "Shift+F5", "Ctrl+F5"] {

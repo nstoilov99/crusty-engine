@@ -4183,15 +4183,6 @@ impl App {
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let full_size = crusty_dock.is_full_size();
             let focused_document = self.focused_document.clone();
-            // A paused graph has keys of its own, F11 to resume among them, and
-            // takes them also when only the pointer is on it.
-            let full_size_is_the_graphs = settings_keymap.share_a_chord(
-                keymap::Action::TOGGLE_FULL_SIZE,
-                keymap::Action::DEBUG_RESUME,
-            ) && graph_exec.iter().any(|(key, viz)| {
-                viz.paused.is_some()
-                    && crusty_dock.is_tab_showing(&EditorTab::GraphEditor(key.clone()))
-            });
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
@@ -4220,13 +4211,6 @@ impl App {
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL);
                 if toggled {
                     crusty_dock.toggle_bottom_panel();
-                }
-                if keys_are_free
-                    && !full_size_is_the_graphs
-                    && settings_keymap
-                        .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE)
-                {
-                    crusty_dock.toggle_full_size(focused_document.as_deref());
                 }
                 crusty_menu_action = menu_bar_panel(
                     ui,
@@ -4753,6 +4737,14 @@ impl App {
                 if viewport_action.toggle_full_size {
                     let tab = viewport_tab.as_deref().or(focused_document.as_deref());
                     crusty_dock.toggle_full_size(tab);
+                }
+                // After the panels: F11 also resumes a paused graph, and the
+                // graph that has the focus or the pointer goes first.
+                let pressed = keys_are_free
+                    && settings_keymap
+                        .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE);
+                if pressed && graph_editors.values().all(|g| g.debug_request.is_none()) {
+                    crusty_dock.toggle_full_size(focused_document.as_deref());
                 }
                 let hidden = toggled && !crusty_dock.is_bottom_panel_showing();
                 if hidden || crusty_dock.is_full_size() != full_size {
