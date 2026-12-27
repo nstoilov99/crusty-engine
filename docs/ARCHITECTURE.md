@@ -318,7 +318,8 @@ are a row across the window, between the menu bar and the main toolbar (`DockAre
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding
 panels when the focused document's kind changes — Unreal-style asset editors inside the main window. Each
-profile remembers its own splits and panels; gotchas in `docs/KNOWLEDGE.md` ▸ Layout profiles.
+profile remembers its own splits and panels, and the layout chosen for it in the menu at the right
+end of the menu bar (`ReadyLayout`, or one the user saved); gotchas in `docs/KNOWLEDGE.md` ▸ Layout profiles.
 
 ```
 Scene (default)                          AnimGraph (default)

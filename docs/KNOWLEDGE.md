@@ -352,6 +352,12 @@ Gotchas:
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
+- **A layout is chosen for a kind of document.** `chosen` has the `LayoutName` of a profile, and none
+  means its default (`ReadyLayout::of`). `choose_layout` puts the live tree in `shelved` under the
+  layout it leaves, so each layout is found as it was left; Reset Layout goes back to how it came or
+  was saved (`own`). Every change of the live tree, of profile or of layout, goes through
+  `exchange_tree`, which moves the documents over. `chosen`, `own` and `shelved` are optional in the
+  file, so it is still v2.
 - **The bottom panel is a heuristic.** `bottom_leaf` picks the leaf with the most of
   Assets, Console and Profiler. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
