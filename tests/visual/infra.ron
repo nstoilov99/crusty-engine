@@ -96,6 +96,15 @@
         replay: "tests/visual/replays/main_toolbar.replay.ron",
         size: (1280, 720),
     ),
+    // The frame and the label of play mode, and Eject.
+    (
+        name: "play_mode",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 78,
+        replay: "tests/visual/replays/play_mode.replay.ron",
+        size: (1280, 720),
+    ),
     // The View menu, wireframe, collision, the compass and full size.
     (
         name: "viewport_view",

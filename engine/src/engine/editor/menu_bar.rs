@@ -61,6 +61,8 @@ pub enum MenuAction {
     Resume,
     /// Stop play mode and restore snapshot (Playing|Paused -> Edit)
     Stop,
+    /// Leave the game's camera and input while it runs, or go back to them
+    ToggleEject,
     /// Rebuild all registered shader pipelines from source.
     RebuildShaders,
     /// Toggle the collision chunk-grid overlay.

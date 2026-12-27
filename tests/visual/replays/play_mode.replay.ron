@@ -1,0 +1,38 @@
+// The frame and the label while the game runs, and Eject: the editor's camera
+// flies away, and the player does not walk with the same keys.
+(steps: [
+    (frame: 3, do: AssertWidget(widget: "toolbar/eject", enabled: false)),
+    (frame: 3, do: AssertWidget(widget: "dock/viewport:0/play state", exists: false)),
+    (frame: 5, do: Click(widget: "toolbar/play")),
+    (frame: 10, do: AssertWidget(widget: "dock/viewport:0/play state", text: "PLAYING (F5 stops, F8 ejects)")),
+    (frame: 10, do: Capture("playing")),
+
+    (frame: 11, do: Tap(key: F8)),
+    (frame: 14, do: AssertWidget(widget: "toolbar/eject", checked: true)),
+    (frame: 14, do: AssertWidget(widget: "dock/viewport:0/play state", text: "EJECTED (F8 returns, F5 stops)")),
+    (frame: 14, do: MoveTo(Widget("dock/viewport:0/view"))),
+    (frame: 15, do: MouseDown(Right)),
+    (frame: 16, do: KeyDown(KeyS)),
+    (frame: 40, do: Capture("ejected")),
+    (frame: 40, do: KeyUp(KeyS)),
+    (frame: 41, do: MouseUp(Right)),
+
+    // It stays ejected through a pause, and has the pointer.
+    (frame: 43, do: Click(widget: "toolbar/pause")),
+    (frame: 48, do: AssertWidget(widget: "dock/viewport:0/play state", text: "EJECTED, PAUSED (F8 returns, F5 stops)")),
+    (frame: 48, do: Click(widget: "toolbar/play")),
+    (frame: 53, do: Click(widget: "toolbar/eject")),
+    (frame: 58, do: AssertWidget(widget: "toolbar/eject", enabled: true)),
+    (frame: 58, do: Capture("returned")),
+
+    // The game has the mouse again: its hidden pointer clicks nothing.
+    (frame: 59, do: Click(widget: "toolbar/stop")),
+    (frame: 64, do: AssertWidget(widget: "toolbar/stop", enabled: true)),
+
+    // Stop also ends an eject.
+    (frame: 65, do: Tap(key: F8)),
+    (frame: 68, do: Tap(key: F5)),
+    (frame: 71, do: AssertWidget(widget: "dock/viewport:0/play state", exists: false)),
+    (frame: 72, do: Tap(key: F5)),
+    (frame: 75, do: AssertWidget(widget: "dock/viewport:0/play state", text: "PLAYING (F5 stops, F8 ejects)")),
+])

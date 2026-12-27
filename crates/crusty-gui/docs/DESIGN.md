@@ -66,6 +66,10 @@ One step = adjacent surface in the stack (panel → hover → active).
 colour. Each group is an opaque E0 surface with a `stroke` border, so that it reads the same on a
 bright scene and on a dark one.
 
+While the game runs, a 3px frame surrounds the picture, `status.success` or, paused,
+`status.warning`, with a label in the same fill under the tools: changes made now are lost on Stop,
+so this must not be missed. The Play segment of the toolbar has the same colour as a 15% tint.
+
 Translucency is allowed ONLY at E3, is simple alpha (no blur), and is globally tunable /
 disableable via `popover_alpha`.
 
@@ -151,5 +155,6 @@ full-color crab only on splash/about.
 - DON'T introduce a second accent hue inside one preset.
 - DON'T use `selection.fill` for anything that isn't a current selection/value.
 - DON'T round anything beyond `radius_panel` (6). No pills except count chips (h/2).
-- DON'T add borders thicker than 1px — 2px is reserved for the active-tab edge and tile type edge.
+- DON'T add borders thicker than 1px — 2px is reserved for the active-tab edge and tile type edge,
+  3px for the play-mode frame.
 - DON'T let transient UI (tooltips/menus) own state: they render from tokens and die on dismiss.

@@ -51,6 +51,7 @@ pub enum EditorAction {
 
     // --- Play ---
     TogglePlayMode,
+    ToggleEject,
     StepFrame,
     RestartFromEditState,
 

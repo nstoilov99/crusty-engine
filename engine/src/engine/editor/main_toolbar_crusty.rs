@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
@@ -19,7 +19,7 @@ use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
 use super::play_settings::{NetPlayMode, PlaySettings};
-use super::theme::EditorTheme;
+use super::theme::{EditorTheme, Palette};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -30,14 +30,16 @@ const ICON_BUTTON_W: f32 = 28.0;
 const CARET_W: f32 = 20.0;
 /// Edge of the search field's icon.
 const ICON: f32 = 16.0;
-const GAP: f32 = 4.0;
 const MARGIN: f32 = 8.0;
 const SEARCH_W: f32 = 260.0;
-/// Room for "Resume", so that Pause and Stop stay in place.
+/// Room for "Playing" and "Resume", so that nothing beside it moves.
 const PLAY_W: f32 = 92.0;
+const STOP_W: f32 = 68.0;
 
 pub struct MainToolbarCtx<'a> {
     pub play_mode: PlayMode,
+    /// The game runs, but the camera is the editor's.
+    pub ejected: bool,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
     pub play_settings: &'a mut PlaySettings,
@@ -77,13 +79,23 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let add = add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
 
     // ── middle. In a narrow window it gives way to Add.
-    let transport_w = PLAY_W + CARET_W + 2.0 * (GAP + ICON_BUTTON_W);
+    let widths = [PLAY_W, CARET_W, ICON_BUTTON_W, STOP_W, ICON_BUTTON_W];
+    let transport_w = widths.iter().sum::<f32>();
     let x = (bar.center().x - transport_w * 0.5).max(add.max.x + MARGIN);
-    let play = slot(x, PLAY_W);
-    let options = slot(play.max.x, CARET_W);
-    let pause = slot(options.max.x + GAP, ICON_BUTTON_W);
-    let stop = slot(pause.max.x + GAP, ICON_BUTTON_W);
-    transport(ui, [play, pause, stop], &ctx, action);
+    let controls = slot(x.floor(), transport_w);
+    let mut x = controls.min.x;
+    let [play, options, pause, stop, eject] = widths.map(|w| {
+        x += w;
+        slot(x - w, w)
+    });
+    play_group(
+        ui,
+        controls,
+        [options, pause, stop, eject],
+        play,
+        ctx.play_mode,
+    );
+    transport(ui, [play, pause, stop, eject], &ctx, action);
     let MainToolbarCtx {
         play_mode,
         icons,
@@ -95,7 +107,7 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     play_options(ui, options, play_mode, icons, play_settings);
 
     // ── right
-    let left = (bar.max.x - MARGIN - SEARCH_W).max(stop.max.x + MARGIN);
+    let left = (bar.max.x - MARGIN - SEARCH_W).max(controls.max.x + MARGIN);
     let search = slot(left, bar.max.x - MARGIN - left);
     if search.width() > ICON_BUTTON_W && search_field(ui, search, icons) {
         *action = MenuAction::OpenCommandPalette;
@@ -104,7 +116,7 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     // A hint, not a modal, and driven by the *active* runtime plugin set:
     // before a restart, gameplay may still be live even though the manifest
     // already says otherwise.
-    let room = search.min.x - stop.max.x - 2.0 * MARGIN;
+    let room = search.min.x - controls.max.x - 2.0 * MARGIN;
     if gameplay_disabled && room > ICON_BUTTON_W {
         let size = ui.style().fonts.small;
         let text = "Gameplay disabled by plugin configuration";
@@ -112,7 +124,7 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
             .painter()
             .elide(text, size, room, crusty_gui::text::Elide::End);
         ui.painter().text(
-            Pos2::new(stop.max.x + MARGIN, bar.center().y - size * 0.625),
+            Pos2::new(controls.max.x + MARGIN, bar.center().y - size * 0.625),
             &shown,
             size,
             theme.palette.status.warning,
@@ -185,37 +197,61 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
     rect
 }
 
-fn transport(ui: &mut Ui, slots: [Rect; 3], ctx: &MainToolbarCtx, action: &mut MenuAction) {
-    let [play, pause, stop] = slots;
+/// The one box the play controls are in, a line before each of `parts` but
+/// the first of them, `play`, which has a colour while the game runs.
+fn play_group(ui: &mut Ui, rect: Rect, parts: [Rect; 4], play: Rect, mode: PlayMode) {
+    let style = ui.style();
+    let (palette, edge) = (style.palette, style.metrics.border);
+    let round = style.rounding.widget;
+    ui.painter().rect_filled(rect, round, palette.header);
+    if let Some(color) = state_color(mode) {
+        let fill = palette.header.lerp(color, 0.15);
+        ui.painter().rect_filled(play, round, fill);
+    }
+    for part in parts {
+        let (top, bottom) = (part.min, Pos2::new(part.min.x, part.max.y));
+        ui.painter().line_segment(top, bottom, edge, palette.stroke);
+    }
+    ui.painter().rect_stroke(rect, round, edge, palette.stroke);
+}
+
+/// Green while the game runs and yellow while it is paused, as the frame
+/// around the viewport.
+fn state_color(mode: PlayMode) -> Option<Color> {
+    let status = Palette::invariant_status();
+    match mode {
+        PlayMode::Edit => None,
+        PlayMode::Playing => Some(status.success),
+        PlayMode::Paused => Some(status.warning),
+    }
+}
+
+fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut MenuAction) {
+    let [play, pause, stop, eject] = slots;
     let mode = ctx.play_mode;
     let mut show = |ui: &mut Ui, name: &str, button: Button, enabled: bool, does: MenuAction| {
         ui.name_next(name);
-        if button.enabled(enabled).show(ui).clicked {
+        if button.ghost().enabled(enabled).show(ui).clicked {
             *action = does;
         }
     };
 
     let (label, tooltip, does) = match mode {
         PlayMode::Edit => ("Play", "Play (F5)", MenuAction::Play),
-        PlayMode::Playing => ("Play", "Already playing", MenuAction::None),
+        PlayMode::Playing => ("Playing", "Playing: F5 stops", MenuAction::None),
         PlayMode::Paused => ("Resume", "Resume (F6)", MenuAction::Resume),
     };
-    let enabled = mode != PlayMode::Playing;
-    let mut button = toolbar_button(ctx.icons.get("play"), label)
+    let text = state_color(mode).unwrap_or(ui.style().palette.text);
+    let button = toolbar_button(ctx.icons.get("play"), label)
         .at(play)
-        .primary()
+        .icon_tint(own_colors(false))
+        .text_color(text)
         .tooltip(tooltip);
-    // Enabled, the icon takes the label's colour on the accent fill, which is
-    // what Button does by default. Disabled, it goes grey like Pause and Stop.
-    if !enabled {
-        button = button.icon_tint(own_colors(true));
-    }
-    show(ui, "play", button, enabled, does);
+    show(ui, "play", button, mode != PlayMode::Playing, does);
 
     let enabled = mode == PlayMode::Playing;
     let button = toolbar_button(ctx.icons.get("pause"), "")
         .at(pause)
-        .ghost()
         .icon_tint(own_colors(!enabled))
         .tooltip(match mode {
             PlayMode::Edit => "Pause (F6): not playing",
@@ -224,16 +260,30 @@ fn transport(ui: &mut Ui, slots: [Rect; 3], ctx: &MainToolbarCtx, action: &mut M
         });
     show(ui, "pause", button, enabled, MenuAction::Pause);
 
-    let enabled = mode != PlayMode::Edit;
-    let button = toolbar_button(ctx.icons.get("stop"), "")
-        .at(stop)
-        .ghost()
-        .icon_tint(own_colors(!enabled))
-        .tooltip(match mode {
-            PlayMode::Edit => "Stop (F5): not playing",
-            PlayMode::Playing | PlayMode::Paused => "Stop (F5)",
+    let running = mode != PlayMode::Edit;
+    let mut button = toolbar_button(ctx.icons.get("stop"), "Stop").at(stop);
+    // Disabled, the icon goes grey with the label.
+    if running {
+        button = button
+            .icon_tint(own_colors(false))
+            .text_color(Palette::invariant_status().error);
+    }
+    let button = button.tooltip(if running {
+        "Stop (F5)"
+    } else {
+        "Stop (F5): not playing"
+    });
+    show(ui, "stop", button, running, MenuAction::Stop);
+
+    let button = toolbar_button(ctx.icons.get("eject"), "")
+        .at(eject)
+        .toggled(ctx.ejected)
+        .tooltip(match (running, ctx.ejected) {
+            (false, _) => "Eject (F8): not playing",
+            (true, false) => "Eject (F8): fly around while the game runs",
+            (true, true) => "Back to the game (F8)",
         });
-    show(ui, "stop", button, enabled, MenuAction::Stop);
+    show(ui, "eject", button, running, MenuAction::ToggleEject);
 }
 
 /// The caret beside Play and its popup, the net-play settings (M9.6). They can

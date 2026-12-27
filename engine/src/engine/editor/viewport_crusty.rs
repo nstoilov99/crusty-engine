@@ -10,6 +10,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
 use super::icons::{own_colors, paint_icon};
@@ -37,6 +38,8 @@ const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
+/// Width of the frame around the picture in play mode.
+const PLAY_FRAME: f32 = 3.0;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 
 /// Everything the viewport panel reads/writes.
@@ -57,6 +60,8 @@ pub struct ViewportPanelCtx<'a> {
     pub world: &'a mut World,
     pub command_history: &'a mut CommandHistory,
     pub play_mode: PlayMode,
+    /// The game runs, but the camera is the editor's.
+    pub ejected: bool,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
@@ -326,17 +331,13 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         }
     }
 
-    // ── play-mode indicator bar over the image top edge
-    let status = super::theme::Palette::invariant_status();
-    let bar_color = match ctx.play_mode {
-        PlayMode::Playing => Some(status.success),
-        PlayMode::Paused => Some(status.warning),
-        PlayMode::Edit => None,
-    };
-    if let Some(color) = bar_color {
-        let bar = Rect::from_min_size(image_rect.min, Vec2::new(image_rect.width(), 3.0));
-        ui.painter().rect_filled(bar, 0.0, color);
-    }
+    play_state(
+        ui,
+        image_rect,
+        overlay.tools.max.y,
+        ctx.play_mode,
+        ctx.ejected,
+    );
 
     // ── stat fps overlay (Unreal style)
     if ctx.show_stat_fps {
@@ -421,6 +422,37 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     draw_overlay(ui, &overlay, view_button, ctx, action);
 }
 
+/// While the game runs, a coloured frame around the picture and a label under
+/// the tools, which end at `below`. What is changed now is lost on Stop.
+fn play_state(ui: &mut Ui, image: Rect, below: f32, mode: PlayMode, ejected: bool) {
+    let status = super::theme::Palette::invariant_status();
+    let (color, text) = match (mode, ejected) {
+        (PlayMode::Edit, _) => return,
+        (PlayMode::Playing, false) => (status.success, "PLAYING (F5 stops, F8 ejects)"),
+        (PlayMode::Paused, false) => (status.warning, "PAUSED (F6 resumes, F5 stops)"),
+        (PlayMode::Playing, true) => (status.success, "EJECTED (F8 returns, F5 stops)"),
+        (PlayMode::Paused, true) => (status.warning, "EJECTED, PAUSED (F8 returns, F5 stops)"),
+    };
+    let style = ui.style();
+    ui.painter().rect_stroke(image, 0.0, PLAY_FRAME, color);
+
+    let font = style.fonts.small;
+    let measured = ui.painter().measure_text(text, font, None);
+    let size = Vec2::new(measured.x + 2.0 * MARGIN, measured.y + 2.0 * GROUP_PAD);
+    if size.x > image.width() - 2.0 * MARGIN {
+        return;
+    }
+    let left = (image.center().x - size.x * 0.5).floor();
+    let rect = Rect::from_min_size(Pos2::new(left, below + GROUP_GAP), size);
+    ui.painter().rect_filled(rect, style.rounding.widget, color);
+    let at = Pos2::new(rect.min.x + MARGIN, rect.min.y + GROUP_PAD);
+    ui.painter()
+        .text(at, text, font, style.palette.accent_text, None);
+    let id = Id::new("vp_play_state");
+    ui.name_next("play state");
+    ui.record(id, WidgetKind::Label, text, rect);
+}
+
 /// The groups of tools along the top of the picture, and the compass.
 fn draw_overlay(
     ui: &mut Ui,
@@ -468,8 +500,8 @@ fn draw_overlay(
 
     if let Some(center) = overlay.compass {
         // In play mode the camera is the game's.
-        let editing = ctx.play_mode == PlayMode::Edit;
-        action.look_from = compass(ui, center, ctx.camera, editing);
+        let is_ours = ctx.play_mode == PlayMode::Edit || ctx.ejected;
+        action.look_from = compass(ui, center, ctx.camera, is_ours);
     }
 }
 
