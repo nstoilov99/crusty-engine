@@ -295,7 +295,8 @@ Every part of the engine uses these axes: game logic, physics, animation, meshes
 in memory, `FramePacket` and shaders. They are left-handed (`docs/KNOWLEDGE.md` ▸
 These Axes Are Left-Handed). Axes change in two places only:
 
-- **When a model loads.** glTF, OBJ and FBX files are Y-up. `load_model` turns
+- **When a model loads.** glTF is Y-up, OBJ is taken as Y-up unless the import says
+  otherwise, and ufbx turns every FBX Y-up. `load_model` then turns
   vertices, skeleton and clips once, with `Model::change_basis`. `.mesh` and
   `.anim` files hold the game's axes from version 3 on; older ones are converted
   the same way.

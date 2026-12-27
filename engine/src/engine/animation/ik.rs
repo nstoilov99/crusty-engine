@@ -18,6 +18,10 @@ use crate::engine::animation::components::LocalBoneTransform;
 
 const EPS: f32 = 1e-6;
 
+/// Where a character faces whose source file has +Z in front, which is how
+/// glTF and Mixamo files come.
+pub const MODEL_FRONT: Vec3 = Vec3::NEG_X;
+
 /// `v` with its component along `axis` removed, normalized — `None` when the
 /// rejection is too small to give a direction (v parallel to axis, or zero).
 fn reject(v: Vec3, axis: Vec3) -> Option<Vec3> {
@@ -61,8 +65,8 @@ pub fn bend_direction(root: Vec3, mid: Vec3, tip: Vec3, min_offset: f32) -> Opti
 ///   current direction and folds along it.
 /// - **Degenerate pole** (parallel to the root→target axis): falls back to
 ///   the chain's *current* bend plane (the animated mid projected off the
-///   axis); a perfectly straight chain falls back to an arbitrary but
-///   deterministic perpendicular (`Vec3::any_orthonormal_vector`).
+///   axis); a perfectly straight chain bends to the model's front
+///   ([`MODEL_FRONT`]), as the knee of a standing leg does.
 /// - **Zero-length bone**: returned unchanged (nothing to solve).
 pub fn solve_two_bone(root: Mat4, mid: Mat4, tip: Mat4, target: Vec3, pole: Vec3) -> (Mat4, Mat4) {
     let (root_s, root_r, a) = root.to_scale_rotation_translation();
@@ -88,6 +92,7 @@ pub fn solve_two_bone(root: Mat4, mid: Mat4, tip: Mat4, target: Vec3, pole: Vec3
     // fallbacks for a degenerate pole.
     let bend = reject(pole - a, n)
         .or_else(|| reject(b - a, n))
+        .or_else(|| reject(MODEL_FRONT, n))
         .unwrap_or_else(|| n.any_orthonormal_vector());
 
     // Law of cosines at the root places the mid joint; the tip lands on the
@@ -117,8 +122,8 @@ pub fn solve_two_bone(root: Mat4, mid: Mat4, tip: Mat4, target: Vec3, pole: Vec3
 ///
 /// Rotates `bone` (model space) so that its local `forward_axis` points at
 /// `target`, rotating no more than `max_angle` **radians** away from the
-/// animated orientation (the shortest arc, clamped). Translation and scale
-/// are preserved. A zero axis, a target on the bone, or an already-aligned
+/// animated orientation (the shortest arc, clamped; to a target right behind
+/// it, the bone turns about the up axis). Translation and scale are preserved. A zero axis, a target on the bone, or an already-aligned
 /// bone return the input unchanged.
 pub fn solve_look_at(bone: Mat4, target: Vec3, forward_axis: Vec3, max_angle: f32) -> Mat4 {
     let (s, r, t) = bone.to_scale_rotation_translation();
@@ -128,8 +133,11 @@ pub fn solve_look_at(bone: Mat4, target: Vec3, forward_axis: Vec3, max_angle: f3
     let Some(to) = (target - t).try_normalize() else {
         return bone;
     };
-    let full = Quat::from_rotation_arc((r * axis_local).normalize(), to);
-    let (axis, angle) = full.to_axis_angle();
+    let from = (r * axis_local).normalize();
+    let (axis, angle) = match reject(Vec3::Z, from) {
+        Some(up) if from.dot(to) < -0.999_999 => (up, std::f32::consts::PI),
+        _ => Quat::from_rotation_arc(from, to).to_axis_angle(),
+    };
     if angle <= EPS {
         return bone;
     }
@@ -280,6 +288,31 @@ mod tests {
             pos(mid2)
         );
         assert!((tip_after(mid, tip, mid2) - target).length() < 1e-3);
+    }
+
+    /// A standing leg that has to shorten: no pole, no bend to go by.
+    #[test]
+    fn a_straight_leg_bends_its_knee_to_the_front() {
+        let at = |up: f32| Mat4::from_translation(Vec3::Z * up);
+        let (hip, knee, foot) = (at(2.0), at(1.0), at(0.0));
+        let target = Vec3::Z * 0.2;
+        let (_, knee2) = solve_two_bone(hip, knee, foot, target, Vec3::Z * 9.0);
+        let moved = pos(knee2);
+        assert!(
+            moved.dot(MODEL_FRONT) > 0.4 && moved.y.abs() < 1e-5,
+            "{moved}"
+        );
+        assert!((tip_after(knee, foot, knee2) - target).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_target_right_behind_is_reached_about_the_up_axis() {
+        let half = std::f32::consts::FRAC_PI_2;
+        let solved = solve_look_at(Mat4::IDENTITY, Vec3::X * 5.0, MODEL_FRONT, half);
+        let front = solved.transform_vector3(MODEL_FRONT);
+        assert!(front.z.abs() < 1e-5 && front.y.abs() > 0.99, "{front}");
+        let up = solved.transform_vector3(Vec3::Z);
+        assert!((up - Vec3::Z).length() < 1e-5, "{up}");
     }
 
     #[test]

@@ -56,7 +56,6 @@ pub fn cell_model(cx: i32, cy: i32) -> Model {
         }
     }
 
-    // Same winding relationship as the engine's up-facing Plane primitive.
     let idx = |i: i32, j: i32| (j * VERTS + i) as u32;
     let mut indices = Vec::with_capacity((CELL_QUADS * CELL_QUADS * 6) as usize);
     for j in 0..CELL_QUADS {

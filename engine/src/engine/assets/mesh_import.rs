@@ -1049,7 +1049,9 @@ pub fn load_anim_binary(
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
     let (bone_names, mut clips) = load_anim_binary_from_bytes(&data)?;
-    if read_u32(&data, 4) < 3 && was_converted_twice(&path.with_extension("mesh")) {
+    // Only v1 clips can be from that time. Later ones may have been imported on
+    // their own, next to such a mesh.
+    if read_u32(&data, 4) == 1 && was_converted_twice(&path.with_extension("mesh")) {
         for clip in &mut clips {
             clip.change_basis(FROM_Z_UP_SOURCE.transpose());
         }
@@ -1409,7 +1411,7 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_mesh_v2_with_bones() {
+    fn roundtrip_mesh_with_bones() {
         let original = make_test_model_with_skeleton();
 
         let temp_dir = std::env::temp_dir().join("rust_engine_test_mesh_v2");
@@ -1487,7 +1489,9 @@ mod tests {
     fn a_v2_mesh_is_turned_into_the_games_axes() {
         let mut y_up = make_test_model_with_skeleton();
         // One to the right, two up, three to the front.
-        y_up.meshes[0].vertices[1].position = [1.0, 2.0, -3.0];
+        let mesh = &mut y_up.meshes[0];
+        mesh.vertices[1].position = [1.0, 2.0, -3.0];
+        (mesh.aabb_min, mesh.aabb_max) = (Vec3::new(0.0, 0.0, -3.0), Vec3::new(1.0, 2.0, 0.0));
         let data = file_of_version("v2.mesh", 2, |path| write_mesh_binary(path, &y_up));
         let loaded = load_mesh_binary_from_bytes(&data, "v2.mesh").expect("loads");
 
@@ -1497,7 +1501,7 @@ mod tests {
         assert_eq!(mesh.vertices[1].tangent, [0.0, 1.0, 0.0, -1.0]);
         assert_eq!(mesh.indices, y_up.meshes[0].indices);
         assert_eq!(mesh.aabb_min, Vec3::ZERO);
-        assert_eq!(mesh.aabb_max, Vec3::new(0.0, 1.0, 1.0));
+        assert_eq!(mesh.aabb_max, Vec3::new(3.0, 1.0, 2.0));
         assert_eq!(
             loaded.bones[1].inverse_bind_matrix,
             Mat4::from_translation(Vec3::NEG_Z)

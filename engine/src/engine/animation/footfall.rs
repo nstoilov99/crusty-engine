@@ -6,6 +6,7 @@
 //! test `author_footfall_events` is the tool; the Anim Events dialog can
 //! still adjust the result.
 
+use glam::Vec3;
 use std::path::Path;
 
 use crate::engine::animation::components::SkeletonInstance;
@@ -118,6 +119,20 @@ pub fn footfall_markers(chain: &str, plants: &[f32], duration: f32) -> Vec<AnimE
     out
 }
 
+/// The axis the spine runs along in the bind pose, and which way: up is Z by
+/// convention, but a file may hold its character lying down.
+fn up_axis(spine: Vec3) -> (usize, f32) {
+    let size = spine.abs();
+    let axis = if size.z >= size.x && size.z >= size.y {
+        2
+    } else if size.y >= size.x {
+        1
+    } else {
+        0
+    };
+    (axis, if spine[axis] < 0.0 { -1.0 } else { 1.0 })
+}
+
 /// Author `foot_*` markers on every clip of `anim_path` against the
 /// skeleton of `mesh_path`: sample each clip at [`SAMPLE_RATE`] through
 /// `SkeletonInstance` FK (clips armed by name, D7), take the foot bones'
@@ -164,25 +179,17 @@ pub fn author_footfall_events(
 
     let spine = (index_of("mixamorig:Hips"), index_of("mixamorig:Head"));
     let mut skel = SkeletonInstance::from_bones(bones);
-    // The skeleton's up axis (Z by convention — verified from
-    // the bind pose: the axis the spine runs along).
-    let up = match spine {
+    let (up, sign) = match spine {
         (Some(hips), Some(head)) => {
-            let d = (skel.model_space[head].w_axis - skel.model_space[hips].w_axis).abs();
-            if d.z >= d.x && d.z >= d.y {
-                2
-            } else if d.y >= d.x {
-                1
-            } else {
-                0
-            }
+            up_axis((skel.model_space[head].w_axis - skel.model_space[hips].w_axis).truncate())
         }
-        _ => 2,
+        _ => (2, 1.0),
     };
 
     let mut report = vec![format!(
-        "{}: skeleton up axis {} ({} bones)",
+        "{}: skeleton up axis {}{} ({} bones)",
         anim_path.display(),
+        if sign < 0.0 { "-" } else { "" },
         ["X", "Y", "Z"][up],
         skel.bones.len()
     )];
@@ -197,7 +204,7 @@ pub fn author_footfall_events(
             );
             skel.compute_model_space();
             for (k, (_, bone)) in feet.iter().enumerate() {
-                heights[k].push(skel.model_space[*bone].w_axis[up]);
+                heights[k].push(skel.model_space[*bone].w_axis[up] * sign);
             }
         }
         clip.events.retain(|e| !e.name.starts_with("foot_"));
@@ -246,6 +253,13 @@ mod tests {
         (0..(duration * SAMPLE_RATE) as usize)
             .map(|i| f(i as f32 / SAMPLE_RATE))
             .collect()
+    }
+
+    /// Without the sign, the top of a swing would pass for a contact.
+    #[test]
+    fn the_spine_says_which_way_is_up() {
+        assert_eq!(up_axis(Vec3::new(0.1, 0.0, 0.6)), (2, 1.0));
+        assert_eq!(up_axis(Vec3::new(-0.6, 0.1, 0.0)), (0, -1.0));
     }
 
     /// Two strides per second: plants at the cosine minima, `_up` 40 % of

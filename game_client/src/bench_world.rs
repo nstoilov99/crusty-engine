@@ -63,7 +63,7 @@ pub fn spawn(
     n: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
-        let (vertices, indices) = in_game_axes(build_mesh(mesh));
+        let (vertices, indices) = game_mesh(mesh);
         assets.add_procedural_mesh(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
     spawn_instances(world, n);
@@ -113,9 +113,10 @@ fn half_size(mesh: u64) -> Vec3 {
     Vec3::new(side(), side(), side())
 }
 
-/// The old renderer was measured with meshes whose Y is up and Z points back,
-/// and a test holds them to the bit, so they turn into the game's axes here.
-fn in_game_axes((mut vertices, indices): (Vec<Vertex3D>, Vec<u32>)) -> (Vec<Vertex3D>, Vec<u32>) {
+/// [`build_mesh`] in the game's axes. The old renderer was measured with meshes
+/// whose Y is up and Z points back, and a test holds them to the bit.
+fn game_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
+    let (mut vertices, indices) = build_mesh(mesh);
     for v in &mut vertices {
         for [x, y, z] in [&mut v.position, &mut v.normal] {
             (*x, *y, *z) = (-*z, *x, *y);
@@ -246,13 +247,14 @@ mod tests {
     fn meshes_are_closed_boxes_with_few_triangles() {
         let mut triangles = 0;
         for mesh in 0..MESHES {
-            let (vertices, indices) = build_mesh(mesh);
+            let (vertices, indices) = game_mesh(mesh);
             triangles += indices.len() / 3;
             for corners in indices.as_chunks::<3>().0 {
                 let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
                 let normal = Vec3::from(vertices[corners[0] as usize].normal);
-                let facing = (at(1) - at(0)).cross(at(2) - at(0));
-                assert!(facing.dot(normal) > 0.0, "mesh {mesh} faces inwards");
+                // Left-handed axes: this points inwards.
+                let inwards = (at(1) - at(0)).cross(at(2) - at(0));
+                assert!(inwards.dot(normal) < 0.0, "mesh {mesh} faces inwards");
             }
         }
         assert_eq!(triangles as u64 / MESHES, 36);
@@ -294,9 +296,11 @@ mod tests {
             cache.propagate(&mut world);
             let boxes: HashMap<_, _> = (0..MESHES)
                 .map(|mesh| {
-                    let half = half_size(mesh);
-                    // In the game's axes, as `in_game_axes` turns the mesh.
-                    let half = Vec3::new(half.z, half.x, half.y);
+                    let corners = game_mesh(mesh)
+                        .0
+                        .into_iter()
+                        .map(|v| Vec3::from(v.position));
+                    let half = corners.reduce(Vec3::max).expect("a corner");
                     (mesh_path(mesh), Aabb::new(-half, half))
                 })
                 .collect();

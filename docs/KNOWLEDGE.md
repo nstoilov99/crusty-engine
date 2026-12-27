@@ -33,7 +33,9 @@ After that a position means the same thing everywhere.
 - **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent
   is `cross(normal, tangent) * w` and a cross product turns in a mirror.
 - **What faced +Z in a glTF or Mixamo file faces −X in the engine.** That is the
-  default aim axis of a look-at chain (`IK_AXIS_DEFAULT`).
+  default aim axis of a look-at chain (`IK_AXIS_DEFAULT`). An aim axis that a graph
+  from before CRU-97 names itself has to be turned by hand: `(x, y, z)` becomes
+  `(-z, x, y)`.
 
 ### Old `.mesh` and `.anim` Files
 

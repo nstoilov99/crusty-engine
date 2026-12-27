@@ -9,7 +9,7 @@ use super::model_loader::{
 };
 
 /// Load FBX model from filesystem path.
-pub fn load_model_fbx(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
+pub(crate) fn load_model_fbx(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
     crate::profile_function!();
 
     let opts = ufbx::LoadOpts {
@@ -31,7 +31,7 @@ pub fn load_model_fbx(source_path: &str) -> Result<Model, Box<dyn std::error::Er
 }
 
 /// Load FBX model from in-memory bytes.
-pub fn load_model_fbx_from_bytes(
+pub(crate) fn load_model_fbx_from_bytes(
     data: &[u8],
     source_path: &str,
 ) -> Result<Model, Box<dyn std::error::Error>> {
