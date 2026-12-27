@@ -887,6 +887,7 @@ impl DeferredRenderer {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
+        camera_position: Vec3,
         local_lights: &[LocalLight],
         meshes: &[DrawnMesh],
         views: &[CullView],
@@ -933,7 +934,12 @@ impl DeferredRenderer {
             let lights = &local_lights[..local_lights.len().min(MAX_LOCAL_LIGHTS)];
             buffer.count = (lights.len() as u32).into();
             for (to, light) in buffer.lights.iter_mut().zip(lights) {
-                *to = (*light).into();
+                let relative = Vec3::from(light.position) - camera_position;
+                *to = LocalLight {
+                    position: relative.into(),
+                    ..*light
+                }
+                .into();
             }
             self.render_counters.lights = lights.len() as u32;
         }
@@ -1062,6 +1068,7 @@ impl DeferredRenderer {
                 &mut builder,
                 palette,
                 uniforms,
+                camera_pos,
                 local_lights,
                 meshes,
                 &views,

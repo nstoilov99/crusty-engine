@@ -89,7 +89,8 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
                 * Mat4::from_scale(Vec3::new(100.0, 100.0, 1.0)),
             palette: &[],
         };
-        let position = place + Vec3::new(-0.5, 0.25, 2.0) - camera.position;
+        let position = place + Vec3::new(-0.5, 0.25, 2.0);
+        let relative = position - camera.position;
         for cone in cones {
             let light = match cone {
                 None => LocalLight::point(
@@ -121,8 +122,8 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
             let (mut lit, mut faint, mut dark, mut worst) = (0, 0, 0, 0.0f32);
             for (pixel, seen) in stage.hdr().into_iter().enumerate() {
                 let point = on_floor(&camera, place.z, pixel);
-                let distance = position.distance(point);
-                let to_light = (position - point) / distance;
+                let distance = relative.distance(point);
+                let to_light = (relative - point) / distance;
                 let angle = (-to_light).dot(axis).clamp(-1.0, 1.0).acos().to_degrees();
                 // On a hard edge a pixel is on either side.
                 if cone.is_some_and(|(inner, outer)| inner == outer && (angle - outer).abs() < 0.05)
@@ -175,7 +176,7 @@ fn lights_add_up() {
             * Mat4::from_scale(Vec3::new(100.0, 100.0, 1.0)),
         palette: &[],
     };
-    let at = |y: f32| PLACE + Vec3::new(0.0, y, 1.0) - camera.position;
+    let at = |y: f32| PLACE + Vec3::new(0.0, y, 1.0);
     let point = LocalLight::point(&PointLight::default(), at(-1.0));
     let spot = LocalLight::spot(&SpotLight::default(), at(1.0), Vec3::NEG_Z);
     let mut hdr = |lights: &[LocalLight]| {

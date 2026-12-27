@@ -86,7 +86,7 @@
         name: "editor_spot_light",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 38,
+        frames: 50,
         replay: "tests/visual/replays/editor_spot_light.replay.ron",
         size: (1280, 720),
     ),

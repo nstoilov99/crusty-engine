@@ -1,4 +1,5 @@
-// A spot light from the Add menu, made bright, and then turned.
+// A spot light from the Add menu, made bright, and then turned. Then the camera
+// jumps to it: the light stays where it is, also in the frame of the jump.
 (steps: [
     (frame: 3, do: Click(widget: "toolbar/add")),
     (frame: 7, do: Click(widget: "toolbar/add/Spot Light")),
@@ -12,4 +13,9 @@
     (frame: 29, do: Type("45")),
     (frame: 31, do: Tap(key: Enter)),
     (frame: 36, do: Capture("turned")),
+    (frame: 37, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+    (frame: 42, do: Type("Focus Selection")),
+    (frame: 46, do: Tap(key: Enter)),
+    (frame: 46, do: Capture("jump")),
+    (frame: 48, do: Capture("after")),
 ])

@@ -2683,6 +2683,15 @@ impl App {
             self.core.output.captures(self.core.frame_number),
         )?;
         let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
+        // Here and not after the interface: what that adds has no transform yet.
+        let console = &mut self.editor.console.messages;
+        let local_lights = render_loop::prepare_local_lights(
+            self.core.game_world.hecs(),
+            transform_cache,
+            self.editor.viewport.camera.position,
+            &mut self.too_many_lights,
+            |message| console.push(LogMessage::warning(message)),
+        );
 
         {
             let tc = self
@@ -2856,6 +2865,7 @@ impl App {
         );
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.local_lights = local_lights;
         packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
@@ -5063,18 +5073,6 @@ impl App {
         if packet.camera.shot != shot {
             self.core.game_world.camera_cut();
         }
-        // Last, against the camera the packet ends up with.
-        let console = &mut self.editor.console.messages;
-        packet.local_lights = render_loop::prepare_local_lights(
-            self.core.game_world.hecs(),
-            self.core
-                .game_world
-                .resource::<TransformCache>()
-                .expect("TransformCache resource missing"),
-            packet.camera.position,
-            &mut self.too_many_lights,
-            |message| console.push(LogMessage::warning(message)),
-        );
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {

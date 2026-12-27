@@ -94,9 +94,9 @@ pub struct FramePacket {
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
-    /// Point and spot lights, relative to `camera`: at most
+    /// Point and spot lights, with positions in the world: at most
     /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS),
-    /// the nearest to it.
+    /// the nearest to the camera.
     pub local_lights: Vec<LocalLight>,
     pub camera: CameraView,
     pub grid_visible: bool,

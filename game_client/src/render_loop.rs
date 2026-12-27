@@ -250,8 +250,8 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
     light_data
 }
 
-/// The point and spot lights of the ECS world, relative to `camera`, at most
-/// `MAX_LOCAL_LIGHTS` of them. `too_many` is the caller's: whether the last
+/// The point and spot lights of the ECS world, at most `MAX_LOCAL_LIGHTS` of them, the
+/// nearest to `camera`. `too_many` is the caller's: whether the last
 /// frame had more. `warn` gets a message when that starts, not every frame.
 pub fn prepare_local_lights(
     world: &World,
@@ -288,12 +288,12 @@ fn local_lights(
         }
     };
     for (entity, (_, light)) in world.query::<(&Transform, &PointLight)>().iter() {
-        let position = transform_cache.get_world(entity).w_axis.truncate() - camera;
+        let position = transform_cache.get_world(entity).w_axis.truncate();
         add(entity, LocalLight::point(light, position));
     }
     for (entity, (_, light)) in world.query::<(&Transform, &SpotLight)>().iter() {
         let model = transform_cache.get_world(entity);
-        let position = model.w_axis.truncate() - camera;
+        let position = model.w_axis.truncate();
         let forward = model.x_axis.truncate().normalize_or(Vec3::X);
         add(entity, LocalLight::spot(light, position, forward));
     }
@@ -301,7 +301,7 @@ fn local_lights(
     let all = lights.len();
     lights.sort_by_key(|(entity, _)| *entity);
     if all > MAX_LOCAL_LIGHTS {
-        let distance = |light: &LocalLight| Vec3::from(light.position).length_squared();
+        let distance = |light: &LocalLight| camera.distance_squared(light.position.into());
         lights.sort_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)));
         lights.truncate(MAX_LOCAL_LIGHTS);
         lights.sort_by_key(|(entity, _)| *entity);
@@ -534,13 +534,13 @@ mod tests {
         world.spawn((at(4006.0), no_size));
 
         let (world, cache) = propagated(world);
-        let (lights, all) = local_lights(&world, &cache, Vec3::X * 4000.0);
+        let (lights, all) = local_lights(&world, &cache, Vec3::ZERO);
         assert_eq!((lights.len(), all), (2, 2));
         let [spot, point] = [lights[0], lights[1]];
-        assert_eq!(spot.position, [100.0, 0.0, 0.0]);
+        assert_eq!(spot.position, [4100.0, 0.0, 0.0]);
         assert_eq!(spot.radius, SpotLight::default().radius);
         assert!(Vec3::from(spot.direction).distance(Vec3::NEG_Z) < 1e-6);
-        assert_eq!(point.position, [3.0, 0.0, 0.0]);
+        assert_eq!(point.position, [4003.0, 0.0, 0.0]);
         assert_eq!(point.color, [4.0, 2.0, 1.0]);
     }
 
@@ -561,7 +561,7 @@ mod tests {
         let seen_from = |camera: f32| {
             let (lights, all) = local_lights(&world, &cache, Vec3::X * camera);
             assert_eq!(all, last as usize + 1);
-            let places = lights.iter().map(|l| (l.position[0] + camera) as i32);
+            let places = lights.iter().map(|l| l.position[0] as i32);
             places.collect::<Vec<_>>()
         };
         assert!(seen_from(0.0).into_iter().eq((0..=last - 10).rev()));

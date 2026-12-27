@@ -16,7 +16,6 @@ use crate::engine::rendering::rendering_3d::{
     CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
-use glam::Vec3;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -1166,10 +1165,10 @@ impl FrameAck<'_> {
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
         let frustum = &views[CAMERA_VIEW as usize].frustum;
-        let in_view = packet.local_lights.iter().filter(|light| {
-            let position = packet.camera.position + Vec3::from(light.position);
-            frustum.contains_sphere(position, light.radius)
-        });
+        let in_view = packet
+            .local_lights
+            .iter()
+            .filter(|light| frustum.contains_sphere(light.position.into(), light.radius));
         self.counters.lights_in_view = in_view.count() as u32;
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;

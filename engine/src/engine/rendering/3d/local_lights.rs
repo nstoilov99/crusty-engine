@@ -3,8 +3,8 @@
 use crate::engine::ecs::components::{PointLight, SpotLight};
 use glam::Vec3;
 
-/// The structs that `vulkano_shaders` makes of `lighting.frag`. A light's
-/// position is relative to the camera.
+/// The structs that `vulkano_shaders` makes of `lighting.frag`. A light's position is in
+/// the world, until the renderer writes it to the buffer relative to the camera.
 pub use super::deferred::lighting_fs::{LocalLight, LocalLights};
 
 /// As many as a frame draws.
