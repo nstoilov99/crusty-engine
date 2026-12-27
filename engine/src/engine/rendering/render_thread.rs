@@ -1168,7 +1168,7 @@ impl FrameAck<'_> {
         let in_view = packet
             .local_lights
             .iter()
-            .filter(|light| frustum.contains_sphere(light.position.into(), light.radius));
+            .filter(|light| frustum.contains_sphere(light.position, light.radius));
         self.counters.lights_in_view = in_view.count() as u32;
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;

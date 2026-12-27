@@ -45,6 +45,7 @@ layout(std430, set = FRAME_SET, binding = LOCAL_LIGHTS_BINDING) readonly buffer 
     uint count;
     LocalLight lights[];
 } local_lights;
+
 #define SHADOW_SET 1
 #include "sun_shadow.glsl"
 

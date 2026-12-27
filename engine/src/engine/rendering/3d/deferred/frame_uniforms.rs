@@ -5,7 +5,7 @@ use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use crate::engine::rendering::rendering_3d::{LocalLight, LocalLights, MAX_LOCAL_LIGHTS};
+use crate::engine::rendering::rendering_3d::{LocalLight, MAX_LOCAL_LIGHTS};
 use glam::{Vec2, Vec3, Vec4};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -17,6 +17,7 @@ use vulkano::pipeline::PipelineLayout;
 /// The struct that `vulkano_shaders` makes of `frame_uniforms.glsl`, which every
 /// shader that reads it includes.
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
+use super::lighting_pass::lighting_fs::LocalLights;
 
 impl FrameUniforms {
     /// `cascades` are those of the sun's shadow, `None` when the light casts none.
@@ -113,9 +114,8 @@ impl FrameUniformRing {
         Ok(())
     }
 
-    /// The lights of the frame, relative to the `camera` from their places in the
-    /// world, as many as the buffer holds (`MAX_LOCAL_LIGHTS`; the packet brings
-    /// no more): how many that is.
+    /// The lights of the frame, as many as the buffer holds (`MAX_LOCAL_LIGHTS`; the
+    /// packet brings no more). Returns how many that is.
     pub fn write_local_lights(
         &self,
         slot: usize,
@@ -127,12 +127,7 @@ impl FrameUniformRing {
         let mut buffer = self.local_lights[slot].write()?;
         buffer.count = (lights.len() as u32).into();
         for (to, light) in buffer.lights.iter_mut().zip(lights) {
-            let relative = Vec3::from(light.position) - camera;
-            *to = LocalLight {
-                position: relative.into(),
-                ..*light
-            }
-            .into();
+            *to = light.relative_to(camera).into();
         }
         Ok(lights.len())
     }

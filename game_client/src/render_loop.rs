@@ -314,7 +314,7 @@ fn local_lights(
     let all = lights.len();
     lights.sort_by_key(|(entity, _)| *entity);
     if all > MAX_LOCAL_LIGHTS {
-        let distance = |light: &LocalLight| camera.distance_squared(light.position.into());
+        let distance = |light: &LocalLight| camera.distance_squared(light.position);
         lights.sort_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)));
         lights.truncate(MAX_LOCAL_LIGHTS);
         lights.sort_by_key(|(entity, _)| *entity);
@@ -550,11 +550,11 @@ mod tests {
         let (lights, all) = local_lights(&world, &cache, Vec3::ZERO);
         assert_eq!((lights.len(), all), (2, 2));
         let [spot, point] = [lights[0], lights[1]];
-        assert_eq!(spot.position, [4100.0, 0.0, 0.0]);
+        assert_eq!(spot.position, Vec3::X * 4100.0);
         assert_eq!(spot.radius, SpotLight::default().radius);
-        assert!(Vec3::from(spot.direction).distance(Vec3::NEG_Z) < 1e-6);
-        assert_eq!(point.position, [4003.0, 0.0, 0.0]);
-        assert_eq!(point.color, [4.0, 2.0, 1.0]);
+        assert!(spot.direction.distance(Vec3::NEG_Z) < 1e-6);
+        assert_eq!(point.position, Vec3::X * 4003.0);
+        assert_eq!(point.color, Vec3::new(4.0, 2.0, 1.0));
     }
 
     /// The order has to stay: the sum of the lights is rounded.
@@ -574,7 +574,7 @@ mod tests {
         let seen_from = |camera: f32| {
             let (lights, all) = local_lights(&world, &cache, Vec3::X * camera);
             assert_eq!(all, last as usize + 1);
-            let places = lights.iter().map(|l| l.position[0] as i32);
+            let places = lights.iter().map(|l| l.position.x as i32);
             places.collect::<Vec<_>>()
         };
         assert!(seen_from(0.0).into_iter().eq((0..=last - 10).rev()));
