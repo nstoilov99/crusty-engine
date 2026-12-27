@@ -60,7 +60,7 @@ pub struct DeferredRenderer {
     geometry_pass: GeometryPass,
     lighting_pass: LightingPass,
     pipeline_registry: Arc<PipelineRegistry>,
-    shadow_pass: ShadowPass,
+    pub(super) shadow_pass: ShadowPass,
     ssao_pass: SsaoPass,
     bloom_pass: BloomPass,
     luminance_pass: LuminancePass,
@@ -88,7 +88,7 @@ pub struct DeferredRenderer {
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
     cull: GpuCull,
-    frame_uniforms: FrameUniformRing,
+    pub(super) frame_uniforms: FrameUniformRing,
     /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -2280,7 +2280,7 @@ impl Default for PostProcessingSettings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
@@ -2320,34 +2320,36 @@ mod tests {
     }
 
     /// A renderer with what it needs to draw a scene to a picture.
-    struct Stage {
-        gpu: Arc<GpuContext>,
-        renderer: DeferredRenderer,
-        materials: MaterialStore,
-        target: Arc<Image>,
-        skinning: SkinningBackend,
-        list: DrawList,
-        settings: PostProcessingSettings,
-        debug_view: DebugView,
-        light: SceneLight,
+    pub(crate) struct Stage {
+        pub(crate) gpu: Arc<GpuContext>,
+        pub(crate) renderer: DeferredRenderer,
+        pub(crate) materials: MaterialStore,
+        pub(crate) target: Arc<Image>,
+        pub(crate) skinning: SkinningBackend,
+        pub(crate) list: DrawList,
+        pub(crate) settings: PostProcessingSettings,
+        pub(crate) debug_view: DebugView,
+        pub(crate) light: SceneLight,
         /// What everything is made of.
-        material: u32,
-        frame: u64,
+        pub(crate) material: u32,
+        pub(crate) frame: u64,
+        /// Of the last frame, in the rings.
+        pub(crate) slot: usize,
     }
 
     /// One mesh in the scene. An empty palette is a mesh that is not skinned.
     #[derive(Clone, Copy)]
-    struct Thing<'a> {
-        entity: hecs::Entity,
-        mesh: &'a GpuMesh,
-        model: Mat4,
-        palette: &'a [Mat4],
+    pub(crate) struct Thing<'a> {
+        pub(crate) entity: hecs::Entity,
+        pub(crate) mesh: &'a GpuMesh,
+        pub(crate) model: Mat4,
+        pub(crate) palette: &'a [Mat4],
     }
 
-    const SIZE: [u32; 2] = [320, 180];
+    pub(crate) const SIZE: [u32; 2] = [320, 180];
 
     impl Stage {
-        fn new() -> Option<Self> {
+        pub(crate) fn new() -> Option<Self> {
             let gpu = GpuContext::for_tests()?;
             let renderer = DeferredRenderer::new(
                 gpu.device.clone(),
@@ -2378,6 +2380,7 @@ mod tests {
                 },
                 material: 0,
                 frame: 0,
+                slot: 0,
                 gpu,
                 renderer,
                 materials,
@@ -2417,7 +2420,7 @@ mod tests {
         }
 
         /// Cubes of 1 m in one mesh, each at a place and moved by a joint.
-        fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
+        pub(crate) fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
             let (mut vertices, mut indices) = (Vec::new(), Vec::new());
             for &(at, joint) in cubes {
                 let (cube, cube_indices) = create_cube();
@@ -2433,7 +2436,7 @@ mod tests {
         }
 
         /// Draws a frame and waits for it.
-        fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
+        pub(crate) fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
             use vulkano::sync::GpuFuture;
             self.gpu.geometry.upload().expect("uploaded");
             self.skinning.begin_frame(self.frame).expect("a region");
@@ -2464,6 +2467,8 @@ mod tests {
             self.skinning
                 .write_instances(drawn.instances())
                 .expect("written");
+            let palette = self.skinning.end_frame();
+            self.slot = palette.slot;
             let commands = self
                 .renderer
                 .render(
@@ -2479,7 +2484,7 @@ mod tests {
                     &self.settings,
                     self.debug_view,
                     &[],
-                    Some(&self.skinning.end_frame()),
+                    Some(&palette),
                     None,
                 )
                 .expect("recorded")
@@ -2538,7 +2543,7 @@ mod tests {
         camera
     }
 
-    fn some_entities<const N: usize>() -> [hecs::Entity; N] {
+    pub(crate) fn some_entities<const N: usize>() -> [hecs::Entity; N] {
         let mut world = hecs::World::new();
         std::array::from_fn(|_| world.spawn(()))
     }
