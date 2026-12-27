@@ -279,7 +279,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `Context::snap_square`, so it is the same number of pixels wide wherever it lands.
 - **A new scale waits for the mouse button.** `request_scale` keeps it and applies it at the next
   `layout` with no button held; otherwise the slider that sets it moves away from under the
-  pointer.
+  pointer. Float windows follow the UI scale the main window has applied, not the setting.
 
 ### Selection System
 

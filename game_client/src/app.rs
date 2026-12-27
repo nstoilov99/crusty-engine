@@ -377,6 +377,10 @@ pub struct App {
         winit::window::WindowId,
         rust_engine::engine::editor::crusty_window::CrustyFloatWindow,
     >,
+    /// The user's UI scale that the main window draws at, which the float
+    /// windows follow. Behind the setting while its slider is dragged.
+    #[cfg(feature = "editor")]
+    applied_ui_scale: f32,
     /// Mesh-preview render targets registered with the render thread's
     /// crusty renderer, keyed by mesh editor key. `id` is None while the
     /// registration round-trips via `RenderEvent::CrustyNativeRegistered`.
@@ -1066,6 +1070,8 @@ impl App {
             hydration_failed: std::collections::HashSet::new(),
             #[cfg(feature = "editor")]
             crusty_floats: std::collections::HashMap::new(),
+            #[cfg(feature = "editor")]
+            applied_ui_scale: 1.0,
             #[cfg(feature = "editor")]
             crusty_mesh_textures: std::collections::HashMap::new(),
             #[cfg(feature = "editor")]
@@ -2843,8 +2849,12 @@ impl App {
         let size = self.core.output.size();
         self.crusty_gui
             .set_screen_size(size.width as f32, size.height as f32);
-        self.crusty_gui
-            .request_scale(editor_scale(self.core.output.window(), ui_scale));
+        if self
+            .crusty_gui
+            .request_scale(editor_scale(self.core.output.window(), ui_scale))
+        {
+            self.applied_ui_scale = ui_scale;
+        }
         let crusty_screen_rect = self.crusty_gui.screen_rect();
         let CPos2 {
             x: screen_w,
@@ -6242,7 +6252,9 @@ impl App {
         // A floated Details/Variables panel follows the main dock's focused
         // graph, same as a docked one (ticket 02).
         let focused_graph_key = self.focused_graph_key();
-        let ui_scale = self.editor.ui.settings.prefs.ui_scale;
+        // Not the setting: it changes on every frame of a slider drag, and each
+        // change means a new glyph atlas and all text shaped again.
+        let ui_scale = self.applied_ui_scale;
 
         let Self {
             crusty_floats,

@@ -323,10 +323,12 @@ impl CrustyGui {
     /// of the window's monitor times the user's UI scale. Applied now, or if
     /// a button is held at the next [`layout`](Self::layout) without one:
     /// otherwise the slider that sets it would move away from under the
-    /// pointer. One call is enough.
-    pub fn request_scale(&mut self, scale: f32) {
+    /// pointer. One call is enough. Returns whether the UI is at `scale` now,
+    /// so that windows without the held button can wait too.
+    pub fn request_scale(&mut self, scale: f32) -> bool {
         self.pending_scale = Some(scale);
         self.apply_pending_scale();
+        self.pending_scale.is_none()
     }
 
     fn apply_pending_scale(&mut self) {
@@ -782,5 +784,36 @@ mod tests {
         );
         assert_eq!(pointer, Some(Pos2::new(200.0, 100.0)));
         assert!(matches!(events[..], [Event::PointerMoved(at)] if at == Pos2::new(200.0, 100.0)));
+    }
+
+    #[test]
+    fn a_new_scale_waits_for_the_button_and_says_so() {
+        let Some(gpu) = crate::engine::rendering::common::GpuContext::for_tests() else {
+            return;
+        };
+        let mut gui = CrustyGui::new(
+            gpu.device.clone(),
+            gpu.memory_allocator.clone(),
+            [300.0, 150.0],
+        );
+        let button = |pressed| HostInput::MouseButton {
+            button: winit::event::MouseButton::Left,
+            pressed,
+        };
+        assert!(gui.request_scale(1.0));
+
+        gui.handle_input(&HostInput::CursorMoved { x: 30.0, y: 30.0 });
+        gui.handle_input(&button(true));
+        gui.layout(|_| {});
+        for scale in [1.1, 1.3, 1.5] {
+            assert!(!gui.request_scale(scale), "applied under a held button");
+            gui.layout(|_| {});
+            assert_eq!(gui.screen_rect().max, Pos2::new(300.0, 150.0));
+        }
+
+        gui.handle_input(&button(false));
+        gui.layout(|_| {});
+        assert!(gui.request_scale(1.5));
+        assert_eq!(gui.screen_rect().max, Pos2::new(200.0, 100.0));
     }
 }
