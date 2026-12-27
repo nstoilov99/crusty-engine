@@ -928,6 +928,8 @@ impl DeferredRenderer {
         self.frame_uniforms.write(slot, uniforms)?;
         {
             let mut buffer = self.local_lights[slot].write()?;
+            // The packet holds no more; this is the buffer's own guard.
+            debug_assert!(local_lights.len() <= MAX_LOCAL_LIGHTS);
             let lights = &local_lights[..local_lights.len().min(MAX_LOCAL_LIGHTS)];
             buffer.count = (lights.len() as u32).into();
             for (to, light) in buffer.lights.iter_mut().zip(lights) {

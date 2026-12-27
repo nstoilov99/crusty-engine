@@ -220,16 +220,18 @@ impl Default for DirectionalLight {
 }
 
 /// How a light fades with the distance `d`, as a share `x` of its radius. All of
-/// them end at exactly zero there.
+/// them end at exactly zero there. The numbers are the `FALLOFF_*` of
+/// `lighting.frag`, which gets them as they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[repr(u32)]
 pub enum LightFalloff {
     /// `1 - x`
-    Linear,
+    Linear = 0,
     /// `(1 - x)²`
     #[default]
-    Quadratic,
+    Quadratic = 1,
     /// `1 / (d² + 1)`, like real light but finite at the lamp; `(1 - x⁴)²` ends it.
-    InverseSquare,
+    InverseSquare = 2,
 }
 
 /// Point light component

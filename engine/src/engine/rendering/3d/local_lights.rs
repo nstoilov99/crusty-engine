@@ -1,6 +1,6 @@
 //! Point and spot lights, as the lighting pass gets them.
 
-use crate::engine::ecs::components::{LightFalloff, PointLight, SpotLight};
+use crate::engine::ecs::components::{PointLight, SpotLight};
 use glam::Vec3;
 
 /// The structs that `vulkano_shaders` makes of `lighting.frag`. A light's
@@ -16,7 +16,7 @@ impl LocalLight {
             position: position.into(),
             radius: light.radius,
             color: (light.color * light.intensity).into(),
-            falloff: falloff_index(light.falloff),
+            falloff: light.falloff as u32,
             direction: [0.0; 3],
             // Every angle is inside.
             outer_cos: -2.0,
@@ -33,20 +33,11 @@ impl LocalLight {
             position: position.into(),
             radius: light.radius,
             color: (light.color * light.intensity).into(),
-            falloff: falloff_index(light.falloff),
+            falloff: light.falloff as u32,
             direction: direction.into(),
             outer_cos,
             // Two equal angles are a hard edge.
             cone_scale: 1.0 / (inner_cos - outer_cos).max(1e-5),
         }
-    }
-}
-
-/// The numbers that `lighting.frag` knows.
-fn falloff_index(falloff: LightFalloff) -> u32 {
-    match falloff {
-        LightFalloff::Linear => 0,
-        LightFalloff::Quadratic => 1,
-        LightFalloff::InverseSquare => 2,
     }
 }

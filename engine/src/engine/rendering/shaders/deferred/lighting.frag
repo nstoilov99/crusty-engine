@@ -30,6 +30,11 @@ struct LocalLight {
     float cone_scale; // 1 / (inner_cos - outer_cos)
 };
 
+// `LightFalloff`, whose discriminants these are.
+#define FALLOFF_LINEAR 0u
+#define FALLOFF_QUADRATIC 1u
+#define FALLOFF_INVERSE_SQUARE 2u
+
 layout(std430, set = 3, binding = 1) readonly buffer LocalLights {
     uint count;
     LocalLight lights[];
@@ -106,12 +111,13 @@ vec3 reflected(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughne
 // Exactly 0 from the radius on.
 float distance_share(LocalLight light, float distance) {
     float x = min(distance / light.radius, 1.0);
-    if (light.falloff == 0) {
+    if (light.falloff == FALLOFF_LINEAR) {
         return 1.0 - x;
     }
-    if (light.falloff == 1) {
+    if (light.falloff == FALLOFF_QUADRATIC) {
         return (1.0 - x) * (1.0 - x);
     }
+    // FALLOFF_INVERSE_SQUARE
     float window = 1.0 - x * x * x * x;
     return window * window / (distance * distance + 1.0);
 }

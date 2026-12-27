@@ -250,27 +250,26 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
     light_data
 }
 
-/// The point and spot lights of the ECS world, relative to `camera`. The first
-/// time that there are more than a frame can draw, `warn` gets a message.
+/// The point and spot lights of the ECS world, relative to `camera`, at most
+/// `MAX_LOCAL_LIGHTS` of them. `too_many` is the caller's: whether the last
+/// frame had more. `warn` gets a message when that starts, not every frame.
 pub fn prepare_local_lights(
     world: &World,
     transform_cache: &TransformCache,
     camera: Vec3,
+    too_many: &mut bool,
     warn: impl FnOnce(String),
 ) -> Vec<LocalLight> {
-    use std::sync::Once;
-    static TOO_MANY: Once = Once::new();
-
     rust_engine::profile_scope!("prepare_local_lights");
     let (lights, all) = local_lights(world, transform_cache, camera);
-    if all > lights.len() {
-        TOO_MANY.call_once(|| {
-            warn(format!(
-                "The scene has {all} point and spot lights. Only the {MAX_LOCAL_LIGHTS} nearest \
-                 to the camera are drawn."
-            ))
-        });
+    let now = all > lights.len();
+    if now && !*too_many {
+        warn(format!(
+            "The scene has {all} point and spot lights. Only the {MAX_LOCAL_LIGHTS} nearest \
+             to the camera are drawn."
+        ));
     }
+    *too_many = now;
     lights
 }
 

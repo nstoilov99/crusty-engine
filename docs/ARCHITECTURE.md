@@ -840,10 +840,11 @@ leaves out the passes that make it. With no view on, nothing is added to the fra
 
 ### Point and spot lights
 
-`render_loop::prepare_local_lights` puts them in `FramePacket::local_lights`, relative to
-the packet's camera: no hidden ones, no test against the view, in the order of their
-entities. A frame draws up to 1,024 (`MAX_LOCAL_LIGHTS`), the nearest to the camera. The
-renderer writes them to a storage buffer, one for each ring slot, and `lighting.frag` goes
+`render_loop::prepare_local_lights` puts them in `FramePacket::local_lights`, last, relative
+to the camera the packet ends up with: no hidden ones, no test against the view, in the
+order of their entities. The packet holds at most 1,024 (`MAX_LOCAL_LIGHTS`), the nearest to
+the camera; the Console says so when a scene starts to have more. The renderer writes them
+to a storage buffer, one for each ring slot, and `lighting.frag` goes
 through all of them for each pixel, with the surface model of the sun. They cast no
 shadows. In captured frames the counters `lights` and `lights_in_view` say how many there
 are and how many spheres touch the view.

@@ -14,7 +14,6 @@ use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
-    MAX_LOCAL_LIGHTS,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use glam::Vec3;
@@ -1167,8 +1166,7 @@ impl FrameAck<'_> {
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
         let frustum = &views[CAMERA_VIEW as usize].frustum;
-        let lights = packet.local_lights.iter().take(MAX_LOCAL_LIGHTS);
-        let in_view = lights.filter(|light| {
+        let in_view = packet.local_lights.iter().filter(|light| {
             let position = packet.camera.position + Vec3::from(light.position);
             frustum.contains_sphere(position, light.radius)
         });
