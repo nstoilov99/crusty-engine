@@ -4696,7 +4696,7 @@ draws and instances.
 - Instances that stay on the GPU between frames. M16.
 
 ### M14.6 Velocity and jitter
-**Status:** ✅ **Complete** (2026-12-26), in @@PR6@@. It closes M14.
+**Status:** ✅ **Complete** (2026-12-26), in [#72](https://github.com/nstoilov99/crusty-engine/pull/72). It closes M14.
 
 **Goal:** the frame has what temporal anti-aliasing needs, and nothing visible
 changes.
