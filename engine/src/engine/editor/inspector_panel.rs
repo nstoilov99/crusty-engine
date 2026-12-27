@@ -158,6 +158,8 @@ pub struct InspectorPanel {
     pub(crate) claw_inactive: bool,
     /// Whether the panel changed something a scene file holds.
     pub(crate) edited_scene: bool,
+    /// A button of the scene settings that only the host can act on.
+    pub(crate) request: Option<InspectorRequest>,
     /// Unreal-style saved color swatches shared by all inspector color pickers.
     #[cfg(feature = "editor")]
     pub(crate) crusty_swatches: Vec<crusty_gui::math::Color>,
@@ -167,6 +169,15 @@ pub struct InspectorPanel {
     pub crusty_eyedropper: crusty_gui::widgets::EyedropperState,
     #[cfg(all(feature = "editor", windows))]
     desktop_sampler: super::desktop_sampler::DesktopSampler,
+}
+
+/// See [`InspectorPanel::take_request`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectorRequest {
+    Select(Entity),
+    CookCollision,
+    /// Project Settings, on its Physics page.
+    OpenPhysicsSettings,
 }
 
 impl Default for InspectorPanel {
@@ -188,6 +199,7 @@ impl InspectorPanel {
             scripting_inactive: false,
             claw_inactive: false,
             edited_scene: false,
+            request: None,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),
             #[cfg(feature = "editor")]
@@ -201,6 +213,11 @@ impl InspectorPanel {
     /// marks it unsaved.
     pub fn take_edited_scene(&mut self) -> bool {
         std::mem::take(&mut self.edited_scene)
+    }
+
+    /// What the panel asked the host to do since the last call.
+    pub fn take_request(&mut self) -> Option<InspectorRequest> {
+        self.request.take()
     }
 
     /// Drive the desktop eyedropper while armed: sample the pixels around

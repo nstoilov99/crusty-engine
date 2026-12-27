@@ -1,7 +1,9 @@
 // An editor session: select an entity in the Hierarchy, edit a field in the
 // Inspector, delete the entity, undo the delete.
 (steps: [
-    // Select.
+    // Select. The row is under the panel's edge until it is scrolled.
+    (frame: 2, do: MoveTo(Widget("dock/hierarchy/entities/Block 11"))),
+    (frame: 3, do: Scroll(-20)),
     (frame: 5, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 10, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
     (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
@@ -22,6 +24,8 @@
 
     // Undo brings it back, with the edited position.
     (frame: 35, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 38, do: MoveTo(Widget("dock/hierarchy/entities/Block 22"))),
+    (frame: 39, do: Scroll(-20)),
     (frame: 40, do: AssertWidget(widget: "dock/hierarchy/entities/Player")),
     (frame: 41, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 46, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "3.5")),

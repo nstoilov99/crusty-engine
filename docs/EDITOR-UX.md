@@ -55,7 +55,7 @@ when you start work on a surface.
 
 | Surface | Verified today | Roadmap |
 |---|---|---|
-| Docking and layout | Per-document layout profiles exist | none |
+| Docking and layout | Per-document layout profiles exist; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides | none |
 | Details panel | Has a filter box; sections are hand-coded and edits bypass undo | M18.2 |
 | Content browser | Folder tree, thumbnails and a type filter exist | M18 |
 | Outliner | Not checked | M18 |

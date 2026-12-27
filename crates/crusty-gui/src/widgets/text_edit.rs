@@ -5,7 +5,7 @@ use crate::input::{Key, Modifiers};
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
-use crate::text::TextRenderer;
+use crate::text::{Elide, TextRenderer};
 
 /// Cursor + selection state, persisted in the typed memory store. Both are
 /// byte offsets into the value string and always sit on a UTF-8 boundary.
@@ -396,7 +396,7 @@ impl<'a> TextEdit<'a> {
             // At rest an over-long value ends in an ellipsis: a hard clip mid
             // glyph reads as a rendering fault, "…" reads as "there is more".
             (
-                elide(ui.text_mut(), self.value, font, inner_w),
+                ui.text_mut().elide(self.value, font, inner_w, Elide::End),
                 style.palette.text,
             )
         } else {
@@ -560,29 +560,6 @@ fn clamp_boundary(s: &str, i: usize) -> usize {
 
 /// Pixel width of `value[..idx]` at `font` size (the x offset of a caret
 /// sitting before byte `idx`).
-/// Longest head of `value` that fits `max_w` once an ellipsis is appended.
-/// Tail-trimmed rather than middle-truncated: a field reads left to right, and
-/// the start of a value is what identifies it.
-fn elide(text: &mut TextRenderer, value: &str, font: f32, max_w: f32) -> String {
-    const ELLIPSIS: char = '\u{2026}';
-    if max_w <= 0.0 {
-        return String::new();
-    }
-    let mut keep = value.len();
-    while keep > 0 {
-        keep -= 1;
-        while keep > 0 && !value.is_char_boundary(keep) {
-            keep -= 1;
-        }
-        let mut candidate = value[..keep].to_string();
-        candidate.push(ELLIPSIS);
-        if text.measure(&candidate, font, None).x <= max_w {
-            return candidate;
-        }
-    }
-    ELLIPSIS.to_string()
-}
-
 fn measure_prefix(text: &mut TextRenderer, value: &str, font: f32, idx: usize) -> f32 {
     if idx == 0 {
         0.0

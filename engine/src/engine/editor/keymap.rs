@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use crusty_gui::context::InputState;
+use crusty_gui::context::{Context as GuiContext, InputState};
 use crusty_gui::input::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 
@@ -358,6 +358,9 @@ actions! {
     UNDO => "edit.undo", "Undo", "History", Global, Live;
     REDO => "edit.redo", "Redo", "History", Global, Live;
 
+    // ── View
+    TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
+
     // ── Wires
     STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
 
@@ -638,6 +641,29 @@ impl Keymap {
         out
     }
 
+    /// True when `action` was pressed this frame. Its presses are taken out of
+    /// `input`, so that no widget acts on the same key, and holding the key
+    /// down counts once.
+    ///
+    /// The same rules as [`dispatch`](Self::dispatch): a press counts when it
+    /// [resolves](Self::resolve) to `action` and the action is `Live`. It runs
+    /// before any panel, so the only context known is `Global`: a `Global`
+    /// action is taken wherever the pointer is, and an action of a narrower
+    /// context is never taken here.
+    pub fn take_press(&self, input: &mut InputState, action: Action) -> bool {
+        if !action.status().dispatchable() {
+            return false;
+        }
+        let mut pressed = false;
+        input.key_presses.retain(|kp| {
+            let chord = Chord::new(kp.key, kp.modifiers);
+            let ours = self.resolve(chord, Context::Global) == Some(action);
+            pressed |= ours && !kp.repeat;
+            !ours
+        });
+        pressed
+    }
+
     /// Rows the Preferences ▸ Keyboard Shortcuts page renders, in display
     /// order: by context (most specific first), then by group, then by name.
     ///
@@ -802,6 +828,39 @@ impl Keymap {
     }
 }
 
+/// What [`global_keys_free`] cannot read from the gui itself.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostKeyState {
+    pub game_has_keys: bool,
+    /// A dock tab is carried, or moved in its bar.
+    pub dragging_tab: bool,
+    pub capturing_shortcut: bool,
+    pub palette_open: bool,
+}
+
+/// The one rule for whether a `Global` shortcut may act this frame; the
+/// partner of [`Keymap::take_press`]. Not while the game has the keys, a
+/// field is typed into (a bare letter is text then; a chord with Ctrl or Alt
+/// is not), a tab is carried or dragged in its bar (the key would open a
+/// second one, or lose the bar), a shortcut is being recorded, the command
+/// palette is open, or a menu, popup or dialog is up.
+///
+/// The command palette's own key does not ask: it opens over a dialog too.
+pub fn global_keys_free(ctx: &GuiContext, host: &HostKeyState) -> bool {
+    // This runs before the fields of this frame are drawn.
+    let typing = ctx.text_was_focused()
+        && !ctx
+            .input
+            .modifiers
+            .intersects(Modifiers::CTRL | Modifiers::ALT);
+    !host.game_has_keys
+        && !typing
+        && !host.dragging_tab
+        && !host.capturing_shortcut
+        && !host.palette_open
+        && !ctx.input_blocked_by_modal()
+}
+
 /// One row of the Preferences ▸ Keyboard Shortcuts list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefsRow {
@@ -868,6 +927,8 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // Two chords, one action: Windows' Ctrl+Y and the editor-flavoured
         // Ctrl+Shift+Z both redo, and both should show up in the cheat sheet.
         (Action::REDO, cs(&["Ctrl+Y", "Ctrl+Shift+Z"])),
+        // Unreal's Content Drawer key.
+        (Action::TOGGLE_BOTTOM_PANEL, c("Ctrl+Space")),
         (Action::STRAIGHTEN, c("Q")),
         (Action::NUDGE_UP, c("Up")),
         (Action::NUDGE_DOWN, c("Down")),
@@ -1638,5 +1699,103 @@ mod tests {
                 "{chord} must redo"
             );
         }
+    }
+
+    /// A held key counts once, and its press reaches no widget after.
+    #[test]
+    fn a_taken_press_is_gone_and_a_repeat_does_not_count() {
+        use crusty_gui::context::KeyPress;
+        let km = Keymap::default();
+        let chord = km.chords_for(Action::TOGGLE_BOTTOM_PANEL)[0];
+        let mut input = InputState::default();
+        for (repeat, pressed) in [(false, true), (true, false)] {
+            input.key_presses = vec![KeyPress {
+                key: chord.key,
+                modifiers: chord.mods,
+                repeat,
+            }];
+            assert_eq!(
+                km.take_press(&mut input, Action::TOGGLE_BOTTOM_PANEL),
+                pressed
+            );
+            assert!(input.key_presses.is_empty());
+        }
+    }
+
+    /// `take_press` keeps to `dispatch`'s rules: an `Unimplemented` action and
+    /// one of a narrower context than `Global` are not taken, and their
+    /// presses stay for the panels.
+    #[test]
+    fn take_press_leaves_unimplemented_and_narrower_actions_alone() {
+        use crusty_gui::context::KeyPress;
+        let km = Keymap::default();
+        for action in [Action::STRAIGHTEN, Action::NUDGE_UP] {
+            let chord = km.chords_for(action)[0];
+            let mut input = InputState::default();
+            input.key_presses = vec![KeyPress {
+                key: chord.key,
+                modifiers: chord.mods,
+                repeat: false,
+            }];
+            assert!(!km.take_press(&mut input, action), "{action:?}");
+            assert_eq!(input.key_presses.len(), 1, "{action:?}");
+        }
+    }
+
+    /// A field being typed into holds back a bare key, not a chord with Ctrl
+    /// or Alt; what the caller reports holds back every key.
+    #[test]
+    fn global_keys_wait_for_typing_and_for_what_the_caller_holds() {
+        use crusty_gui::input::RawInput;
+        use crusty_gui::math::{Pos2, Rect, Vec2};
+        let raw = |modifiers| RawInput {
+            screen_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
+            pixels_per_point: 1.0,
+            time: 0.0,
+            predicted_dt: 1.0 / 60.0,
+            modifiers,
+            events: vec![],
+        };
+        let mut ctx = GuiContext::new();
+        ctx.begin_frame(raw(Modifiers::empty()));
+        let free = HostKeyState::default();
+        assert!(global_keys_free(&ctx, &free));
+        for held in [
+            HostKeyState {
+                game_has_keys: true,
+                ..free
+            },
+            HostKeyState {
+                dragging_tab: true,
+                ..free
+            },
+            HostKeyState {
+                capturing_shortcut: true,
+                ..free
+            },
+            HostKeyState {
+                palette_open: true,
+                ..free
+            },
+        ] {
+            assert!(!global_keys_free(&ctx, &held), "{held:?}");
+        }
+
+        // A button that was clicked has the focus too, and is no field.
+        ctx.memory.focused_widget = Some(crusty_gui::id::Id::new("button"));
+        ctx.end_frame();
+        ctx.begin_frame(raw(Modifiers::empty()));
+        assert!(global_keys_free(&ctx, &free));
+
+        ctx.memory.text_focus = true;
+        ctx.end_frame();
+        ctx.begin_frame(raw(Modifiers::empty()));
+        assert!(!global_keys_free(&ctx, &free));
+
+        ctx.memory.text_focus = true;
+        ctx.end_frame();
+        ctx.begin_frame(raw(Modifiers::CTRL));
+        assert!(global_keys_free(&ctx, &free));
+        ctx.end_frame();
     }
 }

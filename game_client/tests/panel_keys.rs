@@ -9,10 +9,6 @@ mod common;
 use common::project::{project, run};
 use common::vulkan_support;
 
-const SHOW_ASSETS: &str = r#"Click(widget: "status/Assets")"#;
-/// It opens over the Hierarchy; beside the Console, both can be seen.
-const PLACE_ASSETS: &str =
-    r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/console"))"#;
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
 const CLICK_THE_DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
 
@@ -25,8 +21,6 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
     run(
         &dir,
         &[
-            SHOW_ASSETS,
-            PLACE_ASSETS,
             CLICK_THE_ASSET,
             CLICK_THE_DUCK,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
@@ -54,8 +48,6 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     run(
         &dir,
         &[
-            SHOW_ASSETS,
-            PLACE_ASSETS,
             r#"Click(widget: "dock/assets/search")"#,
             r#"Type("duck")"#,
             CLICK_THE_ASSET,
@@ -70,4 +62,319 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
             r#"AssertWidget(widget: "dock/assets/items/models|Duck.glb", checked: true)"#,
         ],
     );
+}
+
+const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
+
+/// Docked somewhere else, and with the Console moved to the scene's tabs,
+/// it is still one panel, with one of each tab.
+#[test]
+fn the_bottom_panel_is_found_where_it_was_moved() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-moved-panel", &[]);
+    run(
+        &dir,
+        &[
+            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/viewport:0"))"#,
+            r#"Drag(from: Widget("dock/tabs/profiler"), to: Widget("dock/tabs/hierarchy"))"#,
+            r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/profiler"))"#,
+            CLICK_THE_ASSET,
+            r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/assets", exists: false)"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
+            "AssertNamed",
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
+            "AssertNamed",
+            // The tabs that do not fit beside the Hierarchy do not lie over
+            // the scene's.
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+        ],
+    );
+}
+
+/// With its last tab beside the scene there is no bottom panel, and the key
+/// opens the other two, not a second Console.
+#[test]
+fn showing_the_bottom_panel_makes_no_second_tab() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-one-console", &[]);
+    run(
+        &dir,
+        &[
+            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/viewport:0"))"#,
+            r#"Click(widget: "dock/tabs/assets/close")"#,
+            r#"Click(widget: "dock/tabs/profiler")"#,
+            r#"Click(widget: "dock/tabs/profiler/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/profiler", exists: false)"#,
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/assets")"#,
+            r#"AssertWidget(widget: "dock/tabs/profiler")"#,
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
+            // Two Consoles would share a name.
+            "AssertNamed",
+        ],
+    );
+}
+
+/// A tab that is carried is in no panel, and must not open a second time.
+#[test]
+fn the_panel_does_not_open_while_its_last_tab_is_carried() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-carried", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/tabs/assets/close")"#,
+            r#"Click(widget: "dock/tabs/profiler")"#,
+            r#"Click(widget: "dock/tabs/profiler/close")"#,
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/viewport:0/view"))"#,
+            r#"AssertWidget(widget: "dock/tabs/console", exists: false)"#,
+            HIDE_THE_PANEL,
+            r#"MoveTo(Widget("dock/drop/viewport:0/tabs"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/console", checked: true)"#,
+            "AssertNamed",
+        ],
+    );
+}
+
+/// The panel that comes back covers the row that is being renamed. The rename
+/// goes on when the row is seen again.
+#[test]
+fn showing_the_panel_over_a_rename_does_not_end_it() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-covered-rename", &[]);
+    let entity = |n: u32| {
+        let transform = "(type: \"Transform\", position: (0.0, 0.0, 0.0), \
+             rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))";
+        format!("(name: \"Row {n}\", components: [{transform}]),")
+    };
+    let scene = format!(
+        "(version: \"1.0\", name: \"Rows\", entities: [{}])",
+        (1..=30).map(entity).collect::<String>()
+    );
+    std::fs::write(dir.join("content/scenes/demo.scene"), scene).expect("writable");
+    // In the list only while the panel is hidden.
+    const ROW: &str = "dock/hierarchy/entities/Row 20";
+    run(
+        &dir,
+        &[
+            HIDE_THE_PANEL,
+            &format!("Click(widget: {ROW:?})"),
+            r#"Tap(key: F2)"#,
+            r#"Type("Go")"#,
+            HIDE_THE_PANEL,
+            &format!("AssertWidget(widget: \"{ROW}/rename\", exists: false)"),
+            HIDE_THE_PANEL,
+            &format!("AssertWidget(widget: \"{ROW}/rename\", value: \"Go\")"),
+        ],
+    );
+}
+
+/// A tab that is held down, but not moved yet, would leave a hidden panel.
+#[test]
+fn the_panel_stays_while_one_of_its_tabs_is_held() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-held-tab", &[]);
+    run(
+        &dir,
+        &[
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
+            "MouseUp(Left)",
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/tabs/console", exists: false)"#,
+        ],
+    );
+}
+
+/// Nor does the panel close under a tab that is moved within its bar.
+#[test]
+fn the_panel_stays_while_its_tabs_are_reordered() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-reorder", &[]);
+    run(
+        &dir,
+        &[
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/tabs/profiler"))"#,
+            HIDE_THE_PANEL,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
+            r#"AssertWidget(widget: "dock/tabs/assets")"#,
+        ],
+    );
+}
+
+/// Bound to a bare letter, the key is text while a field is typed in.
+#[test]
+fn a_letter_bound_to_the_panel_is_text_in_a_field() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-letter", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "menu/Edit")"#,
+            r#"Click(widget: "menu/Edit/Keyboard Shortcuts…")"#,
+            r#"Click(widget: "Editor Preferences/search")"#,
+            r#"Type("Bottom Panel")"#,
+            r#"Click(widget: "Editor Preferences/view.toggle_bottom_panel")"#,
+            r#"Tap(key: KeyJ)"#,
+            r#"Tap(key: Escape)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Tap(key: KeyJ)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/search", value: "j")"#,
+            r#"AssertWidget(widget: "dock/tabs/assets")"#,
+            r#"Click(widget: "dock/tabs/assets")"#,
+            r#"Tap(key: KeyJ)"#,
+            r#"AssertWidget(widget: "dock/tabs/assets", exists: false)"#,
+        ],
+    );
+}
+
+/// A field that was reached with Tab gives the keyboard up with its panel.
+#[test]
+fn a_hidden_field_does_not_keep_the_keyboard() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-hidden-field", &[]);
+    let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 6]);
+    steps.extend([
+        r#"Type("Du")"#,
+        r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,
+        HIDE_THE_PANEL,
+        HIDE_THE_PANEL,
+        r#"Type("ck")"#,
+        r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,
+    ]);
+    run(&dir, &steps);
+}
+
+/// The key does nothing behind a dialog, and leaves a name that is being
+/// typed in another panel alone.
+#[test]
+fn hiding_the_panel_does_not_interrupt_other_edits() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-interrupt", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: F2)"#,
+            r#"Type("Go")"#,
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/assets/search", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck/rename")"#,
+            r#"Tap(key: Escape)"#,
+            HIDE_THE_PANEL,
+            CLICK_THE_ASSET,
+            r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel")"#,
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel")"#,
+            r#"Click(widget: "dock/assets/Delete Asset/Cancel")"#,
+            HIDE_THE_PANEL,
+            r#"AssertWidget(widget: "dock/assets/search", exists: false)"#,
+        ],
+    );
+}
+
+/// A cook is filed under the scene file's hash, so it must not be of edits
+/// the file does not have.
+#[test]
+fn an_edited_scene_is_not_cooked() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-cook", &[]);
+    let cook = r#"dock/inspector/Scene/Collision/Cook"#;
+    run(
+        &dir,
+        &[
+            &format!("AssertWidget(widget: {cook:?})"),
+            CLICK_THE_DUCK,
+            r#"Tap(key: KeyD, with: [ControlLeft])"#,
+            r#"Tap(key: Escape)"#,
+            r#"AssertWidget(widget: "dock/inspector/Scene/Gravity/Change…")"#,
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+        ],
+    );
+}
+
+/// A cook replaces its scene's directory. A scene with no file has none, and
+/// must not take the one that holds every other scene's.
+#[test]
+fn a_cook_leaves_the_other_scenes_alone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-cook-others", &[]);
+    let other = dir.join("content/collision/other");
+    std::fs::create_dir_all(&other).expect("writable");
+    std::fs::write(other.join("manifest.ron"), "()").expect("writable");
+    let cook = r#"dock/inspector/Scene/Collision/Cook"#;
+    run(
+        &dir,
+        &[
+            &format!("Click(widget: {cook:?})"),
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+            r#"Click(widget: "dock/new tab")"#,
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/Cook Collision")"#,
+        ],
+    );
+    assert!(dir.join("content/collision/demo/manifest.ron").exists());
+    assert!(other.join("manifest.ron").exists());
+}
+
+/// A cook replaces its directory, and those names stand for a directory that
+/// is not the scene's own; on Windows `demo.` is `demo`.
+#[test]
+fn a_scene_name_cannot_end_in_a_dot() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-dots", &[]);
+    for name in [".", "..", "demo.", "../demo"] {
+        run(
+            &dir,
+            &[
+                r#"Click(widget: "dock/new tab")"#,
+                r#"Tap(key: KeyS, with: [ControlLeft])"#,
+                r#"Tap(key: KeyA, with: [ControlLeft])"#,
+                &format!("Type({name:?})"),
+                r#"AssertWidget(widget: "Save Scene As/Save", enabled: false)"#,
+                r#"Tap(key: Enter)"#,
+            ],
+        );
+        assert!(dir.join("content/scenes/demo.scene").exists());
+        assert!(!dir.join("content/collision").exists());
+    }
 }

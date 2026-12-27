@@ -10,6 +10,7 @@
 //! back into the active slots.
 
 use super::{CommandHistory, Selection};
+use crate::engine::collision::output::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use hecs::Entity;
 use serde::{Deserialize, Serialize};
@@ -72,10 +73,17 @@ impl SaveAsDialog {
     }
 
     /// Content-relative path of the scene file the filename stands for;
-    /// `None` while it is blank.
+    /// `None` while it is blank, names a file outside `scenes/`, or has no
+    /// collision directory of its own ([`collision_dir_rel`]).
     pub fn relative_path(&self) -> Option<String> {
         let name = self.filename.trim();
-        (!name.is_empty()).then(|| format!("scenes/{name}.scene"))
+        let mut parts = name.split(['/', '\\']);
+        let file = parts.next_back()?;
+        // `..` leads out of the folder, also with the dots and spaces after it
+        // that Windows drops.
+        let inside = parts.all(|part| part == "." || !part.ends_with(['.', ' ']));
+        let path = format!("scenes/{name}.scene");
+        (inside && !file.is_empty() && collision_dir_rel(&path).is_some()).then_some(path)
     }
 
     /// The conflict to show; another filename puts it aside.
@@ -185,9 +193,27 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_filename_has_no_path() {
+    fn a_filename_that_is_no_file_in_the_scenes_folder_has_no_path() {
         let mut dialog = SaveAsDialog::new("main");
-        dialog.filename = "  ".to_string();
-        assert_eq!(dialog.relative_path(), None);
+        for bad in [
+            "  ",
+            ".",
+            "..",
+            "demo.",
+            "sub/",
+            "../demo",
+            "..\\demo",
+            "sub/../demo",
+            "sub./demo",
+            ".. /demo",
+        ] {
+            dialog.filename = bad.to_string();
+            assert_eq!(dialog.relative_path(), None, "{bad:?}");
+        }
+        dialog.filename = "sub/a.b".to_string();
+        assert_eq!(
+            dialog.relative_path().as_deref(),
+            Some("scenes/sub/a.b.scene")
+        );
     }
 }

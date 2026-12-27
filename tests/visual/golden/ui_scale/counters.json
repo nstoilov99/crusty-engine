@@ -1,10 +1,10 @@
 [
   {
-    "frame": 54,
+    "frame": 64,
     "counters": {
       "draw_calls": 2,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 121263627,
+      "gpu_memory_bytes": 128001889,
       "has_last_frame": 1,
       "material_changes": 1,
       "shadow_indirect_draws": 1,

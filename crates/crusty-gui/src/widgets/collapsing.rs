@@ -150,7 +150,7 @@ impl CollapsingHeader {
             center,
             font * 0.30,
             (font * 0.12).max(1.5),
-            is_open,
+            crate::widgets::ChevronDirection::disclosure(is_open),
             chev_color,
         );
 
