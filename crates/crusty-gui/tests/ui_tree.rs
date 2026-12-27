@@ -8,7 +8,9 @@
 mod common;
 
 use crusty_gui::context::Ui;
-use crusty_gui::dock::{DockArea, DockNode, DockState, ExternalDrag, is_drop_target};
+use crusty_gui::dock::{
+    DockArea, DockNode, DockResponse, DockState, ExternalDrag, Leaf, is_drop_target,
+};
 use crusty_gui::id::Id;
 use crusty_gui::input::Event;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
@@ -480,6 +482,77 @@ fn a_carried_tab_is_dropped_on_a_target_by_name() {
     assert!(after.find("dock/split/inspector+profiler").is_ok());
     assert!(after.find("dock/profiler/Refresh profiler").is_ok());
     assert!(after.find("dock/ghost/profiler/Refresh profiler").is_err());
+}
+
+/// The strip's tabs are in the row the host gives, take part in a carry there
+/// like any tab bar, and the strip is still a place to drop on when its only
+/// tab is the one that is carried.
+#[test]
+fn a_strip_has_its_tabs_in_a_row_of_its_own() {
+    let mut h = harness_or_skip!([900, 600]);
+    h.ctx.record_ui_tree(true);
+    let screen = h.screen_rect();
+    let row = Rect::from_min_max(screen.min, Pos2::new(screen.max.x, 30.0));
+    let below = Rect::from_min_max(Pos2::new(0.0, 60.0), screen.max);
+    let mut strip = Leaf::new(vec!["doc".to_string()], 0);
+    strip.strip = true;
+    let mut root = DockNode::split_h(0.3, DockNode::leaf("panel"), DockNode::Leaf(strip));
+    let mut state = DockState::default();
+    let mut frame = |events: Vec<Event>, carried: Option<&str>| -> (UiTree, DockResponse) {
+        let mut response = DockResponse::default();
+        h.frame(events, |ui| {
+            let input = &ui.ctx().input;
+            let ext = carried.map(|tab| ExternalDrag {
+                tab_id: tab.to_string(),
+                pointer: input.pointer_pos.unwrap_or(Pos2::new(-1e4, -1e4)),
+                grab: Vec2::ZERO,
+                released: input.pointer_released,
+                force: false,
+                ghost: false,
+            });
+            response = DockArea::new(&mut root, &mut state)
+                .strip(row)
+                .can_join(&|tab, first| (tab == "doc") == (first != "panel"))
+                .external_drag(ext)
+                .show_in(ui, below, |ui, tab| {
+                    ui.button(format!("Refresh {tab}"));
+                });
+        });
+        (h.ctx.ui_tree().expect("recording is on").clone(), response)
+    };
+    let find = |tree: &UiTree, path: &str| tree.find(path).map(|w| (w.rect, w.center()));
+
+    let (tree, response) = frame(Vec::new(), None);
+    let (tab, tab_center) = find(&tree, "dock/tabs/doc").expect("the tab");
+    assert!(row.contains(tab_center) && tab.min.x < 10.0, "{tab:?}");
+    // The panel under it has the room of the tab bar; the other one does not.
+    let (doc, _) = find(&tree, "dock/doc/Refresh doc").expect("its panel");
+    let (panel, away) = find(&tree, "dock/panel/Refresh panel").expect("the panel");
+    assert!(doc.min.y < panel.min.y - 10.0, "{doc:?} {panel:?}");
+    let slots = response.tab_bar_slots;
+    assert_eq!(slots.iter().filter(|s| s.strip).count(), 1);
+
+    // Moved along the row, it stays; off the row, it is torn off.
+    frame(common::click(tab_center), None);
+    let along = Pos2::new(700.0, 15.0);
+    let (_, response) = frame(vec![Event::PointerMoved(along)], None);
+    assert!(response.detached.is_none());
+    let (_, response) = frame(vec![Event::PointerMoved(away)], None);
+    assert!(response.detached.is_some_and(|d| d.tab == "doc"));
+
+    let (tree, _) = frame(Vec::new(), Some("doc"));
+    assert!(tree.find("dock/drop/strip/center").is_ok());
+    assert!(tree.find("dock/drop/panel/east").is_ok());
+    for zone in ["tabs", "center"] {
+        assert!(tree.find(&format!("dock/drop/panel/{zone}")).is_err());
+    }
+    let (_, target) = find(&tree, "dock/drop/strip/tabs").expect("the row");
+    frame(vec![Event::PointerMoved(target)], Some("doc"));
+    let (_, response) = frame(common::release(target), Some("doc"));
+    assert!(response.docked);
+    let (tree, _) = frame(Vec::new(), None);
+    assert_eq!(find(&tree, "dock/tabs/doc").expect("back").0, tab);
+    assert!(tree.find("dock/split/panel+doc").is_ok(), "in its place");
 }
 
 #[test]

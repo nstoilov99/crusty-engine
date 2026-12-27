@@ -43,7 +43,17 @@ pub struct Leaf {
     /// the front ([`DockNode::activate_tab`]) shows it again. Persisted.
     #[cfg_attr(feature = "serde", serde(default))]
     pub collapsed: bool,
+    /// The host draws this leaf's tab bar in a row of its own
+    /// ([`DockArea::strip`](crate::dock::DockArea::strip)). The leaf keeps
+    /// its place when its last tab goes, so the row always has a panel to
+    /// open tabs in. At most one leaf of a tree. Persisted.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub strip: bool,
 }
+
+/// What an empty [`Leaf::strip`] is called where another leaf goes by its
+/// first tab.
+pub const STRIP: &str = "strip";
 
 impl Leaf {
     pub fn new(tabs: Vec<TabId>, active: usize) -> Self {
@@ -52,7 +62,20 @@ impl Leaf {
             active,
             tabs_hidden: false,
             collapsed: false,
+            strip: false,
         }
+    }
+
+    /// The name of the leaf: its first tab, or [`STRIP`] for a strip with no
+    /// tabs. `None` for any other empty leaf.
+    pub(super) fn anchor(&self) -> Option<&str> {
+        let first = self.tabs.first().map(String::as_str);
+        first.or(self.strip.then_some(STRIP))
+    }
+
+    /// True for the leaf that `anchor` or one of its tabs names.
+    pub(super) fn is_called(&self, name: &str) -> bool {
+        self.tabs.iter().any(|t| t == name) || self.anchor() == Some(name)
     }
 
     /// Append `tab` and make it the active tab, unfolding the leaf.

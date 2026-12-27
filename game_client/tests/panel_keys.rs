@@ -137,7 +137,7 @@ fn a_long_prefab_list_scrolls() {
 
 const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
 
-/// Docked somewhere else, and with the Console moved to the scene's tabs,
+/// Docked somewhere else, and with the Console moved to the Inspector's tabs,
 /// it is still one panel, with one of each tab.
 #[test]
 fn the_bottom_panel_is_found_where_it_was_moved() {
@@ -148,48 +148,79 @@ fn the_bottom_panel_is_found_where_it_was_moved() {
     run(
         &dir,
         &[
-            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/viewport:0"))"#,
+            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/inspector"))"#,
             r#"Drag(from: Widget("dock/tabs/profiler"), to: Widget("dock/tabs/hierarchy"))"#,
             r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/profiler"))"#,
             CLICK_THE_ASSET,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             HIDE_THE_PANEL,
             r#"AssertWidget(widget: "dock/tabs/assets", exists: false)"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
             "AssertNamed",
             HIDE_THE_PANEL,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             "AssertNamed",
             // The tabs that do not fit beside the Hierarchy do not lie over
-            // the scene's.
-            r#"Click(widget: "dock/tabs/viewport:0")"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            // the scene's tools.
+            r#"Click(widget: "dock/viewport:0/translate")"#,
+            r#"AssertWidget(widget: "dock/viewport:0/translate", checked: true)"#,
         ],
     );
 }
 
-/// With its last tab beside the scene there is no bottom panel, and the key
-/// opens the other two, not a second Console.
+/// The row over the window holds documents only: a side panel can be docked
+/// beside the scene, not among its tabs.
 #[test]
-fn showing_the_bottom_panel_makes_no_second_tab() {
+fn a_side_panel_does_not_join_the_document_tabs() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("keys-one-console", &[]);
+    let dir = project("keys-panel-beside", &[]);
     run(
         &dir,
         &[
-            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/viewport:0"))"#,
-            r#"Click(widget: "dock/tabs/assets/close")"#,
-            r#"Click(widget: "dock/tabs/profiler")"#,
-            r#"Click(widget: "dock/tabs/profiler/close")"#,
-            r#"AssertWidget(widget: "dock/tabs/profiler", exists: false)"#,
-            HIDE_THE_PANEL,
-            r#"AssertWidget(widget: "dock/tabs/assets")"#,
-            r#"AssertWidget(widget: "dock/tabs/profiler")"#,
-            r#"AssertWidget(widget: "dock/tabs/console")"#,
-            // Two Consoles would share a name.
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/viewport:0/view"))"#,
+            r#"AssertWidget(widget: "dock/drop/viewport:0/tabs", exists: false)"#,
+            r#"AssertWidget(widget: "dock/drop/viewport:0/center", exists: false)"#,
+            r#"MoveTo(Widget("dock/drop/viewport:0/south"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/viewport:0+console")"#,
             "AssertNamed",
+        ],
+    );
+}
+
+/// The only scene, picked up by accident: the row and its place in the window
+/// wait for it.
+#[test]
+fn the_only_scene_goes_back_to_its_place() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-only-scene", &[]);
+    run(
+        &dir,
+        &[
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", exists: false)"#,
+            "AssertNamed",
+            r#"MoveTo(Widget("dock/drop/strip/tabs"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/hierarchy+viewport:0")"#,
+            r#"AssertWidget(widget: "dock/split/viewport:0+inspector")"#,
+            // Let go over nothing, it goes back by itself.
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/hierarchy+viewport:0")"#,
+            r#"AssertWidget(widget: "dock/split/viewport:0+inspector")"#,
+            CLICK_THE_DUCK,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
         ],
     );
 }
@@ -212,7 +243,7 @@ fn the_panel_does_not_open_while_its_last_tab_is_carried() {
             r#"MoveTo(Widget("dock/viewport:0/view"))"#,
             r#"AssertWidget(widget: "dock/tabs/console", exists: false)"#,
             HIDE_THE_PANEL,
-            r#"MoveTo(Widget("dock/drop/viewport:0/tabs"))"#,
+            r#"MoveTo(Widget("dock/drop/inspector/tabs"))"#,
             "MouseUp(Left)",
             r#"AssertWidget(widget: "dock/tabs/console", checked: true)"#,
             "AssertNamed",

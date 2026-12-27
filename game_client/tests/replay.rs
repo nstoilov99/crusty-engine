@@ -774,7 +774,7 @@ mod editor {
         }
         let tree = dump(
             "walk-input-settings",
-            "34",
+            "37",
             Some(
                 "(steps: [
                 // Room for both lists.
@@ -785,8 +785,10 @@ mod editor {
                 (frame: 20, do: AssertNamed),
                 (frame: 21, do: Click(widget: \"dock/input_settings/Actions/move\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 27, do: Click(widget: \"dock/input_settings/Mapping Contexts/global/entry 1\")),
-                (frame: 32, do: AssertNamed),
+                (frame: 27, do: MoveTo(Widget(\"dock/input_settings/Mapping Contexts/global\"))),
+                (frame: 28, do: Scroll(-20)),
+                (frame: 30, do: Click(widget: \"dock/input_settings/Mapping Contexts/global/entry 1\")),
+                (frame: 35, do: AssertNamed),
             ])",
             ),
         );
@@ -964,14 +966,17 @@ mod editor {
                 (frame: 8, do: AssertNamed),
                 (frame: 8, do: AssertWidget(widget: \"dock/tabs/console/context/Close\")),
                 (frame: 9, do: Tap(key: Escape)),
-                // Without the bottom panel every row of the Hierarchy is in view.
+                // Without the bottom panel nearly every row of the Hierarchy is
+                // in view.
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
                 (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode\")),
                 (frame: 27, do: Tap(key: Escape)),
-                (frame: 30, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
-                (frame: 34, do: Tap(key: F2)),
+                (frame: 28, do: MoveTo(Widget(\"dock/hierarchy/entities/Floor\"))),
+                (frame: 29, do: Scroll(-20)),
+                (frame: 31, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+                (frame: 35, do: Tap(key: F2)),
                 (frame: 39, do: AssertNamed),
                 (frame: 39, do: AssertWidget(widget: \"dock/hierarchy/entities/Sun/rename\", value: \"Sun\")),
                 (frame: 40, do: Tap(key: Escape)),
@@ -1034,7 +1039,8 @@ mod editor {
             *frame += 1;
         };
         let mut steps = String::from(
-            // Without the bottom panel every row of the Hierarchy is in view.
+            // Without the bottom panel one scroll shows the rest of the
+            // Hierarchy.
             "(frame: 0, do: Tap(key: Space, with: [ControlLeft])),
              (frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
              (frame: 8, do: AssertNamed),
@@ -1042,11 +1048,11 @@ mod editor {
              (frame: 15, do: AssertNamed),
              (frame: 15, do: AssertWidget(widget: \"dock/inspector/Mesh Renderer/Mesh/__primitive__|Cube\", checked: true)),
              (frame: 16, do: Tap(key: Escape)),
-             (frame: 19, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+             (frame: 17, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
+             (frame: 18, do: Scroll(-20)),
+             (frame: 20, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
              (frame: 24, do: AssertNamed),
              (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
-             (frame: 24, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
-             (frame: 25, do: Scroll(-20)),
              (frame: 27, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
              (frame: 32, do: AssertNamed),",
         );

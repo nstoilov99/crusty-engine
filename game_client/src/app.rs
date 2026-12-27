@@ -2917,12 +2917,20 @@ impl App {
         } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
-        let crusty_toolbar_rect = CRect::from_min_max(
+        // The document tabs, over everything that belongs to the open one.
+        self.editor.ui.crusty_dock.settle();
+        let crusty_strip_rect = CRect::from_min_max(
             CPos2::new(0.0, crusty_menu_bar_rect.max.y),
             CPos2::new(
                 screen_w,
-                crusty_menu_bar_rect.max.y
-                    + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
+                crusty_menu_bar_rect.max.y + self.editor.ui.crusty_dock.strip_height(),
+            ),
+        );
+        let crusty_toolbar_rect = CRect::from_min_max(
+            CPos2::new(0.0, crusty_strip_rect.max.y),
+            CPos2::new(
+                screen_w,
+                crusty_strip_rect.max.y + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
             ),
         );
         let crusty_status_bar_rect = CRect::from_min_max(
@@ -4315,7 +4323,9 @@ impl App {
                         .titles(&titles)
                         .show_close_buttons(true)
                         .min_tab_width(120.0)
-                        .tab_bar_height(30.0)
+                        .tab_bar_height(dock_crusty::TAB_BAR_H)
+                        .strip(crusty_strip_rect)
+                        .can_join(&dock_crusty::can_join)
                         .dirty_tabs(&dirty_tabs, theme.palette.status.warning)
                         .min_panel_width(&dock_crusty::min_panel_width)
                         .external_drag(ext)
@@ -4648,13 +4658,9 @@ impl App {
                             }
                         });
 
-                // "+" new-scene button after the viewport tab strip (same
-                // deferred path as the crusty menu's New Scene).
-                if let Some(slot) = resp
-                    .tab_bar_slots
-                    .iter()
-                    .find(|s| dock_crusty::is_scene_id(&s.anchor))
-                {
+                // "+" new-scene button after the document tabs (same deferred
+                // path as the crusty menu's New Scene).
+                if let Some(slot) = resp.tab_bar_slots.iter().find(|s| s.strip) {
                     if dock_crusty::new_tab_button(ui, slot) {
                         crusty_menu_action = MenuAction::NewScene;
                     }
@@ -4695,7 +4701,7 @@ impl App {
                     if let Some(tab) = dock_drag.take() {
                         if dock_crusty::is_scene_id(&tab) {
                             // Viewports render only in the main window.
-                            crusty_dock.tree.add_tab(tab);
+                            dock_crusty::redock_tab(&mut crusty_dock.tree, tab);
                         } else if headless {
                             // A float is an OS window, and there is none to
                             // make: say so, where the next step would only
@@ -4704,7 +4710,7 @@ impl App {
                                 "tab '{tab}' was dropped outside every dock target; \
                                  a headless run has no float windows"
                             ));
-                            crusty_dock.tree.add_tab(tab);
+                            dock_crusty::redock_tab(&mut crusty_dock.tree, tab);
                         } else {
                             pending_floats.push(
                                 rust_engine::engine::editor::crusty_window::CrustyWindowRequest {
