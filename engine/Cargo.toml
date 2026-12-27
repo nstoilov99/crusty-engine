@@ -98,7 +98,8 @@ arboard = { version = "3.4", optional = true }
 
 # Audio engine
 # The defaults without `cpal-realtime-dbus`, which needs the D-Bus development
-# files on Linux. `cpal-realtime` raises the audio thread's priority on Windows.
+# files on Linux. `cpal-realtime` raises the audio thread's priority on Windows,
+# which cpal 0.17 did without a feature.
 kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal-realtime", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
 
 # Gamepad input

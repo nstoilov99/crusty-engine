@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 failed=0
 for lock in Cargo.lock server/{game_module,idc_check/sender,idc_check/receiver}/Cargo.lock; do
   echo "==> $lock"
-  # An advisory that is ignored for one lockfile is not in every other.
+  # `--allow`: no warnings for `idc_check`, which has no `heapless` to ignore.
   cargo deny --locked --all-features --manifest-path "${lock%.lock}.toml" \
     --config "$PWD/deny.toml" check --allow advisory-not-detected advisories || failed=1
 done

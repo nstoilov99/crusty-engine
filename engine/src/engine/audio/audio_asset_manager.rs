@@ -109,6 +109,8 @@ mod tests {
         assert_eq!(mgr.cache_size(), 0);
     }
 
+    /// Holds the decoder that Kira's features in `Cargo.toml` choose. The numbers
+    /// are the file's own: 42 frames of 1152 samples.
     #[test]
     fn an_mp3_is_decoded_whole() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/sounds/gold.mp3");
