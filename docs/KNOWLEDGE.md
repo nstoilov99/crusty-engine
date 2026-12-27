@@ -375,11 +375,13 @@ Gotchas:
 - **A panel's minimum width beats its stored split.** `dock_crusty::min_panel_width` keeps the
   Inspector and the graph Details at 280 px while their neighbours have room; the stored ratio is
   not changed, so a wider window gives the user's own split back.
-- **The document strip is the leaf marked `Leaf::strip`.** It stays in the tree without tabs, so the
-  only scene can be carried off and brought back to its place; with another document docked, `settle`
-  drops the empty one and marks that leaf. Only a tree from before the mark is searched for the leaf
-  with the most documents. The row's height is `strip_height()`: 0 while its tabs are hidden, and
-  then the leaf has the corner triangle, as any leaf.
+- **The document strip is the leaf marked `Leaf::strip`**, and `strip_leaf` is only that. It stays in
+  the tree without tabs, so the only scene can be carried off and brought back to its place. The
+  search for the leaf with the most documents is in `settle_strip` alone: a strip left without tabs
+  beside a document, or a tree from before there was a mark, gets the mark where the documents are.
+  `active_document` looks the same way before the next settle, so closing a scene shows the one in
+  front of the rest. The row's height is `strip_height()`: 0 while its tabs are hidden, and then the
+  leaf has the corner triangle, as any leaf.
 - **Profile gate vs preview gate.** `profile_of` uses `GraphDomain::is_animation_family` (machine
   *and* embedded rule graphs get the AnimGraph layout); `anim_preview_body` needs `is_animation`
   (the machine), so a focused rule graph shows the Preview panel with "Not an animation graph".

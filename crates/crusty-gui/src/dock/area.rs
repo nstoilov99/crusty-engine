@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
-use crate::dock::tree::{DockNode, Leaf, Split, SplitDirection, TabId};
+use crate::dock::tree::{DockNode, DropTarget, Leaf, Split, SplitDirection, TabId};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, scale_alpha};
@@ -54,7 +54,7 @@ struct DragState {
 
 #[derive(Clone)]
 struct DropCandidate {
-    target_anchor: TabId,
+    target: DropTarget,
     target_rect: Rect,
     /// `None` = pointer is over the panel but not over any specific
     /// compass button or its tab bar. Compass still renders so the user
@@ -371,6 +371,8 @@ impl<'a> DockArea<'a> {
         if self.root.is_collapsed() {
             self.root.expand_all();
         }
+        // Two strips would share one row.
+        self.root.keep_one_strip();
 
         let opts = LayoutOpts {
             titles: self.titles,
@@ -449,7 +451,7 @@ impl<'a> DockArea<'a> {
                 record_drop_targets(ctx, self.root, rect, &ext.tab_id, &opts);
             }
             if let Some((leaf, leaf_rect)) = locate_leaf(self.root, rect, ext.pointer, &opts)
-                && let Some(anchor) = leaf.anchor().map(str::to_string)
+                && let Some(target) = leaf.drop_target()
             {
                 // Drop semantics, with the full compass visible:
                 //   • tab bar        → dock as a tab next to the others
@@ -479,7 +481,7 @@ impl<'a> DockArea<'a> {
                     tab_drop_index(leaf, tab_bar_rect, ext.pointer.x, text, font, &opts)
                 });
                 let candidate = DropCandidate {
-                    target_anchor: anchor,
+                    target,
                     target_rect: leaf_rect,
                     zone: vis_zone,
                     joins,
@@ -519,8 +521,7 @@ impl<'a> DockArea<'a> {
                     // One that was opened here while it was carried stays the
                     // only one: a tab's id is the name of its widgets.
                     if !self.root.activate_tab(&ext.tab_id) {
-                        let anchor = &candidate.target_anchor;
-                        insert_at(self.root, anchor, &ext.tab_id, zone, index);
+                        insert_at(self.root, &candidate.target, &ext.tab_id, zone, index);
                     }
                     response.docked = true;
                     // In front of the other tabs. One that is docked beside
@@ -661,9 +662,10 @@ fn record_drop_targets(
         }
         DockNode::Leaf(leaf) => leaf,
     };
-    let Some(anchor) = leaf.anchor() else {
+    let Some(target) = leaf.drop_target() else {
         return;
     };
+    let anchor = target.name();
     let joins = opts.joins(carried, leaf);
     let bar = opts.tab_bar(leaf, rect);
     let below = match opts.strip_of(leaf) {
@@ -806,8 +808,9 @@ fn show_leaf<F>(
         );
         ctx.paint.push(PaintCmd::PopClip);
         // Where the tabs end, so the host can place trailing widgets (e.g. a
-        // "+" new-tab button) in the leftover bar space.
-        if leaf.anchor().is_some() {
+        // "+" new-tab button) in the leftover bar space. Only a strip has a
+        // bar without tabs.
+        if !leaf.tabs.is_empty() || leaf.strip {
             response.tab_bar_slots.push(TabBarSlot {
                 anchor: leaf.tabs.first().cloned(),
                 strip: leaf.strip,
@@ -1598,18 +1601,18 @@ fn collapse_to(node: &mut DockNode, first_emptied: bool) {
     }
 }
 
-/// Find the leaf that contains `anchor` and insert `dragged` according
-/// to `zone` (Center = add to its tabs; N/S/E/W = create a new Split).
+/// Find the leaf `target` names and insert `dragged` according to `zone`
+/// (Center = add to its tabs; N/S/E/W = create a new Split).
 fn insert_at(
     node: &mut DockNode,
-    anchor: &str,
+    target: &DropTarget,
     dragged: &str,
     zone: DropZone,
     at: Option<usize>,
 ) -> bool {
     match node {
         DockNode::Leaf(leaf) => {
-            if leaf.is_called(anchor) {
+            if leaf.is_target(target) {
                 apply_zone(node, dragged, zone, at);
                 true
             } else {
@@ -1620,13 +1623,13 @@ fn insert_at(
             // recurse first
             {
                 if let DockNode::Split(s) = node
-                    && insert_at(&mut s.first, anchor, dragged, zone, at)
+                    && insert_at(&mut s.first, target, dragged, zone, at)
                 {
                     return true;
                 }
             }
             if let DockNode::Split(s) = node {
-                insert_at(&mut s.second, anchor, dragged, zone, at)
+                insert_at(&mut s.second, target, dragged, zone, at)
             } else {
                 false
             }

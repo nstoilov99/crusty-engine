@@ -46,15 +46,32 @@ pub struct Leaf {
     /// The host draws this leaf's tab bar in a row of its own
     /// ([`DockArea::strip`](crate::dock::DockArea::strip)). The leaf keeps
     /// its place when its last tab goes, so the row always has a panel to
-    /// open tabs in. At most one leaf of a tree. Persisted.
+    /// open tabs in. At most one leaf of a tree:
+    /// [`DockArea::show`](crate::dock::DockArea::show) keeps the first mark in
+    /// traversal order and clears any other. Persisted.
     #[cfg_attr(feature = "serde", serde(default))]
     pub strip: bool,
 }
 
-/// What an empty [`Leaf::strip`] is called where another leaf goes by its
-/// first tab: in the drop-target path (`dock/drop/strip`) and in
-/// [`Leaf::is_called`]. Never shown to a host as a tab id.
-pub(super) const STRIP: &str = "strip";
+/// The leaf a carried tab is dropped in: the one holding a tab, or the strip
+/// while it has no tabs. In the drop-target path (`dock/drop/<name>/…`) a
+/// leaf goes by its first tab and the strip without tabs by `strip`; that is
+/// the only place the word stands for the leaf.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum DropTarget {
+    Tab(TabId),
+    Strip,
+}
+
+impl DropTarget {
+    /// The segment of the drop-target path.
+    pub(super) fn name(&self) -> &str {
+        match self {
+            DropTarget::Tab(tab) => tab,
+            DropTarget::Strip => "strip",
+        }
+    }
+}
 
 impl Leaf {
     pub fn new(tabs: Vec<TabId>, active: usize) -> Self {
@@ -67,16 +84,22 @@ impl Leaf {
         }
     }
 
-    /// The name of the leaf: its first tab, or [`STRIP`] for a strip with no
-    /// tabs. `None` for any other empty leaf.
-    pub(super) fn anchor(&self) -> Option<&str> {
-        let first = self.tabs.first().map(String::as_str);
-        first.or(self.strip.then_some(STRIP))
+    /// What a drop in this leaf targets. `None` for an empty leaf that is not
+    /// the strip.
+    pub(super) fn drop_target(&self) -> Option<DropTarget> {
+        match self.tabs.first() {
+            Some(tab) => Some(DropTarget::Tab(tab.clone())),
+            None => self.strip.then_some(DropTarget::Strip),
+        }
     }
 
-    /// True for the leaf that `anchor` or one of its tabs names.
-    pub(super) fn is_called(&self, name: &str) -> bool {
-        self.tabs.iter().any(|t| t == name) || self.anchor() == Some(name)
+    /// True for the leaf `target` names: the one holding the tab, or the
+    /// strip.
+    pub(super) fn is_target(&self, target: &DropTarget) -> bool {
+        match target {
+            DropTarget::Tab(tab) => self.tabs.contains(tab),
+            DropTarget::Strip => self.strip,
+        }
     }
 
     /// Append `tab` and make it the active tab, unfolding the leaf.
@@ -228,6 +251,24 @@ impl DockNode {
         *self = std::mem::replace(survivor, DockNode::tabs([]));
     }
 
+    /// Keep the rule on [`Leaf::strip`]: the first marked leaf in traversal
+    /// order is the strip, and the mark comes off any other.
+    pub(super) fn keep_one_strip(&mut self) {
+        fn walk(node: &mut DockNode, found: &mut bool) {
+            match node {
+                DockNode::Leaf(leaf) => {
+                    leaf.strip &= !*found;
+                    *found |= leaf.strip;
+                }
+                DockNode::Split(split) => {
+                    walk(&mut split.first, found);
+                    walk(&mut split.second, found);
+                }
+            }
+        }
+        walk(self, &mut false);
+    }
+
     /// True when nothing under this node takes any space.
     pub fn is_collapsed(&self) -> bool {
         match self {
@@ -315,6 +356,41 @@ mod prune_tests {
         let mut tree = DockNode::split_h(0.5, DockNode::tabs([]), DockNode::tabs([]));
         tree.prune_empty_leaves();
         assert!(tree.is_empty_leaf());
+    }
+
+    #[test]
+    fn only_the_first_mark_stays() {
+        let marked = |tab: &str| {
+            let mut leaf = Leaf::new(vec![tab.into()], 0);
+            leaf.strip = true;
+            DockNode::Leaf(leaf)
+        };
+        let mut tree = DockNode::split_h(
+            0.5,
+            DockNode::leaf("a"),
+            DockNode::split_v(0.5, marked("b"), marked("c")),
+        );
+        tree.keep_one_strip();
+        let DockNode::Split(split) = &tree else {
+            unreachable!("the tree keeps its shape")
+        };
+        let DockNode::Split(inner) = &*split.second else {
+            unreachable!("the tree keeps its shape")
+        };
+        assert!(matches!(&*inner.first, DockNode::Leaf(leaf) if leaf.strip));
+        assert!(matches!(&*inner.second, DockNode::Leaf(leaf) if !leaf.strip));
+    }
+
+    #[test]
+    fn the_strip_without_tabs_is_a_drop_target_of_its_own() {
+        let mut strip = Leaf::new(vec![], 0);
+        strip.strip = true;
+        let named = Leaf::new(vec!["strip".into()], 0);
+        assert_eq!(strip.drop_target(), Some(DropTarget::Strip));
+        assert_eq!(named.drop_target(), Some(DropTarget::Tab("strip".into())));
+        assert!(!named.is_target(&DropTarget::Strip));
+        assert!(!strip.is_target(&DropTarget::Tab("strip".into())));
+        assert_eq!(Leaf::new(vec![], 0).drop_target(), None);
     }
 }
 

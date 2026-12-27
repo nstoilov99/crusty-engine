@@ -362,6 +362,7 @@ impl CrustyDockLayout {
     /// document tab (and the focused one in front), the other profiles and
     /// the play settings (they only share the file, not the "layout" concept).
     pub fn reset(&mut self) {
+        settle_strip(&mut self.tree);
         let docs = document_tabs(&self.tree);
         let focus = self.state.focused_tab.take().filter(|t| docs.contains(t));
         self.tree = default_tree(self.active);
@@ -414,9 +415,14 @@ impl CrustyDockLayout {
         self.active = to;
     }
 
-    /// The document strip's front tab.
+    /// The document strip's front tab. Between a close and the next
+    /// [`settle`](Self::settle) the strip may have just lost its last tab
+    /// while a document is docked beside it: then the front tab of the leaf
+    /// that is about to become the strip, so closing a scene shows that one.
     pub fn active_document(&self) -> Option<String> {
-        let leaf = strip_leaf(&self.tree)?;
+        let mut leaves = Vec::new();
+        collect_leaves(&self.tree, &mut leaves);
+        let leaf = leaves[next_strip_index(&leaves)?];
         leaf.tabs.get(leaf.active).cloned()
     }
 
@@ -624,13 +630,19 @@ fn leaf_mut<'a>(node: &'a mut DockNode, index: &mut usize) -> Option<&'a mut Lea
     }
 }
 
-/// The live tree's document strip: the leaf marked as it. When that one has
-/// no tabs, or a tree from before there was a mark has none, the leaf holding
-/// the most document tabs (ties → first in traversal order). `None` when there
-/// is no mark and no document.
-fn strip_leaf_index(tree: &DockNode) -> Option<usize> {
-    let mut leaves = Vec::new();
-    collect_leaves(tree, &mut leaves);
+/// The live tree's document strip: the leaf marked `Leaf::strip`, which
+/// [`settle_strip`] keeps single.
+fn strip_leaf_index(leaves: &[&Leaf]) -> Option<usize> {
+    leaves.iter().position(|leaf| leaf.strip)
+}
+
+/// The leaf that [`settle_strip`] marks next: the strip while it has tabs;
+/// otherwise the leaf holding the most document tabs (ties → first in
+/// traversal order), so that a strip left without tabs beside a document, or
+/// a tree from before there was a mark, gets the mark where the documents
+/// are; otherwise the strip without tabs. `None` when there is no mark and
+/// no document.
+fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
     let most_documents = || {
         let documents = |leaf: &Leaf| leaf.tabs.iter().filter(|t| is_document_id(t)).count();
         let counts = leaves.iter().map(|leaf| documents(leaf)).enumerate();
@@ -638,25 +650,27 @@ fn strip_leaf_index(tree: &DockNode) -> Option<usize> {
         let most = counts.filter(|(_, n)| *n > 0).rev().max_by_key(|(_, n)| *n);
         most.map(|(i, _)| i)
     };
-    let with_tabs = |leaf: &&Leaf| leaf.strip && !leaf.tabs.is_empty();
-    let marked = leaves.iter().position(with_tabs).or_else(most_documents);
-    marked.or_else(|| leaves.iter().position(|leaf| leaf.strip))
+    let marked = strip_leaf_index(leaves);
+    let with_tabs = marked.filter(|&i| !leaves[i].tabs.is_empty());
+    with_tabs.or_else(most_documents).or(marked)
 }
 
 fn strip_leaf(tree: &DockNode) -> Option<&Leaf> {
     let mut leaves = Vec::new();
     collect_leaves(tree, &mut leaves);
-    strip_leaf_index(tree).map(|i| leaves[i])
+    strip_leaf_index(&leaves).map(|i| leaves[i])
 }
 
 fn strip_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
-    let mut index = strip_leaf_index(tree)?;
+    let mut leaves = Vec::new();
+    collect_leaves(tree, &mut leaves);
+    let mut index = strip_leaf_index(&leaves)?;
     leaf_mut(tree, &mut index)
 }
 
-/// Mark the document strip, and only that. Another leaf that is empty goes,
-/// also a strip that was left without tabs beside one with documents. A tree
-/// with no document and no strip gets one.
+/// Mark the document strip ([`next_strip_index`]), and only that. Another
+/// leaf that is empty goes, also a strip that was left without tabs beside
+/// one with documents. A tree with no document and no strip gets one.
 fn settle_strip(tree: &mut DockNode) {
     fn mark(node: &mut DockNode, leaves_before_strip: &mut Option<usize>) {
         match node {
@@ -670,7 +684,9 @@ fn settle_strip(tree: &mut DockNode) {
             }
         }
     }
-    let mut index = strip_leaf_index(tree);
+    let mut leaves = Vec::new();
+    collect_leaves(tree, &mut leaves);
+    let mut index = next_strip_index(&leaves);
     let found = index.is_some();
     mark(tree, &mut index);
     tree.prune_empty_leaves();
@@ -735,7 +751,7 @@ fn split_off(tree: &mut DockNode, new: DockNode, split: fn(DockNode, DockNode) -
 pub fn document_tabs(tree: &DockNode) -> Vec<String> {
     let mut leaves = Vec::new();
     collect_leaves(tree, &mut leaves);
-    let strip = strip_leaf_index(tree);
+    let strip = strip_leaf_index(&leaves);
     fn docs_of(leaf: &Leaf) -> Vec<String> {
         leaf.tabs
             .iter()
@@ -780,8 +796,8 @@ fn push_panel(tree: &mut DockNode, id: String) {
 /// and every document tab is removed (empty leaves collapse). Returns the
 /// document tabs in [`document_tabs`] order.
 fn detach_documents(tree: &mut DockNode) -> Vec<String> {
-    let docs = document_tabs(tree);
     settle_strip(tree);
+    let docs = document_tabs(tree);
     if let Some(leaf) = strip_leaf_mut(tree) {
         leaf.tabs.push(DOCUMENTS_TAB.to_string());
     }
