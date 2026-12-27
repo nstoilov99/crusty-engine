@@ -152,8 +152,9 @@ pub fn resolve_materials(
     let mut paths = BTreeSet::new();
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.material_paths.iter();
-        for path in materials.filter(|p| !p.is_empty() && !store.is_current(p)) {
-            if !paths.contains(path) {
+        for path in materials.filter(|p| !p.is_empty()) {
+            store.remember(path);
+            if !store.is_current(path) && !paths.contains(path) {
                 paths.insert(path.clone());
             }
         }
@@ -321,15 +322,9 @@ mod material_tests {
         };
         let asset_manager = AssetManager::new(&renderer.gpu);
         let view = || {
-            use rust_engine::engine::rendering::rendering_3d::material as m;
-            m::create_default_texture_with_format(
-                renderer.gpu.memory_allocator.clone(),
-                renderer.gpu.command_buffer_allocator.clone(),
-                renderer.gpu.queue.clone(),
-                [255; 4],
-                vulkano::format::Format::R8G8B8A8_UNORM,
-            )
-            .expect("a texture")
+            use rust_engine::engine::rendering::rendering_3d::material::solid_texture;
+            let format = vulkano::format::Format::R8G8B8A8_UNORM;
+            solid_texture(&renderer.gpu, [255; 4], format).expect("a texture")
         };
         let fallback = Material {
             albedo: view(),

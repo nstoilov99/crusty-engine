@@ -3,12 +3,10 @@
 
 use crate::engine::assets::asset_source::content_key;
 use crate::engine::rendering::common::gpu_context::GpuContext;
-use crate::engine::rendering::common::GpuAllocator;
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
-use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::descriptor_set::allocator::{
     StandardDescriptorSetAllocator, StandardDescriptorSetAllocatorCreateInfo,
 };
@@ -17,7 +15,7 @@ use vulkano::descriptor_set::layout::{
     DescriptorSetLayoutCreateInfo, DescriptorType,
 };
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
-use vulkano::device::{Device, Queue};
+use vulkano::device::Device;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
@@ -95,15 +93,7 @@ impl Material {
     /// those another material lacks.
     fn fallback(gpu: &GpuContext) -> Result<Self, Box<dyn Error>> {
         use vulkano::format::Format;
-        let texture = |color, format| {
-            create_default_texture_with_format(
-                gpu.memory_allocator.clone(),
-                gpu.command_buffer_allocator.clone(),
-                gpu.queue.clone(),
-                color,
-                format,
-            )
-        };
+        let texture = |color, format| solid_texture(gpu, color, format);
         Ok(Self {
             // A color is decoded, the others are data.
             albedo: texture(DEFAULT_ALBEDO_RGBA, Format::R8G8B8A8_SRGB)?,
@@ -256,6 +246,8 @@ pub struct MaterialStore {
     /// By the [`content_key`] of the path, so that a material has one identity
     /// however a scene spells its path.
     by_path: HashMap<String, Loaded>,
+    /// The key of each spelling that is not the key itself.
+    keys: HashMap<String, String>,
     /// By index. The first is the fallback.
     materials: Vec<Material>,
     table: Arc<MaterialTable>,
@@ -293,6 +285,7 @@ impl MaterialStore {
             table: builder.build(&materials)?.0,
             builder,
             by_path: HashMap::new(),
+            keys: HashMap::new(),
             materials,
             changed: false,
         })
@@ -303,12 +296,22 @@ impl MaterialStore {
         &self.materials[0]
     }
 
-    /// What was loaded for `path`, however it is spelled. Most paths are their
-    /// own key, so the first lookup does not allocate: a draw asks every frame.
+    /// What was loaded for `path`, however it is spelled.
     fn loaded(&self, path: &str) -> Option<&Loaded> {
         self.by_path
             .get(path)
-            .or_else(|| self.by_path.get(&content_key(path)))
+            .or_else(|| match self.keys.get(path) {
+                Some(key) => self.by_path.get(key),
+                None => self.by_path.get(&content_key(path)),
+            })
+    }
+
+    /// Keeps the key of this spelling. Every instance asks for its material in
+    /// every frame, and working out the key allocates.
+    pub fn remember(&mut self, path: &str) {
+        if !self.by_path.contains_key(path) && !self.keys.contains_key(path) {
+            self.keys.insert(path.to_owned(), content_key(path));
+        }
     }
 
     /// Loaded, and none of its files has changed since.
@@ -403,13 +406,11 @@ impl MaterialStore {
 /// Creates a 1×1 solid-color texture. `R8G8B8A8_SRGB` for colors, and
 /// `R8G8B8A8_UNORM` for data (normals, metallic-roughness, AO), which must not
 /// be decoded.
-pub fn create_default_texture_with_format(
-    allocator: Arc<GpuAllocator>,
-    command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
-    queue: Arc<Queue>,
+pub fn solid_texture(
+    gpu: &GpuContext,
     color: [u8; 4],
     format: vulkano::format::Format,
-) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
+) -> Result<Arc<ImageView>, Box<dyn Error>> {
     use vulkano::command_buffer::{
         AutoCommandBufferBuilder, CopyBufferToImageInfo, PrimaryCommandBufferAbstract,
     };
@@ -417,7 +418,7 @@ pub fn create_default_texture_with_format(
     use vulkano::sync::GpuFuture;
 
     let image = Image::new(
-        allocator.clone(),
+        gpu.memory_allocator.clone(),
         ImageCreateInfo {
             image_type: ImageType::Dim2d,
             format,
@@ -432,7 +433,7 @@ pub fn create_default_texture_with_format(
     )?;
 
     let staging = Buffer::from_iter(
-        allocator,
+        gpu.memory_allocator.clone(),
         BufferCreateInfo {
             usage: BufferUsage::TRANSFER_SRC,
             ..Default::default()
@@ -445,14 +446,14 @@ pub fn create_default_texture_with_format(
     )?;
 
     let mut builder = AutoCommandBufferBuilder::primary(
-        command_buffer_allocator,
-        queue.queue_family_index(),
+        gpu.command_buffer_allocator.clone(),
+        gpu.queue.queue_family_index(),
         vulkano::command_buffer::CommandBufferUsage::OneTimeSubmit,
     )?;
     builder.copy_buffer_to_image(CopyBufferToImageInfo::buffer_image(staging, image.clone()))?;
     builder
         .build()?
-        .execute(queue)?
+        .execute(gpu.queue.clone())?
         .then_signal_fence_and_flush()?
         .wait(None)?;
 
@@ -584,7 +585,13 @@ mod tests {
         store.update().expect("a table");
         assert_eq!(store.materials.len(), 2, "one material");
         assert_eq!(store.index("walls/brick.material"), Some(1));
-        assert!(store.is_current("walls\\brick.material"));
+        for _ in 0..2 {
+            assert!(store.is_current("walls\\brick.material"));
+            assert_eq!(store.index("walls\\brick.material"), Some(1));
+            store.remember("walls\\brick.material");
+        }
+        store.remember("walls/brick.material");
+        assert_eq!(store.keys.len(), 1, "a key needs no other");
         assert_eq!(store.materials[1].roughness_factor, 0.2);
     }
 }
