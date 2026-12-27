@@ -520,7 +520,13 @@ impl RenderThread {
                     // Acquire swapchain image
                     {
                         crate::profile_scope!("acquire_image");
-                        match acquire_next_image(transfer.swapchain.clone(), None) {
+                        // With a timeout: the main thread waits for this frame's
+                        // ring slot without one (`PaletteRingSync::wait_done`),
+                        // and a hidden window can hold the acquire for as long
+                        // as it is hidden. Past it, the frame is skipped and its
+                        // slot released by the guard.
+                        let timeout = Some(std::time::Duration::from_millis(500));
+                        match acquire_next_image(transfer.swapchain.clone(), timeout) {
                             Ok((idx, suboptimal, future)) => {
                                 if suboptimal {
                                     needs_recreate = true;
@@ -536,6 +542,7 @@ impl RenderThread {
                                     needs_recreate = true;
                                     continue;
                                 }
+                                Validated::Error(VulkanError::Timeout) => continue,
                                 _ => {
                                     fault!(health, "render_thread: acquire failed: {:?}", e);
                                     continue;
@@ -1661,15 +1668,17 @@ mod tests {
             if frame_number == 1 {
                 list.add(0, &square, caster.to_cols_array_2d(), 0, 0);
             }
-            let frame = list.finish();
+            let mut frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");
-            skinning.write_instances(frame.instances).expect("written");
+            skinning
+                .write_instances(frame.instances())
+                .expect("written");
             let mut packet = empty_packet(&store, frame_number);
             packet.cull_check = Some(CullCheck {
-                instances: frame.instances.to_vec(),
-                hashes: vec![0; frame.instances.len()],
+                instances: frame.instances().to_vec(),
+                hashes: vec![0; frame.instances().len()],
             });
-            packet.meshes = frame.meshes;
+            packet.meshes = std::mem::take(&mut frame.meshes);
             packet.palette = Some(skinning.end_frame());
             packet.light_data.shadow_enabled = 1.0;
             packet.camera = camera.view();

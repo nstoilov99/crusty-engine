@@ -204,17 +204,17 @@ pub(crate) const CAMERA_VIEW: u32 = 0;
 pub(crate) const SHADOW_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera, and the shadow map unless
-/// the light casts none.
-fn cull_views(camera: &CameraView, shadow_direction: Option<Vec3>) -> Vec<CullView> {
+/// the light casts none. `shadow_from_relative` is the shadow pass's matrix,
+/// so that both see the same box.
+fn cull_views(camera: &CameraView, shadow_from_relative: Option<Mat4>) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(camera.view_projection()),
         every_skinned: false,
     }];
-    if let Some(direction) = shadow_direction {
+    if let Some(shadow_from_relative) = shadow_from_relative {
         let relative_from_world = Mat4::from_translation(-camera.position);
-        let shadow = shadow_from_relative(direction, camera.position) * relative_from_world;
         views.push(CullView {
-            frustum: Frustum::from_view_projection(shadow),
+            frustum: Frustum::from_view_projection(shadow_from_relative * relative_from_world),
             every_skinned: true,
         });
     }
@@ -887,8 +887,9 @@ impl DeferredRenderer {
 
         let camera_pos = camera.position;
         let view_proj = camera.view_projection();
-        let shadow_direction =
-            (light.shadow_enabled > 0.5).then(|| light.directional_light_dir.into());
+        // Once, for the shadow pass and the cull alike.
+        let shadow = (light.shadow_enabled > 0.5)
+            .then(|| shadow_from_relative(light.directional_light_dir.into(), camera.position));
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
         let (target_framebuffer, depth_framebuffer, mut builder) = {
@@ -910,7 +911,7 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(camera, shadow_direction);
+        let views = cull_views(camera, shadow);
         let PreparedFrame {
             slot,
             draws,
@@ -918,7 +919,7 @@ impl DeferredRenderer {
             shadow_set,
         } = {
             crate::profile_scope!("cull");
-            let uniforms = FrameUniforms::new(camera, shadow_direction);
+            let uniforms = FrameUniforms::new(camera, shadow);
             self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
         };
         if let Some(timer) = timer.as_deref_mut() {

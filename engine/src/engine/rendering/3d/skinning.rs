@@ -142,6 +142,10 @@ impl PaletteRingSync {
 
     /// Block until frame `seq` on `slot` has been marked done. `false` if the
     /// render thread ended before that.
+    ///
+    /// Without a timeout, so the render thread must never block without bound
+    /// while it holds a slot: a wait of its own that may (the swapchain
+    /// acquire) has one, and gives the frame up when it passes.
     pub fn wait_done(&self, slot: usize, seq: u64) -> bool {
         let state = self
             .cv
