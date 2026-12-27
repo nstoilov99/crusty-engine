@@ -102,14 +102,16 @@ struct Door {
     opened: f32,
     home: Vec3,
 }
+/// On its own because the loop below runs out of registers with it inside: 2.6
+/// ns per door on the build server, not 2.4.
+#[inline(never)]
+fn players(world: &hecs::World) -> Vec<(hecs::Entity, Vec3)> {
+    let mut others = world.query::<&Transform>().without::<&Door>();
+    others.iter().map(|(e, t)| (e, t.position)).collect()
+}
 fn door(world: &hecs::World, dt: f32, commands: &mut CommandBuffer) {
     let mut seen: Option<(hecs::Entity, Option<Vec3>)> = None;
-    let players: Vec<(hecs::Entity, Vec3)> = world
-        .query::<&Transform>()
-        .without::<&Door>()
-        .iter()
-        .map(|(e, t)| (e, t.position))
-        .collect();
+    let players = players(world);
     for batch in world
         .query::<(&mut Door, &mut Transform)>()
         .iter_batched(BATCH)
