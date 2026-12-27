@@ -825,6 +825,14 @@ What anti-aliasing over several frames needs (M16). Nothing reads it yet.
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:
   velocity then has none of it, and is exactly zero for a still scene.
 
+### Debug views
+
+`FramePacket::debug_view` says what the frame shows. For anything but
+`DebugView::None` the graph has the pass `debug_view` (`deferred/debug_view_pass.rs`)
+in place of `composite`: it draws one target of the G-buffer, or the ambient
+occlusion, to the same image. The lit picture has no reader then, and the graph
+leaves out the passes that make it. With no view on, nothing is added to the frame.
+
 ### Material table
 
 Set 1 of the geometry pass holds every material (`3d/material.rs`): one
@@ -1723,7 +1731,7 @@ off when a PR gets a new commit.
 | Vulkan device | `mesa-vulkan-drivers` from Ubuntu | `scripts/ci_install_vulkan.ps1`: the LunarG SDK and lavapipe at fixed versions |
 | `verify` compares | counters and images | counters; each capture must be drawn at its size |
 | `smoke` window | a virtual display (`xvfb-run`) | the runner's desktop |
-| Device tests | required for `game_client` (`CRUSTY_REQUIRE_GPU_TESTS`) | the same, and the install step fails without a device |
+| Device tests | fail without a device (`CRUSTY_REQUIRE_GPU_TESTS`) | the same, and the install step fails without a device |
 
 ## Frame Timings and the Benchmark (M11.6)
 

@@ -4799,6 +4799,60 @@ editor's interface reached the renderer a frame late. The new scenario
 
 ---
 
+## M15: Clustered lights, cascaded shadows, sky and fog
+
+### M15.1 Debug views and ambient occlusion
+**Status:** ✅ **Complete** (2026-12-27), in [#PR](https://github.com/nstoilov99/crusty-engine/pull/PR).
+
+**Goal:** a pass can be looked at by itself, and SSAO works at any distance.
+
+**What changed**
+
+- **Six debug views:** normal, albedo, material, depth, velocity and ambient
+  occlusion. The keys and the palette commands existed and set a value that nothing
+  read. It now travels in the packet, and `--debug-view <name>` sets it in a
+  headless run.
+- **SSAO counts in metres.** It compared stored depth, so its default bias occluded
+  nothing beyond 1.5 m. Beside a box, the floor now has 206, 207 and 204 of 255 at
+  2, 20 and 100 m, with one bias of 2.5 cm.
+- **The edge of the screen:** a sample beyond it occludes nothing, and the blur no
+  longer reads the opposite side.
+- **Every test that needs a device fails without one** in the local gate and in CI.
+
+**Decisions**
+
+- **A view is a pass of its own** in place of the composite pass, not a branch in its
+  shader. A frame without a view is the frame of before, and the passes that make the
+  lit picture drop out by themselves.
+- **The bias is the height above the pixel's own surface,** not a distance along the
+  view as the plan said. Seen at 10° from 100 m, a floor is half a metre nearer in the
+  next pixel, so a bias along the view that spares it would hide every real corner.
+  Whether something hides a sample, and the range check, do go along the view.
+- **One PR,** though `FramePacket` is a hot path whose changes go first: it is one field,
+  and nothing could show that it works without the rest.
+
+| Acceptance | |
+|---|---|
+| Each view shows the known values of a small scene | ✅ Test, to within 1.5 of 255 |
+| With the view off, images unchanged but for `reference_ssao` | ✅ Every other image is identical |
+| One bias: a box darkens the floor at 2, 20 and 100 m; a floor alone stays within 2 of 255, at 45° and 10°, and at the screen's edge | ✅ Test |
+| The keys in the editor's viewport | ✅ By a replay of 2, 6, 7 and 0 |
+
+**Blessed again**
+
+- `reference_ssao`: 66,136 pixels (3.2%) differ, by at most 14 of 255. The mannequin,
+  the steps and the undersides of the ramps have other shades, all from the new bias
+  and range check.
+- `editor_focus`: only `gpu_memory_bytes`, by 84 KB. The scenario opens the command
+  palette, which has two more rows.
+
+**Deferred ledger**
+
+- `ssao_intensity` is in the settings and the presets, and nothing reads it.
+
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)
