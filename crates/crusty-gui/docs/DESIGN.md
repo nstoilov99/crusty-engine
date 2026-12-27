@@ -24,7 +24,7 @@ toggle(s), the active tab underline. If a screen feels like it needs more accent
 better layout instead.
 
 - DO: 2px active-tab top edge; toggled tool button (`accent_soft` fill + accent border + accent
-  icon); checked checkbox/toggle; slider & progress fill; live profiler chips; the fill of the
+  icon); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill; live profiler chips; the fill of the
   one primary button of a view (Play in the main toolbar, Save in a dialog).
 - DON'T: menu hover, selected rows, panel headers, filter chips at rest, window frame, scrollbars.
 

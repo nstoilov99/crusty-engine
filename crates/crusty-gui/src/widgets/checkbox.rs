@@ -177,17 +177,20 @@ pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
 
     if on > 0.01 {
         mark_color.a *= on;
-        let mark = if state.mixed {
+        let center = rect.center();
+        paint.push(if state.mixed {
             // Dash: half box width, 2px tall, centered.
-            Rect::from_center_size(rect.center(), Vec2::new(size * 0.5 * on, 2.0))
+            let dash = Rect::from_center_size(center, Vec2::new(size * 0.5 * on, 2.0));
+            PaintCmd::Rrect(RectShape::fill(dash, rounding, mark_color))
         } else {
-            let inset = size * 0.5 * (1.0 - on);
-            Rect::from_min_size(
-                Pos2::new(rect.min.x + inset, rect.min.y + inset),
-                Vec2::splat(size - inset * 2.0),
-            )
-            .shrink(size * 0.22)
-        };
-        paint.push(PaintCmd::Rrect(RectShape::fill(mark, rounding, mark_color)));
+            // A tick that grows out of the middle.
+            let at = |x: f32, y: f32| Pos2::new(center.x + x * size * on, center.y + y * size * on);
+            PaintCmd::Path {
+                points: vec![at(-0.28, 0.02), at(-0.08, 0.22), at(0.29, -0.2)],
+                closed: false,
+                width: size * 0.14,
+                color: mark_color,
+            }
+        });
     }
 }
