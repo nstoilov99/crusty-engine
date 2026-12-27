@@ -474,11 +474,14 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     let ready = thread
         .wait_for_ready(Duration::from_secs(60))
         .expect("the render thread starts");
-    let RenderEvent::RenderThreadReady { pipelines, .. } = ready else {
+    let RenderEvent::RenderThreadReady {
+        material_layout, ..
+    } = ready
+    else {
         panic!("the render thread failed");
     };
-    let materials = MaterialStore::new(renderer.gpu.clone(), pipelines.material_layout())
-        .expect("the materials");
+    let materials =
+        MaterialStore::new(renderer.gpu.clone(), material_layout).expect("the materials");
 
     let mut frame = 0;
     // Draws every mesh there is, and returns the triangles and the memory.
