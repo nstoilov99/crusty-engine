@@ -4912,7 +4912,7 @@ switches changed none.
 
 ### M15.3 Point and spot lights
 **Status:** ✅ **Complete** (2026-12-27), in [#84](https://github.com/nstoilov99/crusty-engine/pull/84)
-and #PR.
+and [#85](https://github.com/nstoilov99/crusty-engine/pull/85).
 
 **Goal:** lights that are placed are seen, by the simplest way that is right. It is the
 reference for M15.4.
