@@ -142,7 +142,10 @@ impl MeshGeometry {
     ///
     /// # Safety
     /// `builder` is in a render pass, and has bound a pipeline that reads
-    /// [`Vertex3D`] and all it needs but the mesh.
+    /// [`Vertex3D`] and all it needs but the mesh. Whatever the bound sets
+    /// reference without vulkano knowing (a `MaterialTable`'s textures) must
+    /// outlive the GPU's use of the command buffer, since the buffer does not
+    /// hold it.
     pub unsafe fn draw_unchecked(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,

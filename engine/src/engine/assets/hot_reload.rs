@@ -121,7 +121,9 @@ impl HotReloadWatcher {
                                     .iter()
                                     .any(|ext| lower_case.ends_with(ext))
                                 {
-                                    let path = super::asset_source::content_key(&normalized_path);
+                                    // A path, as every event carries: the texture
+                                    // manager makes its own key from it.
+                                    let path = normalized_path.clone();
                                     let _ = reload_sender.send(
                                         match assets.textures.reload_if_loaded(&path) {
                                             Ok(()) => ReloadEvent::TextureChanged { path },

@@ -374,12 +374,13 @@ impl MaterialStore {
     /// Makes a new table if a material was added or replaced. Gives the paths
     /// of the materials that have the fallback's textures in it, because their
     /// own do not fit, in order. If no table can be made, the old one stays in
-    /// use, and that is the error.
+    /// use until the next call tries again, and that is the error.
     pub fn update(&mut self) -> Result<Vec<String>, Box<dyn Error>> {
-        if !std::mem::take(&mut self.changed) {
+        if !self.changed {
             return Ok(Vec::new());
         }
         let (table, without) = self.builder.build(&self.materials)?;
+        self.changed = false;
         self.table = table;
         let names = self.by_path.iter();
         let names = names.filter(|(_, loaded)| without.contains(&loaded.index));

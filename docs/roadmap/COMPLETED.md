@@ -4619,6 +4619,11 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 - A loaded material and its textures stay loaded. M16.
 - Exported games probably show the fallback for every material. In the roadmap's
   ledger.
+- `MeshRenderer::material_index` is unused, but the component, the scene
+  format, prefabs, `greybox_gen` and the roundtrip tests still carry it
+  (`material_index: 0` in every `.scene` and `.prefab`). M18.2, which
+  describes components by a schema, drops it; the scene format reads the old
+  key with `#[serde(default)]` so old files still load.
 
 ---
 
