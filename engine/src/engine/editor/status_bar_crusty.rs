@@ -1,7 +1,7 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: panel toggle chips on the left, mono status clusters (unsaved
-//! count, ready state) separated by hairlines on the right.
+//! 28px strip: panel toggle chips on the left; on the right, separated by
+//! hairlines, the unsaved count with Save beside it, and the ready state.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
+use crusty_gui::widgets::Button;
 
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::theme::EditorTheme;
@@ -21,19 +22,31 @@ pub struct StatusBarCtx<'a> {
     pub error_count: usize,
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
+    pub save: SaveTarget<'a>,
     pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
 }
 
+/// What Ctrl+S and the Save button write now.
+pub struct SaveTarget<'a> {
+    pub name: &'a str,
+    pub unsaved: bool,
+    /// Why it can not be saved now.
+    pub blocked: Option<&'a str>,
+}
+
 const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
 
-pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) {
-    ui.named("status", |ui| status_bar_body(ui, bar_rect, ctx));
+/// Returns whether Save was clicked.
+pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> bool {
+    let mut save = false;
+    ui.named("status", |ui| save = status_bar_body(ui, bar_rect, ctx));
+    save
 }
 
-fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
+fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     let style = ui.style();
     let rect = bar_rect;
 
@@ -68,7 +81,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
         x = panel_chip(ui, &mut ctx, x, chip_y, chip);
     }
 
-    // ── right clusters (right-to-left): Ready · FPS · unsaved
+    // ── right clusters (right-to-left): Ready · Save · unsaved
     let cy = rect.center().y;
     let mut rx = rect.max.x - 10.0;
 
@@ -93,6 +106,9 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
     rx = hairline(ui, rx, cy);
 
+    let (left, save) = save_button(ui, rx + 4.0, chip_y, &ctx);
+    rx = left - 4.0;
+
     let unsaved_text = format!("{} unsaved", ctx.unsaved_count);
     let unsaved_col = if ctx.unsaved_count > 0 {
         ctx.theme.palette.status.warning
@@ -107,6 +123,29 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
         &unsaved_text,
         unsaved_col,
     );
+    save
+}
+
+/// Save, with its right edge at `right`. Returns its left edge and whether it
+/// was clicked.
+fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, bool) {
+    let save = &ctx.save;
+    let tooltip = match save.blocked {
+        Some(reason) => format!("Save {}: {reason}", save.name),
+        None => format!("Save {} (Ctrl+S)", save.name),
+    };
+    let icon = if save.unsaved { "save-changes" } else { "save" };
+    // It leaves the keyboard alone: after a click, Ctrl+Z must still undo.
+    let button = Button::new("Save")
+        .icon(ctx.icons.get(icon).copied())
+        .takes_focus(false)
+        .ghost()
+        .enabled(save.blocked.is_none())
+        .tooltip(tooltip);
+    let width = button.desired_size(ui).x;
+    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
+    ui.name_next("save");
+    (rect.min.x, button.at(rect).show(ui).clicked)
 }
 
 /// Label and icon of a bottom panel's chip. The flag says whether the icon has

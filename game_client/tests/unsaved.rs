@@ -250,7 +250,7 @@ fn the_save_button_saves_what_is_in_front() {
     let steps = [
         &DUPLICATE_THE_DUCK[..],
         &OPEN_THE_CURVE,
-        &[EDIT_THE_CURVE, r#"Click(widget: "toolbar/save")"#],
+        &[EDIT_THE_CURVE, r#"Click(widget: "status/save")"#],
     ]
     .concat();
     run(&dir, &steps);
@@ -259,7 +259,7 @@ fn the_save_button_saves_what_is_in_front() {
 
     let steps = [
         &DUPLICATE_THE_DUCK[..],
-        &[r#"Click(widget: "toolbar/save")"#],
+        &[r#"Click(widget: "status/save")"#],
     ]
     .concat();
     run(&dir, &steps);

@@ -3817,15 +3817,15 @@ impl App {
             use rust_engine::engine::editor::inspector_crusty::{
                 inspector_panel, InspectorPanelCtx,
             };
-            use rust_engine::engine::editor::main_toolbar_crusty::{
-                main_toolbar, MainToolbarCtx, SaveTarget,
-            };
+            use rust_engine::engine::editor::main_toolbar_crusty::{main_toolbar, MainToolbarCtx};
             use rust_engine::engine::editor::menu_bar_crusty::{menu_bar_panel, MenuBarCtx};
             use rust_engine::engine::editor::mesh_editor_crusty::{
                 mesh_editor_panel, MeshEditorPanelCtx,
             };
             use rust_engine::engine::editor::profiler_crusty::profiler_panel;
-            use rust_engine::engine::editor::status_bar_crusty::{status_bar_panel, StatusBarCtx};
+            use rust_engine::engine::editor::status_bar_crusty::{
+                status_bar_panel, SaveTarget, StatusBarCtx,
+            };
             use rust_engine::engine::editor::toasts_crusty::toasts_panel;
             use rust_engine::engine::editor::viewport_crusty::{viewport_panel, ViewportPanelCtx};
             use rust_engine::engine::plugins::PluginPanelCtx;
@@ -4245,18 +4245,13 @@ impl App {
                         theme: &theme,
                         play_settings: &mut settings.prefs.play,
                         gameplay_disabled,
-                        save: SaveTarget {
-                            name: &save_name,
-                            unsaved: save_unsaved,
-                            blocked: save_blocked,
-                        },
                         assets: &asset_browser.registry,
                     },
                 );
                 if toolbar_action != MenuAction::None {
                     crusty_menu_action = toolbar_action;
                 }
-                status_bar_panel(
+                let save_clicked = status_bar_panel(
                     ui,
                     crusty_status_bar_rect,
                     StatusBarCtx {
@@ -4266,8 +4261,16 @@ impl App {
                         unsaved_count,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
+                        save: SaveTarget {
+                            name: &save_name,
+                            unsaved: save_unsaved,
+                            blocked: save_blocked,
+                        },
                     },
                 );
+                if save_clicked {
+                    crusty_menu_action = MenuAction::Save;
+                }
 
                 // Dock: everything between the toolbar and status strips.
                 let dock_rect = CRect::from_min_max(

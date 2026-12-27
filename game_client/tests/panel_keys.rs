@@ -101,7 +101,7 @@ fn ctrl_z_still_undoes_after_a_click_on_save() {
         &[
             r#"Click(widget: "toolbar/add")"#,
             r#"Click(widget: "toolbar/add/Cube")"#,
-            r#"Click(widget: "toolbar/save")"#,
+            r#"Click(widget: "status/save")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,

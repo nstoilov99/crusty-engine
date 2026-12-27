@@ -1,5 +1,5 @@
-//! The strip between the menu bar and the dock: Save and Add on the left, the
-//! play controls in the middle, search on the right.
+//! The strip between the menu bar and the dock: Add on the left, the play
+//! controls in the middle, search on the right.
 
 use std::collections::HashMap;
 
@@ -44,17 +44,8 @@ pub struct MainToolbarCtx<'a> {
     /// The project's gameplay systems are not running because their plugin
     /// did not build (39.8 D7 cascade). Shows a hint beside the play controls.
     pub gameplay_disabled: bool,
-    pub save: SaveTarget<'a>,
     /// The project's assets, for the prefabs of the Add menu.
     pub assets: &'a AssetRegistry,
-}
-
-/// What Ctrl+S and the Save button write now.
-pub struct SaveTarget<'a> {
-    pub name: &'a str,
-    pub unsaved: bool,
-    /// Why it can not be saved now.
-    pub blocked: Option<&'a str>,
 }
 
 pub fn main_toolbar(ui: &mut Ui, rect: Rect, ctx: MainToolbarCtx) -> MenuAction {
@@ -82,11 +73,10 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let top = bar.center().y - BUTTON_H * 0.5;
     let slot = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON_H));
 
-    // ── left. Save and Add are as wide as their label.
-    let save = save_button(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
-    let add = add_menu(ui, Pos2::new(save.max.x + GAP, top), &ctx, action);
+    // ── left. Add is as wide as its label.
+    let add = add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
 
-    // ── middle. In a narrow window it gives way to the left group.
+    // ── middle. In a narrow window it gives way to Add.
     let transport_w = PLAY_W + CARET_W + 2.0 * (GAP + ICON_BUTTON_W);
     let x = (bar.center().x - transport_w * 0.5).max(add.max.x + MARGIN);
     let play = slot(x, PLAY_W);
@@ -129,26 +119,6 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
             None,
         );
     }
-}
-
-/// Returns the rect it took.
-fn save_button(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
-    let save = &ctx.save;
-    let tooltip = match save.blocked {
-        Some(reason) => format!("Save {}: {reason}", save.name),
-        None => format!("Save {} (Ctrl+S)", save.name),
-    };
-    let icon = if save.unsaved { "save-changes" } else { "save" };
-    let button = toolbar_button(ctx.icons.get(icon), "Save")
-        .ghost()
-        .enabled(save.blocked.is_none())
-        .tooltip(tooltip);
-    let rect = fit(ui, &button, min);
-    ui.name_next("save");
-    if button.at(rect).show(ui).clicked {
-        *action = MenuAction::Save;
-    }
-    rect
 }
 
 /// Returns the rect its button took.
@@ -387,7 +357,7 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
     resp.clicked
 }
 
-/// A button of the strip. It leaves the keyboard alone: after a click on Save,
+/// A button of the strip. It leaves the keyboard alone: after a click on it,
 /// Ctrl+Z must still undo.
 fn toolbar_button(icon: Option<&TextureId>, label: &str) -> Button {
     Button::new(label).icon(icon.copied()).takes_focus(false)
