@@ -10,12 +10,6 @@ in runtime/standalone builds.
 | Inter (Regular, Bold) | SIL Open Font License 1.1 | https://github.com/rsms/inter |
 | JetBrains Mono (Regular) | SIL Open Font License 1.1 | https://github.com/JetBrains/JetBrainsMono |
 
-## Icons
-
-| Asset | License | Source |
-|-------|---------|--------|
-| Lucide icon set | ISC License | https://github.com/lucide-icons/lucide |
-
 ## Textures
 
 | Asset | License | Source |

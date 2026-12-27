@@ -765,14 +765,8 @@ pub fn hide_tabs_button(
     } else {
         style.palette.text_disabled
     };
-    if let Some(&tex) = icons.get("visibility") {
-        ui.ctx_mut().paint.push(crusty_gui::paint::PaintCmd::Image {
-            rect: Rect::from_center_size(rect.center(), Vec2::splat(12.0)),
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture: tex,
-        });
+    if let Some(&tex) = icons.get("visible") {
+        super::icons::paint_icon(ui, tex, rect.center(), 16.0, tint);
     }
     if resp.hovered {
         crusty_gui::widgets::show_tooltip_for(ui, rect, "Hide tabs");

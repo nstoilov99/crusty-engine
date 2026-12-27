@@ -6,12 +6,15 @@
 //! `draw_insertion_line`, `render_drag_ghost`, `handle_keyboard_shortcuts`)
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
+use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
+use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
     hierarchy::{can_set_parent, get_root_entities, remove_parent, set_parent},
     Camera, Children, DirectionalLight, EditorVisibility, EntityGuid, MeshRenderer, Name, Parent,
-    PointLight, Transform,
+    ParticleEffect, PointLight, Transform,
 };
-use crusty_gui::math::Color;
+use crate::engine::physics::Collider;
+use game_shared::components::CharacterMovement;
 use hecs::{Entity, World};
 use smallvec::SmallVec;
 use std::collections::HashSet;
@@ -37,13 +40,8 @@ pub(crate) struct VisibleRow {
     pub(crate) name: String,
     pub(crate) has_children: bool,
     pub(crate) is_expanded: bool,
-    /// File stem of the SVG to render for this entity (e.g. `"camera"`,
-    /// `"sun"`, `"object"`). Resolved against `HierarchyIcons` at draw time.
-    /// Easily extended: pick the stem in `entity_icon_stem` and add the SVG.
+    /// File stem of the entity's icon, from `entity_icon_stem`.
     pub(crate) icon_stem: &'static str,
-    /// Tint applied when the SVG is rendered. White by default — set it
-    /// only when an entity kind needs a brand colour.
-    pub(crate) icon_tint: Color,
     /// Editor visibility flag, mirrored into the row so render code can
     /// dim the entry without re-querying. True == shown.
     pub(crate) is_visible: bool,
@@ -205,7 +203,7 @@ impl HierarchyPanel {
         let has_children = !children.is_empty();
         let entity_id = entity.id() as u64;
         let is_expanded = self.expanded.contains(&entity_id);
-        let (icon_stem, icon_tint) = Self::entity_icon_stem(world, entity);
+        let icon_stem = Self::entity_icon_stem(world, entity);
         let is_visible = world
             .get::<&EditorVisibility>(entity)
             .map(|v| v.visible)
@@ -230,7 +228,6 @@ impl HierarchyPanel {
             has_children,
             is_expanded,
             icon_stem,
-            icon_tint,
             is_visible,
             chain_is_last: chain_is_last.clone(),
             entity_chain: entity_chain.clone(),
@@ -251,30 +248,37 @@ impl HierarchyPanel {
             }
         }
     }
-    /// Pick which `engine/icons/hierarchy/<stem>.svg` to render for an entity.
-    ///
-    /// Add a new entity kind by:
-    ///   1. Dropping `engine/icons/hierarchy/<your_name>.svg`,
-    ///   2. Adding a branch here returning `("your_name", tint)`.
-    ///
-    /// No registry edit needed — the icon set is auto-discovered at startup.
-    pub(crate) fn entity_icon_stem(world: &World, entity: Entity) -> (&'static str, Color) {
-        if world.get::<&Camera>(entity).is_ok() {
-            return ("camera", Color::WHITE);
+    /// The icon of an entity: its file stem in `engine/icons`. The most
+    /// telling component wins.
+    pub(crate) fn entity_icon_stem(world: &World, entity: Entity) -> &'static str {
+        let Ok(e) = world.entity(entity) else {
+            return "empty";
+        };
+        if e.has::<Camera>() {
+            "camera"
+        } else if e.has::<DirectionalLight>() {
+            "directional-light"
+        } else if e.has::<PointLight>() {
+            "point-light"
+        } else if e.has::<CharacterMovement>() {
+            "character"
+        } else if e.has::<ParticleEffect>() {
+            "particles"
+        } else if e.has::<AudioEmitter>() {
+            "audio"
+        } else if e.has::<AnimationPlayer>() || e.has::<SkeletonInstance>() {
+            "skeleton"
+        } else if e.has::<MeshRenderer>() {
+            "mesh"
+        } else if e.has::<Collider>() {
+            "collider"
+        } else if e.has::<Children>() {
+            "group"
+        } else {
+            "empty"
         }
-        if world.get::<&DirectionalLight>(entity).is_ok()
-            || world.get::<&PointLight>(entity).is_ok()
-        {
-            return ("sun", Color::WHITE);
-        }
-        // Default for everything else (groups, meshes, generics) — covers
-        // entries with `Children`, `MeshRenderer`, or no special component.
-        let _ = (
-            world.get::<&MeshRenderer>(entity),
-            world.get::<&Children>(entity),
-        );
-        ("object", Color::WHITE)
     }
+
     /// Set (or insert) the `EditorVisibility` component.
     pub(crate) fn set_visibility(world: &mut World, entity: Entity, new_visible: bool) {
         // Scope the mutable component borrow so it's dropped before

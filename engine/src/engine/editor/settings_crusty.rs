@@ -20,12 +20,13 @@ use crusty_gui::widgets::{
 
 use super::build_dialog::BuildTarget;
 use super::editor_prefs::{EditorPrefs, ThemePreset, PREFS_FILE};
+use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
-use super::theme::{wire_color, Density, UI_SCALE_MAX, UI_SCALE_MIN};
+use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
@@ -1027,7 +1028,7 @@ fn drag(
 
 /// Width of a segmented choice control in a settings row.
 const SEG_W: f32 = 186.0;
-/// Live preview strip, base units (scaled by the theme's ui_scale).
+/// Live preview strip, in points.
 const PREVIEW_W: f32 = 300.0;
 const PREVIEW_H: f32 = 120.0;
 
@@ -1399,8 +1400,8 @@ fn draw_prefs_rows(
         ) {
             p.popover_translucent = d.popover_translucent;
         }
-        // One master knob: every editor metric is a base value × ui_scale.
-        // The density presets below are named values of this same field.
+        // One master knob: it scales the whole UI. The density presets
+        // below are named values of this same field.
         let hint = format!("default {}", fmt_f(d.ui_scale));
         let m = p.ui_scale != d.ui_scale;
         if setting_row(ui, f, "UI scale", m, Some(&hint), false, |ui| {
@@ -1418,16 +1419,16 @@ fn draw_prefs_rows(
             false,
             |ui| {
                 let picked = Density::from_ui_scale(p.ui_scale);
-                let mut den = picked.unwrap_or_default();
+                let mut den = picked;
                 ComboBox::new("prefs_density")
                     .selected_text(picked.map(|d| d.label()).unwrap_or("Custom"))
                     .width(140.0)
                     .show_ui(ui, |ui| {
                         for d2 in Density::ALL {
-                            SelectableValue::new(&mut den, d2, d2.label()).show(ui);
+                            SelectableValue::new(&mut den, Some(d2), d2.label()).show(ui);
                         }
                     });
-                if picked != Some(den) {
+                if let Some(den) = den.filter(|_| den != picked) {
                     p.ui_scale = den.ui_scale();
                 }
             },

@@ -21,6 +21,7 @@ use super::asset_browser::{
     AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation, DeleteTarget,
     DragPayload, FolderNode, RenameTarget, ViewMode,
 };
+use super::icons::{own_colors, paint_icon};
 use crate::engine::assets::{AssetId, AssetType};
 
 /// dnd payload carried while an asset card / row is dragged.
@@ -108,10 +109,22 @@ pub(super) fn type_color(t: AssetType) -> Color {
 
 pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
     match t {
-        AssetType::Texture => "image-file",
-        AssetType::Model | AssetType::Mesh => "file-mesh",
-        AssetType::Shader => "code-file",
-        _ => "file-document",
+        AssetType::Texture => "texture",
+        AssetType::Model => "model",
+        AssetType::Mesh => "mesh",
+        AssetType::Animation => "animation",
+        AssetType::Scene => "scene",
+        AssetType::Material => "material",
+        AssetType::Audio => "audio",
+        AssetType::Shader => "shader",
+        AssetType::Prefab => "prefab",
+        AssetType::InputAction => "input-action",
+        AssetType::InputMappingContext => "input-mapping",
+        AssetType::Graph => "graph",
+        AssetType::AnimGraph => "anim-graph",
+        AssetType::Curve => "curve",
+        AssetType::BlendSpace => "blend-space",
+        AssetType::Unknown => "file",
     }
 }
 
@@ -493,18 +506,7 @@ fn icon_toggle(
         } else {
             style.palette.text_secondary
         };
-        let c = rect.center();
-        let image_rect = Rect::from_min_max(
-            Pos2::new(c.x - 8.0, c.y - 8.0),
-            Pos2::new(c.x + 8.0, c.y + 8.0),
-        );
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: image_rect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint,
-            texture: tex,
-        });
+        paint_icon(ui, tex, rect.center(), 16.0, tint);
         resp
     } else {
         Button::new(fallback)
@@ -546,7 +548,7 @@ fn render_toolbar(
         if icon_toggle(
             ui,
             icons,
-            "folder-browser",
+            "tree-view",
             "F",
             panel.show_folders,
             "Toggle folders",
@@ -1031,28 +1033,14 @@ fn render_folder_node(
 
         // Folder icon.
         let icon_stem = if is_expanded && has_children {
-            "opened-folder"
+            "folder-open"
         } else {
             "folder"
         };
         let icon_x = left + indent + FOLDER_INDENT + 2.0;
         let icon_rect = Rect::from_min_size(Pos2::new(icon_x, center_y - 8.0), Vec2::splat(16.0));
-        // Open folder keeps its gold even when selected (design system).
-        let tint = if is_expanded && has_children {
-            super::theme::asset_color("lights")
-        } else if is_selected {
-            style.palette.selection_text
-        } else {
-            style.palette.text_secondary
-        };
         if let Some(&tex) = icons.get(icon_stem) {
-            ui.ctx_mut().paint.push(PaintCmd::Image {
-                rect: icon_rect,
-                uv_min: Pos2::new(0.0, 0.0),
-                uv_max: Pos2::new(1.0, 1.0),
-                tint,
-                texture: tex,
-            });
+            paint_icon(ui, tex, icon_rect.center(), 16.0, own_colors(false));
         }
 
         // Name / rename editor.
@@ -1534,15 +1522,8 @@ fn render_grid_card(
             texture: tex,
         });
     } else {
-        let icon_rect = Rect::from_center_size(thumb.center(), Vec2::splat(30.0));
         if let Some(&tex) = icons.get(type_icon_stem(row.asset_type)) {
-            ui.ctx_mut().paint.push(PaintCmd::Image {
-                rect: icon_rect,
-                uv_min: Pos2::new(0.0, 0.0),
-                uv_max: Pos2::new(1.0, 1.0),
-                tint: type_color(row.asset_type),
-                texture: tex,
-            });
+            paint_icon(ui, tex, thumb.center(), 32.0, own_colors(false));
         } else {
             let letter = row
                 .name
@@ -1793,13 +1774,7 @@ fn render_list_row(
     // Type icon.
     let icon_rect = Rect::from_min_size(Pos2::new(left, center_y - 8.0), Vec2::splat(16.0));
     if let Some(&tex) = icons.get(type_icon_stem(row.asset_type)) {
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: icon_rect,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint: type_color(row.asset_type),
-            texture: tex,
-        });
+        paint_icon(ui, tex, icon_rect.center(), 16.0, own_colors(false));
     }
 
     let body = ui.style().fonts.body;

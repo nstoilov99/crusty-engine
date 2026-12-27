@@ -61,9 +61,6 @@ pub enum MenuAction {
     ToggleCollisionGridDraw,
     /// Toggle editor world streaming between full-world and camera rings.
     ToggleStreamAroundCamera,
-    /// Toggle the Icon Inspector window (editor-debug only).
-    #[cfg(feature = "editor-debug")]
-    ToggleIconInspector,
     /// Toggle the Widget Showcase window (editor-debug only).
     #[cfg(feature = "editor-debug")]
     ToggleShowcase,

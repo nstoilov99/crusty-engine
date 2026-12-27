@@ -192,19 +192,19 @@ impl<'a> Painter<'a> {
         &mut self,
         pos: Pos2,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         color: Color,
         max_width: Option<f32>,
     ) -> Vec2 {
-        let size = self.text.measure(text, size_px, max_width);
+        let size = self.text.measure(text, font_size, max_width);
         self.text
-            .add_text(self.paint, text, size_px, pos, color, max_width);
+            .add_text(self.paint, text, font_size, pos, color, max_width);
         size
     }
 
     /// Measure `text` without drawing it.
-    pub fn measure_text(&mut self, text: &str, size_px: f32, max_width: Option<f32>) -> Vec2 {
-        self.text.measure(text, size_px, max_width)
+    pub fn measure_text(&mut self, text: &str, font_size: f32, max_width: Option<f32>) -> Vec2 {
+        self.text.measure(text, font_size, max_width)
     }
 
     /// [`Painter::text`] with an explicit font family.
@@ -212,14 +212,14 @@ impl<'a> Painter<'a> {
         &mut self,
         pos: Pos2,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         color: Color,
         max_width: Option<f32>,
         family: crate::text::FontFamily,
     ) -> Vec2 {
-        let size = self.text.measure_family(text, size_px, max_width, family);
+        let size = self.text.measure_family(text, font_size, max_width, family);
         self.text
-            .add_text_family(self.paint, text, size_px, pos, color, max_width, family);
+            .add_text_family(self.paint, text, font_size, pos, color, max_width, family);
         size
     }
 
@@ -227,11 +227,11 @@ impl<'a> Painter<'a> {
     pub fn measure_text_family(
         &mut self,
         text: &str,
-        size_px: f32,
+        font_size: f32,
         max_width: Option<f32>,
         family: crate::text::FontFamily,
     ) -> Vec2 {
-        self.text.measure_family(text, size_px, max_width, family)
+        self.text.measure_family(text, font_size, max_width, family)
     }
 }
 

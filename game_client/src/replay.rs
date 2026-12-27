@@ -154,13 +154,14 @@ mod ui {
     pub use rust_engine::engine::gui::crusty::is_drop_target;
     pub use rust_engine::engine::gui::crusty::CrustyGui as Gui;
 
+    /// In physical pixels, where a real pointer would be.
     pub fn point(gui: Option<&Gui>, path: &str) -> Result<[f32; 2], String> {
+        let gui = gui.ok_or(NO_UI)?;
         let point = gui
-            .ok_or(NO_UI)?
             .context()
             .widget_point(path)
             .map_err(|why| why.to_string())?;
-        Ok([point.x, point.y])
+        Ok(gui.to_pixels(point).into())
     }
 
     pub fn widget(gui: Option<&Gui>, path: &str) -> Found {
