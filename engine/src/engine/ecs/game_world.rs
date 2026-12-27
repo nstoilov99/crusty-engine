@@ -305,16 +305,16 @@ impl GameWorld {
 
     // === Camera cuts ===
 
-    /// The number of the last [`cut`](Self::cut): another for each world, and
+    /// The number of the last [`camera_cut`](Self::camera_cut): another for each world, and
     /// after each cut, whatever it was for.
-    pub fn cut_id(&self) -> u64 {
+    pub fn camera_cut_id(&self) -> u64 {
         self.cut
     }
 
     /// The next picture has nothing to do with the last one: the world has other
     /// contents, or the camera jumps. What the renderer keeps from one frame to
     /// the next starts again.
-    pub fn cut(&mut self) {
+    pub fn camera_cut(&mut self) {
         self.cut = next_cut();
     }
 

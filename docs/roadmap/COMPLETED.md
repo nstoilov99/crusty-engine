@@ -4754,7 +4754,7 @@ the greybox scene (7%) and 0.035 in `crowd` (3%). The owner accepted that on
 **Decisions**
 
 - **The host names the shot, the renderer decides.** `Shot` holds a number that
-  `GameWorld::cut()` changes and the camera entity. So a scene change needs no
+  `GameWorld::camera_cut()` changes and the camera entity. So a scene change needs no
   message to the render thread that could be lost with a packet.
 - **An instance finds its last one by entity, bones and mesh,** in a table by
   entity id, not a hash map: every instance looks, every frame.
@@ -4783,8 +4783,15 @@ editor's interface reached the renderer a frame late. The new scenario
 
 - Particles in the velocity target, and grid and debug lines over a jittered
   picture. M16, with the anti-aliasing.
-- A respawn of the own player moves the camera without `GameWorld::cut()`. The
+- A respawn of the own player moves the camera without `GameWorld::camera_cut()`. The
   jump comes from the prediction, so the cut belongs there. M16.
+- Whether the shot and the jitter belong in the packet instead of `CameraView`.
+  Both are the frame's; the last frame's camera already gets this frame's jitter.
+  M16, with the first reader of the history.
+- One owner for "this frame follows the last one". Three places each see another
+  gap today, and any of them is enough for a frame without history: the render
+  thread (a frame that was not submitted), `SkinningBackend` (a missing frame
+  number) and `DeferredRenderer` (another shot or size). M16.
 - The limit of a velocity to what a half float holds has a test, but lavapipe
   passes it without the limit too: it rounds down by itself.
 

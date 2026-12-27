@@ -29,7 +29,7 @@ pub fn after_world_populated(
     plugin_set: &mut PluginSet,
 ) -> Vec<PluginFailure> {
     // Another world's entities can have the same ids.
-    game_world.cut();
+    game_world.camera_cut();
     let (world, resources) = game_world.world_and_resources_mut();
 
     // Since P5 this is *only* the callback run. Physics body registration is
@@ -81,10 +81,10 @@ mod tests {
     #[test]
     fn new_contents_are_another_shot() {
         let mut world = GameWorld::new();
-        let before = world.cut_id();
-        assert_eq!(world.cut_id(), before);
+        let before = world.camera_cut_id();
+        assert_eq!(world.camera_cut_id(), before);
         assert!(after_world_populated(&mut world, &mut PluginSet::default()).is_empty());
-        assert_ne!(world.cut_id(), before);
-        assert_ne!(world.cut_id(), GameWorld::new().cut_id());
+        assert_ne!(world.camera_cut_id(), before);
+        assert_ne!(world.camera_cut_id(), GameWorld::new().camera_cut_id());
     }
 }

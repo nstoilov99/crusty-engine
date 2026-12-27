@@ -821,7 +821,7 @@ What anti-aliasing over several frames needs (M16). Nothing reads it yet.
   uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
   after a packet that was not drawn, and in another **shot**.
 - **A shot** (`CameraView::shot`) is the cut it began with and the camera
-  entity that shows it. `GameWorld::cut_id` changes with every `GameWorld::cut()`,
+  entity that shows it. `GameWorld::camera_cut_id` changes with every `GameWorld::camera_cut()`,
   which `after_world_populated` calls, because entities of new contents can
   have the ids of old ones. Whatever makes the camera jump calls it too (Focus
   Selection, Play).

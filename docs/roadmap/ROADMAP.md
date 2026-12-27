@@ -421,7 +421,8 @@ distance, and has terrain; then the image is stabilised and upscaled.
   temporal upsampling in the same resolve (50–100% render scale). Vendor
   upscalers are out of scope. The velocity target and the jitter exist since
   M14.6; left to do here are particles in that target, grid and debug lines over
-  a jittered picture, and a camera cut when the own player respawns.
+  a jittered picture, a camera cut when the own player respawns, and one owner
+  for "this frame follows the last one" (M14.6's deferred ledger).
 
 **Demo:** a scripted fly-through of a generated 8×8 km world, captured by
 the harness.

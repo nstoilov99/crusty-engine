@@ -1728,7 +1728,7 @@ impl App {
                     let center =
                         rust_engine::engine::adapters::render_adapter::position_to_render(&place);
                     self.editor.viewport.camera.focus_on(center, 2.0);
-                    self.core.game_world.cut();
+                    self.core.game_world.camera_cut();
                 }
             }
             EditorAction::FindEntityByName => {
@@ -2607,7 +2607,7 @@ impl App {
         }
 
         let mut shot = Shot {
-            cut: self.core.game_world.cut_id(),
+            cut: self.core.game_world.camera_cut_id(),
             camera: None,
         };
         if self.play_mode() != PlayMode::Edit {
@@ -4943,11 +4943,11 @@ impl App {
         // camera is from after the cut and the meshes are from before it, so
         // the next frame starts again as well.
         packet.camera.shot = Shot {
-            cut: self.core.game_world.cut_id(),
+            cut: self.core.game_world.camera_cut_id(),
             ..shot
         };
         if packet.camera.shot != shot {
-            self.core.game_world.cut();
+            self.core.game_world.camera_cut();
         }
 
         let frame_number = packet.frame_number;
@@ -7820,7 +7820,7 @@ impl App {
         // The camera jumps to the game's; the frame being built would otherwise
         // take the picture before it for its last one.
         self.sync_camera_from_ecs();
-        self.core.game_world.cut();
+        self.core.game_world.camera_cut();
 
         // Mapping context activation is handled by PlayerInputSystem
         // (reads from the PlayerInput component's mapping_context field)

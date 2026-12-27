@@ -1439,7 +1439,7 @@ pub struct EntityRef {
 
 ## Velocity Gotchas (M14.6)
 
-- **A camera that jumps needs `GameWorld::cut()`:** a teleport, a respawn, a
+- **A camera that jumps needs `GameWorld::camera_cut()`:** a teleport, a respawn, a
   cut in a cutscene. Without it the target holds a jump of half the screen as
   motion. Another camera entity and new contents are cuts by themselves.
   A respawn of the own player does not cut yet.

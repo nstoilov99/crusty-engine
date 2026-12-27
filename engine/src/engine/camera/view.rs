@@ -5,9 +5,9 @@ use glam::{Mat4, Vec2, Vec3};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shot {
     /// The cut this shot began with
-    /// ([`GameWorld::cut_id`](crate::engine::ecs::game_world::GameWorld::cut_id)):
+    /// ([`GameWorld::camera_cut_id`](crate::engine::ecs::game_world::GameWorld::camera_cut_id)):
     /// another number after every
-    /// [`GameWorld::cut`](crate::engine::ecs::game_world::GameWorld::cut),
+    /// [`GameWorld::camera_cut`](crate::engine::ecs::game_world::GameWorld::camera_cut),
     /// whatever it is for — a new world, a camera jump, anything after which
     /// the last picture means nothing to this one.
     pub cut: u64,

@@ -91,7 +91,7 @@ conversation use these words with exactly these meanings.
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
 - **Shot**: a world and the camera that shows it. What the renderer keeps from
-  one frame for the next ends with the shot; `GameWorld::cut()` starts another.
+  one frame for the next ends with the shot; `GameWorld::camera_cut()` starts another.
 - **Velocity target**: how far each pixel's surface moved on screen since the
   last frame, in render pixels.
 - **Visible fingerprint**: one number for the set of meshes the camera's
