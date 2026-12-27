@@ -62,9 +62,10 @@ layout(push_constant) uniform Push {
 const uint WORDS_PER_CHUNK = 256;
 
 // The invocation's place in a dispatch that `groups_of_64` in `gpu_cull.rs`
-// laid out along two dimensions, when one has room for too few groups.
+// laid out along two dimensions, when one has room for too few groups. Not
+// gl_WorkGroupSize: it is 1 here, before the shader has declared its own.
 uint invocation_index() {
-    return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x;
+    return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64;
 }
 
 uint slot_of(InstanceData instance) {
