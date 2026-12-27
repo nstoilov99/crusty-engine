@@ -1,6 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::context::Ui;
-use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crate::math::{Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 
@@ -80,33 +80,7 @@ impl<'a, T: PartialEq + Copy> Radio<'a, T> {
         let outer_rect =
             Rect::from_min_size(Pos2::new(rect.min.x, outer_top), Vec2::splat(box_size));
 
-        let fill = style.palette.input;
-        let off_outline = lerp_color(
-            style.palette.stroke_strong,
-            style.palette.text_disabled,
-            hover_anim,
-        );
-        let outline = if focused {
-            style.palette.focus_ring
-        } else {
-            lerp_color(off_outline, style.palette.accent_active, check_anim)
-        };
-        let outer = RectShape::fill(outer_rect, Rounding::same(box_size * 0.5), fill)
-            .with_stroke(style.metrics.border, outline);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(outer));
-
-        if check_anim > 0.01 {
-            let inset = box_size * 0.5 * (1.0 - check_anim);
-            let inner = Rect::from_min_size(
-                Pos2::new(outer_rect.min.x + inset, outer_rect.min.y + inset),
-                Vec2::splat(box_size - inset * 2.0),
-            )
-            .shrink(box_size * 0.22);
-            let mut dot_color = style.palette.accent_active;
-            dot_color.a *= check_anim;
-            let dot = RectShape::fill(inner, Rounding::same(inner.width() * 0.5), dot_color);
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(dot));
-        }
+        paint_circle(ui, outer_rect, check_anim, hover_anim, focused);
         let _ = press_anim;
 
         let text_pos = Pos2::new(
@@ -138,15 +112,26 @@ impl<'a, T: PartialEq + Copy> Radio<'a, T> {
     }
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
+/// The circle of a radio button. `on` and `hover` run from 0 to 1.
+pub(crate) fn paint_circle(ui: &mut Ui, rect: Rect, on: f32, hover: f32, focused: bool) {
+    let style = ui.style();
+    let p = &style.palette;
+    let size = rect.width();
+    let outline = if focused {
+        p.focus_ring
+    } else {
+        let off_outline = p.stroke_strong.lerp(p.text_disabled, hover);
+        off_outline.lerp(p.accent_active, on)
+    };
+    let outer = RectShape::fill(rect, Rounding::same(size * 0.5), p.input)
+        .with_stroke(style.metrics.border, outline);
+    let paint = &mut ui.ctx_mut().paint;
+    paint.push(PaintCmd::Rrect(outer));
 
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
-    )
+    if on > 0.01 {
+        let inner = rect.shrink(size * 0.5 * (1.0 - on)).shrink(size * 0.22);
+        let color = p.accent_active.with_alpha(p.accent_active.a * on);
+        let dot = RectShape::fill(inner, Rounding::same(inner.width() * 0.5), color);
+        paint.push(PaintCmd::Rrect(dot));
+    }
 }

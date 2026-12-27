@@ -67,7 +67,7 @@ pub struct ViewportPanelCtx<'a> {
     /// The chord that switches `full_size`.
     pub full_size_key: Option<&'a str>,
     /// The game has the mouse and the keys, so none of them are for the tools.
-    pub game_has_keys: bool,
+    pub game_has_mouse: bool,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -109,7 +109,7 @@ pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) -> Vie
         Id::new("engine_viewport_panel"),
         opts,
         |ui| {
-            panel_body(ui, rect, 1.0, ctx, &mut action);
+            panel_body(ui, rect, ctx, &mut action);
         },
     );
     action
@@ -198,7 +198,7 @@ impl Overlay {
     }
 }
 
-fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
+fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
     // On whole points: at a scale of 1 the paint list is not snapped, so this
     // is what lands the image on whole pixels there.
@@ -219,7 +219,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
             texture,
         });
     } else {
-        placeholder(ui, image_rect, s);
+        placeholder(ui, image_rect);
     }
 
     *ctx.viewport_rect = image_rect;
@@ -251,7 +251,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    if in_panel && !camera_dragging && !ctx.game_has_keys {
+    if in_panel && !camera_dragging && !ctx.game_has_mouse {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -332,14 +332,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
         PlayMode::Edit => None,
     };
     if let Some(color) = bar_color {
-        let bar = Rect::from_min_size(image_rect.min, Vec2::new(image_rect.width(), 3.0 * s));
+        let bar = Rect::from_min_size(image_rect.min, Vec2::new(image_rect.width(), 3.0));
         ui.painter().rect_filled(bar, 0.0, color);
     }
 
     // ── stat fps overlay (Unreal style)
     if ctx.show_stat_fps {
-        let padding = 8.0 * s;
-        let line_height = 18.0 * s;
+        let padding = 8.0;
+        let line_height = 18.0;
         let extra_lines = if ctx.streaming.is_some() { 2.0 } else { 0.0 }
             + if ctx.net_status.is_some() { 1.0 } else { 0.0 };
         let wide = ctx.streaming.is_some() || ctx.net_status.is_some();
@@ -347,14 +347,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
         let bg = Rect::from_min_size(
             pos,
             Vec2::new(
-                if wide { 190.0 } else { 120.0 } * s,
+                if wide { 190.0 } else { 120.0 },
                 line_height * (2.0 + extra_lines) + padding,
             ),
         );
         let style = ui.style();
         let stat_status = super::theme::Palette::invariant_status();
         ui.painter()
-            .rect_filled(bg, 4.0 * s, style.palette.window.with_alpha(0.85));
+            .rect_filled(bg, 4.0, style.palette.window.with_alpha(0.85));
         let fps_color = if ctx.fps >= 60.0 {
             stat_status.success
         } else if ctx.fps >= 30.0 {
@@ -365,14 +365,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
         ui.painter().text(
             Pos2::new(pos.x + padding * 0.5, pos.y + padding * 0.5),
             &format!("FPS: {:.1}", ctx.fps),
-            13.0 * s,
+            13.0,
             fps_color,
             None,
         );
         ui.painter().text(
             Pos2::new(pos.x + padding * 0.5, pos.y + padding * 0.5 + line_height),
             &format!("Frame: {:.2} ms", ctx.delta_ms),
-            13.0 * s,
+            13.0,
             style.palette.text,
             None,
         );
@@ -383,7 +383,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
                     pos.y + padding * 0.5 + line_height * 2.0,
                 ),
                 &format!("Stream: {} cells, {} chunks", st.cells, st.chunks),
-                13.0 * s,
+                13.0,
                 style.palette.text,
                 None,
             );
@@ -396,7 +396,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
                     "IO: {} in-flight, {} ready, {:.2} ms worst",
                     st.in_flight, st.ready, st.worst_ms
                 ),
-                13.0 * s,
+                13.0,
                 style.palette.text,
                 None,
             );
@@ -409,7 +409,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
                     pos.y + padding * 0.5 + line_height * line,
                 ),
                 net,
-                13.0 * s,
+                13.0,
                 style.palette.text,
                 None,
             );
@@ -428,9 +428,9 @@ fn draw_overlay(
     action: &mut ViewportAction,
 ) {
     let (settings, icons) = (ctx.settings, ctx.icons);
-    transform_tools(ui, overlay.tools, 1.0, settings, icons);
+    transform_tools(ui, overlay.tools, settings, icons);
     if let Some(rect) = overlay.snap {
-        snap_tools(ui, rect, 1.0, settings, icons);
+        snap_tools(ui, rect, settings, icons);
     }
     if let Some(rect) = overlay.view {
         view_menu(ui, rect, view_button, settings, ctx.can_show_wireframe);
@@ -438,7 +438,7 @@ fn draw_overlay(
     if let Some(rect) = overlay.speed {
         let icon = icons.get("camera-speed").copied();
         let at = group(ui, rect);
-        camera_speed_button(ui, at, 1.0, icon, settings);
+        camera_speed_button(ui, at, icon, settings);
     }
     camera_mode_label(ui, overlay.full_size, ctx.camera.current_mode(), settings);
 
@@ -456,7 +456,6 @@ fn draw_overlay(
     action.toggle_full_size = pill_button(
         ui,
         Rect::from_min_size(at, Vec2::new(BUTTON_W, BUTTON_H)),
-        1.0,
         icons.get("fullscreen").copied(),
         "⛶",
         ctx.full_size,
@@ -478,33 +477,33 @@ fn key_pressed(ui: &Ui, c: char) -> bool {
     input.key_pressed(Key::Char(c)) || input.key_pressed(Key::Char(c.to_ascii_uppercase()))
 }
 
-fn placeholder(ui: &mut Ui, rect: Rect, s: f32) {
+fn placeholder(ui: &mut Ui, rect: Rect) {
     let style = ui.style();
     let center = rect.center();
     let heading = "3D Viewport";
-    let hw = ui.painter().measure_text(heading, 20.0 * s, None).x;
+    let hw = ui.painter().measure_text(heading, 20.0, None).x;
     ui.painter().text(
-        Pos2::new(center.x - hw * 0.5, center.y - 40.0 * s),
+        Pos2::new(center.x - hw * 0.5, center.y - 40.0),
         heading,
-        20.0 * s,
+        20.0,
         style.palette.text,
         None,
     );
     let size_text = format!("Size: {:.0} x {:.0}", rect.width(), rect.height());
-    let sw = ui.painter().measure_text(&size_text, 14.0 * s, None).x;
+    let sw = ui.painter().measure_text(&size_text, 14.0, None).x;
     ui.painter().text(
-        Pos2::new(center.x - sw * 0.5, center.y - 12.0 * s),
+        Pos2::new(center.x - sw * 0.5, center.y - 12.0),
         &size_text,
-        14.0 * s,
+        14.0,
         style.palette.text_secondary,
         None,
     );
     let init = "Initializing viewport texture...";
-    let iw = ui.painter().measure_text(init, 14.0 * s, None).x;
+    let iw = ui.painter().measure_text(init, 14.0, None).x;
     ui.painter().text(
-        Pos2::new(center.x - iw * 0.5, center.y + 14.0 * s),
+        Pos2::new(center.x - iw * 0.5, center.y + 14.0),
         init,
-        14.0 * s,
+        14.0,
         style.palette.text_disabled,
         None,
     );
@@ -525,7 +524,6 @@ fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
 fn transform_tools(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     settings: &mut ViewportSettings,
     icons: &HashMap<String, TextureId>,
 ) {
@@ -543,12 +541,11 @@ fn transform_tools(
         (ToolMode::Scale, "scale", "scale", "R", "Scale (R)"),
     ];
     for (mode, name, stem, fallback, tooltip) in tools {
-        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
+        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
         let selected = settings.tool_mode == mode;
         if pill_button(
             ui,
             r,
-            s,
             icons.get(stem).copied(),
             fallback,
             selected,
@@ -558,10 +555,10 @@ fn transform_tools(
         ) {
             settings.tool_mode = mode;
         }
-        x = r.max.x + 2.0 * s;
+        x = r.max.x + 2.0;
     }
 
-    x = separator(ui, rect, x - BUTTON_GAP, s);
+    x = separator(ui, rect, x - BUTTON_GAP);
 
     // World/local orientation toggle
     let is_world = settings.gizmo_orientation == GizmoOrientation::World;
@@ -570,10 +567,10 @@ fn transform_tools(
     } else {
         ("space-local", "L", "Local space (click for World)")
     };
-    let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
+    let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
     // One name for both states of the toggle.
     let icon = icons.get(stem).copied();
-    if pill_button(ui, r, s, icon, fallback, false, None, "space", tooltip) {
+    if pill_button(ui, r, icon, fallback, false, None, "space", tooltip) {
         settings.gizmo_orientation = if is_world {
             GizmoOrientation::Local
         } else {
@@ -585,7 +582,6 @@ fn transform_tools(
 fn snap_tools(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     settings: &mut ViewportSettings,
     icons: &HashMap<String, TextureId>,
 ) {
@@ -593,7 +589,6 @@ fn snap_tools(
     let (clicked, next_x) = snap_split_button(
         ui,
         Pos2::new(x, y),
-        s,
         icons.get("snap-grid").copied(),
         "▦",
         settings.grid_snap_enabled,
@@ -601,7 +596,7 @@ fn snap_tools(
         "grid snap",
         "Grid snapping",
         Id::new("vp_grid_snap"),
-        100.0 * s,
+        100.0,
         GRID_SNAP_VALUES,
         &mut settings.snap_translate,
         format_snap_value,
@@ -614,7 +609,6 @@ fn snap_tools(
     let (clicked, next_x) = snap_split_button(
         ui,
         Pos2::new(x, y),
-        s,
         icons.get("snap-angle").copied(),
         "∠",
         settings.rotation_snap_enabled,
@@ -622,7 +616,7 @@ fn snap_tools(
         "rotation snap",
         "Rotation snapping",
         Id::new("vp_rotation_snap"),
-        80.0 * s,
+        80.0,
         ROTATION_SNAP_VALUES,
         &mut settings.snap_rotate,
         |v| format!("{}°", v as i32),
@@ -635,7 +629,6 @@ fn snap_tools(
     let (clicked, _) = snap_split_button(
         ui,
         Pos2::new(x, y),
-        s,
         icons.get("snap-scale").copied(),
         "⊞",
         settings.scale_snap_enabled,
@@ -643,7 +636,7 @@ fn snap_tools(
         "scale snap",
         "Scale snapping",
         Id::new("vp_scale_snap"),
-        100.0 * s,
+        100.0,
         SCALE_SNAP_VALUES,
         &mut settings.snap_scale,
         format_snap_value,
@@ -723,16 +716,16 @@ fn camera_mode_label(
 }
 
 /// Vertical separator line; returns the next cursor x.
-fn separator(ui: &mut Ui, group: Rect, x: f32, s: f32) -> f32 {
+fn separator(ui: &mut Ui, group: Rect, x: f32) -> f32 {
     let stroke = ui.style().palette.stroke;
-    let line_x = x + (SEPARATOR_W * 0.5).floor() * s;
+    let line_x = x + (SEPARATOR_W * 0.5).floor();
     ui.painter().line_segment(
-        Pos2::new(line_x, group.min.y + 7.0 * s),
-        Pos2::new(line_x, group.max.y - 7.0 * s),
+        Pos2::new(line_x, group.min.y + 7.0),
+        Pos2::new(line_x, group.max.y - 7.0),
         1.0,
         stroke,
     );
-    x + SEPARATOR_W * s
+    x + SEPARATOR_W
 }
 
 /// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the
@@ -743,7 +736,6 @@ fn separator(ui: &mut Ui, group: Rect, x: f32, s: f32) -> f32 {
 fn pill_button(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     selected: bool,
@@ -778,7 +770,7 @@ fn pill_button(
     } else {
         style.palette.text_secondary
     });
-    paint_icon_centered(ui, rect, s, icon, fallback, tint);
+    paint_icon_centered(ui, rect, icon, fallback, tint);
 
     if resp.hovered {
         show_tooltip_for(ui, rect, tooltip);
@@ -789,15 +781,14 @@ fn pill_button(
 fn paint_icon_centered(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     tint: Color,
 ) {
     if let Some(texture) = icon {
-        paint_icon(ui, texture, rect.center(), ICON_PX * s, tint);
+        paint_icon(ui, texture, rect.center(), ICON_PX, tint);
     } else {
-        let font = 12.0 * s;
+        let font = 12.0;
         let size = ui.painter().measure_text(fallback, font, None);
         let c = rect.center();
         ui.painter().text(
@@ -817,7 +808,6 @@ fn paint_icon_centered(
 fn snap_split_button(
     ui: &mut Ui,
     pos: Pos2,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     enabled: bool,
@@ -831,7 +821,7 @@ fn snap_split_button(
     fmt: impl Fn(f32) -> String,
 ) -> (bool, f32) {
     let (total_rect, icon_rect, dropdown_rect, icon_clicked, dd_clicked) = split_button_chrome(
-        ui, pos, s, icon, fallback, enabled, value_text, name, tooltip, id,
+        ui, pos, icon, fallback, enabled, value_text, name, tooltip, id,
     );
 
     popup(ui, id, total_rect, popup_width, dd_clicked, |ui| {
@@ -843,7 +833,7 @@ fn snap_split_button(
     });
 
     let _ = (icon_rect, dropdown_rect);
-    (icon_clicked, total_rect.max.x + 2.0 * s)
+    (icon_clicked, total_rect.max.x + 2.0)
 }
 
 /// Shared chrome for split buttons: pill background, enabled highlight,
@@ -853,7 +843,6 @@ fn snap_split_button(
 fn split_button_chrome(
     ui: &mut Ui,
     pos: Pos2,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     enabled: bool,
@@ -862,9 +851,9 @@ fn split_button_chrome(
     tooltip: &str,
     id: Id,
 ) -> (Rect, Rect, Rect, bool, bool) {
-    let icon_w = 24.0 * s;
-    let dropdown_w = 36.0 * s;
-    let h = BUTTON_H * s;
+    let icon_w = 24.0;
+    let dropdown_w = 36.0;
+    let h = BUTTON_H;
     let total_rect = Rect::from_min_size(pos, Vec2::new(icon_w + dropdown_w, h));
     let icon_rect = Rect::from_min_size(pos, Vec2::new(icon_w, h));
     let dropdown_rect =
@@ -911,8 +900,8 @@ fn split_button_chrome(
         );
     }
     ui.painter().line_segment(
-        Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0 * s),
-        Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0 * s),
+        Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0),
+        Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0),
         1.0,
         style.palette.stroke,
     );
@@ -922,14 +911,14 @@ fn split_button_chrome(
     } else {
         style.palette.text_secondary
     };
-    paint_icon_centered(ui, icon_rect, s, icon, fallback, tint);
+    paint_icon_centered(ui, icon_rect, icon, fallback, tint);
 
     // Value text centered in the dropdown zone (nudged left of the caret).
-    let font = 11.0 * s;
+    let font = 11.0;
     let tw = ui.painter().measure_text(value_text, font, None).x;
     let tc = dropdown_rect.center();
     ui.painter().text(
-        Pos2::new(tc.x - 4.0 * s - tw * 0.5, tc.y - font * 1.25 * 0.5),
+        Pos2::new(tc.x - 4.0 - tw * 0.5, tc.y - font * 1.25 * 0.5),
         value_text,
         font,
         style.palette.text,
@@ -937,8 +926,8 @@ fn split_button_chrome(
     );
 
     // Caret
-    let cc = Pos2::new(dropdown_rect.max.x - 6.0 * s, dropdown_rect.center().y);
-    let cs = 3.0 * s;
+    let cc = Pos2::new(dropdown_rect.max.x - 6.0, dropdown_rect.center().y);
+    let cs = 3.0;
     ui.painter().triangle(
         Pos2::new(cc.x - cs, cc.y - cs * 0.5),
         Pos2::new(cc.x + cs, cc.y - cs * 0.5),
@@ -987,7 +976,6 @@ fn split_button_chrome(
 fn camera_speed_button(
     ui: &mut Ui,
     pos: Pos2,
-    s: f32,
     icon: Option<TextureId>,
     settings: &mut ViewportSettings,
 ) {
@@ -996,7 +984,6 @@ fn camera_speed_button(
     let (total_rect, _, _, _, dd_clicked) = split_button_chrome(
         ui,
         pos,
-        s,
         icon,
         "📷",
         false,
@@ -1008,14 +995,14 @@ fn camera_speed_button(
 
     let camera_speed = &mut settings.camera_speed;
     let camera_speed_scalar = &mut settings.camera_speed_scalar;
-    popup(ui, id, total_rect, 180.0 * s, dd_clicked, |ui| {
+    popup(ui, id, total_rect, 180.0, dd_clicked, |ui| {
         ui.named("camera speed", |ui| {
             let style = ui.style();
             Label::new("CAMERA SPEED")
-                .size(10.0 * s)
+                .size(10.0)
                 .color(style.palette.text_disabled)
                 .show(ui);
-            let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0 * s));
+            let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0));
             ui.painter().line_segment(
                 Pos2::new(sep.min.x, sep.center().y),
                 Pos2::new(sep.max.x, sep.center().y),
@@ -1024,29 +1011,23 @@ fn camera_speed_button(
             );
 
             ui.horizontal(|ui| {
-                Label::new("Camera Speed").size(12.0 * s).show(ui);
+                Label::new("Camera Speed").size(12.0).show(ui);
                 ui.name_next("speed");
                 DragValue::new(camera_speed)
                     .range(0.03..=8.0)
                     .speed(0.01)
                     .decimals(2)
-                    .width(52.0 * s)
+                    .width(52.0)
                     .show(ui);
             });
 
             // Logarithmic slider.
-            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
+            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0));
             ui.name_next("slider");
             let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
             let track = Rect::from_min_max(
-                Pos2::new(
-                    slider_rect.min.x + 4.0 * s,
-                    slider_rect.center().y - 2.0 * s,
-                ),
-                Pos2::new(
-                    slider_rect.max.x - 4.0 * s,
-                    slider_rect.center().y + 2.0 * s,
-                ),
+                Pos2::new(slider_rect.min.x + 4.0, slider_rect.center().y - 2.0),
+                Pos2::new(slider_rect.max.x - 4.0, slider_rect.center().y + 2.0),
             );
             let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
             if resp.pressed {
@@ -1055,8 +1036,7 @@ fn camera_speed_button(
                     *camera_speed = (log_min + t * (log_max - log_min)).exp();
                 }
             }
-            ui.painter()
-                .rect_filled(track, 2.0 * s, style.palette.header);
+            ui.painter().rect_filled(track, 2.0, style.palette.header);
             let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
             let handle_color = if resp.pressed {
                 style.palette.accent_active
@@ -1067,18 +1047,18 @@ fn camera_speed_button(
             };
             ui.painter().circle_filled(
                 Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
-                6.0 * s,
+                6.0,
                 handle_color,
             );
 
             ui.horizontal(|ui| {
-                Label::new("Speed Scalar").size(12.0 * s).show(ui);
+                Label::new("Speed Scalar").size(12.0).show(ui);
                 ui.name_next("scalar");
                 DragValue::new(camera_speed_scalar)
                     .range(0.1..=10.0)
                     .speed(0.1)
                     .decimals(1)
-                    .width(52.0 * s)
+                    .width(52.0)
                     .show(ui);
             });
         });

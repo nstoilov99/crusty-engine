@@ -25,6 +25,11 @@ struct End {
 }
 
 impl End {
+    /// The end that has the letter. The other one is there to be clicked.
+    fn is_positive(&self) -> bool {
+        self.axis.max_element() > 0.0
+    }
+
     fn color(&self) -> Color {
         let axes = Palette::invariant_axis();
         match self.axis.abs() {
@@ -83,11 +88,11 @@ pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera, enabled: bool) 
         });
         ends.sort_by(|a, b| b.2.total_cmp(&a.2));
         // The arms first, so that none of them crosses a letter.
-        for (end, at, _) in ends.iter().filter(|(end, ..)| !end.letter.is_empty()) {
+        for (end, at, _) in ends.iter().filter(|(end, ..)| end.is_positive()) {
             ui.painter().line_segment(center, *at, 2.0, end.color());
         }
         for (i, (end, at, _)) in ends.iter().enumerate() {
-            if end.letter.is_empty() && !enabled {
+            if !end.is_positive() && !enabled {
                 continue;
             }
             // Nothing to click where a nearer end is in the way.
@@ -125,7 +130,7 @@ fn show_end(ui: &mut Ui, end: &End, at: Pos2, to: Vec3, enabled: bool) -> bool {
     let ink = ui.style().palette.window;
     let bright = ui.style().palette.text;
     let mut painter = ui.painter();
-    if end.letter.is_empty() {
+    if !end.is_positive() {
         let fill = if hovered {
             bright
         } else {

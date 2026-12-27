@@ -3,7 +3,6 @@ use crate::context::Ui;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
-use crate::widgets::button::lerp_color;
 
 pub struct Checkbox<'a> {
     value: &'a mut bool,
@@ -96,55 +95,19 @@ impl<'a> Checkbox<'a> {
         let box_top = rect.min.y + (rect.height() - box_size) * 0.5;
         let box_rect = Rect::from_min_size(Pos2::new(rect.min.x, box_top), Vec2::splat(box_size));
 
-        let p = &style.palette;
-        let (fill, outline, mark_color, label_color) = if !self.enabled {
-            (
-                p.header,
-                p.stroke.with_alpha(p.stroke.a * 0.5),
-                p.text_disabled,
-                p.text_disabled,
-            )
-        } else {
-            let off_outline = lerp_color(p.stroke_strong, p.text_disabled, hover_anim);
-            let outline = if focused {
-                p.focus_ring
-            } else {
-                lerp_color(off_outline, p.accent_active, check_anim)
-            };
-            (
-                lerp_color(p.input, p.accent_active, check_anim),
-                outline,
-                p.accent_text,
-                p.text,
-            )
+        let state = BoxState {
+            on: check_anim,
+            hover: hover_anim,
+            focused,
+            mixed: self.mixed,
+            disabled: !self.enabled,
         };
-        let shape = RectShape::fill(box_rect, style.rounding.small, fill)
-            .with_stroke(style.metrics.border, outline);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
-
-        if check_anim > 0.01 {
-            let mut mark_color = mark_color;
-            mark_color.a *= check_anim;
-            let mark = if self.mixed {
-                // Dash: half box width, 2px tall, centered.
-                Rect::from_center_size(
-                    box_rect.center(),
-                    Vec2::new(box_size * 0.5 * check_anim, 2.0),
-                )
-            } else {
-                let inset = box_size * 0.5 * (1.0 - check_anim);
-                Rect::from_min_size(
-                    Pos2::new(box_rect.min.x + inset, box_rect.min.y + inset),
-                    Vec2::splat(box_size - inset * 2.0),
-                )
-                .shrink(box_size * 0.22)
-            };
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-                mark,
-                style.rounding.small,
-                mark_color,
-            )));
-        }
+        paint_box(ui, box_rect, state);
+        let label_color = if self.enabled {
+            style.palette.text
+        } else {
+            style.palette.text_disabled
+        };
         let _ = press_anim;
 
         let text_pos = Pos2::new(
@@ -174,5 +137,52 @@ impl<'a> Checkbox<'a> {
             hover_anim,
             press_anim,
         }
+    }
+}
+
+/// What the box of a checkbox shows. `on` and `hover` run from 0 to 1.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BoxState {
+    pub on: f32,
+    pub hover: f32,
+    pub focused: bool,
+    pub mixed: bool,
+    pub disabled: bool,
+}
+
+pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
+    let style = ui.style();
+    let p = &style.palette;
+    let size = rect.width();
+    let on = state.on;
+    let (fill, outline, mut mark_color) = if state.disabled {
+        (
+            p.header,
+            p.stroke.with_alpha(p.stroke.a * 0.5),
+            p.text_disabled,
+        )
+    } else {
+        let off_outline = p.stroke_strong.lerp(p.text_disabled, state.hover);
+        let outline = if state.focused {
+            p.focus_ring
+        } else {
+            off_outline.lerp(p.accent_active, on)
+        };
+        (p.input.lerp(p.accent_active, on), outline, p.accent_text)
+    };
+    let rounding = style.rounding.small;
+    let shape = RectShape::fill(rect, rounding, fill).with_stroke(style.metrics.border, outline);
+    let paint = &mut ui.ctx_mut().paint;
+    paint.push(PaintCmd::Rrect(shape));
+
+    if on > 0.01 {
+        mark_color.a *= on;
+        let mark = if state.mixed {
+            // Dash: half box width, 2px tall, centered.
+            Rect::from_center_size(rect.center(), Vec2::new(size * 0.5 * on, 2.0))
+        } else {
+            rect.shrink(size * 0.5 * (1.0 - on)).shrink(size * 0.22)
+        };
+        paint.push(PaintCmd::Rrect(RectShape::fill(mark, rounding, mark_color)));
     }
 }

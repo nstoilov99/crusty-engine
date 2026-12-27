@@ -2286,9 +2286,7 @@ impl App {
                 input,
                 HostInput::MouseButton { pressed: true, .. } | HostInput::Wheel(_)
             );
-            let game_has_mouse =
-                self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released;
-            if !(clicks && game_has_mouse) {
+            if !(clicks && self.game_has_mouse()) {
                 self.crusty_gui.handle_input(input);
             }
         }
@@ -2370,7 +2368,7 @@ impl App {
                     self.editor.viewport.drag_start_cursor_pos = None;
                 }
                 // Release play-mode cursor on unfocus
-                if self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released {
+                if self.game_has_mouse() {
                     self.core.release_cursor();
                     if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
                         im.set_use_raw_mouse(false);
@@ -2853,6 +2851,8 @@ impl App {
         );
 
         let current_play_mode = self.play_mode();
+
+        let game_has_mouse = self.game_has_mouse();
 
         // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
         let action_set_snapshot = self
@@ -4198,9 +4198,6 @@ impl App {
                 .iter()
                 .any(|(key, viz)| viz.paused.is_some() && focused_graph_key.as_ref() == Some(key));
             let can_show_wireframe = self.core.renderer.gpu.caps.fill_mode_non_solid;
-            // While the game has the mouse, it has the keys too.
-            let game_has_keys =
-                current_play_mode == PlayMode::Playing && !self.editor.play.cursor_released;
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
@@ -4208,7 +4205,8 @@ impl App {
                 let keys_are_free = keymap::global_keys_free(
                     ui.ctx(),
                     &keymap::HostKeyState {
-                        game_has_keys,
+                        // While the game has the mouse, it has the keys too.
+                        game_has_keys: game_has_mouse,
                         dragging_tab: dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
                         capturing_shortcut: settings.is_capturing_shortcut(),
                         palette_open: command_palette.open,
@@ -4379,7 +4377,7 @@ impl App {
                                             viewport_size: &mut vp.size,
                                             viewport_rect: &mut vp.rect,
                                             viewport_hovered: &mut vp.hovered,
-                                            game_has_keys,
+                                            game_has_mouse,
                                             settings: &mut vp.settings,
                                             gizmo: &mut vp.gizmo_handler,
                                             grid_visible: &mut vp.grid_visible,
@@ -8210,6 +8208,11 @@ impl App {
         });
 
         log::info!("Play mode resumed");
+    }
+
+    /// The game runs and has not let go of the mouse (F1).
+    fn game_has_mouse(&self) -> bool {
+        self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released
     }
 
     pub fn play_mode(&self) -> PlayMode {

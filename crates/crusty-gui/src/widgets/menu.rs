@@ -8,10 +8,12 @@
 //! (or any `SelectableValue`) sets `popup_close_requested`, which cascades up
 //! and closes the whole chain.
 
+use super::checkbox::{BoxState, paint_box};
+use super::radio::paint_circle;
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::layer::Order;
-use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 const MENU_WIDTH: f32 = 200.0;
@@ -404,34 +406,17 @@ impl Mark {
 impl Ui<'_> {
     /// `at` is the middle of its left edge.
     fn paint_mark(&mut self, mark: Mark, at: Pos2) {
-        let style = self.style();
-        let p = &style.palette;
-        let size = style.sizes.checkbox;
-        let outer = Rect::from_min_size(Pos2::new(at.x, at.y - size * 0.5), Vec2::splat(size));
-        let round = Rounding::same(size * 0.5);
-        let (rounding, fill, dot_rounding, dot) = match mark {
-            Mark::Check(true) => (
-                style.rounding.small,
-                p.accent_active,
-                style.rounding.small,
-                p.accent_text,
-            ),
-            Mark::Check(false) => (style.rounding.small, p.input, style.rounding.small, p.input),
-            Mark::Radio(true) => (round, p.input, round, p.accent_active),
-            Mark::Radio(false) => (round, p.input, round, p.input),
-        };
-        let border = if mark.is_on() {
-            p.accent_active
-        } else {
-            p.stroke_strong
-        };
-        let shape =
-            RectShape::fill(outer, rounding, fill).with_stroke(style.metrics.border, border);
-        let paint = &mut self.ctx_mut().paint;
-        paint.push(PaintCmd::Rrect(shape));
-        if mark.is_on() {
-            let inner = outer.shrink(size * 0.22);
-            paint.push(PaintCmd::Rrect(RectShape::fill(inner, dot_rounding, dot)));
+        let size = self.style().sizes.checkbox;
+        let rect = Rect::from_min_size(Pos2::new(at.x, at.y - size * 0.5), Vec2::splat(size));
+        match mark {
+            Mark::Check(on) => {
+                let state = BoxState {
+                    on: f32::from(on),
+                    ..Default::default()
+                };
+                paint_box(self, rect, state);
+            }
+            Mark::Radio(on) => paint_circle(self, rect, f32::from(on), 0.0, false),
         }
     }
 }

@@ -950,7 +950,10 @@ fn draw_splitter(ctx: &mut Context, splitter_rect: Rect, splitter_id: Id) {
     } else {
         0.0
     };
-    let color = lerp_color(style.palette.stroke, style.palette.accent_active, highlight);
+    let color = style
+        .palette
+        .stroke
+        .lerp(style.palette.accent_active, highlight);
     let shape = RectShape::fill(splitter_rect, Rounding::ZERO, color);
     ctx.paint.push(PaintCmd::Rrect(shape));
 }
@@ -1642,19 +1645,6 @@ fn tab_drop_index(
         cx += w + 4.0;
     }
     (leaf.tabs.len(), cx - 2.0)
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
-    )
 }
 
 #[cfg(test)]
