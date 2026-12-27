@@ -531,11 +531,7 @@ impl DeferredRenderer {
                 PipelineId::Geometry,
                 geometry_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new(
-                    "deferred/gbuffer.vert",
-                    "deferred/gbuffer.frag",
-                    &["deferred/frame_uniforms.glsl"],
-                ),
+                ShaderSources::new("deferred/gbuffer.vert", "deferred/gbuffer.frag"),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
@@ -558,11 +554,7 @@ impl DeferredRenderer {
                 PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new(
-                    "deferred/lighting.vert",
-                    "deferred/lighting.frag",
-                    &["deferred/frame_uniforms.glsl"],
-                ),
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag"),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(

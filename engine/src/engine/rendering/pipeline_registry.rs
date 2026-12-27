@@ -16,32 +16,51 @@ pub fn shader_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/engine/rendering/shaders")
 }
 
-/// The files a pipeline is compiled from. A change to any of them rebuilds it.
+/// The files a pipeline is compiled from. A change to one of them, or to a
+/// file that they include, rebuilds it.
 #[cfg(feature = "editor")]
 pub struct ShaderSources {
     pub vertex: PathBuf,
     pub fragment: PathBuf,
-    /// What the two include.
-    pub includes: Vec<PathBuf>,
 }
 
 #[cfg(feature = "editor")]
 impl ShaderSources {
     /// Paths relative to [`shader_dir`].
-    pub fn new(vertex: &str, fragment: &str, includes: &[&str]) -> Self {
+    pub fn new(vertex: &str, fragment: &str) -> Self {
         let dir = shader_dir();
         Self {
             vertex: dir.join(vertex),
             fragment: dir.join(fragment),
-            includes: includes.iter().map(|include| dir.join(include)).collect(),
         }
     }
 
-    fn paths(&self) -> impl Iterator<Item = &Path> {
-        [&self.vertex, &self.fragment]
-            .into_iter()
-            .chain(&self.includes)
-            .map(PathBuf::as_path)
+    /// Whether one of these files is in it, as the files are now.
+    fn uses(&self, changed: &[PathBuf]) -> bool {
+        let mut files = Vec::new();
+        add_with_includes(&self.vertex, &mut files);
+        add_with_includes(&self.fragment, &mut files);
+        files.iter().any(|file| changed.contains(file))
+    }
+}
+
+/// Adds the file and what it includes, each once. One that is not there is left
+/// out: the compiler reports it.
+#[cfg(feature = "editor")]
+fn add_with_includes(path: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return;
+    };
+    if files.contains(&path) {
+        return;
+    }
+    let source = std::fs::read_to_string(&path).unwrap_or_default();
+    files.push(path.clone());
+    for line in source.lines() {
+        let include = line.trim().strip_prefix("#include");
+        if let Some(name) = include.and_then(|rest| rest.split('"').nth(1)) {
+            add_with_includes(&path.with_file_name(name), files);
+        }
     }
 }
 
@@ -209,17 +228,47 @@ impl PipelineRegistry {
 
         self.entries
             .iter()
-            .filter(|(_, entry)| {
-                entry
-                    .sources
-                    .paths()
-                    .filter_map(|path| std::fs::canonicalize(path).ok())
-                    .any(|path| changed.contains(&path))
-            })
+            .filter(|(_, entry)| entry.sources.uses(&changed))
             .map(|(&id, entry)| RebuildResult {
                 id,
                 outcome: entry.rebuild(compiler, device),
             })
             .collect()
+    }
+}
+
+#[cfg(all(test, feature = "editor"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shader_uses_what_its_includes_include() {
+        let dir = std::env::temp_dir().join("rust_engine_shader_sources");
+        std::fs::create_dir_all(dir.join("shared")).expect("a folder");
+        let write = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).expect("written");
+            std::fs::canonicalize(path).expect("there")
+        };
+        let inner = write("shared/inner.glsl", "// #include \"unused.glsl\"\n");
+        // Back to the start, which must end.
+        let outer = "#include \"inner.glsl\"\n#include \"../main.frag\"\n";
+        let outer = write("shared/outer.glsl", outer);
+        let main = write(
+            "main.frag",
+            "#version 460\n  #include \"shared/outer.glsl\"\n",
+        );
+        let vertex = write("main.vert", "#version 460\n");
+        let unused = write("shared/unused.glsl", "");
+
+        let sources = ShaderSources {
+            vertex: vertex.clone(),
+            fragment: main.clone(),
+        };
+        for file in [vertex, main, outer, inner] {
+            assert!(sources.uses(&[unused.clone(), file.clone()]), "{file:?}");
+        }
+        assert!(!sources.uses(&[unused]));
+        std::fs::remove_dir_all(dir).expect("removed");
     }
 }
