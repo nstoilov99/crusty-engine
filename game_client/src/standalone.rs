@@ -357,11 +357,11 @@ impl StandaloneApp {
         // per world load, not per frame like the editor).
         let materials = match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                pipelines,
+                material_layout,
                 ..
             }) => {
                 log::info!("standalone: render thread ready");
-                MaterialStore::new(renderer.gpu.clone(), pipelines.material_layout())?
+                MaterialStore::new(renderer.gpu.clone(), material_layout)?
             }
             Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
                 message,
