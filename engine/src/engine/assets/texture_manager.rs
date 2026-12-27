@@ -7,6 +7,7 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
 
+use super::asset_source::content_key;
 use super::handle::{AssetId, Handle};
 
 /// Manages texture loading and caching
@@ -36,7 +37,7 @@ impl TextureManager {
 
     /// Load texture from file path (caches result)
     pub fn load(&self, path: &str) -> Result<Handle<ImageView>, Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(path);
+        let id = AssetId::from_path(&content_key(path));
 
         // Check cache first (read lock)
         {
@@ -64,9 +65,13 @@ impl TextureManager {
         Ok(Handle::new(id, texture))
     }
 
-    /// Reload texture from disk (updates cache)
-    pub fn reload(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(path);
+    /// Reload texture from disk (updates cache). Does nothing for one that
+    /// nobody has loaded.
+    pub fn reload_if_loaded(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let id = AssetId::from_path(&content_key(path));
+        if !self.cache.read().contains_key(&id) {
+            return Ok(());
+        }
 
         println!("Reloading texture: {}", path);
         let texture = self.load_texture_from_disk(path)?;

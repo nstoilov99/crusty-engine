@@ -20,15 +20,15 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
 #include "frame_uniforms.glsl"
 
 // Per-instance metadata SSBO ring region (instanced draws, Task 41.5 P7).
-// std430: mat4 (64 B) + uint (4 B) + 12 B pad = 80 B stride — must match
+// std430: mat4 (64 B) + 2 uints (8 B) + 8 B pad = 80 B stride — must match
 // `skinning::InstanceData` on the Rust side. Indexed by gl_InstanceIndex,
 // which in Vulkan starts at the draw's first_instance.
 struct InstanceData {
     mat4 model;
     uint palette_base;
+    uint material;
     uint _pad0;
     uint _pad1;
-    uint _pad2;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -38,6 +38,7 @@ layout(set = 0, binding = 2) readonly buffer Instances {
 layout(location = 0) out vec3 frag_world_normal;
 layout(location = 1) out vec2 frag_uv;
 layout(location = 2) out vec4 frag_world_tangent;
+layout(location = 3) flat out uint frag_material;
 
 void main() {
     mat4 model = instances.data[gl_InstanceIndex].model;
@@ -61,6 +62,7 @@ void main() {
 
     // Pass through UV
     frag_uv = uv;
+    frag_material = instances.data[gl_InstanceIndex].material;
 
     // Final clip-space position
     gl_Position = frame.clip_from_relative * relative_from_model(model, skinned_pos);

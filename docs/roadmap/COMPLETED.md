@@ -4558,6 +4558,73 @@ PRs had the usual three reviewers.
 - **Gaps are not closed.** A block with one small mesh left in it stays. Out of
   scope for M14; `verify`'s memory counter would show it.
 
+### M14.4 Bindless materials
+**Status:** ✅ **Complete** (2026-12-27), in [#69](https://github.com/nstoilov99/crusty-engine/pull/69) (one renderer) and [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (the
+material table).
+
+**Goal:** changing the material is an index, not a descriptor set.
+
+**What changed**
+
+- **One descriptor set holds all materials:** a sampler, a buffer of
+  parameters and an array of textures. An instance carries its material's index,
+  so there is one draw for each mesh. `bench_10k` went from about 2,000 draws to
+  100.
+- **The set is never changed.** A new, changed or reloaded material makes a new
+  one, and each packet carries the set its indices belong to.
+- **Texture and `.material` changes reach the viewport.** Only those of a
+  `.matinst` did before. A file that cannot be read leaves the material as it was, with a
+  message in the Console.
+- **Shader reload reaches the viewport.** The editor had two renderers, and a
+  changed shader went to the one that does not draw. That one is gone, with
+  its GPU memory: about 37 MB in the editor's scenarios.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+| | Before M14 | M14.3 | M14.4 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 6.65, 6.67 | 5.78, 5.76 |
+| Recording (`record_ms`) | 3.96, 3.98 | 3.58, 3.59 | 0.338, 0.339 |
+| GPU, whole frame | 0.241, 0.240 | 0.183, 0.183 | 0.187, 0.187 |
+| GPU geometry | 0.080, 0.080 | 0.064, 0.064 | 0.060, 0.060 |
+| GPU shadow | 0.033, 0.033 | 0.034, 0.034 | 0.043, 0.043 |
+
+**Decisions**
+
+- **vulkano does not know the table's textures.** Its checked draws list every
+  texture of a set again for each draw: 14 ms for 64 draws and 1,000 textures,
+  measured before the rest was built. So the table is written past vulkano's
+  checks and holds the textures itself, the draw that uses it is `unsafe`,
+  and the G-buffer pass states the barrier that vulkano would have made.
+- **At most 4,096 textures.** The materials whose textures no longer fit get the
+  fallback's, and an error names them.
+- **Two device features are no longer required** (partially bound descriptors and
+  update after bind): the table is written once, in full.
+
+| Acceptance | |
+|---|---|
+| Images unchanged, byte for byte | ✅ All scenarios |
+| `bench_10k` binds one material set in the geometry pass | ✅ Counter: 970 to 988 before, 1 now |
+| A texture replaced and a factor changed while a frame that shows it is queued; a missing texture shows the fallback | ✅ Tests |
+| Editor: a changed shader, a reloaded texture and a changed `.matinst` appear in the viewport | ✅ Live, with captures in the PRs |
+| Editor GPU memory falls by the second renderer's targets | ✅ Memory counters of the editor scenarios |
+| Record time of `bench_10k` not above M14.1's | ✅ 8.5%: 0.34 ms against 3.96 (RTX 5080) |
+
+**Found on the way:** a run with the validation layer's synchronisation checks,
+which no gate does, showed that the lighting pass did not wait for the last
+layout transition of the G-buffer it samples. Fixed here, in the render pass.
+
+**Deferred ledger**
+
+- A loaded material and its textures stay loaded. M16.
+- Exported games probably show the fallback for every material. In the roadmap's
+  ledger.
+- `MeshRenderer::material_index` is unused, but the component, the scene
+  format, prefabs, `greybox_gen` and the roundtrip tests still carry it
+  (`material_index: 0` in every `.scene` and `.prefab`). M18.2, which
+  describes components by a schema, drops it; the scene format reads the old
+  key with `#[serde(default)]` so old files still load.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

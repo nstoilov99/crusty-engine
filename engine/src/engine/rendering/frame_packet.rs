@@ -10,12 +10,12 @@ use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::{
-    MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
+    MaterialTable, MeshRenderData, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
 };
 use std::sync::Arc;
+use vulkano::descriptor_set::layout::DescriptorSetLayout;
 #[cfg(feature = "editor")]
 use vulkano::image::view::ImageView;
-use vulkano::pipeline::PipelineLayout;
 
 /// The render mode determines which code path the render thread uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +88,8 @@ pub struct FramePacket {
     /// casters must still render into the shadow map or their shadows
     /// pop in/out as the camera turns.
     pub shadow_caster_data: Vec<MeshRenderData>,
+    /// What the instances' material indices count in.
+    pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
     pub camera: CameraView,
     pub grid_visible: bool,
@@ -180,10 +182,8 @@ pub struct CapturedFrame {
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
-        /// The geometry pass's pipeline layout; a material's descriptor set
-        /// is made for its set 1. A rebuilt geometry pipeline keeps the whole
-        /// layout.
-        geometry_layout: Arc<PipelineLayout>,
+        /// For the `MaterialStore`.
+        material_layout: Arc<DescriptorSetLayout>,
         /// What the thread draws with, where the editor puts a pipeline whose
         /// shader has changed.
         #[cfg(feature = "editor")]
@@ -228,6 +228,7 @@ impl FramePacket {
     pub fn build_standalone(
         mesh_data: Vec<MeshRenderData>,
         shadow_caster_data: Vec<MeshRenderData>,
+        materials: Arc<MaterialTable>,
         light_data: SceneLight,
         camera: CameraView,
         grid_visible: bool,
@@ -239,6 +240,7 @@ impl FramePacket {
         Self {
             mesh_data,
             shadow_caster_data,
+            materials,
             light_data,
             camera,
             grid_visible,
@@ -272,6 +274,7 @@ impl FramePacket {
     pub fn build_editor(
         mesh_data: Vec<MeshRenderData>,
         shadow_caster_data: Vec<MeshRenderData>,
+        materials: Arc<MaterialTable>,
         light_data: SceneLight,
         camera: CameraView,
         grid_visible: bool,
@@ -284,6 +287,7 @@ impl FramePacket {
         Self {
             mesh_data,
             shadow_caster_data,
+            materials,
             light_data,
             camera,
             grid_visible,

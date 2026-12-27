@@ -21,13 +21,9 @@ use crate::engine::rendering::graph::RenderGraph;
 use crate::engine::rendering::pipeline_registry::{PipelineError, ShaderSources};
 use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
 use crate::engine::rendering::render_target::RenderTarget;
-use crate::engine::rendering::rendering_3d::material::{
-    create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
-    DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
-};
+use crate::engine::rendering::rendering_3d::material::MATERIAL_SET;
 use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
-use crate::engine::rendering::rendering_3d::BoundBlock;
-use crate::engine::rendering::rendering_3d::MeshGeometry;
+use crate::engine::rendering::rendering_3d::{BoundBlock, MaterialTable, MeshGeometry};
 use glam::{Mat4, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -39,6 +35,7 @@ use vulkano::command_buffer::{
     SubpassEndInfo,
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
+use vulkano::descriptor_set::layout::DescriptorSetLayout;
 use vulkano::descriptor_set::DescriptorSet;
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
@@ -46,7 +43,7 @@ use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreate
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-use vulkano::pipeline::{Pipeline, PipelineBindPoint, PipelineLayout};
+use vulkano::pipeline::PipelineBindPoint;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 pub struct DeferredRenderer {
@@ -69,7 +66,6 @@ pub struct DeferredRenderer {
     render_counters: RenderCounters,
     ssao_sampler: Arc<Sampler>,
     ssao_fallback: Arc<ImageView>,
-    default_material_set: Arc<DescriptorSet>,
     hdr_target: Arc<ImageView>,
     composite_render_pass: Arc<RenderPass>,
     /// `None` on a device without `khr_swapchain` (headless): the
@@ -104,7 +100,7 @@ impl PassMeshSet {
     fn bind(
         &mut self,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
-        layout: Arc<vulkano::descriptor_set::layout::DescriptorSetLayout>,
+        layout: Arc<DescriptorSetLayout>,
         slot: usize,
         region: &Subbuffer<[[f32; 16]]>,
         instances: &Subbuffer<[InstanceData]>,
@@ -182,7 +178,8 @@ impl MeshSetCache {
             [InstanceData {
                 model: Mat4::IDENTITY.to_cols_array_2d(),
                 palette_base: 0,
-                _pad: [0; 3],
+                material: 0,
+                _pad: [0; 2],
             }],
         )?;
         Ok(Self {
@@ -487,11 +484,7 @@ impl DeferredRenderer {
                 PipelineId::Geometry,
                 geometry_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new(
-                    "deferred/gbuffer.vert",
-                    "deferred/gbuffer.frag",
-                    &["deferred/frame_uniforms.glsl"],
-                ),
+                ShaderSources::new("deferred/gbuffer.vert", "deferred/gbuffer.frag"),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
@@ -514,11 +507,7 @@ impl DeferredRenderer {
                 PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new(
-                    "deferred/lighting.vert",
-                    "deferred/lighting.frag",
-                    &["deferred/frame_uniforms.glsl"],
-                ),
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag"),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
@@ -532,64 +521,6 @@ impl DeferredRenderer {
                 }),
             );
         }
-
-        // --- Default material descriptor set (fallback for meshes without a material) ---
-        let mat_sampler = Sampler::new(
-            device.clone(),
-            SamplerCreateInfo {
-                mag_filter: Filter::Linear,
-                min_filter: Filter::Linear,
-                address_mode: [SamplerAddressMode::Repeat; 3],
-                ..Default::default()
-            },
-        )?;
-        // Albedo is a color texture → SRGB for automatic gamma decoding.
-        let default_albedo = create_default_texture(
-            device.clone(),
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_ALBEDO_RGBA,
-        )?;
-        // Normal, metallic-roughness, and AO are data textures → UNORM (no gamma).
-        let default_normal = create_default_texture_with_format(
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_NORMAL_RGBA,
-            Format::R8G8B8A8_UNORM,
-        )?;
-        let default_mr = create_default_texture_with_format(
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_METALLIC_ROUGHNESS_RGBA,
-            Format::R8G8B8A8_UNORM,
-        )?;
-        let default_ao = create_default_texture_with_format(
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_AO_RGBA,
-            Format::R8G8B8A8_UNORM,
-        )?;
-        let geom_pipeline_layout = pipeline_registry
-            .get(crate::engine::rendering::pipeline_registry::PipelineId::Geometry)
-            .layout()
-            .clone();
-        let default_material = PbrMaterial::builder(
-            default_albedo,
-            default_normal,
-            default_mr,
-            default_ao,
-            mat_sampler,
-        )
-        .build(
-            allocator.clone(),
-            descriptor_set_allocator.clone(),
-            geom_pipeline_layout,
-        )?;
-        let default_material_set = default_material.descriptor_set.clone();
 
         let mesh_sets = MeshSetCache::new(&allocator)?;
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
@@ -618,7 +549,6 @@ impl DeferredRenderer {
             render_counters: RenderCounters::default(),
             ssao_sampler,
             ssao_fallback,
-            default_material_set,
             hdr_target,
             composite_render_pass,
             composite_present_render_pass,
@@ -865,11 +795,14 @@ impl DeferredRenderer {
         Ok((slot, geom_set, shadow_set))
     }
 
+    /// Whoever submits the command buffer keeps `materials` until the GPU is
+    /// done: the buffer does not hold the textures.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         mesh_data: &[MeshRenderData],
         shadow_caster_data: &[MeshRenderData],
+        materials: &MaterialTable,
         light: &SceneLight,
         target: RenderTarget,
         grid_visible: bool,
@@ -1007,6 +940,7 @@ impl DeferredRenderer {
                     this.record_geometry_pass(
                         ctx.builder,
                         mesh_data,
+                        materials,
                         geom_skin_set_ref,
                         counters_ref,
                     )
@@ -1220,10 +1154,10 @@ impl DeferredRenderer {
         &self.render_counters
     }
 
-    /// The geometry pass's pipeline layout; a material's descriptor set is
-    /// made for its set 1. A rebuilt geometry pipeline keeps the whole layout.
-    pub fn geometry_layout(&self) -> Arc<PipelineLayout> {
-        self.geometry_pass.layout()
+    /// For [`MaterialStore::new`](crate::engine::rendering::rendering_3d::MaterialStore::new).
+    /// A rebuilt geometry pipeline keeps it.
+    pub fn material_layout(&self) -> Arc<DescriptorSetLayout> {
+        self.geometry_pass.layout().set_layouts()[MATERIAL_SET].clone()
     }
 
     /// The pipelines this renderer draws with. The editor's main thread
@@ -1303,6 +1237,7 @@ impl DeferredRenderer {
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         mesh_data: &[MeshRenderData],
+        materials: &MaterialTable,
         skin_set: &Arc<DescriptorSet>,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1343,17 +1278,17 @@ impl DeferredRenderer {
         {
             crate::profile_scope!("mesh_loop");
             let mut counters = counters.borrow_mut();
-            let mut last_material_ptr: Option<usize> = None;
             let geom_layout = self.geometry_pass.layout();
-            // One palette/VP/instance bind for the whole pass (SSBO rings,
-            // S-D1 + S-D5); per-draw model + palette_base come from the
-            // instance-metadata SSBO via gl_InstanceIndex.
+            // One bind for the whole pass (SSBO rings, S-D1 + S-D5, and all
+            // materials); an instance's model, palette_base and material come
+            // from the instance-metadata SSBO via gl_InstanceIndex.
             builder.bind_descriptor_sets(
                 PipelineBindPoint::Graphics,
                 geom_layout.clone(),
                 0,
-                skin_set.clone(),
+                (skin_set.clone(), materials.set().clone()),
             )?;
+            counters.material_changes += 1;
             let mut bound = BoundBlock::default();
             for mesh in mesh_data {
                 counters.visible_entities += mesh.instance_count;
@@ -1361,28 +1296,16 @@ impl DeferredRenderer {
                 counters.geometry_direct_draws += 1;
                 counters.triangles += (mesh.geometry.index_count() / 3) * mesh.instance_count;
 
-                let mat_set = mesh
-                    .material_descriptor_set
-                    .as_ref()
-                    .unwrap_or(&self.default_material_set);
-                let mat_ptr = Arc::as_ptr(mat_set) as usize;
-                if last_material_ptr != Some(mat_ptr) {
-                    builder.bind_descriptor_sets(
-                        PipelineBindPoint::Graphics,
-                        geom_layout.clone(),
-                        1,
-                        mat_set.clone(),
+                // SAFETY: the pass, its pipeline and both sets are bound above,
+                // and the packet holds the materials until the frame is done.
+                unsafe {
+                    mesh.geometry.draw_unchecked(
+                        builder,
+                        &mut bound,
+                        mesh.instance_count,
+                        mesh.first_instance,
                     )?;
-                    last_material_ptr = Some(mat_ptr);
-                    counters.material_changes += 1;
                 }
-
-                mesh.geometry.draw(
-                    builder,
-                    &mut bound,
-                    mesh.instance_count,
-                    mesh.first_instance,
-                )?;
             }
         }
 
@@ -2055,9 +1978,9 @@ impl DeferredRenderer {
 }
 
 /// One instanced draw batch (Task 41.5 P7): all instances sharing this
-/// submesh + material, occupying the contiguous instance-metadata span
-/// `first_instance..first_instance + instance_count` in the frame's ring
-/// region. The camera list and the shadow list carry entries over the same
+/// submesh, whatever their materials, occupying the contiguous
+/// instance-metadata span `first_instance..first_instance + instance_count` in
+/// the frame's ring region. The camera list and the shadow list carry entries over the same
 /// span with different counts — instances are written camera-visible-first,
 /// so the camera entry's count is a prefix of the shadow entry's (shadow
 /// draws all casters unculled).
@@ -2065,14 +1988,10 @@ impl DeferredRenderer {
 pub struct MeshRenderData {
     pub geometry: Arc<MeshGeometry>,
     pub mesh_index: usize,
-    pub material_index: usize,
     /// First index of this batch's span in the frame's instance-metadata
     /// region; passed to `draw_indexed` so `gl_InstanceIndex` starts here.
     pub first_instance: u32,
     pub instance_count: u32,
-    /// Pre-resolved material descriptor set (Set 1 for geometry pass).
-    /// Resolved at `prepare_mesh_data` time — the render thread does no manager lookups.
-    pub material_descriptor_set: Option<Arc<DescriptorSet>>,
 }
 
 /// The scene's light for one frame, and the push constants of `lighting.frag`.
@@ -2153,22 +2072,34 @@ impl Default for PostProcessingSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::rendering::rendering_3d::MaterialStore;
     use glam::Vec2;
 
     #[test]
     fn the_shaders_see_what_the_cpu_writes() {
-        use super::super::{lighting_pass::lighting_fs::LightData, ssao_pass::ssao_fs::SsaoParams};
+        use super::super::{
+            geometry_pass::{gbuffer_fs, gbuffer_vs},
+            lighting_pass::lighting_fs::LightData,
+            ssao_pass::ssao_fs::SsaoParams,
+        };
+        use crate::engine::rendering::rendering_3d::material::MaterialParams;
         use std::mem::offset_of;
+        // An array's elements are a multiple of 16 bytes apart (std430, with a
+        // vec4 in them); vulkano leaves that out of the struct's size.
         macro_rules! same_offsets {
-            ($rust:ty, $shader:ty: $($field:ident)*) => {
+            ($rust:ty, $shader:ty, $align:literal: $($field:ident)*) => {
                 $(assert_eq!(offset_of!($rust, $field), offset_of!($shader, $field));)*
-                assert_eq!(size_of::<$rust>(), size_of::<$shader>());
+                assert_eq!(size_of::<$rust>(), size_of::<$shader>().next_multiple_of($align));
             };
         }
-        same_offsets!(SceneLight, LightData: directional_light_dir shadow_bias
+        same_offsets!(SceneLight, LightData, 4: directional_light_dir shadow_bias
             directional_light_color directional_light_intensity
             ambient_color ambient_intensity shadow_enabled);
-        same_offsets!(SsaoPushConstants, SsaoParams: screen_size radius bias);
+        same_offsets!(SsaoPushConstants, SsaoParams, 4: screen_size radius bias);
+        same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
+            emissive_factor metallic_factor roughness_factor
+            albedo normal metallic_roughness ao);
+        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material);
     }
 
     /// What M14.2 promises: positions rebuilt from the depth target, with the
@@ -2198,6 +2129,8 @@ mod tests {
             SIZE[1],
         )
         .expect("renderer");
+        let materials =
+            MaterialStore::new(gpu.clone(), renderer.material_layout()).expect("materials");
         let target = Image::new(
             gpu.memory_allocator.clone(),
             ImageCreateInfo {
@@ -2253,16 +2186,15 @@ mod tests {
                     .add(&vertices, &[0, 1, 2, 0, 2, 3])
                     .expect("a mesh"),
                 mesh_index: 0,
-                material_index: 0,
                 first_instance: 0,
                 instance_count: 1,
-                material_descriptor_set: None,
             };
             gpu.geometry.upload().expect("uploaded");
             let commands = renderer
                 .render(
                     &[mesh],
                     &[],
+                    materials.table(),
                     &light,
                     RenderTarget::Texture {
                         image: target.clone(),
