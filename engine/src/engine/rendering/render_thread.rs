@@ -1384,7 +1384,7 @@ mod tests {
         };
         assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
         assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
-        assert_eq!(rebuilt(&["deferred/bloom_blur.frag"]), (0, false));
+        assert_eq!(rebuilt(&["deferred/ssao.frag"]), (0, false));
         assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
         let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
         assert_eq!(rebuilt(&both), (1, true));
