@@ -4626,7 +4626,7 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
   key with `#[serde(default)]` so old files still load.
 
 ### M14.5 GPU culling and indirect draws
-**Status:** ✅ **Complete** (2026-12-26), in @@PR5@@.
+**Status:** ✅ **Complete** (2026-12-26), in [#71](https://github.com/nstoilov99/crusty-engine/pull/71).
 
 **Goal:** the number of draw calls does not depend on the scene.
 
