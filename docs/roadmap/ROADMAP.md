@@ -437,22 +437,25 @@ scene with 1,024 lights.
 - **At most 64 lights in any cluster** is counted before the list is cut off
   at 64, so a full cluster cannot hide lights.
 - **Shadow draw calls** are compared in every scenario of `verify`, not only in
-  one.
+  one. There is one call for each block and view, so this holds by itself; that each
+  cascade draws the right casters is shown by the counters and tests of M15.2.
 - **The shadow term does not change:** with the sun held still, at fixed points in
   every cascade and in the bands between them. Two causes of change remain with any
   cascades, and the owner has to approve their limits before this plan merges.
+  A sample is one point at one step of the camera, against the same point one step
+  before; the term runs from 0 to 1.
   *Rounding:* at most 0.5% of the samples differ by more than 1/255, and none by more
-  than 5%. *The bands,* where one cascade fades into the next and which move with the
-  camera: at most 1% for each texel that the box moves. Turning the camera may change
-  nothing but the rounding.
+  than 0.05. *The bands,* where one cascade fades into the next and which move with the
+  camera: besides that, at most 0.01 for each texel that the inner box moves. Turning
+  the camera changes nothing at all.
 - **Lighting** in tier 2 is the assignment to clusters and the lighting pass, with
   the sun's shadows on. **Four cascades** is the sum of the shadow passes. **Sky
   and fog** is the sky's own passes and what the lighting pass takes longer with
   them than without, in one session, on `greybox`. All are p50; p99 is reported.
 - **Tier 2** runs on the owner's RTX 5080 by hand, as for M14. Old scenes take
   longer, with four shadow maps instead of one, so `bench --check` will fail for
-  some. Each task lists what it added. The new baseline is blessed at the
-  close-out, once the owner has accepted that list.
+  some. Each task lists the old scenes' p50 and p99 before and after. The new
+  baseline is blessed at the close-out, once the owner has accepted that list.
 
 **What was found in the code** and shapes the tasks (checked 2026-12-27):
 - `render_loop::prepare_light_data` takes the first `DirectionalLight` the ECS
@@ -481,9 +484,9 @@ scene with 1,024 lights.
 **Order:** by number. M15.2 and M15.3 do not need each other, but both change
 the lighting shader, and `bench_lights` is measured with the final shadows.
 
-**Hot paths:** `FramePacket` (M15.1, M15.3, M15.5), the components in
+**Hot paths:** `FramePacket` (M15.1, M15.2, M15.3, M15.5), the components in
 `engine/src/engine/ecs` with the scene format (M15.2, M15.3, M15.5, M15.6),
-`game_client/` (all but M15.4), and `engine/src/engine/animation` (M15.2). Each
+`game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
 
@@ -500,6 +503,8 @@ in `tools/xtask` belong to other tracks; whoever holds them is told before the P
   (CRU-129). The presets get a new value in metres; the old one has no equivalent.
 - SSAO and its blur read the edge of the screen beyond it, not the opposite side.
   The noise still repeats.
+- The engine's tests that need a device fail in the local gate and in CI when there
+  is none, as `game_client`'s do. Today they skip, and the tasks below rest on them.
 
 **Out of scope:** another occlusion method; SSAO on at the floor preset.
 
@@ -522,19 +527,20 @@ in `tools/xtask` belong to other tracks; whoever holds them is told before the P
 
 **Scope:** two PRs. First the cascades:
 - Four square boxes of fixed size, 40, 120, 360 and 1,080 m wide, each centred on
-  the camera as the one box is today. So shadows reach at least 500 m in every
-  direction, whatever the field of view, and turning the camera changes nothing. The
-  sizes are in the quality preset.
+  the camera as the one box is today. So there are full shadows to 470 m in
+  every direction, whatever the field of view, and turning the camera changes nothing.
+  The sizes are in the quality preset.
 - Each box moves in whole texels of its own, also along the light. Each texel is
-  three of the one before, so one offset still serves `reference_ssao_4km`. Along
-  the light a box holds what it covers on the ground, and 1,000 m more towards the
-  sun for casters.
+  three of the one before, so one new offset serves `reference_ssao_4km`. Along the
+  light a box reaches as far to either side of the camera as across it, and 1,000 m
+  more towards the sun for casters; what is farther casts nothing.
 - A layer of 2,048² for each cascade, a cull view for each, one pass for each.
-  A pixel takes the smallest box that holds it with the filter's margin, and fades
-  into the next over the box's outer 128 texels. The last one fades to no shadow.
+  A pixel takes the smallest box that holds it on all three axes with the filter's
+  margin, and fades linearly into the next over the box's outer 128 texels, measured
+  in the box itself. The last one fades to no shadow.
 - The bias is a distance along the surface's normal, in texels of the cascade, so
-  one value fits all four; the rasterizer's slope bias stays. The scenes' old
-  values are replaced by the new default.
+  one value fits all four; the rasterizer's slope bias stays. The field
+  gets a new name, so that a value in the old unit is dropped when a file is read.
 - Counters for each cascade: draws, instances, triangles. `verify` checks that
   shadow draws are at most four times the opaque ones.
 - A debug view that colours the cascades.
@@ -554,14 +560,18 @@ skinned meshes for each cascade.
 **Acceptance:**
 - The task starts with the stability test, on today's one box. If its rounding is
   above the limit in the gate, the owner is asked before anything else is built.
-- Test on a device: the shadow term at 1,000 fixed points, on shadow edges and in
+- Test on a device, through the lighting shader's own shadow function for a list of
+  points and not through pixels: the shadow term at 1,000 fixed points, on shadow edges and in
   every cascade and fade band, while the camera walks across texel borders, orbits
   and turns, at the origin and at 4 km. The sun stands still.
 - Test: a floor alone is fully lit in every cascade with the sun 5° to 90° high, and
-  a box's shadow starts within 3 texels of the box.
-- Test: in each cascade a caster that only that cascade holds is counted there and
-  casts, also behind the camera and far towards the sun. One with the switch off
-  does not, and a surface that does not receive stays lit.
+  beside a box the term is below 0.5 within 3 texels.
+- Test: for each cascade, a caster outside the next smaller box is counted in this
+  one and the larger ones, and its shadow shows; also behind the camera and far
+  towards the sun. One with the switch off does not cast, and a surface that does not
+  receive stays lit.
+- Test: with the sun 5° high, a box 400 m from the camera has a shadow, whether it
+  stands towards the sun, away from it or to the side.
 - The GPU's culling equals the CPU's test in all five views.
 - `reference_ssao_4km` still passes at the golden tolerance. Every changed image is
   explained.
@@ -605,7 +615,8 @@ light; light on particles.
 - Images without point or spot lights are unchanged, byte for byte.
 - A light at 4 km looks as at the origin, within the golden tolerance.
 - `bench_lights` has its golden, one frame, and its counters (`lights`,
-  `lights_in_view`).
+  `lights_in_view`: spheres that touch the view, counted on the CPU in captured
+  frames, for the counter only).
 
 **Verify:** `cargo xtask verify`; a spot light placed and turned in the editor.
 
@@ -636,8 +647,9 @@ lights; a test of the cone itself, unless the 64 or the 1.5 ms need it.
 **Depends on:** M15.3.
 
 **Acceptance:**
-- `bench_lights` keeps its golden and its exact counters. A second scenario draws it
-  with the loop and is compared with the same image, at the golden tolerance.
+- `bench_lights` has an exact golden, drawn with the clusters, and exact counters. A
+  second scenario draws it with the loop and is compared with that image, at the
+  golden tolerance.
 - At most 64 lights in any cluster there, as a limit in the scenario.
 - Test on a device: for every pixel of `bench_lights`, each light that gives it any
   light is in the list of its cluster.
@@ -682,7 +694,7 @@ direction and reflections (M20); what a new scene starts with (CRU-76).
 **Acceptance:**
 - Tests, in linear light: overhead at noon blue > green > red, and the horizon
   brighter; near the setting sun red > green > blue; at midnight below 1% of noon.
-- Test: over a day in steps of one minute, midnight included, sunlight and both
+- Test: over a day in steps of one minute of its clock, midnight included, sunlight and both
   ambient colours change by at most 3% of their highest value for each step.
 - Scenes without a `Sky` are unchanged, byte for byte.
 - Playing for a while leaves the scene unmodified in the editor.
@@ -700,8 +712,8 @@ direction and reflections (M20); what a new scene starts with (CRU-76).
   above a base. It is integrated along the ray by formula, not in steps. Density,
   base and falloff are fields of `Sky`.
 - Its colour is the sky's in that direction, without the disc; for a ray that points
-  down, the sky's at the horizon on that side. So far ground fades into the sky
-  behind it.
+  down, the sky's at the horizon on that side. The background below the horizon has the
+  same colour, so far ground fades into what is behind it.
 - The demo: a scenario with the greybox sweep from day to dusk, with fog, and
   `bench_lights` as the night scene.
 - The whole gate, measured once more on the RTX 5080, and the new baseline.
@@ -714,8 +726,8 @@ direction and reflections (M20); what a new scene starts with (CRU-76).
 **Acceptance:**
 - Test on a device: the fog along a ray equals a sum of 10,000 small steps within 1%
   of full fog, for level, steep and upward rays, above, below and across the base.
-- Test on a device: a surface in full fog has the colour of the sky at the horizon
-  within 2 of 255, for a level ray and for one that points down.
+- Test on a device: a surface in full fog has the colour that the same pixel has
+  without the surface, within 2 of 255, for a level ray and for one that points down.
 - Density 0 leaves images unchanged, byte for byte.
 - Every line of the gate, with its number, in the close-out; GPU memory at most
   3 GB in every scenario with the floor preset.
