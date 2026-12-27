@@ -3,16 +3,17 @@ use crate::engine::physics::PhysicsWorld;
 use hecs::World;
 use std::sync::Arc;
 
-/// What one frame drew.
+/// What one frame drew. The GPU decides which instances that are: the counters
+/// that say so come from the CPU's test, in captured frames, and are 0 in others.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RenderCounters {
     /// Draw calls for meshes, of both passes below.
     pub draw_calls: u32,
-    /// Triangles that the geometry pass drew.
+    /// Triangles of the instances that the camera sees.
     pub triangles: u32,
     /// Number of material transitions during geometry submission.
     pub material_changes: u32,
-    /// Instances that the geometry pass drew: what the camera's culling left.
+    /// Instances that the camera sees.
     pub visible_entities: u32,
     /// Draws of the geometry pass whose arguments the CPU wrote.
     #[serde(default)]
@@ -26,14 +27,14 @@ pub struct RenderCounters {
     /// Draws of the shadow pass whose arguments the GPU wrote.
     #[serde(default)]
     pub shadow_indirect_draws: u32,
-    /// Instances that the shadow pass drew.
+    /// Instances that the shadow box holds.
     #[serde(default)]
     pub shadow_instances: u32,
-    /// Triangles that the shadow pass drew.
+    /// Triangles of the instances that the shadow box holds.
     #[serde(default)]
     pub shadow_triangles: u32,
     /// Which instances the camera saw, and with which meshes: equal for the
-    /// same set in any order. Only a captured frame has it, others have 0.
+    /// same set in any order.
     #[serde(default)]
     pub visible_fingerprint: u64,
     /// Bytes of the buffers and images the engine holds on the GPU.

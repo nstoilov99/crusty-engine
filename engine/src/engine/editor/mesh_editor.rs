@@ -32,9 +32,9 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::mesh_import::MeshImportMeta;
 use crate::engine::rendering::frame_packet::PreviewPass;
-use crate::engine::rendering::rendering_3d::mesh_manager::{MeshGeometry, MeshManager};
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
+use crate::engine::rendering::rendering_3d::{MeshGeometry, MeshManager};
 use vulkano::pipeline::PipelineBindPoint;
 
 // ---------------------------------------------------------------------------
@@ -77,7 +77,7 @@ impl MeshPreviewRenderer {
         descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         // Use the single_pass_renderpass! macro which defaults final_layout
-        // to ColorAttachmentOptimal. The preview CB and the UI CB are chained
+        // to ColorAttachmentOptimal. The preview and the UI are chained
         // in the same submission, so vulkano's AutoCommandBufferBuilder
         // detects the layout mismatch (ColorAttachmentOptimal →
         // ShaderReadOnlyOptimal) and inserts a pipeline barrier with
@@ -171,6 +171,9 @@ impl MeshPreviewRenderer {
     /// pose `palette` (identity when `None` — a static mesh). Builds the one
     /// set-0 descriptor set (palette SSBO + view-projection UBO) per call.
     /// Returns the recorded pass (not executed).
+    ///
+    /// A mesh the GPU does not have yet is left out: the pass may be
+    /// submitted before the frame that uploads it.
     pub fn render(
         &self,
         framebuffer: &Arc<Framebuffer>,
@@ -180,6 +183,10 @@ impl MeshPreviewRenderer {
         view_projection: Mat4,
         palette: Option<&[Mat4]>,
     ) -> Result<PreviewPass, Box<dyn std::error::Error>> {
+        let meshes: Vec<_> = meshes
+            .into_iter()
+            .filter(|mesh| mesh.is_uploaded())
+            .collect();
         let frame_set = SkinningBackend::create_preview_set(
             &self.memory_allocator,
             &self.descriptor_set_allocator,
@@ -235,10 +242,7 @@ impl MeshPreviewRenderer {
         builder.push_constants(self.pipeline.layout().clone(), 0, push_data)?;
 
         for mesh in &meshes {
-            builder.bind_vertex_buffers(0, mesh.vertex_buffer.clone())?;
-            builder.bind_index_buffer(mesh.index_buffer.clone())?;
-            // SAFETY: vertex/index buffers match the pipeline's vertex input state.
-            unsafe { builder.draw_indexed(mesh.index_count, 1, 0, 0, 0)? };
+            mesh.draw(&mut builder)?;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;

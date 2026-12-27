@@ -4,8 +4,7 @@ use std::path::Path;
 
 // Re-export glTF-specific functions for backward compatibility
 pub use super::model_loader_gltf::{
-    extract_material_from_gltf, extract_texture_from_gltf, load_gltf, load_gltf_from_bytes,
-    print_gltf_info,
+    extract_texture_from_gltf, load_gltf, load_gltf_from_bytes, print_gltf_info,
 };
 
 // ──────────────────────────────────────────────────────────────

@@ -597,6 +597,10 @@ fn check_reference(
 /// (`game_client`'s `replay::ScriptFailed`).
 const SCRIPT_FAILED: i32 = 3;
 
+/// How the client begins a line about its check of the GPU's culling
+/// (`rust_engine`'s `render_thread::FrameAck::check_culling`).
+const CULLING: &str = "culling  ";
+
 /// Runs the client for `scenario`, capturing into `out`.
 fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Result<Capture, String> {
     let _ = fs::remove_dir_all(out);
@@ -629,6 +633,12 @@ fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Resul
             output.status,
             last.into_iter().rev().collect::<Vec<_>>().join("\n    ")
         ));
+    }
+    // What the GPU's culling got otherwise than the CPU's test.
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if line.starts_with(CULLING) {
+            println!("  {line}");
+        }
     }
     let file = out.join("counters.json");
     read_json(&file)?.ok_or_else(|| format!("the client wrote no {}", file.display()))

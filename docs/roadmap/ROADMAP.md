@@ -79,7 +79,7 @@ only its own milestone's row and section.
 | M11 | Green `main` and the verification harness | Infra | none | ✅ (the GPU job waits for a runner, see [Owner actions](#owner-actions)) | [#17](https://github.com/nstoilov99/crusty-engine/pull/17) (M11.1), [#19](https://github.com/nstoilov99/crusty-engine/pull/19) (M11.2), [#22](https://github.com/nstoilov99/crusty-engine/pull/22) (M11.3), [#24](https://github.com/nstoilov99/crusty-engine/pull/24) and [#25](https://github.com/nstoilov99/crusty-engine/pull/25) (M11.4), [#26](https://github.com/nstoilov99/crusty-engine/pull/26) and [#27](https://github.com/nstoilov99/crusty-engine/pull/27) (M11.5), [#29](https://github.com/nstoilov99/crusty-engine/pull/29) and [#30](https://github.com/nstoilov99/crusty-engine/pull/30) (M11.6) |
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
-| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 2 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2) |
+| M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | 🚧 5 of 6 tasks done | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | 📋 outline | |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 📋 outline | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 📋 outline | |
@@ -417,10 +417,6 @@ The gate is measured in M14.5 and once more at the end of M14.6.
   too early.
 - Packets can be dropped without being drawn (a minimised window, a new
   swapchain).
-- Vulkano's checked draws need every allocated slot of a texture array
-  written, and record every texture in the set again for each draw.
-- The main thread keeps a second `DeferredRenderer` for descriptor layouts and
-  the default material. Shader hot reload acts on that one, which draws nothing.
 
 **Memory the CPU writes for the GPU** follows one rule in every task
 (`docs/KNOWLEDGE.md` ▸ Vulkan Device Gotchas), and the code that hands out
@@ -433,146 +429,11 @@ merge first, as under [Tracks](#tracks). Scenarios go in
 `tests/visual/render.ron`.
 
 **Done:** M14.1 Scenes and numbers of the old renderer
-([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)) and
-M14.2 Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)).
-
-### M14.3 Shared geometry
-
-**Goal:** all meshes live in a few large buffers, so one draw can reach many
-of them.
-
-**Scope:**
-- Blocks of a fixed size, each a vertex and an index buffer. A full pool gets
-  another block; nothing is copied when it grows. A mesh larger than a block
-  gets one of its own.
-- Blocks live in device memory only: a card like the GTX 1060 shows the CPU just
-  256 MB of its memory. Meshes are filled through a staging buffer, by a copy
-  that the render thread records at the start of a frame's command buffer.
-  Uploads of a dropped packet wait for the next frame that is drawn; freeing a
-  range cancels its uploads that still wait. Staging memory is reused only when
-  the frame that copied from it is done on the GPU. A preview,
-  docked or in a window of its own, draws a mesh only when the frame that
-  uploaded it is done on the GPU.
-- **When a range may be reused:** when no queued packet, no preview and no frame
-  on the GPU can still read it. A dropped packet counts as done. There is no
-  time-out that reuses early.
-- Geometry, shadow and preview passes draw from the blocks, in the batches they
-  have today. `GpuMesh` holds ranges and bounds.
-
-**Out of scope:** a smaller vertex for static meshes and compressed vertices
-(M16, with cooked meshes); moving ranges to close gaps.
-
-**Depends on:** M14.1.
-
-**Acceptance:**
-- Images are unchanged, byte for byte.
-- Allocator tests: no reuse while a queued packet, a preview or an unfinished
-  frame holds the range; a dropped packet frees it; a range freed and given to
-  another mesh while its upload waits ends with the second mesh; staging memory
-  is not reused early; no overlap in a long random run; an emptied block is
-  given back.
-- A headless test loads, draws and unloads the greybox world twice; each time
-  the pools end with the bytes they started with.
-- A smoke run with the validation layer that streams greybox cells in and out:
-  no message and no refused upload. It does not prove the reuse rule; the tests
-  do.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo test -p
-rust_engine`.
-
-### M14.4 Bindless materials
-
-**Goal:** changing the material is an index, not a descriptor set.
-
-**Scope:**
-- One set for all materials: an array of textures, a shared sampler, and a
-  buffer of material parameters. An instance carries its material's index, and
-  batches no longer split by material: one draw for each mesh.
-- The set is never changed, and neither is the parameter buffer it points at. It
-  has as many slots as there are textures in use, all written, and a new,
-  reloaded or changed texture or material makes a new set with a new buffer. A
-  packet's indices belong to the set it carries. Frames in flight keep the old
-  pair, so nothing needs a rule for reuse and the checked draws work.
-- One layout with a variable count. Its upper bound is the engine's limit on
-  textures: it is checked against the device, and more textures than that are an
-  error with a message. The sets need an allocator of their own, because vulkano
-  sizes a pool for 32 sets of the upper bound.
-- Making the set and recording a frame are measured with 1,000 textures before
-  the rest is built. Only if that is too slow is another way chosen.
-- `PassPipelineBuilder` accepts a given descriptor layout; reflection cannot
-  describe the array. A reloaded shader uses the same one.
-- A reloaded texture and a changed `.matinst` reach the screen.
-- The main thread's `DeferredRenderer` goes, and shader hot reload acts on the
-  render thread's.
-
-**Out of scope:** compressed textures and mips (M16), a material editor, alpha
-test and transparency, debug views.
-
-**Depends on:** M14.3.
-
-**Acceptance:**
-- Images are unchanged, byte for byte. A difference is allowed only where two
-  surfaces have the same depth, and is shown.
-- `bench_10k` binds one material set in the geometry pass (counter).
-- Tests: a texture replaced, and a material's factor changed, while a frame that
-  shows it is queued; a missing texture, which shows the fallback.
-- Editor: a changed shader, a reloaded texture and a changed `.matinst` appear
-  in the viewport. Verified live, with captures in the PR.
-- Editor GPU memory falls by the second renderer's targets.
-- Tier 2: record time of `bench_10k` not above M14.1's.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
-
-### M14.5 GPU culling and indirect draws
-
-**Goal:** the number of draw calls does not depend on the scene.
-
-**Scope:**
-- `FramePacket` carries every instance, neither culled nor sorted, written in
-  one go: matrix, bounds, mesh, material, palette. The buffer keeps its ring.
-- A compute pass culls them for a list of views, here the camera and the shadow
-  box, and writes indirect commands with a count for each view. It is recorded
-  before the render graph, like the particles' compute.
-- Geometry and shadow pass draw with `draw_indexed_indirect_count`, one call for
-  each block. The direct draws go.
-- The same instances give the same commands in the same order in every run, or
-  exact goldens become flaky where two surfaces have the same depth.
-- That call is `unsafe` in vulkano: its limits are ours to keep. The buffer of
-  indirect commands has room for every instance, and each frame in flight has
-  its own.
-- The instance ring no longer goes on after waiting for 2 s: it waits, or the
-  frame fails.
-- The CPU test of today stays as the reference for the camera, and the same test
-  against the shadow box is added for the shadow view, where skinned casters
-  always count. `verify` turns both on and reads back the buffers the draws
-  used; `bench` does neither. In `verify` the counters of instances and
-  triangles come from the reference, so that they are equal on every system;
-  `bench` reports only what is counted where it is recorded, such as draw calls.
-
-**Out of scope:** instances kept on the GPU between frames (M16, when foliage
-makes their number large); occlusion culling; level of detail (M16); a cull per
-cascade (M15); bounds that follow an animation: skinned meshes keep those of
-the bind pose for the camera and are always drawn into the shadow map.
-
-**Depends on:** M14.2, M14.4.
-
-**Acceptance:**
-- `bench_10k` and `bench_100k`: between 1 and 16 indirect calls in the geometry
-  pass and in the shadow pass, and no direct draw in either.
-- For each view and captured frame, the instances in the GPU's commands are
-  those of the reference, each once and with the right mesh. At most 0.1% of
-  them may differ, and only where the test decides by less than 1 cm; the number
-  is printed.
-- `bench_10k`: instances, triangles and the fingerprint of the camera's view
-  equal M14.1's.
-- Images are those of M14.4, byte for byte. A difference is allowed only where
-  two surfaces have the same depth, and is shown.
-- Tests: a view that sees nothing, one that sees everything, a caster behind the
-  camera whose shadow is in the picture, and equal commands in repeated runs.
-- Tier 2 on `bench_10k`: record time at most 25% of M14.1's; `cpu_ms`, geometry
-  GPU time and whole GPU time not above; the cull pass at most 0.1 ms.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
+([close-out](COMPLETED.md#m141-scenes-and-numbers-of-the-old-renderer)); M14.2
+Position from depth ([close-out](COMPLETED.md#m142-position-from-depth)); M14.3
+Shared geometry ([close-out](COMPLETED.md#m143-shared-geometry)); M14.4 Bindless
+materials ([close-out](COMPLETED.md#m144-bindless-materials)); M14.5 GPU culling
+and indirect draws ([close-out](COMPLETED.md#m145-gpu-culling-and-indirect-draws)).
 
 ### M14.6 Velocity and jitter
 
@@ -1002,6 +863,8 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | The G-buffer debug views (keys 0 to 5, command palette) set a value that no pass reads, so they show nothing | M15, whose passes need them |
 | `cast_shadows`, `receive_shadows` and the material factors of a `MeshRenderer` are saved and editable, but the renderer does not read them | M15 for the shadows; the factors when the Inspector's schema lands (M18) |
 | Normal, roughness and occlusion textures load as sRGB. No content has any | M16, with cooked textures |
+| A material that is loaded stays loaded, with its textures, until the program ends | M16, whose texture streaming needs an owner for each texture |
+| An exported game probably shows the fallback for every material: materials are read from a content folder on disk, not from the pak | The next change to the export |
 | The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |
 
 ---

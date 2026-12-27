@@ -11,11 +11,12 @@
 
 #![cfg(all(feature = "vulkano-renderer", feature = "winit-window"))]
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::backend::vulkano::{
-    BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer,
+    BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer, ui_render_pass,
 };
 use crate::paint::{Mesh, PaintCmd, Tessellator};
 use crate::text::TextRenderer;
@@ -35,11 +36,14 @@ use vulkano::device::{
 use vulkano::image::ImageUsage;
 use vulkano::image::view::ImageView;
 use vulkano::instance::{Instance, InstanceCreateFlags, InstanceCreateInfo};
-use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
+use vulkano::render_pass::{
+    AttachmentLoadOp, Framebuffer, FramebufferCreateInfo, RenderPass, Subpass,
+};
 use vulkano::swapchain::{
     CompositeAlpha, PresentMode, Surface, Swapchain, SwapchainCreateInfo, SwapchainPresentInfo,
     acquire_next_image,
 };
+use vulkano::sync::future::SubmitAnyBuilder;
 use vulkano::sync::{self, GpuFuture};
 use vulkano::{Validated, VulkanError};
 
@@ -140,6 +144,8 @@ pub struct WindowRenderer {
     render_pass: Arc<RenderPass>,
     framebuffers: Vec<Arc<Framebuffer>>,
     previous_frame_end: Option<Box<dyn GpuFuture>>,
+    /// The semaphore of each swapchain image's last present; see [`Self::present`].
+    presents: HashMap<u32, SubmitAnyBuilder>,
     needs_swapchain_rebuild: bool,
     offscreen: OffscreenTargets,
     ui: UiRenderer,
@@ -290,22 +296,8 @@ impl WindowRenderer {
             .expect("failed to create swapchain")
         };
 
-        let render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: swapchain.image_format(),
-                    samples: 1,
-                    load_op: Clear,
-                    store_op: Store,
-                },
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {},
-            },
-        )
-        .expect("failed to create render pass");
+        let render_pass =
+            ui_render_pass(&device, swapchain.image_format(), AttachmentLoadOp::Clear);
 
         let framebuffers = build_framebuffers(&images, &render_pass);
 
@@ -336,6 +328,7 @@ impl WindowRenderer {
             render_pass,
             framebuffers,
             previous_frame_end,
+            presents: HashMap::new(),
             needs_swapchain_rebuild: false,
             offscreen,
             ui,
@@ -646,26 +639,19 @@ impl WindowRenderer {
 
         let command_buffer = builder.build().expect("failed to build command buffer");
 
-        let present = self
+        let drawn = self
             .previous_frame_end
             .take()
             .unwrap()
             .join(acquire_future)
             .then_execute(self.queue.clone(), command_buffer)
-            .expect("failed to chain command buffer execution")
-            .then_swapchain_present(
-                self.queue.clone(),
-                SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
-            );
-        // Flushed before the fence: vulkano would send a rejected present
-        // again when it drops the future. The engine does the same in
-        // `gpu_context::present`; change both together.
-        let future = present
-            .flush()
-            .and_then(|()| present.then_signal_fence_and_flush());
+            .expect("failed to chain command buffer execution");
 
-        match future.map_err(Validated::unwrap) {
-            Ok(f) => self.previous_frame_end = Some(f.boxed()),
+        match self
+            .present(drawn.boxed(), image_index)
+            .map_err(Validated::unwrap)
+        {
+            Ok(f) => self.previous_frame_end = Some(f),
             Err(VulkanError::OutOfDate) => {
                 self.needs_swapchain_rebuild = true;
                 self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
@@ -675,6 +661,36 @@ impl WindowRenderer {
                 self.previous_frame_end = Some(sync::now(self.device.clone()).boxed());
             }
         }
+    }
+
+    /// Presents `drawn` and returns the fence to wait on. The engine does the
+    /// same in `Presents::present` (`engine/.../common/gpu_context.rs`), since
+    /// this crate does not depend on it; change both together.
+    ///
+    /// The present waits for a semaphore, which signals once all that was
+    /// submitted before it is done. Without one, which is what vulkano 0.35
+    /// does if not told, the screen may read an image that is still being
+    /// drawn. The semaphore may signal again only once its present is over,
+    /// and nothing says that before its image is acquired once more: it is
+    /// kept until the image's next present.
+    ///
+    /// Flushed before the fence: vulkano would send a rejected present again
+    /// when it drops the future.
+    fn present(
+        &mut self,
+        drawn: Box<dyn GpuFuture>,
+        image_index: u32,
+    ) -> Result<Box<dyn GpuFuture>, Validated<VulkanError>> {
+        let drawn = drawn.then_signal_semaphore_and_flush()?;
+        // SAFETY: flushed, so this submits nothing and gives the semaphore.
+        let semaphore = unsafe { drawn.build_submission() }?;
+        self.presents.insert(image_index, semaphore);
+        let present = drawn.then_swapchain_present(
+            self.queue.clone(),
+            SwapchainPresentInfo::swapchain_image_index(self.swapchain.clone(), image_index),
+        );
+        present.flush()?;
+        Ok(present.then_signal_fence_and_flush()?.boxed())
     }
 }
 

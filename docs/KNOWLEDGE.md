@@ -155,21 +155,21 @@ let mesh_index = mesh_manager.add_mesh(gpu_mesh);
 // Reference in component
 entity.insert(MeshRenderer {
     mesh_index,
-    material_index: 0,
+    material_paths: vec!["materials/brick.material".into()],
+    ..Default::default()
 });
 ```
 
 ### Material Setup
 
+An entity names a `.material` or `.matinst` by path. `asset_resolve` loads it
+into the `MaterialStore`, and the frame's instances carry the index.
+
 ```rust
-// Materials are indexed, not stored in components
-let material = PbrMaterial {
-    albedo: [1.0, 0.0, 0.0, 1.0],  // Red
-    metallic: 0.0,
-    roughness: 0.5,
-    ..Default::default()
-};
-let material_index = material_manager.add(material);
+store.insert("materials/red.material", Some(material), files); // `files` it was read from
+store.update()?;                                // a new table, if anything changed
+let index = store.index("materials/red.material"); // stays the same after a reload
+let table = store.table().clone();              // goes in the packet with the indices
 ```
 
 ### Light Direction Convention
@@ -221,6 +221,22 @@ let sun = DirectionalLight {
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy.
+
+### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
+
+The editor recompiles the G-buffer and the lighting shaders when their files
+change; the other passes need a build.
+
+- There is one `DeferredRenderer`, on the render thread. The main thread gets
+  its `Arc<PipelineRegistry>` with `RenderEvent::RenderThreadReady`, builds the
+  new pipeline and puts it in; the next frame recorded uses it.
+- A shader with an error changes nothing: the last good pipeline draws on, and
+  the message is in the Console.
+- A rebuilt pipeline keeps the pass's layout, so a shader may stop using a
+  binding, as when half of it is commented out. One that needs a new binding,
+  or other vertex or instance data, needs a build.
+- The files watched are those of the checkout the editor was **built** in
+  (`pipeline_registry::shader_dir`), not those of the current directory.
 
 ## Editor Patterns
 
@@ -829,8 +845,8 @@ pub struct EntityRef {
 - **New random ids go through `utils::run_seed::new_uuid()`**, not
   `Uuid::new_v4()`.
 - **Never sort or batch by an address.** `Arc::as_ptr` differs between runs.
-  `render_loop.rs` numbers materials by first use in the frame
-  (`MaterialOrder`); do the same for any new key.
+  Number things by their first use, or by an index that stays, as
+  `render_loop.rs` does with submeshes.
 - **A new user file needs the `user_files::ignored()` check** in both its
   loader (return the default) and its saver (return `Ok(())`). Otherwise a
   headless run reads someone's settings or rewrites a tracked file.
@@ -920,9 +936,14 @@ pub struct EntityRef {
   `ci_local.ps1` runs it on the developer's own GPU (equal on an RTX 5080,
   2026-12-26): a counter that differs there is a counter to fix, not a
   golden to fork.
+- **The counters of what is seen come from the CPU's test,** and only in a
+  captured frame: instances, triangles and the fingerprint. The GPU culls, and
+  a driver may round otherwise at a frustum plane. `verify` prints how many
+  instances of each view the GPU decided otherwise (`culling  frame N, …`), and
+  the run fails above 0.1%, or if one is further than 1 cm from a plane.
 - **`visible_fingerprint` says whether the same things are in view.** It is a
-  sum over the entity, mesh path and submesh of everything the camera's
-  culling let through, so neither the draw order nor the way draws are put
+  sum over the entity, mesh path and submesh of everything the camera
+  sees, so neither the draw order nor the way draws are put
   together changes it. When it changes and nothing in the scene did, culling
   did. Another component or entity in the scene can change entity ids, and
   with them the number.
@@ -1137,19 +1158,22 @@ pub struct EntityRef {
 ## Smoke Test Gotchas (M11.5)
 
 - **Run it.** `cargo xtask smoke` builds the game and the editor and runs
-  each in a window with `--smoke --validate`. It exits 0 when both passed, 1
+  the game, the game with a streamed world, and the editor in a window with
+  `--smoke --validate`. It exits 0 when all passed, 1
   when a run failed and 2 when it could not run at all (a failed build, no
   `xvfb-run`). On Linux it needs `xvfb` and `libxkbcommon-x11-0`; winit
   loads the second at run time, so the build does not ask for it.
 - **Read a failure.** The last 15 lines of the client's output are printed
-  and the whole log is `target/smoke/<game|editor>.log` (in CI, the `smoke`
+  and the whole log is `target/smoke/<game|world|editor>.log` (in CI, the `smoke`
   artifact). The client's last line is `Error: smoke: …` and says which
   check failed: the window "stayed" its size, "no swapchain was made for
   it", "no frame was presented to it", "the render thread stopped", or the
-  render thread's own first failure.
+  render thread's own first failure. In the `world` run also "no world was
+  loaded to stream", "no cell of the world went out and another in", or
+  `streamer:` with the streamer's first warning.
 - **What it proves, and what it does not.** A window opens, a swapchain is
   made for it, the renderer follows a resize, the validation layer stays
-  quiet, and the process exits by itself. It compares no image and uses the
+  quiet, also about synchronisation (`LAYER_SETTINGS`), and the process exits by itself. It compares no image and uses the
   real clock, so it says nothing about what was drawn: that is `verify`.
 - **It is not a replay.** `--smoke` refuses `--headless`, `--replay`,
   `--connect` and `--bench-secs`. Input in a window is still tested by
@@ -1168,7 +1192,7 @@ pub struct EntityRef {
   swapchain if the window really has another size now. The packet's size
   alone would not do: it is a frame or two old, and remaking for it would
   drop every frame of a drag.
-- **Present through `gpu_context::present`.** On an RTX 5080 the driver
+- **Present through `gpu_context::Presents`.** On an RTX 5080 the driver
   rejects the present that follows a resize as out of date. vulkano 0.35's
   `then_swapchain_present(..).then_signal_fence_and_flush()` then sends the
   rejected present twice more while it drops the futures, and the smoke
@@ -1344,9 +1368,7 @@ pub struct EntityRef {
   ask `Device::descriptor_set_layout_support` about the real layout.
 - **Memory the CPU writes is not written again while a queued packet or a
   frame on the GPU can still read it:** uniforms, instances, staging memory,
-  material parameters. Make a new buffer, or a ring of regions,
-  or give the memory an owner that a packet or a `PreviewPass` holds by `Arc`,
-  as `MeshGeometry` has: the render thread drops a packet only after its fence. How many depends
+  material parameters. Make a new buffer, or a ring of regions. How many depends
   on who writes. The render thread needs one for each of its 3 fence slots,
   because it frees a slot before it records into it. The main thread needs one
   more, like the palette ring's 4: a slot is freed only when the next packet
@@ -1356,6 +1378,70 @@ pub struct EntityRef {
   conflict although the GPU still reads, and a headless run waits for each
   frame, so `verify` cannot show it. It shows on a real GPU, as a late camera
   or a broken mesh. Test the code that hands out the regions.
+
+- **What is written once and read for many frames gets an owner,** which a packet
+  or a `PreviewPass` holds by `Arc`: the render thread drops a packet only after
+  its fence. `MeshGeometry` is one, and whoever draws a mesh holds it until the
+  GPU is done. Its range of the shared block goes to the next mesh as soon as the
+  last holder drops it. vulkano keeps the block alive, not the range, so a holder
+  that lets go early draws another mesh's triangles, and nothing reports it.
+- **A copy needs no barrier of yours.** vulkano starts every command buffer with
+  one for each buffer range it uses, against all that was submitted before to
+  the queue. That holds for what vulkano records and tracks itself; it does not
+  order the CPU's writes, which the rule above is about.
+
+## Material Table and Synchronisation Gotchas (M14.4)
+
+- **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).
+  The array's slots look empty to vulkano, so its checked draws refuse the set.
+  What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
+  until the GPU is done (the packet does), and an index comes from the same
+  store as the table.
+- **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
+  at start. A material whose textures no longer fit keeps its factors, gets the
+  fallback's textures and is named in an error: in the editor's Console, or on
+  stderr.
+- **A draw still costs vulkano a look at every slot,** written or not: about
+  0.2 ns for each, so 1 ms for 1,000 draws at the limit. The scene is one call
+  for each block and view; keep it that way.
+- **A file is matched by `asset_source::content_key`,** never by the text of a
+  path: the watcher, an entity and a material each spell it their own way.
+- **A render pass that states one external dependency loses the implicit one**
+  for that direction. One written only for the textures left the attachments'
+  first transition waiting for nothing. State what the attachments need, too.
+- **`cargo xtask smoke` checks synchronisation** (since M14.5): the validation
+  layer names a command that does not wait for the one whose result it uses.
+  lavapipe runs one thing after another, so nothing else here would notice; a
+  real GPU shows it, and not reliably. Three things the check does not see:
+  textures in the material table's array, what only happens between two frames
+  of a headless run (each waits for the one before), and passes that none of
+  the three runs draws.
+- **vulkano 0.35 does not see that a shader reads an image whose sampler has a
+  binding of its own.** It takes the sampler for what is read, so its barrier
+  before the draw lets the shader see nothing new. A pass that samples such
+  images states the dependency itself, as `crusty-gui`'s `ui_render_pass` does:
+  WGSL has no other form. In GLSL, use `sampler2D`.
+- **vulkano 0.35 presents without a semaphore** behind anything but the bare
+  acquire. `gpu_context::Presents` gives it one, and keeps it until the same
+  image is presented again.
+
+## GPU Culling Gotchas (M14.5)
+
+- **A new view is one more `CullView`** (`cull_views` in `deferred_renderer.rs`):
+  a frustum, and whether skinned meshes always count. Its pass binds
+  `IndirectDraws::visible(view)` and calls `draw(builder, view)`.
+- **The order of the draws is part of the picture.** Two surfaces at the same
+  depth go to the one drawn first. A place in `visible` comes from the mesh's
+  index and the instance's rank, never from which thread was first: no
+  `atomicAdd` that hands out places.
+- **`draw_indexed_indirect_count` has no checks,** neither vulkano's nor the
+  driver's. The buffers have room for every instance in every view, and each
+  frame in flight has its own (`SlotBuffers`).
+- **`gl_InstanceIndex` is a place in `visible`,** not an instance. A new
+  shader that draws the scene reads `instances[visible[gl_InstanceIndex]]`.
+- **An object that vanishes at the edge of the screen has wrong bounds.** The
+  GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
+  instance's matrix.
 
 ## Local Server Gotchas (M12.5)
 
@@ -1523,12 +1609,9 @@ for entity in entities {
     draw(entity);
 }
 
-// GOOD: Sort by material, batch
-entities.sort_by_key(|e| e.material_index);
-for (material, group) in entities.group_by(|e| e.material_index) {
-    bind_material(material);
-    draw_batch(group);
-}
+// GOOD: put every instance in the frame's list. The GPU culls it and draws all
+// that shares a vertex and index block with one call (`3d/gpu_cull.rs`).
+draws.add(mesh_index, mesh, model, palette_base, material);
 ```
 
 ## Common Errors and Fixes

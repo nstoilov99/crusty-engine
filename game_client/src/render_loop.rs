@@ -14,16 +14,13 @@ use rust_engine::engine::ecs::components::{
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::math::Aabb;
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    MeshRenderData, SceneLight, SkinnedPaletteFrame, SkinningBackend,
+    CullCheck, DrawList, DrawnMesh, MaterialStore, SceneLight, SkinnedPaletteFrame, SkinningBackend,
 };
 use rust_engine::Renderer;
-use std::sync::Arc;
-use vulkano::descriptor_set::DescriptorSet;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
 /// runs every frame — without the seen-set a single broken path would spam
@@ -61,81 +58,15 @@ fn is_editor_visible(world: &World, entity: hecs::Entity) -> bool {
     }
 }
 
-/// One submesh draw awaiting batching (Task 41.5 P7): sort-key fields plus
-/// the per-instance metadata. Records are sorted so equal batch keys are
-/// adjacent with camera-visible instances first — a batch's camera draw is
-/// then a prefix (`visible` instances) of its shadow draw's span (`all`
-/// instances), over one contiguous run in the instance-metadata ring.
-struct DrawRecord {
-    material_index: usize,
-    mesh_idx: usize,
-    /// The material's number in this frame, by first use in the entity walk
-    /// (see [`MaterialOrder`]). Not its address: that changes every run.
-    mat_order: u32,
-    in_camera: bool,
-    is_skinned: bool,
-    /// Push order — sort tiebreak so `sort_unstable_by_key` stays
-    /// deterministic (entity iteration order within a batch).
-    seq: u32,
-    model: [[f32; 4]; 4],
-    palette_base: u32,
-    mat_set: Option<Arc<DescriptorSet>>,
+/// What [`prepare_mesh_data`] gives the frame's packet.
+pub struct PreparedMeshes {
+    pub meshes: Vec<DrawnMesh>,
+    pub palette: SkinnedPaletteFrame,
+    pub cull_check: Option<CullCheck>,
 }
 
-impl DrawRecord {
-    /// Batch identity — one draw call per distinct key. `mesh_idx` names the
-    /// GPU submesh (its vertex/index buffers); `mat_order` is one number per
-    /// material descriptor set, so it splits batches by material.
-    fn batch_key(&self) -> (usize, usize, u32) {
-        (self.material_index, self.mesh_idx, self.mat_order)
-    }
-}
-
-/// Numbers the material descriptor sets a frame uses, in order of first use.
-/// Sorting by this number instead of the set's address keeps draw order, and
-/// with it `RenderCounters::material_changes`, the same from run to run.
-#[derive(Default)]
-struct MaterialOrder(std::collections::HashMap<usize, u32>);
-
-impl MaterialOrder {
-    fn of(&mut self, set: &Arc<DescriptorSet>) -> u32 {
-        self.of_key(Arc::as_ptr(set) as usize)
-    }
-
-    /// The number for a set identified by `key` (its address): the next
-    /// free one on first use, the same one after.
-    fn of_key(&mut self, key: usize) -> u32 {
-        let next = self.0.len() as u32;
-        *self.0.entry(key).or_insert(next)
-    }
-}
-
-/// Batch keys adjacent, visible instances first within a batch, entity
-/// iteration order (`seq`) breaking ties — a total order, so the unstable
-/// sort is deterministic frame to frame and allocates no merge scratch
-/// (the stable `sort_by_key` would, every frame, on the hot path).
-fn sort_draw_records(records: &mut [DrawRecord]) {
-    records.sort_unstable_by_key(|r| {
-        (
-            r.material_index,
-            r.mesh_idx,
-            r.mat_order,
-            !r.in_camera,
-            r.seq,
-        )
-    });
-}
-
-thread_local! {
-    /// Reusable phase-1 scratch — `prepare_mesh_data` runs on the main
-    /// thread; a fresh Vec per frame would be a steady-state allocation on the hot path (review F1).
-    static DRAW_RECORDS: std::cell::RefCell<Vec<DrawRecord>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    /// Reused like `DRAW_RECORDS`; cleared at the start of every frame.
-    static MATERIAL_ORDER: std::cell::RefCell<MaterialOrder> = Default::default();
-}
-
-/// Prepare mesh render data from ECS world into a reusable buffer.
+/// Collects every mesh instance of the ECS world. The GPU picks the ones that
+/// the camera and the light see.
 ///
 /// Reads pre-computed transforms from `transform_cache` (populated by
 /// `TransformCache::propagate` earlier in the frame).  No recursive
@@ -143,52 +74,37 @@ thread_local! {
 ///
 /// Writes every visible skeleton's palette into the SSBO ring's region for
 /// `frame_number` (one write per skeleton, shared by all its submesh draws),
-/// batches submesh draws by (submesh, material) into instanced draws — one
-/// `MeshRenderData` per batch, instances contiguous in the frame's
-/// instance-metadata ring region — and returns the frame's ring regions for
-/// the `FramePacket`. The caller's fence ring must release ring slots via
-/// `skinning.sync()` (the render thread does).
+/// then all instances in one go. The caller's fence ring must release ring
+/// slots via `skinning.sync()` (the render thread does); it is an error if that
+/// thread has ended.
 ///
-/// With `want_fingerprint`, also returns `RenderCounters::visible_fingerprint`
-/// for this frame.
+/// The caller keeps `draw_list` for its memory. With `want_check`, the frame
+/// checks the GPU's culling and counts what the views see.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
-    asset_manager: &Arc<AssetManager>,
-    renderer: &Renderer,
-    mesh_data_buffer: &mut Vec<MeshRenderData>,
-    shadow_caster_buffer: &mut Vec<MeshRenderData>,
+    asset_manager: &AssetManager,
     transform_cache: &TransformCache,
     skinning: &mut SkinningBackend,
     frame_number: u64,
-    default_material_set: &Arc<vulkano::descriptor_set::DescriptorSet>,
-    material_cache: &std::collections::HashMap<String, Arc<vulkano::descriptor_set::DescriptorSet>>,
-    want_fingerprint: bool,
-) -> (SkinnedPaletteFrame, Option<u64>) {
+    materials: &MaterialStore,
+    draw_list: &mut DrawList,
+    want_check: bool,
+) -> Result<PreparedMeshes, Box<dyn std::error::Error>> {
     rust_engine::profile_scope!("prepare_mesh_data");
-    let mut visible_fingerprint = want_fingerprint.then_some(0u64);
+    let mut hashes = want_check.then(Vec::new);
 
     // Task 41.5 P0 bench hooks — inert (one atomic load) unless --bench-secs
     // armed them in the standalone build.
     let bench = crate::bench::render_hooks_enabled();
 
-    mesh_data_buffer.clear();
-    shadow_caster_buffer.clear();
-
     let meshes = asset_manager.meshes.read();
     // Claim this frame's ring region (blocks until frame N-4 — the region's
     // previous occupant — is marked done via fence reclaim or guard).
-    skinning.begin_frame(frame_number);
+    skinning.begin_frame(frame_number)?;
 
-    let camera_frustum = renderer.camera_3d.frustum();
-
-    // Phase 1: one DrawRecord per (entity, submesh). Palette writes happen
-    // here, in entity iteration order — the ring's upload gate (R6) keys on
-    // that write sequence and is untouched by batching.
-    let mut records = DRAW_RECORDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
-    let mut material_order = MATERIAL_ORDER.with(|m| std::mem::take(&mut *m.borrow_mut()));
-    material_order.0.clear();
-
+    // Palette writes happen here, in entity iteration order: the ring's upload
+    // gate (R6) keys on that write sequence.
     for (entity, (_transform, mesh_renderer, skeleton)) in world
         .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
         .iter()
@@ -211,15 +127,13 @@ pub fn prepare_mesh_data(
                 continue;
             };
 
-        let model_matrix = transform_cache.get_render(entity);
-        let model_array = model_matrix.to_cols_array_2d();
+        let model = transform_cache.get_render(entity).to_cols_array_2d();
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
         // meshes, or a failed write — mesh renders in bind pose). The entity
         // key + palette revision let the backend skip re-copying a palette
         // the region already holds (P4 upload gate for throttled skeletons).
-        let is_skinned = skeleton.is_some_and(|s| !s.palette.is_empty());
         let palette_base = if let Some(skel) = skeleton.filter(|s| !s.palette.is_empty()) {
             // Task 41.5 bench hook (moved here from the old per-entity
             // descriptor upload): count = skeletons written this frame,
@@ -246,119 +160,37 @@ pub fn prepare_mesh_data(
 
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
-                let local_aabb = Aabb::new(gpu_mesh.aabb_min, gpu_mesh.aabb_max);
-                let world_aabb = local_aabb.transformed(&model_matrix);
-                let in_camera = camera_frustum.contains_aabb(world_aabb.min, world_aabb.max);
-                if let Some(sum) = visible_fingerprint.as_mut().filter(|_| in_camera) {
-                    let seen = seen_hash(entity.id(), &mesh_renderer.mesh_path, sub_i);
-                    *sum = sum.wrapping_add(seen);
+                if let Some(hashes) = &mut hashes {
+                    hashes.push(seen_hash(entity.id(), &mesh_renderer.mesh_path, sub_i));
                 }
 
-                // Resolve material descriptor set from cache, falling back to
-                // default. An unset/empty path is normal; a set path missing
-                // from the cache is a broken reference worth one warning.
-                let mat_set = match mesh_renderer.material_paths.get(sub_i) {
-                    Some(p) if !p.is_empty() => match material_cache.get(p) {
-                        Some(set) => set.clone(),
-                        None => {
-                            warn_once_per_path("material path", p);
-                            default_material_set.clone()
-                        }
-                    },
-                    _ => default_material_set.clone(),
+                // 0 is the fallback. An unset/empty path is normal; a set
+                // path that nobody loaded is a broken reference worth one
+                // warning.
+                let material = match mesh_renderer.material_paths.get(sub_i) {
+                    Some(p) if !p.is_empty() => materials.index(p).unwrap_or_else(|| {
+                        warn_once_per_path("material path", p);
+                        0
+                    }),
+                    _ => 0,
                 };
 
-                records.push(DrawRecord {
-                    material_index: mesh_renderer.material_index,
-                    mesh_idx,
-                    mat_order: material_order.of(&mat_set),
-                    in_camera,
-                    is_skinned,
-                    seq: records.len() as u32,
-                    model: model_array,
-                    palette_base,
-                    mat_set: Some(mat_set),
-                });
+                draw_list.add(mesh_idx, gpu_mesh, model, palette_base, material);
             }
         }
     }
 
-    // Phase 2: batch (Task 41.5 P7). Sort so equal batch keys are adjacent
-    // (camera-visible first), write instance metadata in draw order —
-    // contiguous per batch — and emit one shadow entry per batch (all
-    // instances: the shadow pass is not camera-frustum culled, an off-screen
-    // instance can still cast into the visible region) plus one camera entry
-    // over the visible prefix when it is non-empty.
-    sort_draw_records(&mut records);
-    let mut skinned_draws = 0u32;
-    let mut skinned_instances = 0u32;
-    for group in records.chunk_by(|a, b| a.batch_key() == b.batch_key()) {
-        let Some(gpu_mesh) = meshes.get(group[0].mesh_idx) else {
-            continue;
-        };
-        let mut first_instance = 0u32;
-        let mut written = 0u32;
-        let mut visible = 0u32;
-        let mut any_skinned = false;
-        for rec in group {
-            match skinning.write_instance(rec.model, rec.palette_base) {
-                Ok(idx) => {
-                    if written == 0 {
-                        first_instance = idx;
-                    }
-                    written += 1;
-                    visible += rec.in_camera as u32;
-                    any_skinned |= rec.is_skinned;
-                }
-                Err(_) => {
-                    // Host-write failure (effectively never). Truncate the
-                    // batch: the written records are a prefix of the group,
-                    // so the visible-first accounting stays consistent.
-                    warn_once_per_path(
-                        "instance ring write for submesh",
-                        &group[0].mesh_idx.to_string(),
-                    );
-                    break;
-                }
-            }
-        }
-        if written == 0 {
-            continue;
-        }
-        let batch = MeshRenderData {
-            geometry: gpu_mesh.geometry.clone(),
-            mesh_index: group[0].mesh_idx,
-            material_index: group[0].material_index,
-            first_instance,
-            instance_count: written,
-            material_descriptor_set: group[0].mat_set.clone(),
-        };
-        if visible > 0 {
-            mesh_data_buffer.push(MeshRenderData {
-                instance_count: visible,
-                ..batch.clone()
-            });
-        }
-        shadow_caster_buffer.push(batch);
-        if any_skinned {
-            // Draw calls this batch submits (shadow + camera-if-visible) and
-            // the instances they cover — the bench's collapse metrics.
-            skinned_draws += 1 + (visible > 0) as u32;
-            skinned_instances += written + visible;
-        }
-    }
-
-    if bench {
-        crate::bench::add_skinned_draws(skinned_draws);
-        crate::bench::add_skinned_instances(skinned_instances);
-    }
-
-    // Return the scratch (cleared so material-set Arcs drop now, capacity kept).
-    records.clear();
-    DRAW_RECORDS.with(|r| *r.borrow_mut() = records);
-    MATERIAL_ORDER.with(|m| *m.borrow_mut() = material_order);
-
-    (skinning.end_frame(), visible_fingerprint)
+    let mut frame = draw_list.finish();
+    let cull_check = hashes.map(|hashes| CullCheck {
+        instances: frame.instances().to_vec(),
+        hashes,
+    });
+    skinning.write_instances(frame.instances())?;
+    Ok(PreparedMeshes {
+        meshes: std::mem::take(&mut frame.meshes),
+        palette: skinning.end_frame(),
+        cull_check,
+    })
 }
 
 /// One visible submesh's share of the fingerprint. By the mesh's path, since
@@ -589,20 +421,6 @@ pub fn prepare_plankton_data(
 mod tests {
     use super::*;
 
-    fn rec(material_index: usize, mesh_idx: usize, mat_order: u32, in_camera: bool) -> DrawRecord {
-        DrawRecord {
-            material_index,
-            mesh_idx,
-            mat_order,
-            in_camera,
-            is_skinned: false,
-            seq: 0,
-            model: [[0.0; 4]; 4],
-            palette_base: 0,
-            mat_set: None,
-        }
-    }
-
     /// The sum of these is the fingerprint: another instance, mesh or submesh
     /// must change it, and so must two instances that swap their meshes.
     #[test]
@@ -621,51 +439,5 @@ mod tests {
         ] {
             assert_ne!(seen, print(&other), "{other:?}");
         }
-    }
-
-    /// Sorting must not see addresses: the same materials, used in the same
-    /// order, get the same numbers wherever they happen to be allocated.
-    #[test]
-    fn material_order_follows_first_use_not_address() {
-        let (a, b, c) = (0x9000usize, 0x1000usize, 0x5000usize);
-        let mut order = MaterialOrder::default();
-        let numbers: Vec<u32> = [a, b, a, c, b]
-            .into_iter()
-            .map(|address| order.of_key(address))
-            .collect();
-        assert_eq!(numbers, [0, 1, 0, 2, 1]);
-    }
-
-    /// Batching invariants (P7): equal batch keys adjacent after the sort,
-    /// camera-visible records form each batch's prefix (the camera draw's
-    /// instance count is a prefix of the shadow draw's span).
-    #[test]
-    fn draw_records_group_with_visible_prefix() {
-        let mut records = vec![
-            rec(0, 2, 10, false),
-            rec(0, 1, 10, true),
-            rec(0, 2, 10, true),
-            rec(1, 2, 11, true),
-            rec(0, 2, 10, true),
-            rec(0, 1, 10, false),
-        ];
-        for (i, r) in records.iter_mut().enumerate() {
-            r.seq = i as u32;
-        }
-        sort_draw_records(&mut records);
-        let groups: Vec<(usize, usize, usize, usize)> = records
-            .chunk_by(|a, b| a.batch_key() == b.batch_key())
-            .map(|g| {
-                let visible = g.iter().filter(|r| r.in_camera).count();
-                assert!(
-                    g.iter().take(visible).all(|r| r.in_camera)
-                        && g.iter().skip(visible).all(|r| !r.in_camera),
-                    "camera-visible records must be the batch prefix"
-                );
-                let (mat, mesh, _) = g[0].batch_key();
-                (mat, mesh, g.len(), visible)
-            })
-            .collect();
-        assert_eq!(groups, vec![(0, 1, 2, 1), (0, 2, 3, 2), (1, 2, 1, 1)]);
     }
 }

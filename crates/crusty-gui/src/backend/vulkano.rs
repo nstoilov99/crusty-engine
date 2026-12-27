@@ -33,7 +33,7 @@ use vulkano::image::sampler::{
     Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode,
 };
 use vulkano::image::view::ImageView;
-use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
+use vulkano::image::{Image, ImageCreateInfo, ImageLayout, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
 
 use super::alloc::{DynAllocator, SharedAllocator, default_allocator};
@@ -54,9 +54,13 @@ use vulkano::pipeline::{
     DynamicState, GraphicsPipeline, Pipeline, PipelineBindPoint, PipelineLayout,
     PipelineShaderStageCreateInfo,
 };
-use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
+use vulkano::render_pass::{
+    AttachmentDescription, AttachmentLoadOp, AttachmentReference, AttachmentStoreOp, Framebuffer,
+    FramebufferCreateInfo, RenderPass, RenderPassCreateInfo, Subpass, SubpassDependency,
+    SubpassDescription,
+};
 use vulkano::shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages};
-use vulkano::sync::GpuFuture;
+use vulkano::sync::{AccessFlags, GpuFuture, PipelineStages};
 
 use crate::paint::{Mesh, TextureFilter, TextureId, Vertex};
 
@@ -116,22 +120,7 @@ impl OffscreenTargets {
         format: Format,
         extent: [u32; 2],
     ) -> Self {
-        let render_pass = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: format,
-                    samples: 1,
-                    load_op: Clear,
-                    store_op: Store,
-                },
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {},
-            },
-        )
-        .expect("failed to create offscreen render pass");
+        let render_pass = ui_render_pass(&device, format, AttachmentLoadOp::Clear);
 
         let sampler = Sampler::new(
             device.clone(),
@@ -229,6 +218,51 @@ impl OffscreenTargets {
     pub fn dummy_view(&self) -> &Arc<ImageView> {
         &self.dummy_view
     }
+}
+
+/// A render pass that draws the UI into one color image.
+///
+/// It waits for all that came before. vulkano 0.35 does not see that a shader
+/// reads an image which has its sampler in a binding of its own, as WGSL has
+/// them all: its barrier behind a glyph upload lets no shader see the glyph.
+pub(crate) fn ui_render_pass(
+    device: &Arc<Device>,
+    format: Format,
+    load_op: AttachmentLoadOp,
+) -> Arc<RenderPass> {
+    let layout = ImageLayout::ColorAttachmentOptimal;
+    RenderPass::new(
+        device.clone(),
+        RenderPassCreateInfo {
+            attachments: vec![AttachmentDescription {
+                format,
+                load_op,
+                store_op: AttachmentStoreOp::Store,
+                initial_layout: layout,
+                final_layout: layout,
+                ..Default::default()
+            }],
+            subpasses: vec![SubpassDescription {
+                color_attachments: vec![Some(AttachmentReference {
+                    attachment: 0,
+                    layout,
+                    ..Default::default()
+                })],
+                ..Default::default()
+            }],
+            dependencies: vec![SubpassDependency {
+                src_subpass: None,
+                dst_subpass: Some(0),
+                src_stages: PipelineStages::ALL_COMMANDS,
+                dst_stages: PipelineStages::ALL_GRAPHICS,
+                src_access: AccessFlags::MEMORY_WRITE,
+                dst_access: AccessFlags::MEMORY_READ | AccessFlags::MEMORY_WRITE,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    )
+    .expect("failed to create UI render pass")
 }
 
 fn make_target(
