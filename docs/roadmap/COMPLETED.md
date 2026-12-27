@@ -3672,7 +3672,9 @@ an independent review for part 2.
   not the end state: a `multiplayer` plugin whose manifest names the feature,
   as `graph_scripting`'s does, would let a project leave it out.
 - **D5 CI lints the offline client and checks its dependencies** on Linux,
-  for the dependencies of every system (`scripts/lint_offline_deps.sh`).
+  for the dependencies of Linux and Windows (`scripts/lint_offline_deps.sh`;
+  every system until 2026-12-27, when `js-sys` began to name `tokio` for
+  Emscripten). A new target has to be added there.
   Its feature set has one name, `base` (renamed in M12.2), which is also part
   of `default`.
 - **D6 `hud` includes `net`.** All the HUD shows comes from the server, so a
