@@ -12,20 +12,26 @@ use super::shadow_pass::ShadowPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
+use crate::engine::math::Frustum;
 use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::gpu_timer::GpuTimer;
 use crate::engine::rendering::graph::RenderGraph;
-use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+#[cfg(feature = "editor")]
+use crate::engine::rendering::pipeline_registry::{PipelineError, ShaderSources};
+use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
 use crate::engine::rendering::render_target::RenderTarget;
-use crate::engine::rendering::rendering_3d::material::{
-    create_default_texture, create_default_texture_with_format, PbrMaterial, DEFAULT_ALBEDO_RGBA,
-    DEFAULT_AO_RGBA, DEFAULT_METALLIC_ROUGHNESS_RGBA, DEFAULT_NORMAL_RGBA,
+use crate::engine::rendering::rendering_3d::gpu_cull::{
+    CullView, DrawnMesh, GpuCull, IndirectDraws,
 };
-use crate::engine::rendering::rendering_3d::mesh_manager::MeshGeometry;
-use crate::engine::rendering::rendering_3d::skinning::{InstanceData, SkinnedPaletteFrame};
-use glam::{Mat4, Vec3, Vec4};
+use crate::engine::rendering::rendering_3d::material::MATERIAL_SET;
+use crate::engine::rendering::rendering_3d::shadow::shadow_from_relative;
+use crate::engine::rendering::rendering_3d::skinning::{
+    FrameRegions, InstanceData, SkinnedPaletteFrame, NO_LAST,
+};
+use crate::engine::rendering::rendering_3d::MaterialTable;
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,21 +42,22 @@ use vulkano::command_buffer::{
     SubpassEndInfo,
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
-use vulkano::descriptor_set::DescriptorSet;
+use vulkano::descriptor_set::layout::DescriptorSetLayout;
+use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
-use vulkano::pipeline::{Pipeline, PipelineBindPoint};
+use vulkano::pipeline::PipelineBindPoint;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 pub struct DeferredRenderer {
     gbuffer: GBuffer,
     geometry_pass: GeometryPass,
     lighting_pass: LightingPass,
-    pipeline_registry: PipelineRegistry,
+    pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
     ssao_pass: SsaoPass,
     bloom_pass: BloomPass,
@@ -63,11 +70,9 @@ pub struct DeferredRenderer {
     allocator: Arc<GpuAllocator>,
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
-    debug_view: DebugView,
     render_counters: RenderCounters,
     ssao_sampler: Arc<Sampler>,
     ssao_fallback: Arc<ImageView>,
-    default_material_set: Arc<DescriptorSet>,
     hdr_target: Arc<ImageView>,
     composite_render_pass: Arc<RenderPass>,
     /// `None` on a device without `khr_swapchain` (headless): the
@@ -79,39 +84,74 @@ pub struct DeferredRenderer {
     grid_present_render_pass: Option<Arc<RenderPass>>,
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
+    cull: GpuCull,
     frame_uniforms: FrameUniformRing,
     /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
+    /// The camera of the last frame, unless the next one cannot go on from it.
+    last_camera: Option<CameraView>,
 }
 
-/// The set 0 of one mesh pass, for each ring slot:
-/// `{ palette region, frame uniforms, instance-metadata region }`.
-/// Rebuilt only when a region's identity changes (ring growth): no per-frame
-/// descriptor allocation.
+/// A buffer's address and the offset in it. The set keeps the buffer, so no
+/// other one gets its address. `(0, 0)` is no buffer.
+type BoundBuffer = (usize, u64);
+
+/// The buffers in the set 0 of a mesh pass, by binding.
+struct MeshBindings<'a> {
+    /// Binding 0.
+    palette: &'a Subbuffer<[u8]>,
+    /// Binding 1.
+    uniforms: &'a Subbuffer<[u8]>,
+    /// Binding 2.
+    instances: &'a Subbuffer<[u8]>,
+    /// Binding 3: what the pass's view sees.
+    visible: &'a Subbuffer<[u8]>,
+    /// Bindings 4 and 5 of the geometry pass: the palette and instance regions
+    /// of the last frame. `None` for the shadow pass, which has no such
+    /// bindings.
+    last: Option<&'a FrameRegions>,
+}
+
+impl MeshBindings<'_> {
+    /// By binding, from 0 on.
+    fn buffers(&self) -> impl Iterator<Item = &Subbuffer<[u8]>> {
+        let last = self
+            .last
+            .map(|last| [last.palette.as_bytes(), last.instances.as_bytes()]);
+        [self.palette, self.uniforms, self.instances, self.visible]
+            .into_iter()
+            .chain(last.into_iter().flatten())
+    }
+
+    fn key(&self) -> [BoundBuffer; 6] {
+        let mut key = [(0, 0); 6];
+        for (slot, buffer) in key.iter_mut().zip(self.buffers()) {
+            *slot = (Arc::as_ptr(buffer.buffer()) as usize, buffer.offset());
+        }
+        key
+    }
+}
+
+/// The set 0 of one mesh pass, for each ring slot ([`MeshBindings`]). Rebuilt
+/// only when one of its buffers is another (growth): no per-frame descriptor
+/// allocation.
 #[derive(Default)]
 struct PassMeshSet {
-    /// (buffer ptr, byte offset) of the palette + instance regions each
-    /// cached set binds.
-    sets: [Option<([(usize, u64); 2], Arc<DescriptorSet>)>; FRAME_SLOTS],
+    /// The buffers in the set, by binding.
+    sets: [Option<([BoundBuffer; 6], Arc<DescriptorSet>)>; FRAME_SLOTS],
 }
 
 impl PassMeshSet {
-    /// This slot's (cached) set-0 descriptor set for
-    /// `region` + `instances`.
+    /// This slot's (cached) set-0 descriptor set of `bindings`.
     fn bind(
         &mut self,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
-        layout: Arc<vulkano::descriptor_set::layout::DescriptorSetLayout>,
+        layout: Arc<DescriptorSetLayout>,
         slot: usize,
-        region: &Subbuffer<[[f32; 16]]>,
-        instances: &Subbuffer<[InstanceData]>,
-        uniforms: &Subbuffer<FrameUniforms>,
+        bindings: &MeshBindings<'_>,
     ) -> Result<Arc<DescriptorSet>, Box<dyn std::error::Error>> {
-        let key = [
-            (Arc::as_ptr(region.buffer()) as usize, region.offset()),
-            (Arc::as_ptr(instances.buffer()) as usize, instances.offset()),
-        ];
+        let key = bindings.key();
         if let Some((cached, set)) = &self.sets[slot] {
             if *cached == key {
                 return Ok(set.clone());
@@ -120,11 +160,9 @@ impl PassMeshSet {
         let set = DescriptorSet::new(
             descriptor_set_allocator.clone(),
             layout,
-            [
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(0, region.clone()),
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(1, uniforms.clone()),
-                vulkano::descriptor_set::WriteDescriptorSet::buffer(2, instances.clone()),
-            ],
+            (0..)
+                .zip(bindings.buffers())
+                .map(|(binding, buffer)| WriteDescriptorSet::buffer(binding, buffer.clone())),
             [],
         )?;
         self.sets[slot] = Some((key, set.clone()));
@@ -138,11 +176,8 @@ struct MeshSetCache {
     /// One identity matrix — bound when a frame carries no palette ring
     /// (tests, tools); static meshes still render via `palette_base = 0`.
     identity_region: Subbuffer<[[f32; 16]]>,
-    /// One identity instance — the matching instance-metadata fallback for
-    /// palette-less frames (draws read instance 0: identity model, base 0).
-    /// Invariant: fallback-mode draws must use `first_instance = 0`,
-    /// `instance_count <= 1` — anything else reads past this 1-element
-    /// buffer in the shader.
+    /// The one instance of a palette-less frame, of its first mesh. The cull
+    /// refuses a frame with more.
     identity_instances: Subbuffer<[InstanceData]>,
     /// Slot rotation for the identity fallback (no packet slot available).
     fallback_slot: usize,
@@ -180,7 +215,10 @@ impl MeshSetCache {
             [InstanceData {
                 model: Mat4::IDENTITY.to_cols_array_2d(),
                 palette_base: 0,
-                _pad: [0; 3],
+                material: 0,
+                mesh: 0,
+                rank: 0,
+                last: NO_LAST,
             }],
         )?;
         Ok(Self {
@@ -192,6 +230,49 @@ impl MeshSetCache {
             saw_palette_frame: false,
         })
     }
+}
+
+/// The places in the list of views to cull for.
+pub(crate) const CAMERA_VIEW: u32 = 0;
+pub(crate) const SHADOW_VIEW: u32 = 1;
+
+/// What a frame's meshes are culled for: the camera (`view_proj`, as the passes
+/// draw with it, at `camera_position`), and the shadow map unless the light
+/// casts none. `shadow_from_relative` is the shadow pass's matrix, so that both
+/// see the same box.
+fn cull_views(
+    view_proj: Mat4,
+    camera_position: Vec3,
+    shadow_from_relative: Option<Mat4>,
+) -> Vec<CullView> {
+    let mut views = vec![CullView {
+        frustum: Frustum::from_view_projection(view_proj),
+        every_skinned: false,
+    }];
+    if let Some(shadow_from_relative) = shadow_from_relative {
+        let relative_from_world = Mat4::from_translation(-camera_position);
+        views.push(CullView {
+            frustum: Frustum::from_view_projection(shadow_from_relative * relative_from_world),
+            every_skinned: true,
+        });
+    }
+    views
+}
+
+/// What [`DeferredRenderer::prepare_frame`] made.
+struct PreparedFrame {
+    slot: usize,
+    draws: IndirectDraws,
+    geometry_set: Arc<DescriptorSet>,
+    shadow_set: Arc<DescriptorSet>,
+}
+
+/// A recorded frame.
+pub struct RecordedFrame {
+    pub commands: Arc<PrimaryAutoCommandBuffer>,
+    /// The mesh draws in it, and the views they were culled for.
+    pub(crate) draws: IndirectDraws,
+    pub(crate) views: Vec<CullView>,
 }
 
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
@@ -479,41 +560,21 @@ impl DeferredRenderer {
 
         {
             #[cfg(feature = "editor")]
-            let gbuffer_rp = gbuffer.render_pass.clone();
+            let (gbuffer_rp, layout) = (gbuffer.render_pass.clone(), geometry_pass.layout());
 
             pipeline_registry.register(
-                crate::engine::rendering::pipeline_registry::PipelineId::Geometry,
+                PipelineId::Geometry,
                 geometry_pipeline,
                 #[cfg(feature = "editor")]
-                vec![
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.vert"),
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/gbuffer.frag"),
-                    std::path::PathBuf::from(
-                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
-                    ),
-                ],
+                ShaderSources::new("deferred/gbuffer.vert", "deferred/gbuffer.frag"),
                 #[cfg(feature = "editor")]
-                Box::new(move |compiler, device| {
-                    use crate::engine::rendering::pipeline_registry::PipelineError;
-                    use crate::engine::rendering::shader_compiler::ShaderKind;
-                    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-                    let vs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/gbuffer.vert"),
-                            ShaderKind::Vertex,
-                        )
-                        .map_err(PipelineError::Shader)?;
-                    let fs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/gbuffer.frag"),
-                            ShaderKind::Fragment,
-                        )
-                        .map_err(PipelineError::Shader)?;
+                Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
                         device.clone(),
                         gbuffer_rp.clone(),
-                        &vs_spirv,
-                        &fs_spirv,
+                        layout.clone(),
+                        vs,
+                        fs,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -522,106 +583,34 @@ impl DeferredRenderer {
 
         {
             #[cfg(feature = "editor")]
-            let lighting_rp = lighting_pass.render_pass();
+            let (lighting_rp, layout) = (lighting_pass.render_pass(), lighting_pass.layout());
 
             pipeline_registry.register(
-                crate::engine::rendering::pipeline_registry::PipelineId::Lighting,
+                PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                vec![
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.vert"),
-                    std::path::PathBuf::from("src/engine/rendering/shaders/deferred/lighting.frag"),
-                    std::path::PathBuf::from(
-                        "src/engine/rendering/shaders/deferred/frame_uniforms.glsl",
-                    ),
-                ],
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag"),
                 #[cfg(feature = "editor")]
-                Box::new(move |compiler, device| {
-                    use crate::engine::rendering::pipeline_registry::PipelineError;
-                    use crate::engine::rendering::shader_compiler::ShaderKind;
-                    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-                    let vs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/lighting.vert"),
-                            ShaderKind::Vertex,
-                        )
-                        .map_err(PipelineError::Shader)?;
-                    let fs_spirv = compiler
-                        .compile(
-                            &base.join("src/engine/rendering/shaders/deferred/lighting.frag"),
-                            ShaderKind::Fragment,
-                        )
-                        .map_err(PipelineError::Shader)?;
+                Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
                         device.clone(),
                         lighting_rp.clone(),
-                        &vs_spirv,
-                        &fs_spirv,
+                        layout.clone(),
+                        vs,
+                        fs,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
             );
         }
 
-        // --- Default material descriptor set (fallback for meshes without a material) ---
-        let mat_sampler = Sampler::new(
+        let mesh_sets = MeshSetCache::new(&allocator)?;
+        let cull = GpuCull::new(
             device.clone(),
-            SamplerCreateInfo {
-                mag_filter: Filter::Linear,
-                min_filter: Filter::Linear,
-                address_mode: [SamplerAddressMode::Repeat; 3],
-                ..Default::default()
-            },
-        )?;
-        // Albedo is a color texture → SRGB for automatic gamma decoding.
-        let default_albedo = create_default_texture(
-            device.clone(),
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_ALBEDO_RGBA,
-        )?;
-        // Normal, metallic-roughness, and AO are data textures → UNORM (no gamma).
-        let default_normal = create_default_texture_with_format(
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_NORMAL_RGBA,
-            Format::R8G8B8A8_UNORM,
-        )?;
-        let default_mr = create_default_texture_with_format(
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_METALLIC_ROUGHNESS_RGBA,
-            Format::R8G8B8A8_UNORM,
-        )?;
-        let default_ao = create_default_texture_with_format(
-            allocator.clone(),
-            command_buffer_allocator.clone(),
-            queue.clone(),
-            DEFAULT_AO_RGBA,
-            Format::R8G8B8A8_UNORM,
-        )?;
-        let geom_pipeline_layout = pipeline_registry
-            .get(crate::engine::rendering::pipeline_registry::PipelineId::Geometry)
-            .layout()
-            .clone();
-        let default_material = PbrMaterial::builder(
-            default_albedo,
-            default_normal,
-            default_mr,
-            default_ao,
-            mat_sampler,
-        )
-        .build(
             allocator.clone(),
             descriptor_set_allocator.clone(),
-            geom_pipeline_layout,
+            FRAME_SLOTS,
         )?;
-        let default_material_set = default_material.descriptor_set.clone();
-
-        let mesh_sets = MeshSetCache::new(&allocator)?;
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
@@ -632,7 +621,7 @@ impl DeferredRenderer {
             gbuffer,
             geometry_pass,
             lighting_pass,
-            pipeline_registry,
+            pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
             ssao_pass,
             bloom_pass,
@@ -645,11 +634,9 @@ impl DeferredRenderer {
             allocator,
             command_buffer_allocator,
             descriptor_set_allocator,
-            debug_view: DebugView::None,
             render_counters: RenderCounters::default(),
             ssao_sampler,
             ssao_fallback,
-            default_material_set,
             hdr_target,
             composite_render_pass,
             composite_present_render_pass,
@@ -659,9 +646,11 @@ impl DeferredRenderer {
             grid_present_render_pass,
             plankton_system,
             mesh_sets,
+            cull,
             frame_uniforms,
             ssao_frame_sets,
             lighting_frame_sets,
+            last_camera: None,
         };
 
         // Populate every pass's descriptor sets / framebuffers (same loop
@@ -811,6 +800,8 @@ impl DeferredRenderer {
             return Ok(());
         }
 
+        self.last_camera = None;
+
         // Shared resources every pass samples from: recreate first.
         self.gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
         self.hdr_target = create_hdr_target(self.allocator.clone(), width, height)?;
@@ -841,19 +832,27 @@ impl DeferredRenderer {
     }
 
     /// Pick the frame's ring slot, write its uniforms, which every scene pass
-    /// reads, and resolve the set-0 descriptor sets (palette region + uniforms)
-    /// for the geometry and shadow passes. Returns the slot. Safe to write: the caller's fence discipline guarantees
-    /// the slot's previous GPU use was reclaimed (render thread reclaims the
-    /// slot fence before calling `render`).
-    fn prepare_frame_binds(
+    /// reads, and record the cull of `views`: first the camera, then the shadow
+    /// box if there is one. Safe to write: the caller's fence discipline
+    /// guarantees the slot's previous GPU use was reclaimed (render thread
+    /// reclaims the slot fence before calling `render`).
+    fn prepare_frame(
         &mut self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
-    ) -> Result<(usize, Arc<DescriptorSet>, Arc<DescriptorSet>), Box<dyn std::error::Error>> {
-        let (region, instances, slot) = match palette {
+        meshes: &[DrawnMesh],
+        views: &[CullView],
+    ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
+        let (region, instances, slot, last) = match palette {
             Some(p) => {
                 self.mesh_sets.saw_palette_frame = true;
-                (p.region.clone(), p.instances.clone(), p.slot)
+                (
+                    p.region.clone(),
+                    p.instances.clone(),
+                    p.slot,
+                    p.last.clone(),
+                )
             }
             None => {
                 // Tests/tools only — shipping hosts always send `Some`.
@@ -870,37 +869,73 @@ impl DeferredRenderer {
                     self.mesh_sets.identity_region.clone(),
                     self.mesh_sets.identity_instances.clone(),
                     self.mesh_sets.fallback_slot,
+                    None,
                 )
             }
         };
+        // Something has to be bound; nothing reads it without a last frame.
+        let last = last.unwrap_or_else(|| FrameRegions {
+            palette: region.clone(),
+            instances: instances.clone(),
+        });
         self.frame_uniforms.write(slot, uniforms)?;
-        let uniforms = self.frame_uniforms.buffer(slot);
-        let geom_layout = self.geometry_pass.layout().set_layouts()[0].clone();
-        let shadow_layout = self.shadow_pass.layout().set_layouts()[0].clone();
-        let geom_set = self.mesh_sets.geometry.bind(
+        let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
+
+        let camera_visible = draws
+            .visible(CAMERA_VIEW)
+            .ok_or("the camera's view was not culled")?;
+        // The set is written whether the light casts a shadow or not; the pass
+        // is recorded only if it does. Without one, the camera's list fills it.
+        let shadow_visible = draws
+            .visible(SHADOW_VIEW)
+            .unwrap_or_else(|| camera_visible.clone());
+        let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
+        let (palette, instances) = (region.as_bytes(), instances.as_bytes());
+        let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
-            geom_layout,
+            self.geometry_pass.layout().set_layouts()[0].clone(),
             slot,
-            &region,
-            &instances,
-            uniforms,
+            &MeshBindings {
+                palette,
+                uniforms,
+                instances,
+                visible: camera_visible.as_bytes(),
+                last: Some(&last),
+            },
         )?;
         let shadow_set = self.mesh_sets.shadow.bind(
             &self.descriptor_set_allocator,
-            shadow_layout,
+            self.shadow_pass.layout().set_layouts()[0].clone(),
             slot,
-            &region,
-            &instances,
-            uniforms,
+            &MeshBindings {
+                palette,
+                uniforms,
+                instances,
+                visible: shadow_visible.as_bytes(),
+                last: None,
+            },
         )?;
-        Ok((slot, geom_set, shadow_set))
+        Ok(PreparedFrame {
+            slot,
+            draws,
+            geometry_set,
+            shadow_set,
+        })
     }
 
+    /// The next frame does not follow the last one that was rendered: that one was
+    /// not shown, or one between them was not rendered.
+    pub fn forget_last_frame(&mut self) {
+        self.last_camera = None;
+    }
+
+    /// Whoever submits the command buffer keeps `materials` until the GPU is
+    /// done: the buffer does not hold the textures. The same goes for `meshes`.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
-        mesh_data: &[MeshRenderData],
-        shadow_caster_data: &[MeshRenderData],
+        meshes: &[DrawnMesh],
+        materials: &MaterialTable,
         light: &SceneLight,
         target: RenderTarget,
         grid_visible: bool,
@@ -910,18 +945,25 @@ impl DeferredRenderer {
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
         mut timer: Option<&mut GpuTimer>,
-    ) -> Result<Arc<PrimaryAutoCommandBuffer>, RenderError> {
+    ) -> Result<RecordedFrame, RenderError> {
         crate::profile_function!();
 
         self.render_counters.reset();
 
+        let extent = self.gbuffer.framebuffer.extent();
+        let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
+        let last_camera = self
+            .last_camera
+            .replace(*camera)
+            .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()));
+        self.render_counters.has_last_frame = last_camera.is_some().into();
+        // The jitter goes into every pass, so that what they draw agrees with
+        // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
-        let view_proj = camera.view_projection();
-        let shadow_direction =
-            (light.shadow_enabled > 0.5).then(|| light.directional_light_dir.into());
-        let (slot, geom_skin_set, shadow_skin_set) =
-            self.prepare_frame_binds(palette, FrameUniforms::new(camera, shadow_direction))?;
-
+        let view_proj = camera.jittered_projection(camera.jitter, render_size) * camera.view;
+        // Once, for the shadow pass and the cull alike.
+        let shadow = (light.shadow_enabled > 0.5)
+            .then(|| shadow_from_relative(light.directional_light_dir.into(), camera.position));
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
         let (target_framebuffer, depth_framebuffer, mut builder) = {
@@ -942,6 +984,21 @@ impl DeferredRenderer {
             )?;
             (target_framebuffer, depth_framebuffer, builder)
         };
+
+        let views = cull_views(view_proj, camera_pos, shadow);
+        let PreparedFrame {
+            slot,
+            draws,
+            geometry_set,
+            shadow_set,
+        } = {
+            crate::profile_scope!("cull");
+            let uniforms = FrameUniforms::new(camera, shadow, last_camera.as_ref(), render_size);
+            self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
+        };
+        if let Some(timer) = timer.as_deref_mut() {
+            timer.mark(&mut builder, "cull")?;
+        }
 
         // Run plankton compute passes (init/emit/simulate) before graph execution.
         // Skip expensive camera-vector math when no emitters are active this frame —
@@ -990,8 +1047,9 @@ impl DeferredRenderer {
         let this: &Self = &*self;
         let target_fb_ref = &target_framebuffer;
         let depth_fb_ref = &depth_framebuffer;
-        let geom_skin_set_ref = &geom_skin_set;
-        let shadow_skin_set_ref = &shadow_skin_set;
+        let draws_ref = &draws;
+        let geometry_set_ref = &geometry_set;
+        let shadow_set_ref = &shadow_set;
 
         let mut graph = RenderGraph::new();
         {
@@ -1001,6 +1059,7 @@ impl DeferredRenderer {
             let gbuffer_albedo = graph.declare_virtual("gbuffer_albedo");
             let gbuffer_material = graph.declare_virtual("gbuffer_material");
             let gbuffer_emissive = graph.declare_virtual("gbuffer_emissive");
+            let gbuffer_velocity = graph.declare_virtual("gbuffer_velocity");
             let gbuffer_depth = graph.declare_virtual("gbuffer_depth");
             let target_res = graph.declare_virtual("target");
             let ssao_raw_res = graph.declare_virtual("ssao_raw");
@@ -1028,17 +1087,20 @@ impl DeferredRenderer {
                     for id in gbuffer_color {
                         b.write(id);
                     }
+                    b.write(gbuffer_velocity);
                     b.write(gbuffer_depth);
                 },
                 move |ctx| {
                     for id in gbuffer_color {
                         ctx.mark_write(id);
                     }
+                    ctx.mark_write(gbuffer_velocity);
                     ctx.mark_write(gbuffer_depth);
                     this.record_geometry_pass(
                         ctx.builder,
-                        mesh_data,
-                        geom_skin_set_ref,
+                        draws_ref,
+                        materials,
+                        geometry_set_ref,
                         counters_ref,
                     )
                 },
@@ -1054,8 +1116,8 @@ impl DeferredRenderer {
                         ctx.mark_write(shadow_map_res);
                         this.record_shadow_pass(
                             ctx.builder,
-                            shadow_caster_data,
-                            shadow_skin_set_ref,
+                            draws_ref,
+                            shadow_set_ref,
                             counters_ref,
                         )
                     },
@@ -1239,40 +1301,39 @@ impl DeferredRenderer {
         self.render_counters = counters.into_inner();
         self.render_counters.gpu_memory_bytes = self.allocator.live_bytes();
 
-        let command_buffer = {
+        let commands = {
             crate::profile_scope!("command_buffer_build");
             builder.build()?
         };
 
-        Ok(command_buffer)
-    }
-
-    pub fn set_debug_view(&mut self, view: DebugView) {
-        self.debug_view = view;
+        Ok(RecordedFrame {
+            commands,
+            draws,
+            views,
+        })
     }
 
     pub fn render_counters(&self) -> &RenderCounters {
         &self.render_counters
     }
 
-    pub fn geometry_pipeline(&self) -> Arc<vulkano::pipeline::GraphicsPipeline> {
-        self.geometry_pass.pipeline(&self.pipeline_registry)
+    /// For [`MaterialStore::new`](crate::engine::rendering::rendering_3d::MaterialStore::new).
+    /// A rebuilt geometry pipeline keeps it.
+    pub fn material_layout(&self) -> Arc<DescriptorSetLayout> {
+        self.geometry_pass.layout().set_layouts()[MATERIAL_SET].clone()
     }
 
-    /// Access the pipeline registry (for debug menu rebuild triggers).
-    pub fn pipeline_registry(&self) -> &PipelineRegistry {
+    /// The pipelines this renderer draws with. The editor's main thread
+    /// rebuilds one when its shader changes: the next frame takes the new one.
+    #[cfg(feature = "editor")]
+    pub fn pipelines(&self) -> &Arc<PipelineRegistry> {
         &self.pipeline_registry
-    }
-
-    /// Default material descriptor set (Set 1) for meshes without a material.
-    pub fn default_material_set(&self) -> &Arc<DescriptorSet> {
-        &self.default_material_set
     }
 
     fn record_shadow_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        mesh_data: &[MeshRenderData],
+        draws: &IndirectDraws,
         skin_set: &Arc<DescriptorSet>,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1307,34 +1368,18 @@ impl DeferredRenderer {
             .set_scissor(0, smallvec![shadow_scissor])?;
 
         let shadow_layout = self.shadow_pass.layout();
-        // One palette/VP/instance bind for the whole pass (SSBO rings,
-        // S-D1 + S-D5); per-draw data lives in the instance-metadata SSBO,
-        // addressed by gl_InstanceIndex (= first_instance + i in Vulkan).
         builder.bind_descriptor_sets(
             PipelineBindPoint::Graphics,
             shadow_layout.clone(),
             0,
             skin_set.clone(),
         )?;
+        // SAFETY: the pass, its pipeline and its set, which has the shadow view's
+        // list, are bound above.
+        let calls = unsafe { draws.draw(builder, SHADOW_VIEW) }?;
         let mut counters = counters.borrow_mut();
-        for mesh in mesh_data {
-            builder
-                .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
-                .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
-            unsafe {
-                builder.draw_indexed(
-                    mesh.geometry.index_count,
-                    mesh.instance_count,
-                    0,
-                    0,
-                    mesh.first_instance,
-                )?;
-            }
-            counters.draw_calls += 1;
-            counters.shadow_direct_draws += 1;
-            counters.shadow_instances += mesh.instance_count;
-            counters.shadow_triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
-        }
+        counters.draw_calls += calls;
+        counters.shadow_indirect_draws += calls;
 
         builder.end_render_pass(SubpassEndInfo::default())?;
         Ok(())
@@ -1343,7 +1388,8 @@ impl DeferredRenderer {
     fn record_geometry_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        mesh_data: &[MeshRenderData],
+        draws: &IndirectDraws,
+        materials: &MaterialTable,
         skin_set: &Arc<DescriptorSet>,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1368,6 +1414,7 @@ impl DeferredRenderer {
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 1.0].into()),
                         Some([0.0, 0.0, 0.0, 0.0].into()), // emissive
+                        Some([0.0, 0.0].into()),           // velocity
                         Some(SCENE_DEPTH_CLEAR.into()),
                     ],
                     ..RenderPassBeginInfo::framebuffer(self.gbuffer.framebuffer.clone())
@@ -1384,52 +1431,20 @@ impl DeferredRenderer {
         {
             crate::profile_scope!("mesh_loop");
             let mut counters = counters.borrow_mut();
-            let mut last_material_ptr: Option<usize> = None;
             let geom_layout = self.geometry_pass.layout();
-            // One palette/VP/instance bind for the whole pass (SSBO rings,
-            // S-D1 + S-D5); per-draw model + palette_base come from the
-            // instance-metadata SSBO via gl_InstanceIndex.
             builder.bind_descriptor_sets(
                 PipelineBindPoint::Graphics,
                 geom_layout.clone(),
                 0,
-                skin_set.clone(),
+                (skin_set.clone(), materials.set().clone()),
             )?;
-            for mesh in mesh_data {
-                counters.visible_entities += mesh.instance_count;
-                counters.draw_calls += 1;
-                counters.geometry_direct_draws += 1;
-                counters.triangles += (mesh.geometry.index_count / 3) * mesh.instance_count;
-
-                let mat_set = mesh
-                    .material_descriptor_set
-                    .as_ref()
-                    .unwrap_or(&self.default_material_set);
-                let mat_ptr = Arc::as_ptr(mat_set) as usize;
-                if last_material_ptr != Some(mat_ptr) {
-                    builder.bind_descriptor_sets(
-                        PipelineBindPoint::Graphics,
-                        geom_layout.clone(),
-                        1,
-                        mat_set.clone(),
-                    )?;
-                    last_material_ptr = Some(mat_ptr);
-                    counters.material_changes += 1;
-                }
-
-                builder
-                    .bind_vertex_buffers(0, mesh.geometry.vertex_buffer.clone())?
-                    .bind_index_buffer(mesh.geometry.index_buffer.clone())?;
-                unsafe {
-                    builder.draw_indexed(
-                        mesh.geometry.index_count,
-                        mesh.instance_count,
-                        0,
-                        0,
-                        mesh.first_instance,
-                    )?;
-                }
-            }
+            counters.material_changes += 1;
+            // SAFETY: the pass, its pipeline and both sets, the first with the
+            // camera's list, are bound above, and the packet holds the materials
+            // until the frame is done.
+            let calls = unsafe { draws.draw(builder, CAMERA_VIEW) }?;
+            counters.draw_calls += calls;
+            counters.geometry_indirect_draws += calls;
         }
 
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -2100,27 +2115,6 @@ impl DeferredRenderer {
     }
 }
 
-/// One instanced draw batch (Task 41.5 P7): all instances sharing this
-/// submesh + material, occupying the contiguous instance-metadata span
-/// `first_instance..first_instance + instance_count` in the frame's ring
-/// region. The camera list and the shadow list carry entries over the same
-/// span with different counts — instances are written camera-visible-first,
-/// so the camera entry's count is a prefix of the shadow entry's (shadow
-/// draws all casters unculled).
-#[derive(Clone)]
-pub struct MeshRenderData {
-    pub geometry: Arc<MeshGeometry>,
-    pub mesh_index: usize,
-    pub material_index: usize,
-    /// First index of this batch's span in the frame's instance-metadata
-    /// region; passed to `draw_indexed` so `gl_InstanceIndex` starts here.
-    pub first_instance: u32,
-    pub instance_count: u32,
-    /// Pre-resolved material descriptor set (Set 1 for geometry pass).
-    /// Resolved at `prepare_mesh_data` time — the render thread does no manager lookups.
-    pub material_descriptor_set: Option<Arc<DescriptorSet>>,
-}
-
 /// The scene's light for one frame, and the push constants of `lighting.frag`.
 /// Y-up render space; the light falls along the direction, which need not have
 /// unit length.
@@ -2199,22 +2193,546 @@ impl Default for PostProcessingSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec2;
+    use crate::engine::camera::Camera3D;
+    use crate::engine::math::Aabb;
+    use crate::engine::rendering::common::GpuContext;
+    use crate::engine::rendering::render_thread::read_back;
+    use crate::engine::rendering::rendering_3d::{
+        create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
+        PALETTE_RING_SLOTS,
+    };
 
     #[test]
     fn the_shaders_see_what_the_cpu_writes() {
-        use super::super::{lighting_pass::lighting_fs::LightData, ssao_pass::ssao_fs::SsaoParams};
+        use super::super::{
+            geometry_pass::{gbuffer_fs, gbuffer_vs},
+            lighting_pass::lighting_fs::LightData,
+            ssao_pass::ssao_fs::SsaoParams,
+        };
+        use crate::engine::rendering::rendering_3d::material::MaterialParams;
         use std::mem::offset_of;
+        // An array's elements are a multiple of 16 bytes apart (std430, with a
+        // vec4 in them); vulkano leaves that out of the struct's size.
         macro_rules! same_offsets {
-            ($rust:ty, $shader:ty: $($field:ident)*) => {
+            ($rust:ty, $shader:ty, $align:literal: $($field:ident)*) => {
                 $(assert_eq!(offset_of!($rust, $field), offset_of!($shader, $field));)*
-                assert_eq!(size_of::<$rust>(), size_of::<$shader>());
+                assert_eq!(size_of::<$rust>(), size_of::<$shader>().next_multiple_of($align));
             };
         }
-        same_offsets!(SceneLight, LightData: directional_light_dir shadow_bias
+        same_offsets!(SceneLight, LightData, 4: directional_light_dir shadow_bias
             directional_light_color directional_light_intensity
             ambient_color ambient_intensity shadow_enabled);
-        same_offsets!(SsaoPushConstants, SsaoParams: screen_size radius bias);
+        same_offsets!(SsaoPushConstants, SsaoParams, 4: screen_size radius bias);
+        same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
+            emissive_factor metallic_factor roughness_factor
+            albedo normal metallic_roughness ao);
+        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material mesh rank last);
+    }
+
+    /// A renderer with what it needs to draw a scene to a picture.
+    struct Stage {
+        gpu: Arc<GpuContext>,
+        renderer: DeferredRenderer,
+        materials: MaterialStore,
+        target: Arc<Image>,
+        skinning: SkinningBackend,
+        list: DrawList,
+        settings: PostProcessingSettings,
+        light: SceneLight,
+        frame: u64,
+    }
+
+    /// One mesh in the scene. An empty palette is a mesh that is not skinned.
+    #[derive(Clone, Copy)]
+    struct Thing<'a> {
+        entity: hecs::Entity,
+        mesh: &'a GpuMesh,
+        model: Mat4,
+        palette: &'a [Mat4],
+    }
+
+    const SIZE: [u32; 2] = [320, 180];
+
+    impl Stage {
+        fn new() -> Option<Self> {
+            let gpu = GpuContext::for_tests()?;
+            let renderer = DeferredRenderer::new(
+                gpu.device.clone(),
+                gpu.queue.clone(),
+                gpu.memory_allocator.clone(),
+                gpu.command_buffer_allocator.clone(),
+                gpu.descriptor_set_allocator.clone(),
+                SIZE[0],
+                SIZE[1],
+            )
+            .expect("renderer");
+            let materials =
+                MaterialStore::new(gpu.clone(), renderer.material_layout()).expect("materials");
+            Some(Self {
+                target: Self::target(&gpu, SIZE),
+                skinning: SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings"),
+                list: DrawList::default(),
+                settings: PostProcessingSettings::default(),
+                light: SceneLight {
+                    directional_light_dir: [0.0, -1.0, 0.0],
+                    shadow_bias: 0.0,
+                    directional_light_color: [1.0; 3],
+                    directional_light_intensity: 1.0,
+                    ambient_color: [0.0; 3],
+                    ambient_intensity: 0.0,
+                    shadow_enabled: 0.0,
+                },
+                frame: 0,
+                gpu,
+                renderer,
+                materials,
+            })
+        }
+
+        fn target(gpu: &GpuContext, size: [u32; 2]) -> Arc<Image> {
+            Image::new(
+                gpu.memory_allocator.clone(),
+                ImageCreateInfo {
+                    format: Format::B8G8R8A8_SRGB,
+                    extent: [size[0], size[1], 1],
+                    usage: ImageUsage::COLOR_ATTACHMENT
+                        | ImageUsage::SAMPLED
+                        | ImageUsage::TRANSFER_SRC,
+                    ..Default::default()
+                },
+                AllocationCreateInfo::default(),
+            )
+            .expect("target")
+        }
+
+        fn mesh(&self, vertices: &[Vertex3D], indices: &[u32]) -> GpuMesh {
+            let bounds = Aabb::from_points(vertices.iter().map(|v| v.position.into()));
+            let radius = bounds.max.distance(bounds.min) / 2.0;
+            let center = (bounds.max + bounds.min) / 2.0;
+            GpuMesh::new(
+                &self.gpu.geometry,
+                vertices,
+                indices,
+                center,
+                radius,
+                bounds.min,
+                bounds.max,
+            )
+            .expect("a mesh")
+        }
+
+        /// Cubes of 1 m in one mesh, each at a place and moved by a joint.
+        fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
+            let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+            for &(at, joint) in cubes {
+                let (cube, cube_indices) = create_cube();
+                indices.extend(cube_indices.iter().map(|i| i + vertices.len() as u32));
+                vertices.extend(cube.into_iter().map(|v| Vertex3D {
+                    position: (Vec3::from(v.position) + at).into(),
+                    joint_indices: [joint, 0, 0, 0],
+                    joint_weights: [1.0, 0.0, 0.0, 0.0],
+                    ..v
+                }));
+            }
+            self.mesh(&vertices, &indices)
+        }
+
+        /// Draws a frame and waits for it.
+        fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
+            use vulkano::sync::GpuFuture;
+            self.gpu.geometry.upload().expect("uploaded");
+            self.skinning.begin_frame(self.frame).expect("a region");
+            for (index, thing) in things.iter().enumerate() {
+                let palette_base = self
+                    .skinning
+                    .write_palette(index as u64, self.frame, thing.palette)
+                    .expect("a palette");
+                // The same mesh has the same index, whatever comes before it.
+                let mesh_index = things
+                    .iter()
+                    .position(|t| std::ptr::eq(t.mesh, thing.mesh))
+                    .expect("itself at least");
+                let owner = Owner {
+                    entity: thing.entity,
+                    palette_len: thing.palette.len(),
+                };
+                self.list.add(
+                    Some(owner),
+                    mesh_index,
+                    thing.mesh,
+                    thing.model.to_cols_array_2d(),
+                    palette_base,
+                    0,
+                );
+            }
+            let drawn = self.list.finish();
+            self.skinning
+                .write_instances(drawn.instances())
+                .expect("written");
+            let commands = self
+                .renderer
+                .render(
+                    &drawn.meshes,
+                    self.materials.table(),
+                    &self.light,
+                    RenderTarget::Texture {
+                        image: self.target.clone(),
+                    },
+                    false,
+                    camera,
+                    &DebugDrawData::empty(),
+                    &self.settings,
+                    &[],
+                    Some(&self.skinning.end_frame()),
+                    None,
+                )
+                .expect("recorded")
+                .commands;
+            vulkano::sync::now(self.gpu.device.clone())
+                .then_execute(self.gpu.queue.clone(), commands)
+                .expect("submitted")
+                .then_signal_fence_and_flush()
+                .expect("flushed")
+                .wait(None)
+                .expect("drawn");
+            let fence_slot = (self.frame % PALETTE_RING_SLOTS as u64) as usize;
+            self.skinning.sync().mark_done(fence_slot, self.frame);
+            self.frame += 1;
+        }
+
+        fn depth(&self) -> Vec<f32> {
+            let depth = read_back(&self.gpu, self.renderer.gbuffer.depth.image());
+            bytemuck::pod_collect_to_vec(&depth.expect("depth"))
+        }
+
+        fn velocity(&self) -> Vec<Vec2> {
+            let half = |bits: u16| {
+                let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+                let size = match exponent {
+                    0 => mantissa * 2f32.powi(-24),
+                    _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
+                };
+                if bits >> 15 == 1 {
+                    -size
+                } else {
+                    size
+                }
+            };
+            let velocity = read_back(&self.gpu, self.renderer.gbuffer.velocity.image());
+            let velocity: Vec<[u16; 2]> = bytemuck::pod_collect_to_vec(&velocity.expect("read"));
+            velocity
+                .into_iter()
+                .map(|[x, y]| Vec2::new(half(x), half(y)))
+                .collect()
+        }
+
+        fn picture(&self) -> Vec<[u8; 4]> {
+            let picture = read_back(&self.gpu, &self.target).expect("the picture");
+            bytemuck::pod_collect_to_vec(&picture)
+        }
+    }
+
+    /// Far from the origin, where a world position has no digits to spare.
+    const PLACE: Vec3 = Vec3::new(3000.0, 50.0, -2000.0);
+
+    /// Looks at [`PLACE`] from 10 m away; a metre there is about 22 pixels.
+    fn front() -> Camera3D {
+        let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+        (camera.position, camera.target) = (PLACE + Vec3::Z * 10.0, PLACE);
+        camera
+    }
+
+    fn some_entities<const N: usize>() -> [hecs::Entity; N] {
+        let mut world = hecs::World::new();
+        std::array::from_fn(|_| world.spawn(()))
+    }
+
+    /// Where the CPU puts a point of a mesh on screen, in pixels.
+    fn on_screen(camera: &Camera3D, model: Mat4, point: Vec3) -> Vec2 {
+        let mut rotation = camera.view_matrix();
+        rotation.w_axis = Vec4::W;
+        let relative = model.transform_vector3(point) + (model.w_axis.truncate() - camera.position);
+        let ndc = (camera.projection_matrix() * rotation).project_point3(relative);
+        (ndc.truncate() + 1.0) / 2.0 * Vec2::new(SIZE[0] as f32, SIZE[1] as f32)
+    }
+
+    #[test]
+    fn a_pixel_has_the_velocity_of_the_point_it_shows() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        // A body, and an arm beside it.
+        let figure = stage.cubes(&[(Vec3::ZERO, 0), (Vec3::X * 1.5, 1)]);
+        let at = Mat4::from_translation(PLACE);
+        let turned = at * Mat4::from_translation(Vec3::new(1.5, -0.7, 1.0));
+        let turned = turned * Mat4::from_rotation_y(0.3) * Mat4::from_scale(Vec3::splat(1.3));
+        let rest = [Mat4::IDENTITY; 2];
+        let arm_up = [Mat4::IDENTITY, Mat4::from_translation(Vec3::Y * 0.8)];
+        let mut beside = front();
+        beside.position += Vec3::new(0.6, 0.5, 1.0);
+        beside.target += Vec3::new(1.2, 0.0, 0.0);
+
+        // The mesh, where it is and how its joints are in both frames, the
+        // cameras, and the middle of a face that is seen, with its joint.
+        type Case<'a> = (
+            &'a str,
+            &'a GpuMesh,
+            [(Mat4, &'a [Mat4]); 2],
+            [Camera3D; 2],
+            Vec3,
+            usize,
+            bool,
+        );
+        let body = Vec3::Z * 0.5;
+        let arm = Vec3::new(1.5, 0.0, 0.5);
+        let cases: [Case; 4] = [
+            (
+                "a moving box",
+                &cube,
+                [(at, &[]), (turned, &[])],
+                [front(), front()],
+                body,
+                0,
+                true,
+            ),
+            (
+                "a raised arm",
+                &figure,
+                [(at, &rest), (at, &arm_up)],
+                [front(), front()],
+                arm,
+                1,
+                true,
+            ),
+            (
+                "the body it is on",
+                &figure,
+                [(at, &rest), (at, &arm_up)],
+                [front(), front()],
+                body,
+                0,
+                false,
+            ),
+            (
+                "a moving camera",
+                &cube,
+                [(at, &[]), (at, &[])],
+                [front(), beside],
+                body,
+                0,
+                true,
+            ),
+        ];
+        let [entity, other] = some_entities();
+        for (what, mesh, places, cameras, middle, joint, moves) in cases {
+            for (camera, (model, palette)) in cameras.iter().zip(places) {
+                let thing = Thing {
+                    entity,
+                    mesh,
+                    model,
+                    palette,
+                };
+                let beside = Thing {
+                    entity: other,
+                    model: Mat4::from_translation(PLACE - Vec3::X * 4.0),
+                    ..thing
+                };
+                // They change places, so that neither has its last index.
+                match stage.frame % 2 {
+                    0 => stage.draw(&camera.view(), &[beside, thing]),
+                    _ => stage.draw(&camera.view(), &[thing, beside]),
+                }
+            }
+            let velocity = stage.velocity();
+            for corner in [
+                Vec3::ZERO,
+                Vec3::new(0.3, 0.3, 0.0),
+                Vec3::new(-0.3, 0.2, 0.0),
+            ] {
+                let [last, now] = [0, 1].map(|frame: usize| {
+                    let (model, palette) = places[frame];
+                    let bone = palette.get(joint).copied().unwrap_or(Mat4::IDENTITY);
+                    on_screen(
+                        &cameras[frame],
+                        model,
+                        bone.transform_point3(middle + corner),
+                    )
+                });
+                let moved = now - last;
+                assert_eq!(moved.length() > 8.0, moves, "{what}: {moved}");
+                let pixel = now.as_uvec2();
+                let there = velocity[(pixel.y * SIZE[0] + pixel.x) as usize];
+                assert!(
+                    (there - moved).length() < 0.5,
+                    "{what}: {there}, not {moved}"
+                );
+            }
+            // The next case is another scene.
+            stage.renderer.forget_last_frame();
+        }
+    }
+
+    #[test]
+    fn a_point_behind_or_at_the_last_camera_has_a_velocity_that_can_be_used() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [entity] = some_entities();
+        let thing = Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE),
+            palette: &[],
+        };
+        let mut velocity_after = |last: Camera3D| {
+            stage.renderer.forget_last_frame();
+            stage.draw(&last.view(), &[thing]);
+            stage.draw(&front().view(), &[thing]);
+            assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
+            assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
+            stage.velocity()
+        };
+
+        let mut away = front();
+        away.target = away.position + Vec3::Z;
+        assert!(velocity_after(away).iter().all(|v| *v == Vec2::ZERO));
+
+        // The front of the cube was half a millimetre before the camera and 5 m
+        // to its side: millions of pixels, more than a half float holds.
+        let mut close = front();
+        close.position = PLACE + Vec3::new(5.0, 0.0, 0.5005);
+        close.target = close.position - Vec3::Z;
+        let velocity = velocity_after(close);
+        let longest = velocity.iter().map(|v| v.abs().max_element());
+        assert_eq!(longest.fold(0.0, f32::max), 65504.0);
+    }
+
+    /// Each time something moves, so a velocity would show.
+    #[test]
+    fn what_has_no_last_frame_has_no_velocity() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [entity, other, late] = some_entities();
+        let mut camera = front().view();
+        let mut offset = 0.0;
+        let mut moves = move |stage: &mut Stage, camera: &CameraView, entities: &[hecs::Entity]| {
+            offset += 0.5;
+            let thing = |(row, &entity): (usize, &hecs::Entity)| Thing {
+                entity,
+                mesh: &cube,
+                model: Mat4::from_translation(PLACE + Vec3::new(offset, row as f32 * 1.5, 0.0)),
+                palette: &[],
+            };
+            let things: Vec<_> = entities.iter().enumerate().map(thing).collect();
+            stage.draw(camera, &things);
+            assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
+            // By pixel: which moved, and that the frame says so.
+            let velocity = stage.velocity();
+            let any = velocity.iter().any(|v| *v != Vec2::ZERO);
+            let has_last = stage.renderer.render_counters().has_last_frame;
+            assert!(has_last == 1 || !any);
+            // Of the rows of the picture, the ones in which something moves.
+            let rows = velocity.chunks(SIZE[0] as usize);
+            let moving = rows.map(|row| row.iter().any(|v| *v != Vec2::ZERO));
+            (has_last, moving.collect::<Vec<bool>>())
+        };
+        let still = |(has_last, rows): &(u32, Vec<bool>)| *has_last == 0 && !rows.contains(&true);
+        let both = [entity, other];
+
+        assert!(still(&moves(&mut stage, &camera, &both)), "the first frame");
+        let (has_last, usual) = moves(&mut stage, &camera, &both);
+        assert!(has_last == 1 && usual.contains(&true), "then they move");
+
+        camera.shot.camera = Some(other);
+        assert!(still(&moves(&mut stage, &camera, &both)), "another camera");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+        camera.shot.cut += 1;
+        assert!(still(&moves(&mut stage, &camera, &both)), "another cut");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+
+        stage.renderer.resize(SIZE[0], 200).expect("resized");
+        stage.renderer.resize(SIZE[0], SIZE[1]).expect("resized");
+        assert!(still(&moves(&mut stage, &camera, &both)), "another size");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+        stage.renderer.forget_last_frame();
+        assert!(still(&moves(&mut stage, &camera, &both)), "a lost frame");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+        // One that the renderer was not told about.
+        let fence_slot = (stage.frame % PALETTE_RING_SLOTS as u64) as usize;
+        stage.skinning.sync().mark_done(fence_slot, stage.frame);
+        stage.frame += 1;
+        assert!(still(&moves(&mut stage, &camera, &both)), "a gap");
+        assert!(!still(&moves(&mut stage, &camera, &both)));
+
+        // A new one in the upper row; the lower one goes on.
+        let (has_last, rows) = moves(&mut stage, &camera, &[entity, late]);
+        assert_eq!(has_last, 1);
+        let first = rows.iter().position(|moving| *moving);
+        let (upper, lower) = usual.split_at(first.expect("the lower one moves"));
+        assert!(upper.contains(&true) && lower.contains(&true));
+    }
+
+    #[test]
+    fn a_jitter_of_one_pixel_moves_the_picture_by_one_pixel() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        stage.settings = PostProcessingSettings {
+            bloom_enabled: false,
+            ..Default::default()
+        };
+        stage.light.directional_light_dir = Vec3::new(-0.4, -1.0, -0.6).normalize().into();
+        stage.light.shadow_bias = 0.005;
+        stage.light.shadow_enabled = 1.0;
+        stage.light.ambient_color = [0.2; 3];
+        stage.light.ambient_intensity = 1.0;
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [ground, low, high] = some_entities();
+        let thing = |entity, at: Vec3, size: Vec3| Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE + at)
+                * Mat4::from_rotation_y(0.5)
+                * Mat4::from_scale(size),
+            palette: &[],
+        };
+        let things = [
+            thing(ground, Vec3::Y * -2.0, Vec3::new(12.0, 0.5, 12.0)),
+            thing(low, Vec3::new(-1.0, -1.0, 0.0), Vec3::ONE),
+            thing(high, Vec3::new(1.0, 0.5, 1.0), Vec3::new(0.7, 2.0, 0.7)),
+        ];
+        let mut camera = front();
+        camera.position += Vec3::new(1.0, 3.0, 0.0);
+        let mut camera = camera.view();
+        stage.draw(&camera, &things);
+        let plain = stage.picture();
+        assert!(plain.iter().any(|p| *p != plain[0]), "there is a picture");
+
+        let [width, height] = SIZE.map(|n| n as usize);
+        for (x, y) in [(1, 0), (0, 1)] {
+            camera.jitter = Vec2::new(x as f32, y as f32);
+            stage.draw(&camera, &things);
+            assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
+            assert!(stage.velocity().iter().all(|v| *v == Vec2::ZERO));
+            let picture = stage.picture();
+            // All but the border.
+            let shown = (y..height).flat_map(|row| (x..width).map(move |column| (row, column)));
+            let off = |(row, column): &(usize, usize)| {
+                let now = picture[row * width + column];
+                let before = plain[(row - y) * width + column - x];
+                now.iter().zip(before).any(|(a, b)| a.abs_diff(b) > 2)
+            };
+            let off = shown.filter(off).count();
+            assert!(
+                off * 2000 <= width * height,
+                "{x}, {y}: {off} pixels differ"
+            );
+            assert_ne!(picture, plain);
+        }
     }
 
     /// What M14.2 promises: positions rebuilt from the depth target, with the
@@ -2223,72 +2741,15 @@ mod tests {
     /// that a loss of precision shows before it reaches the limit.
     #[test]
     fn a_position_rebuilt_from_depth_is_on_its_surface() {
-        use crate::engine::camera::Camera3D;
-        use crate::engine::rendering::common::GpuContext;
-        use crate::engine::rendering::render_thread::read_back;
-        use crate::engine::rendering::rendering_3d::Vertex3D;
         use glam::Vec4Swizzles;
-        use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
-        use vulkano::sync::GpuFuture;
 
-        const SIZE: [u32; 2] = [320, 180];
-        let Some(gpu) = GpuContext::for_tests() else {
+        let Some(mut stage) = Stage::new() else {
             return;
         };
-        let mut renderer = DeferredRenderer::new(
-            gpu.device.clone(),
-            gpu.queue.clone(),
-            gpu.memory_allocator.clone(),
-            gpu.command_buffer_allocator.clone(),
-            gpu.descriptor_set_allocator.clone(),
-            SIZE[0],
-            SIZE[1],
-        )
-        .expect("renderer");
-        let target = Image::new(
-            gpu.memory_allocator.clone(),
-            ImageCreateInfo {
-                format: Format::B8G8R8A8_SRGB,
-                extent: [SIZE[0], SIZE[1], 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )
-        .expect("target");
-        fn upload<T: BufferContents>(
-            gpu: &crate::engine::rendering::common::GpuContext,
-            usage: BufferUsage,
-            data: Vec<T>,
-        ) -> Subbuffer<[T]> {
-            Buffer::from_iter(
-                gpu.memory_allocator.clone(),
-                BufferCreateInfo {
-                    usage,
-                    ..Default::default()
-                },
-                AllocationCreateInfo {
-                    memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                    ..Default::default()
-                },
-                data,
-            )
-            .expect("buffer")
-        }
-
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
         camera.position = Vec3::new(3.0, 2.0, 7.0);
         camera.target = camera.position + Vec3::new(0.3, -0.1, -1.0);
         let camera = camera.view();
-        let light = SceneLight {
-            directional_light_dir: [0.0, -1.0, 0.0],
-            shadow_bias: 0.0,
-            directional_light_color: [1.0; 3],
-            directional_light_intensity: 1.0,
-            ambient_color: [0.0; 3],
-            ambient_intensity: 0.0,
-            shadow_enabled: 0.0,
-        };
         let ahead = camera.position + Vec3::new(0.3, -0.1, -1.0).normalize() * 500.0;
 
         const RIGID: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
@@ -2308,52 +2769,25 @@ mod tests {
                 joint_weights,
                 ..Default::default()
             };
-            let vertices = vec![
+            let vertices = [
                 corner(-1.0, -1.0),
                 corner(1.0, -1.0),
                 corner(1.0, 1.0),
                 corner(-1.0, 1.0),
             ];
-            let mesh = MeshRenderData {
-                geometry: Arc::new(MeshGeometry {
-                    vertex_buffer: upload(&gpu, BufferUsage::VERTEX_BUFFER, vertices),
-                    index_buffer: upload(&gpu, BufferUsage::INDEX_BUFFER, vec![0, 1, 2, 0, 2, 3]),
-                    index_count: 6,
-                }),
-                mesh_index: 0,
-                material_index: 0,
-                first_instance: 0,
-                instance_count: 1,
-                material_descriptor_set: None,
+            let mesh = stage.mesh(&vertices, &[0, 1, 2, 0, 2, 3]);
+            let [entity] = some_entities();
+            let thing = Thing {
+                entity,
+                mesh: &mesh,
+                model: Mat4::IDENTITY,
+                palette: &[],
             };
-            let commands = renderer
-                .render(
-                    &[mesh],
-                    &[],
-                    &light,
-                    RenderTarget::Texture {
-                        image: target.clone(),
-                    },
-                    false,
-                    &camera,
-                    &DebugDrawData::empty(),
-                    &PostProcessingSettings::default(),
-                    &[],
-                    None,
-                    None,
-                )
-                .expect("recorded");
-            vulkano::sync::now(gpu.device.clone())
-                .then_execute(gpu.queue.clone(), commands)
-                .expect("submitted")
-                .then_signal_fence_and_flush()
-                .expect("flushed")
-                .wait(None)
-                .expect("drawn");
-            let depth = read_back(&gpu, renderer.gbuffer.depth.image()).expect("depth");
-            let depth: Vec<f32> = bytemuck::pod_collect_to_vec(&depth);
+            stage.draw(&camera, &[thing]);
+            let depth = stage.depth();
 
-            let uniforms = FrameUniforms::new(&camera, None);
+            let size = Vec2::new(SIZE[0] as f32, SIZE[1] as f32);
+            let uniforms = FrameUniforms::new(&camera, None, None, size);
             let relative_from_clip = Mat4::from_cols_array_2d(&uniforms.relative_from_clip);
             let surface = ahead - camera.position;
             let (mut seen, mut worst) = (0, 0.0f32);

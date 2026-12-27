@@ -4,4 +4,4 @@ mod view;
 
 pub use camera_3d::*;
 pub use projection::scene_projection;
-pub use view::CameraView;
+pub use view::{CameraView, Shot};

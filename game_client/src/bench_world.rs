@@ -1,10 +1,10 @@
 //! `--bench-world <n>`: fill the scene with `n` static boxes, for a frame
 //! that costs the CPU something.
 //!
-//! The world is the same on every system and in every build: later renderers
-//! are measured against this one's numbers. So there is no `sin` or `cos` in
-//! here, whose last bit is the platform's, and a test pins the result. Do not
-//! change it before M14 is closed (docs/roadmap/ROADMAP.md).
+//! The world is the same on every system and in every build, because its
+//! numbers are compared with earlier ones. So there is no `sin` or `cos` in
+//! here, whose last bit is the platform's, and a test pins the result.
+//! Whoever changes it blesses `verify` and `bench` again.
 
 use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
@@ -64,7 +64,7 @@ pub fn spawn(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
         let (vertices, indices) = build_mesh(mesh);
-        assets.upload_procedural_mesh_named(&vertices, &indices, Some(&mesh_path(mesh)))?;
+        assets.add_procedural_mesh(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
     spawn_instances(world, n);
     println!("bench: {n} instances of {MESHES} meshes and {MATERIALS} materials");

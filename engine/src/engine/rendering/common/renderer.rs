@@ -1,4 +1,4 @@
-//! GPU bootstrap: instance/device/swapchain creation and present helper.
+//! GPU bootstrap: instance/device/swapchain creation.
 //!
 //! `Renderer` is intentionally thin — it owns the Vulkan bootstrap
 //! (`GpuContext`: device, queue, allocators) and the window swapchain
@@ -15,14 +15,9 @@ use crate::engine::core::{
     create_logical_device, select_physical_device, InstanceOptions, LogicalDeviceContext,
     VulkanContext,
 };
-use crate::engine::rendering::common::GpuAllocator;
 use std::sync::Arc;
-use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::image::Image;
-use vulkano::swapchain::{self as vk_swapchain, Surface, Swapchain};
-use vulkano::sync::GpuFuture;
-use vulkano::{Validated, VulkanError};
+use vulkano::swapchain::{Surface, Swapchain};
 use winit::window::Window;
 
 /// Swapchain and associated resources (transferred to the render thread at
@@ -41,7 +36,6 @@ pub struct Renderer {
     /// `None` in headless mode: there is no window to present to.
     pub swapchain_state: Option<SwapchainState>,
     pub camera_3d: Camera3D,
-    previous_frame_end: Option<Box<dyn GpuFuture>>,
 }
 
 impl Renderer {
@@ -123,31 +117,11 @@ impl Renderer {
         swapchain_state: Option<SwapchainState>,
         size: [f32; 2],
     ) -> Self {
-        let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
-            device_context.device.clone(),
-            Default::default(),
-        ));
-        let memory_allocator = Arc::new(GpuAllocator::new_default(device_context.device.clone()));
-        let descriptor_set_allocator = Arc::new(StandardDescriptorSetAllocator::new(
-            device_context.device.clone(),
-            Default::default(),
-        ));
-
-        let gpu = Arc::new(super::gpu_context::GpuContext {
-            caps: device_context.caps,
-            device: device_context.device,
-            queue: device_context.queue,
-            memory_allocator,
-            command_buffer_allocator,
-            descriptor_set_allocator,
-        });
-
         Self {
             instance: vulkan_context.instance,
-            gpu,
+            gpu: Arc::new(super::gpu_context::GpuContext::new(device_context)),
             swapchain_state,
             camera_3d: Camera3D::new(size[0], size[1]),
-            previous_frame_end: None,
         }
     }
 
@@ -156,46 +130,5 @@ impl Renderer {
         self.swapchain_state
             .as_mut()
             .ok_or("no swapchain: the renderer is headless")
-    }
-
-    /// Submit a command buffer, present to the swapchain, and store the
-    /// resulting fence future for the next frame's cleanup.
-    pub fn submit_and_present(
-        &mut self,
-        acquire_future: impl GpuFuture + 'static,
-        command_buffer: Arc<impl vulkano::command_buffer::PrimaryCommandBufferAbstract + 'static>,
-        image_index: u32,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let swapchain = self.swapchain_mut()?.swapchain.clone();
-        if let Some(mut previous) = self.previous_frame_end.take() {
-            previous.cleanup_finished();
-        }
-
-        let submit_guard = super::gpu_context::lock_queue_submit();
-        let future = super::gpu_context::present(
-            &submit_guard,
-            acquire_future.then_execute(self.gpu.queue.clone(), command_buffer)?,
-            self.gpu.queue.clone(),
-            vk_swapchain::SwapchainPresentInfo::swapchain_image_index(swapchain, image_index),
-        );
-
-        match future {
-            Ok(future) => {
-                self.previous_frame_end = Some(future.boxed());
-            }
-            Err(Validated::Error(VulkanError::DeviceLost)) => {
-                return Err("GPU device lost".into());
-            }
-            Err(Validated::Error(VulkanError::OutOfDate)) => {
-                self.swapchain_mut()?.recreate_swapchain = true;
-                self.previous_frame_end = Some(vulkano::sync::now(self.gpu.device.clone()).boxed());
-            }
-            Err(e) => {
-                eprintln!("Failed to flush future: {:?}", e);
-                self.previous_frame_end = Some(vulkano::sync::now(self.gpu.device.clone()).boxed());
-            }
-        }
-
-        Ok(())
     }
 }

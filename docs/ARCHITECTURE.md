@@ -57,9 +57,12 @@ src/engine/
 │   └── 3d/             # 3D deferred rendering
 │       ├── deferred.rs     # G-buffer and deferred pipeline
 │       ├── light.rs        # Light types and calculations
-│       ├── material.rs     # PBR material system
+│       ├── material.rs     # All materials in one descriptor set
 │       ├── mesh.rs         # Mesh primitives (cube, plane)
-│       ├── mesh_manager.rs # GPU mesh management
+│       ├── mesh_manager.rs # Mesh slots, by index
+│       ├── geometry_pool.rs  # Hands out ranges of the shared vertex and index blocks
+│       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
+│       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
 │       └── shadow.rs       # Shadow mapping
 │
@@ -123,6 +126,7 @@ The engine uses a deferred rendering pipeline for efficient multi-light scenes:
 │ - Normal     │     │ - Point      │     │ - Gamma      │
 │ - Emissive   │     │ - Ambient    │     │ - FXAA       │
 │ - Material   │     │ - Shadows    │     │              │
+│ - Velocity   │     │              │     │              │
 └──────────────┘     └──────────────┘     └──────────────┘
 ```
 
@@ -142,24 +146,28 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
 2. Build Render Graph
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
-   │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, reversed depth)
+   │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
    │   ├── lighting: reads gbuffer, writes target
    │   ├── grid (optional): reads depth, modifies target
    │   └── debug_draw (optional): reads depth, modifies target
    ├── Mark target as output
    └── Compile (topological sort + culling)
 
-3. Execute Passes (in graph-determined order)
+3. Cull on the GPU (outside graph, `3d/gpu_cull.rs`)
+   └── For the camera and the shadow box: the instances each sees, and its draws
+
+4. Execute Passes (in graph-determined order)
+   ├── Shadow Pass → Shadow map
    ├── Geometry Pass → G-Buffer
    ├── Lighting Pass → Target image
    ├── Grid Pass (if visible) → Overlay on target
    └── Debug Draw Pass (if lines exist) → Overlay on target
 
-4. GUI Pass (outside graph)
-   ├── egui rendering
+5. GUI Pass (outside graph)
+   ├── crusty-gui rendering
    └── Overlay on top of scene
 
-5. End Frame
+6. End Frame
    └── Present swapchain image
 ```
 
@@ -422,7 +430,7 @@ Scenes are saved as RON (Rusty Object Notation):
             ),
             mesh_renderer: Some((
                 mesh_index: 0,
-                material_index: 0,
+                material_paths: ["materials/brick.material"],
             )),
         ),
     ],
@@ -711,26 +719,44 @@ Runtime: `engine/src/engine/animation/` (components, `graph/runner.rs`,
 ### Palette SSBO ring
 
 All bone palettes for a frame live back-to-back in one large SSBO
-(`SkinningBackend`), split into **4** regions; a draw addresses its palette
-by a flat `palette_base` index. Four regions against the renderer's 3-slot
-fence ring, deliberately: the render thread reclaims fences *lazily* — frame
-N-3's fence is taken at the start of processing frame N's packet — so with 3
-regions the main thread would wait on a reclaim that requires the very packet
-it is building (deadlock at frame 3). One region of slack matches the real
-reclaim point: frame N gates on frame N-4. Both indices derive from the one
-packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
+(`SkinningBackend`), split into **5** regions; a draw addresses its palette
+by a flat `palette_base` index. A region is read by two frames: the one that
+wrote it, and the next, whose velocity target needs to know where things were.
+So frame N gates on both frame N-5 and frame N-4. Five regions against the
+renderer's 3-slot fence ring, deliberately: the render thread reclaims fences
+*lazily* — frame N-3's fence is taken at the start of processing frame N's
+packet — so with 4 regions the main thread would wait on a reclaim that requires
+the very packet it is building. Both indices derive from the one packet counter
+(region `% 5`, fence slot `% 3`); no second counter exists.
 
 - **Handshake**: `PaletteRingSync` — the render thread calls
   `mark_done(slot, seq)` when it reclaims a fence; `begin_frame(seq)` on the
-  main thread blocks until frame N-4 is marked. A `PaletteSlotGuard` covers
+  main thread blocks until frames N-5 and N-4 are marked. A `PaletteSlotGuard` covers
   every packet consumed *without* a stored fence (no swapchain, recreate,
   acquire fail, render error), so the ring never stalls on an error path.
-- **A fence slot owns its packet** (`InFlight` in `render_thread.rs`). Whatever
-  the packet holds by `Arc`, its meshes above all, lives until the GPU is done
-  with the frame. A preview window does the same with its own fence.
+- **A fence slot owns its packet** (`InFlight` in `gpu_context.rs`). Whatever
+  the packet holds by `Arc`, its meshes and its material table above all, lives
+  until the GPU is done with the frame. A float window does the same with its
+  previews.
+- **State shared outside the packet**: everything else crosses in
+  `FramePacket`. The exceptions are
+  - `GeometryStore`: its upload queue (the bullet below);
+  - `SharedTextRenderer`: a mutex; layout shapes text on the main thread,
+    the renderer flushes glyph uploads when it records;
+  - `RenderHealth`: a count of presented frames and the first failure,
+    written by the render thread and read by a `--smoke` run;
+  - `PipelineRegistry` (editor only): an `ArcSwap` per pipeline; the main
+    thread stores a rebuilt shader's pipeline, the render thread loads it
+    once per frame.
+- **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
+  a mesh, the render thread copies it in a submission of its own before the
+  next frame it submits. In the store and not in a packet, so a dropped packet
+  loses no upload. The store is in `GpuContext`, beside the queue it depends
+  on: the one part of `rendering/3d` that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
-  buffers stay alive via the Arcs in in-flight command buffers. Growth does
+  buffers stay alive via the Arcs in in-flight command buffers, and the next
+  frame reads its last regions there. Growth does
   **not** skip the ring wait (ruling R14): with two ring buffers behind one
   handshake, skipping is only sound if both were just replaced — and the
   wait is free in steady state anyway.
@@ -743,33 +769,92 @@ packet counter (region `% 4`, fence slot `% 3`); no second counter exists.
   a visit → the rest copies and re-records. O(1) per write, no hash map,
   self-heals on churn.
 
-### Instanced draws
+### Instances, culling and draws
 
 Skinned and unskinned meshes share the gbuffer/shadow vertex shaders, so
 both ride one instanced path. A second SSBO ring (parallel cursor in
-`SkinningBackend`, same 4 regions, same handshake) carries per-instance
-`InstanceData { model, palette_base }` (80 B std430) addressed by
-`gl_InstanceIndex`; unskinned meshes use `palette_base = 0` (identity at
+`SkinningBackend`, same regions, same handshake) carries per-instance
+`InstanceData { model, palette_base, material, mesh, rank, last }` (96 B std430);
+unskinned meshes use `palette_base = 0` (identity at
 element 0 of every palette region).
 
-- **Batching** (`render_loop::prepare_mesh_data`): per (entity, submesh)
-  records, stable-sorted and grouped by `(material_index, submesh index,
-  material-set Arc ptr)` — one `draw_indexed(.., instance_count, ..,
-  first_instance)` per batch. 300 characters × 2 submeshes collapse from
-  ~600 draws per pass to single digits.
-- **Per-pass ranges via visible prefix** (ruling R15): camera-visible
-  instances sort first within a batch, so one contiguous metadata span
-  serves both passes — camera draws `(first_instance, visible)`, shadow
-  draws `(first_instance, total)` (shadow stays unculled, as before).
+- **The main thread does not cull or sort.** `render_loop::prepare_mesh_data`
+  adds every (entity, submesh) to a `DrawList`, in the order of the entities.
+  The packet carries one `DrawnMesh` for each mesh in it: its place in the
+  shared blocks, its local bounds, its number of instances. An instance names
+  its mesh and its rank among that mesh's instances.
+- **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
+  the camera and the shadow box. Five compute passes: test each instance's box
+  and set a bit at (mesh, rank); count the bits, in two steps; write each seen
+  instance to its place in `visible`; write one command for each mesh that has
+  any, and their number for each block. A place follows from mesh and rank
+  alone, so the order is the same in every run.
+- **One call for each block and view:** `draw_indexed_indirect_count`. The
+  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry and
+  the shadow pass have a set each, with their view's part of `visible`.
+- **Skinned meshes** keep the bounds of their bind pose for the camera, and are
+  always drawn into the shadow map.
+- **The CPU's test is the reference.** In a frame that is captured, the render
+  thread reads the GPU's commands back, compares them with
+  `Frustum::aabb_margin` for each instance, and takes the counters of instances
+  and triangles and the fingerprint from the CPU's answer.
 - **No push constants** in these passes: the matrices are in the frame's
   uniforms (`deferred/frame_uniforms.rs`), one buffer per ring slot, which the
   renderer writes from `packet.camera` and `packet.light_data`. Geometry,
   shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
-  uniforms, instance region}`, bound once per pass; descriptor sets are cached
+  uniforms, instance region, visible instances}`, and in the geometry pass the
+  last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
   per slot and rebuilt only on ring growth. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.
+
+### Velocity and jitter
+
+What anti-aliasing over several frames needs (M16). Nothing reads it yet.
+
+- **The velocity target** of the G-buffer says how far what a pixel shows has
+  moved on screen since the last frame, in render pixels. The vertex shader
+  computes each vertex twice, now and as it was: with the last camera, and the
+  matrix and palette that the instance had. These are still in the ring, so
+  nothing is sent again: `InstanceData::last` is the instance's place in the last
+  region. `DrawList` finds it by entity, mesh and number of bones.
+- **Where nothing is known of the last frame, velocity is zero.** For a new
+  instance, `last` is `NO_LAST`. For the whole frame, `has_last` in the frame's
+  uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
+  after a packet that was not drawn, and in another **shot**.
+- **A shot** (`CameraView::shot`) is the cut it began with and the camera
+  entity that shows it. `GameWorld::camera_cut_id` changes with every `GameWorld::camera_cut()`,
+  which `after_world_populated` calls, because entities of new contents can
+  have the ids of old ones. Whatever makes the camera jump calls it too (Focus
+  Selection, Play).
+- **Jitter** (`CameraView::jitter`, in render pixels, zero by default) moves the
+  picture. The renderer puts it in the projection that every pass uses, so what
+  is rebuilt from depth fits. The last camera gets this frame's jitter as well:
+  velocity then has none of it, and is exactly zero for a still scene.
+
+### Material table
+
+Set 1 of the geometry pass holds every material (`3d/material.rs`): one
+sampler, a storage buffer of `MaterialParams` (factors and texture slots), and
+an array of textures with as many slots as are in use. It is bound once per
+pass.
+
+- **`MaterialStore`** (main thread) knows the materials by path. A material
+  keeps its index for good; index 0 is the fallback. `asset_resolve` loads
+  what a `MeshRenderer` names, and loads it again when one of its files
+  changes.
+- **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
+  set and buffer, when a material was added or replaced, and the packet carries
+  the table its instances' indices belong to. Frames in flight keep theirs.
+- **Reload goes by file.** A material remembers the files it was read from:
+  the `.matinst`, its parent, the textures. When one changes, it is read again
+  into its place. If that fails, it stays as it was, and the message is in the
+  Console.
+- **vulkano does not know the textures of the set.** It would list every one of
+  them again for each draw: 14 ms for 64 draws and 1,000 textures. The table
+  holds them instead, and the G-buffer render pass has the memory dependency
+  that vulkano would have made.
 
 ### Two-phase FK, retained model space
 
@@ -810,8 +895,8 @@ frustum, Y-up, previous frame's camera; absent ⇒ full rate — tests, tools
 and previews are unaffected): distance buckets with intervals `[1, 2, 4,
 8]` frames, hysteresis, and entity-id stagger so buckets don't beat.
 Off-frustum entities clamp to the slowest interval rather than freezing
-(their shadows keep moving — there is no shadow frustum available
-main-thread pre-system). Forced evaluation overrides the bucket: active
+(their shadows keep moving, and only the render thread knows which casters
+the shadow box holds). Forced evaluation overrides the bucket: active
 crossfade/transition, active play-once, an event fired this tick, first
 visible frame, first frame after arming, and the external hook
 (`throttle.force_eval_external`, set by serial systems — foot-lock edges
@@ -1538,7 +1623,6 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 | Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). |
 | Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, and `golden_of`, another scenario to compare with. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
-| What M14 must keep | `tests/visual/pre-m14/<name>/` | Images and counters of the renderer before M14, compared in addition to the golden and never written by `--bless`. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
 | Comparison | `crates/golden_image` | `compare(actual, golden, tolerance)` counts the pixels that differ and draws them in red over a dimmed golden. The `crusty-gui` snapshot tests use the same crate with their own tolerance. |
 | Output | `<cargo target dir>/visual/<name>/` | The captures of the last run. CI uploads the folder as the `visual` artifact when `verify` fails. |
@@ -1601,13 +1685,13 @@ release fall on different frames.
 ## Windowed Smoke Test (M11.5)
 
 A headless run has no window, surface or swapchain, so `verify` cannot see
-that path break. `cargo xtask smoke` runs the game and the editor in a real
-window and reads the exit code.
+that path break. `cargo xtask smoke` runs the game, the game with a streamed world and
+the editor in a real window and reads the exit code.
 
 ```text
-cargo xtask smoke ──► one build per feature set (as verify)
+cargo xtask smoke ──► three runs, one build per feature set (as verify)
         │
-        ▼  per build, in a process group of its own, at most 180 s
+        ▼  per run, in a process group of its own, at most 180 s
   [xvfb-run -a -s "-screen 0 1920x1080x24"]  game --smoke --validate [--scene …]
         │                                      │ output → <target>/smoke/<name>.log
         ▼                                      ▼
@@ -1621,9 +1705,9 @@ cargo xtask smoke ──► one build per feature set (as verify)
 | Piece | Where | What it does |
 |---|---|---|
 | The flag | `game_client/src/smoke.rs`, `main.rs` | `--smoke` counts frames, asks the window for a size 160x90 smaller after frame 60, and after frame 120 leaves the event loop. It ignores the user files, connects to no server and does not take the mouse. Windowed only. |
-| The verdict | `Smoke::finish`, then `Smoke::verdict` | Taken after the event loop has ended. Passes when the app started, all 120 frames ran, the render thread reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. `finish` stops the render thread first, so the frames still queued when the loop ended count too; taking the verdict inside the loop would miss them. |
+| The verdict | `Smoke::finish`, then `Smoke::verdict` | Taken after the event loop has ended. Passes when the app started, all 120 frames ran, the render thread reported no failure, the window took the other size, a swapchain of that size was made after the request, and frames were presented to it. The `world` run (`--smoke-stream`) also has to show a streamed world and unload a cell of it: it moves the point the world is streamed around out and back (`Smoke::travel`). `finish` stops the render thread first, so the frames still queued when the loop ended count too; taking the verdict inside the loop would miss them. |
 | Render thread health | `RenderHealth` in `rendering/render_thread.rs` | A count of presented frames and the first failure the thread met, readable from the main thread (`RenderThread::health`). The thread's failures go through `fault!`, which logs and records. |
-| The command | `tools/xtask/src/smoke.rs` | Builds, runs both clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
+| The command | `tools/xtask/src/smoke.rs` | Builds, runs the clients, stops one that hangs together with its display server, and fails a run that changed a file under `content/` or a `.ron` file in the root. Linux: virtual display, loader pinned to lavapipe. Windows: the desktop and whatever driver the machine has. |
 
 A windowed game or editor that cannot start now exits 1, with or without
 `--smoke`, and

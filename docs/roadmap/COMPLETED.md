@@ -4499,6 +4499,302 @@ merged, and the PRs had the usual three reviewers.
 - **SSAO that samples beyond the screen's edge reads the opposite edge.** As it
   was; for M15, with the lighting.
 
+### M14.3 Shared geometry
+**Status:** ✅ **Complete** (2026-12-26), in [#60](https://github.com/nstoilov99/crusty-engine/pull/60) (whoever reads a mesh holds
+it) and [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (shared blocks).
+
+**Goal:** all meshes live in a few large buffers, so one draw can reach many
+of them.
+
+**What changed**
+
+- **Blocks:** 262,144 vertices (20 MiB) and 1,048,576 indices (4 MiB) each, in
+  device memory only. A full pool gets another block, a mesh larger than a block
+  gets one of its own, and an emptied block is freed.
+- **A mesh's memory belongs to its `Arc<MeshGeometry>`.** The mesh's slot, every
+  packet and every preview pass that draws it hold one, and a packet is dropped
+  only when its frame is done on the GPU. The range is free when the last one
+  goes. No frame counter, no time-out.
+- **Uploads** wait in the `GeometryStore`, not in a packet, so a dropped packet
+  loses none. They hold their mesh weakly: one that is unloaded before its copy
+  is not copied. Staging memory is each mesh's own and freed once the copy's
+  fence has signalled.
+- **`cargo xtask smoke` has a third run,** `world`: the game with the greybox
+  scene, whose cells are streamed out and in again while it draws.
+
+**Memory.** `verify` counts 12 to 25 MB more per scene: a block is 25 MB, and none
+of the scenes fills one. The space is there for the next meshes.
+
+**On the RTX 5080:** the frame times against the renderer of M14.2 are in the
+description of [#61](https://github.com/nstoilov99/crusty-engine/pull/61).
+
+**Decisions**
+
+- **The copy is a submission of its own,** just before the frame's, and not a part
+  of the frame's command buffer as planned. So it also runs for a frame that is
+  not drawn, and the renderer knows nothing of it. Later submissions see the
+  copy, because vulkano starts each command buffer with a barrier for the buffer
+  ranges it uses.
+- **A preview leaves out a mesh whose copy is not done.** It may be submitted
+  before the frame that makes the copy. The mesh appears a frame or two later.
+
+| Acceptance | |
+|---|---|
+| Images unchanged, byte for byte | ✅ All scenarios; only the memory counter moved |
+| No reuse while a packet, a preview or a frame holds the range | ✅ Test that a range is free only after its last holder. That each of them holds it until the GPU is done was checked by reading (#60) |
+| A range given to another mesh while its upload waits ends with the second mesh | ✅ Test on a device, read back |
+| Staging memory is not reused early | ✅ It is never reused: freed after its fence |
+| No overlap in a long random run; an emptied block is given back | ✅ Tests, 20,000 steps |
+| The greybox world loaded, drawn and unloaded twice gives its bytes back | ✅ `streaming_acceptance` |
+| A smoke run that streams cells, with the validation layer | ✅ 47 cells in and 18 out, no message, nothing refused. The run has the layer's synchronisation checks off. With them on, once by hand, nothing was reported about a mesh; with vulkano's barrier taken out they reported 97 reads before the copy was done |
+
+**Review:** independent agents read both branches before they were merged, and the
+PRs had the usual three reviewers.
+
+**Deferred ledger**
+
+- **A minimised window keeps the meshes of its last frames** until it draws again:
+  three packets of the main window, one frame's previews of a float window.
+- **Gaps are not closed.** A block with one small mesh left in it stays. Out of
+  scope for M14; `verify`'s memory counter would show it.
+
+### M14.4 Bindless materials
+**Status:** ✅ **Complete** (2026-12-27), in [#69](https://github.com/nstoilov99/crusty-engine/pull/69) (one renderer) and [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (the
+material table).
+
+**Goal:** changing the material is an index, not a descriptor set.
+
+**What changed**
+
+- **One descriptor set holds all materials:** a sampler, a buffer of
+  parameters and an array of textures. An instance carries its material's index,
+  so there is one draw for each mesh. `bench_10k` went from about 2,000 draws to
+  100.
+- **The set is never changed.** A new, changed or reloaded material makes a new
+  one, and each packet carries the set its indices belong to.
+- **Texture and `.material` changes reach the viewport.** Only those of a
+  `.matinst` did before. A file that cannot be read leaves the material as it was, with a
+  message in the Console.
+- **Shader reload reaches the viewport.** The editor had two renderers, and a
+  changed shader went to the one that does not draw. That one is gone, with
+  its GPU memory: about 37 MB in the editor's scenarios.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+| | Before M14 | M14.3 | M14.4 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 6.65, 6.67 | 5.78, 5.76 |
+| Recording (`record_ms`) | 3.96, 3.98 | 3.58, 3.59 | 0.338, 0.339 |
+| GPU, whole frame | 0.241, 0.240 | 0.183, 0.183 | 0.187, 0.187 |
+| GPU geometry | 0.080, 0.080 | 0.064, 0.064 | 0.060, 0.060 |
+| GPU shadow | 0.033, 0.033 | 0.034, 0.034 | 0.043, 0.043 |
+
+**Decisions**
+
+- **vulkano does not know the table's textures.** Its checked draws list every
+  texture of a set again for each draw: 14 ms for 64 draws and 1,000 textures,
+  measured before the rest was built. So the table is written past vulkano's
+  checks and holds the textures itself, the draw that uses it is `unsafe`,
+  and the G-buffer pass states the barrier that vulkano would have made.
+- **At most 4,096 textures.** The materials whose textures no longer fit get the
+  fallback's, and an error names them.
+- **Two device features are no longer required** (partially bound descriptors and
+  update after bind): the table is written once, in full.
+
+| Acceptance | |
+|---|---|
+| Images unchanged, byte for byte | ✅ All scenarios |
+| `bench_10k` binds one material set in the geometry pass | ✅ Counter: 970 to 988 before, 1 now |
+| A texture replaced and a factor changed while a frame that shows it is queued; a missing texture shows the fallback | ✅ Tests |
+| Editor: a changed shader, a reloaded texture and a changed `.matinst` appear in the viewport | ✅ Live, with captures in the PRs |
+| Editor GPU memory falls by the second renderer's targets | ✅ Memory counters of the editor scenarios |
+| Record time of `bench_10k` not above M14.1's | ✅ 8.5%: 0.34 ms against 3.96 (RTX 5080) |
+
+**Found on the way:** a run with the validation layer's synchronisation checks,
+which no gate does, showed that the lighting pass did not wait for the last
+layout transition of the G-buffer it samples. Fixed here, in the render pass.
+
+**Deferred ledger**
+
+- A loaded material and its textures stay loaded. M16.
+- Exported games probably show the fallback for every material. In the roadmap's
+  ledger.
+- `MeshRenderer::material_index` is unused, but the component, the scene
+  format, prefabs, `greybox_gen` and the roundtrip tests still carry it
+  (`material_index: 0` in every `.scene` and `.prefab`). M18.2, which
+  describes components by a schema, drops it; the scene format reads the old
+  key with `#[serde(default)]` so old files still load.
+
+### M14.5 GPU culling and indirect draws
+**Status:** ✅ **Complete** (2026-12-26), in [#71](https://github.com/nstoilov99/crusty-engine/pull/71).
+
+**Goal:** the number of draw calls does not depend on the scene.
+
+**What changed**
+
+- **The GPU decides what is drawn.** The main thread puts every instance into
+  one list, without culling or sorting. Compute passes test each against the
+  camera and the shadow box and write the draws.
+- **One call for each block of geometry and view.** `bench_10k` and `bench_100k`
+  each take one in the geometry pass and one in the shadow pass, where M14.4 took
+  50 and M14.1 about 1,000.
+- **The shadow pass culls too.** It drew every mesh before.
+- **`verify` compares the GPU with the CPU's test** for both views in every
+  captured frame. No instance differs in any scenario.
+- **`smoke` checks synchronisation,** which found the two faults below.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+| | Before M14 | M14.4 | M14.5 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 5.78, 5.76 | 0.98, 1.02 |
+| Recording (`record_ms`) | 3.96, 3.98 | 0.338, 0.339 | 0.208, 0.214 |
+| GPU, whole frame | 0.241, 0.240 | 0.187, 0.187 | 0.178, 0.179 |
+| GPU geometry | 0.080, 0.080 | 0.060, 0.060 | 0.059, 0.059 |
+| GPU shadow | 0.033, 0.033 | 0.043, 0.043 | 0.017, 0.017 |
+| GPU cull | none | none | 0.015, 0.015 |
+
+**Decisions**
+
+- **Bounds belong to the mesh, not to the instance** as the scope had it. The GPU
+  turns them into the world with the instance's matrix: less for the main thread
+  to compute and to send.
+- **One command for each mesh, not for each instance.** 10,000 commands with one
+  instance each may cost the GPU more than the draws they replace.
+- **An instance's place comes from its mesh and rank,** through a bit field and
+  prefix sums. Taking places with an atomic counter is shorter, but the order
+  then differs between runs, and so do pictures where two surfaces have the same
+  depth.
+- **The instance ring waits until its frame is done** or the render thread has
+  stopped. Going on after 2 s, as it did, wrote into a buffer the GPU was reading.
+
+| Acceptance | |
+|---|---|
+| 1 to 16 indirect calls in each pass, no direct draw | ✅ 1 and 1 in `bench_10k` and `bench_100k` |
+| The GPU's instances are the reference's; at most 0.1% differ, within 1 cm | ✅ 0 of 4,398 and 751 (`bench_10k`), 0 of 42,468 and 269 (`bench_100k`), 0 in every other frame |
+| `bench_10k`: instances, triangles, fingerprint equal M14.1's | ✅ Counters |
+| Images byte for byte those of M14.4 | ✅ No image was blessed again |
+| Nothing in view, all in view, a caster behind the camera, equal commands in repeated runs | ✅ Tests |
+| Record time at most 25% of M14.1's; the rest not above; the cull at most 0.1 ms | ✅ 5.3%; every other time lower; the cull 0.015 ms (RTX 5080) |
+
+**Found on the way,** all older than this task and fixed in it
+
+- **A frame was presented without waiting for it to be drawn.** vulkano sends no
+  semaphore along unless told to. The validation layer had said so for every
+  frame, and M14.4 noted it as unexplained.
+- **New glyphs could be drawn before their upload was visible to the shader.**
+  vulkano does not see that a WGSL shader reads an image. The interface's render
+  passes now state the dependency.
+
+**Counters that changed their meaning:** the shadow pass's instances and
+triangles are those inside the shadow box, not all casters. The counters of what
+is seen are filled in captured frames only, so `bench` no longer reports skinned
+draws and instances.
+
+**Deferred ledger**
+
+- Instances that stay on the GPU between frames. M16.
+
+### M14.6 Velocity and jitter
+**Status:** ✅ **Complete** (2026-12-26), in [#72](https://github.com/nstoilov99/crusty-engine/pull/72). It closes M14.
+
+**Goal:** the frame has what temporal anti-aliasing needs, and nothing visible
+changes.
+
+**What changed**
+
+- **The geometry pass writes a velocity target:** how far each pixel's surface
+  moved on screen since the last frame, in render pixels. An instance knows its
+  place in the last frame's list, and from there its last matrix and palette.
+- **The projection takes a jitter,** off by default. Whatever is rebuilt from
+  depth uses it; velocity does not contain it.
+- **The palette and instance rings have five regions** and keep one until the
+  frame after it is done as well.
+- **A frame says whether there is one before it** (`has_last_frame`): not after a
+  cut, a resize, other contents, another camera entity or a lost packet. A new
+  instance has no last place.
+- **What compared M14 with the renderer before it is gone,** as planned:
+  `tests/visual/pre-m14/`, the code and test in `verify` that read it, and the two
+  counters of direct draws, which can only be 0 now. The tag `pre-m14` stays.
+
+**The whole gate, measured once more**
+
+| Gate | |
+|---|---|
+| `bench_10k`: at most 16 indirect calls for the opaque geometry | ✅ 1 |
+| `bench_100k`: the same | ✅ 1 |
+| The GPU's culling equals the CPU's test, but for 0.1% within 1 cm | ✅ 0 instances differ in every captured frame |
+| The visible geometry is the old renderer's | ✅ Same instances, triangles and fingerprint |
+| GPU memory at most 3 GB | ✅ 169 MB; `bench_100k` 216 MB |
+| The reference scene at 4 km | ✅ 164 pixels differ (0.008%, the limit is 0.05%) |
+| Existing scenes match the images from before M14 | ✅ At most 0.01% of the pixels, and 0.066% in `reference_ssao`, where the owner allowed 0.1% |
+| Record time at most 25% of the old renderer's; geometry and main thread not above; the cull at most 0.1 ms, the whole GPU time not above (M14.5) | ✅ 5.3%; geometry 0.069 against 0.080, main thread 1.0 against 6.7, whole GPU 0.19 against 0.24, the cull 0.016 (RTX 5080) |
+
+The comparison with the old images and counters ran on the commit before the one
+that deleted them.
+
+**On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
+
+| | Before M14 | M14.5 | M14.6 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 0.98, 1.02 | 1.03, 1.02 |
+| Recording (`record_ms`) | 3.96, 3.98 | 0.208, 0.214 | 0.211, 0.208 |
+| GPU, whole frame | 0.241, 0.240 | 0.178, 0.179 | 0.190, 0.189 |
+| GPU geometry | 0.080, 0.080 | 0.059, 0.059 | 0.069, 0.069 |
+| GPU shadow | 0.033, 0.033 | 0.017, 0.017 | 0.017, 0.017 |
+| GPU cull | none | 0.015, 0.015 | 0.016, 0.015 |
+
+**Small scenes got slower,** by more than the 5% (10% at p99) that `bench --check`
+allows: the culling and two synchronisation steps cost a fixed amount. Recording
+takes up to 0.036 ms more per frame (`bench_empty`, 25%), the whole GPU 0.011 in
+the greybox scene (7%) and 0.035 in `crowd` (3%). The owner accepted that on
+2026-12-27, and `benchmarks/baseline-5080.json` holds the new times, measured at
+`3e12e0a`.
+
+**Decisions**
+
+- **The host names the shot, the renderer decides.** `Shot` holds a number that
+  `GameWorld::camera_cut()` changes and the camera entity. So a scene change needs no
+  message to the render thread that could be lost with a packet.
+- **An instance finds its last one by entity, bones and mesh,** in a table by
+  entity id, not a hash map: every instance looks, every frame.
+- **The streaming fly-through may fly three times,** each in a new world, and one
+  flight has to stay within the limits, which are the same. One frame in one
+  flight lost its core on CI three times. The owner approved it on 2026-12-27.
+- **Velocity is 0 where nothing was drawn,** also while the camera turns. Whoever
+  reads the target rebuilds that motion from the camera.
+
+**Found on the way,** older than this task and fixed in it: "Focus Selection" in
+the editor took a Z-up position for a Y-up one, and a child's place for its place
+in the world, so it looked beside the entity.
+
+| Acceptance | |
+|---|---|
+| With jitter off, images unchanged | ✅ No image was blessed again |
+| A jitter of one pixel moves the image by one pixel; velocity stays 0 | ✅ Test |
+| Velocity on a moving box, a raised arm and under a moving camera, within half a pixel | ✅ Test |
+| Zero after each case of "no history"; a region is not rewritten while a frame reads it as its last | ✅ Tests |
+
+**Review:** an independent agent found one real fault: a camera cut from the
+editor's interface reached the renderer a frame late. The new scenario
+`editor_focus` holds the fix. The tests it found missing are written.
+
+**Deferred ledger**
+
+- Particles in the velocity target, and grid and debug lines over a jittered
+  picture. M16, with the anti-aliasing.
+- A respawn of the own player moves the camera without `GameWorld::camera_cut()`. The
+  jump comes from the prediction, so the cut belongs there. M16.
+- Whether the shot and the jitter belong in the packet instead of `CameraView`.
+  Both are the frame's; the last frame's camera already gets this frame's jitter.
+  M16, with the first reader of the history.
+- One owner for "this frame follows the last one". Three places each see another
+  gap today, and any of them is enough for a frame without history: the render
+  thread (a frame that was not submitted), `SkinningBackend` (a missing frame
+  number) and `DeferredRenderer` (another shot or size). M16.
+- The limit of a velocity to what a half float holds has a test, but lavapipe
+  passes it without the limit too: it rounds down by itself.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice
