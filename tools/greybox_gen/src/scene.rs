@@ -94,7 +94,7 @@ pub fn build_scene() -> SceneFile {
             color: [1.0, 1.0, 1.0],
             intensity: 1.0,
             shadow_enabled: false,
-            shadow_bias: 0.005,
+            shadow_normal_offset: 4.0,
         }],
     });
     entities.push(EntityData {

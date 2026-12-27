@@ -201,9 +201,10 @@ pub struct DirectionalLight {
     /// Enable shadow mapping for this light
     #[serde(default)]
     pub shadow_enabled: bool,
-    /// Shadow bias to prevent shadow acne artifacts
-    #[serde(default = "default_shadow_bias")]
-    pub shadow_bias: f32,
+    /// How far off its surface a point's shadow is looked up, so that the surface
+    /// does not shade itself. In texels of the shadow map.
+    #[serde(default = "default_shadow_normal_offset")]
+    pub shadow_normal_offset: f32,
 }
 
 impl Default for DirectionalLight {
@@ -213,7 +214,7 @@ impl Default for DirectionalLight {
             color: Vec3::ONE,
             intensity: 1.0,
             shadow_enabled: false,
-            shadow_bias: default_shadow_bias(),
+            shadow_normal_offset: default_shadow_normal_offset(),
         }
     }
 }
@@ -277,8 +278,8 @@ fn default_clear_color() -> [f32; 3] {
     [0.1, 0.1, 0.15]
 }
 
-fn default_shadow_bias() -> f32 {
-    0.005
+fn default_shadow_normal_offset() -> f32 {
+    4.0
 }
 
 /// Spawn shape for particle emitters (Z-up game space)

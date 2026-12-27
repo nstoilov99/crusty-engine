@@ -362,8 +362,8 @@ fn default_clear_color() -> [f32; 3] {
     [0.1, 0.1, 0.15]
 }
 
-fn default_shadow_bias() -> f32 {
-    0.005
+fn default_shadow_normal_offset() -> f32 {
+    4.0
 }
 
 fn default_mass() -> f32 {
@@ -782,8 +782,8 @@ pub enum ComponentData {
         intensity: f32,
         #[serde(default)]
         shadow_enabled: bool,
-        #[serde(default = "default_shadow_bias")]
-        shadow_bias: f32,
+        #[serde(default = "default_shadow_normal_offset")]
+        shadow_normal_offset: f32,
     },
     PointLight {
         color: [f32; 3],

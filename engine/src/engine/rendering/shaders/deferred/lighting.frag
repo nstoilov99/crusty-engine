@@ -12,7 +12,7 @@ layout(set = 2, binding = 0) uniform sampler2D ssao_map;
 
 layout(push_constant) uniform LightData {
     vec3 directional_light_dir;
-    float shadow_bias;
+    float shadow_normal_offset;
     vec3 directional_light_color;
     float directional_light_intensity;
     vec3 ambient_color;
@@ -106,7 +106,7 @@ void main() {
     vec3 Lo = (kD * albedo / PI + specular) * radiance * NdotL;
 
     float shadow = (lights.shadow_enabled > 0.5)
-        ? sun_shadow(relative_pos, N, L, lights.shadow_bias)
+        ? sun_shadow(relative_pos, N, L, lights.shadow_normal_offset)
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;

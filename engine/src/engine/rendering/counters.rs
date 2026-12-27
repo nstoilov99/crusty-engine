@@ -1,5 +1,6 @@
 use crate::engine::assets::AssetManager;
 use crate::engine::physics::PhysicsWorld;
+use crate::engine::rendering::rendering_3d::shadow::CASCADES;
 use hecs::World;
 use std::sync::Arc;
 
@@ -18,15 +19,15 @@ pub struct RenderCounters {
     /// Draws of the geometry pass whose arguments the GPU wrote.
     #[serde(default)]
     pub geometry_indirect_draws: u32,
-    /// Draws of the shadow pass whose arguments the GPU wrote.
+    /// Draws of the shadow pass whose arguments the GPU wrote, for each cascade.
     #[serde(default)]
-    pub shadow_indirect_draws: u32,
-    /// Instances that the shadow box holds.
+    pub shadow_indirect_draws: [u32; CASCADES],
+    /// Instances that each cascade holds.
     #[serde(default)]
-    pub shadow_instances: u32,
-    /// Triangles of the instances that the shadow box holds.
+    pub shadow_instances: [u32; CASCADES],
+    /// Triangles of the instances that each cascade holds.
     #[serde(default)]
-    pub shadow_triangles: u32,
+    pub shadow_triangles: [u32; CASCADES],
     /// Which instances the camera saw, and with which meshes: equal for the
     /// same set in any order.
     #[serde(default)]
@@ -46,17 +47,18 @@ impl RenderCounters {
     }
 
     /// A counter by the name it has in `counters.json`, for a check that
-    /// names one (a replay's `AssertCounter`).
+    /// names one (a replay's `AssertCounter`). Of the cascades, the sum.
     pub fn get(&self, name: &str) -> Option<u64> {
+        let sum = |cascades: &[u32]| cascades.iter().copied().map(u64::from).sum();
         Some(match name {
             "draw_calls" => self.draw_calls.into(),
             "triangles" => self.triangles.into(),
             "material_changes" => self.material_changes.into(),
             "visible_entities" => self.visible_entities.into(),
             "geometry_indirect_draws" => self.geometry_indirect_draws.into(),
-            "shadow_indirect_draws" => self.shadow_indirect_draws.into(),
-            "shadow_instances" => self.shadow_instances.into(),
-            "shadow_triangles" => self.shadow_triangles.into(),
+            "shadow_indirect_draws" => sum(&self.shadow_indirect_draws),
+            "shadow_instances" => sum(&self.shadow_instances),
+            "shadow_triangles" => sum(&self.shadow_triangles),
             "visible_fingerprint" => self.visible_fingerprint,
             "gpu_memory_bytes" => self.gpu_memory_bytes,
             "has_last_frame" => self.has_last_frame.into(),
@@ -105,9 +107,9 @@ mod tests {
             material_changes: 3,
             visible_entities: 4,
             geometry_indirect_draws: 6,
-            shadow_indirect_draws: 8,
-            shadow_instances: 9,
-            shadow_triangles: 10,
+            shadow_indirect_draws: [8, 1, 0, 0],
+            shadow_instances: [9, 0, 2, 0],
+            shadow_triangles: [10, 0, 0, 3],
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
             has_last_frame: 11,
@@ -131,9 +133,18 @@ mod tests {
             ("material_changes", u64::from(material_changes)),
             ("visible_entities", u64::from(visible_entities)),
             ("geometry_indirect_draws", geometry_indirect_draws.into()),
-            ("shadow_indirect_draws", shadow_indirect_draws.into()),
-            ("shadow_instances", shadow_instances.into()),
-            ("shadow_triangles", shadow_triangles.into()),
+            (
+                "shadow_indirect_draws",
+                shadow_indirect_draws.iter().sum::<u32>().into(),
+            ),
+            (
+                "shadow_instances",
+                shadow_instances.iter().sum::<u32>().into(),
+            ),
+            (
+                "shadow_triangles",
+                shadow_triangles.iter().sum::<u32>().into(),
+            ),
             ("visible_fingerprint", visible_fingerprint),
             ("gpu_memory_bytes", gpu_memory_bytes),
             ("has_last_frame", has_last_frame.into()),

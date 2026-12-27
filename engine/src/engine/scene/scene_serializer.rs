@@ -100,7 +100,7 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
             color: [dir_light.color.x, dir_light.color.y, dir_light.color.z],
             intensity: dir_light.intensity,
             shadow_enabled: dir_light.shadow_enabled,
-            shadow_bias: dir_light.shadow_bias,
+            shadow_normal_offset: dir_light.shadow_normal_offset,
         });
     }
 
@@ -553,14 +553,14 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 color,
                 intensity,
                 shadow_enabled,
-                shadow_bias,
+                shadow_normal_offset,
             } => {
                 builder.add(DirectionalLight {
                     direction: Vec3::new(direction[0], direction[1], direction[2]),
                     color: Vec3::new(color[0], color[1], color[2]),
                     intensity: *intensity,
                     shadow_enabled: *shadow_enabled,
-                    shadow_bias: *shadow_bias,
+                    shadow_normal_offset: *shadow_normal_offset,
                 });
             }
             ComponentData::PointLight {

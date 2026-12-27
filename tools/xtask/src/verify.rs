@@ -232,7 +232,8 @@ fn check(
         println!("  FAILED  the run captured no frame");
         return Ok(false);
     }
-    let over = over_the_limit(scenario, actual);
+    let mut over = over_the_limit(scenario, actual);
+    over.extend(shadow_draws_over(actual));
     for line in &over {
         println!("  counters  FAILED  {line}");
     }
@@ -294,6 +295,34 @@ fn no_golden(dir: &Path) -> String {
     format!("no golden yet; look at the capture, then run with --bless {name}")
 }
 
+/// A counter's value; of one that has a value for each cascade, the sum.
+fn total(value: &serde_json::Value) -> Option<u64> {
+    match value.as_array() {
+        Some(cascades) => cascades.iter().map(total).sum(),
+        None => value.as_u64(),
+    }
+}
+
+/// One line per frame that draws more shadows than its cascades can need: each is
+/// drawn like the opaque meshes at most.
+fn shadow_draws_over(actual: &[FrameCounters]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for frame in actual {
+        let draws = |name| frame.counters.get(name).and_then(total).unwrap_or(0);
+        let (shadow, opaque) = (
+            draws("shadow_indirect_draws"),
+            draws("geometry_indirect_draws"),
+        );
+        if shadow > 4 * opaque {
+            lines.push(format!(
+                "frame {}: {shadow} shadow draws, more than four times the {opaque} opaque ones",
+                frame.frame
+            ));
+        }
+    }
+    lines
+}
+
 /// One line per counter above the scenario's limit for it.
 fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> {
     let mut lines = Vec::new();
@@ -302,7 +331,7 @@ fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> 
             frame, counters, ..
         } in actual
         {
-            match counters.get(name).and_then(serde_json::Value::as_u64) {
+            match counters.get(name).and_then(total) {
                 Some(value) if value <= *limit => {}
                 Some(value) => lines.push(format!(
                     "frame {frame}: {name} is {value}, the limit is {limit}"
@@ -577,6 +606,20 @@ mod tests {
             image: format!("frame_{frame:05}.png"),
             counters: counters.collect(),
         }
+    }
+
+    #[test]
+    fn a_frame_has_at_most_four_shadow_draws_for_each_opaque_one() {
+        let drawn = |shadow: serde_json::Value| {
+            let mut frame = frame(7, &[("geometry_indirect_draws", 2)]);
+            let name = "shadow_indirect_draws".to_string();
+            frame.counters.insert(name, shadow);
+            shadow_draws_over(&[frame])
+        };
+        assert!(drawn([2, 2, 2, 2].into_iter().collect()).is_empty());
+        let over = drawn([2, 2, 2, 3].into_iter().collect());
+        assert_eq!(over.len(), 1);
+        assert!(over[0].starts_with("frame 7: 9 shadow draws"), "{over:?}");
     }
 
     /// A 4x2 image of one grey level.

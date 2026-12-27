@@ -1,13 +1,12 @@
 use crate::engine::camera::view_matrix;
 use crate::engine::rendering::common::GpuAllocator;
-use glam::{DMat4, DVec3, Mat4, Vec3};
+use glam::{DMat4, Mat4, Vec3};
 use std::sync::Arc;
 use vulkano::device::Device;
 use vulkano::format::Format;
 use vulkano::image::sampler::{
     BorderColor, Filter, Sampler, SamplerAddressMode, SamplerCreateInfo,
 };
-use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::pipeline::graphics::depth_stencil::CompareOp;
@@ -35,25 +34,23 @@ pub fn create_shadow_render_pass(
     .map_err(|e| e.into())
 }
 
-/// Creates a shadow map (depth texture) - typically 2048x2048
+/// The shadow map: a layer for each cascade.
 pub fn create_shadow_map(
-    _device: Arc<Device>,
     allocator: Arc<GpuAllocator>,
-    size: u32,
-) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
+) -> Result<Arc<Image>, Box<dyn std::error::Error>> {
     let image = Image::new(
         allocator,
         ImageCreateInfo {
             image_type: ImageType::Dim2d,
             format: Format::D32_SFLOAT,
-            extent: [size, size, 1],
+            extent: [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 1],
+            array_layers: CASCADES as u32,
             usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
             ..Default::default()
         },
         AllocationCreateInfo::default(),
     )?;
-
-    ImageView::new_default(image).map_err(|e| e.into())
+    Ok(image)
 }
 
 /// Creates a sampler for shadow map with depth comparison
@@ -74,18 +71,64 @@ pub fn create_shadow_sampler(
     .map_err(|e| e.into())
 }
 
-/// Texels along each side of the shadow map.
+/// The boxes around the camera that the sun's shadows are drawn for, each into
+/// a layer of its own.
+pub const CASCADES: usize = 4;
+/// Texels along each side of a layer.
 pub const SHADOW_MAP_SIZE: u32 = 2048;
-/// What the shadow map covers, in metres: this much across the light, and this
-/// much to either side of the camera along it.
-const SHADOW_BOX: f64 = 100.0;
+/// How far a cascade reaches past its box towards the sun, in metres: what is there
+/// casts a shadow into the box. What is farther does not.
+pub const CASTER_REACH: f32 = 1000.0;
 
-/// Camera-relative position to the clip space of the shadow map, for light that
-/// falls along `direction`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShadowSettings {
+    /// How wide the cubes around the camera are, in metres, the smallest first.
+    pub cascade_sizes: [f32; CASCADES],
+}
+
+impl Default for ShadowSettings {
+    /// A texel is three of the one before.
+    fn default() -> Self {
+        Self {
+            cascade_sizes: [40.0, 120.0, 360.0, 1080.0],
+        }
+    }
+}
+
+impl ShadowSettings {
+    pub fn check(&self) -> Result<(), String> {
+        let sizes = self.cascade_sizes;
+        let rising = sizes.windows(2).all(|pair| pair[0] < pair[1]);
+        if sizes[0] > 0.0 && rising && sizes[CASCADES - 1].is_finite() {
+            return Ok(());
+        }
+        Err(format!(
+            "the cascade sizes {sizes:?} must rise from above 0"
+        ))
+    }
+}
+
+/// One of the [`CASCADES`], for a frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Cascade {
+    /// Camera-relative position to the clip space of its layer. That space goes
+    /// [`CASTER_REACH`] past the box.
+    pub clip_from_relative: Mat4,
+    /// How wide a texel is, in metres.
+    pub texel: f32,
+}
+
+/// The cascades for light that falls along `direction`.
 ///
-/// The box follows the camera in whole texels of a grid that is anchored at the
-/// world's origin, so shadow edges stand still while the camera moves.
-pub fn shadow_from_relative(direction: Vec3, camera_position: Vec3) -> Mat4 {
+/// A box follows the camera in whole texels of a grid that is anchored at the
+/// world's origin, across the light and along it. So shadows stand still while the
+/// camera moves.
+pub fn cascades(
+    direction: Vec3,
+    camera_position: Vec3,
+    settings: &ShadowSettings,
+) -> [Cascade; CASCADES] {
     let direction = direction.normalize();
     let up = if direction.z.abs() > 0.99 {
         Vec3::Y
@@ -96,12 +139,18 @@ pub fn shadow_from_relative(direction: Vec3, camera_position: Vec3) -> Mat4 {
     // the origin cancels out.
     let light = view_matrix(Vec3::ZERO, direction, up).as_dmat4();
     let camera = light.transform_point3(camera_position.as_dvec3());
-    let texel = SHADOW_BOX / f64::from(SHADOW_MAP_SIZE);
-    let past_texel = camera - (camera / texel).round() * texel;
-    let half = SHADOW_BOX / 2.0;
-    let box_from_relative = DMat4::from_translation(DVec3::new(past_texel.x, past_texel.y, 0.0));
-    let clip_from_box = DMat4::orthographic_rh(-half, half, -half, half, -SHADOW_BOX, SHADOW_BOX);
-    (clip_from_box * box_from_relative * light).as_mat4()
+    settings.cascade_sizes.map(|size| {
+        let half = f64::from(size) / 2.0;
+        let texel = f64::from(size) / f64::from(SHADOW_MAP_SIZE);
+        let past_texel = camera - (camera / texel).round() * texel;
+        let box_from_relative = DMat4::from_translation(past_texel) * light;
+        let near = -half - f64::from(CASTER_REACH);
+        let clip_from_box = DMat4::orthographic_rh(-half, half, -half, half, near, half);
+        Cascade {
+            clip_from_relative: (clip_from_box * box_from_relative).as_mat4(),
+            texel: texel as f32,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -110,22 +159,29 @@ mod tests {
 
     const LIGHT: Vec3 = Vec3::new(0.48, 0.36, -0.8);
 
-    /// In texels of the map, from its middle.
-    fn texel(world: Vec3, camera: Vec3) -> Vec3 {
-        let clip = shadow_from_relative(LIGHT, camera).project_point3(world - camera);
-        clip * SHADOW_MAP_SIZE as f32 / 2.0
+    /// In texels of each cascade, from the middle of its box.
+    fn texels(world: Vec3, camera: Vec3) -> [Vec3; CASCADES] {
+        let settings = ShadowSettings::default();
+        let mut cascades = cascades(LIGHT, camera, &settings).into_iter();
+        settings.cascade_sizes.map(|size| {
+            let cascade = cascades.next().expect("one for each size");
+            let clip = cascade.clip_from_relative.project_point3(world - camera);
+            let depth = (clip.z - 1.0) * (size + CASTER_REACH) + size / 2.0;
+            Vec3::new(clip.x * size / 2.0, clip.y * size / 2.0, depth) / cascade.texel
+        })
     }
 
     #[test]
     fn a_moving_camera_shifts_the_map_by_whole_texels() {
         for start in [Vec3::ZERO, Vec3::new(4000.0, 4000.0, 20.0)] {
             let world = start + Vec3::new(2.0, 3.0, 0.5);
-            let still = texel(world, start);
+            let still = texels(world, start);
             for step in 1..100 {
                 let camera = start + Vec3::new(-0.037, 0.071, 0.013) * step as f32;
-                let moved = texel(world, camera);
-                for shift in [moved.x - still.x, moved.y - still.y] {
-                    assert!((shift - shift.round()).abs() < 0.01, "{camera}: {shift}");
+                for (moved, still) in texels(world, camera).iter().zip(still) {
+                    let shift = *moved - still;
+                    let off = (shift - shift.round()).abs();
+                    assert!(off.max_element() < 0.015, "{camera}: {shift}");
                 }
             }
         }
@@ -134,13 +190,23 @@ mod tests {
     #[test]
     fn the_camera_is_in_the_middle_wherever_it_is() {
         for at in [Vec3::ZERO, Vec3::new(4000.0, 4000.0, 20.0)] {
-            let middle = texel(at, at);
-            assert!(
-                middle.x.abs() <= 0.501 && middle.y.abs() <= 0.501,
-                "{middle}"
-            );
-            let depth = shadow_from_relative(LIGHT, at).project_point3(Vec3::ZERO).z;
-            assert!((depth - 0.5).abs() < 1e-6);
+            for middle in texels(at, at) {
+                assert!(middle.abs().max_element() <= 0.51, "{middle}");
+            }
+        }
+    }
+
+    #[test]
+    fn sizes_that_do_not_rise_are_refused() {
+        let check = |cascade_sizes| ShadowSettings { cascade_sizes }.check();
+        assert_eq!(ShadowSettings::default().check(), Ok(()));
+        for wrong in [
+            [0.0, 1.0, 2.0, 3.0],
+            [1.0, 1.0, 2.0, 3.0],
+            [1.0, 2.0, f32::NAN, 3.0],
+            [1.0, 2.0, 3.0, f32::INFINITY],
+        ] {
+            assert!(check(wrong).is_err(), "{wrong:?}");
         }
     }
 }

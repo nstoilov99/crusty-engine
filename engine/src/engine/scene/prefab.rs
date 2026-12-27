@@ -169,14 +169,14 @@ impl Prefab {
                     color,
                     intensity,
                     shadow_enabled,
-                    shadow_bias,
+                    shadow_normal_offset,
                 } => {
                     builder.add(DirectionalLight {
                         direction: Vec3::new(direction[0], direction[1], direction[2]),
                         color: Vec3::new(color[0], color[1], color[2]),
                         intensity: *intensity,
                         shadow_enabled: *shadow_enabled,
-                        shadow_bias: *shadow_bias,
+                        shadow_normal_offset: *shadow_normal_offset,
                     });
                 }
                 ComponentData::PointLight {

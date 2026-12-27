@@ -64,7 +64,7 @@ src/engine/
 │       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
 │       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
-│       └── shadow.rs       # Shadow mapping
+│       └── shadow.rs       # The sun's shadow map and its cascades
 │
 ├── ecs/            # Entity Component System
 │   ├── components.rs   # Core components (Transform, MeshRenderer, etc.)
@@ -155,10 +155,10 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    └── Compile (topological sort + culling)
 
 3. Cull on the GPU (outside graph, `3d/gpu_cull.rs`)
-   └── For the camera and the shadow box: the instances each sees, and its draws
+   └── For the camera and each shadow cascade: the instances it sees, and its draws
 
 4. Execute Passes (in graph-determined order)
-   ├── Shadow Pass → Shadow map
+   ├── Shadow Pass → Shadow map, once for each cascade
    ├── Geometry Pass → G-Buffer
    ├── Lighting Pass → HDR picture (not with a debug view)
    ├── Composite Pass, or Debug View Pass → Target image
@@ -779,23 +779,23 @@ element 0 of every palette region).
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
-  the camera and the shadow box. Five compute passes: test each instance's box
+  the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box
   and set a bit at (mesh, rank); count the bits, in two steps; write each seen
   instance to its place in `visible`; write one command for each mesh that has
   any, and their number for each block. A place follows from mesh and rank
   alone, so the order is the same in every run.
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
-  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry and
-  the shadow pass have a set each, with their view's part of `visible`.
+  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
+  and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
-  always drawn into the shadow map.
+  always drawn into every cascade.
 - **The CPU's test is the reference.** In a frame that is captured, the render
   thread reads the GPU's commands back, compares them with
   `Frustum::aabb_margin` for each instance, and takes the counters of instances
   and triangles and the fingerprint from the CPU's answer.
-- **No push constants** in these passes: the matrices are in the frame's
-  uniforms (`deferred/frame_uniforms.rs`), one buffer per ring slot, which the
-  renderer writes from `packet.camera` and `packet.light_data`. Geometry,
+- **No matrices in push constants:** they are in the frame's uniforms
+  (`deferred/frame_uniforms.rs`), and a cascade's pass gets its number. There is one
+  buffer per ring slot, which the renderer writes from `packet.camera` and `packet.light_data`. Geometry,
   shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
   uniforms, instance region, visible instances}`, and in the geometry pass the
   last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
@@ -832,8 +832,8 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
 
 `FramePacket::debug_view` says what the frame shows. For anything but
 `DebugView::None` the graph has the pass `debug_view` (`deferred/debug_view_pass.rs`)
-in place of `composite`: it draws one target of the G-buffer, or the ambient
-occlusion, to the same image. The lit picture has no reader then, and the graph
+in place of `composite`: it draws one target of the G-buffer, the ambient
+occlusion, or which shadow cascade each point is in, to the same image. The lit picture has no reader then, and the graph
 leaves out the passes that make it. With no view on, nothing is added to the frame.
 
 ### Material table
@@ -899,7 +899,7 @@ and previews are unaffected): distance buckets with intervals `[1, 2, 4,
 8]` frames, hysteresis, and entity-id stagger so buckets don't beat.
 Off-frustum entities clamp to the slowest interval rather than freezing
 (their shadows keep moving, and only the render thread knows which casters
-the shadow box holds). Forced evaluation overrides the bucket: active
+the cascades hold). Forced evaluation overrides the bucket: active
 crossfade/transition, active play-once, an event fired this tick, first
 visible frame, first frame after arming, and the external hook
 (`throttle.force_eval_external`, set by serial systems — foot-lock edges

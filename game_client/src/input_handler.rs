@@ -75,7 +75,7 @@ pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, loo
     }
 }
 
-/// Handle debug view toggles (keys 0 and 2-7)
+/// Handle debug view toggles (keys 0 and 2-8)
 #[allow(dead_code)]
 pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
     let view_mappings: &[(KeyCode, DebugView)] = &[
@@ -86,6 +86,7 @@ pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
         (KeyCode::Digit5, DebugView::Depth),
         (KeyCode::Digit6, DebugView::Velocity),
         (KeyCode::Digit7, DebugView::Occlusion),
+        (KeyCode::Digit8, DebugView::Cascades),
     ];
 
     for (key, view) in view_mappings {

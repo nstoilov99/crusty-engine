@@ -2,14 +2,29 @@
   {
     "frame": 32,
     "counters": {
-      "draw_calls": 2,
+      "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 89553647,
+      "gpu_memory_bytes": 139923975,
       "has_last_frame": 1,
       "material_changes": 1,
-      "shadow_indirect_draws": 1,
-      "shadow_instances": 25,
-      "shadow_triangles": 49388,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "shadow_triangles": [
+        49388,
+        49388,
+        49388,
+        49388
+      ],
       "triangles": 49388,
       "visible_entities": 25,
       "visible_fingerprint": 2072681641550807441
@@ -18,14 +33,29 @@
   {
     "frame": 48,
     "counters": {
-      "draw_calls": 2,
+      "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 89553647,
+      "gpu_memory_bytes": 139923975,
       "has_last_frame": 1,
       "material_changes": 1,
-      "shadow_indirect_draws": 1,
-      "shadow_instances": 25,
-      "shadow_triangles": 49388,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "shadow_triangles": [
+        49388,
+        49388,
+        49388,
+        49388
+      ],
       "triangles": 49388,
       "visible_entities": 25,
       "visible_fingerprint": 2072681641550807441
@@ -34,14 +64,29 @@
   {
     "frame": 59,
     "counters": {
-      "draw_calls": 2,
+      "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 89553647,
+      "gpu_memory_bytes": 139923975,
       "has_last_frame": 1,
       "material_changes": 1,
-      "shadow_indirect_draws": 1,
-      "shadow_instances": 25,
-      "shadow_triangles": 49388,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "shadow_triangles": [
+        49388,
+        49388,
+        49388,
+        49388
+      ],
       "triangles": 49388,
       "visible_entities": 25,
       "visible_fingerprint": 2072681641550807441
@@ -50,14 +95,29 @@
   {
     "frame": 70,
     "counters": {
-      "draw_calls": 2,
+      "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 89553647,
+      "gpu_memory_bytes": 139923975,
       "has_last_frame": 1,
       "material_changes": 1,
-      "shadow_indirect_draws": 1,
-      "shadow_instances": 25,
-      "shadow_triangles": 49388,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "shadow_triangles": [
+        49388,
+        49388,
+        49388,
+        49388
+      ],
       "triangles": 49388,
       "visible_entities": 25,
       "visible_fingerprint": 2072681641550807441

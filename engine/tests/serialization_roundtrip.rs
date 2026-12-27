@@ -119,7 +119,7 @@ fn directional_light_roundtrip() {
             color: glam::Vec3::new(1.0, 0.9, 0.8),
             intensity: 2.5,
             shadow_enabled: true,
-            shadow_bias: 0.01,
+            shadow_normal_offset: 2.5,
         },
     ));
 

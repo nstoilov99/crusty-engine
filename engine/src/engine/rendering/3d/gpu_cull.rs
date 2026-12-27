@@ -668,11 +668,11 @@ impl GpuCull {
 
 impl Size {
     /// `visible` is bound for one view alone, at an offset that a storage
-    /// buffer may have: 256 bytes on every device. Two views are what a frame
+    /// buffer may have: 256 bytes on every device. Five views are what a frame
     /// with a shadow needs; nothing depends on it, since [`IndirectDraws`]
     /// knows how many were culled.
     const LEAST: Size = Size {
-        views: 2,
+        views: 5,
         instances: 256,
         meshes: 64,
         blocks: 4,

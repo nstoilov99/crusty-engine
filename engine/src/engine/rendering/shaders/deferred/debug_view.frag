@@ -19,6 +19,11 @@ layout(push_constant) uniform DebugViewParams {
 
 layout(location = 0) out vec4 out_color;
 
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+#include "shadow_cascades.glsl"
+
 // `DebugView`'s numbers. A test keeps them in this order.
 const uint VIEW_NORMAL = 1u;
 const uint VIEW_ALBEDO = 2u;
@@ -26,6 +31,24 @@ const uint VIEW_MATERIAL = 3u;
 const uint VIEW_DEPTH = 4u;
 const uint VIEW_VELOCITY = 5u;
 const uint VIEW_OCCLUSION = 6u;
+const uint VIEW_CASCADES = 7u;
+
+const vec3 CASCADE_COLORS[4] = vec3[](
+    vec3(0.8, 0.2, 0.2), vec3(0.2, 0.7, 0.2), vec3(0.2, 0.4, 0.9), vec3(0.8, 0.7, 0.2));
+
+// The cascades that shade a point, blended as their shadows are. Dark grey is a point
+// without a shadow of its own.
+vec3 cascade_color(vec3 relative_pos) {
+    vec3 color = vec3(0.0);
+    float rest = 1.0;
+    for (int cascade = 0; cascade < 4 && frame.shadow_texels[cascade] > 0.0; ++cascade) {
+        vec3 clip = (frame.shadow_from_relative[cascade] * vec4(relative_pos, 1.0)).xyz;
+        float weight = rest * cascade_weight(cascade, clip);
+        color += weight * CASCADE_COLORS[cascade];
+        rest -= weight;
+    }
+    return color + rest * vec3(0.1);
+}
 
 // The target encodes what it gets as sRGB. This undoes it: the byte in the
 // picture is then the value times 255.
@@ -68,10 +91,14 @@ void main() {
     case VIEW_OCCLUSION:
         color = as_byte(texture(occlusion_map, frag_uv).rrr);
         break;
+    case VIEW_CASCADES:
+        // Red, green, blue and yellow, from the smallest box on.
+        color = as_byte(cascade_color(relative_position(frag_uv, depth)));
+        break;
     }
     // What the surface views show where there is no surface.
     bool surface = params.view == VIEW_NORMAL || params.view == VIEW_ALBEDO
-        || params.view == VIEW_MATERIAL;
+        || params.view == VIEW_MATERIAL || params.view == VIEW_CASCADES;
     if (depth == 0.0 && surface) {
         color = vec3(0.0);
     }

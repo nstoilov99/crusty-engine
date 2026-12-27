@@ -641,6 +641,7 @@ impl RenderThread {
                             &packet.camera,
                             &packet.debug_draw,
                             &packet.post_processing,
+                            &packet.shadows,
                             packet.debug_view,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
@@ -801,6 +802,7 @@ impl RenderThread {
                         &packet.camera,
                         &packet.debug_draw,
                         &packet.post_processing,
+                        &packet.shadows,
                         packet.debug_view,
                         &packet.plankton_emitters,
                         packet.palette.as_ref(),
@@ -1146,7 +1148,11 @@ impl FrameAck<'_> {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (draws, views) = (&deferred.draws, &deferred.views);
         let seen = draws.check(gpu, &packet.meshes, views, check)?;
-        for (name, seen) in ["camera", "shadow"].iter().zip(&seen) {
+        for (view, seen) in (0..).zip(&seen) {
+            let name = match view {
+                CAMERA_VIEW => "camera".into(),
+                _ => format!("cascade {}", view - SHADOW_VIEW),
+            };
             println!(
                 "culling  frame {}, {name}: {} of {} instances differ from the CPU's test",
                 self.frame_number, seen.differ, seen.instances
@@ -1156,9 +1162,9 @@ impl FrameAck<'_> {
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
-        if let Some(shadow) = seen.get(SHADOW_VIEW as usize) {
-            self.counters.shadow_instances = shadow.instances;
-            self.counters.shadow_triangles = shadow.triangles;
+        for (cascade, seen) in seen[SHADOW_VIEW as usize..].iter().enumerate() {
+            self.counters.shadow_instances[cascade] = seen.instances;
+            self.counters.shadow_triangles[cascade] = seen.triangles;
         }
         Ok(())
     }
@@ -1397,7 +1403,7 @@ mod tests {
             Vec::new(),
             materials.table().clone(),
             crate::engine::rendering::rendering_3d::SceneLight {
-                shadow_bias: 0.005,
+                shadow_normal_offset: 4.0,
                 directional_light_dir: [1.0, 0.0, -1.0],
                 shadow_enabled: 0.0,
                 directional_light_color: [1.0; 3],
@@ -1700,7 +1706,8 @@ mod tests {
             assert!(rt.send(packet).is_ok());
             let frame = rt.wait_frame_finished(frame_number).expect("a frame");
             assert_eq!(frame.counters.visible_entities, 1);
-            assert_eq!(u64::from(frame.counters.shadow_instances), 1 + frame_number);
+            let in_each = [1 + frame_number as u32; 4];
+            assert_eq!(frame.counters.shadow_instances, in_each);
             let middle = (24 * 64 + 32) * 4;
             middles.push(frame.capture.expect("captured").rgba[middle]);
         }
