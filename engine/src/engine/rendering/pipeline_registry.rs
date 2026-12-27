@@ -8,7 +8,42 @@ use std::sync::Arc;
 use vulkano::pipeline::GraphicsPipeline;
 
 #[cfg(feature = "editor")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Where the shaders' sources are on the machine that built the editor.
+#[cfg(feature = "editor")]
+pub fn shader_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/engine/rendering/shaders")
+}
+
+/// The files a pipeline is compiled from. A change to any of them rebuilds it.
+#[cfg(feature = "editor")]
+pub struct ShaderSources {
+    pub vertex: PathBuf,
+    pub fragment: PathBuf,
+    /// What the two include.
+    pub includes: Vec<PathBuf>,
+}
+
+#[cfg(feature = "editor")]
+impl ShaderSources {
+    /// Paths relative to [`shader_dir`].
+    pub fn new(vertex: &str, fragment: &str, includes: &[&str]) -> Self {
+        let dir = shader_dir();
+        Self {
+            vertex: dir.join(vertex),
+            fragment: dir.join(fragment),
+            includes: includes.iter().map(|include| dir.join(include)).collect(),
+        }
+    }
+
+    fn paths(&self) -> impl Iterator<Item = &Path> {
+        [&self.vertex, &self.fragment]
+            .into_iter()
+            .chain(&self.includes)
+            .map(PathBuf::as_path)
+    }
+}
 
 /// Identifies a registered pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,11 +76,13 @@ pub struct RebuildResult {
     pub outcome: Result<(), PipelineError>,
 }
 
+/// Makes the pipeline from the compiled vertex and fragment shaders.
 #[cfg(feature = "editor")]
-type RebuildFn = Box<
+type BuildFn = Box<
     dyn Fn(
-            &super::shader_compiler::ShaderCompiler,
             &Arc<vulkano::device::Device>,
+            &[u32],
+            &[u32],
         ) -> Result<Arc<GraphicsPipeline>, PipelineError>
         + Send
         + Sync,
@@ -54,15 +91,39 @@ type RebuildFn = Box<
 struct RegistryEntry {
     current: arc_swap::ArcSwap<GraphicsPipeline>,
     #[cfg(feature = "editor")]
-    shader_paths: Vec<PathBuf>,
+    sources: ShaderSources,
     #[cfg(feature = "editor")]
-    rebuild: RebuildFn,
+    build: BuildFn,
+}
+
+#[cfg(feature = "editor")]
+impl RegistryEntry {
+    /// Compiles the sources and swaps the pipeline in. On failure the old
+    /// pipeline stays in place.
+    fn rebuild(
+        &self,
+        compiler: &super::shader_compiler::ShaderCompiler,
+        device: &Arc<vulkano::device::Device>,
+    ) -> Result<(), PipelineError> {
+        use super::shader_compiler::ShaderKind;
+        let vs = compiler
+            .compile(&self.sources.vertex, ShaderKind::Vertex)
+            .map_err(PipelineError::Shader)?;
+        let fs = compiler
+            .compile(&self.sources.fragment, ShaderKind::Fragment)
+            .map_err(PipelineError::Shader)?;
+        let pipeline = (self.build)(device, &vs, &fs)?;
+        // Atomic swap: the old pipeline stays alive until all in-flight frames
+        // that reference it have completed.
+        self.current.store(pipeline);
+        Ok(())
+    }
 }
 
 /// Central registry that owns Geometry and Lighting pipelines behind `ArcSwap`.
 ///
-/// On editor builds, each entry also stores the shader paths and a rebuild closure
-/// that recompiles from disk and constructs a fresh pipeline.
+/// On editor builds, each entry also stores its shader sources and a closure
+/// that makes a fresh pipeline from their compiled SPIR-V.
 pub struct PipelineRegistry {
     entries: HashMap<PipelineId, RegistryEntry>,
 }
@@ -86,17 +147,17 @@ impl PipelineRegistry {
         &mut self,
         id: PipelineId,
         pipeline: Arc<GraphicsPipeline>,
-        #[cfg(feature = "editor")] shader_paths: Vec<PathBuf>,
-        #[cfg(feature = "editor")] rebuild: RebuildFn,
+        #[cfg(feature = "editor")] sources: ShaderSources,
+        #[cfg(feature = "editor")] build: BuildFn,
     ) {
         self.entries.insert(
             id,
             RegistryEntry {
                 current: arc_swap::ArcSwap::new(pipeline),
                 #[cfg(feature = "editor")]
-                shader_paths,
+                sources,
                 #[cfg(feature = "editor")]
-                rebuild,
+                build,
             },
         );
     }
@@ -122,52 +183,43 @@ impl PipelineRegistry {
         compiler: &super::shader_compiler::ShaderCompiler,
         device: &Arc<vulkano::device::Device>,
     ) -> Vec<RebuildResult> {
-        let mut results = Vec::new();
-        for (&id, entry) in &self.entries {
-            let outcome = match (entry.rebuild)(compiler, device) {
-                Ok(new_pipeline) => {
-                    // Atomic swap: the old pipeline stays alive until all in-flight frames
-                    // that reference it have completed.
-                    entry.current.store(new_pipeline);
-                    Ok(())
-                }
-                Err(e) => Err(e),
-            };
-            results.push(RebuildResult { id, outcome });
-        }
-        results
+        self.entries
+            .iter()
+            .map(|(&id, entry)| RebuildResult {
+                id,
+                outcome: entry.rebuild(compiler, device),
+            })
+            .collect()
     }
 
-    /// Rebuild only the pipelines that use the given shader path.
+    /// Rebuild the pipelines that use one of these shader files, each once. A
+    /// file that is not there is left out: an editor may move the old one away
+    /// before it writes the new one.
     #[cfg(feature = "editor")]
-    pub fn rebuild_for_shader(
+    pub fn rebuild_for_shaders<'a>(
         &self,
-        path: &std::path::Path,
+        paths: impl IntoIterator<Item = &'a Path>,
         compiler: &super::shader_compiler::ShaderCompiler,
         device: &Arc<vulkano::device::Device>,
     ) -> Vec<RebuildResult> {
-        let mut results = Vec::new();
+        let changed: Vec<PathBuf> = paths
+            .into_iter()
+            .filter_map(|path| std::fs::canonicalize(path).ok())
+            .collect();
 
-        // Canonicalize the changed path for comparison
-        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-
-        for (&id, entry) in &self.entries {
-            let uses_shader = entry.shader_paths.iter().any(|sp| {
-                let sp_canonical = std::fs::canonicalize(sp).unwrap_or_else(|_| sp.clone());
-                sp_canonical == canonical
-            });
-
-            if uses_shader {
-                let outcome = match (entry.rebuild)(compiler, device) {
-                    Ok(new_pipeline) => {
-                        entry.current.store(new_pipeline);
-                        Ok(())
-                    }
-                    Err(e) => Err(e),
-                };
-                results.push(RebuildResult { id, outcome });
-            }
-        }
-        results
+        self.entries
+            .iter()
+            .filter(|(_, entry)| {
+                entry
+                    .sources
+                    .paths()
+                    .filter_map(|path| std::fs::canonicalize(path).ok())
+                    .any(|path| changed.contains(&path))
+            })
+            .map(|(&id, entry)| RebuildResult {
+                id,
+                outcome: entry.rebuild(compiler, device),
+            })
+            .collect()
     }
 }

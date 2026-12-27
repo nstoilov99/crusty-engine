@@ -14,8 +14,8 @@ use glam::{IVec2, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
-use rust_engine::engine::rendering::common::GpuAllocator;
-use rust_engine::engine::rendering::rendering_3d::mesh_manager::MeshManager;
+use rust_engine::engine::rendering::common::Renderer;
+use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
 
 const SCENE: &str = "scenes/greybox.scene";
@@ -25,31 +25,9 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
-fn headless_allocator() -> Option<Arc<GpuAllocator>> {
-    use vulkano::device::{Device, DeviceCreateInfo, QueueCreateInfo, QueueFlags};
-    use vulkano::instance::{Instance, InstanceCreateInfo};
-    use vulkano::VulkanLibrary;
-
-    let library = VulkanLibrary::new().ok()?;
-    let instance = Instance::new(library, InstanceCreateInfo::default()).ok()?;
-    let physical = instance.enumerate_physical_devices().ok()?.next()?;
-    let queue_family_index = physical
-        .queue_family_properties()
-        .iter()
-        .position(|q| q.queue_flags.intersects(QueueFlags::GRAPHICS))?
-        as u32;
-    let (device, _queues) = Device::new(
-        physical,
-        DeviceCreateInfo {
-            queue_create_infos: vec![QueueCreateInfo {
-                queue_family_index,
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    Some(Arc::new(GpuAllocator::new_default(device)))
+fn headless_geometry() -> Option<Arc<GeometryStore>> {
+    let renderer = Renderer::new_headless([64, 48], false).ok()?;
+    Some(renderer.gpu.geometry.clone())
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -63,11 +41,11 @@ struct Harness {
     world: hecs::World,
     meshes: MeshManager,
     collision: CollisionWorld,
-    allocator: Arc<GpuAllocator>,
+    geometry: Arc<GeometryStore>,
 }
 
 impl Harness {
-    fn new(allocator: Arc<GpuAllocator>) -> Self {
+    fn new(geometry: Arc<GeometryStore>) -> Self {
         let mut streamer = WorldStreamer::default();
         let report = streamer.load_for_scene(SCENE);
         assert!(report.disabled.is_none(), "{:?}", report.disabled);
@@ -78,7 +56,7 @@ impl Harness {
             world: hecs::World::new(),
             meshes: MeshManager::default(),
             collision,
-            allocator,
+            geometry,
         }
     }
 
@@ -88,7 +66,7 @@ impl Harness {
         let mut ctx = StreamingCtx {
             world: &mut self.world,
             meshes: &mut self.meshes,
-            allocator: self.allocator.clone(),
+            geometry: &self.geometry,
             collision: &mut self.collision,
         };
         self.streamer.update_streaming(center, &mut ctx);
@@ -170,7 +148,7 @@ impl Harness {
         let mut ctx = StreamingCtx {
             world: &mut self.world,
             meshes: &mut self.meshes,
-            allocator: self.allocator.clone(),
+            geometry: &self.geometry,
             collision: &mut self.collision,
         };
         self.streamer.flush(&mut ctx);
@@ -184,11 +162,11 @@ impl Harness {
 #[test]
 fn synchronous_streaming_finishes_inside_one_update() {
     init_content();
-    let Some(allocator) = headless_allocator() else {
+    let Some(geometry) = headless_geometry() else {
         eprintln!("skipping: no Vulkan device");
         return;
     };
-    let mut h = Harness::new(allocator);
+    let mut h = Harness::new(geometry);
     h.streamer.synchronous = true;
 
     let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
@@ -328,11 +306,11 @@ fn streamed_collision_matches_full_load() {
 #[test]
 fn streamed_cell_guids_stable_across_reload() {
     init_content();
-    let Some(allocator) = headless_allocator() else {
+    let Some(geometry) = headless_geometry() else {
         eprintln!("skipping: no Vulkan device");
         return;
     };
-    let mut h = Harness::new(allocator);
+    let mut h = Harness::new(geometry);
 
     let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
     let expected = h.expected_ring(IVec2::ZERO);
@@ -394,11 +372,11 @@ fn p99(samples: &[f32]) -> f32 {
 #[test]
 fn flythrough_streaming_stays_within_budget() {
     init_content();
-    let Some(allocator) = headless_allocator() else {
+    let Some(geometry) = headless_geometry() else {
         eprintln!("skipping: no Vulkan device");
         return;
     };
-    let mut h = Harness::new(allocator);
+    let mut h = Harness::new(geometry);
 
     const RUN_SPEED: f32 = 8.0; // m/s humanoid run reference
     let speed = 3.0 * RUN_SPEED;
@@ -450,4 +428,111 @@ fn flythrough_streaming_stays_within_budget() {
     // (hysteresis may keep trailing cells too).
     h.converge_ring(pos);
     h.flush();
+}
+
+// ------------------------------------------------------- memory on the GPU
+
+/// The greybox world is loaded, drawn and unloaded twice through the render
+/// thread. Each time the GPU memory ends where it started: blocks, staging
+/// memory and all.
+#[test]
+fn a_world_that_unloads_gives_its_gpu_memory_back() {
+    use rust_engine::engine::camera::Camera3D;
+    use rust_engine::engine::debug_draw::DebugDrawData;
+    use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderMode};
+    use rust_engine::engine::rendering::render_thread::{
+        OffscreenConfig, RenderOutput, RenderThread, RenderThreadConfig,
+    };
+    use rust_engine::engine::rendering::rendering_3d::{
+        MeshRenderData, PaletteRingSync, SceneLight,
+    };
+
+    const SIZE: [u32; 2] = [64, 48];
+    init_content();
+    let renderer = match Renderer::new_headless(SIZE, false) {
+        Ok(renderer) => renderer,
+        Err(e) => {
+            eprintln!("skipping: {e}");
+            return;
+        }
+    };
+    let thread = RenderThread::spawn(RenderThreadConfig {
+        gpu_context: renderer.gpu.clone(),
+        render_mode: RenderMode::Standalone,
+        initial_dimensions: SIZE,
+        output: RenderOutput::Offscreen(OffscreenConfig {
+            size: SIZE,
+            capture_frames: Vec::new(),
+            timings: false,
+        }),
+        palette_sync: Arc::new(PaletteRingSync::new()),
+        #[cfg(feature = "editor")]
+        viewport_dimensions: None,
+        #[cfg(any(feature = "editor", feature = "hud"))]
+        crusty_text: None,
+    });
+    thread
+        .wait_for_ready(Duration::from_secs(60))
+        .expect("the render thread starts");
+
+    let mut frame = 0;
+    // Draws every mesh there is, and returns the triangles and the memory.
+    let mut draw = |h: &Harness| {
+        let batches: Vec<MeshRenderData> = (0..)
+            .map_while(|slot| h.meshes.get(slot))
+            .map(|mesh| MeshRenderData {
+                geometry: mesh.geometry.clone(),
+                mesh_index: 0,
+                material_index: 0,
+                first_instance: 0,
+                instance_count: 1,
+                material_descriptor_set: None,
+            })
+            .collect();
+        let packet = FramePacket::build_standalone(
+            batches.clone(),
+            batches,
+            SceneLight {
+                directional_light_dir: [0.0, -1.0, 0.0],
+                shadow_bias: 0.005,
+                directional_light_color: [1.0; 3],
+                directional_light_intensity: 1.0,
+                ambient_color: [0.1; 3],
+                ambient_intensity: 0.3,
+                shadow_enabled: 1.0,
+            },
+            Camera3D::new(SIZE[0] as f32, SIZE[1] as f32).view(),
+            false,
+            DebugDrawData::empty(),
+            SIZE,
+            frame,
+            Vec::new(),
+        );
+        assert!(thread.send(packet).is_ok(), "the render thread runs");
+        let output = thread.wait_frame_finished(frame).expect("a frame");
+        frame += 1;
+        (
+            output.counters.triangles,
+            renderer.gpu.memory_allocator.live_bytes(),
+        )
+    };
+
+    let mut h = Harness::new(renderer.gpu.geometry.clone());
+    h.streamer.synchronous = true;
+    let (nothing, empty) = draw(&h);
+    assert_eq!(nothing, 0);
+    let mut drawn = Vec::new();
+    for round in 0..2 {
+        h.tick(Vec3::new(32.0, 32.0, 10.0));
+        assert!(h.meshes.mesh_count() > 10, "a world was loaded");
+        let (triangles, loaded) = draw(&h);
+        assert!(loaded > empty);
+        drawn.push(triangles);
+
+        h.flush();
+        assert_eq!(h.meshes.mesh_count(), 0);
+        assert_eq!(draw(&h), (0, empty), "round {round}");
+    }
+    assert!(drawn[0] > 0);
+    assert_eq!(drawn[0], drawn[1]);
 }

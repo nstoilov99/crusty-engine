@@ -11,6 +11,8 @@ use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Name, Transform};
 use rust_engine::engine::physics::{Collider, RigidBody};
+#[cfg(feature = "editor")]
+use rust_engine::engine::rendering::pipeline_registry::shader_dir;
 use rust_engine::engine::rendering::rendering_3d::mesh::{
     create_primitive, PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
 };
@@ -29,12 +31,7 @@ pub fn setup_asset_system(
     watch_files: bool,
 ) -> Result<(Arc<AssetManager>, HotReloadWatcher, Receiver<ReloadEvent>), Box<dyn std::error::Error>>
 {
-    let asset_manager = Arc::new(AssetManager::new(
-        renderer.gpu.device.clone(),
-        renderer.gpu.queue.clone(),
-        renderer.gpu.memory_allocator.clone(),
-        renderer.gpu.command_buffer_allocator.clone(),
-    ));
+    let asset_manager = Arc::new(AssetManager::new(&renderer.gpu));
 
     // Setup hot-reload channel
     let (reload_tx, reload_rx): (Sender<ReloadEvent>, Receiver<ReloadEvent>) = mpsc::channel();
@@ -44,8 +41,10 @@ pub fn setup_asset_system(
     // saved mid-run must not change which frame a reload lands on.
     let mut hot_reload = HotReloadWatcher::new(asset_manager.clone(), reload_tx);
     if watch_files {
-        let content_dir = rust_engine::assets::content_root();
-        hot_reload.watch_directory(&content_dir.to_string_lossy())?;
+        let mut directories = vec![rust_engine::assets::content_root()];
+        // Not there when the editor runs on another machine than it was built on.
+        directories.extend(Some(shader_dir()).filter(|dir| dir.is_dir()));
+        hot_reload.watch(&directories)?;
         let duck_fs_path = rust_engine::assets::asset_source::resolve("models/Duck.glb");
         hot_reload.track_asset(&duck_fs_path.to_string_lossy());
     }
@@ -59,13 +58,13 @@ pub fn load_assets(
 ) -> Result<(Vec<usize>, usize, usize), Box<dyn std::error::Error>> {
     let (mesh_indices, _duck_model) = asset_manager.load_model_gpu("models/Duck.glb")?;
 
-    let upload_primitive = |path: &str| -> Result<usize, Box<dyn std::error::Error>> {
+    let add_primitive = |path: &str| -> Result<usize, Box<dyn std::error::Error>> {
         let (verts, idx) = create_primitive(path).ok_or("unknown primitive")?;
-        asset_manager.upload_procedural_mesh_named(&verts, &idx, Some(path))
+        asset_manager.add_procedural_mesh(&verts, &idx, Some(path))
     };
-    let plane_mesh_index = upload_primitive(PRIMITIVE_PLANE)?;
-    let cube_mesh_index = upload_primitive(PRIMITIVE_CUBE)?;
-    upload_primitive(PRIMITIVE_SPHERE)?;
+    let plane_mesh_index = add_primitive(PRIMITIVE_PLANE)?;
+    let cube_mesh_index = add_primitive(PRIMITIVE_CUBE)?;
+    add_primitive(PRIMITIVE_SPHERE)?;
 
     Ok((mesh_indices, plane_mesh_index, cube_mesh_index))
 }

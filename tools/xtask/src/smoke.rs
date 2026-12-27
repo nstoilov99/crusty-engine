@@ -1,4 +1,5 @@
-//! `cargo xtask smoke`: the game and the editor, each in a real window.
+//! `cargo xtask smoke`: the game, a streamed world and the editor, each in a
+//! real window.
 //!
 //! `verify` draws without a window, so it cannot see a broken swapchain, a
 //! resize that the renderer does not follow, or a window that will not
@@ -37,12 +38,20 @@ struct Run {
     args: &'static [&'static str],
 }
 
-const RUNS: [Run; 2] = [
+const RUNS: [Run; 3] = [
     Run {
         name: "game",
         features: &[],
         // The scene `verify` draws: a character, a camera and a light.
         args: &["--scene", "scenes/locomotion_demo.scene"],
+    },
+    // The same build. It streams the cells of a world in and out, so the
+    // validation layer sees meshes come and go while frames are drawn.
+    // `--smoke-stream`: the client fails the run itself when no world came.
+    Run {
+        name: "world",
+        features: &[],
+        args: &["--scene", "scenes/greybox.scene", "--smoke-stream"],
     },
     Run {
         name: "editor",
@@ -201,7 +210,7 @@ mod tests {
     #[test]
     fn the_client_is_run_with_smoke_and_validate() {
         let client = Path::new("target/debug/game");
-        let direct = command_line(client, &RUNS[1], false);
+        let direct = command_line(client, &RUNS[2], false);
         assert_eq!(direct, ["target/debug/game", "--smoke", "--validate"]);
 
         let wrapped = command_line(client, &RUNS[0], true);
@@ -222,9 +231,15 @@ mod tests {
     }
 
     #[test]
-    fn both_builds_are_run() {
+    fn the_game_runs_twice_and_the_editor_once() {
         let builds: Vec<&[&str]> = RUNS.iter().map(|run| run.features).collect();
-        assert_eq!(builds, [&[][..], &["editor"][..]]);
+        assert_eq!(builds, [&[][..], &[][..], &["editor"][..]]);
+        // The world run is the one that has to stream, and the client knows.
+        let streams: Vec<bool> = RUNS
+            .iter()
+            .map(|run| run.args.contains(&"--smoke-stream"))
+            .collect();
+        assert_eq!(streams, [false, true, false]);
     }
 
     /// A child that does not end is reported, not waited for, and what it
