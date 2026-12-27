@@ -89,7 +89,8 @@ pub struct DrawList {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Owner {
     pub entity: hecs::Entity,
-    /// How many matrices the entity's palette has.
+    /// How many matrices the entity's palette has. With another skeleton it is
+    /// not the same instance: its bones do not fit the last frame's.
     pub palette_len: usize,
 }
 

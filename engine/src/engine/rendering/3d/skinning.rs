@@ -36,7 +36,7 @@
 //! growth needs no fence wait of its own — but the ring wait
 //! keeps running afterwards: with two ring buffers gated by one handshake, a
 //! "fresh regions" wait-skip would only be sound if *both* buffers were just
-//! replaced, and the steady-state wait is free (frame N-4 is long reclaimed).
+//! replaced, and the steady-state wait is free (both frames are long reclaimed).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
