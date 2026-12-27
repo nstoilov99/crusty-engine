@@ -1,4 +1,4 @@
-use crate::engine::math::axes::FROM_Y_UP;
+use crate::engine::math::axes::{swaps_axes, FROM_Y_UP};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use std::path::Path;
@@ -110,6 +110,7 @@ impl Default for ImportedMaterial {
 impl RawAnimationClip {
     /// [`Model::change_basis`] for the keyframes.
     pub(crate) fn change_basis(&mut self, basis: Mat3) {
+        debug_assert!(swaps_axes(basis), "{basis}");
         // A mirrored frame turns the other way.
         let turn = basis.determinant();
         let size = basis.abs();
@@ -174,12 +175,13 @@ impl Model {
         }
     }
 
-    /// Moves everything in the model to other axes. `basis` holds only 0, 1 and
-    /// -1, so no digit is lost.
+    /// Moves everything in the model to other axes. `basis` must only swap and
+    /// mirror axes ([`swaps_axes`]). No digit is lost then.
     ///
     /// The order of the indices stays: a mirrored mesh in a mirrored world
     /// looks the same on screen, with the same faces to the front.
     pub(crate) fn change_basis(&mut self, basis: Mat3) {
+        debug_assert!(swaps_axes(basis), "{basis}");
         for mesh in &mut self.meshes {
             change_vertex_basis(&mut mesh.vertices, basis);
             mesh.center = basis * mesh.center;
@@ -401,8 +403,9 @@ pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> 
     normals
 }
 
-/// [`Model::change_basis`] for vertices alone.
+/// [`Model::change_basis`] for vertices alone, with the same demand on `basis`.
 pub fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
+    debug_assert!(swaps_axes(basis), "{basis}");
     let handedness = basis.determinant();
     for v in vertices {
         v.position = (basis * Vec3::from(v.position)).into();

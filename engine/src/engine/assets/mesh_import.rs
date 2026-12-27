@@ -11,10 +11,10 @@ use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
 };
-use crate::engine::math::axes::FROM_Y_UP;
+use crate::engine::math::axes::{FROM_Y_UP, FROM_Z_UP_READ_AS_Y_UP};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::engine::utils::atomic_file::atomic_write;
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
@@ -291,16 +291,12 @@ fn write_clips(anim_path: &Path, model: &mut Model) -> io::Result<usize> {
     Ok(model.animations.len())
 }
 
-/// For a file whose Z is up and Y forward although its format is read as Y-up:
-/// turns what [`super::model_loader::load_model`] made of it the right way up.
-const FROM_Z_UP_SOURCE: Mat3 = Mat3::from_cols(Vec3::NEG_Z, Vec3::Y, Vec3::X);
-
 /// Apply import settings to a loaded Model in-place.
 pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
     let need_scale = (settings.scale - 1.0).abs() > f32::EPSILON;
 
     if settings.up_axis == UpAxis::ZUp {
-        model.change_basis(FROM_Z_UP_SOURCE);
+        model.change_basis(FROM_Z_UP_READ_AS_Y_UP);
     }
 
     for mesh in &mut model.meshes {
@@ -513,7 +509,7 @@ pub fn load_mesh_binary(path: &Path) -> Result<Model, Box<dyn std::error::Error>
     let data = std::fs::read(path)?;
     let mut model = load_mesh_binary_from_bytes(&data, path.to_string_lossy().as_ref())?;
     if read_u32(&data, 4) < 3 && was_converted_twice(path) {
-        model.change_basis(FROM_Z_UP_SOURCE.transpose());
+        model.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
     }
     Ok(model)
 }
@@ -1054,7 +1050,7 @@ pub fn load_anim_binary(
     // their own, next to such a mesh.
     if read_u32(&data, 4) == 1 && was_converted_twice(&path.with_extension("mesh")) {
         for clip in &mut clips {
-            clip.change_basis(FROM_Z_UP_SOURCE.transpose());
+            clip.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
         }
     }
     Ok((bone_names, clips))
