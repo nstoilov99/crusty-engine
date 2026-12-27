@@ -1,9 +1,8 @@
 //! Pure functions that generate wireframe line segments for common shapes.
 //!
-//! All inputs and outputs are in Z-up game space. Coordinate conversion
-//! to Y-up render space happens later during vertex buffer creation.
+//! All inputs and outputs are in world space.
 
-/// A single debug line in Z-up game space.
+/// A single debug line in world space.
 #[derive(Clone, Copy, Debug)]
 pub struct DebugLineData {
     pub start: [f32; 3],

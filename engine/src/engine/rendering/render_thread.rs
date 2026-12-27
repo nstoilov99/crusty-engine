@@ -1396,7 +1396,7 @@ mod tests {
             materials.table().clone(),
             crate::engine::rendering::rendering_3d::SceneLight {
                 shadow_bias: 0.005,
-                directional_light_dir: [0.0, -1.0, -1.0],
+                directional_light_dir: [1.0, 0.0, -1.0],
                 shadow_enabled: 0.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
@@ -1566,7 +1566,7 @@ mod tests {
         ];
         let wall = gpu
             .geometry
-            .add(&corners, &[0, 1, 2, 0, 2, 3])
+            .add(&corners, &[0, 2, 1, 0, 3, 2])
             .expect("a mesh");
         let one_color = |rgba: [u8; 4]| {
             solid_texture(&gpu, rgba, vulkano::format::Format::R8G8B8A8_SRGB).expect("a texture")
@@ -1647,14 +1647,14 @@ mod tests {
         let store = materials(&gpu, &wait_ready(&rt));
 
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-        let vertices = corners.map(|(x, z)| Vertex3D {
-            position: [x, 0.0, z],
-            normal: [0.0, 1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0, 1.0],
+        let vertices = corners.map(|(x, y)| Vertex3D {
+            position: [x, y, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            tangent: [0.0, 1.0, 0.0, -1.0],
             joint_weights: [1.0, 0.0, 0.0, 0.0],
             ..Default::default()
         });
-        let half = Vec3::new(1.0, 0.0, 1.0);
+        let half = Vec3::new(1.0, 1.0, 0.0);
         // Both sides, whichever is drawn.
         let indices = [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0];
         let square = GpuMesh::new(
@@ -1668,11 +1668,11 @@ mod tests {
         )
         .expect("a mesh");
         let ground = Mat4::from_scale(Vec3::splat(20.0));
-        // The light falls along (0, -1, -1), so its shadow is around z = 0.
+        // The light falls along (1, 0, -1), so its shadow is around x = 0.
         let caster =
-            Mat4::from_translation(Vec3::new(0.0, 8.0, 8.0)) * Mat4::from_scale(Vec3::splat(2.0));
+            Mat4::from_translation(Vec3::new(-8.0, 0.0, 8.0)) * Mat4::from_scale(Vec3::splat(2.0));
         let mut camera = Camera3D::new(64.0, 48.0);
-        (camera.position, camera.target) = (Vec3::new(0.0, 3.0, 6.0), Vec3::ZERO);
+        (camera.position, camera.target) = (Vec3::new(-6.0, 0.0, 3.0), Vec3::ZERO);
 
         let mut middles = Vec::new();
         for frame_number in 0..2 {

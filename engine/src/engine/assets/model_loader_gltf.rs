@@ -78,7 +78,7 @@ pub fn print_gltf_info(document: &gltf::Document) {
 }
 
 /// Loads a complete model from GLTF file path (filesystem only).
-pub fn load_model_gltf(path: &str) -> Result<Model, Box<dyn std::error::Error>> {
+pub(crate) fn load_model_gltf(path: &str) -> Result<Model, Box<dyn std::error::Error>> {
     crate::profile_function!();
 
     let (document, buffers, images) = {
@@ -96,7 +96,7 @@ pub fn load_model_gltf(path: &str) -> Result<Model, Box<dyn std::error::Error>> 
 }
 
 /// Loads a complete model from in-memory GLTF/GLB bytes.
-pub fn load_model_gltf_from_bytes(
+pub(crate) fn load_model_gltf_from_bytes(
     data: &[u8],
     source_path: &str,
 ) -> Result<Model, Box<dyn std::error::Error>> {

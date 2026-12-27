@@ -15,7 +15,7 @@ pub struct Shot {
     pub camera: Option<hecs::Entity>,
 }
 
-/// The camera of one frame, as the renderer gets it. Y-up render space.
+/// The camera of one frame, as the renderer gets it.
 #[derive(Clone, Copy, Debug)]
 pub struct CameraView {
     pub position: Vec3,

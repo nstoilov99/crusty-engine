@@ -6,36 +6,41 @@ This document contains conventions, patterns, common gotchas, and tribal knowled
 
 ### The Golden Rule
 
-**All game logic uses Z-up. Never mix coordinate systems.**
+**Everything is Z-up, from game logic to shaders. There is no second set of axes.**
 
 ```
-Game World (Z-up)              Vulkan Render (Y-up)
-      Z (Up/Blue)                    Y (Up)
-      |                              |
-      |                              |
-      +------ Y (Right/Green)        +------ X (Right)
-     /                              /
-    X (Forward/Red)               -Z (Forward)
+      Z (Up/Blue)
+      |
+      |
+      +------ Y (Right/Green)
+     /
+    X (Forward/Red)
 ```
 
-### When to Use Each Matrix Function
+Meshes, skeletons and clips are turned into these axes once, when they load.
+After that a position means the same thing everywhere.
 
-| Function | Use Case |
-|----------|----------|
-| `local_matrix_zup()` | Hierarchy composition, physics, game logic |
-| `model_matrix()` | Simple entities without parents (rendering) |
-| `world_matrix_to_render()` | Convert final world matrix for rendering |
+### These Axes Are Left-Handed (CRU-97)
 
-### Common Mistakes
+- **X × Y points up, and yet Y is on the right.** glam's formulas do not care,
+  but every picture of a right-handed world does. `forward × up` points **left**;
+  right is `up × forward` (`camera::right_of`).
+- **Build a view with `camera::look_at` or `camera::view_matrix`.** glam's `look_at_rh` and `look_to_rh`
+  give a mirrored picture. View space is the usual one (X right, Y up, Z towards
+  the viewer), so projections stay right-handed (`perspective_rh`).
+- **A front face is counter-clockwise on the screen, as in glTF.** Computed in the
+  game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh.
+- **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent
+  is `cross(normal, tangent) * w` and a cross product turns in a mirror.
+- **What faced +Z in a glTF or Mixamo file faces −X in the engine.** That is the
+  default aim axis of a look-at chain (`IK_AXIS_DEFAULT`). An aim axis that a graph
+  from before CRU-97 names itself has to be turned by hand: `(x, y, z)` becomes
+  `(-z, x, y)`.
 
-```rust
-// WRONG: Mixing coordinate systems
-let world = parent.model_matrix() * child.local_matrix_zup();
+### Old `.mesh` and `.anim` Files
 
-// CORRECT: Compose in Z-up, convert at the end
-let world_zup = parent.local_matrix_zup() * child.local_matrix_zup();
-let render_matrix = world_matrix_to_render(&world_zup);
-```
+Version 3 of both holds the game's axes. Older files are Y-up and are converted
+when they load, so they need no re-import. A re-import writes version 3.
 
 ### Rotate a `Transform` With `math::exact_rot` (M12.3)
 
@@ -47,8 +52,7 @@ let render_matrix = world_matrix_to_render(&world_zup);
   `quat_to_mat3` scales by the squared length and glam's matrix does not.
   Nothing normalizes what scenes, prefabs and graph scripts hold.
 - **Animation is the exception:** sampling, skinning and IK use glam's
-  formulas, and so does `convert_transform_zup_to_yup`. Their goldens were
-  made that way, so do not "fix" them.
+  formulas. Their goldens were made that way, so do not "fix" them.
 - **What notices a mistake:** the goldens, which have no tolerance, on what is
   drawn. Nothing does for cooked collision or a number that is saved or shown.
 - **"To the last bit" holds on x86-64.** On ARM, glam's matrix product rounds
@@ -177,7 +181,7 @@ let table = store.table().clone();              // goes in the packet with the i
 ```rust
 // Direction points FROM light TO scene (like sun rays)
 let sun = DirectionalLight {
-    direction: Vec3::new(0.5, -0.5, -1.0).normalize(),  // Z-up space
+    direction: Vec3::new(0.5, -0.5, -1.0).normalize(),
     color: Vec3::new(1.0, 0.98, 0.95),
     intensity: 2.0,
 };
@@ -584,13 +588,12 @@ pub struct EntityRef {
   needing camera data, `TransformCache`, or structural changes goes in a
   serial pre-pass that lands results as component state (that is exactly
   what the significance pre-pass and IK target resolution do).
-- **`model_space` (and everything IK) is mesh-local Y-up render space** —
-  pre-inverse-bind, not game Z-up. Converting a world Z-up target:
-  `target_model = entity_render⁻¹ * zup_to_yup(target_world)` with
-  `entity_render = TransformCache::get_render` — which is the *previous*
+- **`model_space` (and everything IK) is mesh-local** — pre-inverse-bind.
+  Converting a world target: `target_model = entity_world⁻¹ * target_world`
+  with `entity_world = TransformCache::get_world` — which is the *previous*
   frame's transform (accepted one-frame latency, same as the render path).
-  Going the other way (sockets → world): entity render matrix then
-  yup→zup, as `debug_draw.rs::joint_positions` does.
+  Going the other way (sockets → world): multiply by the entity's world matrix,
+  as `debug_draw.rs::joint_positions` does.
 - **Editing a bone's model-space matrix does not move its children.**
   Phase-1 FK ran already; descendants keep their stale model matrices until
   you call `ik::rewalk_descendants` over the edited set (recomputing them
@@ -1075,7 +1078,7 @@ pub struct EntityRef {
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.
-- **`ViewportClick` has nothing to select yet.** It projects a Z-up world
+- **`ViewportClick` has nothing to select yet.** It projects a world
   position into the viewport panel and clicks there, but the editor has no
   click-to-select: only the gizmo and the camera react.
 - **There is no raw mouse-look step.** A headless standalone run never
@@ -1667,7 +1670,7 @@ let world_pos = hierarchy::get_world_transform(world, entity);
 ```rust
 // Model matrix not applied
 // FIX: Check push constants include model matrix
-push_constants.model = world_matrix_to_render(&world_transform);
+push_constants.model = world_transform;
 ```
 
 ### Physics Body Doesn't Move
@@ -1695,18 +1698,10 @@ fn test_damage_system() {
 }
 ```
 
-### Integration Tests
+### Tests Of Loaded Models
 
-```rust
-// Test coordinate conversion round-trip
-#[test]
-fn test_coordinate_conversion() {
-    let pos_zup = Vec3::new(1.0, 2.0, 3.0);
-    let pos_yup = position_to_render(&pos_zup);
-    // Verify mapping: X→-Z, Y→X, Z→Y
-    assert_eq!(pos_yup, Vec3::new(2.0, 3.0, -1.0));
-}
-```
+A test that loads a model gets the game's axes: glTF's `(x, y, z)` arrives as
+`(-z, x, y)`.
 
 ## Debugging Tips
 

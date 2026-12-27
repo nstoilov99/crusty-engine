@@ -1,7 +1,6 @@
 //! Immediate-mode debug draw API.
 //!
-//! All coordinates are in Z-up game space. Conversion to Y-up render
-//! space happens during `prepare_debug_draw_data()`.
+//! All coordinates are in world space.
 
 use super::primitives::{self, DebugLineData};
 

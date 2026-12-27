@@ -19,8 +19,8 @@ layout(std430, set = 0, binding = 2) buffer Counters {
 layout(set = 0, binding = 3) uniform sampler3D noise_texture;
 
 layout(push_constant) uniform SimParams {
-    vec4 gravity_and_drag;          // .xyz = gravity (Y-up), .w = drag
-    vec4 wind_and_turb_strength;    // .xyz = wind (Y-up), .w = turbulence_strength
+    vec4 gravity_and_drag;          // .xyz = gravity, .w = drag
+    vec4 wind_and_turb_strength;    // .xyz = wind, .w = turbulence_strength
     vec4 turb_scale_speed_pad;      // .x = turb_scale, .y = turb_speed, .zw = unused
     vec4 color_start;
     vec4 color_end;

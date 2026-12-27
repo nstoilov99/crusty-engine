@@ -39,7 +39,7 @@ pub struct EmissionParameters {
     pub lifetime_max: f32,
 }
 
-/// Force parameters for a single plankton emitter (Y-up render space).
+/// Force parameters for a single plankton emitter.
 #[derive(Debug, Clone)]
 pub struct ForceParameters {
     pub gravity: [f32; 3],

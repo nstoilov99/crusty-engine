@@ -1,5 +1,6 @@
+use crate::engine::math::axes::{swaps_axes, FROM_Y_UP};
 use crate::engine::rendering::rendering_3d::Vertex3D;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use std::path::Path;
 
 // Re-export glTF-specific functions for backward compatibility
@@ -106,7 +107,30 @@ impl Default for ImportedMaterial {
     }
 }
 
-/// Represents a loaded mesh with vertex and index data
+impl RawAnimationClip {
+    /// [`Model::change_basis`] for the keyframes.
+    pub(crate) fn change_basis(&mut self, basis: Mat3) {
+        debug_assert!(swaps_axes(basis), "{basis}");
+        // A mirrored frame turns the other way.
+        let turn = basis.determinant();
+        let size = basis.abs();
+        for channel in &mut self.channels {
+            for (_, position) in &mut channel.position_keys {
+                *position = basis * *position;
+            }
+            for (_, rotation) in &mut channel.rotation_keys {
+                let axis = basis * rotation.xyz() * turn;
+                *rotation = Quat::from_xyzw(axis.x, axis.y, axis.z, rotation.w);
+            }
+            for (_, scale) in &mut channel.scale_keys {
+                *scale = size * *scale;
+            }
+        }
+    }
+}
+
+/// Represents a loaded mesh with vertex and index data, in the game's axes
+/// (X forward, Y right, Z up).
 #[derive(Debug)]
 pub struct LoadedMesh {
     pub vertices: Vec<Vertex3D>,
@@ -148,6 +172,28 @@ impl Model {
             materials: Vec::new(),
             bones: Vec::new(),
             animations: Vec::new(),
+        }
+    }
+
+    /// Moves everything in the model to other axes. `basis` must only swap and
+    /// mirror axes ([`swaps_axes`]). No digit is lost then.
+    ///
+    /// The order of the indices stays: a mirrored mesh in a mirrored world
+    /// looks the same on screen, with the same faces to the front.
+    pub(crate) fn change_basis(&mut self, basis: Mat3) {
+        debug_assert!(swaps_axes(basis), "{basis}");
+        for mesh in &mut self.meshes {
+            change_vertex_basis(&mut mesh.vertices, basis);
+            mesh.center = basis * mesh.center;
+            let (a, b) = (basis * mesh.aabb_min, basis * mesh.aabb_max);
+            (mesh.aabb_min, mesh.aabb_max) = (a.min(b), a.max(b));
+        }
+        let (to, from) = (Mat4::from_mat3(basis), Mat4::from_mat3(basis.transpose()));
+        for bone in &mut self.bones {
+            bone.inverse_bind_matrix = to * bone.inverse_bind_matrix * from;
+        }
+        for clip in &mut self.animations {
+            clip.change_basis(basis);
         }
     }
 
@@ -357,6 +403,19 @@ pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> 
     normals
 }
 
+/// [`Model::change_basis`] for vertices alone, with the same demand on `basis`.
+pub fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
+    debug_assert!(swaps_axes(basis), "{basis}");
+    let handedness = basis.determinant();
+    for v in vertices {
+        v.position = (basis * Vec3::from(v.position)).into();
+        v.normal = (basis * Vec3::from(v.normal)).into();
+        let [x, y, z, w] = v.tangent;
+        let tangent = basis * Vec3::new(x, y, z);
+        v.tangent = tangent.extend(w * handedness).into();
+    }
+}
+
 // ──────────────────────────────────────────────────────────────
 // Format dispatch — single source of truth
 // ──────────────────────────────────────────────────────────────
@@ -370,26 +429,99 @@ fn model_extension(source_path: &str) -> &str {
 }
 
 /// Load a 3D model from a filesystem path, dispatching by file extension.
+/// Whatever the file's axes are, the model comes back in the game's.
 pub fn load_model(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    match model_extension(source_path).to_ascii_lowercase().as_str() {
+    let mut model = match model_extension(source_path).to_ascii_lowercase().as_str() {
         "gltf" | "glb" => super::model_loader_gltf::load_model_gltf(source_path),
         "obj" => super::model_loader_obj::load_model_obj(source_path),
         "fbx" => super::model_loader_fbx::load_model_fbx(source_path),
-        "mesh" => super::mesh_import::load_mesh_binary(Path::new(source_path)),
-        ext => Err(format!("Unsupported model format: .{}", ext).into()),
-    }
+        "mesh" => return super::mesh_import::load_mesh_binary(Path::new(source_path)),
+        ext => return Err(format!("Unsupported model format: .{}", ext).into()),
+    }?;
+    model.change_basis(FROM_Y_UP);
+    Ok(model)
 }
 
-/// Load a 3D model from in-memory bytes, dispatching by the extension in `source_path`.
+/// [`load_model`] from in-memory bytes, dispatching by the extension in `source_path`.
 pub fn load_model_from_bytes(
     data: &[u8],
     source_path: &str,
 ) -> Result<Model, Box<dyn std::error::Error>> {
-    match model_extension(source_path).to_ascii_lowercase().as_str() {
+    let mut model = match model_extension(source_path).to_ascii_lowercase().as_str() {
         "gltf" | "glb" => super::model_loader_gltf::load_model_gltf_from_bytes(data, source_path),
         "obj" => super::model_loader_obj::load_model_obj_from_bytes(data, source_path),
         "fbx" => super::model_loader_fbx::load_model_fbx_from_bytes(data, source_path),
-        "mesh" => super::mesh_import::load_mesh_binary_from_bytes(data, source_path),
-        ext => Err(format!("Unsupported model format: .{}", ext).into()),
+        "mesh" => return super::mesh_import::load_mesh_binary_from_bytes(data, source_path),
+        ext => return Err(format!("Unsupported model format: .{}", ext).into()),
+    }?;
+    model.change_basis(FROM_Y_UP);
+    Ok(model)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A posed vertex and its bitangent come out the same, whether the pose is
+    /// applied before or after the change of axes.
+    #[test]
+    fn a_change_of_axes_keeps_the_pose_and_the_bitangent() {
+        let turn = Quat::from_euler(glam::EulerRot::XYZ, 0.3, -0.7, 1.1);
+        let bind = Mat4::from_rotation_translation(turn, Vec3::new(0.2, 1.0, -0.4));
+        let (position, normal) = (Vec3::new(1.0, 2.0, -3.0), Vec3::Y);
+        let tangent = Vec3::X;
+        let mut model = Model::new("one bone".into());
+        model.meshes.push(LoadedMesh {
+            vertices: vec![Vertex3D {
+                position: position.into(),
+                normal: normal.into(),
+                tangent: tangent.extend(1.0).into(),
+                ..Default::default()
+            }],
+            indices: vec![0],
+            material_index: None,
+            center: position,
+            radius: 0.0,
+            aabb_min: position,
+            aabb_max: position,
+            skinning: None,
+        });
+        model.bones.push(BoneData {
+            name: "bone".into(),
+            parent_index: None,
+            inverse_bind_matrix: bind.inverse(),
+        });
+        let (move_, scale) = (Vec3::new(-1.0, 0.5, 2.0), Vec3::new(1.0, 2.0, 0.5));
+        model.animations.push(RawAnimationClip {
+            name: "pose".into(),
+            duration_seconds: 0.0,
+            channels: vec![AnimationChannel {
+                bone_index: 0,
+                position_keys: vec![(0.0, move_)],
+                rotation_keys: vec![(0.0, turn)],
+                scale_keys: vec![(0.0, scale)],
+            }],
+            events: vec![],
+        });
+        let posed = |model: &Model| {
+            let channel = &model.animations[0].channels[0];
+            let pose = Mat4::from_scale_rotation_translation(
+                channel.scale_keys[0].1,
+                channel.rotation_keys[0].1,
+                channel.position_keys[0].1,
+            );
+            let vertex = &model.meshes[0].vertices[0];
+            (pose * model.bones[0].inverse_bind_matrix).transform_point3(vertex.position.into())
+        };
+
+        let before = posed(&model);
+        model.change_basis(FROM_Y_UP);
+        let after = posed(&model);
+        assert!((after - FROM_Y_UP * before).length() < 1e-5, "{after}");
+
+        let vertex = &model.meshes[0].vertices[0];
+        let [x, y, z, w] = vertex.tangent;
+        let bitangent = Vec3::from(vertex.normal).cross(Vec3::new(x, y, z)) * w;
+        assert_eq!(bitangent, FROM_Y_UP * normal.cross(tangent));
     }
 }

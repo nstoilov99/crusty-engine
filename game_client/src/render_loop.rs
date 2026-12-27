@@ -2,10 +2,8 @@
 //!
 //! Prepares mesh and light data for the render thread.
 
-use glam::Vec3;
 use hecs::World;
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::adapters::render_adapter;
 use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{
@@ -128,7 +126,7 @@ pub fn prepare_mesh_data(
                 continue;
             };
 
-        let model = transform_cache.get_render(entity).to_cols_array_2d();
+        let model = transform_cache.get_world(entity).to_cols_array_2d();
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
@@ -222,7 +220,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
 
     let mut light_data = SceneLight {
         shadow_bias: 0.005,
-        directional_light_dir: [0.0, -1.0, -1.0],
+        directional_light_dir: [1.0, 0.0, -1.0],
         shadow_enabled: 0.0,
         directional_light_color: [1.0, 1.0, 1.0],
         directional_light_intensity: 1.0,
@@ -231,9 +229,8 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
     };
 
     if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
-        let direction = render_adapter::direction_to_render(&dir_light.direction);
         // Not `normalize`, which rounds differently: the goldens are exact.
-        let direction = direction / direction.length();
+        let direction = dir_light.direction / dir_light.direction.length();
         light_data.directional_light_dir = [direction.x, direction.y, direction.z];
         light_data.directional_light_color =
             [dir_light.color.x, dir_light.color.y, dir_light.color.z];
@@ -247,8 +244,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
 
 /// Prepare debug draw GPU data from the debug draw buffer.
 ///
-/// Drains lines from the buffer, converts Z-up positions to Y-up render space,
-/// and uploads to GPU vertex buffers.
+/// Drains lines from the buffer and uploads them to GPU vertex buffers.
 #[cfg(debug_assertions)]
 #[allow(dead_code)]
 pub fn prepare_debug_draw_data(
@@ -278,8 +274,7 @@ pub fn prepare_debug_draw_data(
     }
 }
 
-/// Convert Z-up debug lines to Y-up render space and upload a GPU vertex
-/// buffer. Callers may hold the returned buffer across frames (used to cache
+/// Upload debug lines as a GPU vertex buffer. Callers may hold the returned buffer across frames (used to cache
 /// static line sets like collision wireframes).
 #[cfg(debug_assertions)]
 pub fn upload_debug_lines(
@@ -290,7 +285,6 @@ pub fn upload_debug_lines(
     u32,
 )> {
     use rust_engine::engine::debug_draw::DebugLineVertex;
-    use rust_engine::engine::utils::coords::convert_position_zup_to_yup;
     use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 
@@ -300,14 +294,12 @@ pub fn upload_debug_lines(
 
     let mut vertices = Vec::with_capacity(lines.len() * 2);
     for line in lines {
-        let start_yup = convert_position_zup_to_yup(rust_engine::Vec3::from(line.start));
-        let end_yup = convert_position_zup_to_yup(rust_engine::Vec3::from(line.end));
         vertices.push(DebugLineVertex {
-            position: start_yup.into(),
+            position: line.start,
             color: line.color,
         });
         vertices.push(DebugLineVertex {
-            position: end_yup.into(),
+            position: line.end,
             color: line.color,
         });
     }
@@ -338,8 +330,7 @@ pub fn upload_debug_lines(
 
 /// Prepare plankton emitter frame data from ECS world.
 ///
-/// Extracts enabled emitters with EntityGuids, converts transforms and
-/// force vectors from Z-up game space to Y-up render space.
+/// Extracts enabled emitters with EntityGuids.
 pub fn prepare_plankton_data(
     world: &World,
     frame_buffer: &mut Vec<PlanktonEmitterFrameData>,
@@ -354,13 +345,11 @@ pub fn prepare_plankton_data(
             continue;
         }
 
-        let world_matrix_zup = transform_cache.get_world(entity);
-        let world_matrix_yup = render_adapter::world_matrix_to_render(&world_matrix_zup);
-        let model_array = world_matrix_yup.to_cols_array_2d();
+        let world_transform = transform_cache.get_world(entity).to_cols_array_2d();
 
         // Extract module values with defaults
-        let gravity_raw = effect.gravity().unwrap_or([0.0, 0.0, 0.0]);
-        let wind_raw = effect.wind().unwrap_or([0.0, 0.0, 0.0]);
+        let gravity = effect.gravity().unwrap_or([0.0, 0.0, 0.0]);
+        let wind = effect.wind().unwrap_or([0.0, 0.0, 0.0]);
         let drag_val = effect.drag().unwrap_or(0.0);
         let (turb_strength, turb_scale, turb_speed) =
             effect.curl_noise().unwrap_or((0.0, 1.0, 0.0));
@@ -368,20 +357,6 @@ pub fn prepare_plankton_data(
             .color_over_life()
             .unwrap_or(([1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 0.0]));
         let (size_start, size_end) = effect.size_over_life().unwrap_or((0.1, 0.0));
-
-        // Convert Z-up force vectors to Y-up render space
-        let gravity_yup = render_adapter::direction_to_render(&Vec3::new(
-            gravity_raw[0],
-            gravity_raw[1],
-            gravity_raw[2],
-        ));
-        let wind_yup =
-            render_adapter::direction_to_render(&Vec3::new(wind_raw[0], wind_raw[1], wind_raw[2]));
-        let vel_yup = render_adapter::direction_to_render(&Vec3::new(
-            effect.initial_velocity[0],
-            effect.initial_velocity[1],
-            effect.initial_velocity[2],
-        ));
 
         let (shape_type, shape_params) = match effect.spawn_shape {
             SpawnShape::Point => (0u32, [0.0f32; 4]),
@@ -394,22 +369,22 @@ pub fn prepare_plankton_data(
 
         frame_buffer.push(PlanktonEmitterFrameData {
             entity_guid: guid.0,
-            world_transform: model_array,
+            world_transform,
             emission: EmissionParameters {
                 shape_type,
                 shape_params,
                 emission_rate: effect.emission_rate,
                 burst_count: effect.burst_count,
                 burst_interval: effect.burst_interval,
-                velocity_base: [vel_yup.x, vel_yup.y, vel_yup.z],
+                velocity_base: effect.initial_velocity,
                 velocity_variance: effect.velocity_variance,
                 lifetime_min: effect.lifetime_min,
                 lifetime_max: effect.lifetime_max,
             },
             forces: ForceParameters {
-                gravity: [gravity_yup.x, gravity_yup.y, gravity_yup.z],
+                gravity,
                 drag: drag_val,
-                wind: [wind_yup.x, wind_yup.y, wind_yup.z],
+                wind,
                 turbulence_strength: turb_strength,
                 turbulence_scale: turb_scale,
                 turbulence_speed: turb_speed,

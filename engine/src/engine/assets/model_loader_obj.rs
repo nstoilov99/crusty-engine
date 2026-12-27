@@ -8,7 +8,7 @@ use super::model_loader::{
 };
 
 /// Load OBJ model from filesystem path.
-pub fn load_model_obj(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
+pub(crate) fn load_model_obj(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
     crate::profile_function!();
 
     let (models, materials_result) = tobj::load_obj(source_path, &tobj::GPU_LOAD_OPTIONS)
@@ -26,7 +26,7 @@ pub fn load_model_obj(source_path: &str) -> Result<Model, Box<dyn std::error::Er
 }
 
 /// Load OBJ model from in-memory bytes.
-pub fn load_model_obj_from_bytes(
+pub(crate) fn load_model_obj_from_bytes(
     data: &[u8],
     source_path: &str,
 ) -> Result<Model, Box<dyn std::error::Error>> {
