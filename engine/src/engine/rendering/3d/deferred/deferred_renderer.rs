@@ -2737,11 +2737,16 @@ mod tests {
 
     /// What M14.2 promises: positions rebuilt from the depth target, with the
     /// formula and the matrix that `lighting.frag` and `ssao.frag` use, are
-    /// within 1 cm of the surface at about 500 m. The bound here is 1 mm, so
-    /// that a loss of precision shows before it reaches the limit.
+    /// within 1 cm of the surface at about 500 m. A GPU may round a triangle's
+    /// corners to a grid inside the pixel before it works out depth, and a pixel
+    /// covers 2.3 m here: 4.5 mm on an RTX 5080, so hardware gets the 1 cm.
+    /// A software rasterizer (device type `Cpu`; lavapipe on CI shows 0.12 mm)
+    /// is held to 1 mm, so that a loss of precision shows on CI before it
+    /// reaches the limit.
     #[test]
     fn a_position_rebuilt_from_depth_is_on_its_surface() {
         use glam::Vec4Swizzles;
+        use vulkano::device::physical::PhysicalDeviceType;
 
         let Some(mut stage) = Stage::new() else {
             return;
@@ -2751,6 +2756,11 @@ mod tests {
         camera.target = camera.position + Vec3::new(0.3, -0.1, -1.0);
         let camera = camera.view();
         let ahead = camera.position + Vec3::new(0.3, -0.1, -1.0).normalize() * 500.0;
+        let properties = stage.gpu.device.physical_device().properties();
+        let software = properties.device_type == PhysicalDeviceType::Cpu;
+        let bound = if software { 0.001 } else { 0.01 };
+        // Printed only, so a failure on an unknown device is readable.
+        let grid_bits = properties.sub_pixel_precision_bits;
 
         const RIGID: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
         // As a mesh file may have them; the sum is divided out.
@@ -2802,9 +2812,8 @@ mod tests {
                 }
             }
             assert!(seen > 1000, "{normal}: only {seen} pixels");
-            eprintln!("{normal}: {seen} pixels, at most {worst} m off");
-            // M14.2 asks for 1 cm; held at 1 mm on purpose (0.12 mm measured).
-            assert!(worst < 0.001, "{normal}: {worst} m off");
+            eprintln!("{normal}: {seen} pixels, at most {worst} m off, {grid_bits} bits of grid");
+            assert!(worst < bound, "{normal}: {worst} m off, {bound} m allowed");
         }
     }
 }
