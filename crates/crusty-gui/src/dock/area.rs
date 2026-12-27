@@ -493,6 +493,11 @@ impl<'a> DockArea<'a> {
                     if !self.root.activate_tab(&ext.tab_id) {
                         let anchor = &candidate.target_anchor;
                         insert_at(self.root, anchor, &ext.tab_id, zone, index);
+                        // Dropped beside the maximized leaf, it would be gone.
+                        let full = self.state.maximized.as_deref();
+                        if full.is_some_and(|full| !self.root.share_leaf(full, &ext.tab_id)) {
+                            self.state.maximized = None;
+                        }
                     }
                     response.docked = true;
                 }
@@ -796,11 +801,15 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::PopClip);
 }
 
+/// Edge of the square in the top left of a panel's content that takes the
+/// pointer while the tab strip is hidden.
+pub const SHOW_TABS_CORNER: f32 = 16.0;
+
 /// Corner triangle drawn over the content while the tab strip is hidden —
 /// 12px accent at rest, 14px focus-ring + tooltip on hover; click restores
 /// the strip in place (mockup "Editor tabs" § C).
 fn show_tabs_triangle(ui: &mut Ui, node_id: Id, rect: Rect, hidden: &mut bool) {
-    let hit = Rect::from_min_size(rect.min, Vec2::splat(16.0));
+    let hit = Rect::from_min_size(rect.min, Vec2::splat(SHOW_TABS_CORNER));
     ui.name_next("show tabs");
     let resp = ui.interact(node_id.with("show_tabs"), hit);
     let style = ui.style();

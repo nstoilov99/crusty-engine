@@ -255,6 +255,11 @@ impl CommandRegistry {
                 EditorAction::ToggleGizmos,
             ),
             Command::new(
+                "render.toggle_collision",
+                "Render: Toggle Collision",
+                EditorAction::ToggleCollision,
+            ),
+            Command::new(
                 "asset.reimport_selected",
                 "Asset: Reimport Selected",
                 EditorAction::ReimportSelected,

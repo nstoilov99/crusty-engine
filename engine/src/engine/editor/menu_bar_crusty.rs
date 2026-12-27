@@ -59,6 +59,8 @@ pub struct MenuBarCtx<'a> {
     pub bottom_panel_key: Option<String>,
     /// The key that gives the open document the whole window, and back.
     pub full_size_key: Option<String>,
+    /// The document that View ▸ Full Size is for.
+    pub focused_document: Option<&'a str>,
 }
 
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
@@ -273,7 +275,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     false => " Full Size",
                 };
                 if ui.menu_item_shortcut(row, key, true) {
-                    dock_state.toggle_full_size();
+                    dock_state.toggle_full_size(ctx.focused_document);
                 }
 
                 // Plugin-contributed panels (39.8 D6), below the built-ins.

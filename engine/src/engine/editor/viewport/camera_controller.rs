@@ -317,11 +317,11 @@ impl EditorCamera {
 
         // Spherical coordinates
         let mut yaw = offset.y.atan2(offset.x);
-        let mut pitch = (offset.z / distance).clamp(-0.999, 0.999).asin();
+        let was = offset.z.atan2(offset.x.hypot(offset.y));
 
         yaw -= dx * self.mouse_sensitivity;
         let dy = if self.invert_y { -dy } else { dy };
-        pitch = (pitch - dy * self.mouse_sensitivity).clamp(-1.5, 1.5);
+        let pitch = limited_pitch(was, was - dy * self.mouse_sensitivity, 1.5);
 
         // Reconstruct position
         self.position = self.target
@@ -412,33 +412,30 @@ impl EditorCamera {
             } else {
                 Vec3::Y * forward.y.signum()
             };
-            side = (axis - heading * 0.01).normalize();
+            // Far from the origin, enough that the lean is not rounded away.
+            let step = self.target.abs().max_element() * f32::EPSILON;
+            let distance = (self.target - self.position).length();
+            let lean = (4.0 * step / distance).clamp(0.01, 1.0);
+            side = (axis - heading * lean).normalize();
         }
         self.orbit_distance = (self.target - self.position).length();
         self.position = self.target + side * self.orbit_distance;
     }
 
-    /// Rotate the camera view direction
+    /// Rotate the camera view direction. A positive pitch looks up.
     fn rotate_view(&mut self, yaw: f32, pitch: f32) {
-        let direction = self.target - self.position;
+        let direction = Quat::from_axis_angle(self.up, yaw) * (self.target - self.position);
         let distance = direction.length();
 
-        // Positive turns left and up, which is against the axes: they are
-        // left-handed.
-        let yaw_rotation = Quat::from_rotation_z(-yaw);
-        let new_dir = yaw_rotation * direction;
-
-        // Apply pitch (around local right axis)
-        let right = right_of(new_dir.normalize(), self.up);
-        let pitch_rotation = Quat::from_axis_angle(right, -pitch);
-        let pitched = pitch_rotation * new_dir;
-
-        // Prevent flipping (don't let camera go past vertical). A view from the
-        // top is steeper than that already, and may only get less so.
-        let steepness = |dir: Vec3| dir.normalize().dot(self.up).abs();
-        let allowed = steepness(pitched) < 0.99 || steepness(pitched) < steepness(new_dir);
-        let final_dir = if allowed { pitched } else { new_dir };
-        self.target = self.position + final_dir.normalize() * distance;
+        // Never past vertical: the picture would turn over.
+        const STEEPEST: f32 = 1.43;
+        let height = direction.dot(self.up);
+        let level = direction - self.up * height;
+        let was = height.atan2(level.length());
+        let pitch = limited_pitch(was, was + pitch, STEEPEST);
+        let heading = level.try_normalize().unwrap_or(Vec3::X);
+        let turned = heading * pitch.cos() + self.up * pitch.sin();
+        self.target = self.position + turned * distance;
     }
 
     /// Get the forward direction (normalized)
@@ -450,6 +447,13 @@ impl EditorCamera {
     pub fn right(&self) -> Vec3 {
         right_of(self.forward(), self.up)
     }
+}
+
+/// `to`, within `limit` of level. An angle steeper than that, which a view from
+/// the top is, may stay but not get steeper.
+fn limited_pitch(from: f32, to: f32, limit: f32) -> f32 {
+    let limit = limit.max(from.abs());
+    to.clamp(-limit, limit)
 }
 
 #[cfg(test)]
@@ -491,6 +495,40 @@ mod tests {
             camera.rotate_view(0.0, 0.01);
         }
         let up = camera.forward().z;
-        assert!((0.98..0.99).contains(&up), "but not over the top: {up}");
+        assert!((0.98..0.995).contains(&up), "but not over the top: {up}");
+    }
+
+    #[test]
+    fn no_step_goes_over_a_pole() {
+        for pole in [Vec3::Z, Vec3::NEG_Z] {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            camera.look_from(pole);
+            let right = camera.right();
+            camera.rotate_view(0.0, camera.forward().z * 0.03);
+            assert!(camera.right().dot(right) > 0.99, "from {pole}");
+        }
+    }
+
+    #[test]
+    fn an_orbit_goes_on_from_the_top() {
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.look_from(Vec3::Z);
+        let before = camera.forward();
+        let mut input = InputManager::new();
+        input.handle_mouse_move(0.0, 0.0);
+        input.clear_transient_state();
+        input.handle_mouse_move(0.0, -1.0);
+        camera.process_orbit_mode(&input);
+        let turned = camera.forward().angle_between(before);
+        assert!(turned < 2.0 * camera.mouse_sensitivity, "{turned}");
+    }
+
+    #[test]
+    fn a_view_from_the_top_has_an_up_far_from_the_origin() {
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.target = Vec3::new(100_000.0, 0.0, 0.0);
+        camera.position = Vec3::new(99_999.75, 0.0, 0.0);
+        camera.look_from(Vec3::Z);
+        assert!(camera.view_matrix().is_finite());
     }
 }

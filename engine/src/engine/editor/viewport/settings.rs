@@ -54,8 +54,9 @@ pub const SCALE_SNAP_VALUES: &[f32] = &[0.03125, 0.0625, 0.1, 0.125, 0.25, 0.5, 
 /// Predefined camera speed multipliers
 pub const CAMERA_SPEED_VALUES: &[f32] = &[0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
 
-/// Persisted viewport settings
+/// Viewport settings. The preferences keep a copy of some of them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ViewportSettings {
     /// Current tool mode
     pub tool_mode: ToolMode,

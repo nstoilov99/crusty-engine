@@ -11,7 +11,7 @@
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::layer::Order;
-use crate::math::{Color, Pos2, Rect, Vec2};
+use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 const MENU_WIDTH: f32 = 200.0;
@@ -227,6 +227,25 @@ impl Ui<'_> {
         self.menu_row(label.as_ref(), Some(shortcut.as_ref()), enabled)
     }
 
+    /// A menu entry that switches `value` on and off. The menu stays open.
+    /// Returns whether it was clicked.
+    pub fn menu_check(&mut self, label: &str, shortcut: Option<&str>, value: &mut bool) -> bool {
+        let clicked = self.menu_row_marked(label, shortcut, true, Some(Mark::Check(*value)));
+        *value ^= clicked;
+        clicked
+    }
+
+    /// One of a group of menu entries, which picks `option`. The menu stays
+    /// open. Returns whether it was clicked.
+    pub fn menu_radio<T: PartialEq>(&mut self, label: &str, picked: &mut T, option: T) -> bool {
+        let mark = Mark::Radio(*picked == option);
+        let clicked = self.menu_row_marked(label, None, true, Some(mark));
+        if clicked {
+            *picked = option;
+        }
+        clicked
+    }
+
     /// Uppercase mono group header inside a menu (History / Edit / ...).
     pub fn menu_group_header(&mut self, label: impl AsRef<str>) {
         let style = self.style();
@@ -246,6 +265,16 @@ impl Ui<'_> {
     }
 
     fn menu_row(&mut self, label: &str, shortcut: Option<&str>, enabled: bool) -> bool {
+        self.menu_row_marked(label, shortcut, enabled, None)
+    }
+
+    fn menu_row_marked(
+        &mut self,
+        label: &str,
+        shortcut: Option<&str>,
+        enabled: bool,
+        mark: Option<Mark>,
+    ) -> bool {
         let style = self.style();
         let id = self.alloc_id(("menu_item", label));
 
@@ -253,9 +282,14 @@ impl Ui<'_> {
         let rect = self.allocate(Vec2::new(self.available().width(), MENU_ROW_H));
         if let Some(node) = self.record(id, crate::ui_tree::WidgetKind::MenuItem, label, rect) {
             node.enabled = enabled;
+            node.checked = mark.map(Mark::is_on);
         }
+        let mark_w = match mark {
+            Some(_) => style.sizes.checkbox + style.spacing.box_label_gap,
+            None => 0.0,
+        };
         let text_pos = Pos2::new(
-            rect.min.x + 10.0,
+            rect.min.x + 10.0 + mark_w,
             rect.min.y + (MENU_ROW_H - text_size.y) * 0.5,
         );
 
@@ -271,7 +305,9 @@ impl Ui<'_> {
             let is_active = active_id == Some(id) || (pointer_pressed && hovered);
             if pointer_released && is_active && hovered {
                 clicked = true;
-                self.ctx_mut().memory.popup_close_requested = true;
+                if mark.is_none() {
+                    self.ctx_mut().memory.popup_close_requested = true;
+                }
             }
 
             // The dropdown panel is itself painted with `surface_hover`, so a
@@ -292,6 +328,11 @@ impl Ui<'_> {
                     fill,
                 )));
             }
+        }
+
+        if let Some(mark) = mark {
+            let at = Pos2::new(rect.min.x + 10.0, rect.center().y);
+            self.paint_mark(mark, at);
         }
 
         let label_color = if enabled {
@@ -341,6 +382,57 @@ impl Ui<'_> {
             );
         }
         clicked
+    }
+}
+
+/// What a row of a menu shows before its label: the box of a
+/// [`Checkbox`](super::Checkbox) or the circle of a [`Radio`](super::Radio),
+/// on or off.
+#[derive(Clone, Copy)]
+enum Mark {
+    Check(bool),
+    Radio(bool),
+}
+
+impl Mark {
+    fn is_on(self) -> bool {
+        let (Mark::Check(on) | Mark::Radio(on)) = self;
+        on
+    }
+}
+
+impl Ui<'_> {
+    /// `at` is the middle of its left edge.
+    fn paint_mark(&mut self, mark: Mark, at: Pos2) {
+        let style = self.style();
+        let p = &style.palette;
+        let size = style.sizes.checkbox;
+        let outer = Rect::from_min_size(Pos2::new(at.x, at.y - size * 0.5), Vec2::splat(size));
+        let round = Rounding::same(size * 0.5);
+        let (rounding, fill, dot_rounding, dot) = match mark {
+            Mark::Check(true) => (
+                style.rounding.small,
+                p.accent_active,
+                style.rounding.small,
+                p.accent_text,
+            ),
+            Mark::Check(false) => (style.rounding.small, p.input, style.rounding.small, p.input),
+            Mark::Radio(true) => (round, p.input, round, p.accent_active),
+            Mark::Radio(false) => (round, p.input, round, p.input),
+        };
+        let border = if mark.is_on() {
+            p.accent_active
+        } else {
+            p.stroke_strong
+        };
+        let shape =
+            RectShape::fill(outer, rounding, fill).with_stroke(style.metrics.border, border);
+        let paint = &mut self.ctx_mut().paint;
+        paint.push(PaintCmd::Rrect(shape));
+        if mark.is_on() {
+            let inner = outer.shrink(size * 0.22);
+            paint.push(PaintCmd::Rrect(RectShape::fill(inner, dot_rounding, dot)));
+        }
     }
 }
 

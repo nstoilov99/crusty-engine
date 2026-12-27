@@ -439,13 +439,20 @@ impl CrustyDockLayout {
         self.state.focused_tab = Some(id);
     }
 
-    /// Give the leaf of the open document the whole dock, or bring the other
-    /// panels back.
-    pub fn toggle_full_size(&mut self) {
-        self.state.maximized = match self.state.maximized {
-            Some(_) => None,
-            None => self.active_document(),
+    /// Give the leaf of `document` the whole dock, or bring the other panels
+    /// back. It gets the focus: keys must not act on a panel nobody can see.
+    pub fn toggle_full_size(&mut self, document: Option<&str>) {
+        if self.state.maximized.take().is_some() {
+            return;
+        }
+        let open = |tab: &&str| is_document_id(tab) && self.tree.contains_tab(tab);
+        let document = document.filter(open).map(str::to_string);
+        let Some(document) = document.or_else(|| self.active_document()) else {
+            return;
         };
+        self.tree.activate_tab(&document);
+        self.state.focused_tab = Some(document.clone());
+        self.state.maximized = Some(document);
     }
 
     pub fn is_full_size(&self) -> bool {
@@ -1284,8 +1291,10 @@ mod tests {
     #[test]
     fn at_full_size_any_other_panel_brings_the_layout_back() {
         let mut layout = CrustyDockLayout::new();
-        layout.toggle_full_size();
+        layout.state.focused_tab = Some("assets".to_string());
+        layout.toggle_full_size(None);
         assert!(layout.is_full_size());
+        assert_eq!(layout.focused_viewport_id(), Some(SceneId(0)));
         assert!(!layout.is_bottom_panel_showing());
         assert!(!layout.is_tab_showing(&EditorTab::Hierarchy));
         assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
@@ -1296,10 +1305,25 @@ mod tests {
         assert!(!layout.is_full_size());
         assert!(layout.is_tab_showing(&EditorTab::Hierarchy));
 
-        layout.toggle_full_size();
+        layout.toggle_full_size(None);
         layout.toggle_bottom_panel();
         assert!(!layout.is_full_size());
         assert!(layout.is_bottom_panel_showing(), "it shows, not hides");
+    }
+
+    /// Of two documents side by side, the one that was asked for.
+    #[test]
+    fn full_size_goes_to_the_named_document() {
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::split_h(
+            0.5,
+            DockNode::leaf("viewport:0"),
+            DockNode::tabs(["inspector".to_string(), "viewport:1".to_string()]),
+        );
+        layout.toggle_full_size(Some("viewport:1"));
+        assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(1))));
+        assert!(!layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+        assert_eq!(layout.focused_viewport_id(), Some(SceneId(1)));
     }
 
     #[test]

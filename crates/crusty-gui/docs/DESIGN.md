@@ -62,6 +62,10 @@ One step = adjacent surface in the stack (panel → hover → active).
 | E3    | `elevated` × `popover_alpha` | `stroke_strong` 1px | menus, dropdowns, tooltips, palette |
 | E4    | `elevated` opaque | `stroke_strong` 1px + scrim 45% | modals — always opaque      |
 
+**On the viewport** (tools, View menu button, compass) things float on a picture that can be any
+colour. Each group is an opaque E0 surface with a `stroke` border, so that it reads the same on a
+bright scene and on a dark one.
+
 Translucency is allowed ONLY at E3, is simple alpha (no blur), and is globally tunable /
 disableable via `popover_alpha`.
 

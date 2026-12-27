@@ -10,10 +10,10 @@ use glam::Vec3;
 use super::theme::Palette;
 use super::viewport::EditorCamera;
 
-pub const RADIUS: f32 = 44.0;
-const ARM: f32 = 30.0;
-const BALL: f32 = 8.0;
-const LETTER: f32 = 11.0;
+pub const RADIUS: f32 = 48.0;
+const ARM: f32 = 32.0;
+const BALL: f32 = 10.0;
+const LETTER: f32 = 12.0;
 
 /// One end of an axis.
 struct End {
@@ -64,12 +64,17 @@ fn on_screen(camera: &EditorCamera, direction: Vec3) -> (Vec2, f32) {
 }
 
 /// Draw the compass around `center`. Returns the side to look from when one
-/// was clicked; `enabled` says whether the user may turn the camera.
+/// was clicked; `enabled` says whether the user may turn the camera. If not, it
+/// only tells directions, without the ends that are there to be clicked.
 pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera, enabled: bool) -> Option<Vec3> {
     let mut picked = None;
     ui.named("compass", |ui| {
-        let backdrop = ui.style().palette.window.with_alpha(0.45);
-        ui.painter().circle_filled(center, RADIUS, backdrop);
+        let style = ui.style();
+        ui.painter()
+            .circle_filled(center, RADIUS, style.palette.window);
+        let edge = style.metrics.border;
+        ui.painter()
+            .circle_stroke(center, RADIUS, edge, style.palette.stroke);
 
         let mut ends = ENDS.map(|end| {
             let (flat, away) = on_screen(camera, end.axis);
@@ -82,26 +87,32 @@ pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera, enabled: bool) 
             ui.painter().line_segment(center, *at, 2.0, end.color());
         }
         for (i, (end, at, _)) in ends.iter().enumerate() {
+            if end.letter.is_empty() && !enabled {
+                continue;
+            }
             // Nothing to click where a nearer end is in the way.
             let covered = ends[i + 1..].iter().any(|(_, nearer, _)| {
                 let gap = *nearer - *at;
                 gap.x.hypot(gap.y) < BALL
             });
-            if show_end(ui, end, *at, enabled && !covered) {
-                // From where the camera already is, go to the other side.
-                let there = camera.forward().dot(end.axis) < -0.999;
-                picked = Some(if there { -end.axis } else { end.axis });
+            // From where the camera already is, go to the other side.
+            let there = camera.forward().dot(end.axis) < -0.999;
+            let to = if there { -end.axis } else { end.axis };
+            if show_end(ui, end, *at, to, enabled && !covered) {
+                picked = Some(to);
             }
         }
     });
     picked
 }
 
-/// Returns whether it was clicked.
-fn show_end(ui: &mut Ui, end: &End, at: Pos2, enabled: bool) -> bool {
+/// The end of an axis, a click on which goes to the side `to`. Returns whether
+/// it was clicked.
+fn show_end(ui: &mut Ui, end: &End, at: Pos2, to: Vec3, enabled: bool) -> bool {
     let color = end.color();
     let rect = Rect::from_center_size(at, Vec2::new(BALL * 2.0, BALL * 2.0));
-    let tooltip = format!("Look from the {}", end.side);
+    let side = ENDS.iter().find(|end| end.axis == to).map(|end| end.side);
+    let tooltip = format!("Look from the {}", side.unwrap_or_default());
     let resp = enabled.then(|| {
         let id = ui.alloc_id(end.name);
         ui.name_next(end.name);
@@ -118,7 +129,7 @@ fn show_end(ui: &mut Ui, end: &End, at: Pos2, enabled: bool) -> bool {
         let fill = if hovered {
             bright
         } else {
-            color.with_alpha(0.35)
+            mix(ink, color, 0.35)
         };
         painter.circle_filled(at, BALL * 0.7, fill);
         painter.circle_stroke(at, BALL * 0.7, 1.0, color);
@@ -132,6 +143,16 @@ fn show_end(ui: &mut Ui, end: &End, at: Pos2, enabled: bool) -> bool {
         show_tooltip_for(ui, rect, &tooltip);
     }
     resp.is_some_and(|r| r.clicked)
+}
+
+fn mix(from: Color, to: Color, amount: f32) -> Color {
+    let channel = |from: f32, to: f32| from + (to - from) * amount;
+    Color::rgba(
+        channel(from.r, to.r),
+        channel(from.g, to.g),
+        channel(from.b, to.b),
+        1.0,
+    )
 }
 
 #[cfg(test)]

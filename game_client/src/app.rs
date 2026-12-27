@@ -138,7 +138,7 @@ pub struct CoreApp {
 }
 
 pub struct CollisionDebugCache {
-    key: (u64, bool, bool),
+    key: (SceneId, u64, bool, bool),
     lines: Option<(
         vulkano::buffer::Subbuffer<[rust_engine::engine::debug_draw::DebugLineVertex]>,
         u32,
@@ -158,6 +158,8 @@ pub struct ViewportState {
     pub gizmo_handler: GizmoHandler,
     pub grid_visible: bool,
     pub hovered: bool,
+    /// See `ViewportPanelCtx::press_is_elsewhere`.
+    pub press_is_elsewhere: bool,
     pub rect: rust_engine::engine::editor::dock_crusty::Rect,
     pub cursor_locked: bool,
     pub drag_start_cursor_pos: Option<(f32, f32)>,
@@ -990,6 +992,7 @@ impl App {
                 gizmo_handler: GizmoHandler::new(),
                 grid_visible: true,
                 hovered: false,
+                press_is_elsewhere: false,
                 // ZERO stands in for "not yet laid out"; the viewport panel
                 // overwrites this on its first frame.
                 rect: rust_engine::engine::editor::dock_crusty::Rect::ZERO,
@@ -1752,7 +1755,10 @@ impl App {
             EditorAction::ToggleBottomPanel => {
                 self.editor.ui.crusty_dock.toggle_bottom_panel();
             }
-            EditorAction::ToggleFullSize => self.editor.ui.crusty_dock.toggle_full_size(),
+            EditorAction::ToggleFullSize => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.toggle_full_size(document);
+            }
             EditorAction::ResetLayoutToDefault => {
                 self.editor.ui.crusty_dock.reset();
                 let _ = self.editor.ui.crusty_dock.save_to_default();
@@ -1835,6 +1841,10 @@ impl App {
             EditorAction::ToggleGrid => {
                 self.editor.viewport.grid_visible = !self.editor.viewport.grid_visible;
                 self.editor.viewport.settings.grid_visible = self.editor.viewport.grid_visible;
+            }
+            EditorAction::ToggleCollision => {
+                let shown = &mut self.editor.viewport.settings.collision_visible;
+                *shown = !*shown;
             }
             EditorAction::ToggleGizmos => {
                 let settings = &mut self.editor.viewport.settings;
@@ -2271,8 +2281,20 @@ impl App {
     /// Input from the window or from a replay: the UI first, then the
     /// hotkeys that act at once, then the `InputManager` the frame reads.
     pub fn handle_input(&mut self, input: &HostInput) {
+        // While the game has the mouse, its hidden pointer is still somewhere
+        // over the editor, and must not click there.
         #[cfg(feature = "editor")]
-        self.crusty_gui.handle_input(input);
+        {
+            let clicks = matches!(
+                input,
+                HostInput::MouseButton { pressed: true, .. } | HostInput::Wheel(_)
+            );
+            let game_has_mouse =
+                self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released;
+            if !(clicks && game_has_mouse) {
+                self.crusty_gui.handle_input(input);
+            }
+        }
 
         match input {
             HostInput::Key {
@@ -2761,6 +2783,7 @@ impl App {
             // a full world) — cache the uploaded GPU buffer and rebuild only
             // when the chunk contents or toggles change.
             let key = (
+                self.editor.scene.registry.active_id,
                 collision.generation(),
                 shows.collision_visible,
                 collision.debug_draw_grid,
@@ -3763,6 +3786,7 @@ impl App {
             rust_engine::engine::editor::graph_editor::GraphOpenRequest,
         > = None;
         let mut viewport_action = ViewportAction::default();
+        let mut viewport_tab = None;
         // Set by a graph toolbar's "Clear trace"; applied after the UI, where
         // the world is reachable (GS-3).
         let mut graph_clear_trace: Option<String> = None;
@@ -4168,6 +4192,11 @@ impl App {
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let full_size = crusty_dock.is_full_size();
+            let focused_document = self.focused_document.clone();
+            // Its debugger has keys of its own, F11 to resume among them.
+            let graph_takes_keys = graph_exec
+                .iter()
+                .any(|(key, viz)| viz.paused.is_some() && focused_graph_key.as_ref() == Some(key));
             let can_show_wireframe = self.core.renderer.gpu.caps.fill_mode_non_solid;
             // While the game has the mouse, it has the keys too.
             let game_has_keys =
@@ -4201,10 +4230,11 @@ impl App {
                     crusty_dock.toggle_bottom_panel();
                 }
                 if keys_are_free
+                    && !graph_takes_keys
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE)
                 {
-                    crusty_dock.toggle_full_size();
+                    crusty_dock.toggle_full_size(focused_document.as_deref());
                 }
                 crusty_menu_action = menu_bar_panel(
                     ui,
@@ -4227,6 +4257,7 @@ impl App {
                         plugin_panels: &plugin_panel_entries,
                         bottom_panel_key: bottom_panel_key.clone(),
                         full_size_key: full_size_key.clone(),
+                        focused_document: focused_document.as_deref(),
                     },
                 );
                 let toolbar_action = main_toolbar(
@@ -4339,6 +4370,7 @@ impl App {
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
                                 Some(EditorTab::Viewport(id)) if id == active_scene_id => {
+                                    viewport_tab = Some(tab.to_string());
                                     viewport_action = viewport_panel(
                                         ui,
                                         rect,
@@ -4347,6 +4379,8 @@ impl App {
                                             viewport_size: &mut vp.size,
                                             viewport_rect: &mut vp.rect,
                                             viewport_hovered: &mut vp.hovered,
+                                            press_is_elsewhere: &mut vp.press_is_elsewhere,
+                                            game_has_keys,
                                             settings: &mut vp.settings,
                                             gizmo: &mut vp.gizmo_handler,
                                             grid_visible: &mut vp.grid_visible,
@@ -4726,7 +4760,8 @@ impl App {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
                 }
                 if viewport_action.toggle_full_size {
-                    crusty_dock.toggle_full_size();
+                    let tab = viewport_tab.as_deref().or(focused_document.as_deref());
+                    crusty_dock.toggle_full_size(tab);
                 }
                 let hidden = toggled && !crusty_dock.is_bottom_panel_showing();
                 if hidden || crusty_dock.is_full_size() != full_size {

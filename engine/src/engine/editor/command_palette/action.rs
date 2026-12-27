@@ -59,6 +59,7 @@ pub enum EditorAction {
     ToggleWireframe,
     ToggleGrid,
     ToggleGizmos,
+    ToggleCollision,
 
     // --- Asset ---
     ReimportSelected,

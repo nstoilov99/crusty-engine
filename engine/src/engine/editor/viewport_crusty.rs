@@ -5,13 +5,12 @@
 use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, DragValue, Label, Popup, Radio, SelectableValue,
-};
+use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
 use super::icons::{own_colors, paint_icon};
 use super::viewport::{
@@ -67,6 +66,11 @@ pub struct ViewportPanelCtx<'a> {
     pub full_size: bool,
     /// The chord that switches `full_size`.
     pub full_size_key: Option<&'a str>,
+    /// The game has the mouse and the keys, so none of them are for the tools.
+    pub game_has_keys: bool,
+    /// Kept between frames: the buttons that are down now went down on
+    /// something else than the scene.
+    pub press_is_elsewhere: &'a mut bool,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -115,16 +119,18 @@ pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) -> Vie
 }
 
 /// Where the things that float on the picture are. What does not fit beside
-/// the rest is left out: the snap values and the camera speed are in the
-/// preferences too.
+/// the rest is left out, the camera speed first and the View menu last: all of
+/// it is in the preferences, on a key or in the command palette too.
 struct Overlay {
     tools: Rect,
     snap: Option<Rect>,
-    view: Rect,
+    view: Option<Rect>,
     speed: Option<Rect>,
     full_size: Rect,
     /// Its centre.
     compass: Option<Pos2>,
+    /// Where the dock takes the pointer while the tab strip is hidden.
+    show_tabs: Option<Rect>,
 }
 
 impl Overlay {
@@ -137,7 +143,7 @@ impl Overlay {
         let full_w = padded(BUTTON_W);
 
         let left = image.min.x + if strip_hidden { 16.0 } else { MARGIN };
-        let mut room = image.max.x - MARGIN - left - tools_w - view_w - full_w - 2.0 * GROUP_GAP;
+        let mut room = image.max.x - MARGIN - left - tools_w - full_w - GROUP_GAP;
         let mut fits = |w: f32| {
             let yes = room >= w + GROUP_GAP;
             if yes {
@@ -145,7 +151,7 @@ impl Overlay {
             }
             yes
         };
-        let (snap_fits, speed_fits) = (fits(snap_w), fits(speed_w));
+        let (view_fits, snap_fits, speed_fits) = (fits(view_w), fits(snap_w), fits(speed_w));
 
         let top = image.min.y + MARGIN;
         let group = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, GROUP_H));
@@ -155,15 +161,15 @@ impl Overlay {
         if let Some(snap) = snap {
             x = snap.max.x + GROUP_GAP;
         }
-        let view = group(x, view_w);
-        // In a panel too narrow for all, it is cut off rather than on top.
-        let full_x = (image.max.x - MARGIN - full_w).max(view.max.x + GROUP_GAP);
-        let full_size = group(full_x, full_w);
+        let view = view_fits.then(|| group(x, view_w));
+        let full_size = group(image.max.x - MARGIN - full_w, full_w);
         let speed = speed_fits.then(|| group(full_size.min.x - GROUP_GAP - speed_w, speed_w));
 
         let reach = viewport_compass::RADIUS + MARGIN;
         let compass_fits = image.width() > 4.0 * reach && image.height() > 4.0 * reach;
         let compass = compass_fits.then(|| Pos2::new(image.max.x - reach, image.max.y - reach));
+        let corner = Vec2::splat(SHOW_TABS_CORNER);
+        let show_tabs = strip_hidden.then(|| Rect::from_min_size(image.min, corner));
         Self {
             tools,
             snap,
@@ -171,17 +177,21 @@ impl Overlay {
             speed,
             full_size,
             compass,
+            show_tabs,
         }
     }
 
     /// Whether the pointer at `at` is on one of them, and not on the picture.
     fn covers(&self, at: Pos2) -> bool {
-        let groups = [Some(self.tools), self.snap, Some(self.view), self.speed];
+        let groups = [self.snap, self.view, self.speed, self.show_tabs];
         let on_compass = self.compass.is_some_and(|center| {
             let from = at - center;
             from.x.hypot(from.y) < viewport_compass::RADIUS
         });
-        let mut groups = groups.into_iter().flatten().chain([self.full_size]);
+        let mut groups = groups
+            .into_iter()
+            .flatten()
+            .chain([self.tools, self.full_size]);
         on_compass || groups.any(|group| group.contains(at))
     }
 }
@@ -224,11 +234,20 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
     let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at));
-    *ctx.viewport_hovered = hovered;
+    // A press or a wheel turn that closed a menu is used up, and buttons that
+    // went down elsewhere are not the camera's when the pointer comes here.
+    let used_up = ui.ctx().modal_any_dismissed();
+    let input = &ui.ctx().input;
+    if !(input.pointer_down || input.right_down || input.middle_down) {
+        *ctx.press_is_elsewhere = false;
+    } else if !input.button_presses.is_empty() || used_up {
+        *ctx.press_is_elsewhere |= !hovered || used_up;
+    }
+    *ctx.viewport_hovered = hovered && !used_up && !*ctx.press_is_elsewhere;
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    if in_panel && !camera_dragging {
+    if in_panel && !camera_dragging && !ctx.game_has_keys {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -262,7 +281,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
     ctx.gizmo.snapping_enabled = ctx.settings.current_snap_enabled();
     *ctx.grid_visible = ctx.settings.grid_visible;
 
-    let handles = ctx.settings.gizmos_visible && ctx.gizmo.should_show_gizmo();
+    // Hidden during a drag, the handles stay until it is over.
+    let wanted = ctx.settings.gizmos_visible || ctx.gizmo.is_dragging();
+    let handles = wanted && ctx.gizmo.should_show_gizmo();
     if ctx.play_mode == PlayMode::Edit && handles {
         if let Some(entity) = ctx.selected {
             let view = ctx.camera.view_matrix();
@@ -407,13 +428,9 @@ fn draw_overlay(
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, 1.0, settings, icons);
     }
-    view_menu(
-        ui,
-        overlay.view,
-        view_button,
-        settings,
-        ctx.can_show_wireframe,
-    );
+    if let Some(rect) = overlay.view {
+        view_menu(ui, rect, view_button, settings, ctx.can_show_wireframe);
+    }
     if let Some(rect) = overlay.speed {
         let icon = icons.get("camera-speed").copied();
         let at = group(ui, rect);
@@ -425,9 +442,9 @@ fn draw_overlay(
     let tooltip = format!(
         "{}{}",
         if ctx.full_size {
-            "Bring the other panels back"
+            "Leave full size"
         } else {
-            "Fill the window with this view"
+            "Full size"
         },
         key.unwrap_or_default()
     );
@@ -494,8 +511,8 @@ fn placeholder(ui: &mut Ui, rect: Rect, s: f32) {
 /// The background of a group of tools. Returns where its first button goes.
 fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
     let style = ui.style();
-    let fill = style.palette.window.with_alpha(0.85);
-    ui.painter().rect_filled(rect, style.rounding.widget, fill);
+    ui.painter()
+        .rect_filled(rect, style.rounding.widget, style.palette.window);
     ui.painter()
         .rect_stroke(rect, style.rounding.widget, 1.0, style.palette.stroke);
     Pos2::new(rect.min.x + GROUP_PAD, rect.min.y + GROUP_PAD)
@@ -639,7 +656,7 @@ fn view_button(icons: &HashMap<String, TextureId>) -> Button {
         .caret()
         .ghost()
         .takes_focus(false)
-        .tooltip("What this view shows")
+        .tooltip("Shading, and what is drawn over the scene")
 }
 
 /// The View button and its menu: how the scene is drawn, and what is drawn
@@ -659,18 +676,14 @@ fn view_menu(
     popup(ui, id, button.rect, 150.0, button.clicked, |ui| {
         ui.named("view menu", |ui| {
             ui.menu_group_header("Shading");
-            Radio::new(&mut settings.shading, Shading::Lit, "Lit").show(ui);
+            ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
             if can_show_wireframe {
-                Radio::new(&mut settings.shading, Shading::Wireframe, "Wireframe").show(ui);
+                ui.menu_radio("Wireframe", &mut settings.shading, Shading::Wireframe);
             }
             ui.menu_group_header("Show");
-            for (shown, label) in [
-                (&mut settings.grid_visible, "Grid (G)"),
-                (&mut settings.gizmos_visible, "Gizmos"),
-                (&mut settings.collision_visible, "Collision"),
-            ] {
-                Checkbox::new(shown, label).show(ui);
-            }
+            ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);
+            ui.menu_check("Gizmos", None, &mut settings.gizmos_visible);
+            ui.menu_check("Collision", None, &mut settings.collision_visible);
         });
     });
 }
@@ -1087,5 +1100,33 @@ fn format_snap_value(value: f32) -> String {
             .to_string()
     } else {
         format!("{}", value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever the width, nothing lies on top of something else, and full
+    /// size is there.
+    #[test]
+    fn the_tools_fit_beside_each_other_or_are_left_out() {
+        for width in 230..900 {
+            let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
+            let overlay = Overlay::new(image, false, 78.0);
+            let groups = [
+                Some(overlay.tools),
+                overlay.snap,
+                overlay.view,
+                overlay.speed,
+                Some(overlay.full_size),
+            ];
+            let groups: Vec<_> = groups.into_iter().flatten().collect();
+            for pair in groups.windows(2) {
+                assert!(pair[0].max.x + GROUP_GAP <= pair[1].min.x, "at {width}");
+            }
+            assert!(overlay.full_size.max.x <= image.max.x);
+            assert!(width < 600 || groups.len() == 5, "at {width}");
+        }
     }
 }
