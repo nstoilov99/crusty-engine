@@ -171,23 +171,48 @@ impl Button {
         self
     }
 
-    pub fn show(self, ui: &mut Ui) -> Response {
+    /// The size `show` takes when no rect is given: icon, label and caret
+    /// with the style's padding, or `min_size`/`exact_size` when set. For a
+    /// host that places its buttons itself (`at`) and sizes the row to them.
+    pub fn desired_size(&self, ui: &mut Ui) -> Vec2 {
+        self.measure(ui).size
+    }
+
+    fn measure(&self, ui: &mut Ui) -> Measured {
         let style = ui.style();
         let font_size = self.size.unwrap_or(style.fonts.body);
-        let id = ui.alloc_id(&self.text);
-
-        let text_size = ui.text_mut().measure(&self.text, font_size, None);
+        let text = ui.text_mut().measure(&self.text, font_size, None);
         let icon_w = match (self.icon, self.text.is_empty()) {
             (None, _) => 0.0,
             (Some(_), true) => ICON,
             (Some(_), false) => ICON + ICON_GAP,
         };
-        let content_w = icon_w + text_size.x + if self.caret { CARET } else { 0.0 };
+        let content_w = icon_w + text.x + if self.caret { CARET } else { 0.0 };
         let min = self.min_size.unwrap_or(Vec2::ZERO);
-        let button_size = self.exact_size.unwrap_or(Vec2::new(
+        let size = self.exact_size.unwrap_or(Vec2::new(
             (content_w + style.spacing.button_padding.x * 2.0).max(min.x),
-            (text_size.y + style.spacing.button_padding.y * 2.0).max(min.y),
+            (text.y + style.spacing.button_padding.y * 2.0).max(min.y),
         ));
+        Measured {
+            font_size,
+            text,
+            icon_w,
+            content_w,
+            size,
+        }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let style = ui.style();
+        let id = ui.alloc_id(&self.text);
+
+        let Measured {
+            font_size,
+            text: text_size,
+            icon_w,
+            content_w,
+            size: button_size,
+        } = self.measure(ui);
         let rect = self.rect.unwrap_or_else(|| ui.allocate(button_size));
 
         let pointed_at = ui.contains_pointer(rect);
@@ -404,6 +429,15 @@ impl Button {
             press_anim,
         }
     }
+}
+
+/// What a button's content measures, and the rect that fits it.
+struct Measured {
+    font_size: f32,
+    text: Vec2,
+    icon_w: f32,
+    content_w: f32,
+    size: Vec2,
 }
 
 pub(crate) fn lighten(c: Color, amt: f32) -> Color {

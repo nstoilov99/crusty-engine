@@ -28,7 +28,7 @@ pub const HEIGHT: f32 = 36.0;
 const BUTTON_H: f32 = 26.0;
 const ICON_BUTTON_W: f32 = 28.0;
 const CARET_W: f32 = 20.0;
-const PAD: f32 = 10.0;
+/// Edge of the search field's icon.
 const ICON: f32 = 16.0;
 const GAP: f32 = 4.0;
 const MARGIN: f32 = 8.0;
@@ -82,11 +82,9 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let top = bar.center().y - BUTTON_H * 0.5;
     let slot = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON_H));
 
-    // ── left
-    let save = slot(bar.min.x + MARGIN, labelled_width(ui, "Save"));
-    save_button(ui, save, &ctx, action);
-    let add = slot(save.max.x + GAP, labelled_width(ui, "Add") + PAD);
-    add_menu(ui, add, &ctx, action);
+    // ── left. Save and Add are as wide as their label.
+    let save = save_button(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
+    let add = add_menu(ui, Pos2::new(save.max.x + GAP, top), &ctx, action);
 
     // ── middle. In a narrow window it gives way to the left group.
     let transport_w = PLAY_W + CARET_W + 2.0 * (GAP + ICON_BUTTON_W);
@@ -133,28 +131,31 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     }
 }
 
-fn save_button(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuAction) {
+/// Returns the rect it took.
+fn save_button(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
     let save = &ctx.save;
     let tooltip = match save.blocked {
         Some(reason) => format!("Save {}: {reason}", save.name),
         None => format!("Save {} (Ctrl+S)", save.name),
     };
     let icon = if save.unsaved { "save-changes" } else { "save" };
-    ui.name_next("save");
-    let button = toolbar_button(rect, ctx.icons.get(icon), "Save")
+    let button = toolbar_button(ctx.icons.get(icon), "Save")
         .ghost()
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);
-    if button.show(ui).clicked {
+    let rect = fit(ui, &button, min);
+    ui.name_next("save");
+    if button.at(rect).show(ui).clicked {
         *action = MenuAction::Save;
     }
+    rect
 }
 
-fn add_menu(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuAction) {
+/// Returns the rect its button took.
+fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
     let editing = ctx.play_mode == PlayMode::Edit;
     let popup = ui.alloc_id("add_popup");
-    ui.name_next("add");
-    let button = toolbar_button(rect, ctx.icons.get("add"), "Add")
+    let button = toolbar_button(ctx.icons.get("add"), "Add")
         .ghost()
         .caret()
         .enabled(editing)
@@ -163,7 +164,9 @@ fn add_menu(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuActi
         } else {
             "Add: stop play mode first"
         });
-    if button.show(ui).clicked {
+    let rect = fit(ui, &button, min);
+    ui.name_next("add");
+    if button.at(rect).show(ui).clicked {
         Popup::toggle(ui, popup);
     }
     ui.named("add", |ui| {
@@ -209,6 +212,7 @@ fn add_menu(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuActi
             });
         });
     });
+    rect
 }
 
 fn transport(ui: &mut Ui, slots: [Rect; 3], ctx: &MainToolbarCtx, action: &mut MenuAction) {
@@ -227,17 +231,20 @@ fn transport(ui: &mut Ui, slots: [Rect; 3], ctx: &MainToolbarCtx, action: &mut M
         PlayMode::Paused => ("Resume", "Resume (F6)", MenuAction::Resume),
     };
     let enabled = mode != PlayMode::Playing;
-    let mut button = toolbar_button(play, ctx.icons.get("play"), label)
+    let mut button = toolbar_button(ctx.icons.get("play"), label)
+        .at(play)
         .primary()
         .tooltip(tooltip);
-    // On the accent fill the icon takes the label's colour, not its own green.
+    // Enabled, the icon takes the label's colour on the accent fill, which is
+    // what Button does by default. Disabled, it goes grey like Pause and Stop.
     if !enabled {
         button = button.icon_tint(own_colors(true));
     }
     show(ui, "play", button, enabled, does);
 
     let enabled = mode == PlayMode::Playing;
-    let button = toolbar_button(pause, ctx.icons.get("pause"), "")
+    let button = toolbar_button(ctx.icons.get("pause"), "")
+        .at(pause)
         .ghost()
         .icon_tint(own_colors(!enabled))
         .tooltip(match mode {
@@ -248,7 +255,8 @@ fn transport(ui: &mut Ui, slots: [Rect; 3], ctx: &MainToolbarCtx, action: &mut M
     show(ui, "pause", button, enabled, MenuAction::Pause);
 
     let enabled = mode != PlayMode::Edit;
-    let button = toolbar_button(stop, ctx.icons.get("stop"), "")
+    let button = toolbar_button(ctx.icons.get("stop"), "")
+        .at(stop)
         .ghost()
         .icon_tint(own_colors(!enabled))
         .tooltip(match mode {
@@ -269,7 +277,8 @@ fn play_options(
 ) {
     let popup = ui.alloc_id("play_settings_popup");
     ui.name_next("play settings");
-    let button = toolbar_button(rect, icons.get("caret-down"), "")
+    let button = toolbar_button(icons.get("caret-down"), "")
+        .at(rect)
         .ghost()
         .tooltip("Play settings");
     if button.show(ui).clicked {
@@ -380,15 +389,12 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
 
 /// A button of the strip. It leaves the keyboard alone: after a click on Save,
 /// Ctrl+Z must still undo.
-fn toolbar_button(rect: Rect, icon: Option<&TextureId>, label: &str) -> Button {
-    Button::new(label)
-        .at(rect)
-        .icon(icon.copied())
-        .takes_focus(false)
+fn toolbar_button(icon: Option<&TextureId>, label: &str) -> Button {
+    Button::new(label).icon(icon.copied()).takes_focus(false)
 }
 
-/// Width of a button with an icon and `label`.
-fn labelled_width(ui: &mut Ui, label: &str) -> f32 {
-    let size = ui.style().fonts.body;
-    PAD * 2.0 + ICON + 6.0 + ui.painter().measure_text(label, size, None).x
+/// The rect for `button` at `min`: as wide as the button wants, as high as
+/// the strip's row.
+fn fit(ui: &mut Ui, button: &Button, min: Pos2) -> Rect {
+    Rect::from_min_size(min, Vec2::new(button.desired_size(ui).x, BUTTON_H))
 }
