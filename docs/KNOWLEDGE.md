@@ -1389,8 +1389,9 @@ pub struct EntityRef {
   channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
 - **The occlusion view computes occlusion** even when the settings have it off. The
   lit picture is then not computed at all, so do not take timings with a view on.
-- **A new view** is a variant with an entry in `DebugView::ALL`, a case in the shader, a
-  key and a palette command. One of a new target also needs that target in
+- **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
+  palette commands come from the list), a case in the shader and a key in
+  `input_handler::handle_debug_views`. One of a new target also needs that target in
   `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph.
 
 ## Build Directory Gotchas (M12.2)

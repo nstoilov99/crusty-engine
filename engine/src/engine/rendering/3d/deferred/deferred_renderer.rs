@@ -2952,7 +2952,7 @@ mod tests {
             [thing(floor, wide), thing(a_box, box_at(y))]
         };
         stage.settings.exposure_mode = ExposureMode::Auto;
-        let views = DebugView::ALL.map(|(view, _)| view);
+        let views = DebugView::ALL.map(|(view, _, _)| view);
         let pictures = views.map(|view| {
             stage.debug_view = view;
             stage.renderer.forget_last_frame();
