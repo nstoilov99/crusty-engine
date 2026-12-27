@@ -11,6 +11,8 @@
 //! With the plugin off, a `GraphRunner` is inert: it round-trips through the
 //! scene, the inspector says so, and nothing ticks.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "graph-scripting")]
@@ -84,28 +86,61 @@ impl GraphRunner {
 /// Attaches a `.claw` script to an entity. Config only, on the same terms as
 /// [`GraphRunner`]: it loads, saves and shows whether or not scripts are
 /// compiled in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Read and changed through functions, so that the runner need not look at
+/// every script every frame to find the one that changed.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClawScript {
-    /// Content-relative, e.g. `scripts/Door.claw`.
-    pub script: String,
-    pub enabled: bool,
+    script: String,
+    enabled: bool,
+    gone: Gone,
+}
+
+/// Raised whenever any [`ClawScript`] may have changed.
+static CLAW_SCRIPT_CHANGES: AtomicU32 = AtomicU32::new(0);
+
+/// How often that was, to see whether there is something new.
+#[cfg(feature = "claw")]
+fn claw_script_changes() -> u32 {
+    CLAW_SCRIPT_CHANGES.load(Ordering::Relaxed)
+}
+
+/// Also notices a component that is replaced as a whole: the old one is dropped.
+#[derive(Debug, Clone, PartialEq)]
+struct Gone;
+impl Drop for Gone {
+    fn drop(&mut self) {
+        CLAW_SCRIPT_CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 impl Default for ClawScript {
     fn default() -> Self {
-        Self {
-            script: String::new(),
-            enabled: true,
-        }
+        Self::new("", true)
     }
 }
 
 impl ClawScript {
-    pub fn new(script: &str) -> Self {
+    pub fn new(script: &str, enabled: bool) -> Self {
         Self {
             script: normalize_graph_path(script),
-            enabled: true,
+            enabled,
+            gone: Gone,
         }
+    }
+
+    /// Content-relative, e.g. `scripts/Door.claw`.
+    pub fn script(&self) -> &str {
+        &self.script
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Another script, or on and off.
+    pub fn set(&mut self, script: &str, enabled: bool) {
+        *self = Self::new(script, enabled);
     }
 
     pub fn is_runnable(&self) -> bool {

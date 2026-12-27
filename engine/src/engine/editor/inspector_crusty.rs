@@ -2007,6 +2007,7 @@ fn edit_claw_script(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool)
     let Ok(mut script) = world.get::<&mut crate::engine::scripting::ClawScript>(entity) else {
         return false;
     };
+    let (mut path, mut enabled) = (script.script().to_string(), script.enabled());
     component_section(ui, "Claw Script", cat("scripting"), true, |ui| {
         if !cfg!(feature = "claw") {
             ui.label("This build has no Claw scripting - this component is inert.");
@@ -2016,15 +2017,15 @@ fn edit_claw_script(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool)
         property_row(ui, "Script", |ui| {
             let field_bg = ui.style().palette.input;
             let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
-            TextEdit::new(&mut script.script)
+            TextEdit::new(&mut path)
                 .width(w)
                 .fill(field_bg)
                 .show_full(ui);
-            if script.script.contains('\\') {
-                script.script = crate::engine::scripting::normalize_graph_path(&script.script);
-            }
         });
-        checkbox_row(ui, "Enabled", &mut script.enabled);
+        checkbox_row(ui, "Enabled", &mut enabled);
+        if (path.as_str(), enabled) != (script.script(), script.enabled()) {
+            script.set(&path, enabled);
+        }
     })
 }
 

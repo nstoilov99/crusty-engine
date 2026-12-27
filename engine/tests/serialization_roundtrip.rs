@@ -400,16 +400,13 @@ fn claw_script_roundtrip() {
 
     let mut world = hecs::World::new();
     let entity = spawn_named_entity(&mut world, "Door", 0.0, 0.0, 0.0);
-    let script = ClawScript {
-        script: "scripts/Door.claw".into(),
-        enabled: false,
-    };
+    let script = ClawScript::new("scripts/Door.claw", false);
     world.insert_one(entity, script).expect("insert");
     let restored = roundtrip(&world, &[entity]);
     let read = |world: &hecs::World| {
         let mut scripts = world.query::<&ClawScript>();
         let (_, s) = scripts.iter().next().expect("a script");
-        (s.script.clone(), s.enabled)
+        (s.script().to_string(), s.enabled())
     };
     assert_eq!(read(&restored), ("scripts/Door.claw".into(), false));
 

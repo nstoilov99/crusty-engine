@@ -76,7 +76,7 @@ impl Game {
 
     fn spawn(&mut self, name: &str, x: f32, script: &str) -> hecs::Entity {
         let at = Transform::new(Vec3::new(x, 0.0, 0.0));
-        let script = ClawScript::new(&format!("scripts/{script}"));
+        let script = ClawScript::new(&format!("scripts/{script}"), true);
         self.world.spawn((Name(name.into()), at, script))
     }
 
@@ -91,6 +91,17 @@ impl Game {
 
     fn at(&self, e: hecs::Entity) -> Vec3 {
         self.world.get::<&Transform>(e).unwrap().position
+    }
+
+    /// Which of these were marked as moved, by index; takes the marks off.
+    fn marked(&mut self, of: &[hecs::Entity]) -> Vec<usize> {
+        let mut marked = Vec::new();
+        for (i, e) in of.iter().enumerate() {
+            if self.world.remove_one::<TransformDirty>(*e).is_ok() {
+                marked.push(i);
+            }
+        }
+        marked
     }
 
     fn claw(&self) -> &ClawRuntime {
@@ -204,27 +215,47 @@ fn a_script_that_fails_stops_alone_and_a_new_version_restarts_it() {
 }
 
 /// A library does not list who moved while every row does, and a row that has
-/// stopped ends a call. 600 rows are three calls.
+/// stopped ends a call. With 600 rows and room for 256 there are several.
 #[test]
 fn whoever_moved_is_marked_and_nobody_else() {
     const PICKY: &str = "component Picky { void Update(float dt) {
         if (Position.X < 300.0) { Position.Z += 1; }
-        if (Position.X == 100.0 || Position.X == 400.0) { Position.Z += 1; Fail(\"no\"); }
+        if (Position.X == 280.0 || Position.X == 400.0) { Position.Z += 1; Fail(\"no\"); }
     } }";
     let mut game = Game::new("marks", &[("Picky.claw", PICKY)], &[]);
     let all: Vec<_> = (0..600)
         .map(|i| game.spawn("", i as f32, "Picky.claw"))
         .collect();
-    let mut marked = |game: &mut Game| {
-        game.tick(1);
-        let of = |e: &&hecs::Entity| game.world.remove_one::<TransformDirty>(**e).is_ok();
-        let marked: Vec<_> = all.iter().filter(of).copied().collect();
-        marked.iter().map(|e| game.at(*e).x as i32).collect()
-    };
-    let first: Vec<i32> = marked(&mut game);
-    assert_eq!(first, (0..300).chain([400]).collect::<Vec<_>>());
-    let second: Vec<i32> = marked(&mut game);
-    assert_eq!(second, (0..300).filter(|x| *x != 100).collect::<Vec<_>>());
+    game.tick(1);
+    assert_eq!(game.marked(&all), (0..300).chain([400]).collect::<Vec<_>>());
+    game.tick(1);
+    let running: Vec<_> = (0..300).filter(|i| *i != 280).collect();
+    assert_eq!(game.marked(&all), running);
+}
+
+#[test]
+fn scripts_that_take_turns_or_fail_at_the_start_are_marked_right() {
+    let scripts = [
+        (
+            "Mover.claw",
+            "component Mover { void Update(float dt) { Position.X += 1; } }",
+        ),
+        (
+            "Still.claw",
+            "component Still { void Update(float dt) { } }",
+        ),
+        (
+            "Bad.claw",
+            "component Bad { void Start() { Position.X = 5; Fail(\"no\"); } }",
+        ),
+    ];
+    let mut game = Game::new("turns", &scripts, &[]);
+    let all = ["Mover", "Bad", "Mover", "Still", "Still", "Mover", "Bad"]
+        .map(|s| game.spawn(s, 0.0, &format!("{s}.claw")));
+    game.tick(1);
+    assert_eq!(game.marked(&all), [0, 1, 2, 5, 6]);
+    game.tick(1);
+    assert_eq!(game.marked(&all), [0, 2, 5]);
 }
 
 /// Begin Play, then the node, with these values typed into its pins.
@@ -327,6 +358,7 @@ fn of_two_nodes_with_one_name_the_first_is_whole() {
     game.tick(2);
     assert_eq!(graph_error(&game), None);
     assert_eq!(game.at(gate).x, 2.0);
+    assert_eq!(game.marked(&[gate]), [0]);
 }
 
 /// Begin Play, Spawn Prefab, and at once a call on what it spawned.
@@ -381,12 +413,32 @@ fn entities_that_come_and_go_reuse_their_fields_room() {
     }
     assert_eq!(game.at(stays).x, 40.0);
     // Switched off: it stops. On again: it starts over.
-    game.world.get::<&mut ClawScript>(stays).unwrap().enabled = false;
+    let path = "scripts/Count.claw";
+    let set = |game: &mut Game, on| {
+        let mut script = game.world.get::<&mut ClawScript>(stays).unwrap();
+        script.set(path, on);
+    };
+    set(&mut game, false);
     game.tick(3);
     assert_eq!(game.at(stays).x, 40.0);
-    game.world.get::<&mut ClawScript>(stays).unwrap().enabled = true;
+    set(&mut game, true);
     game.tick(3);
     assert_eq!(game.at(stays).x, 3.0);
+    // The same by putting another component in its place, and by taking it off.
+    let put = |game: &mut Game, on| {
+        let script = ClawScript::new(path, on);
+        game.world.insert_one(stays, script).unwrap();
+        game.tick(3);
+        game.at(stays).x
+    };
+    assert_eq!(put(&mut game, false), 3.0);
+    assert_eq!(put(&mut game, true), 3.0);
+    let kept = game.world.remove_one::<ClawScript>(stays).unwrap();
+    game.tick(3);
+    assert_eq!(game.at(stays).x, 3.0);
+    game.world.insert_one(stays, kept).unwrap();
+    game.tick(4);
+    assert_eq!(game.at(stays).x, 4.0);
 }
 
 #[test]

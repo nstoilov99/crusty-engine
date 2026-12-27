@@ -7,6 +7,11 @@
 //! system over a Rust component. Both see the same world size, both report who
 //! moved. They take turns, and the fastest turn of each counts, which is the
 //! one least disturbed by whatever else the machine is doing.
+//!
+//! For Claw that is the whole system with its look for new and changed scripts.
+//! Applying the marks costs both the same and is left out. A script's rows are
+//! marked in one go, which is most of what Claw is ahead by where it is; to
+//! collect the entities first and do that in Rust was slower than one by one.
 
 use std::hint::black_box;
 use std::path::Path;
@@ -102,8 +107,7 @@ struct Door {
     opened: f32,
     home: Vec3,
 }
-/// On its own because the loop below runs out of registers with it inside: 2.6
-/// ns per door on the build server, not 2.4.
+/// On its own: 2.4 ns per door on the build server, 2.6 with it in `door`.
 #[inline(never)]
 fn players(world: &hecs::World) -> Vec<(hecs::Entity, Vec3)> {
     let mut others = world.query::<&Transform>().without::<&Door>();
@@ -224,7 +228,7 @@ fn speed(root: &Path) {
     ];
     for (name, native, rust_world) in cases {
         let mut script_world = world(|w, t, _| {
-            w.spawn((t, ClawScript::new(&format!("scripts/{name}.claw"))));
+            w.spawn((t, ClawScript::new(&format!("scripts/{name}.claw"), true)));
         });
         let mut resources = Resources::new();
         let mut time = Time::new();
@@ -253,6 +257,7 @@ fn speed(root: &Path) {
 
             commands.clear();
             let start = Instant::now();
+            system.prepare(black_box(&script_world), &mut resources, &mut commands);
             system.run(black_box(&script_world), &mut resources, &mut commands);
             best_claw = best_claw.min(start.elapsed());
             black_box(&commands);
@@ -282,7 +287,7 @@ fn reload(root: &Path) {
     let mut system = ClawScriptSystem::default();
     let mut world = hecs::World::new();
     world.spawn((Name("Player".into()), Transform::new(Vec3::ZERO)));
-    let script = ClawScript::new("scripts/Door.claw");
+    let script = ClawScript::new("scripts/Door.claw", true);
     let door = world.spawn((Transform::new(Vec3::ZERO), script));
     let mut height = |resources: &mut Resources| {
         run_system(

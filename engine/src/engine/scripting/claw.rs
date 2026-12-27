@@ -33,7 +33,7 @@ use claw::rt_host::{Batch, Field, Host, Module, Row, Seen, ABI_VERSION, SEEN, ST
 use node_graph_exec::{LogLevel, Value};
 
 use super::log_sink::{GraphLogEntry, GraphLogSink};
-use super::ClawScript;
+use super::{claw_script_changes, ClawScript};
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{Name, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
@@ -522,6 +522,8 @@ fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
 pub struct ClawScriptSystem {
     /// Entities already told that they need a Transform.
     unplaced: HashSet<hecs::Entity>,
+    /// [`claw_script_changes`] when they were last looked at.
+    changes: Option<u32>,
 }
 
 impl System for ClawScriptSystem {
@@ -580,11 +582,20 @@ impl System for ClawScriptSystem {
             }
         }
 
-        // Switched off or pointed at another script while playing.
-        for (entity, (i, script)) in world.query::<(&ClawInstance, Option<&ClawScript>)>().iter() {
-            let path = &rt.scripts[i.0.script as usize].path;
-            if !script.is_some_and(|s| s.is_runnable() && s.script == *path) {
-                commands.remove::<ClawInstance>(entity);
+        // Taken off, switched off or pointed at another script while playing.
+        // Looking at every script costs more than running a small one, so only
+        // after a change.
+        let without = world.query::<()>().with::<&ClawInstance>();
+        for (entity, ()) in without.without::<&ClawScript>().iter() {
+            commands.remove::<ClawInstance>(entity);
+        }
+        let changes = Some(claw_script_changes());
+        if std::mem::replace(&mut self.changes, changes) != changes {
+            for (entity, (i, script)) in world.query::<(&ClawInstance, &ClawScript)>().iter() {
+                let path = &rt.scripts[i.0.script as usize].path;
+                if !(script.is_runnable() && script.script() == path) {
+                    commands.remove::<ClawInstance>(entity);
+                }
             }
         }
 
@@ -601,7 +612,7 @@ impl System for ClawScriptSystem {
                 if self.unplaced.insert(entity) {
                     let why = "will not run: a script needs an entity with a Transform".into();
                     let who = name_of(world, entity);
-                    report(&mut logs, LogLevel::Error, &script.script, &who, why);
+                    report(&mut logs, LogLevel::Error, script.script(), &who, why);
                 }
                 continue;
             }
@@ -621,12 +632,18 @@ impl System for ClawScriptSystem {
                     }
                 }
             }
-            let at = rt.index(&script.script);
+            let at = rt.index(script.script());
             // A build that failed has been reported.
             if let Some(why) = rt.scripts[at].unusable.take() {
                 rt.last_error = Some(why.into());
                 let who = name_of(world, entity);
-                report(&mut logs, LogLevel::Error, &script.script, &who, why.into());
+                report(
+                    &mut logs,
+                    LogLevel::Error,
+                    script.script(),
+                    &who,
+                    why.into(),
+                );
             }
             let Some(library) = rt.scripts[at].library else {
                 continue;
@@ -718,6 +735,7 @@ impl System for ClawScriptSystem {
                     let n = (len - from).min(BLOCK);
                     let ran = (library.0.update)(&batch(rows, n, position.cast(), script, at));
                     mark_moved(rows, ran, &moved[..moved_len], commands);
+                    // Never stand still, whatever a library answers.
                     from += ran.max(1);
                 }
             }
@@ -789,12 +807,14 @@ impl System for ClawScriptSystem {
     }
 }
 
-/// Who of the `ran` rows moved: `moved`, or everybody if that is as many.
+/// Marks who of the `ran` rows moved: `moved`, or all of them if that is as
+/// many.
 ///
 /// # Safety
 /// `rows` leads to `ran` rows that nothing else uses.
 unsafe fn mark_moved(rows: *const Row, ran: usize, moved: &[u64], commands: &mut CommandBuffer) {
-    // Never `DANGLING`, as these come from the rows; skipping would be slower.
+    // Bits that are no entity become one that is in no world, whose mark is
+    // dropped. Skipping them here would be slower.
     let entity = |bits| hecs::Entity::from_bits(bits).unwrap_or(hecs::Entity::DANGLING);
     if moved.len() == ran {
         let rows = std::slice::from_raw_parts(rows, ran);
