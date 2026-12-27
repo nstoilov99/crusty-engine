@@ -178,3 +178,17 @@ fn convert_tobj_mesh(mesh: &tobj::Mesh) -> Result<LoadedMesh, Box<dyn std::error
         skinning: None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Some exporters write a colour with alpha after the position. tobj 4.0.5
+    /// refuses the whole file for it.
+    #[test]
+    fn vertex_colours_with_alpha_do_not_stop_an_import() {
+        let obj = "v 0 0 0 1 0 0 1\nv 1 0 0 0 1 0 1\nv 0 1 0 0 0 1 1\nf 1 2 3\n";
+        let model = load_model_obj_from_bytes(obj.as_bytes(), "colours.obj").unwrap();
+        assert_eq!(model.meshes[0].vertices.len(), 3);
+    }
+}

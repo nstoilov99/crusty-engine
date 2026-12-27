@@ -1,0 +1,18 @@
+# `scripts/check_advisories.sh`: known flaws in dependencies, from rustsec.org.
+[advisories]
+# Unsound: every package. Unmaintained: only our direct dependencies.
+unsound = "all"
+unmaintained = "workspace"
+# `heapless` 0.8, through parry3d and rstar, which uses its binary heap only.
+# It goes with the Rapier upgrade (CRU-102).
+ignore = [
+    { id = "RUSTSEC-2026-0574", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0575", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0576", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0577", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0578", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0579", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0580", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0581", allow = ["rstar@0.12.2"] },
+    { id = "RUSTSEC-2026-0582", allow = ["rstar@0.12.2"] },
+]

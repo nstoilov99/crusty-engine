@@ -109,6 +109,18 @@ mod tests {
         assert_eq!(mgr.cache_size(), 0);
     }
 
+    /// Holds the decoder that Kira's features in `Cargo.toml` choose. The numbers
+    /// are the file's own: 42 frames of 1152 samples.
+    #[test]
+    fn an_mp3_is_decoded_whole() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/sounds/gold.mp3");
+        let sound =
+            StaticSoundData::from_cursor(Cursor::new(std::fs::read(path).unwrap())).unwrap();
+        assert_eq!((sound.sample_rate, sound.frames.len()), (44_100, 48_384));
+        let peak = sound.frames.iter().fold(0.0f32, |m, f| m.max(f.left.abs()));
+        assert!((0.5..1.0).contains(&peak), "peak {peak}");
+    }
+
     #[test]
     fn clear_cache_empties() {
         let mgr = AudioAssetManager::new();
