@@ -25,7 +25,7 @@ After that a position means the same thing everywhere.
 - **X × Y points up, and yet Y is on the right.** glam's formulas do not care,
   but every picture of a right-handed world does. `forward × up` points **left**;
   right is `up × forward` (`camera::right_of`).
-- **Build a view with `camera::view_matrix`.** glam's `look_at_rh` and `look_to_rh`
+- **Build a view with `camera::look_at` or `camera::view_matrix`.** glam's `look_at_rh` and `look_to_rh`
   give a mirrored picture. View space is the usual one (X right, Y up, Z towards
   the viewer), so projections stay right-handed (`perspective_rh`).
 - **A front face is counter-clockwise on the screen, as in glTF.** Computed in the

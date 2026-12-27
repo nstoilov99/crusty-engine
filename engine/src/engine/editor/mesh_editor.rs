@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::engine::camera::view_matrix;
+use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -368,11 +368,7 @@ impl MeshPreviewState {
         let camera_pos = self.camera_position();
         let near = (self.orbit_distance * 0.01).max(0.01);
         let far = self.orbit_distance * 10.0;
-        let view = view_matrix(
-            camera_pos,
-            (self.orbit_target - camera_pos).normalize(),
-            Vec3::Z,
-        );
+        let view = look_at(camera_pos, self.orbit_target, Vec3::Z);
         let mut proj = Mat4::perspective_rh(fov, aspect, near, far);
         // Vulkan NDC Y-flip (clip-space Y is inverted vs OpenGL)
         proj.y_axis.y *= -1.0;

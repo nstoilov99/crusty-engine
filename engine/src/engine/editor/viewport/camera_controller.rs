@@ -9,7 +9,7 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
-use crate::engine::camera::{right_of, scene_projection, view_matrix, CameraView, Shot};
+use crate::engine::camera::{look_at, right_of, scene_projection, CameraView, Shot};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
 
@@ -94,11 +94,7 @@ impl EditorCamera {
 
     /// Creates view matrix (world → camera space)
     pub fn view_matrix(&self) -> Mat4 {
-        view_matrix(
-            self.position,
-            (self.target - self.position).normalize(),
-            self.up,
-        )
+        look_at(self.position, self.target, self.up)
     }
 
     /// Camera → clip space, as [`scene_projection`] has it: Y down, depth 1 at

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::engine::camera::view_matrix;
+use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
@@ -446,7 +446,7 @@ fn compute_camera_matrices(center: Vec3, radius: f32) -> (Mat4, Mat4) {
     let near = distance * 0.01;
     let far = distance * 10.0;
 
-    let view = view_matrix(camera_pos, (center - camera_pos).normalize(), Vec3::Z);
+    let view = look_at(camera_pos, center, Vec3::Z);
     let proj = Mat4::perspective_rh(fov, 1.0, near, far);
 
     (view, proj)

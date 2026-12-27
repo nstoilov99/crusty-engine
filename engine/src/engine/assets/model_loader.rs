@@ -179,15 +179,8 @@ impl Model {
     /// The order of the indices stays: a mirrored mesh in a mirrored world
     /// looks the same on screen, with the same faces to the front.
     pub(crate) fn change_basis(&mut self, basis: Mat3) {
-        let handedness = basis.determinant();
         for mesh in &mut self.meshes {
-            for v in &mut mesh.vertices {
-                v.position = (basis * Vec3::from(v.position)).into();
-                v.normal = (basis * Vec3::from(v.normal)).into();
-                let [x, y, z, w] = v.tangent;
-                let tangent = basis * Vec3::new(x, y, z);
-                v.tangent = tangent.extend(w * handedness).into();
-            }
+            change_vertex_basis(&mut mesh.vertices, basis);
             mesh.center = basis * mesh.center;
             let (a, b) = (basis * mesh.aabb_min, basis * mesh.aabb_max);
             (mesh.aabb_min, mesh.aabb_max) = (a.min(b), a.max(b));
@@ -412,7 +405,23 @@ pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> 
 /// engine changes axes is a model on its way in.
 ///
 /// It mirrors: the source is right-handed and the game's axes are left-handed.
-pub(crate) const FROM_Y_UP: Mat3 = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::NEG_X);
+pub const FROM_Y_UP: Mat3 = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::NEG_X);
+
+/// Where a character faces whose source file has +Z in front, which is how
+/// glTF and Mixamo files come.
+pub const MODEL_FRONT: Vec3 = Vec3::NEG_X;
+
+/// [`Model::change_basis`] for vertices alone.
+pub fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
+    let handedness = basis.determinant();
+    for v in vertices {
+        v.position = (basis * Vec3::from(v.position)).into();
+        v.normal = (basis * Vec3::from(v.normal)).into();
+        let [x, y, z, w] = v.tangent;
+        let tangent = basis * Vec3::new(x, y, z);
+        v.tangent = tangent.extend(w * handedness).into();
+    }
+}
 
 // ──────────────────────────────────────────────────────────────
 // Format dispatch — single source of truth
@@ -459,6 +468,11 @@ pub fn load_model_from_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_front_of_a_model_is_the_files_z() {
+        assert_eq!(FROM_Y_UP * Vec3::Z, MODEL_FRONT);
+    }
 
     /// A posed vertex and its bitangent come out the same, whether the pose is
     /// applied before or after the change of axes.

@@ -1,4 +1,4 @@
-use super::{right_of, scene_projection, view_matrix, CameraView, Shot};
+use super::{look_at, right_of, scene_projection, CameraView, Shot};
 use crate::engine::math::Frustum;
 use glam::{Mat4, Vec2, Vec3};
 
@@ -36,11 +36,7 @@ impl Camera3D {
 
     /// Creates view matrix (world → camera space)
     pub fn view_matrix(&self) -> Mat4 {
-        view_matrix(
-            self.position,
-            (self.target - self.position).normalize(),
-            self.up,
-        )
+        look_at(self.position, self.target, self.up)
     }
 
     /// Camera → clip space, as [`scene_projection`] has it: Y down, depth 1 at

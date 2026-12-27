@@ -208,7 +208,7 @@ pub const IK_WEIGHT_PARAM_PROP: &str = "weight_param";
 pub const IK_AXIS_X_PROP: &str = "axis_x";
 pub const IK_AXIS_Y_PROP: &str = "axis_y";
 pub const IK_AXIS_Z_PROP: &str = "axis_z";
-pub const IK_AXIS_DEFAULT: glam::Vec3 = crate::engine::animation::ik::MODEL_FRONT;
+pub const IK_AXIS_DEFAULT: glam::Vec3 = crate::engine::assets::model_loader::MODEL_FRONT;
 pub const IK_MAX_ANGLE_PROP: &str = "max_angle";
 /// Foot-placement properties (Task 41.5 P6, I-D4) — two-bone chains only.
 /// `foot` (`Bool`, default false) marks the chain as a foot:

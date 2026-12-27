@@ -8,6 +8,7 @@
 
 use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
+use rust_engine::engine::assets::model_loader::{change_vertex_basis, FROM_Y_UP};
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::run_seed::splitmix64;
@@ -117,14 +118,7 @@ fn half_size(mesh: u64) -> Vec3 {
 /// whose Y is up and Z points back, and a test holds them to the bit.
 fn game_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
     let (mut vertices, indices) = build_mesh(mesh);
-    for v in &mut vertices {
-        for [x, y, z] in [&mut v.position, &mut v.normal] {
-            (*x, *y, *z) = (-*z, *x, *y);
-        }
-        let [x, y, z, w] = v.tangent;
-        // The game's axes are left-handed, so the bitangent's sign turns too.
-        v.tangent = [-z, x, y, -w];
-    }
+    change_vertex_basis(&mut vertices, FROM_Y_UP);
     (vertices, indices)
 }
 

@@ -15,12 +15,16 @@
 use glam::{Mat4, Quat, Vec3};
 
 use crate::engine::animation::components::LocalBoneTransform;
+use crate::engine::assets::model_loader::MODEL_FRONT;
 
 const EPS: f32 = 1e-6;
 
-/// Where a character faces whose source file has +Z in front, which is how
-/// glTF and Mixamo files come.
-pub const MODEL_FRONT: Vec3 = Vec3::NEG_X;
+/// Scale, rotation and translation, with a mirrored bone's rotation as its clips
+/// mean it ([`LocalBoneTransform::from_matrix`]).
+fn take_apart(matrix: Mat4) -> (Vec3, Quat, Vec3) {
+    let bone = LocalBoneTransform::from_matrix(matrix);
+    (bone.scale, bone.rotation, bone.translation)
+}
 
 /// `v` with its component along `axis` removed, normalized — `None` when the
 /// rejection is too small to give a direction (v parallel to axis, or zero).
@@ -69,9 +73,9 @@ pub fn bend_direction(root: Vec3, mid: Vec3, tip: Vec3, min_offset: f32) -> Opti
 ///   ([`MODEL_FRONT`]), as the knee of a standing leg does.
 /// - **Zero-length bone**: returned unchanged (nothing to solve).
 pub fn solve_two_bone(root: Mat4, mid: Mat4, tip: Mat4, target: Vec3, pole: Vec3) -> (Mat4, Mat4) {
-    let (root_s, root_r, a) = root.to_scale_rotation_translation();
-    let (mid_s, mid_r, b) = mid.to_scale_rotation_translation();
-    let c = tip.to_scale_rotation_translation().2;
+    let (root_s, root_r, a) = take_apart(root);
+    let (mid_s, mid_r, b) = take_apart(mid);
+    let c = tip.w_axis.truncate();
 
     let l1 = (b - a).length();
     let l2 = (c - b).length();
@@ -123,10 +127,11 @@ pub fn solve_two_bone(root: Mat4, mid: Mat4, tip: Mat4, target: Vec3, pole: Vec3
 /// Rotates `bone` (model space) so that its local `forward_axis` points at
 /// `target`, rotating no more than `max_angle` **radians** away from the
 /// animated orientation (the shortest arc, clamped; to a target right behind
-/// it, the bone turns about the up axis). Translation and scale are preserved. A zero axis, a target on the bone, or an already-aligned
-/// bone return the input unchanged.
+/// it, the bone turns about the up axis). Translation and scale are preserved.
+/// A zero axis, a target on the bone, or an already-aligned bone return the
+/// input unchanged.
 pub fn solve_look_at(bone: Mat4, target: Vec3, forward_axis: Vec3, max_angle: f32) -> Mat4 {
-    let (s, r, t) = bone.to_scale_rotation_translation();
+    let (s, r, t) = take_apart(bone);
     let Some(axis_local) = forward_axis.try_normalize() else {
         return bone;
     };
@@ -150,8 +155,8 @@ pub fn solve_look_at(bone: Mat4, target: Vec3, forward_axis: Vec3, max_angle: f3
 /// translation, and the **animated scale kept** — IK never scales bones.
 /// `w = 0` returns `from`, `w = 1` returns `to` (with `from`'s scale).
 pub fn blend_model(from: &Mat4, to: &Mat4, w: f32) -> Mat4 {
-    let (s, fr, ft) = from.to_scale_rotation_translation();
-    let (_, tr, tt) = to.to_scale_rotation_translation();
+    let (s, fr, ft) = take_apart(*from);
+    let (_, tr, tt) = take_apart(*to);
     Mat4::from_scale_rotation_translation(s, fr.slerp(tr, w).normalize(), ft.lerp(tt, w))
 }
 
@@ -303,6 +308,14 @@ mod tests {
             "{moved}"
         );
         assert!((tip_after(knee, foot, knee2) - target).length() < 1e-3);
+    }
+
+    /// Mirrored left to right, so it still faces the front.
+    #[test]
+    fn a_mirrored_bone_that_looks_at_its_target_stays() {
+        let bone = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
+        let solved = solve_look_at(bone, MODEL_FRONT * 5.0, MODEL_FRONT, 1.0);
+        assert!(solved.abs_diff_eq(bone, 1e-6), "{solved}");
     }
 
     #[test]
