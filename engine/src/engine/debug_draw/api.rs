@@ -15,8 +15,9 @@ struct PersistentLine {
 /// What the viewer asked to see of the overlays that plugins draw.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DebugDrawOptions {
-    /// Every collider, and not only those with their own Debug Draw on.
-    pub all_colliders: bool,
+    /// Everything a plugin has an overlay for, and not only what has its own
+    /// Debug Draw on.
+    pub show_all: bool,
 }
 
 /// Immediate-mode debug draw buffer. Accumulates lines per frame.

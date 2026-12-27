@@ -28,8 +28,6 @@ pub struct CollisionWorld {
     store: ChunkStore,
     /// Scene stem the store was loaded for (`None` = empty/disabled).
     scene: Option<String>,
-    /// Editor toggle: chunk-grid overlay.
-    pub debug_draw_grid: bool,
     /// Bumped whenever the chunk contents change, so debug-draw caches can
     /// tell when their line data went stale.
     generation: u64,
@@ -186,9 +184,9 @@ impl CollisionWorld {
         }
     }
 
-    /// Submit debug wireframes: the `geometry` of the loaded chunks when asked
-    /// for, and the chunk grid when its toggle is on.
-    pub fn submit_debug_draws(&self, geometry: bool, buffer: &mut DebugDrawBuffer) {
+    /// Submit debug wireframes: the `geometry` of the loaded chunks and the
+    /// `grid` they lie in, each when asked for.
+    pub fn submit_debug_draws(&self, geometry: bool, grid: bool, buffer: &mut DebugDrawBuffer) {
         if geometry {
             for (coord, chunk) in self.store.chunks() {
                 for i in 0..chunk.num_triangles() as u32 {
@@ -201,7 +199,7 @@ impl CollisionWorld {
                 }
             }
         }
-        if self.debug_draw_grid {
+        if grid {
             for (coord, chunk) in self.store.chunks() {
                 let (min, max) = chunk.local_aabb();
                 let origin = world_grid::chunk_origin(coord);

@@ -68,9 +68,6 @@ pub struct ViewportPanelCtx<'a> {
     pub full_size_key: Option<&'a str>,
     /// The game has the mouse and the keys, so none of them are for the tools.
     pub game_has_keys: bool,
-    /// Kept between frames: the buttons that are down now went down on
-    /// something else than the scene.
-    pub press_is_elsewhere: &'a mut bool,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -142,7 +139,12 @@ impl Overlay {
         let speed_w = padded(SPLIT_BUTTON_W);
         let full_w = padded(BUTTON_W);
 
-        let left = image.min.x + if strip_hidden { 16.0 } else { MARGIN };
+        let left = image.min.x
+            + if strip_hidden {
+                SHOW_TABS_CORNER
+            } else {
+                MARGIN
+            };
         let mut room = image.max.x - MARGIN - left - tools_w - full_w - GROUP_GAP;
         let mut fits = |w: f32| {
             let yes = room >= w + GROUP_GAP;
@@ -238,12 +240,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx, action: &m
     // went down elsewhere are not the camera's when the pointer comes here.
     let used_up = ui.ctx().modal_any_dismissed();
     let input = &ui.ctx().input;
-    if !(input.pointer_down || input.right_down || input.middle_down) {
-        *ctx.press_is_elsewhere = false;
-    } else if !input.button_presses.is_empty() || used_up {
-        *ctx.press_is_elsewhere |= !hovered || used_up;
-    }
-    *ctx.viewport_hovered = hovered && !used_up && !*ctx.press_is_elsewhere;
+    let pressed = input.pointer_down || input.right_down || input.middle_down;
+    let went_down = !input.button_presses.is_empty() || used_up;
+    let elsewhere = ui
+        .ctx_mut()
+        .memory
+        .data_get_or_insert_with(Id::new("vp_press_is_elsewhere"), || false);
+    *elsewhere = pressed && (*elsewhere || went_down && (!hovered || used_up));
+    *ctx.viewport_hovered = hovered && !used_up && !*elsewhere;
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;

@@ -70,6 +70,8 @@ pub struct ViewportSettings {
     pub gizmos_visible: bool,
     /// The outlines of all colliders and of the cooked collision
     pub collision_visible: bool,
+    /// The outlines of the chunks of cooked collision
+    pub collision_grid_visible: bool,
 
     /// Grid/translation snapping enabled
     pub grid_snap_enabled: bool,
@@ -102,6 +104,7 @@ impl Default for ViewportSettings {
             grid_visible: true,
             gizmos_visible: true,
             collision_visible: false,
+            collision_grid_visible: false,
             grid_snap_enabled: false,
             rotation_snap_enabled: false,
             scale_snap_enabled: false,

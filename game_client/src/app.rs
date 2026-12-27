@@ -158,8 +158,6 @@ pub struct ViewportState {
     pub gizmo_handler: GizmoHandler,
     pub grid_visible: bool,
     pub hovered: bool,
-    /// See `ViewportPanelCtx::press_is_elsewhere`.
-    pub press_is_elsewhere: bool,
     pub rect: rust_engine::engine::editor::dock_crusty::Rect,
     pub cursor_locked: bool,
     pub drag_start_cursor_pos: Option<(f32, f32)>,
@@ -992,7 +990,6 @@ impl App {
                 gizmo_handler: GizmoHandler::new(),
                 grid_visible: true,
                 hovered: false,
-                press_is_elsewhere: false,
                 // ZERO stands in for "not yet laid out"; the viewport panel
                 // overwrites this on its first frame.
                 rect: rust_engine::engine::editor::dock_crusty::Rect::ZERO,
@@ -2757,7 +2754,7 @@ impl App {
         // `RapierPhysicsPlugin`, so with it disabled nothing is drawn and this
         // path never mentions physics.
         let options = rust_engine::engine::debug_draw::DebugDrawOptions {
-            all_colliders: shows.collision_visible,
+            show_all: shows.collision_visible,
         };
         if shows.gizmos_visible || shows.collision_visible {
             self.core.plugin_set.run_debug_draw(world, options, lines);
@@ -2786,11 +2783,15 @@ impl App {
                 self.editor.scene.registry.active_id,
                 collision.generation(),
                 shows.collision_visible,
-                collision.debug_draw_grid,
+                shows.collision_grid_visible,
             );
             if self.core.collision_debug_cache.as_ref().map(|c| c.key) != Some(key) {
                 let mut lines = rust_engine::engine::debug_draw::DebugDrawBuffer::new();
-                collision.submit_debug_draws(shows.collision_visible, &mut lines);
+                collision.submit_debug_draws(
+                    shows.collision_visible,
+                    shows.collision_grid_visible,
+                    &mut lines,
+                );
                 let (depth_lines, _) = lines.drain();
                 self.core.collision_debug_cache = Some(CollisionDebugCache {
                     key,
@@ -2994,9 +2995,8 @@ impl App {
             MenuAction::Stop => self.stop_play_mode(),
             MenuAction::RebuildShaders => self.rebuild_all_shaders(),
             MenuAction::ToggleCollisionGridDraw => {
-                if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-                    collision.debug_draw_grid = !collision.debug_draw_grid;
-                }
+                let shown = &mut self.editor.viewport.settings.collision_grid_visible;
+                *shown = !*shown;
             }
             MenuAction::ToggleStreamAroundCamera => {
                 // full→rings: far cells unload next update; rings→full: the
@@ -4379,7 +4379,6 @@ impl App {
                                             viewport_size: &mut vp.size,
                                             viewport_rect: &mut vp.rect,
                                             viewport_hovered: &mut vp.hovered,
-                                            press_is_elsewhere: &mut vp.press_is_elsewhere,
                                             game_has_keys,
                                             settings: &mut vp.settings,
                                             gizmo: &mut vp.gizmo_handler,

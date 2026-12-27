@@ -26,7 +26,7 @@ pub fn submit_collider_debug_draws(
     buffer: &mut DebugDrawBuffer,
 ) {
     for (_entity, (transform, collider)) in world.query::<(&Transform, &Collider)>().iter() {
-        if !collider.debug_draw_visible && !options.all_colliders {
+        if !collider.debug_draw_visible && !options.show_all {
             continue;
         }
 

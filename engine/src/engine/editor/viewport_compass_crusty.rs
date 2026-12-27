@@ -129,7 +129,7 @@ fn show_end(ui: &mut Ui, end: &End, at: Pos2, to: Vec3, enabled: bool) -> bool {
         let fill = if hovered {
             bright
         } else {
-            mix(ink, color, 0.35)
+            ink.lerp(color, 0.35)
         };
         painter.circle_filled(at, BALL * 0.7, fill);
         painter.circle_stroke(at, BALL * 0.7, 1.0, color);
@@ -143,16 +143,6 @@ fn show_end(ui: &mut Ui, end: &End, at: Pos2, to: Vec3, enabled: bool) -> bool {
         show_tooltip_for(ui, rect, &tooltip);
     }
     resp.is_some_and(|r| r.clicked)
-}
-
-fn mix(from: Color, to: Color, amount: f32) -> Color {
-    let channel = |from: f32, to: f32| from + (to - from) * amount;
-    Color::rgba(
-        channel(from.r, to.r),
-        channel(from.g, to.g),
-        channel(from.b, to.b),
-        1.0,
-    )
 }
 
 #[cfg(test)]
