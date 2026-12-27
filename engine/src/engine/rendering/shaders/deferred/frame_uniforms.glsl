@@ -7,7 +7,13 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     mat4 clip_from_relative;
     mat4 relative_from_clip;
     mat4 shadow_from_relative;  // to the shadow map's clip space
+    // The last frame's `clip_from_relative`, with this frame's jitter: the jitter
+    // is then no motion.
+    mat4 last_clip_from_relative;
     vec3 camera_position;       // world space
+    uint has_last;              // 0: nothing is known of the last frame
+    vec3 last_camera_position;
+    vec2 render_size;           // in pixels
 } frame;
 
 // Where the pixel at `uv` is, from the camera, given its stored depth.
@@ -16,11 +22,11 @@ vec3 relative_position(vec2 uv, float depth) {
     return p.xyz / p.w;
 }
 
-// A mesh's position, from the camera. The camera goes from the instance's
+// A mesh's position, from a camera. The camera goes from the instance's
 // position first: at 4 km a float steps by a quarter of a millimetre, and this
 // difference is exact. `w` is the sum of the joint weights, which a mesh file
 // may leave at another number than 1; the perspective divide takes it out.
-vec4 relative_from_model(mat4 model, vec4 position) {
-    vec3 origin = model[3].xyz - frame.camera_position;
+vec4 relative_from_model(mat4 model, vec4 position, vec3 camera_position) {
+    vec3 origin = model[3].xyz - camera_position;
     return vec4(mat3(model) * position.xyz + position.w * origin, position.w);
 }

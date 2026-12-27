@@ -19,7 +19,7 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
 #define FRAME_BINDING 1
 #include "../deferred/frame_uniforms.glsl"
 
-// The frame's instances, 80 bytes each: `skinning::InstanceData` on the Rust
+// The frame's instances, 96 bytes each: `skinning::InstanceData` on the Rust
 // side. `visible` has those this view draws, in the order of the draws
 // (`cull/cull.glsl`).
 struct InstanceData {
@@ -28,6 +28,7 @@ struct InstanceData {
     uint material;
     uint mesh;
     uint rank;
+    uint last;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -51,5 +52,5 @@ void main() {
     vec4 skinned_pos = skin_matrix * vec4(position, 1.0);
 
     // Transform vertex to light space
-    gl_Position = frame.shadow_from_relative * relative_from_model(model, skinned_pos);
+    gl_Position = frame.shadow_from_relative * relative_from_model(model, skinned_pos, frame.camera_position);
 }

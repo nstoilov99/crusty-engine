@@ -19,7 +19,7 @@ layout(set = 0, binding = 0) readonly buffer BonePalette {
 #define FRAME_BINDING 1
 #include "frame_uniforms.glsl"
 
-// The frame's instances, 80 bytes each: `skinning::InstanceData` on the Rust
+// The frame's instances, 96 bytes each: `skinning::InstanceData` on the Rust
 // side. `visible` has those this view draws, in the order of the draws
 // (`cull/cull.glsl`).
 struct InstanceData {
@@ -28,6 +28,7 @@ struct InstanceData {
     uint material;
     uint mesh;
     uint rank;
+    uint last;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -36,11 +37,28 @@ layout(set = 0, binding = 3) readonly buffer Visible {
     uint visible[];
 };
 
+// The regions of the last frame. An instance's `last` is its place in there.
+const uint NO_LAST = 0xffffffff;
+layout(set = 0, binding = 4) readonly buffer LastPalette {
+    mat4 bones[];
+} last_palette;
+layout(set = 0, binding = 5) readonly buffer LastInstances {
+    InstanceData data[];
+} last_instances;
+
 // Output to fragment shader
 layout(location = 0) out vec3 frag_world_normal;
 layout(location = 1) out vec2 frag_uv;
 layout(location = 2) out vec4 frag_world_tangent;
 layout(location = 3) flat out uint frag_material;
+// Where this point is on screen, and where it was in the last frame: pixels from
+// the middle, times `z`.
+layout(location = 4) out vec3 frag_on_screen;
+layout(location = 5) out vec3 frag_last_on_screen;
+
+vec3 on_screen(vec4 clip) {
+    return vec3(clip.xy * 0.5 * frame.render_size, clip.w);
+}
 
 void main() {
     uint instance = visible[gl_InstanceIndex];
@@ -68,5 +86,21 @@ void main() {
     frag_material = instances.data[instance].material;
 
     // Final clip-space position
-    gl_Position = frame.clip_from_relative * relative_from_model(model, skinned_pos);
+    gl_Position = frame.clip_from_relative *
+        relative_from_model(model, skinned_pos, frame.camera_position);
+
+    frag_on_screen = on_screen(gl_Position);
+    frag_last_on_screen = frag_on_screen;
+    uint last = instances.data[instance].last;
+    if (frame.has_last != 0 && last != NO_LAST) {
+        uint last_base = last_instances.data[last].palette_base;
+        mat4 last_skin =
+            joint_weights.x * last_palette.bones[last_base + joint_indices.x] +
+            joint_weights.y * last_palette.bones[last_base + joint_indices.y] +
+            joint_weights.z * last_palette.bones[last_base + joint_indices.z] +
+            joint_weights.w * last_palette.bones[last_base + joint_indices.w];
+        frag_last_on_screen = on_screen(frame.last_clip_from_relative *
+            relative_from_model(last_instances.data[last].model,
+                last_skin * vec4(position, 1.0), frame.last_camera_position));
+    }
 }

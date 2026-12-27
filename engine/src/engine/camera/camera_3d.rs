@@ -1,6 +1,6 @@
-use super::{scene_projection, CameraView};
+use super::{scene_projection, CameraView, Shot};
 use crate::engine::math::Frustum;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 /// 3D perspective camera
 ///
@@ -65,6 +65,8 @@ impl Camera3D {
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,
+            jitter: Vec2::ZERO,
+            shot: Shot::default(),
         }
     }
 

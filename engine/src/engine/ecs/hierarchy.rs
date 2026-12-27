@@ -556,6 +556,9 @@ impl super::schedule::System for TransformPropagationSystem {
 /// Convenience: mark a single entity as dirty so incremental propagation
 /// picks it up next frame. Silently ignores dead entities.
 pub fn mark_transform_dirty(world: &mut World, entity: Entity) {
+    // Not redundant: for an entity that was reserved with a reused id and is not
+    // in the world yet, `satisfies` answers with an error like for a dead one,
+    // and its mark would be lost.
     if world.contains(entity) && !world.satisfies::<&TransformDirty>(entity).unwrap_or(false) {
         let _ = world.insert_one(entity, TransformDirty);
     }

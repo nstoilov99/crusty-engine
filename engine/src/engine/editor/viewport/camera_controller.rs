@@ -6,10 +6,10 @@
 //! - Pan: MMB or LMB+RMB
 //! - Dolly: Scroll wheel
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
-use crate::engine::camera::{scene_projection, CameraView};
+use crate::engine::camera::{scene_projection, CameraView, Shot};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
 
@@ -130,6 +130,8 @@ impl EditorCamera {
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,
+            jitter: Vec2::ZERO,
+            shot: Shot::default(),
         }
     }
 

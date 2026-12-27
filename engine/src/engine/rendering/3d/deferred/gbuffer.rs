@@ -9,13 +9,28 @@ use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::AllocationCreateInfo;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
+/// The colour attachments' formats, in the order of the outputs of
+/// `gbuffer.frag`.
+const COLOR_FORMATS: [Format; 5] = [
+    Format::R16G16B16A16_SFLOAT,
+    Format::R8G8B8A8_UNORM,
+    Format::R8G8B8A8_UNORM,
+    Format::B10G11R11_UFLOAT_PACK32,
+    Format::R16G16_SFLOAT,
+];
+
 /// G-Buffer attachments
 pub struct GBuffer {
-    pub normal: Arc<ImageView>,   // RT0: RGB16F (world normal)
-    pub albedo: Arc<ImageView>,   // RT1: RGBA8 (albedo + roughness)
-    pub material: Arc<ImageView>, // RT2: RGBA8 (metallic, AO, etc.)
-    pub emissive: Arc<ImageView>, // RT3: R11G11B10_UFLOAT (emissive)
-    pub depth: Arc<ImageView>,    // Depth buffer
+    pub normal: Arc<ImageView>,   // world normal
+    pub albedo: Arc<ImageView>,   // albedo + roughness
+    pub material: Arc<ImageView>, // metallic, AO, etc.
+    pub emissive: Arc<ImageView>,
+    /// How far what the pixel shows has moved on screen since the last frame,
+    /// in render pixels: right and down are positive. It leaves jitter out.
+    /// Zero where nothing is known of the last frame, and where there is no
+    /// mesh (depth 0): the camera's own motion there follows from its matrices.
+    pub velocity: Arc<ImageView>,
+    pub depth: Arc<ImageView>,
     pub framebuffer: Arc<Framebuffer>,
     pub render_pass: Arc<RenderPass>,
 }
@@ -30,82 +45,37 @@ impl GBuffer {
         // Create render pass for G-Buffer
         let render_pass = create_gbuffer_render_pass(device.clone())?;
 
-        // Create normal attachment (RGB16F)
-        let normal_image = Image::new(
-            allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::R16G16B16A16_SFLOAT,
-                extent: [width, height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
+        // A test copies some of them back.
+        let read_back = if cfg!(test) {
+            ImageUsage::TRANSFER_SRC
+        } else {
+            ImageUsage::empty()
+        };
+        let attachment = |format, usage| {
+            let image = Image::new(
+                allocator.clone(),
+                ImageCreateInfo {
+                    image_type: ImageType::Dim2d,
+                    format,
+                    extent: [width, height, 1],
+                    usage: usage | ImageUsage::SAMPLED,
+                    ..Default::default()
+                },
+                AllocationCreateInfo::default(),
+            )?;
+            ImageView::new_default(image).map_err(Box::<dyn std::error::Error>::from)
+        };
+        let color = ImageUsage::COLOR_ATTACHMENT;
+        let [normal, albedo, material, emissive, velocity] = COLOR_FORMATS;
+        let normal = attachment(normal, color)?;
+        let albedo = attachment(albedo, color)?;
+        let material = attachment(material, color)?;
+        let emissive = attachment(emissive, color)?;
+        let velocity = attachment(velocity, color | read_back)?;
+        let depth = attachment(
+            Format::D32_SFLOAT,
+            ImageUsage::DEPTH_STENCIL_ATTACHMENT | read_back,
         )?;
-        let normal = ImageView::new_default(normal_image)?;
-
-        // Create albedo attachment (RGBA8)
-        let albedo_image = Image::new(
-            allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::R8G8B8A8_UNORM,
-                extent: [width, height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )?;
-        let albedo = ImageView::new_default(albedo_image)?;
-
-        // Create material attachment (RGBA8)
-        let material_image = Image::new(
-            allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::R8G8B8A8_UNORM,
-                extent: [width, height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )?;
-        let material = ImageView::new_default(material_image)?;
-
-        // Create emissive attachment (R11G11B10_UFLOAT)
-        let emissive_image = Image::new(
-            allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::B10G11R11_UFLOAT_PACK32,
-                extent: [width, height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )?;
-        let emissive = ImageView::new_default(emissive_image)?;
-
-        // Create depth attachment (D32F)
-        let depth_image = Image::new(
-            allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::D32_SFLOAT,
-                extent: [width, height, 1],
-                // A test copies it back.
-                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT
-                    | ImageUsage::SAMPLED
-                    | if cfg!(test) {
-                        ImageUsage::TRANSFER_SRC
-                    } else {
-                        ImageUsage::empty()
-                    },
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )?;
-        let depth = ImageView::new_default(depth_image)?;
 
         // Create framebuffer
         let framebuffer = Framebuffer::new(
@@ -116,6 +86,7 @@ impl GBuffer {
                     albedo.clone(),
                     material.clone(),
                     emissive.clone(),
+                    velocity.clone(),
                     depth.clone(),
                 ],
                 ..Default::default()
@@ -127,6 +98,7 @@ impl GBuffer {
             albedo,
             material,
             emissive,
+            velocity,
             depth,
             framebuffer,
             render_pass,
@@ -134,11 +106,11 @@ impl GBuffer {
     }
 }
 
-/// Create G-Buffer render pass with 4 color attachments + depth
+/// The colour attachments, then depth.
 fn create_gbuffer_render_pass(
     device: Arc<Device>,
 ) -> Result<Arc<RenderPass>, Box<dyn std::error::Error>> {
-    use vulkano::image::SampleCount;
+    use vulkano::image::{ImageLayout, SampleCount};
     use vulkano::render_pass::{
         AttachmentDescription, AttachmentReference, RenderPassCreateInfo, SubpassDependency,
         SubpassDescription,
@@ -146,88 +118,36 @@ fn create_gbuffer_render_pass(
     use vulkano::render_pass::{AttachmentLoadOp, AttachmentStoreOp};
     use vulkano::sync::{AccessFlags, PipelineStages};
 
-    let attachments = vec![
-        // Attachment 0: Normal (RGB16F)
-        AttachmentDescription {
-            format: Format::R16G16B16A16_SFLOAT,
-            samples: SampleCount::Sample1,
-            load_op: AttachmentLoadOp::Clear,
-            store_op: AttachmentStoreOp::Store,
-            initial_layout: vulkano::image::ImageLayout::Undefined,
-            final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
-            ..Default::default()
-        },
-        // Attachment 1: Albedo (RGBA8)
-        AttachmentDescription {
-            format: Format::R8G8B8A8_UNORM,
-            samples: SampleCount::Sample1,
-            load_op: AttachmentLoadOp::Clear,
-            store_op: AttachmentStoreOp::Store,
-            initial_layout: vulkano::image::ImageLayout::Undefined,
-            final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
-            ..Default::default()
-        },
-        // Attachment 2: Material (RGBA8)
-        AttachmentDescription {
-            format: Format::R8G8B8A8_UNORM,
-            samples: SampleCount::Sample1,
-            load_op: AttachmentLoadOp::Clear,
-            store_op: AttachmentStoreOp::Store,
-            initial_layout: vulkano::image::ImageLayout::Undefined,
-            final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
-            ..Default::default()
-        },
-        // Attachment 3: Emissive (R11G11B10)
-        AttachmentDescription {
-            format: Format::B10G11R11_UFLOAT_PACK32,
-            samples: SampleCount::Sample1,
-            load_op: AttachmentLoadOp::Clear,
-            store_op: AttachmentStoreOp::Store,
-            initial_layout: vulkano::image::ImageLayout::Undefined,
-            final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
-            ..Default::default()
-        },
-        // Attachment 4: Depth (D32F)
-        // Use DepthStencilReadOnlyOptimal to allow sampling in subsequent passes (grid shader)
-        AttachmentDescription {
-            format: Format::D32_SFLOAT,
-            samples: SampleCount::Sample1,
-            load_op: AttachmentLoadOp::Clear,
-            store_op: AttachmentStoreOp::Store,
-            initial_layout: vulkano::image::ImageLayout::Undefined,
-            final_layout: vulkano::image::ImageLayout::DepthStencilReadOnlyOptimal,
-            ..Default::default()
-        },
-    ];
-
-    let color_attachment_refs = vec![
-        Some(AttachmentReference {
-            attachment: 0,
-            layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-            ..Default::default()
-        }),
-        Some(AttachmentReference {
-            attachment: 1,
-            layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-            ..Default::default()
-        }),
-        Some(AttachmentReference {
-            attachment: 2,
-            layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-            ..Default::default()
-        }),
-        Some(AttachmentReference {
-            attachment: 3,
-            layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-            ..Default::default()
-        }),
-    ];
-
-    let depth_attachment_ref = Some(AttachmentReference {
-        attachment: 4,
-        layout: vulkano::image::ImageLayout::DepthStencilAttachmentOptimal,
+    let attachment = |format, final_layout| AttachmentDescription {
+        format,
+        samples: SampleCount::Sample1,
+        load_op: AttachmentLoadOp::Clear,
+        store_op: AttachmentStoreOp::Store,
+        initial_layout: ImageLayout::Undefined,
+        final_layout,
         ..Default::default()
-    });
+    };
+    let mut attachments: Vec<_> = COLOR_FORMATS
+        .map(|format| attachment(format, ImageLayout::ShaderReadOnlyOptimal))
+        .into();
+    // Read-only, so that later passes (grid shader) can sample it.
+    let depth_layout = ImageLayout::DepthStencilReadOnlyOptimal;
+    attachments.push(attachment(Format::D32_SFLOAT, depth_layout));
+
+    let reference = |attachment: usize, layout| {
+        Some(AttachmentReference {
+            attachment: attachment as u32,
+            layout,
+            ..Default::default()
+        })
+    };
+    let color_attachment_refs = (0..COLOR_FORMATS.len())
+        .map(|i| reference(i, ImageLayout::ColorAttachmentOptimal))
+        .collect();
+    let depth_attachment_ref = reference(
+        COLOR_FORMATS.len(),
+        ImageLayout::DepthStencilAttachmentOptimal,
+    );
 
     let subpass = SubpassDescription {
         color_attachments: color_attachment_refs,

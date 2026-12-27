@@ -11,12 +11,13 @@ use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
+use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
-    despawn_recursive, TransformCache, TransformPropagationSystem,
+    despawn_recursive, get_world_transform, TransformCache, TransformPropagationSystem,
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -1721,13 +1722,13 @@ impl App {
                 let Some(entity) = self.editor.scene.selection.primary() else {
                     return;
                 };
-                if let Ok(transform) = self.core.game_world.hecs().get::<&Transform>(entity) {
-                    let center = glam::Vec3::new(
-                        transform.position.x,
-                        transform.position.y,
-                        transform.position.z,
-                    );
+                let world = self.core.game_world.hecs();
+                if world.satisfies::<&Transform>(entity).unwrap_or(false) {
+                    let place = get_world_transform(world, entity).w_axis.truncate();
+                    let center =
+                        rust_engine::engine::adapters::render_adapter::position_to_render(&place);
                     self.editor.viewport.camera.focus_on(center, 2.0);
+                    self.core.game_world.camera_cut();
                 }
             }
             EditorAction::FindEntityByName => {
@@ -2605,8 +2606,12 @@ impl App {
             self.editor.ui.icons_loaded = true;
         }
 
+        let mut shot = Shot {
+            cut: self.core.game_world.camera_cut_id(),
+            camera: None,
+        };
         if self.play_mode() != PlayMode::Edit {
-            self.sync_camera_from_ecs();
+            shot.camera = self.sync_camera_from_ecs();
         }
 
         self.core.renderer.camera_3d.position = self.editor.viewport.camera.position;
@@ -4935,6 +4940,16 @@ impl App {
                 .set_viewport_size(vp_w_now as f32, vp_h_now as f32);
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
+        }
+        // The interface can cut too (Focus Selection, Play, Stop). Then the
+        // camera is from after the cut and the meshes are from before it, so
+        // the next frame starts again as well.
+        packet.camera.shot = Shot {
+            cut: self.core.game_world.camera_cut_id(),
+            ..shot
+        };
+        if packet.camera.shot != shot {
+            self.core.game_world.camera_cut();
         }
 
         let frame_number = packet.frame_number;
@@ -7806,7 +7821,10 @@ impl App {
 
         self.core.current_debug_view = DebugView::None;
 
+        // The camera jumps to the game's; the frame being built would otherwise
+        // take the picture before it for its last one.
         self.sync_camera_from_ecs();
+        self.core.game_world.camera_cut();
 
         // Mapping context activation is handled by PlayerInputSystem
         // (reads from the PlayerInput component's mapping_context field)
@@ -8031,8 +8049,8 @@ impl App {
     }
 
     /// Syncs the editor camera from the first active ECS Camera entity,
-    /// matching the standalone build's behavior exactly.
-    fn sync_camera_from_ecs(&mut self) {
+    /// matching the standalone build's behavior exactly, and returns that entity.
+    fn sync_camera_from_ecs(&mut self) -> Option<hecs::Entity> {
         let (vp_w, vp_h) = self.editor.viewport.size;
         let world = self.core.game_world.hecs();
         let cache = self
@@ -8063,8 +8081,9 @@ impl App {
                 .viewport
                 .camera
                 .set_viewport_size(vp_w as f32, vp_h as f32);
-            return;
+            return Some(entity);
         }
+        None
     }
 
     /// Selected entities minus any whose ancestor is also selected —

@@ -306,7 +306,7 @@ pub struct ArmedIkChain {
 // ---------------------------------------------------------------------------
 
 /// The camera's view of the world for significance bucketing, in **Y-up
-/// render space** (the same camera `prepare_mesh_data` culls with). Written
+/// render space** (the camera that the renderer culls with). Written
 /// by the host every frame before the schedule runs — it carries the
 /// *previous* frame's camera, the same one-frame latency the render
 /// transform path accepts. Absent ⇒ no throttling: every machine evaluates

@@ -12,7 +12,7 @@
 
 use super::geometry_store::MeshGeometry;
 use super::mesh_manager::GpuMesh;
-use super::skinning::InstanceData;
+use super::skinning::{InstanceData, NO_LAST};
 use crate::engine::math::{Aabb, Frustum};
 use crate::engine::rendering::common::gpu_context::{lock_queue_submit, GpuContext};
 use crate::engine::rendering::common::GpuAllocator;
@@ -73,7 +73,29 @@ pub struct DrawList {
     meshes: Vec<DrawnMesh>,
     /// By `mesh_index`: 1 + the place in `meshes`, 0 for none.
     places: Vec<u32>,
+    /// Whose instance was added last, and where its next one was in the last
+    /// frame if that one had the same.
+    owner: Option<Owner>,
+    next_last: usize,
+    /// By entity id: where its first instance is, in the last frame that had it.
+    first: Vec<u32>,
+    /// What each instance is, in this frame and in the last.
+    known: Vec<Known>,
+    last_known: Vec<Known>,
 }
+
+/// Whose an instance is, for [`DrawList::add`]: together with the mesh, what
+/// tells which instance of the last frame is the same one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owner {
+    pub entity: hecs::Entity,
+    /// How many matrices the entity's palette has. With another skeleton it is
+    /// not the same instance: its bones do not fit the last frame's.
+    pub palette_len: usize,
+}
+
+/// `None` is nobody's instance, which no other is the same as.
+type Known = Option<(Owner, usize)>;
 
 /// What a frame of a [`DrawList`] draws: its meshes, and its instances for as
 /// long as this lives. Dropping it clears them from the list.
@@ -95,14 +117,24 @@ impl Drop for FrameDraws<'_> {
 }
 
 impl DrawList {
+    /// An instance of `mesh`. `owner` is whose it is; an entity's instances
+    /// come one after the other. Without an owner the instance is new every
+    /// frame.
     pub fn add(
         &mut self,
+        owner: Option<Owner>,
         mesh_index: usize,
         mesh: &GpuMesh,
         model: [[f32; 4]; 4],
         palette_base: u32,
         material: u32,
     ) {
+        if owner != self.owner {
+            self.owner = owner;
+            if let Some(owner) = owner {
+                self.start_entity(owner.entity);
+            }
+        }
         if self.places.len() <= mesh_index {
             self.places.resize(mesh_index + 1, 0);
         }
@@ -117,20 +149,40 @@ impl DrawList {
             *place = self.meshes.len() as u32;
         }
         let drawn = &mut self.meshes[*place as usize - 1];
+        let known = self.owner.map(|owner| (owner, mesh_index));
+        let last = self.next_last;
+        let same = known.is_some() && self.last_known.get(last) == Some(&known);
+        self.next_last += 1;
+        self.known.push(known);
         self.instances.push(InstanceData {
             model,
             palette_base,
             material,
             mesh: *place - 1,
             rank: drawn.instance_count,
+            last: if same { last as u32 } else { NO_LAST },
         });
         drawn.instance_count += 1;
+    }
+
+    /// The first instance of `entity` this frame is the next one added: notes
+    /// where it is, and where the entity's first one was in the last frame.
+    fn start_entity(&mut self, entity: hecs::Entity) {
+        let id = entity.id() as usize;
+        if self.first.len() <= id {
+            self.first.resize(id + 1, 0);
+        }
+        let first = self.instances.len() as u32;
+        self.next_last = std::mem::replace(&mut self.first[id], first) as usize;
     }
 
     /// Ends the frame: its instances and its meshes, together so that neither
     /// is read without the other. Of a list with nothing added, the frame is
     /// empty.
     pub fn finish(&mut self) -> FrameDraws<'_> {
+        self.owner = None;
+        std::mem::swap(&mut self.known, &mut self.last_known);
+        self.known.clear();
         for mesh in &self.meshes {
             self.places[mesh.mesh_index] = 0;
         }
@@ -821,6 +873,7 @@ mod tests {
                         material: 0,
                         mesh,
                         rank,
+                        last: NO_LAST,
                     }
                 })
                 .collect();
@@ -847,6 +900,7 @@ mod tests {
                 material: 0,
                 mesh: 0,
                 rank: 0,
+                last: NO_LAST,
             };
             let instances = Buffer::from_iter(
                 gpu.memory_allocator.clone(),
@@ -1018,7 +1072,7 @@ mod tests {
         let mut list = DrawList::default();
         for round in 0..2 {
             let mut add = |index, mesh| {
-                list.add(index, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+                list.add(None, index, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
             };
             // Another first one each time, so a place left over would show.
             if round == 1 {
@@ -1044,6 +1098,64 @@ mod tests {
             drop(frame);
             let again = list.finish();
             assert!(again.instances().is_empty() && again.meshes.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_instance_names_the_same_one_of_the_last_frame() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let corners = [Vertex3D::default(); 3];
+        let (zero, one) = (Vec3::ZERO, Vec3::ONE);
+        let mesh = GpuMesh::new(&gpu.geometry, &corners, &[0, 1, 2], zero, 1.0, zero, one);
+        let mesh = mesh.expect("a mesh");
+        let mut world = hecs::World::new();
+        let [a, b, c] = [(); 3].map(|()| world.spawn(()));
+        let mut list = DrawList::default();
+        // Entities with their bones and the meshes they show.
+        let mut last = |things: &[(hecs::Entity, usize, &[usize])]| {
+            for &(entity, palette_len, meshes) in things {
+                for &index in meshes {
+                    let owner = Some(Owner {
+                        entity,
+                        palette_len,
+                    });
+                    list.add(owner, index, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+                }
+            }
+            let frame = list.finish();
+            let last: Vec<_> = frame.instances().iter().map(|i| i.last).collect();
+            last
+        };
+        const NEW: u32 = NO_LAST;
+        assert_eq!(last(&[(a, 0, &[1, 2]), (b, 0, &[1])]), [NEW, NEW, NEW]);
+        assert_eq!(last(&[(a, 0, &[1, 2]), (b, 0, &[1])]), [0, 1, 2]);
+        // In another order, with a new one between them.
+        let mixed: [(_, _, &[usize]); 3] = [(b, 0, &[1]), (c, 0, &[1]), (a, 0, &[1, 2])];
+        assert_eq!(last(&mixed), [2, NEW, 0, 1]);
+        // `b` was away for a frame.
+        assert_eq!(last(&[(a, 0, &[1, 2])]), [2, 3]);
+        assert_eq!(last(&[(b, 0, &[1]), (a, 0, &[1, 2])]), [NEW, 0, 1]);
+        // Another mesh, and another skeleton.
+        assert_eq!(last(&[(b, 0, &[2]), (a, 5, &[1, 2])]), [NEW, NEW, NEW]);
+        // An entity that got the id of a dead one.
+        world.despawn(b).expect("alive");
+        let d = world.spawn(());
+        assert_eq!(d.id(), b.id());
+        assert_eq!(last(&[(d, 0, &[2]), (a, 5, &[1, 2])]), [NEW, 1, 2]);
+        // Without an owner there is nothing to go by, also right after one.
+        for _ in 0..2 {
+            let model = Mat4::IDENTITY.to_cols_array_2d();
+            let a = Some(Owner {
+                entity: a,
+                palette_len: 5,
+            });
+            list.add(a, 1, &mesh, model, 0, 0);
+            list.add(None, 1, &mesh, model, 0, 0);
+            list.add(None, 1, &mesh, model, 0, 0);
+            let last: Vec<_> = list.finish().instances().iter().map(|i| i.last).collect();
+            assert_eq!(last[1..], [NEW, NEW]);
         }
     }
 
