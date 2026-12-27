@@ -899,7 +899,9 @@ pub struct EntityRef {
   so device creation failed and both printed "skipping" and passed on every
   machine from the day they were written. Every test that needs a device
   fails instead of skipping when `CRUSTY_REQUIRE_GPU_TESTS` is set, as in the
-  local gate and in CI. In the engine, `GpuContext::for_tests` does that.
+  local gate and in CI. `gpu_context::skip_device_test` does that: call it
+  instead of printing "skipping" (`GpuContext::for_tests` does). `crusty-gui`
+  cannot depend on the engine, so `harness_or_skip!` has its own copy.
 - **New wall-clock reads break captures.** Use `utils::clock::now()` and
   `clock::elapsed(t)` for anything a user can see (toasts, fades, hover
   delays); they follow frame time in a headless run. Keep `Instant::now()`

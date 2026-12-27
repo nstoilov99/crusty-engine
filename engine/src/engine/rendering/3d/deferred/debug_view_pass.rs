@@ -23,8 +23,8 @@ pub mod debug_view_fs {
     }
 }
 
-/// What a frame shows. `debug_view.frag` knows the views by their number and
-/// says what the colours mean.
+/// What a frame shows. `debug_view.frag` knows the views by their number
+/// (its `VIEW_*` constants) and says what the colours mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DebugView {
     /// The picture.
@@ -40,7 +40,8 @@ pub enum DebugView {
 }
 
 impl DebugView {
-    /// Every view with its name, as `--debug-view` takes it.
+    /// Every view with its name, as `--debug-view` takes it, in the order of
+    /// the numbers (`tests::all_is_in_the_order_of_the_numbers`).
     pub const ALL: [(Self, &'static str); 7] = [
         (Self::None, "none"),
         (Self::Normal, "normal"),
@@ -146,5 +147,19 @@ impl super::pass::DeferredPass for DebugViewPass {
         .map_err(|e| RenderError::from(Box::<dyn std::error::Error>::from(e)))?;
         self.descriptor_set = Some(set);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DebugView;
+
+    /// The shader's `VIEW_*` constants and `pictures[view as usize]` in the
+    /// renderer's tests count on it.
+    #[test]
+    fn all_is_in_the_order_of_the_numbers() {
+        for (i, (view, name)) in DebugView::ALL.iter().enumerate() {
+            assert_eq!(*view as usize, i, "{name}");
+        }
     }
 }

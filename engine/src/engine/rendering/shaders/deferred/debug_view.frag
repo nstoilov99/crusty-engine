@@ -19,6 +19,14 @@ layout(push_constant) uniform DebugViewParams {
 
 layout(location = 0) out vec4 out_color;
 
+// `DebugView`'s numbers. A test keeps them in this order.
+const uint VIEW_NORMAL = 1u;
+const uint VIEW_ALBEDO = 2u;
+const uint VIEW_MATERIAL = 3u;
+const uint VIEW_DEPTH = 4u;
+const uint VIEW_VELOCITY = 5u;
+const uint VIEW_OCCLUSION = 6u;
+
 // The target encodes what it gets as sRGB. This undoes it: the byte in the
 // picture is then the value times 255.
 vec3 as_byte(vec3 value) {
@@ -34,18 +42,18 @@ void main() {
     vec4 albedo = texture(g_albedo, frag_uv);
     vec3 color = vec3(0.0);
     switch (params.view) {
-    case 1:
+    case VIEW_NORMAL:
         color = as_byte(texture(g_normal, frag_uv).rgb * 0.5 + 0.5);
         break;
-    case 2:
+    case VIEW_ALBEDO:
         // A colour, so the usual encoding is right.
         color = albedo.rgb;
         break;
-    case 3:
+    case VIEW_MATERIAL:
         // Metallic, occlusion map, roughness.
         color = as_byte(vec3(texture(g_material, frag_uv).rg, albedo.a));
         break;
-    case 4: {
+    case VIEW_DEPTH: {
         // The distance along the view: each doubling is one step, from black at
         // the near plane to white at the far one.
         float distance = params.near * params.far
@@ -53,16 +61,18 @@ void main() {
         color = as_byte(vec3(log(distance / params.near) / log(params.far / params.near)));
         break;
     }
-    case 5:
+    case VIEW_VELOCITY:
         // Grey stands still. 32 pixels to the right are full red, down full green.
         color = as_byte(vec3(texture(g_velocity, frag_uv).rg / 64.0 + 0.5, 0.5));
         break;
-    case 6:
+    case VIEW_OCCLUSION:
         color = as_byte(texture(occlusion_map, frag_uv).rrr);
         break;
     }
     // What the surface views show where there is no surface.
-    if (depth == 0.0 && params.view <= 3) {
+    bool surface = params.view == VIEW_NORMAL || params.view == VIEW_ALBEDO
+        || params.view == VIEW_MATERIAL;
+    if (depth == 0.0 && surface) {
         color = vec3(0.0);
     }
     out_color = vec4(color, 1.0);

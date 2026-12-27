@@ -14,6 +14,7 @@ use glam::{IVec2, Mat4, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
+use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
 use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
@@ -25,17 +26,11 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
-/// `None` without a Vulkan device. The local gate and CI set
-/// `CRUSTY_REQUIRE_GPU_TESTS`: there the test fails instead.
+/// `None` without a Vulkan device (`skip_device_test`).
 fn headless_renderer() -> Option<Renderer> {
-    let why = match Renderer::new_headless([64, 48], false) {
-        Ok(renderer) => return Some(renderer),
-        Err(why) => why,
-    };
-    let required = std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some();
-    assert!(!required, "CRUSTY_REQUIRE_GPU_TESTS is set, but: {why}");
-    eprintln!("skipping: {why}");
-    None
+    Renderer::new_headless([64, 48], false)
+        .inspect_err(|e| skip_device_test(e))
+        .ok()
 }
 
 fn headless_geometry() -> Option<Arc<GeometryStore>> {

@@ -319,9 +319,7 @@ mod material_tests {
         let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
             Ok(renderer) => renderer,
             Err(e) => {
-                let required = std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some();
-                assert!(!required, "CRUSTY_REQUIRE_GPU_TESTS is set, but: {e}");
-                return eprintln!("skipping: {e}");
+                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
             }
         };
         let asset_manager = AssetManager::new(&renderer.gpu);
