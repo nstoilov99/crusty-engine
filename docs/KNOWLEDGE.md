@@ -825,7 +825,7 @@ pub struct EntityRef {
   Kira 0.12.6 wants D-Bus on Linux for the audio thread's priority, so
   `engine/Cargo.toml` names its features one by one. A default can also become
   a feature: without `cpal-realtime` Windows would lose that priority.
-- **`scripts/check_advisories.sh` checks the four lockfiles** against
+- **`scripts/check_advisories.sh` checks every lockfile we build with** against
   rustsec.org; `advisories.yml` runs it every Monday. What `deny.toml` ignores
   has a reason beside it. For one package: `cargo update -p <name>`, with
   `--manifest-path server/game_module/Cargo.toml` for the server.
