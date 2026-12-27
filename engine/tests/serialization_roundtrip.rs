@@ -8,7 +8,7 @@ mod common;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::physics::{Collider, RigidBody};
-use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string};
+use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string, Prefab};
 
 use common::assert_approx_eq;
 
@@ -127,7 +127,39 @@ fn directional_light_roundtrip() {
     for (_, light) in new_world.query::<&DirectionalLight>().iter() {
         common::assert_approx_eq(light.intensity, 2.5, 0.01);
         assert!(light.shadow_enabled);
+        assert_eq!(light.shadow_normal_offset, 2.5);
     }
+}
+
+/// Files from before M15.2 have a bias in another unit under another name.
+#[test]
+fn an_old_shadow_bias_is_dropped() {
+    let light = r#"(
+        type: "DirectionalLight",
+        direction: (0.0, 0.0, -1.0),
+        color: (1.0, 1.0, 1.0),
+        intensity: 1.0,
+        shadow_enabled: true,
+        shadow_bias: 0.005,
+    )"#;
+    let entity = format!(r#"(name: "Sun", components: [{light}])"#);
+    let scene = format!(r#"(version: "1.0", name: "Old", entities: [{entity}])"#);
+    let prefab = format!(r#"(name: "Old", description: "", template: {entity})"#);
+
+    let mut world = hecs::World::new();
+    load_scene_from_string(&mut world, &scene).expect("an old scene");
+    let prefab: Prefab = ron::from_str(&prefab).expect("an old prefab");
+    prefab.instantiate(&mut world);
+
+    let mut lights = world.query::<&DirectionalLight>();
+    let offsets: Vec<f32> = lights
+        .iter()
+        .map(|(_, light)| light.shadow_normal_offset)
+        .collect();
+    assert_eq!(
+        offsets,
+        [DirectionalLight::default().shadow_normal_offset; 2]
+    );
 }
 
 #[test]

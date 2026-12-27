@@ -795,8 +795,8 @@ element 0 of every palette region).
   and triangles and the fingerprint from the CPU's answer.
 - **No matrices in push constants:** they are in the frame's uniforms
   (`deferred/frame_uniforms.rs`), and a cascade's pass gets its number. There is one
-  buffer per ring slot, which the renderer writes from `packet.camera` and `packet.light_data`. Geometry,
-  shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
+  buffer per ring slot, which the renderer writes from `packet.camera`, `packet.light_data`
+  and `packet.shadows`. Geometry, shadow, SSAO, lighting and the debug views all read them. Set 0 is `{palette region, frame
   uniforms, instance region, visible instances}`, and in the geometry pass the
   last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
   per slot and rebuilt only on ring growth. The
@@ -1765,7 +1765,7 @@ cargo xtask bench ──► one release build of the standalone client
 | Who has one | The render thread, from `OffscreenConfig::timings` | Only a headless run with `--timings`. Every other run records the commands it always did. The queries are read after the frame's fence, and `FrameFinished` carries them as `FrameTimings`. |
 | The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
 | The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
-| Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
+| Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size, `PostProcessingSettings` and `ShadowSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
 | Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |

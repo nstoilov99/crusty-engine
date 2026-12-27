@@ -1,8 +1,8 @@
 //! The sun's shadow at points of the world, through the function that the
 //! lighting shader calls.
 
-use super::deferred_renderer::tests::{some_entities, Stage, Thing, SIZE};
-use super::deferred_renderer::DebugView;
+use super::tests::{some_entities, Stage, Thing, SIZE};
+use super::DebugView;
 use crate::engine::camera::{Camera3D, CameraView};
 use crate::engine::ecs::components::DirectionalLight;
 use crate::engine::rendering::rendering_3d::shadow::{
@@ -32,13 +32,30 @@ mod probe_cs {
 }
 
 /// A place on a surface.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Point {
     position: Vec3,
     normal: Vec3,
 }
 
-use probe_cs::Shade;
+/// What the shader says of a point.
+#[derive(Clone, Copy, Debug)]
+struct Shade {
+    /// How much of the sun it gets.
+    sun: f32,
+    /// How much of its shadow each cascade gives.
+    cascades: [f32; CASCADES],
+}
+
+impl Shade {
+    /// Which cascade the shadow is from. 1.25 is three parts of cascade 1 and one of
+    /// cascade 2; [`CASCADES`] is none.
+    fn cascade(&self) -> f32 {
+        let given: f32 = self.cascades.iter().sum();
+        let of_each = (0..).zip(self.cascades).map(|(i, share)| i as f32 * share);
+        of_each.sum::<f32>() + (1.0 - given) * CASCADES as f32
+    }
+}
 
 struct Probe {
     pipeline: Arc<ComputePipeline>,
@@ -67,9 +84,9 @@ impl Probe {
             normal: point.normal.extend(0.0).into(),
         });
         let points = buffer(stage, points);
-        let nothing = Shade {
-            sun: -1.0,
-            cascade: -1.0,
+        let nothing = probe_cs::Shade {
+            cascades: [-1.0; 4],
+            sun: [-1.0; 4],
         };
         let shades = buffer(stage, (0..points.len() as usize).map(|_| nothing));
         let shadow_pass = &stage.renderer.shadow_pass;
@@ -125,8 +142,13 @@ impl Probe {
             .wait(None)
             .expect("done");
         let shades = shades.read().expect("read");
+        let shade = |shade: &probe_cs::Shade| Shade {
+            sun: shade.sun[0],
+            cascades: shade.cascades,
+        };
+        let shades: Vec<_> = shades.iter().map(shade).collect();
         assert!(shades.iter().all(|shade| shade.sun >= 0.0), "all of them");
-        shades.to_vec()
+        shades
     }
 }
 
@@ -243,7 +265,7 @@ fn a_moving_camera_does_not_move_the_shadows() {
             let shades = probe.shades(&stage, &grid);
             let mut take = |edge: bool, fades: bool, count: usize| {
                 let fits = |shade: &Shade| {
-                    let within = shade.cascade - cascade as f32;
+                    let within = shade.cascade() - cascade as f32;
                     let there = match fades {
                         true => 0.0 < within && within < 1.0,
                         false => within == 0.0,
@@ -285,8 +307,8 @@ fn a_moving_camera_does_not_move_the_shadows() {
                 let moved = moved_texels(&stage, origin + *before, origin + from);
                 let (samples, off, worst) = found.entry(how).or_default();
                 for (now, before) in shades.iter().zip(last) {
-                    let inner = now.cascade.min(before.cascade) as usize;
-                    let faded = match now.cascade == before.cascade {
+                    let inner = now.cascade().min(before.cascade()) as usize;
+                    let faded = match now.cascade() == before.cascade() {
                         true => 0.0,
                         false => 0.01 * moved[inner],
                     };
@@ -359,6 +381,61 @@ impl Slope {
     }
 }
 
+/// Along the light's axes, by numbers that come from the roadmap and not from the
+/// shader: in every cascade the first 892 texels from the camera are its own, the next
+/// 128 fade into the next one, and 4 are left for the filter. All of it lies in the
+/// shadow of a roof, so the sun shows what no cascade shades.
+#[test]
+fn each_cascade_fades_into_the_next_at_its_border() {
+    let Some((mut stage, probe, cube)) = sunny() else {
+        return;
+    };
+    let [roof] = some_entities();
+    let to_sun = -LIGHT.normalize();
+    let right = to_sun.cross(Vec3::Z).normalize();
+    let up = right.cross(to_sun);
+    // At the origin the boxes are centred on the camera to the millimetre.
+    let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    (camera.position, camera.target) = (Vec3::ZERO, Vec3::X);
+    let model = Mat4::from_translation(to_sun * 700.0)
+        * Mat4::from_mat3(Mat3::from_cols(right, up, to_sun))
+        * Mat4::from_scale(Vec3::new(2000.0, 2000.0, 1.0));
+    stage.draw(&camera.view(), &[thing(roof, &cube, model)]);
+
+    let mut points = Vec::new();
+    let mut expected = Vec::new();
+    for axis in [right, -right, up, -up, to_sun, -to_sun] {
+        for degrees in [5.0, 30.0, 90.0] {
+            let normal = Slope::new(degrees, false).normal;
+            for (cascade, texel) in texels(&stage).into_iter().enumerate() {
+                for (distance, own) in [
+                    (400.0, 1.0),
+                    (891.0, 1.0),
+                    (924.0, 0.75),
+                    (956.0, 0.5),
+                    (988.0, 0.25),
+                    (1021.0, 0.0),
+                ] {
+                    let position = axis * distance * texel;
+                    points.push(Point { position, normal });
+                    let mut cascades = [0.0; CASCADES + 1];
+                    (cascades[cascade], cascades[cascade + 1]) = (own, 1.0 - own);
+                    expected.push(cascades);
+                }
+            }
+        }
+    }
+    let shades = probe.shades(&stage, &points);
+    for ((point, shade), expected) in points.iter().zip(shades).zip(expected) {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        let cascades = shade.cascades.iter().zip(expected);
+        assert!(
+            cascades.clone().all(|(a, b)| near(*a, b)) && near(shade.sun, expected[CASCADES]),
+            "{point:?}: {shade:?}, not {expected:?}"
+        );
+    }
+}
+
 #[test]
 fn a_floor_alone_is_fully_lit() {
     let Some((mut stage, probe, cube)) = sunny() else {
@@ -387,7 +464,7 @@ fn a_floor_alone_is_fully_lit() {
             }
             let mut least = [1.0f32; 5];
             for shade in probe.shades(&stage, &points) {
-                let least = &mut least[shade.cascade as usize];
+                let least = &mut least[shade.cascade() as usize];
                 *least = least.min(shade.sun);
             }
             eprintln!("{degrees}°, turned {turned}: {least:?}");
@@ -431,7 +508,7 @@ fn a_shadow_starts_at_the_foot_of_its_box() {
                     }
                 });
                 for shade in probe.shades(&stage, &points.collect::<Vec<_>>()) {
-                    assert_eq!(shade.cascade, cascade as f32);
+                    assert_eq!(shade.cascade(), cascade as f32);
                     *most = most.max(shade.sun);
                 }
             }
@@ -481,7 +558,10 @@ fn a_caster_is_drawn_in_the_cascades_that_hold_it() {
                 ..below
             };
             let shades = probe.shades(&stage, &[below, beside]);
-            assert_eq!([shades[0].cascade, shades[1].cascade], [cascade as f32; 2]);
+            assert_eq!(
+                [shades[0].cascade(), shades[1].cascade()],
+                [cascade as f32; 2]
+            );
             assert!(shades[0].sun < 0.01, "{at} {up}: {}", shades[0].sun);
             assert!(shades[1].sun > 0.99, "{at} {up}: {}", shades[1].sun);
         }

@@ -233,8 +233,9 @@ let sun = DirectionalLight {
 - **A cube moves in whole texels** of a grid anchored at the world's origin, across
   the light and along it, so the shadows of still things do not swim when the
   camera moves. Two images compare only when their offset is a whole number of texels
-  along all three axes of the light, as in `reference_ssao_4km`. By default a texel is
-  three of the cascade before, so the largest, 0.527 m, serves them all.
+  along all three axes of the light. By default a texel is three of the cascade
+  before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
+  1 mm along the light, a twentieth of the smallest texel, and closer across it.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **`shadow_normal_offset` counts in texels.** The shadow is looked up that far off

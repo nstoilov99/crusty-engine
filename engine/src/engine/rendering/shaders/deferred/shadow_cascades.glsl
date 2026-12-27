@@ -18,3 +18,18 @@ float cascade_weight(int cascade, vec3 clip) {
     float farthest = max(max(from_middle.x, from_middle.y), from_middle.z);
     return clamp((half_size - SHADOW_FILTER - farthest) / SHADOW_FADE, 0.0, 1.0);
 }
+
+// How much of a point's shadow each cascade gives. What is missing to 1 has no
+// shadow: nothing past the last cascade casts one. The point is relative to the
+// camera, and on its surface, not off it (`sun_shadow`): that would move the edges of
+// the boxes.
+vec4 cascade_weights(vec3 relative_pos) {
+    vec4 weights = vec4(0.0);
+    float rest = 1.0;
+    for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
+        vec3 clip = (frame.shadow_from_relative[cascade] * vec4(relative_pos, 1.0)).xyz;
+        weights[cascade] = rest * cascade_weight(cascade, clip);
+        rest -= weights[cascade];
+    }
+    return weights;
+}

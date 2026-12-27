@@ -12,7 +12,9 @@ float filtered_shadow(int cascade, vec3 clip) {
     for (int x = -2; x <= 2; ++x) {
         for (int y = -2; y <= 2; ++y) {
             vec2 offset = vec2(x, y) * 1.5 / frame.shadow_map_size;
-            lit += texture(shadow_map, vec4(uv + offset, cascade, clip.z));
+            // No implicit derivatives: neighbours may be in other cascades.
+            lit += textureGrad(
+                shadow_map, vec4(uv + offset, cascade, clip.z), vec2(0.0), vec2(0.0));
         }
     }
     return lit / 25.0;
@@ -24,17 +26,14 @@ float filtered_shadow(int cascade, vec3 clip) {
 float sun_shadow(vec3 relative_pos, vec3 normal, vec3 to_sun, float normal_offset) {
     float facing = dot(normal, to_sun);
     vec3 offset = normal * normal_offset * sqrt(max(1.0 - facing * facing, 0.0));
-    float lit = 0.0;
-    float rest = 1.0;
-    for (int cascade = 0; cascade < 4 && rest > 0.0; ++cascade) {
-        vec3 point = relative_pos + offset * frame.shadow_texels[cascade];
-        vec3 clip = (frame.shadow_from_relative[cascade] * vec4(point, 1.0)).xyz;
-        float weight = rest * cascade_weight(cascade, clip);
-        if (weight > 0.0) {
-            lit += weight * filtered_shadow(cascade, clip);
-            rest -= weight;
+    vec4 weights = cascade_weights(relative_pos);
+    float shade = 0.0;
+    for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
+        if (weights[cascade] > 0.0) {
+            vec3 point = relative_pos + offset * frame.shadow_texels[cascade];
+            vec3 clip = (frame.shadow_from_relative[cascade] * vec4(point, 1.0)).xyz;
+            shade += weights[cascade] * (1.0 - filtered_shadow(cascade, clip));
         }
     }
-    // Past the last cascade nothing casts a shadow.
-    return lit + rest;
+    return 1.0 - shade;
 }

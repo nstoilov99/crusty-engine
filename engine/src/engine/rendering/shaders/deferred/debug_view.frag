@@ -33,21 +33,18 @@ const uint VIEW_VELOCITY = 5u;
 const uint VIEW_OCCLUSION = 6u;
 const uint VIEW_CASCADES = 7u;
 
-const vec3 CASCADE_COLORS[4] = vec3[](
+const vec3 CASCADE_COLORS[SHADOW_CASCADES] = vec3[](
     vec3(0.8, 0.2, 0.2), vec3(0.2, 0.7, 0.2), vec3(0.2, 0.4, 0.9), vec3(0.8, 0.7, 0.2));
 
 // The cascades that shade a point, blended as their shadows are. Dark grey is a point
-// without a shadow of its own.
+// that none shades.
 vec3 cascade_color(vec3 relative_pos) {
-    vec3 color = vec3(0.0);
-    float rest = 1.0;
-    for (int cascade = 0; cascade < 4 && frame.shadow_texels[cascade] > 0.0; ++cascade) {
-        vec3 clip = (frame.shadow_from_relative[cascade] * vec4(relative_pos, 1.0)).xyz;
-        float weight = rest * cascade_weight(cascade, clip);
-        color += weight * CASCADE_COLORS[cascade];
-        rest -= weight;
+    vec4 weights = frame.shadow_texels[0] > 0.0 ? cascade_weights(relative_pos) : vec4(0.0);
+    vec3 color = (1.0 - dot(weights, vec4(1.0))) * vec3(0.1);
+    for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
+        color += weights[cascade] * CASCADE_COLORS[cascade];
     }
-    return color + rest * vec3(0.1);
+    return color;
 }
 
 // The target encodes what it gets as sRGB. This undoes it: the byte in the

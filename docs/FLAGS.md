@@ -42,7 +42,7 @@ It runs the standalone client with these flags, which need `--headless`:
 - Writes the CPU, recording and per-pass GPU time of every frame as JSON
 
 `--preset <name>`
-- Takes the frame size and the post-processing from `presets/<name>.ron`; cannot be combined with `--size`
+- Takes the frame size, the post-processing and the shadow cascades' sizes from `presets/<name>.ron`; cannot be combined with `--size`
 
 `--camera-path <file>`
 - Flies the camera along timed positions and targets (`benchmarks/greybox.camera.ron` is one)

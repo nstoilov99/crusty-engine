@@ -3,11 +3,13 @@
 //
 // Relative means world axes around the camera's position, so that no large
 // numbers meet far from the origin.
+#define SHADOW_CASCADES 4  // `shadow::CASCADES`
+
 layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     mat4 clip_from_relative;
     mat4 relative_from_clip;
     // To the clip space of each cascade of the shadow map (`shadow::Cascade`).
-    mat4 shadow_from_relative[4];
+    mat4 shadow_from_relative[SHADOW_CASCADES];
     // How wide a texel of each cascade is, in metres. 0 if there is no shadow.
     vec4 shadow_texels;
     // The last frame's `clip_from_relative`, with this frame's jitter: the jitter

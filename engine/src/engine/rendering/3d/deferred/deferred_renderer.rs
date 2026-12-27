@@ -62,7 +62,7 @@ pub struct DeferredRenderer {
     geometry_pass: GeometryPass,
     lighting_pass: LightingPass,
     pipeline_registry: Arc<PipelineRegistry>,
-    pub(super) shadow_pass: ShadowPass,
+    shadow_pass: ShadowPass,
     ssao_pass: SsaoPass,
     bloom_pass: BloomPass,
     luminance_pass: LuminancePass,
@@ -90,7 +90,7 @@ pub struct DeferredRenderer {
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
     cull: GpuCull,
-    pub(super) frame_uniforms: FrameUniformRing,
+    frame_uniforms: FrameUniformRing,
     /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -2311,7 +2311,11 @@ impl Default for PostProcessingSettings {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+#[path = "shadow_tests.rs"]
+mod shadow_tests;
+
+#[cfg(test)]
+mod tests {
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
@@ -2352,39 +2356,39 @@ pub(super) mod tests {
     }
 
     /// A renderer with what it needs to draw a scene to a picture.
-    pub(crate) struct Stage {
-        pub(crate) gpu: Arc<GpuContext>,
-        pub(crate) renderer: DeferredRenderer,
-        pub(crate) materials: MaterialStore,
-        pub(crate) target: Arc<Image>,
-        pub(crate) skinning: SkinningBackend,
-        pub(crate) list: DrawList,
-        pub(crate) settings: PostProcessingSettings,
-        pub(crate) shadows: ShadowSettings,
-        pub(crate) debug_view: DebugView,
-        pub(crate) light: SceneLight,
+    pub(super) struct Stage {
+        pub(super) gpu: Arc<GpuContext>,
+        pub(super) renderer: DeferredRenderer,
+        pub(super) materials: MaterialStore,
+        pub(super) target: Arc<Image>,
+        pub(super) skinning: SkinningBackend,
+        pub(super) list: DrawList,
+        pub(super) settings: PostProcessingSettings,
+        pub(super) shadows: ShadowSettings,
+        pub(super) debug_view: DebugView,
+        pub(super) light: SceneLight,
         /// What everything is made of.
-        pub(crate) material: u32,
-        pub(crate) frame: u64,
+        pub(super) material: u32,
+        pub(super) frame: u64,
         /// Of the last frame, in the rings.
-        pub(crate) slot: usize,
+        pub(super) slot: usize,
         /// The last frame, and what it was made of.
         last: Option<(RecordedFrame, Vec<DrawnMesh>, Vec<InstanceData>)>,
     }
 
     /// One mesh in the scene. An empty palette is a mesh that is not skinned.
     #[derive(Clone, Copy)]
-    pub(crate) struct Thing<'a> {
-        pub(crate) entity: hecs::Entity,
-        pub(crate) mesh: &'a GpuMesh,
-        pub(crate) model: Mat4,
-        pub(crate) palette: &'a [Mat4],
+    pub(super) struct Thing<'a> {
+        pub(super) entity: hecs::Entity,
+        pub(super) mesh: &'a GpuMesh,
+        pub(super) model: Mat4,
+        pub(super) palette: &'a [Mat4],
     }
 
-    pub(crate) const SIZE: [u32; 2] = [320, 180];
+    pub(super) const SIZE: [u32; 2] = [320, 180];
 
     impl Stage {
-        pub(crate) fn new() -> Option<Self> {
+        pub(super) fn new() -> Option<Self> {
             let gpu = GpuContext::for_tests()?;
             let renderer = DeferredRenderer::new(
                 gpu.device.clone(),
@@ -2457,7 +2461,7 @@ pub(super) mod tests {
         }
 
         /// Cubes of 1 m in one mesh, each at a place and moved by a joint.
-        pub(crate) fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
+        pub(super) fn cubes(&self, cubes: &[(Vec3, u32)]) -> GpuMesh {
             let (mut vertices, mut indices) = (Vec::new(), Vec::new());
             for &(at, joint) in cubes {
                 let (cube, cube_indices) = create_cube();
@@ -2473,7 +2477,7 @@ pub(super) mod tests {
         }
 
         /// Draws a frame and waits for it.
-        pub(crate) fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
+        pub(super) fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
             use vulkano::sync::GpuFuture;
             self.gpu.geometry.upload().expect("uploaded");
             self.skinning.begin_frame(self.frame).expect("a region");
@@ -2541,7 +2545,7 @@ pub(super) mod tests {
         }
 
         /// What each view of the last frame saw, by the GPU and the CPU alike.
-        pub(crate) fn seen(&self) -> Vec<SeenByView> {
+        pub(super) fn seen(&self) -> Vec<SeenByView> {
             let (frame, meshes, instances) = self.last.as_ref().expect("a frame");
             let check = CullCheck {
                 instances: instances.clone(),
@@ -2577,7 +2581,7 @@ pub(super) mod tests {
                 .collect()
         }
 
-        pub(crate) fn picture(&self) -> Vec<[u8; 4]> {
+        pub(super) fn picture(&self) -> Vec<[u8; 4]> {
             let picture = read_back(&self.gpu, &self.target).expect("the picture");
             bytemuck::pod_collect_to_vec(&picture)
         }
@@ -2593,7 +2597,7 @@ pub(super) mod tests {
         camera
     }
 
-    pub(crate) fn some_entities<const N: usize>() -> [hecs::Entity; N] {
+    pub(super) fn some_entities<const N: usize>() -> [hecs::Entity; N] {
         let mut world = hecs::World::new();
         std::array::from_fn(|_| world.spawn(()))
     }

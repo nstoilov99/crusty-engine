@@ -12,10 +12,8 @@ layout(set = 0, binding = 0) readonly buffer Points {
     Point points[];
 };
 struct Shade {
-    float sun;      // how much of it the point gets
-    // Which cascade the shadow is from. 1.25 is three parts of cascade 1 and one of
-    // cascade 2; 4 is none.
-    float cascade;
+    vec4 cascades;  // `cascade_weights`
+    vec4 sun;       // in x: how much of it the point gets
 };
 layout(set = 0, binding = 1) writeonly buffer Shades {
     Shade shades[];
@@ -38,13 +36,6 @@ void main() {
     }
     Point point = points[gl_GlobalInvocationID.x];
     vec3 relative_pos = point.position.xyz - frame.camera_position;
-    float rest = 1.0;
-    float cascade = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        vec3 clip = (frame.shadow_from_relative[i] * vec4(relative_pos, 1.0)).xyz;
-        rest *= 1.0 - cascade_weight(i, clip);
-        cascade += rest;
-    }
-    shades[gl_GlobalInvocationID.x] = Shade(
-        sun_shadow(relative_pos, point.normal.xyz, sun.to_sun, sun.shadow_normal_offset), cascade);
+    float lit = sun_shadow(relative_pos, point.normal.xyz, sun.to_sun, sun.shadow_normal_offset);
+    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), vec4(lit));
 }
