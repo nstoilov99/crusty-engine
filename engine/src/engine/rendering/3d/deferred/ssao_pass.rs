@@ -87,7 +87,8 @@ impl SsaoPass {
             SamplerCreateInfo {
                 mag_filter: Filter::Nearest,
                 min_filter: Filter::Nearest,
-                address_mode: [SamplerAddressMode::Repeat; 3],
+                // The blur reads the edge pixel beyond the edge.
+                address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 ..Default::default()
             },
         )?;

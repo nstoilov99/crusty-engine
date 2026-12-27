@@ -12,8 +12,8 @@ layout(set = 1, binding = 0) uniform SsaoKernel {
 
 layout(push_constant) uniform SsaoParams {
     vec2 screen_size;
-    float radius;
-    float bias;
+    float radius;  // in metres
+    float bias;    // in metres
 } params;
 
 #define FRAME_SET 2
@@ -32,11 +32,10 @@ void main() {
     vec3 relative_pos = relative_position(frag_uv, depth);
     vec3 world_normal = normalize(texture(g_normal, frag_uv).rgb);
 
-    vec2 noise_scale = params.screen_size / 4.0;
     // Remap [0,1] -> [-1,1] so random_vec covers all quadrants — otherwise the
     // Gram-Schmidt tangent below collapses to a near-fixed direction, producing
     // tile-aligned bands in shadowed areas.
-    vec2 rg = texture(noise_texture, frag_uv * noise_scale).rg * 2.0 - 1.0;
+    vec2 rg = texelFetch(noise_texture, ivec2(gl_FragCoord.xy) % 4, 0).rg * 2.0 - 1.0;
     vec3 random_vec = vec3(0.0, rg);
 
     // Construct TBN from world normal + noise rotation
@@ -44,25 +43,36 @@ void main() {
     vec3 bitangent = cross(tangent, world_normal);
     mat3 TBN = mat3(tangent, bitangent, world_normal);
 
+    // A point's distance along the view is `dot(ahead, point)`: the last row of
+    // a perspective matrix.
+    mat4 clip = frame.clip_from_relative;
+    vec3 ahead = vec3(clip[0].w, clip[1].w, clip[2].w);
+    float here = dot(ahead, relative_pos);
+
     float occlusion = 0.0;
     for (int i = 0; i < 64; ++i) {
         vec3 sample_offset = TBN * kernel.samples[i].xyz;
-        vec3 sample_pos = relative_pos + sample_offset * params.radius;
+        vec4 sample_clip = clip * vec4(relative_pos + sample_offset * params.radius, 1.0);
+        vec2 uv = sample_clip.xy / sample_clip.w * 0.5 + 0.5;
+        // Nothing is known of what is beside the picture or behind the camera.
+        if (sample_clip.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+            continue;
+        }
+        ivec2 texel = ivec2(uv * params.screen_size);
+        float surface_depth = texelFetch(g_depth, texel, 0).r;
+        if (surface_depth == 0.0) {
+            continue;
+        }
 
-        // Project to screen space
-        vec4 offset = frame.clip_from_relative * vec4(sample_pos, 1.0);
-        offset.xyz /= offset.w;
-        offset.xy = offset.xy * 0.5 + 0.5;
-
-        // Reversed: greater is nearer. Where nothing was drawn there is 0,
-        // which is nearer than nothing.
-        float sample_depth = texture(g_depth, offset.xy).r;
-        float frag_depth = offset.z;
-
-        float range_check = smoothstep(0.0, 1.0, params.radius / max(abs(frag_depth - sample_depth), 0.001));
-        occlusion += (sample_depth > frag_depth + params.bias ? 1.0 : 0.0) * range_check;
+        // The surface seen there hides the sample if it is nearer. It also has to
+        // rise out of the plane of this pixel's own surface: seen at a low angle,
+        // a floor is metres nearer in the next pixel, and does not occlude itself.
+        vec3 surface = relative_position((vec2(texel) + 0.5) / params.screen_size, surface_depth);
+        float there = dot(ahead, surface);
+        if (there < sample_clip.w && dot(surface - relative_pos, world_normal) > params.bias) {
+            occlusion += smoothstep(0.0, 1.0, params.radius / max(abs(here - there), 0.001));
+        }
     }
 
-    occlusion = 1.0 - (occlusion / 64.0);
-    out_occlusion = occlusion;
+    out_occlusion = 1.0 - occlusion / 64.0;
 }
