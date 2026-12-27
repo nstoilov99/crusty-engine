@@ -3,10 +3,12 @@
 use glam::{Mat3, Vec3};
 
 /// From the axes of glTF, OBJ and (through ufbx) FBX to the game's: X right,
-/// Y up, -Z forward becomes X forward, Y right, Z up. The one place where the
-/// engine changes axes is a model on its way in.
+/// Y up, -Z forward becomes X forward, Y right, Z up. Axes change in two places:
+/// here, when a model loads, and in [`camera::view_matrix`].
 ///
 /// It mirrors: the source is right-handed and the game's axes are left-handed.
+///
+/// [`camera::view_matrix`]: crate::engine::camera::view_matrix
 pub const FROM_Y_UP: Mat3 = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::NEG_X);
 
 /// For a file whose Z is up and Y forward although its format is read as Y-up:
