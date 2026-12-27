@@ -250,27 +250,40 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
     light_data
 }
 
-/// The point and spot lights of the ECS world, at most `MAX_LOCAL_LIGHTS` of them, the
-/// nearest to `camera`. `too_many` is the caller's: whether the last
-/// frame had more. `warn` gets a message when that starts, not every frame.
-pub fn prepare_local_lights(
-    world: &World,
-    transform_cache: &TransformCache,
-    camera: Vec3,
-    too_many: &mut bool,
-    warn: impl FnOnce(String),
-) -> Vec<LocalLight> {
-    rust_engine::profile_scope!("prepare_local_lights");
-    let (lights, all) = local_lights(world, transform_cache, camera);
-    let now = all > lights.len();
-    if now && !*too_many {
-        warn(format!(
-            "The scene has {all} point and spot lights. Only the {MAX_LOCAL_LIGHTS} nearest \
-             to the camera are drawn."
-        ));
+/// Gathers the point and spot lights of a frame, and remembers whether the last
+/// one had more than are drawn, to say so once.
+#[derive(Default)]
+pub struct LocalLightGather {
+    too_many: bool,
+}
+
+impl LocalLightGather {
+    /// The lights of the ECS world, at most `MAX_LOCAL_LIGHTS` of them, the nearest
+    /// to `camera`; and a warning the frame that starts to have more.
+    pub fn gather(
+        &mut self,
+        world: &World,
+        transform_cache: &TransformCache,
+        camera: Vec3,
+    ) -> (Vec<LocalLight>, Option<String>) {
+        rust_engine::profile_scope!("LocalLightGather::gather");
+        let (lights, all) = local_lights(world, transform_cache, camera);
+        let warning = self.notice(all, lights.len());
+        (lights, warning)
     }
-    *too_many = now;
-    lights
+
+    /// The warning, when `all` lights first exceed the `drawn`.
+    fn notice(&mut self, all: usize, drawn: usize) -> Option<String> {
+        let now = all > drawn;
+        let starts = now && !self.too_many;
+        self.too_many = now;
+        starts.then(|| {
+            format!(
+                "The scene has {all} point and spot lights. Only the {MAX_LOCAL_LIGHTS} nearest \
+                 to the camera are drawn."
+            )
+        })
+    }
 }
 
 /// The lights nearest to the camera, in an order that does not depend on it, and
@@ -566,6 +579,17 @@ mod tests {
         };
         assert!(seen_from(0.0).into_iter().eq((0..=last - 10).rev()));
         assert!(seen_from(last as f32).into_iter().eq((10..=last).rev()));
+    }
+
+    #[test]
+    fn too_many_lights_are_noticed_when_they_start() {
+        let mut gather = LocalLightGather::default();
+        let drawn = MAX_LOCAL_LIGHTS;
+        assert!(gather.notice(drawn, drawn).is_none());
+        assert!(gather.notice(drawn + 1, drawn).is_some());
+        assert!(gather.notice(drawn + 2, drawn).is_none());
+        assert!(gather.notice(drawn, drawn).is_none());
+        assert!(gather.notice(drawn + 1, drawn).is_some());
     }
 
     #[test]

@@ -35,14 +35,16 @@ struct LocalLight {
 #define FALLOFF_QUADRATIC 1u
 #define FALLOFF_INVERSE_SQUARE 2u
 
-layout(std430, set = 3, binding = 1) readonly buffer LocalLights {
+// The frame's set: the uniforms, and the lights beside them (`FrameUniformRing`).
+#define FRAME_SET 3
+#define FRAME_BINDING 0
+#define LOCAL_LIGHTS_BINDING 1 // `frame_uniforms::LOCAL_LIGHTS_BINDING`
+#include "frame_uniforms.glsl"
+
+layout(std430, set = FRAME_SET, binding = LOCAL_LIGHTS_BINDING) readonly buffer LocalLights {
     uint count;
     LocalLight lights[];
 } local_lights;
-
-#define FRAME_SET 3
-#define FRAME_BINDING 0
-#include "frame_uniforms.glsl"
 #define SHADOW_SET 1
 #include "sun_shadow.glsl"
 

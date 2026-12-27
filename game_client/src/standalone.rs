@@ -84,8 +84,7 @@ pub struct StandaloneApp {
     /// What was still missing after the last [`Self::resolve_assets`], so that no
     /// frame tries it again.
     failed_paths: HashSet<String>,
-    /// Whether the last frame had more point and spot lights than it drew.
-    too_many_lights: bool,
+    local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
@@ -423,7 +422,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             failed_paths: HashSet::new(),
-            too_many_lights: false,
+            local_lights: Default::default(),
             world_ready: false,
             plane_mesh_index,
             cube_mesh_index,
@@ -885,15 +884,17 @@ impl StandaloneApp {
         );
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
-        packet.local_lights = render_loop::prepare_local_lights(
+        let (lights, warning) = self.local_lights.gather(
             self.game_world.hecs(),
             self.game_world
                 .resource::<TransformCache>()
                 .expect("TransformCache resource missing"),
             packet.camera.position,
-            &mut self.too_many_lights,
-            |message| eprintln!("render: {message}"),
         );
+        packet.local_lights = lights;
+        if let Some(message) = warning {
+            eprintln!("render: {message}");
+        }
         packet.post_processing = self.post_processing.clone();
         packet.shadows = self.shadows.clone();
         packet.debug_view = self.debug_view;

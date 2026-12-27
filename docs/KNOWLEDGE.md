@@ -261,7 +261,10 @@ let sun = DirectionalLight {
   the entities and not the camera.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
-  `vulkano_shaders` generates from it, so there is no second copy.
+  `vulkano_shaders` generates from it, so there is no second copy. A pass that
+  reads the lights too declares them in `FRAME_SET` at `LOCAL_LIGHTS_BINDING`
+  (`frame_uniforms::LOCAL_LIGHTS_BINDING`) and takes its sets from
+  `FrameUniformRing::sets_with_lights`.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 

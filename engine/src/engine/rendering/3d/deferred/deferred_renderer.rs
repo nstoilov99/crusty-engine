@@ -34,9 +34,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{
-    LocalLight, LocalLights, MaterialTable, MAX_LOCAL_LIGHTS,
-};
+use crate::engine::rendering::rendering_3d::{LocalLight, MaterialTable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -93,9 +91,8 @@ pub struct DeferredRenderer {
     mesh_sets: MeshSetCache,
     cull: GpuCull,
     frame_uniforms: FrameUniformRing,
-    /// One for each slot, like the uniforms.
-    local_lights: Vec<Subbuffer<LocalLights>>,
-    /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
+    /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them, with
+    /// the lights in the latter.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -309,24 +306,6 @@ fn create_hdr_target(
         AllocationCreateInfo::default(),
     )?;
     ImageView::new_default(image).map_err(|e| e.into())
-}
-
-fn new_local_light_buffer(
-    allocator: &Arc<GpuAllocator>,
-) -> Result<Subbuffer<LocalLights>, Box<dyn std::error::Error>> {
-    Ok(Buffer::new_unsized(
-        allocator.clone(),
-        BufferCreateInfo {
-            usage: BufferUsage::STORAGE_BUFFER,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
-                | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-            ..Default::default()
-        },
-        MAX_LOCAL_LIGHTS as u64,
-    )?)
 }
 
 fn create_ssao_fallback(
@@ -638,22 +617,11 @@ impl DeferredRenderer {
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
-        let local_lights = (0..FRAME_SLOTS)
-            .map(|_| new_local_light_buffer(&allocator))
-            .collect::<Result<Vec<_>, _>>()?;
-        let lighting_frame_sets = (0..FRAME_SLOTS)
-            .map(|slot| {
-                DescriptorSet::new(
-                    descriptor_set_allocator.clone(),
-                    lighting_pass.layout().set_layouts()[3].clone(),
-                    [
-                        WriteDescriptorSet::buffer(0, frame_uniforms.buffer(slot).clone()),
-                        WriteDescriptorSet::buffer(1, local_lights[slot].clone()),
-                    ],
-                    [],
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let lighting_frame_sets = frame_uniforms.sets_with_lights(
+            &descriptor_set_allocator,
+            &lighting_pass.layout(),
+            3,
+        )?;
         let debug_view_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
 
@@ -689,7 +657,6 @@ impl DeferredRenderer {
             mesh_sets,
             cull,
             frame_uniforms,
-            local_lights,
             ssao_frame_sets,
             lighting_frame_sets,
             debug_view_frame_sets,
@@ -927,22 +894,9 @@ impl DeferredRenderer {
             instances: instances.clone(),
         });
         self.frame_uniforms.write(slot, uniforms)?;
-        {
-            let mut buffer = self.local_lights[slot].write()?;
-            // The packet holds no more; this is the buffer's own guard.
-            debug_assert!(local_lights.len() <= MAX_LOCAL_LIGHTS);
-            let lights = &local_lights[..local_lights.len().min(MAX_LOCAL_LIGHTS)];
-            buffer.count = (lights.len() as u32).into();
-            for (to, light) in buffer.lights.iter_mut().zip(lights) {
-                let relative = Vec3::from(light.position) - camera_position;
-                *to = LocalLight {
-                    position: relative.into(),
-                    ..*light
-                }
-                .into();
-            }
-            self.render_counters.lights = lights.len() as u32;
-        }
+        self.render_counters.lights =
+            self.frame_uniforms
+                .write_local_lights(slot, camera_position, local_lights)? as u32;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
