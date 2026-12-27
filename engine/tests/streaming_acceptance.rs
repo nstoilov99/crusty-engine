@@ -492,14 +492,17 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         for (slot, mesh) in (0..).map_while(|slot| Some((slot, h.meshes.get(slot)?))) {
             list.add(slot, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
         }
+        let mut drawn = list.finish();
         let check = CullCheck {
-            instances: list.instances().to_vec(),
-            hashes: vec![0; list.instances().len()],
+            instances: drawn.instances().to_vec(),
+            hashes: vec![0; drawn.instances().len()],
         };
         skinning.begin_frame(frame).expect("a free region");
-        skinning.write_instances(list.instances()).expect("written");
+        skinning
+            .write_instances(drawn.instances())
+            .expect("written");
         let mut packet = FramePacket::build_standalone(
-            list.take_meshes(),
+            std::mem::take(&mut drawn.meshes),
             materials.table().clone(),
             SceneLight {
                 directional_light_dir: [0.0, -1.0, 0.0],

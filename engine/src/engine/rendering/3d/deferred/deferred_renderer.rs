@@ -207,17 +207,17 @@ pub(crate) const CAMERA_VIEW: u32 = 0;
 pub(crate) const SHADOW_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera, and the shadow map unless
-/// the light casts none.
-fn cull_views(camera: &CameraView, shadow_direction: Option<Vec3>) -> Vec<CullView> {
+/// the light casts none. `shadow_from_relative` is the shadow pass's matrix,
+/// so that both see the same box.
+fn cull_views(camera: &CameraView, shadow_from_relative: Option<Mat4>) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(camera.view_projection()),
         every_skinned: false,
     }];
-    if let Some(direction) = shadow_direction {
+    if let Some(shadow_from_relative) = shadow_from_relative {
         let relative_from_world = Mat4::from_translation(-camera.position);
-        let shadow = shadow_from_relative(direction, camera.position) * relative_from_world;
         views.push(CullView {
-            frustum: Frustum::from_view_projection(shadow),
+            frustum: Frustum::from_view_projection(shadow_from_relative * relative_from_world),
             every_skinned: true,
         });
     }
@@ -846,6 +846,14 @@ impl DeferredRenderer {
 
         let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
         let (region, instances) = (region.as_bytes(), instances.as_bytes());
+        let camera_visible = draws
+            .visible(CAMERA_VIEW)
+            .ok_or("the camera's view was not culled")?;
+        // The set is written whether the light casts a shadow or not; the pass
+        // is recorded only if it does. Without one, the camera's list fills it.
+        let shadow_visible = draws
+            .visible(SHADOW_VIEW)
+            .unwrap_or_else(|| camera_visible.clone());
         let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
             self.geometry_pass.layout().set_layouts()[0].clone(),
@@ -854,7 +862,7 @@ impl DeferredRenderer {
                 region,
                 uniforms,
                 instances,
-                draws.visible(CAMERA_VIEW).as_bytes(),
+                camera_visible.as_bytes(),
                 last_region.as_bytes(),
                 last_instances.as_bytes(),
             ],
@@ -863,12 +871,7 @@ impl DeferredRenderer {
             &self.descriptor_set_allocator,
             self.shadow_pass.layout().set_layouts()[0].clone(),
             slot,
-            &[
-                region,
-                uniforms,
-                instances,
-                draws.visible(SHADOW_VIEW).as_bytes(),
-            ],
+            &[region, uniforms, instances, shadow_visible.as_bytes()],
         )?;
         Ok(PreparedFrame {
             slot,
@@ -917,8 +920,9 @@ impl DeferredRenderer {
         let camera = &camera.jittered(camera.jitter, render_size);
         let camera_pos = camera.position;
         let view_proj = camera.view_projection();
-        let shadow_direction =
-            (light.shadow_enabled > 0.5).then(|| light.directional_light_dir.into());
+        // Once, for the shadow pass and the cull alike.
+        let shadow = (light.shadow_enabled > 0.5)
+            .then(|| shadow_from_relative(light.directional_light_dir.into(), camera.position));
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
         let (target_framebuffer, depth_framebuffer, mut builder) = {
@@ -940,7 +944,7 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(camera, shadow_direction);
+        let views = cull_views(camera, shadow);
         let PreparedFrame {
             slot,
             draws,
@@ -948,8 +952,7 @@ impl DeferredRenderer {
             shadow_set,
         } = {
             crate::profile_scope!("cull");
-            let uniforms =
-                FrameUniforms::new(camera, shadow_direction, last_camera.as_ref(), render_size);
+            let uniforms = FrameUniforms::new(camera, shadow, last_camera.as_ref(), render_size);
             self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
         };
         if let Some(timer) = timer.as_deref_mut() {
@@ -2317,13 +2320,14 @@ mod tests {
                     0,
                 );
             }
+            let drawn = self.list.finish();
             self.skinning
-                .write_instances(self.list.instances())
+                .write_instances(drawn.instances())
                 .expect("written");
             let commands = self
                 .renderer
                 .render(
-                    &self.list.take_meshes(),
+                    &drawn.meshes,
                     self.materials.table(),
                     &self.light,
                     RenderTarget::Texture {

@@ -3,9 +3,8 @@
 
 use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::rendering_3d::shadow::shadow_from_relative;
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec4};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -18,12 +17,13 @@ use vulkano::pipeline::PipelineLayout;
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
 
 impl FrameUniforms {
-    /// `light_direction` is `None` when the light casts no shadow, and `last`,
-    /// the last frame's camera, when nothing is known of it. Both cameras have
-    /// this frame's jitter in their projection.
+    /// `shadow_from_relative` is the shadow map's clip space from camera-relative
+    /// space (`shadow::shadow_from_relative`), `None` when the light casts no
+    /// shadow. `last` is the last frame's camera, `None` when nothing is known of
+    /// it. Both cameras have this frame's jitter in their projection.
     pub fn new(
         camera: &CameraView,
-        light_direction: Option<Vec3>,
+        shadow_from_relative: Option<Mat4>,
         last: Option<&CameraView>,
         render_size: Vec2,
     ) -> Self {
@@ -36,13 +36,12 @@ impl FrameUniforms {
         let last = last.unwrap_or(camera);
         let last_clip_from_relative = clip_from_relative(last);
         let clip_from_relative = clip_from_relative(camera);
-        let shadow = light_direction.map_or(Mat4::IDENTITY, |direction| {
-            shadow_from_relative(direction, camera.position)
-        });
         Self {
             clip_from_relative: clip_from_relative.to_cols_array_2d(),
             relative_from_clip: clip_from_relative.inverse().to_cols_array_2d(),
-            shadow_from_relative: shadow.to_cols_array_2d(),
+            shadow_from_relative: shadow_from_relative
+                .unwrap_or(Mat4::IDENTITY)
+                .to_cols_array_2d(),
             last_clip_from_relative: last_clip_from_relative.to_cols_array_2d(),
             camera_position: camera.position.into(),
             has_last: has_last.into(),

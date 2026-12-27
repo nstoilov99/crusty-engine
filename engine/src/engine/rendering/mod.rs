@@ -29,7 +29,7 @@ pub mod rendering_3d {
 
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
-    pub use gpu_cull::{CullCheck, DrawList, DrawnMesh};
+    pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws};
     pub use light::{AmbientLight, DirectionalLight, PointLight};
     pub use material::{Material, MaterialStore, MaterialTable};
     pub use material_instance::MaterialInstanceDef;

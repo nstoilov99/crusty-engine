@@ -4694,8 +4694,6 @@ draws and instances.
 **Deferred ledger**
 
 - Instances that stay on the GPU between frames. M16.
-- `crusty-gui`'s own windows still present without a semaphore. In the roadmap's
-  ledger.
 
 ### M14.6 Velocity and jitter
 **Status:** ✅ **Complete** (2026-12-26), in @@PR6@@. It closes M14.

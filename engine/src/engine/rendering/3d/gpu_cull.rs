@@ -64,7 +64,9 @@ pub struct DrawnMesh {
     pub instance_count: u32,
 }
 
-/// Collects the instances of a frame in any order, and their meshes.
+/// Collects the instances of a frame in any order, and their meshes. The list
+/// keeps its memory from frame to frame: [`finish`](Self::finish) ends a frame,
+/// and the list is ready for the next once what it gave is dropped.
 #[derive(Default)]
 pub struct DrawList {
     instances: Vec<InstanceData>,
@@ -90,6 +92,25 @@ struct Owner {
 
 /// `None` is nobody's instance, which no other is the same as.
 type Known = Option<(Owner, usize)>;
+
+/// What a frame of a [`DrawList`] draws: its meshes, and its instances for as
+/// long as this lives. Dropping it clears them from the list.
+pub struct FrameDraws<'a> {
+    pub meshes: Vec<DrawnMesh>,
+    instances: &'a mut Vec<InstanceData>,
+}
+
+impl FrameDraws<'_> {
+    pub fn instances(&self) -> &[InstanceData] {
+        self.instances
+    }
+}
+
+impl Drop for FrameDraws<'_> {
+    fn drop(&mut self) {
+        self.instances.clear();
+    }
+}
 
 impl DrawList {
     /// The instances added from here on are those of `entity`, whose palette
@@ -143,20 +164,20 @@ impl DrawList {
         drawn.instance_count += 1;
     }
 
-    pub fn instances(&self) -> &[InstanceData] {
-        &self.instances
-    }
-
-    /// Empties the list for the next frame, and gives its meshes.
-    pub fn take_meshes(&mut self) -> Vec<DrawnMesh> {
-        self.instances.clear();
+    /// Ends the frame: its instances and its meshes, together so that neither
+    /// is read without the other. Of a list with nothing added, the frame is
+    /// empty.
+    pub fn finish(&mut self) -> FrameDraws<'_> {
         self.owner = None;
         std::mem::swap(&mut self.known, &mut self.last_known);
         self.known.clear();
         for mesh in &self.meshes {
             self.places[mesh.mesh_index] = 0;
         }
-        std::mem::take(&mut self.meshes)
+        FrameDraws {
+            meshes: std::mem::take(&mut self.meshes),
+            instances: &mut self.instances,
+        }
     }
 }
 
@@ -218,6 +239,23 @@ pub struct GpuCull {
     list: Arc<ComputePipeline>,
     commands: Arc<ComputePipeline>,
     slots: Vec<SlotBuffers>,
+    /// How many groups the device dispatches along one dimension.
+    group_limit: u32,
+}
+
+/// Groups of 64 invocations for `count` items, along a second dimension once
+/// there are more than `limit`: `invocation_index` in `cull.glsl` undoes it.
+fn groups_of_64(count: u32, limit: u32) -> [u32; 3] {
+    let groups = count.div_ceil(64);
+    [groups.min(limit), groups.div_ceil(limit), 1]
+}
+
+/// The meshes in one block of the `GeometryStore`, and the commands that draw
+/// them: one bind, one indirect draw.
+struct Block {
+    /// A mesh of it, to bind it.
+    geometry: Arc<MeshGeometry>,
+    commands: Range<u32>,
 }
 
 /// How much one frame needs, or a slot has.
@@ -256,24 +294,29 @@ struct SlotBuffers {
 /// The draws of one frame, once the passes have run.
 pub struct IndirectDraws {
     size: Size,
+    /// How many views were culled: the buffers have room for `size.views`.
+    views: u32,
     visible: Subbuffer<[u32]>,
     commands: Subbuffer<[DrawIndexedIndirectCommand]>,
     counts: Subbuffer<[u32]>,
-    /// A mesh of each block, to bind it, and the commands for its meshes.
-    blocks: Vec<(Arc<MeshGeometry>, Range<u32>)>,
+    blocks: Vec<Block>,
 }
 
 impl IndirectDraws {
     /// What the instances of `view`'s draws count in: `gl_InstanceIndex` is a
-    /// place in here, and there is the instance.
-    pub fn visible(&self, view: u32) -> Subbuffer<[u32]> {
+    /// place in here, and there is the instance. `None` for a view that was not
+    /// culled this frame.
+    pub fn visible(&self, view: u32) -> Option<Subbuffer<[u32]>> {
+        if view >= self.views {
+            return None;
+        }
         let start = u64::from(view * self.size.instances);
         let end = start + u64::from(self.size.instances);
-        self.visible.clone().slice(start..end)
+        Some(self.visible.clone().slice(start..end))
     }
 
     /// Records the draws of `view`, one call for each block, and returns how
-    /// many calls that are.
+    /// many calls that are. An error for a view that was not culled.
     ///
     /// # Safety
     /// `builder` is in a render pass, and has bound a pipeline that reads
@@ -287,27 +330,31 @@ impl IndirectDraws {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         view: u32,
     ) -> Result<u32, Box<dyn Error>> {
+        if view >= self.views {
+            return Err(format!("view {view} was not culled this frame").into());
+        }
         let limit = builder
             .device()
             .physical_device()
             .properties()
             .max_draw_indirect_count;
-        for (block, (geometry, range)) in self.blocks.iter().enumerate() {
-            if range.end - range.start > limit {
+        for (i, block) in self.blocks.iter().enumerate() {
+            let commands = &block.commands;
+            if commands.end - commands.start > limit {
                 return Err(format!("the GPU draws at most {limit} meshes of one block").into());
             }
-            geometry.bind(builder)?;
+            block.geometry.bind(builder)?;
             let first = u64::from(view * self.size.meshes);
-            let commands = first + u64::from(range.start)..first + u64::from(range.end);
-            let count = u64::from(view * self.size.blocks) + block as u64;
+            let at = first + u64::from(commands.start)..first + u64::from(commands.end);
+            let count = u64::from(view * self.size.blocks) + i as u64;
             // SAFETY: `cull_commands` wrote a command for each mesh of the
             // block, each inside its buffers, and counts no more than those.
             // The caller answers for the rest.
             unsafe {
                 builder.draw_indexed_indirect_count_unchecked(
-                    self.commands.clone().slice(commands),
+                    self.commands.clone().slice(at),
                     self.counts.clone().index(count),
-                    range.end - range.start,
+                    commands.end - commands.start,
                     size_of::<DrawIndexedIndirectCommand>() as u32,
                 );
             }
@@ -342,8 +389,9 @@ impl IndirectDraws {
         let mut result = Vec::new();
         for view in 0..views {
             let mut draws = Vec::new();
-            for (block, (_, range)) in self.blocks.iter().enumerate() {
-                let count = counts[view * self.size.blocks as usize + block];
+            for (i, block) in self.blocks.iter().enumerate() {
+                let range = &block.commands;
+                let count = counts[view * self.size.blocks as usize + i];
                 if count > range.end - range.start {
                     return Err(format!("{count} commands for the meshes {range:?}").into());
                 }
@@ -490,7 +538,12 @@ impl GpuCull {
             ComputePipeline::new(device.clone(), None, info)
         };
         let [test, count, sum, list, commands] = stages.map(pipeline);
+        let group_limit = device
+            .physical_device()
+            .properties()
+            .max_compute_work_group_count[0];
         Ok(Self {
+            group_limit,
             test: test?,
             count: count?,
             sum: sum?,
@@ -577,11 +630,11 @@ impl GpuCull {
             .bind_descriptor_sets(PipelineBindPoint::Compute, self.layout.clone(), 0, set)?
             .push_constants(self.layout.clone(), 0, push)?;
         let passes = [
-            (&self.test, [instance_count.div_ceil(64), 1, 1]),
+            (&self.test, groups_of_64(instance_count, self.group_limit)),
             (&self.count, [need.chunks(), need.views, 1]),
             (&self.sum, [need.views, 1, 1]),
-            (&self.list, [instance_count.div_ceil(64), 1, 1]),
-            (&self.commands, [need.meshes.div_ceil(64), 1, 1]),
+            (&self.list, groups_of_64(instance_count, self.group_limit)),
+            (&self.commands, groups_of_64(need.meshes, self.group_limit)),
         ];
         for (pipeline, groups) in passes {
             builder.bind_pipeline_compute(pipeline.clone())?;
@@ -592,6 +645,7 @@ impl GpuCull {
         }
         Ok(IndirectDraws {
             size,
+            views: need.views,
             visible: buffers.visible.clone(),
             commands: buffers.commands.clone(),
             counts: buffers.counts.clone(),
@@ -602,7 +656,9 @@ impl GpuCull {
 
 impl Size {
     /// `visible` is bound for one view alone, at an offset that a storage
-    /// buffer may have: 256 bytes on every device.
+    /// buffer may have: 256 bytes on every device. Two views are what a frame
+    /// with a shadow needs; nothing depends on it, since [`IndirectDraws`]
+    /// knows how many were culled.
     const LEAST: Size = Size {
         views: 2,
         instances: 256,
@@ -685,8 +741,7 @@ impl SlotBuffers {
 }
 
 /// The table of the meshes, and each block with its commands.
-#[allow(clippy::type_complexity)]
-fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<(Arc<MeshGeometry>, Range<u32>)>) {
+fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
     let mut first_slot = 0;
     let mut infos: Vec<MeshInfo> = meshes
         .iter()
@@ -713,7 +768,7 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<(Arc<MeshGeometry>, R
     let block_of = |mesh: usize| meshes[mesh].geometry.range().block_number;
     let mut order: Vec<usize> = (0..meshes.len()).collect();
     order.sort_by_key(|&mesh| (block_of(mesh), meshes[mesh].mesh_index));
-    let mut blocks: Vec<(Arc<MeshGeometry>, Range<u32>)> = Vec::new();
+    let mut blocks = Vec::new();
     let mut command = 0;
     for (block, members) in order
         .chunk_by(|&a, &b| block_of(a) == block_of(b))
@@ -726,7 +781,10 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<(Arc<MeshGeometry>, R
             infos[mesh].block_first_command = first;
             command += 1;
         }
-        blocks.push((meshes[members[0]].geometry.clone(), first..command));
+        blocks.push(Block {
+            geometry: meshes[members[0]].geometry.clone(),
+            commands: first..command,
+        });
     }
     (infos, blocks)
 }
@@ -1011,9 +1069,10 @@ mod tests {
             add(7, &small);
             add(3, &large);
             add(7, &small);
-            let places: Vec<_> = list.instances().iter().map(|i| (i.mesh, i.rank)).collect();
-            let meshes = list.take_meshes();
-            let counts: Vec<_> = meshes
+            let frame = list.finish();
+            let places: Vec<_> = frame.instances().iter().map(|i| (i.mesh, i.rank)).collect();
+            let counts: Vec<_> = frame
+                .meshes
                 .iter()
                 .map(|m| (m.mesh_index, m.instance_count, m.bounds.max.x))
                 .collect();
@@ -1024,7 +1083,9 @@ mod tests {
                 assert_eq!(places, [(0, 0), (1, 0), (0, 1), (1, 1)]);
                 assert_eq!(counts, [(3, 2, 2.0), (7, 2, 1.0)]);
             }
-            assert!(list.instances().is_empty());
+            drop(frame);
+            let again = list.finish();
+            assert!(again.instances().is_empty() && again.meshes.is_empty());
         }
     }
 
@@ -1048,8 +1109,8 @@ mod tests {
                     list.add(index, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
                 }
             }
-            let last: Vec<_> = list.instances().iter().map(|i| i.last).collect();
-            list.take_meshes();
+            let frame = list.finish();
+            let last: Vec<_> = frame.instances().iter().map(|i| i.last).collect();
             last
         };
         const NEW: u32 = NO_LAST;
@@ -1071,8 +1132,66 @@ mod tests {
         // Without an owner there is nothing to go by.
         for _ in 0..2 {
             list.add(1, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
-            assert_eq!(list.instances()[0].last, NEW);
-            list.take_meshes();
+            assert_eq!(list.finish().instances()[0].last, NEW);
         }
+    }
+
+    #[test]
+    fn groups_go_along_a_second_dimension_past_the_limit() {
+        assert_eq!(groups_of_64(0, 65_535), [0, 0, 1]);
+        assert_eq!(groups_of_64(65, 65_535), [2, 1, 1]);
+        assert_eq!(groups_of_64(64 * 65_535, 65_535), [65_535, 1, 1]);
+        assert_eq!(groups_of_64(64 * 65_535 + 1, 65_535), [65_535, 2, 1]);
+    }
+
+    #[test]
+    fn a_dispatch_of_two_dimensions_draws_the_same() {
+        let Some(mut scene) = Scene::with(3000, 200, 0) else {
+            return;
+        };
+        let views = [view(50.0, false), view(30.0, true)];
+        let one = scene.run(&views);
+        // 47 groups of instances and 4 of meshes: both go past it.
+        scene.cull.group_limit = 3;
+        assert_eq!(scene.run(&views), one);
+    }
+
+    #[test]
+    fn a_view_that_was_not_culled_has_no_list() {
+        let Some(mut scene) = Scene::new(10) else {
+            return;
+        };
+        let gpu = scene.gpu.clone();
+        let instances = Buffer::from_iter(
+            gpu.memory_allocator.clone(),
+            BufferCreateInfo {
+                usage: BufferUsage::STORAGE_BUFFER,
+                ..Default::default()
+            },
+            AllocationCreateInfo {
+                memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+                ..Default::default()
+            },
+            scene.instances.clone(),
+        )
+        .expect("a buffer");
+        let mut builder = AutoCommandBufferBuilder::primary(
+            gpu.command_buffer_allocator.clone(),
+            gpu.queue.queue_family_index(),
+            CommandBufferUsage::OneTimeSubmit,
+        )
+        .expect("a builder");
+        let draws = scene
+            .cull
+            .record(
+                &mut builder,
+                0,
+                &instances,
+                &scene.meshes,
+                &[view(50.0, false)],
+            )
+            .expect("recorded");
+        assert!(draws.visible(0).is_some());
+        assert!(draws.visible(1).is_none(), "room for it, but not culled");
     }
 }

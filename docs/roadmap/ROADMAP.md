@@ -716,7 +716,6 @@ Deferred by finished tasks; the full ledgers are in COMPLETED.md.
 | Normal, roughness and occlusion textures load as sRGB. No content has any | M16, with cooked textures |
 | A material that is loaded stays loaded, with its textures, until the program ends | M16, whose texture streaming needs an owner for each texture |
 | An exported game probably shows the fallback for every material: materials are read from a content folder on disk, not from the pak | The next change to the export |
-| `crusty-gui`'s own windows (its demo, not the engine's) present without a semaphore, as the engine did before M14.5 (`docs/KNOWLEDGE.md` ▸ Material Table and Synchronisation Gotchas) | The next change to that crate's `WindowRenderer` |
 | The colour picker's pipette can be armed on Linux, where nothing samples the desktop, so it never picks (Escape or right-click still cancels) | M18 |
 
 ---

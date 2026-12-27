@@ -54,8 +54,11 @@ impl Presents {
     /// `then_swapchain_present(..).then_signal_fence_and_flush()`, vulkano 0.35
     /// does not record that a present was sent when the driver rejects it, and
     /// sends it again from each of the two futures it then drops. The image is no
-    /// longer acquired by then, which is a validation error. `crusty-gui`, which
-    /// does not depend on the engine, does the same in its `WindowRenderer`.
+    /// longer acquired by then, which is a validation error.
+    ///
+    /// `crusty-gui` does not depend on the engine: `WindowRenderer::present` in
+    /// `crates/crusty-gui/src/window/mod.rs` does the same, both the semaphore
+    /// and the flush. Change both together.
     pub fn present(
         &mut self,
         _submit: &MutexGuard<'static, ()>,
