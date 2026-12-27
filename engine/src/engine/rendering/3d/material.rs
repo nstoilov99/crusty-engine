@@ -4,7 +4,7 @@
 use crate::engine::assets::asset_source::content_key;
 use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::GpuAllocator;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
@@ -179,8 +179,10 @@ impl TableBuilder {
             let views =
                 |m: &Material| [&m.albedo, &m.normal, &m.metallic_roughness, &m.ao].map(Arc::clone);
             let mut own = views(material);
-            let new = own.iter().filter(|v| !slots.contains_key(&Arc::as_ptr(v)));
-            if textures.len() + new.count() > MAX_TEXTURES as usize {
+            // One texture may be in several places.
+            let new: HashSet<_> = own.iter().map(Arc::as_ptr).collect();
+            let new = new.iter().filter(|v| !slots.contains_key(*v)).count();
+            if textures.len() + new > MAX_TEXTURES as usize {
                 without.push(index as u32);
                 own = views(&materials[0]);
             }
@@ -533,7 +535,9 @@ mod tests {
         let image = store.fallback().albedo.image().clone();
         for i in 0..MAX_TEXTURES {
             let albedo = ImageView::new_default(image.clone()).expect("a view");
+            // In two places, and still one texture.
             let material = Material {
+                normal: albedo.clone(),
                 albedo,
                 ..store.fallback().clone()
             };
@@ -550,6 +554,26 @@ mod tests {
         store.insert("a", rough(&store, 0.2), Vec::new());
         assert_eq!(store.update().expect("a table").len(), 4);
         assert!(!Arc::ptr_eq(&before, store.table()));
+    }
+
+    #[test]
+    fn a_table_that_could_not_be_made_is_tried_again() {
+        let Some(mut store) = store() else { return };
+        let table = store.table().clone();
+        store.insert("a", rough(&store, 0.1), Vec::new());
+        // A layout without the parameters, so no set can be made.
+        let device = store.builder.gpu.device.clone();
+        let mut other = material_set_layout(&device).expect("a layout");
+        other.bindings.remove(&PARAMS);
+        let other = DescriptorSetLayout::new(device, other).expect("a layout");
+        let layout = std::mem::replace(&mut store.builder.layout, other);
+        store.update().expect_err("no table");
+        assert!(Arc::ptr_eq(&table, store.table()));
+        assert_eq!(store.index("a"), None);
+
+        store.builder.layout = layout;
+        store.update().expect("a table");
+        assert_eq!(store.index("a"), Some(1));
     }
 
     #[test]
