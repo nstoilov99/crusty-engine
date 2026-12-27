@@ -187,11 +187,13 @@ impl PipelineRegistry {
     ///
     /// Panics if the ID is not registered (the registry is internally consistent).
     pub fn get(&self, id: PipelineId) -> Arc<GraphicsPipeline> {
-        self.entries
-            .get(&id)
+        self.try_get(id)
             .unwrap_or_else(|| panic!("Pipeline {:?} not registered", id))
-            .current
-            .load_full()
+    }
+
+    /// The current pipeline of an ID that not every device has.
+    pub fn try_get(&self, id: PipelineId) -> Option<Arc<GraphicsPipeline>> {
+        Some(self.entries.get(&id)?.current.load_full())
     }
 
     /// Rebuild all registered pipelines from their shader source files.

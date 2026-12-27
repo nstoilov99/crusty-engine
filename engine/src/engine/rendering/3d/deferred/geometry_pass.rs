@@ -152,14 +152,13 @@ impl GeometryPass {
         Self::create_pipeline(device, render_pass, layout, [vs, fs], polygon_mode)
     }
 
-    /// `wireframe` only where [`GeometryPipelines::wireframe`] is there, which
-    /// `DeviceCaps::fill_mode_non_solid` tells.
+    /// Filled also for `wireframe` where the device has no lines: without
+    /// `DeviceCaps::fill_mode_non_solid` there is no such pipeline.
     pub fn pipeline(&self, registry: &PipelineRegistry, wireframe: bool) -> Arc<GraphicsPipeline> {
-        registry.get(if wireframe {
-            PipelineId::GeometryWireframe
-        } else {
-            PipelineId::Geometry
-        })
+        wireframe
+            .then(|| registry.try_get(PipelineId::GeometryWireframe))
+            .flatten()
+            .unwrap_or_else(|| registry.get(PipelineId::Geometry))
     }
 
     pub fn layout(&self) -> Arc<PipelineLayout> {
