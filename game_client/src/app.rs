@@ -576,7 +576,6 @@ fn record_skinned_preview(
 }
 
 impl CoreApp {
-    /// Confine and hide the cursor. Nothing to do without a window.
     /// Not every GPU has a pipeline that draws meshes as lines.
     fn can_show_wireframe(&self) -> bool {
         self.pipelines
@@ -584,6 +583,7 @@ impl CoreApp {
             .is_some()
     }
 
+    /// Confine and hide the cursor. Nothing to do without a window.
     fn capture_cursor(&self) {
         let Some(window) = self.output.window() else {
             return;
@@ -2741,11 +2741,10 @@ impl App {
         // `RapierPhysicsPlugin`, so with it disabled nothing is drawn and this
         // path never mentions physics.
         let options = rust_engine::engine::debug_draw::DebugDrawOptions {
-            colliders: shows.collision_visible,
+            gizmos: shows.gizmos_visible,
+            collision: shows.collision_visible,
         };
-        if shows.gizmos_visible || shows.collision_visible {
-            self.core.plugin_set.run_debug_draw(world, options, lines);
-        }
+        self.core.plugin_set.run_debug_draw(world, options, lines);
         if shows.gizmos_visible {
             use rust_engine::engine::{animation, audio, ecs};
             let tc = self

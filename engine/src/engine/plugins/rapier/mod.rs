@@ -245,7 +245,12 @@ mod tests {
         assert_eq!(h.bodies(), 1);
 
         let mut buffer = DebugDrawBuffer::new();
-        set.run_debug_draw(&world, DebugDrawOptions::default(), &mut buffer);
+        let everything = DebugDrawOptions {
+            gizmos: true,
+            collision: true,
+        };
+        set.run_debug_draw(&world, everything, &mut buffer);
+        assert!(!buffer.drain().0.is_empty(), "the collider's outline");
     }
 
     /// The D7 acceptance: disabled means nothing steps and no handle is ever
@@ -277,7 +282,12 @@ mod tests {
 
         // The overlay draws nothing.
         let mut buffer = DebugDrawBuffer::new();
-        set.run_debug_draw(&world, DebugDrawOptions::default(), &mut buffer);
+        let everything = DebugDrawOptions {
+            gizmos: true,
+            collision: true,
+        };
+        set.run_debug_draw(&world, everything, &mut buffer);
+        assert!(buffer.drain().0.is_empty());
 
         // The components survive untouched: no handles were stamped into them.
         for (_, rb) in world.query::<&RigidBody>().iter() {
