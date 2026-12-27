@@ -219,15 +219,16 @@ impl Default for DirectionalLight {
     }
 }
 
-/// Light attenuation falloff model
+/// How a light fades with the distance `d`, as a share `x` of its radius. All of
+/// them end at exactly zero there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LightFalloff {
-    /// Light fades linearly with distance
+    /// `1 - x`
     Linear,
-    /// Physically-based quadratic falloff
+    /// `(1 - x)²`
     #[default]
     Quadratic,
-    /// Realistic inverse-square law
+    /// `1 / (d² + 1)`, like real light but finite at the lamp; `(1 - x⁴)²` ends it.
     InverseSquare,
 }
 

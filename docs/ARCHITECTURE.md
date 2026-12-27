@@ -838,6 +838,16 @@ in place of `composite`: it draws one target of the G-buffer, the ambient
 occlusion, or which shadow cascade each point is in, to the same image. The lit picture has no reader then, and the graph
 leaves out the passes that make it. With no view on, nothing is added to the frame.
 
+### Point and spot lights
+
+`render_loop::prepare_local_lights` puts them in `FramePacket::local_lights`, relative to
+the packet's camera: no hidden ones, no test against the view, in the order of their
+entities. A frame draws up to 1,024 (`MAX_LOCAL_LIGHTS`), the nearest to the camera. The
+renderer writes them to a storage buffer, one for each ring slot, and `lighting.frag` goes
+through all of them for each pixel, with the surface model of the sun. They cast no
+shadows. In captured frames the counters `lights` and `lights_in_view` say how many there
+are and how many spheres touch the view.
+
 ### Material table
 
 Set 1 of the geometry pass holds every material (`3d/material.rs`): one
@@ -1769,12 +1779,13 @@ cargo xtask bench ──► one release build of the standalone client
 | The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
 | Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size, `PostProcessingSettings` and `ShadowSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
 | Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
+| Bench lights | `--bench-lights N`, `game_client/src/bench_world.rs` | Night, with N lights over the boxes: of four, three are point lights and one is a spot light. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset`, `--camera-path`, `--bench-world` and `--offset` work
-in the standalone build and with `--headless` only.
+`--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights` and
+`--offset` work in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 
