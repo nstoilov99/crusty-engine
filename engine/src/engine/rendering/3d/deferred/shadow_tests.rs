@@ -521,6 +521,48 @@ fn a_shadow_starts_at_the_foot_of_its_box() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// The filter reaches from the floor into the lit wall beside it, so the corner is
+/// darker than it should be, over 4 texels. This is how much of that is known.
+#[test]
+fn a_lit_corner_is_only_a_little_darker() {
+    let Some((mut stage, probe, cube)) = sunny() else {
+        return;
+    };
+    let [floor, a_box] = some_entities();
+    for degrees in [5.0, 10.0, 20.0, 30.0, 45.0, 60.0, 75.0] {
+        for turned in [false, true] {
+            let slope = Slope::new(degrees, turned);
+            let eye = Vec3::new(30.0, 20.0, 5.0);
+            let side = slope.normal.cross(slope.ahead);
+            for cascade in 0..CASCADES {
+                let texel = texels(&stage)[cascade];
+                let foot = eye + side * halves(&stage)[cascade] * 0.6;
+                let size = Vec3::splat(24.0 * texel);
+                let things = [
+                    thing(floor, &cube, slope.floor(eye)),
+                    thing(a_box, &cube, slope.standing(foot, size)),
+                ];
+                stage.draw(&walker(eye), &things);
+                let least = |from: f32| {
+                    let points = (0..320).map(|i| Point {
+                        position: foot
+                            + slope.ahead
+                                * (size.x / 2.0 + (from + (i % 20) as f32 * 0.05) * texel)
+                            + side * ((i / 20) as f32 - 7.5) * texel,
+                        normal: slope.normal,
+                    });
+                    let shades = probe.shades(&stage, &points.collect::<Vec<_>>());
+                    shades.iter().map(|shade| shade.sun).fold(1.0, f32::min)
+                };
+                let (corner, open) = (least(0.01), least(4.0));
+                eprintln!("{degrees}°, turned {turned}, {cascade}: {corner}, then {open}");
+                assert!(corner > 0.7, "{degrees}°, turned {turned}: {corner}");
+                assert!(open > 0.999, "{degrees}°, turned {turned}: {open}");
+            }
+        }
+    }
+}
+
 /// To the side, behind the camera, and far towards the sun.
 #[test]
 fn a_caster_is_drawn_in_the_cascades_that_hold_it() {

@@ -363,7 +363,7 @@ fn default_clear_color() -> [f32; 3] {
 }
 
 fn default_shadow_normal_offset() -> f32 {
-    4.0
+    crate::engine::ecs::components::DirectionalLight::default().shadow_normal_offset
 }
 
 fn default_mass() -> f32 {

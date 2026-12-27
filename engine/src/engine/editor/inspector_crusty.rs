@@ -1943,7 +1943,7 @@ fn edit_directional_light(
             }
             drag_row(
                 ui,
-                "Shadow Normal Offset",
+                "Shadow Offset",
                 &mut light.shadow_normal_offset,
                 0.05,
                 0.0..=10.0,

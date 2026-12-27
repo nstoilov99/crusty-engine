@@ -243,6 +243,10 @@ let sun = DirectionalLight {
   rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
   shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
   where the sun is low.
+- **Two known faults of that offset.** At the foot of a lit wall the filter reaches
+  into the wall, so the floor gets about a quarter less sun within 4 texels. And the
+  normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
+  high sun, a flat floor loses about a tenth of it.
 - **Test shadows through `Probe`** (`shadow_tests.rs`): it asks the lighting
   shader's own function about a list of points, without pixels.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it

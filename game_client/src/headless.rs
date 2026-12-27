@@ -16,7 +16,7 @@
 //!
 //! `--timings out.json` writes what every frame cost: main thread, render
 //! thread, and the GPU time of each pass. `--preset floor` takes the size
-//! and the post-processing from `presets/floor.ron`, and `--camera-path`
+//! and the renderer's settings from `presets/floor.ron`, and `--camera-path`
 //! flies the camera (`crate::camera_path`). These three are for
 //! `cargo xtask bench` and work in the standalone build only.
 
@@ -92,7 +92,7 @@ pub struct HeadlessOptions {
     pub capture_names: BTreeMap<u64, String>,
     /// `--timings`: where to write what each frame cost.
     pub timings: Option<PathBuf>,
-    /// `--preset`: the size and post-processing, by the preset's name.
+    /// `--preset`: the size and the renderer's settings, by the preset's name.
     pub preset: Option<(String, QualityPreset)>,
     /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
