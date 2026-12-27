@@ -5,7 +5,7 @@
 layout(local_size_x = 64) in;
 
 void main() {
-    uint index = gl_GlobalInvocationID.x;
+    uint index = invocation_index();
     if (index >= push.instance_count) return;
     uint slot = slot_of(instances[index]);
     for (uint view = 0; view < push.view_count; view++) {

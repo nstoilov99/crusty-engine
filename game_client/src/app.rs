@@ -47,9 +47,9 @@ use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsWorld;
-use rust_engine::engine::rendering::frame_packet::FramePacket;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
+use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
 use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
@@ -304,6 +304,8 @@ pub struct App {
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
+    /// What was wrong with the materials in the last frame.
+    material_errors: Vec<String>,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
@@ -815,32 +817,35 @@ impl App {
             crusty_text: Some(crusty_gui.text_handle()),
         });
 
-        let (pipelines, crusty_icons, crusty_viewport_texture) = match render_thread
-            .wait_for_ready(std::time::Duration::from_secs(10))
-        {
-            Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderThreadReady {
-                pipelines,
-                crusty_icons,
-                crusty_viewport_texture,
-                ..
-            }) => {
-                log::info!("editor: render thread ready");
-                (pipelines, crusty_icons, crusty_viewport_texture)
-            }
-            Ok(rust_engine::engine::rendering::frame_packet::RenderEvent::RenderError {
-                message,
-            }) => {
-                return Err(format!("render thread init failed: {}", message).into());
-            }
-            Ok(_) => {
-                return Err("render thread sent another event before it was ready".into());
-            }
-            Err(e) => {
-                return Err(format!("render thread did not become ready: {}", e).into());
-            }
-        };
+        let (material_layout, pipelines, crusty_icons, crusty_viewport_texture) =
+            match render_thread.wait_for_ready(std::time::Duration::from_secs(10)) {
+                Ok(RenderEvent::RenderThreadReady {
+                    material_layout,
+                    pipelines,
+                    crusty_icons,
+                    crusty_viewport_texture,
+                    ..
+                }) => {
+                    log::info!("editor: render thread ready");
+                    (
+                        material_layout,
+                        pipelines,
+                        crusty_icons,
+                        crusty_viewport_texture,
+                    )
+                }
+                Ok(RenderEvent::RenderError { message }) => {
+                    return Err(format!("render thread init failed: {}", message).into());
+                }
+                Ok(_) => {
+                    return Err("render thread sent another event before it was ready".into());
+                }
+                Err(e) => {
+                    return Err(format!("render thread did not become ready: {}", e).into());
+                }
+            };
 
-        let materials = MaterialStore::new(renderer.gpu.clone(), pipelines.material_layout())?;
+        let materials = MaterialStore::new(renderer.gpu.clone(), material_layout)?;
         let core = CoreApp {
             output: start.into_output(&renderer),
             renderer,
@@ -1026,6 +1031,7 @@ impl App {
             // M9.6 P3: in the editor a net session exists only between
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
+            material_errors: Vec::new(),
             net: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
@@ -1722,7 +1728,7 @@ impl App {
                     let center =
                         rust_engine::engine::adapters::render_adapter::position_to_render(&place);
                     self.editor.viewport.camera.focus_on(center, 2.0);
-                    self.core.game_world.cut();
+                    self.core.game_world.camera_cut();
                 }
             }
             EditorAction::FindEntityByName => {
@@ -2067,10 +2073,13 @@ impl App {
             &self.core.asset_manager,
             &mut self.core.materials,
         );
-        for error in errors {
+        // A table that cannot be made fails again in every frame.
+        for error in errors.iter().filter(|e| !self.material_errors.contains(e)) {
             eprintln!("{error}");
-            self.editor.console.messages.push(LogMessage::error(error));
+            let message = LogMessage::error(error.clone());
+            self.editor.console.messages.push(message);
         }
+        self.material_errors = errors;
     }
 
     fn process_hot_reload(&mut self) {
@@ -2106,7 +2115,7 @@ impl App {
                     println!("Audio auto-reload queued: {}", path);
                 }
                 ReloadEvent::ReloadFailed { path, error } => {
-                    failed.insert(path, error);
+                    failed.insert(asset_source::content_key(&path), error);
                 }
                 // `resolve_materials` loads what shows the file again, in this
                 // frame.
@@ -2598,7 +2607,7 @@ impl App {
         }
 
         let mut shot = Shot {
-            world: self.core.game_world.shot(),
+            cut: self.core.game_world.camera_cut_id(),
             camera: None,
         };
         if self.play_mode() != PlayMode::Edit {
@@ -4930,15 +4939,15 @@ impl App {
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
         }
-        // The interface can cut too (Focus Selection, Stop). Then the camera is
-        // from after the cut and the meshes are from before it, so the next
-        // frame starts again as well.
+        // The interface can cut too (Focus Selection, Play, Stop). Then the
+        // camera is from after the cut and the meshes are from before it, so
+        // the next frame starts again as well.
         packet.camera.shot = Shot {
-            world: self.core.game_world.shot(),
+            cut: self.core.game_world.camera_cut_id(),
             ..shot
         };
         if packet.camera.shot != shot {
-            self.core.game_world.cut();
+            self.core.game_world.camera_cut();
         }
 
         let frame_number = packet.frame_number;
@@ -7808,7 +7817,10 @@ impl App {
 
         self.core.current_debug_view = DebugView::None;
 
+        // The camera jumps to the game's; the frame being built would otherwise
+        // take the picture before it for its last one.
         self.sync_camera_from_ecs();
+        self.core.game_world.camera_cut();
 
         // Mapping context activation is handled by PlayerInputSystem
         // (reads from the PlayerInput component's mapping_context field)

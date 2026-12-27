@@ -18,7 +18,8 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, MaterialStore, SceneLight, SkinnedPaletteFrame, SkinningBackend,
+    CullCheck, DrawList, DrawnMesh, MaterialStore, Owner, SceneLight, SkinnedPaletteFrame,
+    SkinningBackend,
 };
 use rust_engine::Renderer;
 
@@ -78,9 +79,8 @@ pub struct PreparedMeshes {
 /// slots via `skinning.sync()` (the render thread does); it is an error if that
 /// thread has ended.
 ///
-/// `draw_list` is empty before and after; the caller keeps it for its memory.
-/// With `want_check`, the frame checks the GPU's culling and counts what the
-/// views see.
+/// The caller keeps `draw_list` for its memory. With `want_check`, the frame
+/// checks the GPU's culling and counts what the views see.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -135,7 +135,7 @@ pub fn prepare_mesh_data(
         // meshes, or a failed write — mesh renders in bind pose). The entity
         // key + palette revision let the backend skip re-copying a palette
         // the region already holds (P4 upload gate for throttled skeletons).
-        let mut bones = 0;
+        let mut palette_len = 0;
         let palette_base = if let Some(skel) = skeleton.filter(|s| !s.palette.is_empty()) {
             // Task 41.5 bench hook (moved here from the old per-entity
             // descriptor upload): count = skeletons written this frame,
@@ -147,7 +147,7 @@ pub fn prepare_mesh_data(
                 &skel.palette,
             ) {
                 Ok(base) => {
-                    bones = skel.palette.len();
+                    palette_len = skel.palette.len();
                     base
                 }
                 Err(_) => {
@@ -163,7 +163,6 @@ pub fn prepare_mesh_data(
             0
         };
 
-        draw_list.start_entity(entity, bones);
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
                 if let Some(hashes) = &mut hashes {
@@ -181,24 +180,28 @@ pub fn prepare_mesh_data(
                     _ => 0,
                 };
 
-                draw_list.add(mesh_idx, gpu_mesh, model, palette_base, material);
+                let owner = Some(Owner {
+                    entity,
+                    palette_len,
+                });
+                draw_list.add(owner, mesh_idx, gpu_mesh, model, palette_base, material);
             }
         }
     }
 
+    let mut frame = draw_list.finish();
     let cull_check = hashes.map(|hashes| CullCheck {
-        instances: draw_list.instances().to_vec(),
+        instances: frame.instances().to_vec(),
         hashes,
     });
-    let written = skinning.write_instances(draw_list.instances());
-    let meshes = draw_list.take_meshes();
-    if let Err(e) = written {
+    if let Err(e) = skinning.write_instances(frame.instances()) {
         // The list would take this frame for the last one the ring has.
+        drop(frame);
         *draw_list = DrawList::default();
         return Err(e);
     }
     Ok(PreparedMeshes {
-        meshes,
+        meshes: std::mem::take(&mut frame.meshes),
         palette: skinning.end_frame(),
         cull_check,
     })

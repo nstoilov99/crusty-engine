@@ -337,6 +337,8 @@ impl RenderThread {
         });
 
         let ready_event = RenderEvent::RenderThreadReady {
+            material_layout: deferred_renderer.material_layout(),
+            #[cfg(feature = "editor")]
             pipelines: deferred_renderer.pipelines().clone(),
             #[cfg(feature = "editor")]
             viewport_texture: viewport_texture.as_ref().map(|vt| vt.image_view()),
@@ -525,7 +527,13 @@ impl RenderThread {
                     // Acquire swapchain image
                     {
                         crate::profile_scope!("acquire_image");
-                        match acquire_next_image(transfer.swapchain.clone(), None) {
+                        // With a timeout: the main thread waits for this frame's
+                        // ring slot without one (`PaletteRingSync::wait_done`),
+                        // and a hidden window can hold the acquire for as long
+                        // as it is hidden. Past it, the frame is skipped and its
+                        // slot released by the guard.
+                        let timeout = Some(std::time::Duration::from_millis(500));
+                        match acquire_next_image(transfer.swapchain.clone(), timeout) {
                             Ok((idx, suboptimal, future)) => {
                                 if suboptimal {
                                     needs_recreate = true;
@@ -541,6 +549,7 @@ impl RenderThread {
                                     needs_recreate = true;
                                     continue;
                                 }
+                                Validated::Error(VulkanError::Timeout) => continue,
                                 _ => {
                                     fault!(health, "render_thread: acquire failed: {:?}", e);
                                     continue;
@@ -1321,11 +1330,16 @@ impl Drop for PaletteSlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::rendering::pipeline_registry::PipelineRegistry;
     use crate::engine::rendering::rendering_3d::MaterialStore;
 
-    fn materials(gpu: &Arc<GpuContext>, pipelines: &PipelineRegistry) -> MaterialStore {
-        MaterialStore::new(gpu.clone(), pipelines.material_layout()).expect("materials")
+    fn materials(gpu: &Arc<GpuContext>, ready: &RenderEvent) -> MaterialStore {
+        let RenderEvent::RenderThreadReady {
+            material_layout, ..
+        } = ready
+        else {
+            unreachable!()
+        };
+        MaterialStore::new(gpu.clone(), material_layout.clone()).expect("materials")
     }
 
     #[test]
@@ -1398,9 +1412,10 @@ mod tests {
         )
     }
 
-    fn wait_ready(rt: &RenderThread) -> Arc<PipelineRegistry> {
+    /// The `RenderThreadReady` event, with what the thread handed over.
+    fn wait_ready(rt: &RenderThread) -> RenderEvent {
         match rt.wait_for_ready(std::time::Duration::from_secs(60)) {
-            Ok(RenderEvent::RenderThreadReady { pipelines, .. }) => pipelines,
+            Ok(ready @ RenderEvent::RenderThreadReady { .. }) => ready,
             Ok(RenderEvent::RenderError { message }) => panic!("render thread: {message}"),
             Ok(_) => panic!("expected RenderThreadReady"),
             Err(e) => panic!("{e}"),
@@ -1428,7 +1443,10 @@ mod tests {
             return;
         };
         let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
-        let pipelines = wait_ready(&rt);
+        let ready = wait_ready(&rt);
+        let RenderEvent::RenderThreadReady { pipelines, .. } = &ready else {
+            unreachable!()
+        };
         let compiler = ShaderCompiler::new().expect("compiler");
         let rebuilt = |files: &[&str]| {
             let before = pipelines.get(PipelineId::Geometry);
@@ -1443,12 +1461,12 @@ mod tests {
         };
         assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
         assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
-        assert_eq!(rebuilt(&["deferred/bloom_blur.frag"]), (0, false));
+        assert_eq!(rebuilt(&["deferred/ssao.frag"]), (0, false));
         assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
         let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
         assert_eq!(rebuilt(&both), (1, true));
 
-        let mut packet = empty_packet(&materials(&gpu, &pipelines), 1);
+        let mut packet = empty_packet(&materials(&gpu, &ready), 1);
         packet.meshes.push(DrawnMesh {
             geometry: gpu
                 .geometry
@@ -1517,7 +1535,7 @@ mod tests {
     #[test]
     fn a_queued_frame_keeps_its_materials() {
         use crate::engine::math::Aabb;
-        use crate::engine::rendering::rendering_3d::material::create_default_texture_with_format;
+        use crate::engine::rendering::rendering_3d::material::solid_texture;
         use crate::engine::rendering::rendering_3d::{
             CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D, NO_LAST,
         };
@@ -1551,14 +1569,7 @@ mod tests {
             .add(&corners, &[0, 1, 2, 0, 2, 3])
             .expect("a mesh");
         let one_color = |rgba: [u8; 4]| {
-            create_default_texture_with_format(
-                gpu.memory_allocator.clone(),
-                gpu.command_buffer_allocator.clone(),
-                gpu.queue.clone(),
-                rgba,
-                vulkano::format::Format::R8G8B8A8_SRGB,
-            )
-            .expect("a texture")
+            solid_texture(&gpu, rgba, vulkano::format::Format::R8G8B8A8_SRGB).expect("a texture")
         };
 
         let red_file = one_color([255, 0, 0, 255]);
@@ -1666,18 +1677,21 @@ mod tests {
         let mut middles = Vec::new();
         for frame_number in 0..2 {
             let mut list = DrawList::default();
-            list.add(0, &square, ground.to_cols_array_2d(), 0, 0);
+            list.add(None, 0, &square, ground.to_cols_array_2d(), 0, 0);
             if frame_number == 1 {
-                list.add(0, &square, caster.to_cols_array_2d(), 0, 0);
+                list.add(None, 0, &square, caster.to_cols_array_2d(), 0, 0);
             }
+            let mut frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");
-            skinning.write_instances(list.instances()).expect("written");
+            skinning
+                .write_instances(frame.instances())
+                .expect("written");
             let mut packet = empty_packet(&store, frame_number);
             packet.cull_check = Some(CullCheck {
-                instances: list.instances().to_vec(),
-                hashes: vec![0; list.instances().len()],
+                instances: frame.instances().to_vec(),
+                hashes: vec![0; frame.instances().len()],
             });
-            packet.meshes = list.take_meshes();
+            packet.meshes = std::mem::take(&mut frame.meshes);
             packet.palette = Some(skinning.end_frame());
             packet.light_data.shadow_enabled = 1.0;
             packet.camera = camera.view();

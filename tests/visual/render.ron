@@ -62,4 +62,13 @@
         replay: "tests/visual/replays/editor_focus.replay.ron",
         size: (1280, 720),
     ),
+    // The same when Play is clicked and the game's camera takes over.
+    (
+        name: "editor_play",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 12,
+        replay: "tests/visual/replays/editor_play.replay.ron",
+        size: (1280, 720),
+    ),
 ]

@@ -427,7 +427,7 @@ Scenes are saved as RON (Rusty Object Notation):
             ),
             mesh_renderer: Some((
                 mesh_index: 0,
-                material_index: 0,
+                material_paths: ["materials/brick.material"],
             )),
         ),
     ],
@@ -735,13 +735,21 @@ the very packet it is building. Both indices derive from the one packet counter
   the packet holds by `Arc`, its meshes and its material table above all, lives
   until the GPU is done with the frame. A float window does the same with its
   previews.
-- **Uploads cross outside the packet** (`GeometryStore`, one of the few
-  pieces of state the two threads share through a mutex, with
-  `SharedTextRenderer` and `RenderHealth`): the main thread adds a mesh, the
-  render thread copies it in a submission of its own before the next frame
-  it submits. In the store and not in a packet, so a dropped packet loses no
-  upload. The store is in `GpuContext`, beside the queue it depends on: the one
-  part of `rendering/3d` that `rendering/common` knows.
+- **State shared outside the packet**: everything else crosses in
+  `FramePacket`. The exceptions are
+  - `GeometryStore`: its upload queue (the bullet below);
+  - `SharedTextRenderer`: a mutex; layout shapes text on the main thread,
+    the renderer flushes glyph uploads when it records;
+  - `RenderHealth`: a count of presented frames and the first failure,
+    written by the render thread and read by a `--smoke` run;
+  - `PipelineRegistry` (editor only): an `ArcSwap` per pipeline; the main
+    thread stores a rebuilt shader's pipeline, the render thread loads it
+    once per frame.
+- **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
+  a mesh, the render thread copies it in a submission of its own before the
+  next frame it submits. In the store and not in a packet, so a dropped packet
+  loses no upload. The store is in `GpuContext`, beside the queue it depends
+  on: the one part of `rendering/3d` that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers, and the next
@@ -812,10 +820,11 @@ What anti-aliasing over several frames needs (M16). Nothing reads it yet.
   instance, `last` is `NO_LAST`. For the whole frame, `has_last` in the frame's
   uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
   after a packet that was not drawn, and in another **shot**.
-- **A shot** (`CameraView::shot`) is a world and the camera entity that shows
-  it. `GameWorld::shot` changes with every `GameWorld::cut()`, which
-  `after_world_populated` calls, because entities of new contents can have the
-  ids of old ones. Whatever makes the camera jump calls it too.
+- **A shot** (`CameraView::shot`) is the cut it began with and the camera
+  entity that shows it. `GameWorld::camera_cut_id` changes with every `GameWorld::camera_cut()`,
+  which `after_world_populated` calls, because entities of new contents can
+  have the ids of old ones. Whatever makes the camera jump calls it too (Focus
+  Selection, Play).
 - **Jitter** (`CameraView::jitter`, in render pixels, zero by default) moves the
   picture. The renderer puts it in the projection that every pass uses, so what
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:
@@ -830,7 +839,8 @@ pass.
 
 - **`MaterialStore`** (main thread) knows the materials by path. A material
   keeps its index for good; index 0 is the fallback. `asset_resolve` loads
-  what a new `MeshRenderer` names, once.
+  what a `MeshRenderer` names, and loads it again when one of its files
+  changes.
 - **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
   set and buffer, when a material was added or replaced, and the packet carries
   the table its instances' indices belong to. Frames in flight keep theirs.

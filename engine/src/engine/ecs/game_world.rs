@@ -33,7 +33,7 @@ pub struct GameWorld {
     /// [`take_hierarchy_changed`] and call
     /// `TransformCache::request_full_propagation()` when it's set.
     hierarchy_changed: bool,
-    shot: u64,
+    cut: u64,
 }
 
 impl GameWorld {
@@ -50,7 +50,7 @@ impl GameWorld {
             command_buffer: CommandBuffer::new(),
             change_ticks: ChangeTicks::new(),
             hierarchy_changed: false,
-            shot: next_shot(),
+            cut: next_cut(),
         }
     }
 
@@ -305,16 +305,17 @@ impl GameWorld {
 
     // === Camera cuts ===
 
-    /// Another number for each world, and after each [`cut`](Self::cut).
-    pub fn shot(&self) -> u64 {
-        self.shot
+    /// The number of the last [`camera_cut`](Self::camera_cut): another for each world, and
+    /// after each cut, whatever it was for.
+    pub fn camera_cut_id(&self) -> u64 {
+        self.cut
     }
 
     /// The next picture has nothing to do with the last one: the world has other
     /// contents, or the camera jumps. What the renderer keeps from one frame to
     /// the next starts again.
-    pub fn cut(&mut self) {
-        self.shot = next_shot();
+    pub fn camera_cut(&mut self) {
+        self.cut = next_cut();
     }
 
     // === Transient state reset ===
@@ -340,7 +341,7 @@ impl GameWorld {
     }
 }
 
-fn next_shot() -> u64 {
+fn next_cut() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }

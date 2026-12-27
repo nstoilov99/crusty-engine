@@ -155,7 +155,8 @@ let mesh_index = mesh_manager.add_mesh(gpu_mesh);
 // Reference in component
 entity.insert(MeshRenderer {
     mesh_index,
-    material_index: 0,
+    material_paths: vec!["materials/brick.material".into()],
+    ..Default::default()
 });
 ```
 
@@ -1189,7 +1190,7 @@ pub struct EntityRef {
   swapchain if the window really has another size now. The packet's size
   alone would not do: it is a frame or two old, and remaking for it would
   drop every frame of a drag.
-- **Present through `gpu_context::present`.** On an RTX 5080 the driver
+- **Present through `gpu_context::Presents`.** On an RTX 5080 the driver
   rejects the present that follows a resize as out of date. vulkano 0.35's
   `then_swapchain_present(..).then_signal_fence_and_flush()` then sends the
   rejected present twice more while it drops the futures, and the smoke
@@ -1438,7 +1439,7 @@ pub struct EntityRef {
 
 ## Velocity Gotchas (M14.6)
 
-- **A camera that jumps needs `GameWorld::cut()`:** a teleport, a respawn, a
+- **A camera that jumps needs `GameWorld::camera_cut()`:** a teleport, a respawn, a
   cut in a cutscene. Without it the target holds a jump of half the screen as
   motion. Another camera entity and new contents are cuts by themselves.
   A respawn of the own player does not cut yet.

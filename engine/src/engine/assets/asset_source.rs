@@ -131,6 +131,10 @@ pub fn resolve(relative: &str) -> PathBuf {
 /// Handles absolute paths (`C:/foo/content/models/Duck.glb` -> `models/Duck.glb`),
 /// relative paths (`content/models/Duck.glb` -> `models/Duck.glb`),
 /// and already-relative paths (`models/Duck.glb` -> `models/Duck.glb`).
+///
+/// This is a path: it keeps `.`, `..` and the case, so [`read_bytes`] and
+/// [`resolve`] open the file it names. For a key to a cache or a watcher's
+/// event, which two spellings of one file must share, use [`content_key`].
 pub fn to_content_relative(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     if let Some(idx) = normalized.find("/content/") {
@@ -144,19 +148,35 @@ pub fn to_content_relative(path: &str) -> String {
 
 /// What a content file is known by, however its path is spelled: absolute as
 /// the file watcher reports it, or relative with `..` as a material names it.
+///
+/// This is an identity, not a path: it resolves `.` and `..` and, on Windows,
+/// lowercases, so never open a file by it. To get at the file, keep the path
+/// or use [`below_content_root`].
 pub fn content_key(path: &str) -> String {
+    key(&below_content_root(path))
+}
+
+/// The path that [`resolve`] opens for one the file watcher reports, which
+/// starts with the content root as the watcher was given it. Unlike
+/// [`to_content_relative`] it cuts at that root, not at the first directory
+/// named `content`.
+pub fn below_content_root(path: &str) -> String {
     let root = match ASSET_SOURCE.get() {
         Some(AssetSource::Filesystem { content_root }) => content_root.to_string_lossy(),
         _ => "".into(),
     };
-    key_below(&root, path)
+    below(&root, path)
 }
 
-fn key_below(root: &str, path: &str) -> String {
+fn below(root: &str, path: &str) -> String {
     let path = path.replace('\\', "/");
     let root = root.replace('\\', "/") + "/";
+    path.strip_prefix(&root).unwrap_or(&path).to_owned()
+}
+
+fn key(path: &str) -> String {
     let mut parts = Vec::new();
-    for part in path.strip_prefix(&root).unwrap_or(&path).split('/') {
+    for part in path.split('/') {
         match part {
             "" | "." => {}
             ".." if parts.last().is_some_and(|last| *last != "..") => {
@@ -180,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_file_has_one_key_however_its_path_is_spelled() {
-        let key = |path| key_below("c:/content/game/content", path);
+        let key = |path| key(&below("c:/content/game/content", path));
         for path in [
             "textures/a.png",
             "materials/../textures/a.png",
@@ -193,5 +213,13 @@ mod tests {
         assert_eq!(key("../a.png"), "../a.png");
         assert_eq!(key("x/content/a.png"), "x/content/a.png");
         assert_eq!(key("A.png") == key("a.png"), cfg!(windows));
+    }
+
+    #[test]
+    fn a_watchers_path_is_cut_at_the_content_root() {
+        let cut = |root| below(root, &format!("{root}\\Walls\\a.png"));
+        for root in ["c:/content/game/content", "c:\\game\\content", "content"] {
+            assert_eq!(cut(root), "Walls/a.png", "{root}");
+        }
     }
 }

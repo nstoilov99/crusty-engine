@@ -16,7 +16,7 @@ bool sees(View view, vec3 center, vec3 half_size) {
 }
 
 void main() {
-    uint index = gl_GlobalInvocationID.x;
+    uint index = invocation_index();
     if (index >= push.instance_count) return;
     InstanceData instance = instances[index];
     Mesh mesh = meshes[instance.mesh];

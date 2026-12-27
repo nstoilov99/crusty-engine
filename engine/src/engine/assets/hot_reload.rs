@@ -121,7 +121,11 @@ impl HotReloadWatcher {
                                     .iter()
                                     .any(|ext| lower_case.ends_with(ext))
                                 {
-                                    let path = super::asset_source::content_key(&normalized_path);
+                                    // The watcher's may be relative to the working
+                                    // directory, and the content root is joined to
+                                    // what a texture is opened by.
+                                    let path =
+                                        super::asset_source::below_content_root(&normalized_path);
                                     let _ = reload_sender.send(
                                         match assets.textures.reload_if_loaded(&path) {
                                             Ok(()) => ReloadEvent::TextureChanged { path },

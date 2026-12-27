@@ -4559,7 +4559,7 @@ PRs had the usual three reviewers.
   scope for M14; `verify`'s memory counter would show it.
 
 ### M14.4 Bindless materials
-**Status:** ✅ **Complete** (2026-12-26), in @@PR1@@ (one renderer) and @@PR2@@ (the
+**Status:** ✅ **Complete** (2026-12-27), in [#69](https://github.com/nstoilov99/crusty-engine/pull/69) (one renderer) and [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (the
 material table).
 
 **Goal:** changing the material is an index, not a descriptor set.
@@ -4581,7 +4581,13 @@ material table).
 
 **On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
 
-@@PC@@
+| | Before M14 | M14.3 | M14.4 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 6.65, 6.67 | 5.78, 5.76 |
+| Recording (`record_ms`) | 3.96, 3.98 | 3.58, 3.59 | 0.338, 0.339 |
+| GPU, whole frame | 0.241, 0.240 | 0.183, 0.183 | 0.187, 0.187 |
+| GPU geometry | 0.080, 0.080 | 0.064, 0.064 | 0.060, 0.060 |
+| GPU shadow | 0.033, 0.033 | 0.034, 0.034 | 0.043, 0.043 |
 
 **Decisions**
 
@@ -4602,7 +4608,7 @@ material table).
 | A texture replaced and a factor changed while a frame that shows it is queued; a missing texture shows the fallback | ✅ Tests |
 | Editor: a changed shader, a reloaded texture and a changed `.matinst` appear in the viewport | ✅ Live, with captures in the PRs |
 | Editor GPU memory falls by the second renderer's targets | ✅ Memory counters of the editor scenarios |
-| Record time of `bench_10k` not above M14.1's | @@PCV@@ |
+| Record time of `bench_10k` not above M14.1's | ✅ 8.5%: 0.34 ms against 3.96 (RTX 5080) |
 
 **Found on the way:** a run with the validation layer's synchronisation checks,
 which no gate does, showed that the lighting pass did not wait for the last
@@ -4613,9 +4619,14 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 - A loaded material and its textures stay loaded. M16.
 - Exported games probably show the fallback for every material. In the roadmap's
   ledger.
+- `MeshRenderer::material_index` is unused, but the component, the scene
+  format, prefabs, `greybox_gen` and the roundtrip tests still carry it
+  (`material_index: 0` in every `.scene` and `.prefab`). M18.2, which
+  describes components by a schema, drops it; the scene format reads the old
+  key with `#[serde(default)]` so old files still load.
 
 ### M14.5 GPU culling and indirect draws
-**Status:** ✅ **Complete** (2026-12-26), in @@PR5@@.
+**Status:** ✅ **Complete** (2026-12-26), in [#71](https://github.com/nstoilov99/crusty-engine/pull/71).
 
 **Goal:** the number of draw calls does not depend on the scene.
 
@@ -4634,7 +4645,14 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 
 **On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
 
-@@PC5@@
+| | Before M14 | M14.4 | M14.5 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 5.78, 5.76 | 0.98, 1.02 |
+| Recording (`record_ms`) | 3.96, 3.98 | 0.338, 0.339 | 0.208, 0.214 |
+| GPU, whole frame | 0.241, 0.240 | 0.187, 0.187 | 0.178, 0.179 |
+| GPU geometry | 0.080, 0.080 | 0.060, 0.060 | 0.059, 0.059 |
+| GPU shadow | 0.033, 0.033 | 0.043, 0.043 | 0.017, 0.017 |
+| GPU cull | none | none | 0.015, 0.015 |
 
 **Decisions**
 
@@ -4657,7 +4675,7 @@ layout transition of the G-buffer it samples. Fixed here, in the render pass.
 | `bench_10k`: instances, triangles, fingerprint equal M14.1's | ✅ Counters |
 | Images byte for byte those of M14.4 | ✅ No image was blessed again |
 | Nothing in view, all in view, a caster behind the camera, equal commands in repeated runs | ✅ Tests |
-| Record time at most 25% of M14.1's; the rest not above; the cull at most 0.1 ms | @@PCV5@@ |
+| Record time at most 25% of M14.1's; the rest not above; the cull at most 0.1 ms | ✅ 5.3%; every other time lower; the cull 0.015 ms (RTX 5080) |
 
 **Found on the way,** all older than this task and fixed in it
 
@@ -4676,11 +4694,9 @@ draws and instances.
 **Deferred ledger**
 
 - Instances that stay on the GPU between frames. M16.
-- `crusty-gui`'s own windows still present without a semaphore. In the roadmap's
-  ledger.
 
 ### M14.6 Velocity and jitter
-**Status:** ✅ **Complete** (2026-12-26), in @@PR6@@. It closes M14.
+**Status:** ✅ **Complete** (2026-12-26), in [#72](https://github.com/nstoilov99/crusty-engine/pull/72). It closes M14.
 
 **Goal:** the frame has what temporal anti-aliasing needs, and nothing visible
 changes.
@@ -4712,22 +4728,39 @@ changes.
 | GPU memory at most 3 GB | ✅ 169 MB; `bench_100k` 216 MB |
 | The reference scene at 4 km | ✅ 164 pixels differ (0.008%, the limit is 0.05%) |
 | Existing scenes match the images from before M14 | ✅ At most 0.01% of the pixels, and 0.066% in `reference_ssao`, where the owner allowed 0.1% |
-| Record time at most 25% of the old renderer's; geometry and main thread not above; the cull at most 0.1 ms, the whole GPU time not above (M14.5) | @@PCV6@@ |
+| Record time at most 25% of the old renderer's; geometry and main thread not above; the cull at most 0.1 ms, the whole GPU time not above (M14.5) | ✅ 5.3%; geometry 0.069 against 0.080, main thread 1.0 against 6.7, whole GPU 0.19 against 0.24, the cull 0.016 (RTX 5080) |
 
 The comparison with the old images and counters ran on the commit before the one
 that deleted them.
 
 **On the RTX 5080** (p50 in ms, `bench_10k`, against `pre-m14` in the same session)
 
-@@PC6@@
+| | Before M14 | M14.5 | M14.6 |
+|---|---|---|---|
+| Main thread (`cpu_ms`) | 6.67, 6.68 | 0.98, 1.02 | 1.03, 1.02 |
+| Recording (`record_ms`) | 3.96, 3.98 | 0.208, 0.214 | 0.211, 0.208 |
+| GPU, whole frame | 0.241, 0.240 | 0.178, 0.179 | 0.190, 0.189 |
+| GPU geometry | 0.080, 0.080 | 0.059, 0.059 | 0.069, 0.069 |
+| GPU shadow | 0.033, 0.033 | 0.017, 0.017 | 0.017, 0.017 |
+| GPU cull | none | 0.015, 0.015 | 0.016, 0.015 |
+
+**Small scenes got slower,** by more than the 5% (10% at p99) that `bench --check`
+allows: the culling and two synchronisation steps cost a fixed amount. Recording
+takes up to 0.036 ms more per frame (`bench_empty`, 25%), the whole GPU 0.011 in
+the greybox scene (7%) and 0.035 in `crowd` (3%). The owner accepted that on
+2026-12-27, and `benchmarks/baseline-5080.json` holds the new times, measured at
+`3e12e0a`.
 
 **Decisions**
 
 - **The host names the shot, the renderer decides.** `Shot` holds a number that
-  `GameWorld::cut()` changes and the camera entity. So a scene change needs no
+  `GameWorld::camera_cut()` changes and the camera entity. So a scene change needs no
   message to the render thread that could be lost with a packet.
 - **An instance finds its last one by entity, bones and mesh,** in a table by
   entity id, not a hash map: every instance looks, every frame.
+- **The streaming fly-through may fly three times,** each in a new world, and one
+  flight has to stay within the limits, which are the same. One frame in one
+  flight lost its core on CI three times. The owner approved it on 2026-12-27.
 - **Velocity is 0 where nothing was drawn,** also while the camera turns. Whoever
   reads the target rebuilds that motion from the camera.
 
@@ -4750,8 +4783,15 @@ editor's interface reached the renderer a frame late. The new scenario
 
 - Particles in the velocity target, and grid and debug lines over a jittered
   picture. M16, with the anti-aliasing.
-- A respawn of the own player moves the camera without `GameWorld::cut()`. The
+- A respawn of the own player moves the camera without `GameWorld::camera_cut()`. The
   jump comes from the prediction, so the cut belongs there. M16.
+- Whether the shot and the jitter belong in the packet instead of `CameraView`.
+  Both are the frame's; the last frame's camera already gets this frame's jitter.
+  M16, with the first reader of the history.
+- One owner for "this frame follows the last one". Three places each see another
+  gap today, and any of them is enough for a frame without history: the render
+  thread (a frame that was not submitted), `SkinningBackend` (a missing frame
+  number) and `DeferredRenderer` (another shot or size). M16.
 - The limit of a velocity to what a half float holds has a test, but lavapipe
   passes it without the limit too: it rounds down by itself.
 
