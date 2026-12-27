@@ -2915,7 +2915,11 @@ impl App {
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
         // The document tabs, over everything that belongs to the open one.
-        self.editor.ui.crusty_dock.settle();
+        // Not while a tab is carried: the strip it left empty keeps its place,
+        // which would go to a document docked beside it.
+        if self.crusty_dock_drag.is_none() {
+            self.editor.ui.crusty_dock.settle();
+        }
         let crusty_strip_rect = CRect::from_min_max(
             CPos2::new(0.0, crusty_menu_bar_rect.max.y),
             CPos2::new(
@@ -5278,7 +5282,7 @@ impl App {
             Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
             _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
             _ => {
-                self.editor.ui.crusty_dock.tree.close_tab(tab);
+                self.editor.ui.crusty_dock.close_tab(tab);
             }
         }
     }

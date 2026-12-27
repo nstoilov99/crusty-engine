@@ -9,7 +9,7 @@ use crate::text::TextRenderer;
 
 const SPLITTER_THICKNESS: f32 = 5.0;
 /// What a panel with no minimum width of its own keeps beside one that has.
-const MIN_STRIP_WIDTH: f32 = 48.0;
+const MIN_LEAF_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// Extra tab width reserved for the × close button when enabled.
@@ -23,7 +23,7 @@ const CLOSE_BUTTON_W: f32 = 14.0;
 pub struct DockState {
     #[cfg_attr(feature = "serde", serde(skip))]
     drag: Option<DragState>,
-    /// The tab whose leaf was most recently clicked (tab strip or body).
+    /// The tab whose leaf was most recently clicked (tab bar or body).
     /// Hosts use this for "focused panel" logic — e.g. which viewport's
     /// scene is active. Cleared automatically if the tab leaves the tree.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -141,7 +141,7 @@ pub struct DockResponse {
     /// A tab was right-clicked this frame, at this pointer position. The
     /// host can open a context menu there.
     pub tab_right_clicked: Option<(TabId, Pos2)>,
-    /// One entry per leaf: where its tab strip ends, for trailing widgets.
+    /// One entry per leaf: where its tab bar ends, for trailing widgets.
     pub tab_bar_slots: Vec<TabBarSlot>,
 }
 
@@ -192,7 +192,7 @@ impl LayoutOpts<'_> {
     }
 
     /// The width `node` needs for the panels in it, by
-    /// [`DockArea::min_panel_width`]: every one keeps at least a strip.
+    /// [`DockArea::min_panel_width`]: every one keeps at least a sliver.
     fn min_width(&self, node: &DockNode) -> f32 {
         let Some(min_of) = self.min_panel_width else {
             return 0.0;
@@ -201,7 +201,7 @@ impl LayoutOpts<'_> {
             _ if node.is_collapsed() => 0.0,
             DockNode::Leaf(leaf) => {
                 let widths = leaf.tabs.iter().map(|t| min_of(t));
-                widths.fold(MIN_STRIP_WIDTH, f32::max)
+                widths.fold(MIN_LEAF_WIDTH, f32::max)
             }
             DockNode::Split(split) => {
                 let first = self.min_width(&split.first);
@@ -772,7 +772,7 @@ fn show_leaf<F>(
 {
     let style = ctx.style;
     let strip = opts.strip_of(leaf);
-    // A hidden strip gives its row back to the content; the corner triangle
+    // A hidden tab bar gives its row back to the content; the corner triangle
     // (drawn over the content below) is the whole restore affordance. One
     // that is drawn outside the leaf takes no room in it either.
     let tab_bar = opts.tab_bar(leaf, rect);
@@ -788,7 +788,7 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::Rrect(panel_shape));
 
     if !leaf.tabs_hidden {
-        // Tab bar — flat strip, darker than the body so the active tab
+        // Tab bar — flat, darker than the body so the active tab
         // (filled with the panel color) reads as connected to its content.
         let bar_bg = RectShape::fill(tab_bar, style.rounding.small, style.palette.window);
         ctx.paint.push(PaintCmd::Rrect(bar_bg));
@@ -808,8 +808,8 @@ fn show_leaf<F>(
         );
         ctx.paint.push(PaintCmd::PopClip);
         // Where the tabs end, so the host can place trailing widgets (e.g. a
-        // "+" new-tab button) in the leftover bar space. Only a strip has a
-        // bar without tabs.
+        // "+" new-tab button) in the leftover bar space. Only the
+        // `Leaf::strip` has a bar without tabs.
         if !leaf.tabs.is_empty() || leaf.strip {
             response.tab_bar_slots.push(TabBarSlot {
                 anchor: leaf.tabs.first().cloned(),
@@ -820,12 +820,12 @@ fn show_leaf<F>(
         }
     }
 
-    // Only a strip is ever empty.
+    // Only the `Leaf::strip` is ever empty.
     let Some(active_tab) = leaf.tabs.get(leaf.active).cloned() else {
         return;
     };
 
-    // Any click inside the leaf (tab strip or body) focuses its active tab —
+    // Any click inside the leaf (tab bar or body) focuses its active tab —
     // unless an overlay (floating window, popup) owns the pointer there.
     let over_leaf = [Some(rect), strip]
         .into_iter()
@@ -866,9 +866,9 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::PopClip);
 }
 
-/// Corner triangle drawn over the content while the tab strip is hidden —
+/// Corner triangle drawn over the content while the tab bar is hidden —
 /// 12px accent at rest, 14px focus-ring + tooltip on hover; click restores
-/// the strip in place (mockup "Editor tabs" § C).
+/// the bar in place (mockup "Editor tabs" § C).
 fn show_tabs_triangle(ui: &mut Ui, node_id: Id, rect: Rect, hidden: &mut bool) {
     let hit = Rect::from_min_size(rect.min, Vec2::splat(16.0));
     ui.name_next("show tabs");
@@ -1099,7 +1099,7 @@ fn draw_tabs(
             }
         }
         let hovered = ctx.pointer_over(None, hit_rect);
-        // Inactive tabs sit flat on the strip (no chip fill); the active tab
+        // Inactive tabs sit flat on the bar (no chip fill); the active tab
         // is filled with the panel color so it merges with the body below,
         // capped by an accent line along its top edge.
         if is_active {
@@ -1646,7 +1646,7 @@ fn apply_zone(node: &mut DockNode, dragged: &str, zone: DropZone, at: Option<usi
                 let idx = at.unwrap_or(leaf.tabs.len()).min(leaf.tabs.len());
                 leaf.tabs.insert(idx, dragged.to_string());
                 leaf.active = idx;
-                // Docking into a hidden strip reveals it — the user needs to
+                // Docking into a hidden tab bar reveals it — the user needs to
                 // see where the tab landed.
                 leaf.tabs_hidden = false;
             }
@@ -1760,7 +1760,7 @@ mod tests {
         assert!((inspector_w(0.75, 2000.0) - 497.5).abs() < 0.01, "has room");
         assert!((inspector_w(0.75, 1000.0) - 280.0).abs() < 0.01);
         assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
-        // Too narrow for it: the others keep a strip.
+        // Too narrow for it: the others keep a sliver.
         assert!(inspector_w(0.5, 200.0) < 200.0);
     }
 

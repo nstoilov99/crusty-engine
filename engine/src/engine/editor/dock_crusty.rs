@@ -415,14 +415,9 @@ impl CrustyDockLayout {
         self.active = to;
     }
 
-    /// The document strip's front tab. Between a close and the next
-    /// [`settle`](Self::settle) the strip may have just lost its last tab
-    /// while a document is docked beside it: then the front tab of the leaf
-    /// that is about to become the strip, so closing a scene shows that one.
+    /// The document strip's front tab.
     pub fn active_document(&self) -> Option<String> {
-        let mut leaves = Vec::new();
-        collect_leaves(&self.tree, &mut leaves);
-        let leaf = leaves[next_strip_index(&leaves)?];
+        let leaf = strip_leaf(&self.tree)?;
         leaf.tabs.get(leaf.active).cloned()
     }
 
@@ -502,7 +497,15 @@ impl CrustyDockLayout {
     }
 
     pub fn remove_tab(&mut self, tab: &EditorTab) -> bool {
-        self.tree.close_tab(&tab_id(tab))
+        self.close_tab(&tab_id(tab))
+    }
+
+    /// Close a tab for good. When it was the last one of the document strip, a
+    /// document docked beside it takes over the row.
+    pub fn close_tab(&mut self, id: &str) -> bool {
+        let closed = self.tree.close_tab(id);
+        self.settle();
+        closed
     }
 
     /// True when `tab` can be seen: in front, in a panel that is not hidden.
@@ -740,9 +743,10 @@ fn split_off_bottom(tree: &mut DockNode, panel: DockNode) {
 /// Make the whole tree `split(tree, new)`, or just `new` when it is empty.
 fn split_off(tree: &mut DockNode, new: DockNode, split: fn(DockNode, DockNode) -> DockNode) {
     let whole = std::mem::replace(tree, DockNode::tabs([]));
-    *tree = match &whole {
-        DockNode::Leaf(leaf) if leaf.tabs.is_empty() && !leaf.strip => new,
-        _ => split(whole, new),
+    *tree = if whole.is_empty_leaf() {
+        new
+    } else {
+        split(whole, new)
     };
 }
 
@@ -770,7 +774,11 @@ pub fn document_tabs(tree: &DockNode) -> Vec<String> {
 
 /// Append `id` to the document strip, making it the strip's front tab.
 fn push_document(tree: &mut DockNode, id: String) {
-    settle_strip(tree);
+    // One without tabs is where a carried document came from: it goes back
+    // there, not to a document docked beside it.
+    if strip_leaf(tree).is_none() {
+        settle_strip(tree);
+    }
     if let Some(leaf) = strip_leaf_mut(tree) {
         leaf.push_active(id);
     }
@@ -1502,16 +1510,20 @@ mod tests {
         assert_eq!(leaves.iter().filter(|leaf| leaf.strip).count(), 1);
     }
 
-    /// The scene in front of the documents that are left, before the next
-    /// frame settles the tree: closing a scene shows that one.
+    /// Closed, the scene leaves the strip to the documents beside it. Carried
+    /// off, it comes back to its own place.
     #[test]
-    fn the_document_in_front_is_known_when_the_strip_empties() {
+    fn an_emptied_strip_waits_for_a_carried_scene_only() {
         let mut layout = CrustyDockLayout::new();
         let beside = DockNode::Leaf(Leaf::new(vec!["viewport:1".into(), "viewport:2".into()], 1));
         layout.tree = DockNode::split_h(0.5, layout.tree, beside);
         layout.settle();
         assert_eq!(layout.active_document().as_deref(), Some("viewport:0"));
+        let before = ron_of(&layout.tree);
         layout.tree.close_tab("viewport:0");
+        layout.redock("viewport:0".into());
+        assert_eq!(ron_of(&layout.tree), before);
+        layout.close_tab("viewport:0");
         assert_eq!(layout.active_document().as_deref(), Some("viewport:2"));
     }
 

@@ -260,6 +260,36 @@ fn the_only_scene_goes_back_to_its_place() {
     );
 }
 
+/// Also with another scene docked beside it, which would be the strip without
+/// it.
+#[test]
+fn a_carried_scene_keeps_its_place_beside_another() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-scene-beside", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"MoveTo(Widget("dock/tabs/viewport:1"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"MoveTo(Widget("dock/drop/viewport:0/east"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/viewport:0+viewport:1")"#,
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"AssertWidget(widget: "dock/drop/strip/tabs")"#,
+            // Let go over nothing, it goes back by itself.
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/viewport:0+viewport:1")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+        ],
+    );
+}
+
 /// A tab that is carried is in no panel, and must not open a second time.
 #[test]
 fn the_panel_does_not_open_while_its_last_tab_is_carried() {

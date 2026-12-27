@@ -425,7 +425,7 @@ impl App {
         let Some(tab) = tab_of(&(kind, key.to_string())) else {
             return;
         };
-        self.editor.ui.crusty_dock.tree.close_tab(&tab);
+        self.editor.ui.crusty_dock.close_tab(&tab);
         for window in self.crusty_floats.values_mut() {
             window.tree.close_tab(&tab);
         }
