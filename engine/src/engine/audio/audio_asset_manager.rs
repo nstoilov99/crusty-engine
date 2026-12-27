@@ -110,6 +110,16 @@ mod tests {
     }
 
     #[test]
+    fn an_mp3_is_decoded_whole() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/sounds/gold.mp3");
+        let sound =
+            StaticSoundData::from_cursor(Cursor::new(std::fs::read(path).unwrap())).unwrap();
+        assert_eq!((sound.sample_rate, sound.frames.len()), (44_100, 48_384));
+        let peak = sound.frames.iter().fold(0.0f32, |m, f| m.max(f.left.abs()));
+        assert!((0.5..1.0).contains(&peak), "peak {peak}");
+    }
+
+    #[test]
     fn clear_cache_empties() {
         let mgr = AudioAssetManager::new();
         // Can't load real files in unit tests without asset_source init,

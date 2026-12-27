@@ -94,7 +94,9 @@ mint = "0.5"
 arboard = { version = "3.4", optional = true }
 
 # Audio engine
-kira = { version = "0.12", features = ["cpal", "symphonia"] }
+# The defaults without `cpal-realtime` and `cpal-realtime-dbus`: on Linux those
+# need the D-Bus development files to build.
+kira = { version = "0.12.6", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
 
 # Gamepad input
 gilrs = "0.11"

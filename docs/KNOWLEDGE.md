@@ -820,6 +820,14 @@ pub struct EntityRef {
 - **`CARGO_INCREMENTAL` must match between `ci.yml` and `ai-fix.yml`.** The
   fixer restores the Linux job's cache, and cargo keeps separate artifacts
   for each setting, so a mismatch rebuilds every workspace crate.
+- **A dependency update has to build on a clean machine.** Look at the new
+  packages in the lockfile diff: a crate's defaults can grow a system library.
+  Kira 0.12.6 wants D-Bus on Linux for the audio thread's priority, so
+  `engine/Cargo.toml` names its features one by one.
+- **`scripts/check_advisories.sh` checks the four lockfiles** against
+  rustsec.org; `advisories.yml` runs it every Monday. What `deny.toml` ignores
+  has a reason beside it. For one package: `cargo update -p <name>`, with
+  `--manifest-path server/game_module/Cargo.toml` for the server.
 
 ## Headless Gotchas (M11.2)
 

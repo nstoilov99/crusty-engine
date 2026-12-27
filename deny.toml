@@ -1,0 +1,18 @@
+# `scripts/check_advisories.sh`: known flaws in dependencies, from rustsec.org.
+[advisories]
+# Unsound counts for every package, unmaintained only for those we name.
+unsound = "all"
+unmaintained = "workspace"
+# `heapless` 0.8, through parry3d and rstar, which uses its binary heap only.
+# It goes with the Rapier upgrade (CRU-102).
+ignore = [
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+]
