@@ -1,8 +1,4 @@
 // Visual scenarios of the Render/World track (the format: infra.ron).
-//
-// What the renderer drew before M14 is in tests/visual/pre-m14/, and these
-// are compared with it too: images of the reference scene, and for the bench
-// worlds what was visible and how much of it was drawn.
 [
     // 10,000 and 100,000 boxes from places on the camera's path. A step of
     // four seconds takes a few frames all along it.
@@ -54,6 +50,25 @@
         features: ["editor"],
         frames: 12,
         capture: [11],
+        size: (1280, 720),
+    ),
+    // The camera jumps in the middle of a frame. That frame has no last one, by
+    // its counter, and two frames later there is one again.
+    (
+        name: "editor_focus",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 24,
+        replay: "tests/visual/replays/editor_focus.replay.ron",
+        size: (1280, 720),
+    ),
+    // The same when Play is clicked and the game's camera takes over.
+    (
+        name: "editor_play",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 12,
+        replay: "tests/visual/replays/editor_play.replay.ron",
         size: (1280, 720),
     ),
 ]
