@@ -45,7 +45,9 @@ impl NewEntity {
         Self::Camera,
     ];
 
-    /// The menu row, and the name of the entity it makes.
+    /// The menu row and the name of the entity. For a prefab it is the path,
+    /// which only error messages show: its row has the asset's name, and its
+    /// entity the template's.
     pub fn label(&self) -> &str {
         match self {
             Self::Empty => "Empty",

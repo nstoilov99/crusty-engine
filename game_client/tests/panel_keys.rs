@@ -89,6 +89,52 @@ fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
     );
 }
 
+/// A toolbar button does not keep the keys after a click on it.
+#[test]
+fn ctrl_z_still_undoes_after_a_click_on_save() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-toolbar", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Cube")"#,
+            r#"Click(widget: "toolbar/save")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+        ],
+    );
+}
+
+/// A project with more prefabs than fit under the Add menu: the last one is
+/// reached by scrolling.
+#[test]
+fn a_long_prefab_list_scrolls() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("add-many-prefabs", &["prefabs/graph_cube.prefab"]);
+    let prefabs = dir.join("content/prefabs");
+    for n in 10..50 {
+        let copy = prefabs.join(format!("crate_{n}.prefab"));
+        std::fs::copy(prefabs.join("graph_cube.prefab"), copy).expect("writable");
+    }
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Prefab")"#,
+            r#"MoveTo(Widget("toolbar/add/Prefab/prefabs|crate_12.prefab"))"#,
+            "Scroll(-60)",
+            r#"Click(widget: "toolbar/add/Prefab/prefabs|graph_cube.prefab")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
+        ],
+    );
+}
+
 const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
 
 /// Docked somewhere else, and with the Console moved to the scene's tabs,

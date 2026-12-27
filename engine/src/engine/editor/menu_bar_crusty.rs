@@ -12,6 +12,7 @@ use crusty_gui::widgets::{Button, ComboBox, Label, SelectableValue, TextEdit};
 use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
+use super::form_row_crusty::{form_row, form_row_value};
 use super::menu_bar::MenuAction;
 use super::theme::EditorTheme;
 use super::{CommandHistory, EditorTab};
@@ -325,53 +326,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
     action
 }
 
-const BUILD_LABEL_W: f32 = 64.0;
-
-/// Fixed-label-column row for the Build Game flyout: label painted
-/// vertically centered against the field height, field gets the remaining
-/// width so nothing overflows the flyout.
-pub(super) fn build_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui, f32)) {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let dim = style.palette.text_secondary;
-    let row_h = font + 12.0; // combo trigger height; TextEdit is font + 10
-    let field_w = ui.available().width() - BUILD_LABEL_W;
-    let top = ui.cursor().y;
-    ui.horizontal(|ui| {
-        let start = ui.cursor();
-        ui.painter().text(
-            Pos2::new(start.x, start.y + (row_h - font * 1.25) * 0.5),
-            label,
-            font,
-            dim,
-            None,
-        );
-        ui.set_cursor(Pos2::new(start.x + BUILD_LABEL_W, start.y));
-        // The label names the row's field: `Build Game/Target`.
-        ui.named_field(label.trim_end_matches(':'), |ui| field(ui, field_w));
-    });
-    let advanced = ui.cursor().y - top;
-    if advanced < row_h {
-        ui.add_space(row_h - advanced);
-    }
-}
-
-/// Read-only value text aligned like the widgets in [`build_row`].
-pub(super) fn build_row_value(ui: &mut Ui, text: &str) {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let row_h = font + 12.0;
-    let w = ui.text_mut().measure(text, font, None).x;
-    let rect = ui.allocate(Vec2::new(w, row_h));
-    ui.painter().text(
-        Pos2::new(rect.min.x, rect.min.y + (row_h - font * 1.25) * 0.5),
-        text,
-        font,
-        style.palette.text,
-        None,
-    );
-}
-
 /// Body of the `File > Build Game` flyout: settings while idle, progress /
 /// result while building. While a build runs the settings render read-only.
 fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTheme) {
@@ -380,14 +334,14 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         BuildState::Building | BuildState::CopyingContent
     );
 
-    build_row(ui, "Platform:", |ui, _| {
-        build_row_value(ui, build_dialog.settings.platform.label());
+    form_row(ui, "Platform:", |ui, _| {
+        form_row_value(ui, build_dialog.settings.platform.label());
     });
 
     let target = &mut build_dialog.settings.target;
-    build_row(ui, "Target:", |ui, w| {
+    form_row(ui, "Target:", |ui, w| {
         if is_building {
-            build_row_value(ui, target.label());
+            form_row_value(ui, target.label());
         } else {
             ComboBox::new("build_target_menu")
                 .selected_text(target.label())
@@ -408,9 +362,9 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
     // MP Server publishes the WASM module — no exe profile or output dir.
     if target != BuildTarget::MpServer {
         let profile = &mut build_dialog.settings.profile;
-        build_row(ui, "Profile:", |ui, w| {
+        form_row(ui, "Profile:", |ui, w| {
             if is_building {
-                build_row_value(ui, profile.label());
+                form_row_value(ui, profile.label());
             } else {
                 ComboBox::new("build_profile_menu")
                     .selected_text(profile.label())
@@ -423,9 +377,9 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         });
 
         let output_dir = &mut build_dialog.settings.output_dir;
-        build_row(ui, "Output:", |ui, w| {
+        form_row(ui, "Output:", |ui, w| {
             if is_building {
-                build_row_value(ui, output_dir);
+                form_row_value(ui, output_dir);
             } else {
                 TextEdit::new(output_dir).width(w).show(ui);
             }
@@ -434,18 +388,18 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
 
     if target != BuildTarget::Standalone {
         let server_uri = &mut build_dialog.settings.server_uri;
-        build_row(ui, "Server:", |ui, w| {
+        form_row(ui, "Server:", |ui, w| {
             if is_building {
-                build_row_value(ui, server_uri);
+                form_row_value(ui, server_uri);
             } else {
                 TextEdit::new(server_uri).width(w).show(ui);
             }
         });
 
         let module = &mut build_dialog.settings.module;
-        build_row(ui, "Module:", |ui, w| {
+        form_row(ui, "Module:", |ui, w| {
             if is_building {
-                build_row_value(ui, module);
+                form_row_value(ui, module);
             } else {
                 TextEdit::new(module).width(w).show(ui);
             }

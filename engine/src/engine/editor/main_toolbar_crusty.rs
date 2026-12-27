@@ -5,16 +5,18 @@ use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, ComboBox, Popup, SelectableValue, TextEdit};
+use crusty_gui::widgets::{
+    Button, ComboBox, Popup, ScrollArea, SelectableValue, TextEdit, MENU_ROW_H,
+};
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
+use super::form_row_crusty::{form_row, form_row_value};
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
-use super::menu_bar_crusty::{build_row, build_row_value};
 use super::new_entity::NewEntity;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
@@ -137,14 +139,13 @@ fn save_button(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuA
         Some(reason) => format!("Save {}: {reason}", save.name),
         None => format!("Save {} (Ctrl+S)", save.name),
     };
-    let button = ToolbarButton {
-        icon: if save.unsaved { "save-changes" } else { "save" },
-        label: "Save",
-        tooltip: &tooltip,
-        enabled: save.blocked.is_none(),
-        ..ToolbarButton::NEW
-    };
-    if button.show(ui, "save", rect, ctx.icons) {
+    let icon = if save.unsaved { "save-changes" } else { "save" };
+    ui.name_next("save");
+    let button = toolbar_button(rect, ctx.icons.get(icon), "Save")
+        .ghost()
+        .enabled(save.blocked.is_none())
+        .tooltip(tooltip);
+    if button.show(ui).clicked {
         *action = MenuAction::Save;
     }
 }
@@ -152,20 +153,17 @@ fn save_button(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuA
 fn add_menu(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuAction) {
     let editing = ctx.play_mode == PlayMode::Edit;
     let popup = ui.alloc_id("add_popup");
-    let button = ToolbarButton {
-        icon: "add",
-        label: "Add",
-        tooltip: if editing {
+    ui.name_next("add");
+    let button = toolbar_button(rect, ctx.icons.get("add"), "Add")
+        .ghost()
+        .caret()
+        .enabled(editing)
+        .tooltip(if editing {
             "Add an entity to the scene"
         } else {
             "Add: stop play mode first"
-        },
-        enabled: editing,
-        caret: true,
-        lit: Popup::is_open(ui, popup),
-        ..ToolbarButton::NEW
-    };
-    if button.show(ui, "add", rect, ctx.icons) {
+        });
+    if button.show(ui).clicked {
         Popup::toggle(ui, popup);
     }
     ui.named("add", |ui| {
@@ -186,13 +184,27 @@ fn add_menu(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuActi
                 if prefabs.is_empty() {
                     let _ = ui.menu_item_enabled("No prefabs in this project", false);
                 }
-                for prefab in prefabs {
-                    let path = prefab.path.to_string_lossy().replace('\\', "/");
-                    // Two folders may each have a prefab of one name.
-                    ui.name_next(&path);
-                    if ui.menu_item_enabled(&prefab.display_name, editing) {
-                        *action = MenuAction::AddEntity(NewEntity::Prefab(path));
+                // More rows than fit under the flyout's top edge scroll.
+                let room = ui.ctx().screen_rect().max.y - ui.cursor().y - 2.0 * MARGIN;
+                let rows = prefabs.len() as f32 * (MENU_ROW_H + 2.0);
+                let mut list = |ui: &mut Ui| {
+                    for prefab in &prefabs {
+                        let path = prefab.path.to_string_lossy().replace('\\', "/");
+                        // Two folders may each have a prefab of one name.
+                        ui.name_next(&path);
+                        if ui.menu_item_enabled(&prefab.display_name, editing) {
+                            *action = MenuAction::AddEntity(NewEntity::Prefab(path));
+                        }
                     }
+                };
+                if rows > room {
+                    ScrollArea::new(room.max(MENU_ROW_H))
+                        .auto_shrink(false)
+                        .inset(0.0)
+                        .spacing(2.0)
+                        .show(ui, list);
+                } else {
+                    list(ui);
                 }
             });
         });
@@ -200,42 +212,50 @@ fn add_menu(ui: &mut Ui, rect: Rect, ctx: &MainToolbarCtx, action: &mut MenuActi
 }
 
 fn transport(ui: &mut Ui, slots: [Rect; 3], ctx: &MainToolbarCtx, action: &mut MenuAction) {
-    let (play, pause, stop) = match ctx.play_mode {
-        PlayMode::Edit => (
-            ("Play", "Play (F5)", MenuAction::Play),
-            ("Pause (F6): not playing", MenuAction::None),
-            ("Stop (F5): not playing", MenuAction::None),
-        ),
-        PlayMode::Playing => (
-            ("Play", "Already playing", MenuAction::None),
-            ("Pause (F6)", MenuAction::Pause),
-            ("Stop (F5)", MenuAction::Stop),
-        ),
-        PlayMode::Paused => (
-            ("Resume", "Resume (F6)", MenuAction::Resume),
-            ("Already paused", MenuAction::None),
-            ("Stop (F5)", MenuAction::Stop),
-        ),
-    };
-    let buttons = [
-        ("play", "play", play),
-        ("pause", "pause", ("", pause.0, pause.1)),
-        ("stop", "stop", ("", stop.0, stop.1)),
-    ];
-    for ((name, icon, (label, tooltip, does)), rect) in buttons.into_iter().zip(slots) {
-        let button = ToolbarButton {
-            icon,
-            label,
-            tooltip,
-            enabled: does != MenuAction::None,
-            primary: name == "play",
-            own_colors: true,
-            ..ToolbarButton::NEW
-        };
-        if button.show(ui, name, rect, ctx.icons) {
+    let [play, pause, stop] = slots;
+    let mode = ctx.play_mode;
+    let mut show = |ui: &mut Ui, name: &str, button: Button, enabled: bool, does: MenuAction| {
+        ui.name_next(name);
+        if button.enabled(enabled).show(ui).clicked {
             *action = does;
         }
+    };
+
+    let (label, tooltip, does) = match mode {
+        PlayMode::Edit => ("Play", "Play (F5)", MenuAction::Play),
+        PlayMode::Playing => ("Play", "Already playing", MenuAction::None),
+        PlayMode::Paused => ("Resume", "Resume (F6)", MenuAction::Resume),
+    };
+    let enabled = mode != PlayMode::Playing;
+    let mut button = toolbar_button(play, ctx.icons.get("play"), label)
+        .primary()
+        .tooltip(tooltip);
+    // On the accent fill the icon takes the label's colour, not its own green.
+    if !enabled {
+        button = button.icon_tint(own_colors(true));
     }
+    show(ui, "play", button, enabled, does);
+
+    let enabled = mode == PlayMode::Playing;
+    let button = toolbar_button(pause, ctx.icons.get("pause"), "")
+        .ghost()
+        .icon_tint(own_colors(!enabled))
+        .tooltip(match mode {
+            PlayMode::Edit => "Pause (F6): not playing",
+            PlayMode::Playing => "Pause (F6)",
+            PlayMode::Paused => "Already paused",
+        });
+    show(ui, "pause", button, enabled, MenuAction::Pause);
+
+    let enabled = mode != PlayMode::Edit;
+    let button = toolbar_button(stop, ctx.icons.get("stop"), "")
+        .ghost()
+        .icon_tint(own_colors(!enabled))
+        .tooltip(match mode {
+            PlayMode::Edit => "Stop (F5): not playing",
+            PlayMode::Playing | PlayMode::Paused => "Stop (F5)",
+        });
+    show(ui, "stop", button, enabled, MenuAction::Stop);
 }
 
 /// The caret beside Play and its popup, the net-play settings (M9.6). They can
@@ -248,13 +268,11 @@ fn play_options(
     settings: &mut PlaySettings,
 ) {
     let popup = ui.alloc_id("play_settings_popup");
-    let button = ToolbarButton {
-        icon: "caret-down",
-        tooltip: "Play settings",
-        lit: Popup::is_open(ui, popup),
-        ..ToolbarButton::NEW
-    };
-    if button.show(ui, "play settings", rect, icons) {
+    ui.name_next("play settings");
+    let button = toolbar_button(rect, icons.get("caret-down"), "")
+        .ghost()
+        .tooltip("Play settings");
+    if button.show(ui).clicked {
         Popup::toggle(ui, popup);
     }
 
@@ -262,9 +280,9 @@ fn play_options(
     // The popup's rows are under the button that opens it.
     ui.named("play settings", |ui| {
         Popup::new(popup, rect, 240.0).show(ui, |ui| {
-            build_row(ui, "Mode:", |ui, w| {
+            form_row(ui, "Mode:", |ui, w| {
                 if locked {
-                    build_row_value(ui, settings.mode.label());
+                    form_row_value(ui, settings.mode.label());
                     return;
                 }
                 ComboBox::new("play_mode_combo")
@@ -287,18 +305,18 @@ fn play_options(
                 ("Host:", &mut settings.host),
                 ("Module:", &mut settings.module),
             ] {
-                build_row(ui, label, |ui, w| {
+                form_row(ui, label, |ui, w| {
                     if locked {
-                        build_row_value(ui, value);
+                        form_row_value(ui, value);
                     } else {
                         TextEdit::new(value).width(w).show(ui);
                     }
                 });
             }
-            build_row(ui, "Players:", |ui, w| {
+            form_row(ui, "Players:", |ui, w| {
                 let count = &mut settings.player_count;
                 if locked {
-                    build_row_value(ui, &count.to_string());
+                    form_row_value(ui, &count.to_string());
                     return;
                 }
                 ComboBox::new("play_players_combo")
@@ -360,131 +378,17 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
     resp.clicked
 }
 
+/// A button of the strip. It leaves the keyboard alone: after a click on Save,
+/// Ctrl+Z must still undo.
+fn toolbar_button(rect: Rect, icon: Option<&TextureId>, label: &str) -> Button {
+    Button::new(label)
+        .at(rect)
+        .icon(icon.copied())
+        .takes_focus(false)
+}
+
 /// Width of a button with an icon and `label`.
 fn labelled_width(ui: &mut Ui, label: &str) -> f32 {
     let size = ui.style().fonts.body;
     PAD * 2.0 + ICON + 6.0 + ui.painter().measure_text(label, size, None).x
-}
-
-struct ToolbarButton<'a> {
-    icon: &'a str,
-    /// Empty for an icon alone.
-    label: &'a str,
-    tooltip: &'a str,
-    enabled: bool,
-    /// The one button of the strip with the accent fill.
-    primary: bool,
-    /// The icon keeps its colours instead of taking the text's.
-    own_colors: bool,
-    /// It opens a menu.
-    caret: bool,
-    /// Its menu is open.
-    lit: bool,
-}
-
-impl ToolbarButton<'static> {
-    const NEW: Self = Self {
-        icon: "",
-        label: "",
-        tooltip: "",
-        enabled: true,
-        primary: false,
-        own_colors: false,
-        caret: false,
-        lit: false,
-    };
-}
-
-impl ToolbarButton<'_> {
-    /// Draw it as the widget `name`. Returns whether it was clicked.
-    fn show(
-        &self,
-        ui: &mut Ui,
-        name: &str,
-        rect: Rect,
-        icons: &HashMap<String, TextureId>,
-    ) -> bool {
-        let style = ui.style();
-        let palette = &style.palette;
-        // By name: the label and the tooltip change with the mode.
-        let id = ui.alloc_id(("toolbar_button", name));
-        ui.name_next(name);
-        let resp = ui.interact(id, rect);
-        if let Some(node) = ui.record(id, WidgetKind::Button, self.label, rect) {
-            node.text = self.tooltip.to_string();
-            node.enabled = self.enabled;
-        }
-
-        let hovered = resp.hovered && self.enabled;
-        let filled = self.primary && self.enabled;
-        let fill = match (filled, hovered || self.lit) {
-            (true, _) => Some(palette.accent_active),
-            (false, true) => Some(palette.hover),
-            (false, false) => self.primary.then_some(palette.header),
-        };
-        if let Some(fill) = fill {
-            ui.painter().rect_filled(rect, style.rounding.widget, fill);
-        }
-        if filled && hovered {
-            ui.painter().rect_stroke(
-                rect,
-                style.rounding.widget,
-                style.metrics.border,
-                palette.text,
-            );
-        }
-
-        let text = match (self.enabled, filled) {
-            (false, _) => palette.text_disabled,
-            (true, true) => palette.accent_text,
-            (true, false) => palette.text,
-        };
-        let tint = if self.own_colors && !filled {
-            own_colors(!self.enabled)
-        } else {
-            text
-        };
-        self.paint(ui, rect, icons, text, tint);
-        if resp.hovered {
-            show_tooltip_for(ui, rect, self.tooltip);
-        }
-        resp.clicked && self.enabled
-    }
-
-    fn paint(
-        &self,
-        ui: &mut Ui,
-        rect: Rect,
-        icons: &HashMap<String, TextureId>,
-        text: Color,
-        tint: Color,
-    ) {
-        let mid = rect.center();
-        let icon = icons.get(self.icon).copied();
-        if self.label.is_empty() {
-            if let Some(icon) = icon {
-                paint_icon(ui, icon, mid, ICON, tint);
-            }
-            return;
-        }
-        let size = ui.style().fonts.body;
-        let label_w = ui.painter().measure_text(self.label, size, None).x;
-        let caret_w = if self.caret { PAD } else { 0.0 };
-        let x = mid.x - (ICON + 6.0 + label_w + caret_w) * 0.5;
-        if let Some(icon) = icon {
-            paint_icon(ui, icon, Pos2::new(x + ICON * 0.5, mid.y), ICON, tint);
-        }
-        let label_x = x + ICON + 6.0;
-        let pos = Pos2::new(label_x, mid.y - size * 0.625);
-        ui.painter().text(pos, self.label, size, text, None);
-        if self.caret {
-            let c = Pos2::new(label_x + label_w + caret_w - 1.0, mid.y);
-            ui.painter().triangle(
-                Pos2::new(c.x - 3.0, c.y - 1.5),
-                Pos2::new(c.x + 3.0, c.y - 1.5),
-                Pos2::new(c.x, c.y + 1.5),
-                text,
-            );
-        }
-    }
 }

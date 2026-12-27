@@ -63,6 +63,8 @@ mod dock_layout;
 /// Generic doc-local undo/redo stack shared by the curve and blend space editors.
 pub mod edit_stack;
 pub mod editor_prefs;
+#[cfg(feature = "editor")]
+mod form_row_crusty;
 pub mod graph_anim_chip;
 pub mod graph_anim_edge;
 /// Per-document layouts ticket 02: the focused graph's Details and
