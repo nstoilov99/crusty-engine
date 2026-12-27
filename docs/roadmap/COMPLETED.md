@@ -4442,7 +4442,7 @@ depth).
 | | Before | Now | Limit |
 |---|---|---|---|
 | Reference scene at 4 km against the origin: pixels off by more than 2 | 1.92% | 0.008% | 0.05% |
-| Position rebuilt from depth at 400 to 600 m, largest error | none (a target with steps of 25 to 50 cm) | 0.12 mm on lavapipe, 4.5 mm on the RTX 5080, which rounds triangle corners to 1/256 pixel (CRU-146) | 1 cm |
+| Position rebuilt from depth at 400 to 600 m, largest error | none (a target with steps of 25 to 50 cm) | 0.12 mm on lavapipe, 4.5 mm on the RTX 5080, consistent with corners rounded to 1/256 pixel (CRU-146) | 1 cm |
 
 **On the RTX 5080** (p50 in ms, `pre-m14` measured twice in the same session)
 
