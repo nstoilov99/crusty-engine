@@ -29,6 +29,7 @@ struct InstanceData {
     uint mesh;
     uint rank;
     uint last;
+    uint shadows;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -36,6 +37,8 @@ layout(set = 0, binding = 2) readonly buffer Instances {
 layout(set = 0, binding = 3) readonly buffer Visible {
     uint visible[];
 };
+
+const uint RECEIVES_SHADOWS = 2;  // `skinning::RECEIVES_SHADOWS`
 
 // The regions of the last frame. An instance's `last` is its place in there.
 const uint NO_LAST = 0xffffffff;
@@ -55,6 +58,7 @@ layout(location = 3) flat out uint frag_material;
 // the middle, times `z`.
 layout(location = 4) out vec3 frag_on_screen;
 layout(location = 5) out vec3 frag_last_on_screen;
+layout(location = 6) flat out float frag_receives_shadows;  // 1 or 0
 
 vec3 on_screen(vec4 clip) {
     return vec3(clip.xy * 0.5 * frame.render_size, clip.w);
@@ -84,6 +88,8 @@ void main() {
     // Pass through UV
     frag_uv = uv;
     frag_material = instances.data[instance].material;
+    bool receives = (instances.data[instance].shadows & RECEIVES_SHADOWS) != 0;
+    frag_receives_shadows = receives ? 1.0 : 0.0;
 
     // Final clip-space position
     gl_Position = frame.clip_from_relative *

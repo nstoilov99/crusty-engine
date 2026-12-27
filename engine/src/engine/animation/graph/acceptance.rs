@@ -25,7 +25,7 @@ use crate::engine::assets::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, RawAnimationClip,
 };
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{MeshRenderer, Transform};
+use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::{run_system, System};
 
@@ -4253,6 +4253,33 @@ fn entering_the_frustum_forces_an_immediate_evaluation() {
         revision_of(&h, e) > r0,
         "first visible frame evaluated immediately"
     );
+}
+
+/// A shadow can be on screen when what casts it is not.
+#[test]
+fn off_screen_the_rate_follows_the_distance_while_the_sun_casts_shadows() {
+    for (shadow_enabled, near, far) in [(true, 8, 1), (false, 1, 1)] {
+        let mut h = throttled_harness(two_state_doc());
+        h.world.spawn((DirectionalLight {
+            shadow_enabled,
+            ..Default::default()
+        },));
+        let [near_one, far_one] = [-5.0, -200.0].map(|x| {
+            h.world.spawn((
+                ahead(x),
+                AnimGraphRunner::new(GRAPH),
+                SkeletonInstance::from_bones(synthetic_bones()),
+            ))
+        });
+        h.tick(); // arm
+        let before = [near_one, far_one].map(|e| revision_of(&h, e));
+        for _ in 0..8 {
+            h.tick();
+        }
+        let after = [near_one, far_one].map(|e| revision_of(&h, e));
+        let evaluated = [after[0] - before[0], after[1] - before[1]];
+        assert_eq!(evaluated, [near, far], "shadows: {shadow_enabled}");
+    }
 }
 
 // ---------------------------------------------------------------------------

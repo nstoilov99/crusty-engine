@@ -238,6 +238,10 @@ let sun = DirectionalLight {
   1 mm along the light, a twentieth of the smallest texel, and closer across it.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
+- **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
+  instances. The cull leaves out of a cascade what does not cast; what does not
+  receive writes 0 to the blue of the material target, and the lighting skips the
+  shadow there. An object that does not receive shows no shadow of its own either.
 - **`shadow_normal_offset` counts in texels.** The shadow is looked up that far off
   the surface, times the sine of the angle between its normal and the sun; the
   rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
@@ -1720,7 +1724,7 @@ for entity in entities {
 
 // GOOD: put every instance in the frame's list. The GPU culls it and draws all
 // that shares a vertex and index block with one call (`3d/gpu_cull.rs`).
-draws.add(mesh_index, mesh, model, palette_base, material);
+draws.add(owner, mesh_index, mesh, instance);
 ```
 
 ## Common Errors and Fixes

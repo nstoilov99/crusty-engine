@@ -226,6 +226,7 @@ impl MeshSetCache {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: 0,
             }],
         )?;
         Ok(Self {
@@ -254,14 +255,14 @@ fn cull_views(
 ) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(view_proj),
-        every_skinned: false,
+        shadow: false,
     }];
     let relative_from_world = Mat4::from_translation(-camera_position);
     for cascade in cascades.into_iter().flatten() {
         let clip_from_world = cascade.clip_from_relative * relative_from_world;
         views.push(CullView {
             frustum: Frustum::from_view_projection(clip_from_world),
-            every_skinned: true,
+            shadow: true,
         });
     }
     views
@@ -2321,7 +2322,7 @@ mod tests {
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::GpuContext;
     use crate::engine::rendering::render_thread::read_back;
-    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, SeenByView};
+    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, Instance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
         create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
@@ -2369,6 +2370,9 @@ mod tests {
         light: SceneLight,
         /// What everything is made of.
         material: u32,
+        /// Those with a switch off (`MeshRenderer`).
+        not_casting: Vec<hecs::Entity>,
+        not_receiving: Vec<hecs::Entity>,
         frame: u64,
         /// Of the last frame, in the rings.
         slot: usize,
@@ -2419,6 +2423,8 @@ mod tests {
                     shadow_enabled: 0.0,
                 },
                 material: 0,
+                not_casting: Vec::new(),
+                not_receiving: Vec::new(),
                 frame: 0,
                 slot: 0,
                 last: None,
@@ -2499,9 +2505,13 @@ mod tests {
                     Some(owner),
                     mesh_index,
                     thing.mesh,
-                    thing.model.to_cols_array_2d(),
-                    palette_base,
-                    self.material,
+                    Instance {
+                        model: thing.model.to_cols_array_2d(),
+                        palette_base,
+                        material: self.material,
+                        casts_shadows: !self.not_casting.contains(&thing.entity),
+                        receives_shadows: !self.not_receiving.contains(&thing.entity),
+                    },
                 );
             }
             let drawn = self.list.finish();

@@ -4856,6 +4856,58 @@ editor's interface reached the renderer a frame late. The new scenario
   contact does. The old shader did too, within its 1.5 m. A normal from the geometry for
   the comparison would end it.
 
+### M15.2 Cascaded shadows
+**Status:** ✅ **Complete** (2026-12-27), in [#81](https://github.com/nstoilov99/crusty-engine/pull/81)
+and the PR after it.
+
+**Goal:** the sun casts shadows as far as one looks, and they stand still.
+
+**What changed**
+
+- **Four cascades** instead of one box of ±50 m: cubes around the camera, 40, 120, 360
+  and 1,080 m wide, with sizes from the quality preset. Full shadow goes to 470 m in every
+  direction. Each has a layer of 2,048², a view of the GPU's cull, a pass and counters.
+- **Shadows stand still:** a cube moves in whole texels, also along the light, and
+  turning the camera changes nothing.
+- **`shadow_normal_offset`, in texels, replaces `shadow_bias`.** The old bias reached up
+  to a metre, so shadows began away from the foot of what cast them.
+- **Cast Shadows and Receive Shadows work.** Both were saved and could be edited, and
+  the renderer read neither.
+- **Characters off screen** are animated at the rate for their distance while the sun
+  casts shadows. Before, all of them were at the slowest rate, and a shadow in view
+  stuttered.
+- **Debug view `cascades`.**
+
+**Decisions**
+
+- **The stability gate allows rounding,** and in the bands between two cascades 0.01
+  for each texel that the inner cube moves (the owner, 2026-12-27).
+- **Which cascade a point uses** follows from its place on the surface, not from the place
+  off it where the shadow is looked up. Otherwise the offset moves the borders and
+  full shadow ends before 470 m.
+- **A cascade carries the mapping to its own box.** The shader worked it out from the
+  sizes, and so did two tests.
+
+| Acceptance | |
+|---|---|
+| Stability at 1,000 points, at the origin and at 4 km | ✅ At most 58 of 99,000 samples above 1/255 (495 allowed), at most 0.027 (0.05 allowed) |
+| A floor alone is fully lit; a shadow starts within 3 texels of its box | ✅ Sun 5° to 90°, and 5° to 60° |
+| A caster counts in the cascades that hold it, and its shadow shows | ✅ Test, also behind the camera and far towards the sun |
+| One with the switch off does not cast; a surface that does not receive stays lit | ✅ Test, on the counts, the shadow and the picture |
+| With the sun 5° high, a box 400 m away has a shadow | ✅ Test, in four directions |
+| The GPU's culling equals the CPU's test | ✅ In all five views |
+| `reference_ssao_4km` at the golden tolerance | ✅ 223 pixels differ, 1,036 allowed |
+| Tier 2 on the RTX 5080 | In #81 |
+
+**Blessed again:** every scene with a sun, in #81, which explains the images. The
+switches changed none.
+
+**Deferred ledger**
+
+- At the foot of a lit wall the floor gets about a quarter less sun, within 4 texels.
+- The offset follows the normal with the normal map in it, as SSAO does (CRU-159).
+- Skinned meshes are drawn into all four cascades.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

@@ -7,6 +7,7 @@ struct InstanceData {
     uint mesh;          // in Meshes
     uint rank;          // among the instances of its mesh
     uint last;          // for the camera's draws
+    uint shadows;       // CASTS_SHADOWS and what `gbuffer.vert` reads
 };
 struct Mesh {
     vec3 center;        // of its box, in its own space
@@ -24,7 +25,8 @@ struct Mesh {
 };
 struct View {
     vec4 planes[6];     // a point is inside if dot(xyz, p) + w >= 0
-    uint every_skinned; // they count as seen: their boxes do not follow the animation
+    uint shadow;        // it sees what casts one; every skinned one of those, since
+                        // their boxes do not follow the animation
     uint _pad0;
     uint _pad1;
     uint _pad2;
@@ -61,6 +63,7 @@ layout(push_constant) uniform Push {
 } push;
 
 const uint WORDS_PER_CHUNK = 256;
+const uint CASTS_SHADOWS = 1;  // `skinning::CASTS_SHADOWS`
 
 // The invocation's place in a dispatch that `groups_of_64` in `gpu_cull.rs`
 // laid out along two dimensions, when one has room for too few groups. Not

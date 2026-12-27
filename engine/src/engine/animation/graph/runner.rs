@@ -19,7 +19,7 @@ use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{MeshRenderer, Transform};
+use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
@@ -312,12 +312,9 @@ pub struct ArmedIkChain {
 /// transform path accepts. Absent ⇒ no throttling: every machine evaluates
 /// its pose every frame (tests, tools, hosts that never insert it).
 ///
-/// Shadow-frustum note (v1): the directional light's VP is computed on the
-/// render thread (`shadow_matrix`), *after* this system ran, and the shadow
-/// pass draws every caster unculled — there is no shadow frustum
-/// to test against here. So the significance inputs are camera distance +
-/// camera-frustum visibility, and an off-camera entity never freezes: it
-/// clamps to the slowest bucket so its shadow keeps moving.
+/// While the sun casts shadows, an entity off screen counts as one on it: its
+/// shadow may be in view, and which are is known only on the render thread. It
+/// never freezes: without a shadow it goes to the slowest rate.
 pub struct AnimViewInfo {
     pub camera_pos: glam::Vec3,
     pub frustum: Frustum,
@@ -335,8 +332,8 @@ const BUCKET_HYSTERESIS: f32 = 1.15;
 /// Radius of the visibility test sphere: pads the frustum so characters
 /// half-off the screen edge still count as visible.
 const VIS_RADIUS: f32 = 2.0;
-/// Eval interval for entities outside the camera frustum (see
-/// [`AnimViewInfo`]'s shadow note — off-screen means slow, never frozen).
+/// Eval interval for entities outside the camera frustum, when the sun casts no
+/// shadows ([`AnimViewInfo`]).
 const OFFSCREEN_INTERVAL: u32 = 8;
 
 /// The bucket for `distance`, given the entity currently sits in `current`.
@@ -908,6 +905,7 @@ impl AnimGraphSystem {
             .reads::<IkTargets>()
             .reads::<MeshRenderer>()
             .reads::<Transform>()
+            .reads::<DirectionalLight>()
             .writes::<AnimGraphRuntime>()
             .writes::<SkeletonInstance>()
             .after(system_names::ANIMATION_UPDATE);
@@ -1717,6 +1715,12 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
+        // The renderer takes the first light too.
+        let sun_casts_shadows = world
+            .query::<&DirectionalLight>()
+            .iter()
+            .next()
+            .is_some_and(|(_, light)| light.shadow_enabled);
         for (e, (rt, transform)) in world
             .query::<(&mut AnimGraphRuntime, Option<&Transform>)>()
             .iter()
@@ -1739,7 +1743,7 @@ impl System for AnimGraphSystem {
             rt.throttle.was_visible = visible;
             let distance = pos.distance(view.camera_pos);
             rt.throttle.bucket = significance_bucket(distance, rt.throttle.bucket);
-            let interval = if visible {
+            let interval = if visible || sun_casts_shadows {
                 BUCKET_INTERVALS[rt.throttle.bucket as usize]
             } else {
                 OFFSCREEN_INTERVAL

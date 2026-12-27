@@ -489,66 +489,6 @@ the lighting shader, and `bench_lights` is measured with the final shadows.
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
 
-### M15.2 Cascaded shadows
-
-**Goal:** the sun casts shadows as far as one looks, and they stand still.
-
-**Scope:** two PRs. First the cascades:
-- Four square boxes of fixed size, 40, 120, 360 and 1,080 m wide, each centred on
-  the camera as the one box is today. So there are full shadows to 470 m in
-  every direction, whatever the field of view, and turning the camera changes nothing.
-  The sizes are in the quality preset.
-- Each box moves in whole texels of its own, also along the light. Each texel is
-  three of the one before, so one new offset serves `reference_ssao_4km`. Along the
-  light a box reaches as far to either side of the camera as across it, and 1,000 m
-  more towards the sun for casters; what is farther casts nothing.
-- A layer of 2,048² for each cascade, a cull view for each, one pass for each.
-  A pixel takes the smallest box that holds it on all three axes with the filter's
-  margin, and fades linearly into the next over the 128 texels inside that margin,
-  measured in the box itself. The last one fades to no shadow.
-- The bias is a distance along the surface's normal, in texels of the cascade, so
-  one value fits all four; the rasterizer's slope bias stays. The field
-  gets a new name, so that a value in the old unit is dropped when a file is read.
-- Counters for each cascade: draws, instances, triangles. `verify` checks that
-  shadow draws are at most four times the opaque ones.
-- A debug view that colours the cascades.
-
-Then the switches:
-- Cast and receive shadows work (CRU-131): the shadow views skip an instance that
-  does not cast, and a bit in the material target tells the lighting.
-- While the sun casts shadows, characters off screen are animated at the rate for
-  their distance.
-
-**Out of scope:** shadows of point and spot lights (*Unscheduled*); softness by
-distance; reusing a far cascade for several frames; culling back faces; culling
-skinned meshes for each cascade.
-
-**Depends on:** M15.1.
-
-**Acceptance:**
-- The task starts with the stability test, on today's one box. If its rounding is
-  above the limit in the gate, the owner is asked before anything else is built.
-- Test on a device, through the lighting shader's own shadow function for a list of
-  points and not through pixels: the shadow term at 1,000 fixed points, on shadow
-  edges and in every cascade and fade band, while the camera walks across texel
-  borders, orbits and turns, at the origin and at 4 km. The sun stands still.
-- Test: a floor alone is fully lit in every cascade with the sun 5° to 90° high, the
-  map's axes along the floor's slope and at 45° to it. With the sun 5° to 60° high, the
-  term is below 0.5 within 3 texels of a box, on the side away from the sun.
-- Test: for each cascade, a caster outside the next smaller box is counted in this
-  one and the larger ones, and its shadow shows; also behind the camera and far
-  towards the sun. One with the switch off does not cast, and a surface that does not
-  receive stays lit.
-- Test: with the sun 5° high, a box 400 m from the camera has a shadow, whether it
-  stands towards the sun, away from it or to the side.
-- The GPU's culling equals the CPU's test in all five views.
-- `reference_ssao_4km` still passes at the golden tolerance. Every changed image is
-  explained.
-- Tier 2: the four passes on `bench_10k` at most 1.5 ms, the cull still at most
-  0.1 ms.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
-
 ### M15.3 Point and spot lights
 
 **Goal:** lights that are placed are seen, by the simplest way that is right. It

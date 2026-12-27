@@ -16,8 +16,8 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, MaterialStore, Owner, SceneLight, SkinnedPaletteFrame,
-    SkinningBackend,
+    CullCheck, DrawList, DrawnMesh, Instance, MaterialStore, Owner, SceneLight,
+    SkinnedPaletteFrame, SkinningBackend,
 };
 use rust_engine::Renderer;
 
@@ -182,7 +182,14 @@ pub fn prepare_mesh_data(
                     entity,
                     palette_len,
                 });
-                draw_list.add(owner, mesh_idx, gpu_mesh, model, palette_base, material);
+                let instance = Instance {
+                    model,
+                    palette_base,
+                    material,
+                    casts_shadows: mesh_renderer.cast_shadows,
+                    receives_shadows: mesh_renderer.receive_shadows,
+                };
+                draw_list.add(owner, mesh_idx, gpu_mesh, instance);
             }
         }
     }

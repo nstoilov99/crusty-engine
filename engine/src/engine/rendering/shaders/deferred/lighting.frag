@@ -105,7 +105,8 @@ void main() {
 
     vec3 Lo = (kD * albedo / PI + specular) * radiance * NdotL;
 
-    float shadow = (lights.shadow_enabled > 0.5)
+    bool shadowed = lights.shadow_enabled > 0.5 && material.b > 0.5;
+    float shadow = shadowed
         ? sun_shadow(relative_pos, N, L, lights.shadow_normal_offset)
         : 1.0;
 
