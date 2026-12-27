@@ -21,6 +21,7 @@ use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
+use crate::engine::ecs::lights;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
@@ -1715,7 +1716,7 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
-        let sun_casts_shadows = DirectionalLight::sun(world).is_some_and(|sun| sun.shadow_enabled);
+        let sun_casts_shadows = lights::sun(world).is_some_and(|sun| sun.shadow_enabled);
         for (e, (rt, transform)) in world
             .query::<(&mut AnimGraphRuntime, Option<&Transform>)>()
             .iter()

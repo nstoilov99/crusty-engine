@@ -207,18 +207,6 @@ pub struct DirectionalLight {
     pub shadow_normal_offset: f32,
 }
 
-impl DirectionalLight {
-    /// The sun: the one directional light the renderer lights with and
-    /// casts shadows from. The first one the world has; `None` without any.
-    pub fn sun(world: &hecs::World) -> Option<Self> {
-        world
-            .query::<&DirectionalLight>()
-            .iter()
-            .next()
-            .map(|(_, light)| *light)
-    }
-}
-
 impl Default for DirectionalLight {
     fn default() -> Self {
         Self {

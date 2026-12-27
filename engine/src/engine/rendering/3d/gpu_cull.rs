@@ -98,7 +98,7 @@ pub struct Owner {
 /// An instance to draw, for [`DrawList::add`].
 #[derive(Clone, Copy)]
 pub struct Instance {
-    pub model: [[f32; 4]; 4],
+    pub model: Mat4,
     /// Where its palette is ([`InstanceData::palette_base`]).
     pub palette_base: u32,
     pub material: u32,
@@ -111,7 +111,7 @@ impl Instance {
     /// and receiving shadows: what an unconfigured `MeshRenderer` means.
     pub const fn new(model: Mat4) -> Self {
         Self {
-            model: model.to_cols_array_2d(),
+            model,
             palette_base: 0,
             material: 0,
             casts_shadows: true,
@@ -181,7 +181,7 @@ impl DrawList {
         let casts = u32::from(instance.casts_shadows) * CASTS_SHADOWS;
         let receives = u32::from(instance.receives_shadows) * RECEIVES_SHADOWS;
         self.instances.push(InstanceData {
-            model: instance.model,
+            model: instance.model.to_cols_array_2d(),
             palette_base: instance.palette_base,
             material: instance.material,
             mesh: *place - 1,
@@ -224,19 +224,20 @@ impl DrawList {
 #[derive(Clone)]
 pub struct CullView {
     pub frustum: Frustum,
-    /// The view is a shadow's: it sees no instance that casts none, and every
-    /// skinned one that does, since their boxes are those of the bind pose.
-    pub shadow: bool,
+    /// The view is a shadow cascade's: it sees no instance that casts no
+    /// shadow, and every skinned one that does, since their boxes are those
+    /// of the bind pose.
+    pub cascade: bool,
 }
 
 impl CullView {
     /// The CPU's test, which the GPU's is held against: how far the instance is
     /// from being seen (negative) or not (positive).
     fn margin(&self, instance: &InstanceData, mesh: &DrawnMesh) -> f32 {
-        if self.shadow && instance.shadows & CASTS_SHADOWS == 0 {
+        if self.cascade && instance.shadows & CASTS_SHADOWS == 0 {
             return f32::NEG_INFINITY;
         }
-        if self.shadow && instance.palette_base != 0 {
+        if self.cascade && instance.palette_base != 0 {
             return f32::INFINITY;
         }
         let model = Mat4::from_cols_array_2d(&instance.model);
@@ -267,7 +268,7 @@ struct MeshInfo {
 #[repr(C)]
 struct ViewInfo {
     planes: [[f32; 4]; 6],
-    shadow: u32,
+    cascade: u32,
     _pad: [u32; 3],
 }
 
@@ -635,7 +636,7 @@ impl GpuCull {
                     let [x, y, z] = plane.normal.into();
                     [x, y, z, plane.distance]
                 }),
-                shadow: view.shadow.into(),
+                cascade: view.cascade.into(),
                 _pad: [0; 3],
             };
         }
@@ -1029,12 +1030,12 @@ mod tests {
         }
     }
 
-    fn view(far: f32, shadow: bool) -> CullView {
+    fn view(far: f32, cascade: bool) -> CullView {
         let projection = Mat4::perspective_rh(1.0, 1.5, 0.1, far);
         let view = Mat4::look_at_rh(Vec3::new(3.0, 5.0, 40.0), Vec3::ZERO, Vec3::Y);
         CullView {
             frustum: Frustum::from_view_projection(projection * view),
-            shadow,
+            cascade,
         }
     }
 
@@ -1068,14 +1069,14 @@ mod tests {
         };
         let nothing = CullView {
             frustum: Frustum::from_view_projection(Mat4::from_translation(Vec3::X * 1e5)),
-            shadow: false,
+            cascade: false,
         };
         let everything = CullView {
             // Depth from 0 to 1, with the scene around the middle.
             frustum: Frustum::from_view_projection(
                 Mat4::from_translation(Vec3::Z * 0.5) * Mat4::from_scale(Vec3::splat(1e-4)),
             ),
-            shadow: false,
+            cascade: false,
         };
         let draws = scene.run(&[nothing, everything]);
         assert!(draws[0].is_empty(), "no command counts");
