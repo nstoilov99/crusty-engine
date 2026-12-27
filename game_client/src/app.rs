@@ -4701,7 +4701,7 @@ impl App {
                     if let Some(tab) = dock_drag.take() {
                         if dock_crusty::is_scene_id(&tab) {
                             // Viewports render only in the main window.
-                            dock_crusty::redock_tab(&mut crusty_dock.tree, tab);
+                            crusty_dock.redock(tab);
                         } else if headless {
                             // A float is an OS window, and there is none to
                             // make: say so, where the next step would only
@@ -4710,7 +4710,7 @@ impl App {
                                 "tab '{tab}' was dropped outside every dock target; \
                                  a headless run has no float windows"
                             ));
-                            dock_crusty::redock_tab(&mut crusty_dock.tree, tab);
+                            crusty_dock.redock(tab);
                         } else {
                             pending_floats.push(
                                 rust_engine::engine::editor::crusty_window::CrustyWindowRequest {
@@ -6308,10 +6308,7 @@ impl App {
                 Ok(w) => Arc::new(w),
                 Err(e) => {
                     eprintln!("Failed to create float window: {e}");
-                    rust_engine::engine::editor::dock_crusty::redock_tab(
-                        &mut self.editor.ui.crusty_dock.tree,
-                        req.tab,
-                    );
+                    self.editor.ui.crusty_dock.redock(req.tab);
                     // A tab re-entering the dock re-arms the scan; its
                     // document normally survives the round trip, but this
                     // costs one boolean and closes the gap either way.
@@ -6333,10 +6330,7 @@ impl App {
                 }
                 Err(e) => {
                     eprintln!("Failed to init float window: {e}");
-                    rust_engine::engine::editor::dock_crusty::redock_tab(
-                        &mut self.editor.ui.crusty_dock.tree,
-                        req.tab,
-                    );
+                    self.editor.ui.crusty_dock.redock(req.tab);
                     self.pending_hydration = true;
                 }
             }

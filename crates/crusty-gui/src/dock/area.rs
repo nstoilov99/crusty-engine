@@ -165,10 +165,16 @@ impl LayoutOpts<'_> {
         self.strip.filter(|r| leaf.strip && r.height() > 0.0)
     }
 
-    /// The tab bar of `leaf`, which is laid out in `rect`.
+    /// The tab bar of `leaf`, which is laid out in `rect`: no height while it
+    /// is hidden, so that nothing is dropped on it.
     fn tab_bar(&self, leaf: &Leaf, rect: Rect) -> Rect {
         self.strip_of(leaf).unwrap_or_else(|| {
-            let bottom = (rect.min.y + self.tab_bar_h).min(rect.max.y);
+            let height = if leaf.tabs_hidden {
+                0.0
+            } else {
+                self.tab_bar_h
+            };
+            let bottom = (rect.min.y + height).min(rect.max.y);
             Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bottom))
         })
     }
@@ -515,6 +521,11 @@ impl<'a> DockArea<'a> {
                         insert_at(self.root, anchor, &ext.tab_id, zone, index);
                     }
                     response.docked = true;
+                    // In front of the other tabs. One that is docked beside
+                    // the leaf hides nothing and leaves the focus alone.
+                    if zone == DropZone::Center {
+                        self.state.focused_tab = Some(ext.tab_id.clone());
+                    }
                 }
             } else if ext.released && ext.force {
                 // Forced re-dock (window closed) but not over any leaf: drop it
@@ -760,10 +771,11 @@ fn show_leaf<F>(
     // A hidden strip gives its row back to the content; the corner triangle
     // (drawn over the content below) is the whole restore affordance. One
     // that is drawn outside the leaf takes no room in it either.
-    let tab_bar_h = if leaf.tabs_hidden || strip.is_some() {
+    let tab_bar = opts.tab_bar(leaf, rect);
+    let tab_bar_h = if strip.is_some() {
         0.0
     } else {
-        opts.tab_bar_h
+        tab_bar.height()
     };
 
     // Panel background.
@@ -774,17 +786,16 @@ fn show_leaf<F>(
     if !leaf.tabs_hidden {
         // Tab bar — flat strip, darker than the body so the active tab
         // (filled with the panel color) reads as connected to its content.
-        let tab_bar_rect = opts.tab_bar(leaf, rect);
-        let bar_bg = RectShape::fill(tab_bar_rect, style.rounding.small, style.palette.window);
+        let bar_bg = RectShape::fill(tab_bar, style.rounding.small, style.palette.window);
         ctx.paint.push(PaintCmd::Rrect(bar_bg));
 
         // Clip the tabs to their bar so a leaf with more tabs than fit its
         // width can't bleed sideways over the adjacent panel.
-        ctx.paint.push(PaintCmd::PushClip(tab_bar_rect));
+        ctx.paint.push(PaintCmd::PushClip(tab_bar));
         let end_x = draw_tabs(
             ctx,
             text,
-            tab_bar_rect,
+            tab_bar,
             &mut leaf.tabs,
             &mut leaf.active,
             state,
@@ -799,7 +810,7 @@ fn show_leaf<F>(
                 anchor: anchor.to_string(),
                 strip: leaf.strip,
                 end_x,
-                bar_rect: tab_bar_rect,
+                bar_rect: tab_bar,
             });
         }
     }

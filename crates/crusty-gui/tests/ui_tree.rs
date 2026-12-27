@@ -555,6 +555,29 @@ fn a_strip_has_its_tabs_in_a_row_of_its_own() {
     assert!(tree.find("dock/split/panel+doc").is_ok(), "in its place");
 }
 
+/// A hidden tab bar is no drop target: in a leaf this low it would cover the
+/// north button, which is all there is to see.
+#[test]
+fn a_hidden_tab_bar_takes_no_drops() {
+    let mut h = harness_or_skip!([900, 600]);
+    h.ctx.record_ui_tree(true);
+    let mut dock = CarryDock {
+        root: DockNode::split_v(1.0 / 6.0, DockNode::leaf("low"), DockNode::leaf("rest")),
+        state: DockState::default(),
+        carried: Some("carried".to_string()),
+    };
+    dock.root.set_tabs_hidden("low", true);
+    let tree = dock.frame(&mut h, vec![Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+    assert!(tree.find("dock/drop/low/tabs").is_err());
+    let north = tree.find("dock/drop/low/north").expect("shown").center();
+    assert!(north.y < 28.0, "{north:?}");
+    dock.frame(&mut h, common::click(north));
+    dock.frame(&mut h, common::release(north));
+    assert_eq!(dock.carried, None, "it docked");
+    let tree = dock.frame(&mut h, Vec::new());
+    assert!(tree.find("dock/split/carried+low").is_ok());
+}
+
 #[test]
 fn a_click_point_is_refused_for_a_widget_a_click_cannot_reach() {
     let mut h = harness_or_skip!([400, 300]);

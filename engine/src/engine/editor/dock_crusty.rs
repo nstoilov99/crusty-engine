@@ -443,16 +443,22 @@ impl CrustyDockLayout {
             // A mixed leaf is a side panel's, the strip the documents'.
             strays.extend(tabs.filter(|t| is_document_id(t) != documents).cloned());
         }
+        if strays.is_empty() {
+            return;
+        }
+        // All out before the first goes back, or it would join the others.
+        for tab in &strays {
+            self.tree.close_tab(tab);
+        }
+        let focused = self.state.focused_tab.clone();
+        let front = focused
+            .filter(|t| is_document_id(t) && strays.contains(t))
+            .or_else(|| self.active_document());
         for tab in strays {
-            let front = is_document_id(&tab)
-                .then(|| self.active_document())
-                .flatten()
-                .filter(|_| self.state.focused_tab.as_ref() != Some(&tab));
-            self.tree.close_tab(&tab);
             redock_tab(&mut self.tree, tab);
-            if let Some(front) = front {
-                self.tree.activate_tab(&front);
-            }
+        }
+        if let Some(front) = front {
+            self.tree.activate_tab(&front);
         }
     }
 
@@ -468,6 +474,16 @@ impl CrustyDockLayout {
         redock_tab(&mut self.tree, id.as_str());
         self.tree.activate_tab(&id);
         self.state.focused_tab = Some(id);
+    }
+
+    /// Dock a tab that is not docked ([`redock_tab`]). A document is in front
+    /// then, so it gets the focus too: the scene that is drawn and the
+    /// document that is edited follow the focus.
+    pub fn redock(&mut self, tab: String) {
+        redock_tab(&mut self.tree, tab.as_str());
+        if is_document_id(&tab) {
+            self.state.focused_tab = Some(tab);
+        }
     }
 
     /// Open a `Viewport(_)` tab in the document strip and focus it.
@@ -604,19 +620,23 @@ fn leaf_mut<'a>(node: &'a mut DockNode, index: &mut usize) -> Option<&'a mut Lea
     }
 }
 
-/// The live tree's document strip: the leaf marked as it, else (a tree from
-/// before there was a mark) the one holding the most document tabs (ties →
-/// first in traversal order). `None` when there is no mark and no document.
+/// The live tree's document strip: the leaf marked as it. When that one has
+/// no tabs, or a tree from before there was a mark has none, the leaf holding
+/// the most document tabs (ties → first in traversal order). `None` when there
+/// is no mark and no document.
 fn strip_leaf_index(tree: &DockNode) -> Option<usize> {
     let mut leaves = Vec::new();
     collect_leaves(tree, &mut leaves);
-    leaves.iter().position(|leaf| leaf.strip).or_else(|| {
+    let most_documents = || {
         let documents = |leaf: &Leaf| leaf.tabs.iter().filter(|t| is_document_id(t)).count();
         let counts = leaves.iter().map(|leaf| documents(leaf)).enumerate();
         // `max_by_key` takes the last of equals.
         let most = counts.filter(|(_, n)| *n > 0).rev().max_by_key(|(_, n)| *n);
         most.map(|(i, _)| i)
-    })
+    };
+    let with_tabs = |leaf: &&Leaf| leaf.strip && !leaf.tabs.is_empty();
+    let marked = leaves.iter().position(with_tabs).or_else(most_documents);
+    marked.or_else(|| leaves.iter().position(|leaf| leaf.strip))
 }
 
 fn strip_leaf(tree: &DockNode) -> Option<&Leaf> {
@@ -630,27 +650,36 @@ fn strip_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
     leaf_mut(tree, &mut index)
 }
 
-/// Mark the document strip. An empty one gives way to another leaf with
-/// documents, and a tree with neither gets one.
+/// Mark the document strip, and only that. Another leaf that is empty goes,
+/// also a strip that was left without tabs beside one with documents. A tree
+/// with no document and no strip gets one.
 fn settle_strip(tree: &mut DockNode) {
-    let empty = strip_leaf(tree).is_some_and(|leaf| leaf.tabs.is_empty());
-    if empty && !document_tabs(tree).is_empty() {
-        if let Some(leaf) = strip_leaf_mut(tree) {
-            // Taken out as any leaf is when its last tab goes.
-            leaf.strip = false;
-            leaf.tabs.push(DOCUMENTS_TAB.to_string());
+    fn mark(node: &mut DockNode, leaves_before_strip: &mut Option<usize>) {
+        match node {
+            DockNode::Leaf(leaf) => {
+                leaf.strip = *leaves_before_strip == Some(0);
+                *leaves_before_strip = leaves_before_strip.and_then(|n| n.checked_sub(1));
+                if leaf.tabs.is_empty() && !leaf.strip {
+                    // For `close_tab`, which takes the leaf out with it.
+                    leaf.tabs.push(DOCUMENTS_TAB.to_string());
+                }
+            }
+            DockNode::Split(s) => {
+                mark(&mut s.first, leaves_before_strip);
+                mark(&mut s.second, leaves_before_strip);
+            }
         }
-        tree.close_tab(DOCUMENTS_TAB);
     }
-    match strip_leaf_mut(tree) {
-        Some(leaf) => leaf.strip = true,
-        None => {
-            let mut strip = Leaf::new(Vec::new(), 0);
-            strip.strip = true;
-            split_off(tree, DockNode::Leaf(strip), |panels, strip| {
-                DockNode::split_h(0.25, panels, strip)
-            });
-        }
+    let mut index = strip_leaf_index(tree);
+    let found = index.is_some();
+    mark(tree, &mut index);
+    while tree.close_tab(DOCUMENTS_TAB) {}
+    if !found {
+        let mut strip = Leaf::new(Vec::new(), 0);
+        strip.strip = true;
+        split_off(tree, DockNode::Leaf(strip), |panels, strip| {
+            DockNode::split_h(0.25, panels, strip)
+        });
     }
 }
 
@@ -1450,6 +1479,57 @@ mod tests {
         collect_leaves(&layout.tree, &mut leaves);
         assert_eq!(leaves.len(), 2, "the empty one is gone");
         assert_eq!(leaves.iter().filter(|leaf| leaf.strip).count(), 1);
+    }
+
+    /// The scene in front of the documents that are left, before the next
+    /// frame settles the tree: closing a scene shows that one.
+    #[test]
+    fn the_document_in_front_is_known_when_the_strip_empties() {
+        let mut layout = CrustyDockLayout::new();
+        let beside = DockNode::Leaf(Leaf::new(vec!["viewport:1".into(), "viewport:2".into()], 1));
+        layout.tree = DockNode::split_h(0.5, layout.tree, beside);
+        layout.settle();
+        assert_eq!(layout.active_document().as_deref(), Some("viewport:0"));
+        layout.tree.close_tab("viewport:0");
+        assert_eq!(layout.active_document().as_deref(), Some("viewport:2"));
+    }
+
+    /// Several bottom tabs among the documents leave them together.
+    #[test]
+    fn a_bottom_panel_docked_with_the_scene_is_taken_out_whole() {
+        let mut layout = CrustyDockLayout::new();
+        let tabs = ["viewport:0", "assets", "console"].map(String::from);
+        layout.tree = DockNode::tabs(tabs);
+        layout.settle();
+        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["viewport:0"]);
+        assert_eq!(layout.bottom_tabs(), ["assets", "console"]);
+        layout.toggle_bottom_panel();
+        assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+    }
+
+    /// What a hand-edited file may hold: two marks, and leaves with no tabs.
+    #[test]
+    fn there_is_one_strip_and_no_other_empty_leaf() {
+        let leaf = |tabs: &[&str], strip| {
+            let mut leaf = Leaf::new(tabs.iter().map(|t| t.to_string()).collect(), 0);
+            leaf.strip = strip;
+            DockNode::Leaf(leaf)
+        };
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::split_h(
+            0.5,
+            DockNode::split_h(0.5, leaf(&[], true), leaf(&["viewport:0"], true)),
+            DockNode::split_h(0.5, leaf(&["graph:g.graph"], true), leaf(&[], false)),
+        );
+        layout.settle();
+        let mut leaves = Vec::new();
+        collect_leaves(&layout.tree, &mut leaves);
+        let found: Vec<_> = leaves.iter().map(|l| (l.tabs.len(), l.strip)).collect();
+        assert_eq!(found, [(1, true), (1, false)]);
+
+        layout.tree = DockNode::tabs([]);
+        layout.settle();
+        assert!(strip_leaf(&layout.tree).unwrap().tabs.is_empty());
     }
 
     #[test]

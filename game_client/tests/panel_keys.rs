@@ -192,6 +192,41 @@ fn a_side_panel_does_not_join_the_document_tabs() {
     );
 }
 
+/// A scene that is not the active one, dropped in the row or let go over
+/// nothing, comes to the front and is the one that is drawn.
+#[test]
+fn a_scene_that_is_dropped_is_the_active_one() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-dropped-scene", &[]);
+    let duck = "dock/hierarchy/entities/Duck";
+    let shown = format!("AssertWidget(widget: {duck:?})");
+    let not_shown = format!("AssertWidget(widget: {duck:?}, exists: false)");
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            &not_shown,
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/viewport:0/translate")"#,
+            &shown,
+            r#"MoveTo(Widget("dock/tabs/viewport:1"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"MoveTo(Widget("dock/drop/viewport:0/tabs"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            r#"AssertWidget(widget: "dock/viewport:1/translate")"#,
+            &not_shown,
+        ],
+    );
+}
+
 /// The only scene, picked up by accident: the row and its place in the window
 /// wait for it.
 #[test]
