@@ -93,8 +93,7 @@ pub struct FramePacket {
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
     pub camera: CameraView,
-    /// Set by [`FramePacket::show_wireframe`].
-    pub wireframe: bool,
+    wireframe: bool,
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
     pub post_processing: PostProcessingSettings,
@@ -309,6 +308,10 @@ impl FramePacket {
             viewport_dimensions,
             frame_number,
         }
+    }
+
+    pub fn is_wireframe(&self) -> bool {
+        self.wireframe
     }
 
     /// Draw the meshes as plain lines: no light and no effect changes them.

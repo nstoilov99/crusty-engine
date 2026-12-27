@@ -642,6 +642,14 @@ impl Keymap {
         out
     }
 
+    /// Whether one key press can mean `a` in one context and `b` in another.
+    pub fn share_a_chord(&self, a: Action, b: Action) -> bool {
+        let others = self.chords_for(b);
+        self.chords_for(a)
+            .iter()
+            .any(|chord| others.contains(chord))
+    }
+
     /// True when `action` was pressed this frame. Its presses are taken out of
     /// `input`, so that no widget acts on the same key, and holding the key
     /// down counts once.
@@ -1603,6 +1611,11 @@ mod tests {
                     "{want} must survive the Canvas context, not just GraphTab"
                 );
             }
+
+            // Full Size has F11 too, and the host leaves it to a paused graph.
+            // Bound to another key, it is nobody else's.
+            assert!(km.share_a_chord(Action::TOGGLE_FULL_SIZE, Action::DEBUG_RESUME));
+            assert!(!km.share_a_chord(Action::TOGGLE_FULL_SIZE, Action::DEBUG_STEP));
 
             // Nothing claims the play-transport keys, in any context.
             for taken in ["F5", "F6", "Shift+F5", "Ctrl+F5"] {

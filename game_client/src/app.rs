@@ -55,7 +55,9 @@ use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
 use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
-use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
+use rust_engine::engine::rendering::pipeline_registry::{
+    PipelineId, PipelineRegistry, RebuildResult,
+};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
@@ -575,6 +577,13 @@ fn record_skinned_preview(
 
 impl CoreApp {
     /// Confine and hide the cursor. Nothing to do without a window.
+    /// Not every GPU has a pipeline that draws meshes as lines.
+    fn can_show_wireframe(&self) -> bool {
+        self.pipelines
+            .try_get(PipelineId::GeometryWireframe)
+            .is_some()
+    }
+
     fn capture_cursor(&self) {
         let Some(window) = self.output.window() else {
             return;
@@ -1823,7 +1832,7 @@ impl App {
             EditorAction::SwitchDebugView(view) => {
                 self.core.current_debug_view = view;
             }
-            EditorAction::ToggleWireframe if !self.core.renderer.gpu.caps.fill_mode_non_solid => {
+            EditorAction::ToggleWireframe if !self.core.can_show_wireframe() => {
                 self.editor.console.messages.push(LogMessage::warning(
                     "Wireframe: this GPU's driver cannot draw meshes as lines",
                 ));
@@ -2732,7 +2741,7 @@ impl App {
         // `RapierPhysicsPlugin`, so with it disabled nothing is drawn and this
         // path never mentions physics.
         let options = rust_engine::engine::debug_draw::DebugDrawOptions {
-            show_all: shows.collision_visible,
+            colliders: shows.collision_visible,
         };
         if shows.gizmos_visible || shows.collision_visible {
             self.core.plugin_set.run_debug_draw(world, options, lines);
@@ -2833,6 +2842,7 @@ impl App {
         let current_play_mode = self.play_mode();
 
         let game_has_mouse = self.game_has_mouse();
+        let can_show_wireframe = self.core.can_show_wireframe();
 
         // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
         let action_set_snapshot = self
@@ -4175,11 +4185,13 @@ impl App {
             let focused_document = self.focused_document.clone();
             // A paused graph has keys of its own, F11 to resume among them, and
             // takes them also when only the pointer is on it.
-            let graph_takes_keys = graph_exec.iter().any(|(key, viz)| {
+            let full_size_is_the_graphs = settings_keymap.share_a_chord(
+                keymap::Action::TOGGLE_FULL_SIZE,
+                keymap::Action::DEBUG_RESUME,
+            ) && graph_exec.iter().any(|(key, viz)| {
                 viz.paused.is_some()
                     && crusty_dock.is_tab_showing(&EditorTab::GraphEditor(key.clone()))
             });
-            let can_show_wireframe = self.core.renderer.gpu.caps.fill_mode_non_solid;
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
@@ -4210,7 +4222,7 @@ impl App {
                     crusty_dock.toggle_bottom_panel();
                 }
                 if keys_are_free
-                    && !graph_takes_keys
+                    && !full_size_is_the_graphs
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE)
                 {

@@ -30,7 +30,9 @@ const GROUP_GAP: f32 = 6.0;
 /// Around the buttons of a group.
 const GROUP_PAD: f32 = 3.0;
 const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
-const SPLIT_BUTTON_W: f32 = 60.0;
+const SPLIT_ICON_W: f32 = 24.0;
+const SPLIT_DROPDOWN_W: f32 = 36.0;
+const SPLIT_BUTTON_W: f32 = SPLIT_ICON_W + SPLIT_DROPDOWN_W;
 const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
@@ -555,7 +557,7 @@ fn transform_tools(
         ) {
             settings.tool_mode = mode;
         }
-        x = r.max.x + 2.0;
+        x = r.max.x + BUTTON_GAP;
     }
 
     x = separator(ui, rect, x - BUTTON_GAP);
@@ -833,7 +835,7 @@ fn snap_split_button(
     });
 
     let _ = (icon_rect, dropdown_rect);
-    (icon_clicked, total_rect.max.x + 2.0)
+    (icon_clicked, total_rect.max.x + BUTTON_GAP)
 }
 
 /// Shared chrome for split buttons: pill background, enabled highlight,
@@ -851,13 +853,13 @@ fn split_button_chrome(
     tooltip: &str,
     id: Id,
 ) -> (Rect, Rect, Rect, bool, bool) {
-    let icon_w = 24.0;
-    let dropdown_w = 36.0;
     let h = BUTTON_H;
-    let total_rect = Rect::from_min_size(pos, Vec2::new(icon_w + dropdown_w, h));
-    let icon_rect = Rect::from_min_size(pos, Vec2::new(icon_w, h));
-    let dropdown_rect =
-        Rect::from_min_size(Pos2::new(pos.x + icon_w, pos.y), Vec2::new(dropdown_w, h));
+    let total_rect = Rect::from_min_size(pos, Vec2::new(SPLIT_BUTTON_W, h));
+    let icon_rect = Rect::from_min_size(pos, Vec2::new(SPLIT_ICON_W, h));
+    let dropdown_rect = Rect::from_min_size(
+        Pos2::new(pos.x + SPLIT_ICON_W, pos.y),
+        Vec2::new(SPLIT_DROPDOWN_W, h),
+    );
 
     // The toggle is `name` and holds its dropdown, `<name>/value`. The
     // tooltip is only its text: copy may be reworded, a path may not.

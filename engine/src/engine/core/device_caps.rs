@@ -59,9 +59,8 @@ fn check_support(
     Err(format!("lacks {:?}", REQUIRED.difference(supported)))
 }
 
-/// The chosen device: optional features, which are detected and not enabled
-/// unless their comment says so, and the limits that differ between the devices
-/// we support.
+/// The chosen device: optional features, which are detected and not enabled,
+/// and the limits that differ between the devices we support.
 #[derive(Clone, Debug)]
 pub struct DeviceCaps {
     pub name: String,
@@ -72,7 +71,7 @@ pub struct DeviceCaps {
     pub acceleration_structure: bool,
     pub mesh_shader: bool,
     pub sparse_binding: bool,
-    /// For the editor's wireframe view. The editor enables it.
+    /// For the editor's wireframe view.
     pub fill_mode_non_solid: bool,
     /// Upper bound for the sampled images of one set. The other sets of the pipeline layout count too, so ask
     /// `Device::descriptor_set_layout_support` about the real layout.
