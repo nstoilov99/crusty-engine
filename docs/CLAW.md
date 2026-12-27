@@ -98,23 +98,28 @@ has its old default takes the new one; every other field keeps its value.
 
 ## Results
 
-What the prototype had to prove, on 2026-12-26. Windows is GitHub's hosted
-runner; the owner's desktop has not been measured yet.
+What the prototype had to prove, on 2026-12-26 and 27. The measure is the
+owner's Windows desktop (Ryzen 9 9950X3D). The build server runs Linux and was
+busy; the runners are GitHub's hosted Windows machines.
 
 | Point | Result |
 |---|---|
-| Saved to a moved door in under 0.5 s, values kept | ✅ 0.12 s on Linux. ⚠️ 0.37 to 0.52 s on the Windows runner, 0.90 s at worst of 42 |
-| Within 3% of Rust | ✅ `Orbit`, all maths: 1 to 2% slower. ❌ `Door`: 8 to 14% on Linux, 9 to 22% on Windows; `Drift`, three lines: up to 9% and 13% |
+| Saved to a moved door in under 0.5 s, values kept | ✅ 0.24 to 0.27 s, 0.31 s at worst of 42 |
+| Within 3% of Rust | ✅ `Orbit`, all maths: 1% slower. ❌ `Door`: 7 to 9%; `Drift`, three lines: 6 to 8% |
 | A graph node | ✅ `claw.Door.Lock`, called from a graph |
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
-The runners differ from one another, hence the ranges. In absolute terms the
-gap for `Door` is 0.4 to 0.7 ns per entity and frame on Linux and 2 to 3.5 ns
-on Windows: with 20,000 doors, 0.01 to 0.07 ms a frame. The less a
-script does, the more it shows: most of it is probably the cost of handing an
-entity to a script, which has not been measured on its own. Timed is the
-update of all entities, without what the engine does around it.
+| Elsewhere | Reload | `Orbit` | `Door` | `Drift` |
+|---|---|---|---|---|
+| Linux build server | 0.12 s | +1 to 2% | +8 to 14% | up to +9% |
+| GitHub Windows | 0.37 to 0.52 s, 0.90 s at worst of 42 | +1 to 2% | +9 to 22% | +8 to 13% |
+
+In absolute terms the gap for `Door` on the desktop is 0.5 to 0.7 ns per
+entity and frame: with 20,000 doors, 0.015 ms a frame. The less a script does,
+the more it shows: most of it is probably the cost of handing an entity to a
+script, which has not been measured on its own. Timed is the update of all
+entities, without what the engine does around it.
 
 Repeat it with
 `cargo run --release -p rust_engine --features claw --example claw_bench`, on a
