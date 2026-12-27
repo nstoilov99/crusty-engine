@@ -5,7 +5,7 @@ use glam::{Mat4, Vec2, Vec3};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shot {
     /// The cut this shot began with
-    /// ([`GameWorld::shot`](crate::engine::ecs::game_world::GameWorld::shot)):
+    /// ([`GameWorld::cut_id`](crate::engine::ecs::game_world::GameWorld::cut_id)):
     /// another number after every
     /// [`GameWorld::cut`](crate::engine::ecs::game_world::GameWorld::cut),
     /// whatever it is for — a new world, a camera jump, anything after which

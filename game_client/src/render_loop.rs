@@ -18,7 +18,8 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, MaterialStore, SceneLight, SkinnedPaletteFrame, SkinningBackend,
+    CullCheck, DrawList, DrawnMesh, MaterialStore, Owner, SceneLight, SkinnedPaletteFrame,
+    SkinningBackend,
 };
 use rust_engine::Renderer;
 
@@ -134,7 +135,7 @@ pub fn prepare_mesh_data(
         // meshes, or a failed write — mesh renders in bind pose). The entity
         // key + palette revision let the backend skip re-copying a palette
         // the region already holds (P4 upload gate for throttled skeletons).
-        let mut bones = 0;
+        let mut palette_len = 0;
         let palette_base = if let Some(skel) = skeleton.filter(|s| !s.palette.is_empty()) {
             // Task 41.5 bench hook (moved here from the old per-entity
             // descriptor upload): count = skeletons written this frame,
@@ -146,7 +147,7 @@ pub fn prepare_mesh_data(
                 &skel.palette,
             ) {
                 Ok(base) => {
-                    bones = skel.palette.len();
+                    palette_len = skel.palette.len();
                     base
                 }
                 Err(_) => {
@@ -179,7 +180,10 @@ pub fn prepare_mesh_data(
                     _ => 0,
                 };
 
-                let owner = Some((entity, bones));
+                let owner = Some(Owner {
+                    entity,
+                    palette_len,
+                });
                 draw_list.add(owner, mesh_idx, gpu_mesh, model, palette_base, material);
             }
         }

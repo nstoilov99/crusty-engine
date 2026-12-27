@@ -182,7 +182,14 @@ pub struct SkinnedPaletteFrame {
     pub slot: usize,
     /// The same two slices of the frame before, for `InstanceData::last`. They
     /// can be of another buffer. `None` for the first frame.
-    pub last: Option<(Subbuffer<[[f32; 16]]>, Subbuffer<[InstanceData]>)>,
+    pub last: Option<FrameRegions>,
+}
+
+/// The regions one frame wrote: its palettes and its instances.
+#[derive(Clone)]
+pub struct FrameRegions {
+    pub palette: Subbuffer<[[f32; 16]]>,
+    pub instances: Subbuffer<[InstanceData]>,
 }
 
 /// What one ring region currently holds, in frame write order: one entry per
@@ -240,8 +247,7 @@ pub struct SkinningBackend {
     /// regions (see [`RegionResidency`]).
     residency: [RegionResidency; PALETTE_RING_REGIONS],
     /// The frame that ended last, with its regions.
-    #[allow(clippy::type_complexity)]
-    last: Option<(u64, Subbuffer<[[f32; 16]]>, Subbuffer<[InstanceData]>)>,
+    last: Option<(u64, FrameRegions)>,
 }
 
 impl SkinningBackend {
@@ -464,15 +470,18 @@ impl SkinningBackend {
             .inst_buffer
             .clone()
             .slice(inst_start..inst_start + self.inst_capacity);
-        let ended = (self.cur_seq, region.clone(), instances.clone());
-        let last = self.last.replace(ended);
+        let ended = FrameRegions {
+            palette: region.clone(),
+            instances: instances.clone(),
+        };
+        let last = self.last.replace((self.cur_seq, ended));
         SkinnedPaletteFrame {
             region,
             instances,
             slot: self.cur_slot,
             last: last
-                .filter(|(seq, ..)| seq + 1 == self.cur_seq)
-                .map(|(_, region, instances)| (region, instances)),
+                .filter(|(seq, _)| seq + 1 == self.cur_seq)
+                .map(|(_, regions)| regions),
         }
     }
 
@@ -630,9 +639,9 @@ mod tests {
                     rings.end_frame()
                 })
                 .collect();
-            let (last_palette, last_instances) = frames[1].last.as_ref().expect("frame 0's");
-            assert_eq!(*last_palette, frames[0].region);
-            assert!(*last_instances == frames[0].instances);
+            let last = frames[1].last.as_ref().expect("frame 0's");
+            assert_eq!(last.palette, frames[0].region);
+            assert!(last.instances == frames[0].instances);
 
             std::thread::scope(|scope| {
                 let begins = scope.spawn(|| {
@@ -680,14 +689,14 @@ mod tests {
         let larger = draw(1, 1000);
         let after = draw(2, 1000);
         for (frame, last_seq, count) in [(&larger, 0.0, 10), (&after, 1.0, 1000)] {
-            let (palette, instances) = frame.last.as_ref().expect("the last frame");
-            let palette = palette.read().expect("the palettes");
-            let instances = instances.read().expect("the instances");
+            let last = frame.last.as_ref().expect("the last frame");
+            let palette = last.palette.read().expect("the palettes");
+            let instances = last.instances.read().expect("the instances");
             assert_eq!(palette[count][12], last_seq, "the last matrix");
             assert_eq!(instances[count - 1].model[3][0], last_seq);
         }
         assert_ne!(
-            larger.last.expect("a frame").0.buffer(),
+            larger.last.expect("a frame").palette.buffer(),
             larger.region.buffer()
         );
 

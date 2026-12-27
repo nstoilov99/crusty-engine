@@ -28,7 +28,7 @@ use crate::engine::rendering::rendering_3d::gpu_cull::{
 use crate::engine::rendering::rendering_3d::material::MATERIAL_SET;
 use crate::engine::rendering::rendering_3d::shadow::shadow_from_relative;
 use crate::engine::rendering::rendering_3d::skinning::{
-    InstanceData, SkinnedPaletteFrame, NO_LAST,
+    FrameRegions, InstanceData, SkinnedPaletteFrame, NO_LAST,
 };
 use crate::engine::rendering::rendering_3d::MaterialTable;
 use glam::{Mat4, Vec2, Vec3, Vec4};
@@ -110,13 +110,15 @@ struct MeshBindings<'a> {
     /// Bindings 4 and 5 of the geometry pass: the palette and instance regions
     /// of the last frame. `None` for the shadow pass, which has no such
     /// bindings.
-    last: Option<(&'a Subbuffer<[u8]>, &'a Subbuffer<[u8]>)>,
+    last: Option<&'a FrameRegions>,
 }
 
 impl MeshBindings<'_> {
     /// By binding, from 0 on.
     fn buffers(&self) -> impl Iterator<Item = &Subbuffer<[u8]>> {
-        let last = self.last.map(|(region, instances)| [region, instances]);
+        let last = self
+            .last
+            .map(|last| [last.palette.as_bytes(), last.instances.as_bytes()]);
         [self.palette, self.uniforms, self.instances, self.visible]
             .into_iter()
             .chain(last.into_iter().flatten())
@@ -872,8 +874,10 @@ impl DeferredRenderer {
             }
         };
         // Something has to be bound; nothing reads it without a last frame.
-        let (last_region, last_instances) =
-            last.unwrap_or_else(|| (region.clone(), instances.clone()));
+        let last = last.unwrap_or_else(|| FrameRegions {
+            palette: region.clone(),
+            instances: instances.clone(),
+        });
         self.frame_uniforms.write(slot, uniforms)?;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
@@ -896,7 +900,7 @@ impl DeferredRenderer {
                 uniforms,
                 instances,
                 visible: camera_visible.as_bytes(),
-                last: Some((last_region.as_bytes(), last_instances.as_bytes())),
+                last: Some(&last),
             },
         )?;
         let shadow_set = self.mesh_sets.shadow.bind(
@@ -2194,7 +2198,7 @@ mod tests {
     use crate::engine::rendering::common::GpuContext;
     use crate::engine::rendering::render_thread::read_back;
     use crate::engine::rendering::rendering_3d::{
-        create_cube, DrawList, GpuMesh, MaterialStore, SkinningBackend, Vertex3D,
+        create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
         PALETTE_RING_SLOTS,
     };
 
@@ -2348,8 +2352,12 @@ mod tests {
                     .iter()
                     .position(|t| std::ptr::eq(t.mesh, thing.mesh))
                     .expect("itself at least");
+                let owner = Owner {
+                    entity: thing.entity,
+                    palette_len: thing.palette.len(),
+                };
                 self.list.add(
-                    Some((thing.entity, thing.palette.len())),
+                    Some(owner),
                     mesh_index,
                     thing.mesh,
                     thing.model.to_cols_array_2d(),

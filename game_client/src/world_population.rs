@@ -81,10 +81,10 @@ mod tests {
     #[test]
     fn new_contents_are_another_shot() {
         let mut world = GameWorld::new();
-        let before = world.shot();
-        assert_eq!(world.shot(), before);
+        let before = world.cut_id();
+        assert_eq!(world.cut_id(), before);
         assert!(after_world_populated(&mut world, &mut PluginSet::default()).is_empty());
-        assert_ne!(world.shot(), before);
-        assert_ne!(world.shot(), GameWorld::new().shot());
+        assert_ne!(world.cut_id(), before);
+        assert_ne!(world.cut_id(), GameWorld::new().cut_id());
     }
 }

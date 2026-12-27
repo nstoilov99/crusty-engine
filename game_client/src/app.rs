@@ -2607,7 +2607,7 @@ impl App {
         }
 
         let mut shot = Shot {
-            cut: self.core.game_world.shot(),
+            cut: self.core.game_world.cut_id(),
             camera: None,
         };
         if self.play_mode() != PlayMode::Edit {
@@ -4943,7 +4943,7 @@ impl App {
         // camera is from after the cut and the meshes are from before it, so
         // the next frame starts again as well.
         packet.camera.shot = Shot {
-            cut: self.core.game_world.shot(),
+            cut: self.core.game_world.cut_id(),
             ..shot
         };
         if packet.camera.shot != shot {

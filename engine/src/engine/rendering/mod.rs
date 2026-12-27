@@ -29,7 +29,7 @@ pub mod rendering_3d {
 
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
-    pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws};
+    pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws, Owner};
     pub use light::{AmbientLight, DirectionalLight, PointLight};
     pub use material::{Material, MaterialStore, MaterialTable};
     pub use material_instance::MaterialInstanceDef;
@@ -37,7 +37,7 @@ pub mod rendering_3d {
     pub use mesh_manager::{GpuMesh, MeshManager};
     pub use shadow::*;
     pub use skinning::{
-        InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, NO_LAST,
+        FrameRegions, InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, NO_LAST,
         PALETTE_RING_REGIONS, PALETTE_RING_SLOTS,
     };
     pub use vertex::Vertex3D;

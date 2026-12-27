@@ -84,10 +84,13 @@ pub struct DrawList {
     last_known: Vec<Known>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Owner {
-    entity: hecs::Entity,
-    bones: usize,
+/// Whose an instance is, for [`DrawList::add`]: together with the mesh, what
+/// tells which instance of the last frame is the same one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owner {
+    pub entity: hecs::Entity,
+    /// How many matrices the entity's palette has.
+    pub palette_len: usize,
 }
 
 /// `None` is nobody's instance, which no other is the same as.
@@ -113,20 +116,18 @@ impl Drop for FrameDraws<'_> {
 }
 
 impl DrawList {
-    /// An instance of `mesh`. `owner` is whose it is: the entity, and how many
-    /// matrices its palette has. Together with the mesh this tells which
-    /// instance of the last frame is the same one; an entity's instances come
-    /// one after the other. Without an owner the instance is new every frame.
+    /// An instance of `mesh`. `owner` is whose it is; an entity's instances
+    /// come one after the other. Without an owner the instance is new every
+    /// frame.
     pub fn add(
         &mut self,
-        owner: Option<(hecs::Entity, usize)>,
+        owner: Option<Owner>,
         mesh_index: usize,
         mesh: &GpuMesh,
         model: [[f32; 4]; 4],
         palette_base: u32,
         material: u32,
     ) {
-        let owner = owner.map(|(entity, bones)| Owner { entity, bones });
         if owner != self.owner {
             self.owner = owner;
             if let Some(owner) = owner {
@@ -1113,9 +1114,12 @@ mod tests {
         let mut list = DrawList::default();
         // Entities with their bones and the meshes they show.
         let mut last = |things: &[(hecs::Entity, usize, &[usize])]| {
-            for &(entity, bones, meshes) in things {
+            for &(entity, palette_len, meshes) in things {
                 for &index in meshes {
-                    let owner = Some((entity, bones));
+                    let owner = Some(Owner {
+                        entity,
+                        palette_len,
+                    });
                     list.add(owner, index, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
                 }
             }
@@ -1142,7 +1146,11 @@ mod tests {
         // Without an owner there is nothing to go by, also right after one.
         for _ in 0..2 {
             let model = Mat4::IDENTITY.to_cols_array_2d();
-            list.add(Some((a, 5)), 1, &mesh, model, 0, 0);
+            let a = Some(Owner {
+                entity: a,
+                palette_len: 5,
+            });
+            list.add(a, 1, &mesh, model, 0, 0);
             list.add(None, 1, &mesh, model, 0, 0);
             list.add(None, 1, &mesh, model, 0, 0);
             let last: Vec<_> = list.finish().instances().iter().map(|i| i.last).collect();
