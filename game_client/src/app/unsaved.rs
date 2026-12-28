@@ -130,7 +130,7 @@ impl App {
             .into_iter()
             .map(|(id, name)| UnsavedItem {
                 text: format!("Scene: {name}"),
-                show: MenuAction::ShowTab(EditorTab::Viewport(id)),
+                show: Some(MenuAction::ShowTab(EditorTab::Viewport(id))),
             })
             .collect();
         unsaved.extend(self.documents_to_save(true).iter().map(|document| {
@@ -138,21 +138,20 @@ impl App {
             let name = kind.document_name().unwrap_or("Document");
             UnsavedItem {
                 text: format!("{name}: {key}"),
-                show: tab_of(document).map_or(MenuAction::None, MenuAction::ShowTab),
+                show: tab_of(document).map(MenuAction::ShowTab),
             }
         }));
         if self.editor.ui.settings.project_dirty() {
             unsaved.push(UnsavedItem {
                 text: "Project settings".to_string(),
-                show: MenuAction::OpenProjectSettings,
+                show: Some(MenuAction::OpenProjectSettings),
             });
         }
         if let Some(dialog) = &self.editor.scene.anim_events_dialog {
             if dialog.is_dirty() {
                 unsaved.push(UnsavedItem {
                     text: format!("Anim Events: {}", dialog.relative),
-                    // Its dialog is in front already.
-                    show: MenuAction::None,
+                    show: None,
                 });
             }
         }

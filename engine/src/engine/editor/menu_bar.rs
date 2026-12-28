@@ -8,6 +8,8 @@
 use super::dock_crusty::LayoutName;
 use super::new_entity::NewEntity;
 #[cfg(feature = "editor")]
+use super::start_screen_crusty::Sample;
+#[cfg(feature = "editor")]
 use super::EditorTab;
 
 /// Actions that can be triggered from the menu bar and the main toolbar
@@ -17,6 +19,15 @@ pub enum MenuAction {
     None,
     /// Create a fresh empty scene
     NewScene,
+    /// Choose a scene of the project to open
+    OpenScene,
+    /// Open the scene at this content-relative path
+    OpenSceneFile(String),
+    /// Open a sample's scene, and its graph
+    #[cfg(feature = "editor")]
+    OpenSample(&'static Sample),
+    /// Show the start screen
+    OpenStartScreen,
     /// Save the current scene
     SaveScene,
     /// Save what Ctrl+S saves: the focused document, else the scene

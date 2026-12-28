@@ -17,7 +17,11 @@ use crate::engine::rendering::rendering_3d::DebugView;
 pub enum EditorAction {
     // --- File ---
     NewScene,
+    /// Ask which one.
     OpenScene,
+    /// Content-relative.
+    OpenSceneFile(String),
+    OpenStartScreen,
     SaveScene,
     SaveAll,
     SaveSceneAs(Option<std::path::PathBuf>),

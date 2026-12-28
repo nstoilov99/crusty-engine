@@ -30,6 +30,10 @@ pub struct EditorServices {
     /// Central command registry and palette UI state.
     pub command_registry: CommandRegistry,
     pub command_palette: CommandPalette,
+    /// The scenes of the project while the user chooses one, in a palette of
+    /// their own.
+    pub scene_palette: CommandPalette,
+    pub scenes: CommandRegistry,
 }
 
 impl EditorServices {
@@ -43,6 +47,8 @@ impl EditorServices {
             keymap: Keymap::default(),
             command_registry: CommandRegistry::new(),
             command_palette: CommandPalette::new(),
+            scene_palette: CommandPalette::new(),
+            scenes: CommandRegistry::of(Vec::new()),
         }
     }
 

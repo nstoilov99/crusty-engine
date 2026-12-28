@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use super::graph_prefs::GraphPrefs;
 use super::play_settings::PlaySettings;
+use super::start_screen_crusty::RecentScene;
 use super::theme::EditorTheme;
 
 pub const PREFS_FILE: &str = "editor_prefs.ron";
@@ -117,6 +118,11 @@ pub struct EditorPrefs {
 
     // Play (migrated from `CrustyDockLayout.play_settings`)
     pub play: PlaySettings,
+
+    // Start screen
+    pub show_start_screen: bool,
+    /// Not a preference: kept when the others are reset.
+    pub recent_scenes: Vec<RecentScene>,
 }
 
 impl Default for EditorPrefs {
@@ -148,6 +154,8 @@ impl Default for EditorPrefs {
             console_show_warning: true,
             console_show_error: true,
             play: PlaySettings::default(),
+            show_start_screen: true,
+            recent_scenes: Vec::new(),
         }
     }
 }
