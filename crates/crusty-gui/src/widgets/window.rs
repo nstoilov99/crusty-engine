@@ -171,9 +171,10 @@ impl<'open> Window<'open> {
         }
         size = size.max(min_size);
         if self.anchor_center {
+            // Whole points keep its lines sharp.
             pos = Pos2::new(
-                screen.center().x - size.x * 0.5,
-                screen.center().y - size.y * 0.5,
+                (screen.center().x - size.x * 0.5).round(),
+                (screen.center().y - size.y * 0.5).round(),
             );
         }
 
@@ -281,8 +282,8 @@ impl<'open> Window<'open> {
 
         if self.anchor_center {
             pos = Pos2::new(
-                screen.center().x - size.x * 0.5,
-                screen.center().y - size.y * 0.5,
+                (screen.center().x - size.x * 0.5).round(),
+                (screen.center().y - size.y * 0.5).round(),
             );
         }
         // Keep the whole window inside the screen.
