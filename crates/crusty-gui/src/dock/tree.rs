@@ -270,6 +270,18 @@ impl DockNode {
         }
     }
 
+    /// [`strip_leaf`](Self::strip_leaf), to change it.
+    pub fn strip_leaf_mut(&mut self) -> Option<&mut Leaf> {
+        match self {
+            DockNode::Leaf(leaf) => leaf.strip.then_some(leaf),
+            DockNode::Split(split) => {
+                let second = &mut split.second;
+                let first = split.first.strip_leaf_mut();
+                first.or_else(|| second.strip_leaf_mut())
+            }
+        }
+    }
+
     /// Keep the rule on [`Leaf::strip`]: the first marked leaf in traversal
     /// order is the strip, and the mark comes off any other.
     pub(super) fn keep_one_strip(&mut self) {

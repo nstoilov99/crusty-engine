@@ -272,6 +272,14 @@ impl Ui<'_> {
         clicked
     }
 
+    /// One of a group of menu entries, `on` for the one that is chosen now. The
+    /// menu closes. Returns whether it was clicked.
+    pub fn menu_choice(&mut self, label: &str, on: bool) -> bool {
+        let clicked = self.menu_row_marked(label, None, true, Some(Mark::Radio(on)));
+        self.ctx_mut().memory.popup_close_requested |= clicked;
+        clicked
+    }
+
     /// Uppercase mono group header inside a menu (History / Edit / ...).
     pub fn menu_group_header(&mut self, label: impl AsRef<str>) {
         let style = self.style();

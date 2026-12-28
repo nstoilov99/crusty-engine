@@ -4,7 +4,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
-use crusty_gui::widgets::{Button, Popup, SelectableValue};
+use crusty_gui::widgets::{Button, Popup};
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
 use super::dock_crusty::{CrustyDockLayout, LayoutName, NameClash, ReadyLayout};
@@ -59,13 +59,7 @@ fn layout_rows(
     action: &mut MenuAction,
 ) {
     let row = |ui: &mut Ui, layout: &LayoutName, action: &mut MenuAction| {
-        let mut chosen = current;
-        // The row goes with the menu. With the focus, it would keep the keys
-        // from the editor.
-        SelectableValue::new(&mut chosen, layout, layout.label())
-            .takes_focus(false)
-            .show(ui);
-        if chosen != current {
+        if ui.menu_choice(layout.label(), layout == current) && layout != current {
             *action = MenuAction::ChooseLayout(layout.clone());
         }
     };
@@ -105,6 +99,7 @@ pub struct SaveLayoutDialog {
 }
 
 pub enum SaveLayoutAnswer {
+    /// The name as it was typed.
     Save(String),
     Cancel,
 }
@@ -147,16 +142,10 @@ pub fn save_layout_panel(
     )?;
     // The dialog is gone in the next frame, and the keys are the editor's.
     ui.ctx_mut().clear_focus();
-    if answer == NameAnswer::Cancel {
-        return Some(SaveLayoutAnswer::Cancel);
-    }
-    // A replaced layout keeps its spelling.
-    Some(SaveLayoutAnswer::Save(
-        match dock.name_clash(&dialog.name) {
-            Some(NameClash::Own(own)) => own,
-            _ => dialog.name.trim().to_string(),
-        },
-    ))
+    Some(match answer {
+        NameAnswer::Save | NameAnswer::Replace => SaveLayoutAnswer::Save(dialog.name.clone()),
+        NameAnswer::Cancel => SaveLayoutAnswer::Cancel,
+    })
 }
 
 #[cfg(test)]

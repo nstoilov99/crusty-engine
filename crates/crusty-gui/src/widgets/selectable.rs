@@ -11,7 +11,6 @@ pub struct SelectableValue<'a, T: PartialEq + Copy> {
     value: &'a mut T,
     option: T,
     label: String,
-    takes_focus: bool,
 }
 
 impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
@@ -20,18 +19,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             value,
             option,
             label: label.into(),
-            takes_focus: true,
         }
-    }
-
-    /// Leave the keyboard to whatever has it, as [`Button::takes_focus`]
-    /// does: a row of a menu that closes on the click would keep the host's
-    /// shortcuts from working.
-    ///
-    /// [`Button::takes_focus`]: crate::widgets::Button::takes_focus
-    pub fn takes_focus(mut self, takes_focus: bool) -> Self {
-        self.takes_focus = takes_focus;
-        self
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
@@ -56,11 +44,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
         if pointer_released && is_active && hovered {
             clicked = true;
         }
-        let (focused, activated) = if self.takes_focus {
-            crate::widgets::focus_interact(ui, id, clicked)
-        } else {
-            (false, false)
-        };
+        let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
         if activated {
             clicked = true;
         }

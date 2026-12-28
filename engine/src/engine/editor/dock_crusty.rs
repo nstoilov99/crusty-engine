@@ -521,20 +521,17 @@ impl CrustyDockLayout {
 
     /// Keep the side panels as they are now as a layout of the user's own,
     /// and make it the chosen one. One of the same name is replaced for every
-    /// kind of document. `name` is free, or spelled as the one it replaces
-    /// ([`Self::name_clash`]).
-    pub fn save_layout_as(&mut self, name: &str) {
-        debug_assert!(
-            match self.name_clash(name) {
-                None => name.trim() == name,
-                Some(NameClash::Own(own)) => own == name,
-                Some(_) => false,
-            },
-            "{name:?} is not a name for a layout"
-        );
+    /// kind of document, and keeps its spelling. `Err` for a name that no
+    /// layout of the user's can have ([`Self::name_clash`]).
+    pub fn save_layout_as(&mut self, name: &str) -> Result<(), NameClash> {
+        let name = match self.name_clash(name) {
+            None => name.trim().to_string(),
+            Some(NameClash::Own(own)) => own,
+            Some(clash) => return Err(clash),
+        };
         let mut tree = self.tree.clone();
         detach_documents(&mut tree);
-        let layout = LayoutName::Own(name.to_string());
+        let layout = LayoutName::Own(name.clone());
         let leaving = self.current_layout();
         if leaving != layout {
             // The one it was made from is found as it was left, too.
@@ -551,8 +548,9 @@ impl CrustyDockLayout {
         let chosen = &self.chosen;
         self.profiles
             .retain(|profile, _| chosen.get(profile) != Some(&layout));
-        self.own.insert(name.to_string(), tree);
+        self.own.insert(name, tree);
         self.chosen.insert(self.active, layout);
+        Ok(())
     }
 
     /// Forget a layout of the user's own. Where it was the chosen one the
@@ -950,13 +948,6 @@ fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
     with_document.or_else(most_documents).or(marked)
 }
 
-fn strip_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
-    let mut leaves = Vec::new();
-    collect_leaves(tree, &mut leaves);
-    let mut index = strip_leaf_index(&leaves)?;
-    leaf_mut(tree, &mut index)
-}
-
 /// Mark the document strip ([`next_strip_index`]), and only that. Another
 /// leaf that is empty goes, also a strip that was left without tabs beside
 /// one with documents. A tree with no document and no strip gets one.
@@ -1065,7 +1056,7 @@ fn push_document(tree: &mut DockNode, id: String) {
     if tree.strip_leaf().is_none() {
         settle_strip(tree);
     }
-    if let Some(leaf) = strip_leaf_mut(tree) {
+    if let Some(leaf) = tree.strip_leaf_mut() {
         leaf.push_active(id);
     }
 }
@@ -1092,7 +1083,7 @@ fn push_panel(tree: &mut DockNode, id: String) {
 fn detach_documents(tree: &mut DockNode) -> Vec<String> {
     settle_strip(tree);
     let docs = document_tabs(tree);
-    if let Some(leaf) = strip_leaf_mut(tree) {
+    if let Some(leaf) = tree.strip_leaf_mut() {
         leaf.tabs.push(DOCUMENTS_TAB.to_string());
     }
     for doc in &docs {
@@ -1941,10 +1932,16 @@ mod tests {
         let debug = Some(NameClash::Ready(ReadyLayout::Debug));
         assert_eq!(layout.name_clash(" DEBUG "), debug);
         assert_eq!(layout.name_clash("Mine"), None);
-        layout.save_layout_as("Mine");
+        layout.save_layout_as("Mine").unwrap();
         let mine = Some(NameClash::Own("Mine".into()));
         assert_eq!(layout.name_clash("mine"), mine);
-        layout.save_layout_as("Моето");
+        // Saved under it again, it is the same layout; a taken one is refused.
+        layout.save_layout_as(" mine ").unwrap();
+        assert_eq!(
+            layout.save_layout_as("debug"),
+            Err(NameClash::Ready(ReadyLayout::Debug))
+        );
+        layout.save_layout_as("Моето").unwrap();
         let own = Some(NameClash::Own("Моето".into()));
         assert_eq!(layout.name_clash("МОЕТО"), own);
         assert_eq!(layout.own_layouts().collect::<Vec<_>>(), ["Mine", "Моето"]);
@@ -1957,7 +1954,7 @@ mod tests {
         let mine = LayoutName::Own("Mine".into());
         let mut layout = scene_with_graph();
         layout.remove_tab(&EditorTab::Inspector);
-        layout.save_layout_as("Mine");
+        layout.save_layout_as("Mine").unwrap();
         assert_eq!(layout.current_layout(), mine);
 
         let mut layout = CrustyDockLayout::from_ron(&ron::to_string(&layout).unwrap()).unwrap();
@@ -1986,7 +1983,7 @@ mod tests {
             |layout, document| layout.reset(document),
             |layout, document| layout.reset_all(document),
             |layout, document| {
-                layout.save_layout_as("Mine");
+                layout.save_layout_as("Mine").unwrap();
                 layout.delete_layout("Mine", document);
             },
         ];
@@ -2008,7 +2005,7 @@ mod tests {
     #[test]
     fn shelved_layouts_are_in_the_file() {
         let mut layout = scene_with_graph();
-        layout.save_layout_as("Mine");
+        layout.save_layout_as("Mine").unwrap();
         layout.remove_tab(&EditorTab::Hierarchy);
         layout.choose_layout(DEBUG, None);
         layout.remove_tab(&EditorTab::Inspector);
@@ -2070,13 +2067,13 @@ mod tests {
     fn other_kinds_of_document_follow_a_replaced_or_deleted_layout() {
         let graph = "graph:graphs/a.animgraph";
         let mut layout = scene_with_graph();
-        layout.save_layout_as("Mine");
+        layout.save_layout_as("Mine").unwrap();
         layout.swap_profile(LayoutProfile::AnimGraph, graph);
         layout.remove_tab(&EditorTab::AnimPreview);
         layout.choose_layout(LayoutName::Own("Mine".into()), None);
         layout.swap_profile(LayoutProfile::Scene, "viewport:0");
         layout.remove_tab(&EditorTab::Hierarchy);
-        layout.save_layout_as("Mine");
+        layout.save_layout_as("Mine").unwrap();
         layout.swap_profile(LayoutProfile::AnimGraph, graph);
         assert!(!layout.is_tab_open(&EditorTab::Hierarchy));
 
@@ -2091,7 +2088,7 @@ mod tests {
     #[test]
     fn a_deleted_layout_is_gone_from_every_kind_of_document() {
         let mut layout = scene_with_graph();
-        layout.save_layout_as("Mine");
+        layout.save_layout_as("Mine").unwrap();
         layout.swap_profile(LayoutProfile::AnimGraph, "graph:graphs/a.animgraph");
         layout.choose_layout(LayoutName::Own("Mine".into()), None);
         assert!(layout.is_tab_open(&EditorTab::Hierarchy));

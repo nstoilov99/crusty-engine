@@ -4798,8 +4798,7 @@ impl App {
                 use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutAnswer;
                 *save_layout_dialog = None;
                 if let SaveLayoutAnswer::Save(name) = answer {
-                    crusty_dock.save_layout_as(&name);
-                    layout_saved = true;
+                    layout_saved = crusty_dock.save_layout_as(&name).is_ok();
                 }
             }
             if save_as_cancel {
