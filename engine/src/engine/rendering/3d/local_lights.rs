@@ -100,14 +100,12 @@ impl LocalLight {
     }
 }
 
-impl GpuLight {
-    /// If a point, relative to the camera as the light is, gets any of it.
-    pub fn reaches(&self, point: Vec3) -> bool {
-        let away = point - Vec3::from(self.position);
-        let distance = away.length();
-        let cos = away.dot(self.direction.into()) / distance.max(1e-4);
-        distance < self.radius && cos > self.outer_cos
-    }
+/// The lights a frame draws, and how a pixel finds those that reach it.
+#[derive(Clone, Copy, Debug)]
+pub struct LocalLightSet<'a> {
+    pub lights: &'a [LocalLight],
+    /// A pixel goes through all of them rather than those of its cluster: to compare with.
+    pub every_light: bool,
 }
 
 #[cfg(test)]
