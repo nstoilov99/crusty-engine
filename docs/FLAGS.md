@@ -56,5 +56,8 @@ It runs the standalone client with these flags, which need `--headless`:
 `--every-light`
 - Each pixel goes through every point and spot light, not only through those near it: slow, to compare the picture with
 
+`--hour <h>`
+- Starts the scene's `Sky` at this hour, 0 to 24; the scene must have one
+
 `--offset <x>,<y>`
 - Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`

@@ -12,7 +12,7 @@ use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DebugView, DrawnMesh, LocalLight, MaterialTable, PostProcessingSettings, SceneLight,
-    SkinnedPaletteFrame,
+    SkinnedPaletteFrame, SkyLight,
 };
 use std::sync::Arc;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
@@ -94,6 +94,8 @@ pub struct FramePacket {
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
+    /// `None` when the scene has no sky.
+    pub sky: Option<SkyLight>,
     /// Point and spot lights: at most
     /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS),
     /// the nearest to the camera.
@@ -254,6 +256,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            sky: None,
             local_lights: Vec::new(),
             every_light: false,
             camera,
@@ -305,6 +308,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            sky: None,
             local_lights: Vec::new(),
             every_light: false,
             camera,
@@ -339,8 +343,10 @@ impl FramePacket {
     pub fn show_wireframe(&mut self) {
         self.wireframe = true;
         self.light_data.directional_light_intensity = 0.0;
-        self.light_data.ambient_intensity = 0.0;
+        self.light_data.ambient_above = [0.0; 3];
+        self.light_data.ambient_below = [0.0; 3];
         self.light_data.shadow_enabled = 0.0;
+        self.sky = None;
         self.local_lights.clear();
         self.post_processing = PostProcessingSettings {
             bloom_enabled: false,

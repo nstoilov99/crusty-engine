@@ -129,6 +129,10 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
         });
     }
 
+    if let Ok(sky) = world.get::<&Sky>(entity) {
+        components.push(ComponentData::Sky(*sky));
+    }
+
     if world.get::<&Player>(entity).is_ok() {
         components.push(ComponentData::Player);
     }
@@ -609,6 +613,9 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                     outer_angle: *outer_angle,
                     falloff: (*falloff).into(),
                 });
+            }
+            ComponentData::Sky(sky) => {
+                builder.add(*sky);
             }
             ComponentData::RigidBody {
                 body_type,

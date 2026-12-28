@@ -141,6 +141,7 @@ mod tests {
         use rust_engine::engine::animation::{AnimationUpdateSystem, FootPlacementSystem};
         use rust_engine::engine::audio::AudioSystem;
         use rust_engine::engine::ecs::hierarchy::TransformPropagationSystem;
+        use rust_engine::engine::ecs::sky::SkyClockSystem;
         use rust_engine::engine::input::subsystem::EnhancedInputSystem;
         use rust_engine::engine::physics::PhysicsWorld;
 
@@ -150,6 +151,7 @@ mod tests {
                 EnhancedInputSystem::stage(),
                 EnhancedInputSystem::descriptor(),
             ),
+            (SkyClockSystem::stage(), SkyClockSystem::descriptor()),
             (
                 AnimationUpdateSystem::stage(),
                 AnimationUpdateSystem::descriptor(),

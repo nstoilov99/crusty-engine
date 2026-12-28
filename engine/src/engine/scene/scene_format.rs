@@ -1,5 +1,5 @@
 //! Scene file format structures for serialization
-use crate::engine::ecs::components::LightFalloff;
+use crate::engine::ecs::components::{LightFalloff, Sky};
 use serde::{Deserialize, Serialize};
 
 /// Top-level scene file structure
@@ -826,6 +826,7 @@ pub enum ComponentData {
         #[serde(default)]
         falloff: LightFalloffData,
     },
+    Sky(Sky),
     RigidBody {
         #[serde(default)]
         body_type: RigidBodyTypeData,

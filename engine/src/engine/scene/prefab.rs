@@ -210,6 +210,9 @@ impl Prefab {
                         falloff: (*falloff).into(),
                     });
                 }
+                ComponentData::Sky(sky) => {
+                    builder.add(*sky);
+                }
                 ComponentData::RigidBody {
                     body_type,
                     mass,

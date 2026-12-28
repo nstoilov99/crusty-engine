@@ -11,7 +11,7 @@ use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
     hierarchy::{can_set_parent, get_root_entities, remove_parent, set_parent},
     Camera, Children, DirectionalLight, EditorVisibility, EntityGuid, MeshRenderer, Name, Parent,
-    ParticleEffect, PointLight, SpotLight, Transform,
+    ParticleEffect, PointLight, Sky, SpotLight, Transform,
 };
 use crate::engine::physics::Collider;
 use game_shared::components::CharacterMovement;
@@ -256,7 +256,7 @@ impl HierarchyPanel {
         };
         if e.has::<Camera>() {
             "camera"
-        } else if e.has::<DirectionalLight>() {
+        } else if e.has::<DirectionalLight>() || e.has::<Sky>() {
             "directional-light"
         } else if e.has::<PointLight>() {
             "point-light"

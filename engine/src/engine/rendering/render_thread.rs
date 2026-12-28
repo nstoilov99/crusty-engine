@@ -638,6 +638,7 @@ impl RenderThread {
                             &packet.meshes,
                             &packet.materials,
                             &packet.light_data,
+                            packet.sky.as_ref(),
                             LocalLightSet {
                                 lights: &packet.local_lights,
                                 every_light: packet.every_light,
@@ -804,6 +805,7 @@ impl RenderThread {
                         &packet.meshes,
                         &packet.materials,
                         &packet.light_data,
+                        packet.sky.as_ref(),
                         LocalLightSet {
                             lights: &packet.local_lights,
                             every_light: packet.every_light,
@@ -1401,8 +1403,8 @@ mod tests {
                 shadow_enabled: 0.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
-                ambient_color: [0.1; 3],
-                ambient_intensity: 0.3,
+                ambient_above: [0.03; 3],
+                ambient_below: [0.03; 3],
             },
             crate::engine::camera::Camera3D::new(64.0, 48.0).view(),
             false,
@@ -1609,8 +1611,8 @@ mod tests {
             skinning.write_instances(&instances).expect("an instance");
             let mut packet = empty_packet(&store, frame_number);
             packet.palette = Some(skinning.end_frame());
-            packet.light_data.ambient_color = [1.0; 3];
-            packet.light_data.ambient_intensity = 1.0;
+            packet.light_data.ambient_above = [1.0; 3];
+            packet.light_data.ambient_below = [1.0; 3];
             packet.meshes.push(DrawnMesh {
                 geometry: wall.clone(),
                 mesh_index: 0,

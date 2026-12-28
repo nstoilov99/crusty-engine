@@ -293,6 +293,39 @@ impl Default for SpotLight {
     }
 }
 
+/// The sky of a scene, and the time of day. A scene has one at most; without any it has
+/// neither.
+///
+/// The hour then decides the sun's direction and the colour of all light outdoors. The
+/// scene's [`DirectionalLight`] keeps its colour and intensity, which are what the sun
+/// has when it is high in the default sky, and its shadows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sky {
+    /// 0..24. The sun rises at 6 and sets at 18, all year.
+    pub hour: f32,
+    /// How many real minutes a day lasts in Play. At 0 the hour stands still.
+    pub day_minutes: f32,
+    /// How far from straight up the sun is at noon, in degrees.
+    pub tilt: f32,
+    /// How much air there is, 1 on Earth: more makes the day bluer and the evening redder.
+    pub air: f32,
+    /// How much haze, 1 on a clear day: more makes the horizon and the sun's side whiter.
+    pub haze: f32,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            hour: 12.0,
+            day_minutes: 0.0,
+            tilt: 30.0,
+            air: 1.0,
+            haze: 1.0,
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }

@@ -19,7 +19,7 @@ use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
+use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Sky, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
 use crate::engine::ecs::lights;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
@@ -907,9 +907,11 @@ impl AnimGraphSystem {
             .reads::<MeshRenderer>()
             .reads::<Transform>()
             .reads::<DirectionalLight>()
+            .reads::<Sky>()
             .writes::<AnimGraphRuntime>()
             .writes::<SkeletonInstance>()
-            .after(system_names::ANIMATION_UPDATE);
+            .after(system_names::ANIMATION_UPDATE)
+            .after(system_names::SKY_CLOCK);
         #[cfg(feature = "graph-scripting")]
         let d = d
             .reads::<crate::engine::ecs::components::Name>()
@@ -1716,7 +1718,7 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
-        let sun_casts_shadows = lights::sun(world).is_some_and(|sun| sun.shadow_enabled);
+        let sun_casts_shadows = lights::sun_casts_shadows(world);
         for (e, (rt, transform, mesh)) in world
             .query::<(
                 &mut AnimGraphRuntime,
