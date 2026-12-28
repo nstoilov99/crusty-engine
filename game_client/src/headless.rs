@@ -228,8 +228,9 @@ impl HeadlessOptions {
             None if is_given(args, "--hour") => return Err("--hour: expected 0 to 24".into()),
             None => None,
         };
-        let day_minutes = parsed(args, "--day-minutes", 0.0)?;
-        if is_given(args, "--day-minutes") && !(day_minutes > 0.0 && hour.is_some()) {
+        let day_minutes: f32 = parsed(args, "--day-minutes", 0.0)?;
+        let passes = day_minutes > 0.0 && day_minutes.is_finite();
+        if is_given(args, "--day-minutes") && !(passes && hour.is_some()) {
             return Err("--day-minutes: expected more than 0, and an --hour to start at".into());
         }
         let debug_view = match arg_value(args, "--debug-view") {
@@ -895,6 +896,7 @@ mod tests {
             (vec!["--hour"], "--hour"),
             (vec!["--day-minutes", "1"], "--hour"),
             (vec!["--hour", "1", "--day-minutes", "0"], "--day-minutes"),
+            (vec!["--hour", "1", "--day-minutes", "inf"], "--day-minutes"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
             // The path says where the camera is, and would stay behind.

@@ -21,13 +21,13 @@ fn looking(towards: Vec3) -> Camera3D {
 }
 
 /// Where each pixel looks.
-fn directions(camera: &Camera3D) -> impl Iterator<Item = Vec3> {
+fn directions(camera: &Camera3D, size: [u32; 2]) -> impl Iterator<Item = Vec3> {
     let mut rotation = camera.view_matrix();
     rotation.w_axis = Vec4::W;
     let relative_from_clip = (camera.projection_matrix() * rotation).inverse();
     let ndc = |at: u32, size: u32| (at as f32 + 0.5) / size as f32 * 2.0 - 1.0;
-    (0..SIZE[0] * SIZE[1]).map(move |i| {
-        let [x, y] = [ndc(i % SIZE[0], SIZE[0]), ndc(i / SIZE[0], SIZE[1])];
+    (0..size[0] * size[1]).map(move |i| {
+        let [x, y] = [ndc(i % size[0], size[0]), ndc(i / size[0], size[1])];
         let near = relative_from_clip.project_point3(Vec3::new(x, y, 0.5));
         near.normalize()
     })
@@ -73,7 +73,7 @@ fn the_drawn_sky_is_the_one_the_cpu_works_out() {
         ] {
             let camera = looking(towards);
             stage.draw(&camera.view(), &[]);
-            for (color, towards) in stage.hdr().into_iter().zip(directions(&camera)) {
+            for (color, towards) in stage.hdr().into_iter().zip(directions(&camera, SIZE)) {
                 let away = towards.distance(to_sun);
                 let expected = air.color(&light, towards);
                 match away {
@@ -189,9 +189,14 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
     let Some(mut stage) = Stage::new() else {
         return;
     };
+    // With a row in the middle, which looks level.
+    let size = [SIZE[0] + 1, SIZE[1] + 1];
+    stage.renderer.resize(size[0], size[1]).expect("resized");
+    stage.target = Stage::target(&stage.gpu, size);
     stage.light.directional_light_intensity = 0.0;
     let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
-    let [mut least, mut most] = [1.0f32, 0.0];
+    let air = Arc::new(Atmosphere::new(&Sky::default()));
+    let [mut least, mut most, mut level] = [1.0f32, 0.0, 0.0];
     for (axis, away) in [(Vec3::X, 300.0), (Vec3::Z, 100.0), (Vec3::NEG_Z, 100.0)] {
         let camera = looking(axis);
         // The camera is over the base, under it, and a little of each.
@@ -204,12 +209,18 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
                     fog_height: height,
                     ..Sky::default()
                 };
-                stage.sky = Some(drawn(sky, Vec3::ONE));
+                stage.sky = Some(DrawnSky::new(air.clone(), &sky, Vec3::ONE));
                 stage.draw(&camera.view(), &[]);
                 let clear = stage.hdr();
                 stage.draw(&camera.view(), &[wall(&cube, &camera, axis, away)]);
-                let pixels = stage.hdr().into_iter().zip(clear).zip(directions(&camera));
-                for ((color, clear), towards) in pixels.step_by(61) {
+                let pixels = stage
+                    .hdr()
+                    .into_iter()
+                    .zip(clear)
+                    .zip(directions(&camera, size));
+                // One of them is the middle of the picture.
+                for ((color, clear), towards) in pixels.step_by(830) {
+                    level += f32::from(towards.z == 0.0);
                     let ray = towards.as_dvec3() * f64::from(away / towards.dot(axis));
                     let steps = 10_000;
                     let sum: f64 = (0..steps)
@@ -231,6 +242,7 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
         }
     }
     assert!(least < 0.01 && most > 0.7, "{least} to {most}");
+    assert_eq!(level, 12.0);
 }
 
 /// What is hidden has the colour that is there without it, so nothing has an outline.
@@ -249,18 +261,26 @@ fn full_fog_hides_a_wall_and_the_sun() {
     let sky = drawn(foggy, Vec3::ONE);
     let (air, light) = (sky.air.clone(), sky.light);
     stage.sky = Some(sky);
+    let thin = Some(drawn(Sky { fog: 1.0, ..foggy }, Vec3::ONE));
     for axis in [Vec3::X, Vec3::NEG_Z] {
         let camera = looking(axis);
         stage.draw(&camera.view(), &[]);
-        let clear = stage.hdr();
-        stage.draw(&camera.view(), &[wall(&cube, &camera, axis, 50.0)]);
-        for (color, clear) in stage.hdr().into_iter().zip(clear) {
-            assert!(color.abs_diff_eq(clear, clear.max_element() * 2.0 / 255.0));
+        let clear = stage.picture();
+        let wall = wall(&cube, &camera, axis, 50.0);
+        stage.draw(&camera.view(), &[wall]);
+        for (color, clear) in stage.picture().iter().zip(&clear) {
+            let far = color.iter().zip(clear).any(|(a, b)| a.abs_diff(*b) > 2);
+            assert!(!far, "{color:?}, not {clear:?}");
         }
+        // And there is a wall.
+        let foggy = std::mem::replace(&mut stage.sky, thin.clone());
+        stage.draw(&camera.view(), &[wall]);
+        assert!(stage.picture() != clear);
+        stage.sky = foggy;
     }
     let camera = looking(light.path.to_sun);
     stage.draw(&camera.view(), &[]);
-    for (color, towards) in stage.hdr().into_iter().zip(directions(&camera)) {
+    for (color, towards) in stage.hdr().into_iter().zip(directions(&camera, SIZE)) {
         let expected = air.color(&light, towards);
         assert!(color.abs_diff_eq(expected, expected.max_element() * 0.03));
     }
