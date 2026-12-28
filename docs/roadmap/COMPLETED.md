@@ -5004,7 +5004,7 @@ clusters, for each of five ring slots.
 ---
 
 ### M15.5 Sky and time of day
-**Status:** ✅ **Complete** (2026-12-28), in [#87](https://github.com/nstoilov99/crusty-engine/pull/87) (the light) and [#PR](https://github.com/nstoilov99/crusty-engine/pull/PR) (the picture).
+**Status:** ✅ **Complete** (2026-12-28), in [#87](https://github.com/nstoilov99/crusty-engine/pull/87) (the light) and [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (the picture).
 
 **Goal:** a scene has a sky, and the hour decides its light.
 
@@ -5043,7 +5043,7 @@ clusters, for each of five ring slots.
 | Scenes without a `Sky` are unchanged, byte for byte | ✅ No image of theirs changed |
 | Playing leaves the scene unmodified | ✅ Scenario `editor_sky` |
 | The greybox world at 12, 17, 19 and 21 o'clock | ✅ Scenarios `greybox`, `greybox_17h`, `greybox_19h`, `greybox_21h`, and `greybox_sunset` towards the sun |
-| Tier 2 on the RTX 5080: the sky's pass at most 0.3 ms | In #PR |
+| Tier 2 on the RTX 5080: the sky's pass at most 0.3 ms | In #88 |
 
 **Blessed again:** `editor_sky`, for its sky; `greybox`, for its sky, its shadows and a sun as strong as in the other
 scenes (4 instead of 1). `main_toolbar`'s menu has the new row. The counters of every
