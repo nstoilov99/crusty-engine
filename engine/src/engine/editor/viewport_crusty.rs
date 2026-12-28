@@ -425,13 +425,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
 /// While the game runs, a coloured frame around the picture and a label under
 /// the tools, which end at `below`. What is changed now is lost on Stop.
 fn play_state(ui: &mut Ui, image: Rect, below: f32, mode: PlayMode, ejected: bool) {
-    let status = super::theme::Palette::invariant_status();
-    let (color, text) = match (mode, ejected) {
-        (PlayMode::Edit, _) => return,
-        (PlayMode::Playing, false) => (status.success, "PLAYING (F5 stops, F8 ejects)"),
-        (PlayMode::Paused, false) => (status.warning, "PAUSED (F6 resumes, F5 stops)"),
-        (PlayMode::Playing, true) => (status.success, "EJECTED (F8 returns, F5 stops)"),
-        (PlayMode::Paused, true) => (status.warning, "EJECTED, PAUSED (F8 returns, F5 stops)"),
+    let Some(color) = super::theme::play_state_color(mode) else {
+        return;
+    };
+    let text = match (mode == PlayMode::Paused, ejected) {
+        (false, false) => "PLAYING (F5 stops, F8 ejects)",
+        (true, false) => "PAUSED (F6 resumes, F5 stops)",
+        (false, true) => "EJECTED (F8 returns, F5 stops)",
+        (true, true) => "EJECTED, PAUSED (F8 returns, F5 stops)",
     };
     let style = ui.style();
     ui.painter().rect_stroke(image, 0.0, PLAY_FRAME, color);

@@ -12,6 +12,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::Button;
 
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
+use super::menu_bar::MenuAction;
 use super::theme::EditorTheme;
 use super::EditorTab;
 
@@ -39,14 +40,13 @@ pub struct SaveTarget<'a> {
 const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
 
-/// Returns whether Save was clicked.
-pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> bool {
-    let mut save = false;
-    ui.named("status", |ui| save = status_bar_body(ui, bar_rect, ctx));
-    save
+pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> MenuAction {
+    let mut action = MenuAction::None;
+    ui.named("status", |ui| action = status_bar_body(ui, bar_rect, ctx));
+    action
 }
 
-fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
+fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAction {
     let style = ui.style();
     let rect = bar_rect;
 
@@ -106,7 +106,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
     rx = hairline(ui, rx, cy);
 
-    let (left, save) = save_button(ui, rx + 4.0, chip_y, &ctx);
+    let (left, action) = save_button(ui, rx + 4.0, chip_y, &ctx);
     rx = left - 4.0;
 
     let unsaved_text = format!("{} unsaved", ctx.unsaved_count);
@@ -123,12 +123,12 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
         &unsaved_text,
         unsaved_col,
     );
-    save
+    action
 }
 
-/// Save, with its right edge at `right`. Returns its left edge and whether it
-/// was clicked.
-fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, bool) {
+/// Save, with its right edge at `right`. Returns its left edge and what a
+/// click asks for.
+fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
     let save = &ctx.save;
     let tooltip = match save.blocked {
         Some(reason) => format!("Save {}: {reason}", save.name),
@@ -145,7 +145,11 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, boo
     let width = button.desired_size(ui).x;
     let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     ui.name_next("save");
-    (rect.min.x, button.at(rect).show(ui).clicked)
+    let action = match button.at(rect).show(ui).clicked {
+        true => MenuAction::Save,
+        false => MenuAction::None,
+    };
+    (rect.min.x, action)
 }
 
 /// Label and icon of a bottom panel's chip. The flag says whether the icon has

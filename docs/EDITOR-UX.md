@@ -62,7 +62,7 @@ when you start work on a surface.
 | Outliner | Not checked | M18 |
 | Viewport and gizmos | Tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18 |
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
-| Play controls | Play, Play As Client and Listen Server exist | M18 |
+| Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; a frame and a label on the viewport while the game runs | M18 |
 | Prefab composition | Basic prefabs; an instance keeps no link to its source | M18 |
 | Data assets and tables | Missing | M18 |
 | Landscape tools | Missing | M18, after terrain in M16 |

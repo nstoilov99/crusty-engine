@@ -4288,7 +4288,7 @@ impl App {
                 if toolbar_action != MenuAction::None {
                     crusty_menu_action = toolbar_action;
                 }
-                let save_clicked = status_bar_panel(
+                let status_action = status_bar_panel(
                     ui,
                     crusty_status_bar_rect,
                     StatusBarCtx {
@@ -4305,8 +4305,8 @@ impl App {
                         },
                     },
                 );
-                if save_clicked {
-                    crusty_menu_action = MenuAction::Save;
+                if status_action != MenuAction::None {
+                    crusty_menu_action = status_action;
                 }
 
                 // Dock: everything between the toolbar and status strips.
@@ -8160,6 +8160,7 @@ impl App {
             self.editor.viewport.camera.near = saved.near;
             self.editor.viewport.camera.far = saved.far;
             self.core.current_debug_view = saved.debug_view;
+            self.core.game_world.camera_cut();
         }
 
         self.core.game_world.send_event(PlayModeChanged {
@@ -8241,6 +8242,20 @@ impl App {
         }
         let ejected = !self.editor.play.ejected;
         self.editor.play.ejected = ejected;
+        let resources = self.core.game_world.resources_mut();
+        if ejected {
+            // Or a smoothed walk goes on for a while.
+            if let Some(subsystem) = resources.get_mut::<InputSubsystem>() {
+                subsystem.reset_modifiers();
+            }
+        } else if let Some(input) = resources.get_mut::<InputManager>() {
+            // A key still held from flying is not a press for the game.
+            input.release_all();
+        }
+        if !ejected {
+            // From wherever the editor's camera flew to.
+            self.core.game_world.camera_cut();
+        }
         self.give_mouse_to_game(!ejected && self.play_mode() == PlayMode::Playing);
     }
 
@@ -8511,7 +8526,9 @@ impl App {
             }
         }
 
-        let gizmo_active = self.editor.viewport.gizmo_handler.is_dragging();
+        // A drag that Play cut short ends only after Stop.
+        let gizmo_active =
+            self.play_mode() == PlayMode::Edit && self.editor.viewport.gizmo_handler.is_dragging();
         let delta_time = self.core.game_loop.delta();
 
         let camera_is_ours = self.camera_is_the_editors();

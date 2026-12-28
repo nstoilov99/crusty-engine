@@ -563,3 +563,33 @@ fn a_look_into_a_number_field_does_not_round_the_value() {
     ];
     assert!(exited(&run(&dir, &[&look[..], &EXIT].concat())));
 }
+
+/// A move that Play cuts short can be undone after Stop.
+#[test]
+fn a_move_that_play_cuts_short_can_be_undone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-play-drag", &[]);
+    let y = |value: &str| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
+    };
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/viewport:0/translate")"#,
+        r#"MoveTo(At(640, 400))"#,
+        r#"Tap(key: KeyF)"#,
+        // The Y arrow.
+        r#"MoveTo(At(645, 308))"#,
+        "MouseDown(Left)",
+        r#"MoveTo(At(745, 308))"#,
+        &y("2.184"),
+        r#"Tap(key: F5)"#,
+        "MouseUp(Left)",
+        r#"Tap(key: F5)"#,
+        &y("2.184"),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        &y("0.0"),
+    ];
+    run(&dir, &steps);
+}

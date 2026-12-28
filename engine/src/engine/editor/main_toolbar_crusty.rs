@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
@@ -19,7 +19,7 @@ use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
 use super::play_settings::{NetPlayMode, PlaySettings};
-use super::theme::{EditorTheme, Palette};
+use super::theme::{play_state_color, EditorTheme};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -87,13 +87,7 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
         x += w;
         slot(x - w, w)
     });
-    play_group(
-        ui,
-        controls,
-        [pause, stop, eject, options],
-        play,
-        ctx.play_mode,
-    );
+    play_group(ui, &[play, pause, stop, eject, options], ctx.play_mode);
     transport(ui, [play, pause, stop, eject], &ctx, action);
     let MainToolbarCtx {
         play_mode,
@@ -196,33 +190,24 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
     rect
 }
 
-/// The one box the play controls are in, a line before each of `parts` but
-/// the first of them, `play`, which has a colour while the game runs.
-fn play_group(ui: &mut Ui, rect: Rect, parts: [Rect; 4], play: Rect, mode: PlayMode) {
+/// The one box the play controls are in, a line between each two of `slots`.
+/// The first of them, Play, has a colour while the game runs.
+fn play_group(ui: &mut Ui, slots: &[Rect], mode: PlayMode) {
+    let [play, others @ ..] = slots else { return };
+    let rect = slots.iter().fold(*play, |all, slot| all.union(*slot));
     let style = ui.style();
     let (palette, edge) = (style.palette, style.metrics.border);
     let round = style.rounding.widget;
     ui.painter().rect_filled(rect, round, palette.header);
-    if let Some(color) = state_color(mode) {
+    if let Some(color) = play_state_color(mode) {
         let fill = palette.header.lerp(color, 0.15);
-        ui.painter().rect_filled(play, round, fill);
+        ui.painter().rect_filled(*play, round, fill);
     }
-    for part in parts {
-        let (top, bottom) = (part.min, Pos2::new(part.min.x, part.max.y));
+    for slot in others {
+        let (top, bottom) = (slot.min, Pos2::new(slot.min.x, slot.max.y));
         ui.painter().line_segment(top, bottom, edge, palette.stroke);
     }
     ui.painter().rect_stroke(rect, round, edge, palette.stroke);
-}
-
-/// Green while the game runs and yellow while it is paused, as the frame
-/// around the viewport.
-fn state_color(mode: PlayMode) -> Option<Color> {
-    let status = Palette::invariant_status();
-    match mode {
-        PlayMode::Edit => None,
-        PlayMode::Playing => Some(status.success),
-        PlayMode::Paused => Some(status.warning),
-    }
 }
 
 fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut MenuAction) {
@@ -241,14 +226,14 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         PlayMode::Paused => ("Resume (F6)", MenuAction::Resume),
     };
     // Not faded while the game runs: with the colour behind it, it says so.
-    let button = toolbar_button(ctx.icons.get("play"), "")
+    let button = icon_button(ctx.icons, "play", "P")
         .at(play)
         .icon_tint(own_colors(false))
         .tooltip(tooltip);
     show(ui, "play", button, mode != PlayMode::Playing, does);
 
     let enabled = mode == PlayMode::Playing;
-    let button = toolbar_button(ctx.icons.get("pause"), "")
+    let button = icon_button(ctx.icons, "pause", "II")
         .at(pause)
         .icon_tint(own_colors(!enabled))
         .tooltip(match mode {
@@ -259,7 +244,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     show(ui, "pause", button, enabled, MenuAction::Pause);
 
     let running = mode != PlayMode::Edit;
-    let button = toolbar_button(ctx.icons.get("stop"), "")
+    let button = icon_button(ctx.icons, "stop", "S")
         .at(stop)
         .icon_tint(own_colors(!running))
         .tooltip(if running {
@@ -269,7 +254,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         });
     show(ui, "stop", button, running, MenuAction::Stop);
 
-    let button = toolbar_button(ctx.icons.get("eject"), "")
+    let button = icon_button(ctx.icons, "eject", "E")
         .at(eject)
         .toggled(ctx.ejected)
         .tooltip(match (running, ctx.ejected) {
@@ -292,7 +277,7 @@ fn play_options(
 ) {
     let popup = ui.alloc_id("play_settings_popup");
     ui.name_next("play settings");
-    let button = toolbar_button(icons.get("caret-down"), "")
+    let button = icon_button(icons, "caret-down", "v")
         .at(rect)
         .ghost()
         .tooltip("Play settings");
@@ -406,6 +391,12 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
 /// Ctrl+Z must still undo.
 fn toolbar_button(icon: Option<&TextureId>, label: &str) -> Button {
     Button::new(label).icon(icon.copied()).takes_focus(false)
+}
+
+/// One that is an icon alone, or `fallback` where the icon is missing.
+fn icon_button(icons: &HashMap<String, TextureId>, icon: &str, fallback: &str) -> Button {
+    let icon = icons.get(icon);
+    toolbar_button(icon, if icon.is_some() { "" } else { fallback })
 }
 
 /// The rect for `button` at `min`: as wide as the button wants, as high as
