@@ -297,6 +297,31 @@ fn a_scene_that_is_dropped_is_the_active_one() {
     );
 }
 
+/// A new scene moves the camera of its own tab only.
+#[test]
+fn each_scene_tab_keeps_its_view() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-scene-view", &[]);
+    let from_the_top =
+        r#"AssertWidget(widget: "dock/viewport:0/compass/z", text: "Look from the bottom (-Z)")"#;
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/viewport:0/compass/z")"#,
+            from_the_top,
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/New Scene")"#,
+            r#"AssertWidget(widget: "dock/viewport:1/compass/z", text: "Look from the top (+Z)")"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            from_the_top,
+            r#"Click(widget: "dock/tabs/viewport:1")"#,
+            r#"AssertWidget(widget: "dock/viewport:1/compass/z", text: "Look from the top (+Z)")"#,
+        ],
+    );
+}
+
 /// The only scene, picked up by accident: the row and its place in the window
 /// wait for it.
 #[test]

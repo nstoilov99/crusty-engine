@@ -5374,8 +5374,12 @@ impl App {
         let mut parked_history = CommandHistory::new(100);
         std::mem::swap(&mut parked_history, &mut self.editor.scene.command_history);
         let parked_hierarchy = self.editor.scene.hierarchy_panel.root_order().to_vec();
+        // After Play, which gives the editor its camera back.
+        let camera = &self.editor.viewport.camera;
+        let view = [camera.position, camera.target];
         DormantScene {
             id,
+            view,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
             display_name: std::mem::take(&mut self.editor.scene.current_scene_name),
             dirty: parked_history.is_dirty(),
@@ -5403,6 +5407,8 @@ impl App {
             .scene
             .hierarchy_panel
             .set_root_order(dormant.hierarchy_root_order);
+        let [eye, target] = dormant.view;
+        self.editor.viewport.camera.look_at(eye, target);
 
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.

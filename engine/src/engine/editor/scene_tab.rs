@@ -12,6 +12,7 @@
 use super::{CommandHistory, Selection};
 use crate::engine::collision::output::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
+use glam::Vec3;
 use hecs::Entity;
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +114,8 @@ pub struct DormantScene {
     pub selection: Selection,
     pub command_history: CommandHistory,
     pub hierarchy_root_order: Vec<Entity>,
+    /// Where the editor looked at it from, and at what.
+    pub view: [Vec3; 2],
 }
 
 /// Registry of dormant scene tabs plus active id allocation.
