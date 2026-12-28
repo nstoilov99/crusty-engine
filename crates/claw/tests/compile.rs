@@ -297,10 +297,9 @@ fn only_scripts_that_gain_from_it_run_in_blocks() {
     let outside = "component T {}\nfloat Update(float x) { return x / x / x / x; }";
     assert!(!blocks(outside), "not the component's");
 
+    assert!(!with(&"a += Sqrt(dt); ".repeat(1000)), "too long to build");
     // Each of them holds the rest, which must not nest without end.
-    let guards = "if (a > 5) return;\n".repeat(5000);
-    let s = compile(&in_update(&format!("{heavy} {guards}"))).unwrap();
-    assert!(s.client.contains("mod blocks {"));
+    assert!(with(&"if (a > 5) return;\n".repeat(5000)));
     // Neither must functions that call one another.
     let mut chain = in_update(&format!("{heavy} F0();"));
     for i in 0..5000 {

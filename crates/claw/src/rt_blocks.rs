@@ -58,6 +58,12 @@ macro_rules! numbers {
                 let a = self.all();
                 Self::new(each(|i| f(a[i])))
             }
+            /// The same where `m` is true, for what takes long.
+            #[inline(always)]
+            fn map_at(self, m: Bools, f: impl Fn($one) -> $one) -> Self {
+                let a = self.all();
+                Self::new(each(|i| if m.lane(i) { f(a[i]) } else { a[i] }))
+            }
             #[inline(always)]
             fn with(self, o: Self, f: impl Fn($one, $one) -> $one) -> Self {
                 let (a, b) = (self.all(), o.all());
@@ -111,13 +117,6 @@ operator!(Sub, sub, _mm_sub_ps);
 operator!(Mul, mul, _mm_mul_ps);
 operator!(Div, div, _mm_div_ps);
 
-impl core::ops::Rem for Floats {
-    type Output = Self;
-    #[inline(always)]
-    fn rem(self, o: Self) -> Self {
-        self.with(o, |a, b| a % b)
-    }
-}
 impl core::ops::Neg for Floats {
     type Output = Self;
     #[inline(always)]
@@ -131,16 +130,26 @@ impl Floats {
         Self(both!(_mm_sqrt_ps, self.0))
     }
     #[inline(always)]
-    pub fn sin(self) -> Self {
-        self.map(f32::sin)
+    pub fn sin(self, m: Bools) -> Self {
+        self.map_at(m, f32::sin)
     }
     #[inline(always)]
-    pub fn cos(self) -> Self {
-        self.map(f32::cos)
+    pub fn cos(self, m: Bools) -> Self {
+        self.map_at(m, f32::cos)
     }
+    #[inline(always)]
+    pub fn rem(self, o: Self, m: Bools) -> Self {
+        let (a, b) = (self.all(), o.all());
+        Self::new(each(|i| if m.lane(i) { a[i] % b[i] } else { a[i] }))
+    }
+    /// The instruction for this is not part of every x86-64.
     #[inline(always)]
     pub fn floor(self) -> Self {
-        self.map(f32::floor)
+        let cut = Ints(both!(_mm_cvttps_epi32, self.0)).to_floats();
+        let down = Self::pick(cut.gt(self), cut - Self::of(1.0), cut);
+        // Of -0.0 it is -0.0. From 2^23 on there are only whole numbers.
+        let down = Bools(down.0) | (Bools(self.0) & Bools(Self::of(-0.0).0));
+        Self::pick(self.abs().lt(Self::of(8_388_608.0)), Self(down.0), self)
     }
     #[inline(always)]
     pub fn abs(self) -> Self {
@@ -234,7 +243,9 @@ impl Ints {
         if (m & o.eq(Self::of(0))).any() {
             return None;
         }
-        Some(self.with(o, |a, b| by(a, b).unwrap_or(0)))
+        let (a, b) = (self.all(), o.all());
+        let one = |i: usize| if m.lane(i) { by(a[i], b[i]) } else { None };
+        Some(Self::new(each(|i| one(i).unwrap_or(0))))
     }
     #[inline(always)]
     pub fn eq(self, o: Self) -> Bools {
@@ -290,6 +301,15 @@ impl Bools {
     pub fn any(self) -> bool {
         let [a, b] = both!(_mm_movemask_ps, self.0);
         a | b != 0
+    }
+    /// One or two, or nobody.
+    #[inline(always)]
+    pub fn few(self) -> bool {
+        let [a, b] = both!(_mm_movemask_ps, self.0);
+        let first = a | b << 4;
+        // Each step takes one away.
+        let second = first & first.wrapping_sub(1);
+        second & second.wrapping_sub(1) == 0
     }
     #[inline(always)]
     pub fn all(self) -> bool {
@@ -416,19 +436,20 @@ impl core::ops::Neg for Vec3s {
     }
 }
 
-/// Whether a block can start at row `i`: the rows read as `next` and those
-/// that follow it, see `update`.
+/// Whether a block can start at row `i`: all of them are started, run this
+/// script, and their fields lie next to each other.
 /// # Safety
 /// `i` is a row of `b`.
 #[inline(always)]
-pub unsafe fn in_a_row(b: &Batch, i: usize, next: u64) -> bool {
-    let row = b.rows.add(i);
-    if b.len - i < LANES || Row::word(row) != next {
+pub unsafe fn in_a_row(b: &Batch, i: usize) -> bool {
+    if b.len - i < LANES {
         return false;
     }
+    let row = b.rows.add(i);
+    let first = Row::word(&Row::new(0, b.script, STARTED, (*row).slot));
     let mut other = 0;
-    for j in 1..LANES {
-        other |= Row::word(row.add(j)) ^ next.wrapping_add(j as u64 * Row::NEXT_SLOT);
+    for j in 0..LANES {
+        other |= Row::word(row.add(j)) ^ first.wrapping_add(j as u64 * Row::NEXT_SLOT);
     }
     other == 0
 }

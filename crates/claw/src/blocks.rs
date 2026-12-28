@@ -1,7 +1,7 @@
 //! `Update` once more, for a block of entities at a time.
 //!
-//! The file has been checked, so nothing here reports a mistake. Whatever
-//! cannot run in a block is `None`: a whole script then only has its loop over
+//! Nothing here reports a mistake: the checker does, and then this is thrown
+//! away. Whatever cannot run in a block is `None`: a whole script then only has its loop over
 //! single entities, a branch gives up on the block when an entity takes it.
 //! Giving up is always right. A block works on copies, and the loop starts
 //! again from the values in the world.
@@ -19,7 +19,19 @@ use crate::syntax::*;
 /// What a float has to be worth, in additions, to be collected from eight
 /// entities or handed back to them. Measured: scripts that do less were up to
 /// 40% slower in blocks, those that do more were faster.
-const MOVING: u32 = 2;
+const MOVING: i32 = 2;
+
+/// The second version of `Update` in bytes, at most. `rustc` needs far longer
+/// for it than for the first: 0.15 s more at 18,000 bytes, which are about 25
+/// full lines of a script, and 3 s at 270,000. Saving a script has to stay quick.
+const LONGEST: usize = 24_000;
+
+/// `%`, `Sin` and `Cos` are a call for each entity, and in a block everything
+/// else has to make room for every one of them.
+const CALLS: i32 = -8;
+
+/// From where on it matters how many go to one side of an `if`.
+const COSTLY: i32 = 24;
 
 /// Masks within masks, at most. `if (…) return;` opens one for all that comes
 /// after it, so a long list of those would nest without end.
@@ -53,7 +65,34 @@ struct Frame {
     depth: u32,
     loops: Vec<u32>,
     ret: Option<Ty>,
-    cost: u32,
+    method: bool,
+    work: Work,
+}
+
+/// What a block does at once, in additions, a loop as eight turns. Less for what
+/// it does not, see [`CALLS`].
+#[derive(Clone, Copy, Default)]
+struct Work {
+    /// Whoever comes along does this much.
+    sure: i32,
+    /// With half of what is behind an `if`: a block does both sides, an entity
+    /// on its own only one.
+    all: i32,
+}
+
+impl Work {
+    fn and(self, o: Self) -> Self {
+        Self {
+            sure: self.sure.saturating_add(o.sure),
+            all: self.all.saturating_add(o.all),
+        }
+    }
+    fn times(self, n: i32) -> Self {
+        Self {
+            sure: self.sure.saturating_mul(n),
+            all: self.all.saturating_mul(n),
+        }
+    }
 }
 
 struct Gen<'a> {
@@ -62,7 +101,7 @@ struct Gen<'a> {
     functions: HashMap<&'a str, (&'a Function, bool)>,
     /// What one call costs, or `None`: not in a block, or not finished yet,
     /// which is how a function that calls itself is found.
-    costs: HashMap<&'a str, Option<u32>>,
+    costs: HashMap<&'a str, Option<Work>>,
     /// Fields that appear, and whether they change.
     used: BTreeMap<&'a str, bool>,
     methods: String,
@@ -112,9 +151,10 @@ pub fn generate(file: &File) -> Option<String> {
             let _ = writeln!(store, "(*s.add(j)).f_{name} = self.f_{name}.lane(j);");
         }
     }
-    if work < MOVING * floats {
+    if work.all < MOVING * floats || g.methods.len() + g.free.len() > LONGEST {
         return None;
     }
+    let worth = work.sure >= MOVING * floats;
     let Gen { methods, free, .. } = g;
     Some(format!(
         r#"
@@ -124,12 +164,15 @@ use super::rt_blocks::*;
 pub struct Block {{
 position: Vec3s,
 pub moved: Bools,
+/// Not if all that would have been worth it was behind an `if`.
+pub worth: bool,
 {decl}}}
 impl Block {{
 #[inline(always)]
 pub unsafe fn load(b: &Batch, i: usize, s: *const State) -> Self {{ Self {{
 position: Vec3s::gather(|j| *position(b, i + j)),
 moved: Bools::of(false),
+worth: {worth},
 {load}}} }}
 #[inline(always)]
 pub unsafe fn store(&self, b: &Batch, i: usize, s: *mut State) {{
@@ -177,13 +220,13 @@ fn convert((code, from): Typed, to: Ty) -> String {
 
 /// How often a loop goes round, for the cost: `i < 3` is taken at its word, and
 /// everything else for many.
-fn turns(cond: &Expr) -> u32 {
+fn turns(cond: &Expr) -> i32 {
     let ExprKind::Binary(op, _, most) = &cond.kind else {
         return 8;
     };
     match (*op, &most.kind) {
-        ("<", ExprKind::Int(n)) => n.clamp(&1, &8).unsigned_abs(),
-        ("<=", ExprKind::Int(n)) => n.clamp(&0, &7).unsigned_abs() + 1,
+        ("<", ExprKind::Int(n)) => *n.clamp(&1, &8),
+        ("<=", ExprKind::Int(n)) => *n.clamp(&0, &7) + 1,
         _ => 8,
     }
 }
@@ -200,7 +243,7 @@ fn ends(s: &Stmt) -> bool {
 
 impl<'a> Gen<'a> {
     /// Writes it if that has not been done, and says what a call costs.
-    fn function(&mut self, name: &str) -> Option<u32> {
+    fn function(&mut self, name: &str) -> Option<Work> {
         if let Some(cost) = self.costs.get(name) {
             return *cost;
         }
@@ -216,11 +259,12 @@ impl<'a> Gen<'a> {
         let frame = Frame {
             scopes: vec![scope],
             ret: Some(ret),
+            method,
             ..Frame::default()
         };
         let outer = std::mem::replace(&mut self.frame, frame);
         let body = self.block(&f.body, Tail::Function);
-        let Frame { out, cost, .. } = std::mem::replace(&mut self.frame, outer);
+        let Frame { out, work, .. } = std::mem::replace(&mut self.frame, outer);
         body?;
         let ty = lanes(ret);
         let (zero, result) = match ret {
@@ -241,8 +285,8 @@ impl<'a> Gen<'a> {
             "#[inline]\npub fn {kind}_{name}({this}m: Bools{params}) -> Option<{ty}> {{\n\
              let whole = m;\n{zero}{out}Some({result})\n}}\n"
         );
-        self.costs.insert(name, Some(cost));
-        Some(cost)
+        self.costs.insert(name, Some(work));
+        Some(work)
     }
 
     // --- statements --------------------------------------------------------
@@ -301,6 +345,22 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// Counts what is behind a condition, `before` came ahead of it. The code
+    /// to start it with: a block takes as long for one or two as for eight.
+    fn behind(&mut self, before: Work) -> String {
+        let f = &mut self.frame;
+        let here = f.work.all;
+        f.work = before.and(Work {
+            sure: 0,
+            all: here / 2,
+        });
+        match (here >= COSTLY, f.method) {
+            (true, true) => "if m.few() { return None; }\nself.worth = true;\n".into(),
+            (true, false) => "if m.few() { return None; }\n".into(),
+            _ => String::new(),
+        }
+    }
+
     /// Writes one side of an `if`. If it cannot be done in a block, that is
     /// found out by the first entity that goes there: `false`.
     fn side(&mut self, mask: &str, body: impl FnOnce(&mut Self) -> Option<()>) -> bool {
@@ -308,12 +368,12 @@ impl<'a> Gen<'a> {
         let f = &mut self.frame;
         f.depth += 1;
         let (out, scopes, loops) = (f.out.len(), f.scopes.len(), f.loops.len());
-        let cost = std::mem::take(&mut f.cost);
+        let before = std::mem::take(&mut f.work);
         let works = f.depth <= MASKS && body(self).is_some();
+        let costly = self.behind(before);
         let f = &mut self.frame;
         f.depth -= 1;
-        // A block does both sides, an entity on its own only one.
-        f.cost = cost.saturating_add(f.cost / 2);
+        f.out.insert_str(out, &costly);
         if !works {
             f.out.truncate(out);
             f.scopes.truncate(scopes);
@@ -407,7 +467,7 @@ impl<'a> Gen<'a> {
             StmtKind::While(cond, body, step) => {
                 self.labels += 1;
                 let turn = self.labels;
-                let outside = std::mem::take(&mut self.frame.cost);
+                let outside = std::mem::take(&mut self.frame.work);
                 self.line(format!("let turn{turn} = m;\n'l{turn}: loop {{"));
                 let (code, _) = self.expr(cond)?;
                 self.line(format!(
@@ -424,7 +484,7 @@ impl<'a> Gen<'a> {
                 }
                 self.line("}");
                 let turns = turns(cond);
-                self.frame.cost = outside.saturating_add(self.frame.cost.saturating_mul(turns));
+                self.frame.work = outside.and(self.frame.work.times(turns));
             }
             StmtKind::Return(value) => {
                 let value = match value {
@@ -488,8 +548,8 @@ impl<'a> Gen<'a> {
     }
 
     /// Notes work that a block does eight times at once.
-    fn work(&mut self, cost: u32) {
-        self.frame.cost = self.frame.cost.saturating_add(cost);
+    fn work(&mut self, n: i32) {
+        self.frame.work = self.frame.work.and(Work { sure: n, all: n });
     }
 
     fn expr(&mut self, e: &Expr) -> Option<Typed> {
@@ -539,13 +599,16 @@ impl<'a> Gen<'a> {
                 }
             }
             ExprKind::Binary(op @ ("&&" | "||"), a, b) => {
-                let ((a, _), (b, _)) = (self.expr(a)?, self.expr(b)?);
+                let (a, _) = self.expr(a)?;
                 self.work(1);
+                let before = std::mem::take(&mut self.frame.work);
+                let (b, _) = self.expr(b)?;
+                let costly = self.behind(before);
                 // The right side is only for those the left did not decide.
                 let (who, join) = if *op == "&&" { ("a", '&') } else { ("!a", '|') };
                 let code = format!(
                     "({{ let a = {a}; let m = m & {who}; \
-                     let b = if m.any() {{ {b} }} else {{ Bools::of(false) }}; a {join} b }})"
+                     let b = if m.any() {{ {costly}{b} }} else {{ Bools::of(false) }}; a {join} b }})"
                 );
                 (code, Ty::Bool)
             }
@@ -562,9 +625,9 @@ impl<'a> Gen<'a> {
         let number = if (a.1, b.1) == (Int, Int) { Int } else { Float };
         let wide = if Vec3 == a.1 || Vec3 == b.1 { 3 } else { 1 };
         self.work(match op {
+            "%" if number == Float => CALLS,
             // One entity after another, so nothing is gained.
-            "%" => 0,
-            "/" if number == Int => 0,
+            "/" | "%" if number == Int => 0,
             "/" => 4 * wide,
             _ => wide,
         });
@@ -605,7 +668,11 @@ impl<'a> Gen<'a> {
             }
             _ => {
                 let (a, b) = (convert(a, Float), convert(b, Float));
-                (format!("({a} {op} {b})"), Float)
+                let code = match op {
+                    "%" => format!("{a}.rem({b}, m)"),
+                    _ => format!("({a} {op} {b})"),
+                };
+                (code, Float)
             }
         })
     }
@@ -625,8 +692,8 @@ impl<'a> Gen<'a> {
             v.push(self.expr(a)?);
         }
         if let Some(&(f, method)) = self.functions.get(name) {
-            let cost = self.function(name)?;
-            self.work(cost);
+            let work = self.function(name)?;
+            self.frame.work = self.frame.work.and(work);
             let (mut lets, mut names) = (String::new(), String::new());
             for (i, (v, (t, _))) in v.into_iter().zip(&f.params).enumerate() {
                 let _ = write!(lets, "let a{i} = {}; ", convert(v, ty(t)?));
@@ -643,29 +710,27 @@ impl<'a> Gen<'a> {
         } else {
             Ty::Float
         };
-        let mut next = {
-            let to = if matches!(name, "Min" | "Max" | "Clamp") {
-                number
-            } else {
-                Ty::Float
-            };
-            let mut v = v.into_iter();
-            move || {
-                let v = v.next()?;
-                Some(if name == "Abs" { v.0 } else { convert(v, to) })
-            }
+        let to = match name {
+            "Abs" | "Min" | "Max" | "Clamp" => number,
+            _ => Ty::Float,
         };
+        let mut v = v.into_iter();
+        let mut next = move || Some(convert(v.next()?, to));
         self.work(match name {
-            "Sqrt" => 4,
-            // One entity after another, so nothing is gained.
-            "Sin" | "Cos" | "Vec3" => 0,
+            "Sqrt" | "Floor" => 4,
+            "Vec3" => 0,
+            "Sin" | "Cos" => CALLS,
             _ => 1,
         });
         Some(match name {
             "Abs" if number == Ty::Int => (format!("{}.wrapping_abs()", next()?), Ty::Int),
-            "Sqrt" | "Sin" | "Cos" | "Floor" | "Abs" => {
+            "Sqrt" | "Floor" | "Abs" => {
                 let function = name.to_lowercase();
                 (format!("{}.{function}()", next()?), Ty::Float)
+            }
+            "Sin" | "Cos" => {
+                let function = name.to_lowercase();
+                (format!("{}.{function}(m)", next()?), Ty::Float)
             }
             "Vec3" => (
                 format!("Vec3s::new({}, {}, {})", next()?, next()?, next()?),

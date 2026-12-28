@@ -202,7 +202,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
     }
 
     g.realm = Realm::Client;
-    // Only for a script without mistakes, which this does not look for.
+    // `component` may still find mistakes, and then this is not used.
     let blocks = g
         .errors
         .is_empty()
@@ -506,11 +506,10 @@ impl<'a> Gen<'a> {
         } else {
             ""
         };
-        // The loop over the rows, and what ends a turn of it.
-        let (each, next) = if blocks {
-            (BLOCKS, "i += 1;")
+        let (inline, run) = if blocks {
+            ("#[inline(never)]", BLOCKS)
         } else {
-            ("for i in 0..b.len {", "")
+            ("#[inline(always)]", "rows(b, &at, 0, b.len, 0, 0)")
         };
         let (mut names, mut arms) = (String::new(), String::new());
         for (i, n) in nodes.iter().enumerate() {
@@ -550,48 +549,55 @@ unsafe extern "C" fn init(at: *mut u8) -> u32 {{
     }}
 }}
 
+type At = core::cell::Cell<(usize, usize)>;
+
+/// Runs the rows from `i` on, `slot` is where the fields of that one should be.
+/// Gives how far it came, and how many have moved by then.
+{inline}
+unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers: usize) -> (usize, usize) {{
+    let started = |slot| Row::word(&Row::new(0, b.script, STARTED, slot));
+    // What the next row reads as if it is a started one of this script and
+    // its fields come right after those of the row before it. Most do.
+    // `s` is always at the fields of the slot in `next`, so a row that
+    // reads so needs no other test.
+    let (mut next, mut s) = (started(slot), (b.states as *mut State).add(slot as usize));
+    let mut last = NOBODY;
+    for i in i..until {{
+        let mut moved = false;
+        let cx = Cx::of(b, i, &mut moved, &mut last);
+        let row = cx.row;
+        let here = OnUnwind((i, movers), at);
+        if Row::word(row) != next {{
+            cold();
+            let Row {{ script, flags, slot, .. }} = *row;
+            if script != b.script || flags & !STARTED != 0 {{ return (i, movers); }}
+            next = started(slot);
+            s = (b.states as *mut State).add(slot as usize);
+            if flags != STARTED {{
+                {start}
+                (*row).flags = STARTED;
+            }}
+        }}
+        {update}
+        next = next.wrapping_add(Row::NEXT_SLOT);
+        s = s.wrapping_add(1);
+        core::mem::forget(here);
+        // While everybody moves nobody is written down, see `Batch::moved`.
+        if movers != i {{
+            *b.moved.add(movers) = (*row).entity;
+        }} else if !moved {{
+            everybody(b, i);
+        }}
+        movers += moved as usize;
+    }}
+    (until, movers)
+}}
+
 unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
-    let at = core::cell::Cell::new((0, 0));
+    let at = At::new((0, 0));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        let started = |slot| {{ let r = Row::new(0, b.script, STARTED, slot); unsafe {{ Row::word(&r) }} }};
-        // What the next row reads as if it is a started one of this script and
-        // its fields come right after those of the row before it. Most do.
-        // `s` is always at the fields of the slot in `next`, so a row that
-        // reads so needs no other test.
-        let (mut next, mut s) = (started(0), b.states as *mut State);
-        let mut last = NOBODY;
-        let mut movers = 0;
-        {each}
-            let mut moved = false;
-            let cx = Cx::of(b, i, &mut moved, &mut last);
-            let row = cx.row;
-            let here = OnUnwind((i, movers), &at);
-            if Row::word(row) != next {{
-                cold();
-                let Row {{ script, flags, slot, .. }} = *row;
-                if script != b.script || flags & !STARTED != 0 {{ return (i, movers); }}
-                next = started(slot);
-                s = (b.states as *mut State).add(slot as usize);
-                if flags != STARTED {{
-                    {start}
-                    (*row).flags = STARTED;
-                }}
-            }}
-            {update}
-            next = next.wrapping_add(Row::NEXT_SLOT);
-            s = s.wrapping_add(1);
-            core::mem::forget(here);
-            // While everybody moves nobody is written down, see `Batch::moved`.
-            if movers != i {{
-                *b.moved.add(movers) = (*row).entity;
-            }} else if !moved {{
-                everybody(b, i);
-            }}
-            movers += moved as usize;
-            {next}
-        }}
-        (b.len, movers)
+        {run}
     }}));
     let (done, movers) = run.unwrap_or_else(|e| {{
         let (i, movers) = at.get();
@@ -1171,50 +1177,63 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
     }
 }
 
-/// The loop of a script that also runs in blocks: a block if one can start
-/// here, the row on its own otherwise.
+/// The rows of a script that also runs in blocks. It goes from block to block
+/// for as long as they are good, and then on for some rows as every script does.
 ///
-/// Entities that seldom go together should not pay for trying it. After a block
-/// that gave up the next is some rows away, and further each time, until four
-/// have worked one after the other. After a call in which none worked, the next
-/// calls do not try.
+/// Entities that seldom go together should not pay for trying it, nor those
+/// with little to do. Each block that gives up or was not worth it is followed
+/// by more single rows than the last, until four were good one after the other.
+/// After a call in which none was, the next calls do not try.
 const BLOCKS: &str = "\
 use rt_blocks::{Bools, Floats, Lanes, LANES};
         use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
         static PAUSE: AtomicU32 = AtomicU32::new(0);
         let pause = PAUSE.load(Relaxed);
-        let (mut i, mut try_at, mut wait) = (0, 0, LANES);
-        let (mut works, mut in_line) = (false, 0);
         if pause > 0 {
             PAUSE.store(pause - 1, Relaxed);
-            try_at = b.len;
+            return rows(b, &at, 0, b.len, 0, 0);
         }
+        let (mut i, mut movers) = (0, 0);
+        let (mut wait, mut works, mut in_line) = (LANES, false, 0);
         while i < b.len {
-            if i >= try_at && rt_blocks::in_a_row(b, i, next) {
+            let mut singles = LANES;
+            if rt_blocks::in_a_row(b, i) {
+                let s = (b.states as *mut State).add((*b.rows.add(i)).slot as usize);
                 let mut block = blocks::Block::load(b, i, s);
                 if block.m_Update(Bools::of(true), Floats::of(b.dt)).is_some() {
                     block.store(b, i, s);
                     movers = rt_blocks::block_moved(b, i, movers, block.moved);
-                    next = next.wrapping_add(LANES as u64 * Row::NEXT_SLOT);
-                    s = s.wrapping_add(LANES);
                     i += LANES;
-                    in_line += 1;
-                    if in_line == 4 {
-                        wait = LANES;
+                    if block.worth {
+                        in_line += 1;
+                        if in_line == 4 {
+                            wait = LANES;
+                        }
+                        if !works {
+                            works = true;
+                            PAUSE.store(0, Relaxed);
+                        }
+                        continue;
                     }
-                    if !works {
-                        works = true;
-                        PAUSE.store(0, Relaxed);
-                    }
-                    continue;
                 }
                 if !works {
                     PAUSE.store(15, Relaxed);
                 }
                 in_line = 0;
-                try_at = i + wait;
+                singles = wait;
                 wait *= 4;
-            }";
+            }
+            if i < b.len {
+                let until = b.len.min(i + singles);
+                let done;
+                (done, movers) = rows(b, &at, i, until, (*b.rows.add(i)).slot, movers);
+                if done < until {
+                    return (done, movers);
+                }
+                i = done;
+            }
+        }
+        (i, movers)";
 
 /// Function names that Rust would refuse, where the server calls them.
 const RUST_WORDS: [&str; 43] = [

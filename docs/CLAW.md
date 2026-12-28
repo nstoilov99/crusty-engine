@@ -105,11 +105,13 @@ the results are the same to the last bit.
   loop needs the same number of turns for all eight.
 - When the eight do not stay together, or one of them fails or prints, the
   block is dropped and they run one by one. A block works on copies, so nothing
-  has happened yet. If that keeps happening, it is hardly tried any more.
+  has happened yet. The same goes for a lot of work behind an `if` that only one
+  or two of them take. If blocks keep being dropped or have little to do, they
+  are hardly tried any more.
 - Not in a block: `Self` and everything about other entities, text, functions
-  that call themselves. If `Update` always does one of those, or has too little
-  to calculate, there is no second version. Of the scripts below only `Orbit`
-  has one.
+  that call themselves. If `Update` always does one of those, has too little to
+  calculate, or is longer than about 35 full lines, there is no second version.
+  Of the scripts below only `Orbit` has one.
 - `cargo test -p claw` compares both ways on made-up worlds, with failures,
   stopped rows and rows of other scripts in between.
 
