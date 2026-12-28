@@ -72,6 +72,13 @@ pub const TIMELINE_STOP_PIN: &str = "stop";
 pub const TIMELINE_UPDATE_PIN: &str = "update";
 pub const TIMELINE_FINISHED_PIN: &str = "finished";
 
+/// How the ids of nodes made from Claw scripts begin: `claw.Door.Lock`. The
+/// host registers them, so a tool without scripts does not know them.
+pub const SCRIPT_NODE_PREFIX: &str = "claw.";
+/// How the pins for a script function's parameters begin, or a parameter named
+/// `entity` would be a second pin of that name.
+pub const SCRIPT_ARG_PREFIX: &str = "arg_";
+
 /// The exec pin slugs the framework's own synthesized descriptors use. Node
 /// libraries are free to pick their own; these exist so the doc-dependent
 /// types spell them one way.

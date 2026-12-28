@@ -52,9 +52,59 @@ fn emit_build_id(workspace_root: &Path) {
     println!("cargo:rustc-env=GIT_HASH={build_id}");
 }
 
+/// M21.1: the server's part of every Claw script that has one.
+/// `scripts/npc/wolf-2.claw` becomes the module `claw_npc_wolf_2`. A script
+/// with a mistake fails the build with its file and line.
+#[cfg(feature = "claw")]
+fn emit_scripts(content: &Path) {
+    let root = content.join("scripts");
+    let (mut dirs, mut files) = (vec![root.clone()], Vec::new());
+    while let Some(dir) = dirs.pop() {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "claw") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut out = String::new();
+    let mut names = std::collections::HashMap::new();
+    for path in files {
+        let source = fs::read_to_string(&path).expect("read a script");
+        let script = claw::compile(&source).unwrap_or_else(|errors| {
+            for e in &errors {
+                println!("cargo:error={}: {e}", path.display());
+            }
+            std::process::exit(1);
+        });
+        if script.server.is_empty() {
+            continue;
+        }
+        let name = path.strip_prefix(&root).expect("below its root").with_extension("");
+        let name = name.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        if let Some(other) = names.insert(name.clone(), path.clone()) {
+            println!(
+                "cargo:error={} and {} need names that differ in more than punctuation",
+                other.display(),
+                path.display()
+            );
+            std::process::exit(1);
+        }
+        writeln!(out, "pub mod claw_{name} {{\n{}}}", script.server).expect("write to a string");
+    }
+    let target = PathBuf::from(env::var("OUT_DIR").unwrap()).join("claw_scripts.rs");
+    fs::write(target, out).expect("write the scripts");
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     emit_build_id(&manifest_dir.join("../.."));
+    #[cfg(feature = "claw")]
+    emit_scripts(&manifest_dir.join("../../content"));
     let content = manifest_dir.join("../../content/collision/greybox");
     println!("cargo:rerun-if-changed={}", content.display());
 

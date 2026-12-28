@@ -29,9 +29,9 @@ pub enum EcsCommand {
         remove_fn: Box<dyn FnOnce(&mut hecs::World) + Send + Sync>,
     },
 
-    /// Mark a moved entity for transform propagation. Not an insert: there is
-    /// one per moved entity and frame, and this one allocates nothing.
-    MarkTransformDirty(Entity),
+    /// Mark whoever moved for transform propagation: `CommandBuffer::moved`,
+    /// from where the last such command ended up to here.
+    MarkMoved { until: usize },
 
     /// Execute an arbitrary closure against the world and the resources.
     Custom(Box<dyn FnOnce(&mut hecs::World, &mut Resources) + Send + Sync>),
@@ -41,15 +41,40 @@ pub enum EcsCommand {
 ///
 /// Lives in `GameWorld`; a system gets it as an argument, see
 /// [`System::run`](super::schedule::System::run).
+// The order matters: with `moved` first, a loop that marks needs one register
+// for the buffer and for the list. Without, a small one took 10% longer.
+#[repr(C)]
 pub struct CommandBuffer {
+    /// The bits of whoever moved. Apart from the other commands, because there
+    /// is one per moved entity and frame: 8 bytes each instead of 32.
+    moved: Vec<u64>,
     commands: Vec<EcsCommand>,
+    /// How many of `moved` have a command that marks them. The rest come after
+    /// every command.
+    placed: usize,
+    /// How many commands are `MarkMoved`.
+    marks: usize,
 }
 
 impl CommandBuffer {
     pub fn new() -> Self {
         Self {
             commands: Vec::new(),
+            moved: Vec::new(),
+            placed: 0,
+            marks: 0,
         }
+    }
+
+    /// Whoever moved before this call is marked before `command` runs.
+    fn queue(&mut self, command: EcsCommand) {
+        let until = self.moved.len();
+        if self.placed != until {
+            self.placed = until;
+            self.marks += 1;
+            self.commands.push(EcsCommand::MarkMoved { until });
+        }
+        self.commands.push(command);
     }
 
     /// Queue spawning an entity from a component bundle closure.
@@ -57,17 +82,17 @@ impl CommandBuffer {
     where
         F: FnOnce(&mut hecs::World) -> Entity + Send + Sync + 'static,
     {
-        self.commands.push(EcsCommand::Spawn(Box::new(spawn_fn)));
+        self.queue(EcsCommand::Spawn(Box::new(spawn_fn)));
     }
 
     /// Queue despawning an entity (and its children via despawn_recursive).
     pub fn despawn(&mut self, entity: Entity) {
-        self.commands.push(EcsCommand::Despawn(entity));
+        self.queue(EcsCommand::Despawn(entity));
     }
 
     /// Queue inserting a component on an entity.
     pub fn insert<T: Send + Sync + 'static>(&mut self, entity: Entity, component: T) {
-        self.commands.push(EcsCommand::InsertComponent {
+        self.queue(EcsCommand::InsertComponent {
             entity,
             insert_fn: Box::new(move |world: &mut hecs::World| {
                 let _ = world.insert_one(entity, component);
@@ -77,7 +102,7 @@ impl CommandBuffer {
 
     /// Queue removing a component from an entity.
     pub fn remove<T: Send + Sync + 'static>(&mut self, entity: Entity) {
-        self.commands.push(EcsCommand::RemoveComponent {
+        self.queue(EcsCommand::RemoveComponent {
             entity,
             remove_fn: Box::new(move |world: &mut hecs::World| {
                 let _ = world.remove_one::<T>(entity);
@@ -89,13 +114,16 @@ impl CommandBuffer {
     /// entity is gone by then.
     #[inline]
     pub fn mark_transform_dirty(&mut self, entity: Entity) {
-        // Not `push`: in release builds that made each command on the stack and
-        // copied it, 2 to 2.5 ns more per moved entity (rustc 1.100.1, x86-64
-        // Linux, 20,000 entities a frame). The benchmark that shows it lands
-        // with #65 as `engine/examples/claw_bench.rs`.
-        self.commands.extend(std::iter::once_with(|| {
-            EcsCommand::MarkTransformDirty(entity)
-        }));
+        // Not `push`, which was slower here (rustc 1.100.1). Run the
+        // `claw_bench` example before changing this.
+        self.moved.extend(Some(entity.to_bits().get()));
+    }
+
+    /// [`Self::mark_transform_dirty`] for each, given as [`Entity::to_bits`].
+    /// Bits that are no entity are dropped. Faster if the iterator knows its
+    /// length, as one over a slice does.
+    pub fn mark_transforms_dirty(&mut self, entities: impl Iterator<Item = u64>) {
+        self.moved.extend(entities);
     }
 
     /// Queue a custom operation.
@@ -103,12 +131,16 @@ impl CommandBuffer {
     where
         F: FnOnce(&mut hecs::World, &mut Resources) + Send + Sync + 'static,
     {
-        self.commands.push(EcsCommand::Custom(Box::new(op)));
+        self.queue(EcsCommand::Custom(Box::new(op)));
     }
 
     /// Apply all buffered commands in the order of the calls, then clear the
     /// buffer.
     pub fn apply(&mut self, world: &mut hecs::World, resources: &mut Resources) {
+        // Taken out, so that a command that panics leaves no marks behind.
+        let mut moved = std::mem::take(&mut self.moved);
+        (self.placed, self.marks) = (0, 0);
+        let mut marked = 0;
         for command in self.commands.drain(..) {
             match command {
                 EcsCommand::Spawn(spawn_fn) => {
@@ -123,29 +155,42 @@ impl CommandBuffer {
                 EcsCommand::RemoveComponent { remove_fn, .. } => {
                     remove_fn(world);
                 }
-                EcsCommand::MarkTransformDirty(entity) => {
-                    super::hierarchy::mark_transform_dirty(world, entity);
+                EcsCommand::MarkMoved { until } => {
+                    mark(world, &moved[marked..until]);
+                    marked = until;
                 }
                 EcsCommand::Custom(op) => {
                     op(world, resources);
                 }
             }
         }
+        mark(world, &moved[marked..]);
+        // Its memory serves the next frame.
+        moved.clear();
+        self.moved = moved;
     }
 
     /// Number of pending commands.
     pub fn len(&self) -> usize {
-        self.commands.len()
+        self.commands.len() - self.marks + self.moved.len()
     }
 
     /// Whether the buffer is empty.
     pub fn is_empty(&self) -> bool {
-        self.commands.is_empty()
+        self.len() == 0
     }
 
     /// Clear without applying.
     pub fn clear(&mut self) {
         self.commands.clear();
+        self.moved.clear();
+        (self.placed, self.marks) = (0, 0);
+    }
+}
+
+fn mark(world: &mut hecs::World, moved: &[u64]) {
+    for entity in moved.iter().filter_map(|bits| Entity::from_bits(*bits)) {
+        super::hierarchy::mark_transform_dirty(world, entity);
     }
 }
 
@@ -253,6 +298,71 @@ mod tests {
 
         let val = world.get::<&i32>(entity).expect("i32 should exist");
         assert_eq!(*val, 20);
+    }
+
+    #[test]
+    fn marks_keep_their_place_between_other_commands() {
+        use crate::engine::ecs::components::TransformDirty;
+        let mut world = World::new();
+        let [a, b, c] = [1, 2, 3].map(|n: i32| world.spawn((n,)));
+        // Says who is marked at this point.
+        let look = |buf: &mut CommandBuffer| {
+            buf.custom(move |w: &mut World, r: &mut Resources| {
+                let is = |e| w.satisfies::<&TransformDirty>(e).unwrap_or(false);
+                let seen = [is(a), is(b), is(c)];
+                r.get_mut::<Vec<[bool; 3]>>().expect("a list").push(seen);
+            });
+        };
+        let mut resources = Resources::new();
+        resources.insert(Vec::<[bool; 3]>::new());
+
+        let mut buf = CommandBuffer::new();
+        look(&mut buf);
+        buf.mark_transform_dirty(a);
+        // The second is no entity.
+        buf.mark_transforms_dirty([b.to_bits().get(), 0].into_iter());
+        look(&mut buf);
+        look(&mut buf);
+        buf.remove::<TransformDirty>(a);
+        buf.despawn(b);
+        buf.mark_transform_dirty(b);
+        buf.mark_transform_dirty(c);
+        assert_eq!(buf.len(), 10);
+        buf.apply(&mut world, &mut resources);
+        assert!(buf.is_empty());
+
+        let seen = resources.get::<Vec<[bool; 3]>>().expect("a list");
+        let ab = [true, true, false];
+        assert_eq!(seen[..], [[false; 3], ab, ab]);
+        let dirty = |w: &World, e| w.satisfies::<&TransformDirty>(e).unwrap_or(false);
+        assert_eq!([a, b, c].map(|e| dirty(&world, e)), [false, false, true]);
+
+        // Nothing is left over for the next round.
+        buf.mark_transform_dirty(a);
+        buf.clear();
+        look(&mut buf);
+        assert_eq!(buf.len(), 1);
+        buf.apply(&mut world, &mut resources);
+        assert!(!dirty(&world, a));
+    }
+
+    #[test]
+    fn a_command_that_panics_leaves_nothing_behind() {
+        use crate::engine::ecs::components::TransformDirty;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let mut world = World::new();
+        let [a, b] = [1, 2].map(|n: i32| world.spawn((n,)));
+        let mut resources = Resources::new();
+        let mut buf = CommandBuffer::new();
+        buf.mark_transform_dirty(a);
+        buf.custom(|_: &mut World, _: &mut Resources| panic!("on purpose"));
+        buf.mark_transform_dirty(b);
+        let run = catch_unwind(AssertUnwindSafe(|| buf.apply(&mut world, &mut resources)));
+        assert!(run.is_err());
+        assert!(buf.is_empty());
+        buf.apply(&mut world, &mut resources);
+        let dirty = [a, b].map(|e| world.satisfies::<&TransformDirty>(e).unwrap_or(false));
+        assert_eq!(dirty, [true, false]);
     }
 
     #[test]
