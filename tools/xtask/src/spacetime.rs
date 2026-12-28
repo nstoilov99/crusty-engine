@@ -11,13 +11,14 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::at;
 use crate::process::{end_tree, stop, wait};
+use crate::project::{root, target_dir};
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -57,7 +58,7 @@ impl Server {
 
     /// `spacetime` with this server's config. `--server` is still needed:
     /// the config's default is not this server.
-    fn cli(&self) -> Command {
+    pub fn cli(&self) -> Command {
         let mut command = Command::new("spacetime");
         command.arg("--config-path").arg(self.config());
         command.stdin(Stdio::null());
@@ -305,6 +306,35 @@ impl Server {
             "spacetime {}: {outcome}\n{stdout}{stderr}",
             args.join(" ")
         ))
+    }
+}
+
+/// A server for one check, on a free port and in a folder of its own, so that
+/// two runs do not meet.
+pub struct Throwaway {
+    pub dir: PathBuf,
+    pub server: Server,
+}
+
+impl Throwaway {
+    pub fn new(check: &str) -> Result<Self, String> {
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .map_err(|e| format!("no free port: {e}"))?
+            .port();
+        let dir = target_dir(root())?.join(format!("{check}-{}", std::process::id()));
+        let server = Server::new(dir.join("server"), port);
+        Ok(Self { dir, server })
+    }
+}
+
+/// However the check ends.
+impl Drop for Throwaway {
+    fn drop(&mut self) {
+        if let Err(e) = self.server.stop() {
+            eprintln!("{e}");
+        }
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 

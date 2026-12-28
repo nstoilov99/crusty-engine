@@ -17,8 +17,9 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
+use crate::collision::Filler;
 use crate::process::{stop, wait};
-use crate::project::{root, target_dir, write_json};
+use crate::project::{build_tool, root, target_dir, write_json};
 use crate::spacetime::{Server, check_cli};
 
 const USAGE: &str = "usage: cargo xtask server-gate [--runs <n>] [--minutes <n>] \
@@ -652,7 +653,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .map_err(at(&lock))?;
     lock.try_lock()
         .map_err(|_| "another server-gate is running on this machine")?;
-    let bots = build_bots(root, &target)?;
+    let programs = Programs {
+        bots: build_tool("net_bots", "net_bots", true)?,
+        filler: Filler::build(true)?,
+    };
 
     let mut plan = Vec::new();
     for run in 1..=args.runs {
@@ -676,7 +680,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     for (name, run, scenario) in plan {
         println!("… {name}, run {run}");
         let folder = dir.join("run");
-        let measured = measure(root, &folder, &bots, &scenario, args.offline);
+        let measured = measure(root, &folder, &programs, &scenario, args.offline);
         let (void, lines) = match &measured {
             Ok(measured) => (void(measured), lines(&scenario, measured)),
             // The others are still worth their time, and must not delete why.
@@ -715,15 +719,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     Ok(passed)
 }
 
-fn build_bots(root: &Path, target: &Path) -> Result<PathBuf, String> {
-    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    command.current_dir(root);
-    command.args(["build", "--release", "-p", "net_bots"]);
-    let status = command.status().map_err(|e| format!("cargo: {e}"))?;
-    match status.success() {
-        true => Ok(target.join(format!("release/net_bots{}", std::env::consts::EXE_SUFFIX))),
-        false => Err(format!("building net_bots failed ({status})")),
-    }
+struct Programs {
+    bots: PathBuf,
+    filler: Filler,
 }
 
 /// The server and the bots of one run. Whatever happens, none stays.
@@ -799,7 +797,7 @@ fn unix_time() -> Duration {
 fn measure(
     root: &Path,
     dir: &Path,
-    bots: &Path,
+    programs: &Programs,
     scenario: &Scenario,
     offline: u32,
 ) -> Result<Measured, String> {
@@ -827,6 +825,8 @@ fn measure(
     };
     run.server
         .publish(&root.join("server/game_module"), DATABASE)?;
+    let url = run.server.url();
+    programs.filler.fill(run.server.cli(), &url, DATABASE)?;
     let extent = EXTENT.to_string();
     let seed = [offline.to_string(), extent.clone()];
     run.server.call(DATABASE, "seed_offline_players", &seed)?;
@@ -845,7 +845,7 @@ fn measure(
             let path = dir.join(format!("bots-{process}.{kind}"));
             fs::File::create(&path).map_err(at(&path))
         };
-        let mut command = Command::new(bots);
+        let mut command = Command::new(&programs.bots);
         let kind = format!("{:?}", scenario.kind).to_lowercase();
         command.args(["--scenario", &kind]);
         command.args(["--bots", &count.to_string(), "--first", &first.to_string()]);

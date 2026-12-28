@@ -87,7 +87,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
-| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) (M17.1) |
+| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
@@ -593,7 +593,7 @@ the harness.
 player noticing a border.
 
 **What it replaces:** one database for the whole world becomes one for each zone, all
-from the same module. The collision compiled into the module becomes a table. The client's
+from the same module. The collision has been in a table since M17.1. The client's
 one connection becomes one to the zone it is in and one to each neighbour it can see
 into. Kept as they are: the movement tick, the three rows of a player, the near ring,
 and a world of one zone, which works as today.
@@ -675,36 +675,8 @@ a border (after M19); zones that split or merge while they run; trade and partie
 zones on several clusters. **Before a server is public**, and not here: the reducers
 for tests that anybody may call, and a limit on the size of a call (M13.3's ledger).
 
-### M17.1 Collision from a table
-
-**Goal:** one module that runs any part of the world.
-
-**Scope:**
-- SpacetimeDB 2.19.0, by the steps in `KNOWLEDGE.md`, in a PR of its own. Done, with the 50 calls
-  at once and their order checked before and after.
-- A private table with the collision of a cell in each row, filled by an owner-only
-  reducer, one cell per call. `build.rs` embeds no collision any more.
-- The last call names the hash of the whole world's collision, which clients compare as today, and
-  the cells this database must have. Each row names the hash it belongs to, so that old and new
-  cells never mix. Until a first set is complete nobody comes in and nothing moves; a later one
-  takes over with the last call, and until then play goes on with the old one.
-- `host`, `server-gate` and `publish.ps1` fill the table by the same code.
-
-**Out of scope:** more than one zone.
-
-**Depends on:** nothing.
-
-**Acceptance:**
-- The WASM parity suite and the live tests pass with collision from the table.
-- Live tests: a fill that stops halfway lets nobody in and drops nobody through the ground, and
-  goes on when repeated; changed collision takes effect in a running module,
-  where nobody stops moving while it is filled; the same again writes
-  no row.
-- A client with other collision than the server's is refused, as today.
-- uniform-250 on one zone holds the M13 bars, before and after shown. The first tick after a
-  publish, which builds the store, is no slower than today's.
-
-**Verify:** live tests; `cargo xtask server-gate uniform-250`.
+**Done:** M17.1 Collision from a table
+([close-out](COMPLETED.md#m171-collision-from-a-table)).
 
 ### M17.2 Many zones
 

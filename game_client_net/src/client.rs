@@ -25,7 +25,7 @@ use spacetimedb_sdk::{
 
 use crate::module_bindings::{
     cast_ability, despawn_npc, dev_damage, dev_teleport, enter_world, ping, run_parity_trace,
-    submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, ConfigTableAccess,
+    submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, Config, ConfigTableAccess,
     DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer,
     OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos,
     PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
@@ -103,6 +103,10 @@ struct Flags {
     /// Replicated rows changed since the last snapshot (plan D3: callbacks
     /// only mark dirty; the cache-diff is the sole spawn/despawn authority).
     cache_dirty: AtomicBool,
+    /// The `config` row changed.
+    config_changed: AtomicBool,
+    /// Why the server refused `enter_world`.
+    refused: Mutex<Option<String>>,
     /// Tombstone evidence observed by row callbacks (contract §3.2).
     tombstones: Mutex<Vec<(u64, u32)>>,
     /// Interpolation samples queued by player/NPC row callbacks (plan D6);
@@ -789,6 +793,10 @@ impl SpacetimeNetClient {
                 .on_delete(move |_, _| f.mark_dirty());
         }
         let f = flags.clone();
+        conn.db
+            .config()
+            .on_update(move |_, _, _| f.config_changed.store(true, Ordering::Release));
+        let f = flags.clone();
         conn.db.tombstone().on_insert(move |_, row| {
             f.push_tombstone(row.entity_id, row.generation);
         });
@@ -804,6 +812,17 @@ impl SpacetimeNetClient {
         conn.db.ping_result().on_update(move |_, _, row| {
             f.push_pong(row.nonce, row.server_time_micros.max(0) as u64);
         });
+    }
+
+    /// M6 D1: refuse to simulate against different geometry. A server without
+    /// any (0) lets nobody in and says so itself.
+    fn other_collision(&self, config: &Config) -> Option<DisconnectReason> {
+        let (server, client) = (
+            config.collision_manifest_hash,
+            self.expected_collision_hash?,
+        );
+        (server != 0 && server != client)
+            .then_some(DisconnectReason::CollisionMismatch { server, client })
     }
 
     /// This client's player, once the server has let it in.
@@ -1002,6 +1021,18 @@ impl NetClient for SpacetimeNetClient {
             }
         }
 
+        // The server may switch to other collision at any time after the check.
+        let checked = matches!(
+            self.state,
+            ConnectionState::EnteringWorld | ConnectionState::InWorld
+        );
+        if checked && self.flags.config_changed.swap(false, Ordering::AcqRel) {
+            let config = conn.db.config().id().find(&0);
+            if let Some(reason) = config.and_then(|c| self.other_collision(&c)) {
+                self.fail(out, reason);
+                return;
+            }
+        }
         match self.state {
             ConnectionState::Connecting => {
                 let identity_ready = self.flags.connected.load(Ordering::Acquire)
@@ -1039,18 +1070,9 @@ impl NetClient for SpacetimeNetClient {
                     );
                     return;
                 }
-                // M6 D1: refuse to simulate against different geometry.
-                if let Some(expected) = self.expected_collision_hash {
-                    if config.collision_manifest_hash != expected {
-                        self.fail(
-                            out,
-                            DisconnectReason::CollisionMismatch {
-                                server: config.collision_manifest_hash,
-                                client: expected,
-                            },
-                        );
-                        return;
-                    }
+                if let Some(reason) = self.other_collision(&config) {
+                    self.fail(out, reason);
+                    return;
                 }
                 // M9 D4: soft stamp — warn-only; protocol version above is
                 // the hard gate.
@@ -1074,7 +1096,18 @@ impl NetClient for SpacetimeNetClient {
                     if !self.limiter.allow() {
                         return;
                     }
-                    if let Err(e) = conn.reducers.enter_world() {
+                    let flags = self.flags.clone();
+                    let sent = conn.reducers.enter_world_then(move |_, result| {
+                        let why = match result {
+                            Ok(Ok(())) => return,
+                            Ok(Err(why)) => why,
+                            Err(e) => e.to_string(),
+                        };
+                        if let Ok(mut refused) = flags.refused.lock() {
+                            *refused = Some(why);
+                        }
+                    });
+                    if let Err(e) = sent {
                         self.fail(
                             out,
                             DisconnectReason::ConnectionLost(format!("enter_world failed: {e}")),
@@ -1082,6 +1115,11 @@ impl NetClient for SpacetimeNetClient {
                         return;
                     }
                     self.enter_world_sent = true;
+                }
+                let refused = self.flags.refused.lock().ok().and_then(|mut r| r.take());
+                if let Some(why) = refused {
+                    self.fail(out, DisconnectReason::EntryRefused(why));
+                    return;
                 }
                 // Wait for OUR session on the own row, not just the row: a
                 // stale row from a previous connection would otherwise trip

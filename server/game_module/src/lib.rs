@@ -7,29 +7,27 @@
 //! These tables ARE the save system — player rows are never deleted on
 //! disconnect.
 
-use game_shared::collision::{manifest_hash, ChunkStore};
+use game_shared::collision::{ChunkStore, CELL_MISSING};
 use game_shared::combat::{
     self, AbilityId, AbilityKind, TargetView, NPC_HP_MAX, PLAYER_HP_MAX, PLAYER_MANA_MAX,
 };
+use game_shared::hash::fnv1a_64;
 use game_shared::motion::broadphase::Broadphase;
 use game_shared::motion::combat::{
     hitscan, projectile_step, HitKind, Projectile as SimProjectile, SweepOutcome,
 };
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
-use game_shared::net::schema::{accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS};
+use game_shared::net::schema::{
+    accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS, WORLD_SCENE,
+};
 use game_shared::world_grid::cell_id_from_position;
 use glam::Vec3;
 use spacetimedb::{
     reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Table,
 };
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-
-/// Cooked greybox collision embedded at build time (M6 D1, `build.rs`).
-mod collision_registry {
-    include!(concat!(env!("OUT_DIR"), "/collision_registry.rs"));
-}
 
 /// The server's part of the Claw scripts in `content/scripts` (`build.rs`).
 #[cfg(feature = "claw")]
@@ -38,35 +36,39 @@ mod scripts {
     include!(concat!(env!("OUT_DIR"), "/claw_scripts.rs"));
 }
 
-/// World collision, built lazily on first use and kept for the lifetime of
-/// the module instance. `None` = embedded data failed validation; callers
-/// must skip simulation (with a log) instead of panicking every transaction.
-static COLLISION: OnceLock<Option<ChunkStore>> = OnceLock::new();
+/// The store of the last set that was asked for, by the cells it is made of,
+/// or `None` if they cannot be built: that would fail again in every tick. A
+/// store that a rolled back transaction left here does no harm, because only
+/// the set in the database says which cells are in use.
+static STORE: Mutex<Option<(Vec<u64>, Option<Arc<ChunkStore>>)>> = Mutex::new(None);
 
-fn collision_store() -> Option<&'static ChunkStore> {
-    COLLISION
-        .get_or_init(|| {
-            // Cold-load cost (bytes → ChunkStore incl. BVH build) shows up in
-            // the module log via the console timer (M6 pkg 5 perf gate).
-            let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("collision_store_cold_build");
-            let mut store = ChunkStore::new();
-            for bytes in collision_registry::COLLISION_CHUNKS {
-                if let Err(e) = store.insert_chunk(bytes) {
-                    log::error!("embedded collision chunk rejected: {e}");
-                    return None;
-                }
-            }
-            log::info!(
-                "collision store built: {} chunks, {} embedded bytes",
-                store.len(),
-                collision_registry::COLLISION_CHUNKS
-                    .iter()
-                    .map(|c| c.len())
-                    .sum::<usize>()
-            );
-            Some(store)
-        })
-        .as_ref()
+/// The world's collision, or `None` until a first set is complete. Then nobody
+/// comes in and nothing moves.
+fn collision_store(ctx: &ReducerContext) -> Option<Arc<ChunkStore>> {
+    let set = ctx.db.collision_set().id().find(0)?;
+    let mut kept = STORE.lock().ok()?;
+    if let Some((cells, store)) = &*kept {
+        if *cells == set.cells {
+            return store.clone();
+        }
+    }
+    let store = build_store(ctx, &set.cells)
+        .map_err(|e| log::error!("the collision in use cannot be built: {e}"))
+        .ok()
+        .map(Arc::new);
+    *kept = Some((set.cells, store.clone()));
+    store
+}
+
+fn build_store(ctx: &ReducerContext, cells: &[u64]) -> Result<ChunkStore, String> {
+    let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("collision_store_cold_build");
+    let store = ChunkStore::from_cells(cells.iter().map(|hash| {
+        let cell = ctx.db.collision_cell().content_hash().find(hash);
+        cell.map(|cell| cell.bytes)
+            .ok_or_else(|| format!("{CELL_MISSING}: {hash:016x}"))
+    }))?;
+    log::info!("collision store built: {} cells", store.len());
+    Ok(store)
 }
 
 /// 10 Hz: NPC sample spacing must stay well under the client's ~150 ms
@@ -116,10 +118,6 @@ const COARSE_KIND_NPC: u32 = 1;
 /// `build.rs`. Advisory only — `PROTOCOL_VERSION` stays the hard gate.
 const BUILD_ID: &str = env!("GIT_HASH");
 
-/// The world this module simulates (M9.6). Announced via `Config` so
-/// clients load the matching scene instead of hardcoding one.
-const WORLD_SCENE: &str = "scenes/greybox.scene";
-
 // ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
@@ -132,9 +130,10 @@ pub struct Config {
     id: u32, // always 0
     protocol_version: u32,
     realm_id: u32,
-    /// FNV-1a 64 of the embedded collision manifest (M6 D1). Clients compare
-    /// against their local manifest at connect; mismatch = refuse, since the
-    /// two sides would simulate against different geometry.
+    /// FNV-1a 64 of the manifest of the collision in use (M6 D1), 0 before the
+    /// first. Clients compare against their local manifest at connect;
+    /// mismatch = refuse, since the two sides would simulate against different
+    /// geometry.
     collision_manifest_hash: u64,
     /// Soft build stamp (M9 D4): mismatch is a client-side warning, never a
     /// refusal. Kept current by `set_build_id` (init only runs on the first
@@ -152,6 +151,26 @@ pub struct ModuleOwner {
     #[primary_key]
     id: u32, // always 0
     identity: Identity,
+}
+
+/// The collision of one cell of the world: the bytes of its `.ccol` file, by
+/// their hash. A cell that stays the same is so the same row in every set.
+#[table(accessor = collision_cell)]
+pub struct CollisionCell {
+    #[primary_key]
+    content_hash: u64,
+    bytes: Vec<u8>,
+}
+
+/// Which cells are in use. There is no row until a first set is complete.
+#[table(accessor = collision_set)]
+pub struct CollisionSet {
+    #[primary_key]
+    id: u32, // always 0
+    /// Of the whole world, also where a database has only a part of it.
+    world_hash: u64,
+    /// Their content hashes, sorted.
+    cells: Vec<u64>,
 }
 
 /// Singleton ID source (contract §1.2): one monotonic namespace for all
@@ -596,7 +615,7 @@ pub fn init(ctx: &ReducerContext) {
         id: 0,
         protocol_version: PROTOCOL_VERSION,
         realm_id: REALM_ID,
-        collision_manifest_hash: manifest_hash(collision_registry::COLLISION_MANIFEST),
+        collision_manifest_hash: 0,
         build_id: BUILD_ID.to_string(),
         world_scene: WORLD_SCENE.to_string(),
     });
@@ -656,6 +675,76 @@ pub fn set_build_id(ctx: &ReducerContext) -> Result<(), String> {
     Ok(())
 }
 
+/// Stores one cell, the bytes of its `.ccol` file, for a later
+/// [`use_collision`]. Owner-only. One that is there already writes nothing.
+#[reducer]
+pub fn put_collision(ctx: &ReducerContext, bytes: Vec<u8>) -> Result<(), String> {
+    require_owner(ctx)?;
+    let content_hash = fnv1a_64(&bytes);
+    let table = ctx.db.collision_cell();
+    if table.content_hash().find(content_hash).is_none() {
+        table.insert(CollisionCell {
+            content_hash,
+            bytes,
+        });
+    }
+    Ok(())
+}
+
+/// Switches to the collision made of these cells and deletes all others.
+/// Owner-only. Fails if one is missing or cannot be built, and then the old
+/// collision stays in use. What is in use already writes nothing.
+///
+/// Nobody who rests has to be woken: a client that sees another hash leaves,
+/// and whoever comes in settles on the ground of then.
+#[reducer]
+pub fn use_collision(ctx: &ReducerContext, world_hash: u64, cells: Vec<u64>) -> Result<(), String> {
+    require_owner(ctx)?;
+    if world_hash == 0 {
+        return Err("0 stands for no collision".into());
+    }
+    let mut cells = cells;
+    cells.sort_unstable();
+    let old = ctx.db.collision_set().id().find(0);
+    let same_cells = old.as_ref().is_some_and(|old| old.cells == cells);
+    if same_cells && collision_store(ctx).is_none() {
+        return Err("this collision is in use and cannot be built".into());
+    }
+    if !same_cells {
+        // Before anything is written, and kept for the next tick.
+        let store = Arc::new(build_store(ctx, &cells)?);
+        let table = ctx.db.collision_cell();
+        let stored: Vec<u64> = table.iter().map(|cell| cell.content_hash).collect();
+        for hash in stored {
+            if cells.binary_search(&hash).is_err() {
+                table.content_hash().delete(hash);
+            }
+        }
+        if let Ok(mut kept) = STORE.lock() {
+            *kept = Some((cells.clone(), Some(store)));
+        }
+    }
+    let set = CollisionSet {
+        id: 0,
+        world_hash,
+        cells,
+    };
+    match old {
+        None => drop(ctx.db.collision_set().insert(set)),
+        Some(old) if !same_cells || old.world_hash != world_hash => {
+            ctx.db.collision_set().id().update(set);
+        }
+        Some(_) => {}
+    }
+    let mut cfg = ctx.db.config().id().find(0).ok_or("config row missing")?;
+    if cfg.collision_manifest_hash != world_hash {
+        cfg.collision_manifest_hash = world_hash;
+        ctx.db.config().id().update(cfg);
+        log::info!("collision {world_hash:016x} is in use");
+    }
+    Ok(())
+}
+
 /// Creates the account on first sight (contract §4.2). Does NOT create the
 /// player row or install a session — that is `enter_world` (Package 3).
 #[reducer(client_connected)]
@@ -700,6 +789,8 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
     let conn = ctx
         .connection_id()
         .ok_or("enter_world requires a client connection")?;
+    // The client shows this text.
+    collision_store(ctx).ok_or("this server has no collision yet, its publisher has to finish")?;
     let account = ctx
         .db
         .account()
@@ -1230,6 +1321,7 @@ pub fn cast_ability(
     if caster.session.is_none() || caster.session != ctx.connection_id() {
         return Err("not the active session".into());
     }
+    let store = collision_store(ctx).ok_or("collision unavailable")?;
     let own = ctx.db.own_player().entity_id().find(caster.entity_id);
     let mut own = own.ok_or("own row missing")?;
     let now = now_micros(ctx);
@@ -1264,8 +1356,7 @@ pub fn cast_ability(
         if caster_pos.distance(t.pos) > def.range_m {
             return Err(cast_err(combat::CastError::OutOfRange));
         }
-        let store = collision_store().ok_or("collision unavailable")?;
-        if !line_of_sight(store, caster_pos, t.pos) {
+        if !line_of_sight(&store, caster_pos, t.pos) {
             return Err(cast_err(combat::CastError::NoLineOfSight));
         }
     }
@@ -1292,8 +1383,7 @@ pub fn cast_ability(
     match def.kind {
         AbilityKind::Strike => {
             let t = target.as_ref().expect("target_legal enforced presence");
-            let store = collision_store().ok_or("collision unavailable")?;
-            if !hits_target(&MotionConfig::default(), store, caster_pos, t) {
+            if !hits_target(&MotionConfig::default(), &store, caster_pos, t) {
                 return Err(cast_err(combat::CastError::NoLineOfSight));
             }
             own.mana -= def.mana_cost;
@@ -1451,6 +1541,9 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
         ctx.db.tombstone().entity_id().delete(id);
     }
 
+    if collision_store(ctx).is_none() {
+        return Ok(()); // nothing moves
+    }
     // NPC wander: deterministic bounded walk around the spawn point.
     // Seeding here (not in `init`) is idempotent across incremental
     // publishes of an already-initialized database.
@@ -1533,9 +1626,10 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     // is asked first whether anybody is online.
     let _watch = (ctx.db.held_intent().count() > 0)
         .then(|| spacetimedb::log_stopwatch::LogStopwatch::new("move_tick"));
-    let Some(store) = collision_store() else {
-        return Ok(()); // load failure already logged; never panic per tick
+    let Some(store) = collision_store(ctx) else {
+        return Ok(()); // nothing moves; never panic per tick
     };
+    let store = &*store;
     let cfg = MotionConfig::default();
     let now = now_micros(ctx);
 
@@ -1768,17 +1862,17 @@ pub struct ParityResult {
 }
 
 /// Dev/test reducer (M6 D5): replays a named embedded motion trace against
-/// the embedded collision — actual-WASM parity. `replay` errors (which fail
+/// the collision in use — actual-WASM parity. `replay` errors (which fail
 /// the reducer) if any step diverges from the natively recorded expected
 /// positions by more than `TRACE_TOLERANCE`; success records the outcome in
 /// `parity_result` for the native harness to cross-check.
 #[reducer]
 pub fn run_parity_trace(ctx: &ReducerContext, trace_id: String) -> Result<(), String> {
-    let store = collision_store().ok_or("embedded collision failed to load")?;
+    let store = collision_store(ctx).ok_or("collision unavailable")?;
     let trace = motion::trace::load_embedded(&trace_id)?;
     let report = {
         let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("parity_trace_replay");
-        trace.replay(store)?
+        trace.replay(&store)?
     };
     log::info!(
         "parity trace {trace_id:?}: {} steps, end {:?}, max err {:.6}",

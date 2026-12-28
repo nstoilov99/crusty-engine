@@ -18,15 +18,18 @@
 
 mod report;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use game_client_net::prediction::Prediction;
 use game_client_net::SpacetimeNetClient;
-use game_shared::collision::{manifest_hash, ChunkStore};
+use game_shared::collision::cooked::CookedWorld;
+use game_shared::collision::ChunkStore;
 use game_shared::motion::MOVE_DT;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
+use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};
 
 use report::{input_slots, Report, Window, INPUT_INTERVAL};
@@ -49,10 +52,7 @@ const PACE: f32 = 6.0;
 /// A bot that is this close to where it was put has arrived there.
 const ARRIVED: f32 = 2.0;
 
-const COLLISION: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../content/collision/greybox"
-);
+const CONTENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
 
 /// An answer to a ping counts until the client sends the next one.
 const LAST_ANSWERS: Duration = Duration::from_secs(3);
@@ -87,10 +87,8 @@ struct Args {
 
 /// The cooked greybox, and the hash of its manifest.
 fn load_collision() -> Result<(Arc<ChunkStore>, u64), String> {
-    let fail = |e: std::io::Error| format!("{COLLISION}: {e}");
-    let manifest = std::fs::read(format!("{COLLISION}/manifest.ron")).map_err(fail)?;
-    let store = ChunkStore::from_dir(COLLISION.as_ref())?;
-    Ok((Arc::new(store), manifest_hash(&manifest)))
+    let world = CookedWorld::read(&Path::new(CONTENT).join(WORLD_COLLISION))?;
+    Ok((Arc::new(world.store()?), world.hash))
 }
 
 fn parse_args() -> Result<Args, String> {

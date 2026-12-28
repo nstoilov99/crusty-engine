@@ -524,7 +524,10 @@ cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
 
 - Also available as an editor menu action. Export scripts cook every scene
   before packing.
-- Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`.
+- Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`. A server has its own copy in
+  a table: run `cargo xtask host` again after cooking.
+- **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
+  with it shows no error: its players hover there and fall for ever.
 - **Staleness**: manifest stores `scene_hash` (fnv1a of scene bytes),
   `format_version`, `cooker_hash`; the cooker skips when all match. The hash
   does not cover referenced mesh assets — after editing a mesh, use `--force`.
@@ -1631,6 +1634,15 @@ pub struct EntityRef {
   another beside it, `--wipe` deletes the database. It prints the command to
   join and the one that shows the log. The data is in `.spacetime/<port>` in
   the checkout; removing a worktree removes it.
+- **A server has no collision until it is given some** (M17.1), and until then it lets
+  nobody in: the client prints `EntryRefused`. `host`, `server-gate` and `publish.ps1` give it
+  some after the publish. After a `spacetime publish` by hand:
+  `cargo xtask fill-collision --server <address or name> --module <name>`. It needs the login that
+  published the database.
+- **New collision takes effect at once,** without a publish. A game client that has other
+  collision leaves then, so give players the new build first.
+- **A module from before M17.1 cannot follow a newer one** in the same database. SpacetimeDB refuses
+  to remove a table that has rows, so it needs another name or `--wipe`.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
 - **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
@@ -1690,7 +1702,8 @@ pub struct EntityRef {
 - **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
   queued or held. Code that moves a player or the ground under one must say so:
   set `grounded` to false, give a velocity, or reset the row with
-  `stop_and_settle`, which allows a second to settle.
+  `stop_and_settle`, which allows a second to settle. New collision wakes nobody:
+  clients leave when it changes, and settle when they come back.
 
 ## Replication Cost Gotchas (M13.3)
 

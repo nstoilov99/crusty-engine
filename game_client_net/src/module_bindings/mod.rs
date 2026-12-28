@@ -15,6 +15,8 @@ pub mod active_cast_type;
 pub mod cast_ability_reducer;
 pub mod clock_table;
 pub mod clock_type;
+pub mod collision_cell_type;
+pub mod collision_set_type;
 pub mod config_table;
 pub mod config_type;
 pub mod despawn_npc_reducer;
@@ -45,6 +47,7 @@ pub mod player_table;
 pub mod player_type;
 pub mod projectile_table;
 pub mod projectile_type;
+pub mod put_collision_reducer;
 pub mod run_parity_trace_reducer;
 pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
@@ -52,6 +55,7 @@ pub mod submit_inputs_reducer;
 pub mod tick_timer_type;
 pub mod tombstone_table;
 pub mod tombstone_type;
+pub mod use_collision_reducer;
 
 pub use ability_cooldown_table::*;
 pub use ability_cooldown_type::AbilityCooldown;
@@ -62,6 +66,8 @@ pub use active_cast_type::ActiveCast;
 pub use cast_ability_reducer::cast_ability;
 pub use clock_table::*;
 pub use clock_type::Clock;
+pub use collision_cell_type::CollisionCell;
+pub use collision_set_type::CollisionSet;
 pub use config_table::*;
 pub use config_type::Config;
 pub use despawn_npc_reducer::despawn_npc;
@@ -92,6 +98,7 @@ pub use player_table::*;
 pub use player_type::Player;
 pub use projectile_table::*;
 pub use projectile_type::Projectile;
+pub use put_collision_reducer::put_collision;
 pub use run_parity_trace_reducer::run_parity_trace;
 pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
@@ -99,6 +106,7 @@ pub use submit_inputs_reducer::submit_inputs;
 pub use tick_timer_type::TickTimer;
 pub use tombstone_table::*;
 pub use tombstone_type::Tombstone;
+pub use use_collision_reducer::use_collision;
 
 #[derive(Clone, PartialEq, Debug)]
 
@@ -128,6 +136,9 @@ pub enum Reducer {
     Ping {
         nonce: u64,
     },
+    PutCollision {
+        bytes: Vec<u8>,
+    },
     RunParityTrace {
         trace_id: String,
     },
@@ -139,6 +150,10 @@ pub enum Reducer {
     SubmitInputs {
         epoch: u32,
         inputs: Vec<InputSample>,
+    },
+    UseCollision {
+        world_hash: u64,
+        cells: Vec<u64>,
     },
 }
 
@@ -155,10 +170,12 @@ impl __sdk::Reducer for Reducer {
             Reducer::DevTeleport { .. } => "dev_teleport",
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
+            Reducer::PutCollision { .. } => "put_collision",
             Reducer::RunParityTrace { .. } => "run_parity_trace",
             Reducer::SeedOfflinePlayers { .. } => "seed_offline_players",
             Reducer::SetBuildId => "set_build_id",
             Reducer::SubmitInputs { .. } => "submit_inputs",
+            Reducer::UseCollision { .. } => "use_collision",
             _ => unreachable!(),
         }
     }
@@ -194,6 +211,11 @@ impl __sdk::Reducer for Reducer {
             Reducer::Ping { nonce } => __sats::bsatn::to_vec(&ping_reducer::PingArgs {
                 nonce: nonce.clone(),
             }),
+            Reducer::PutCollision { bytes } => {
+                __sats::bsatn::to_vec(&put_collision_reducer::PutCollisionArgs {
+                    bytes: bytes.clone(),
+                })
+            }
             Reducer::RunParityTrace { trace_id } => {
                 __sats::bsatn::to_vec(&run_parity_trace_reducer::RunParityTraceArgs {
                     trace_id: trace_id.clone(),
@@ -210,6 +232,12 @@ impl __sdk::Reducer for Reducer {
                 __sats::bsatn::to_vec(&submit_inputs_reducer::SubmitInputsArgs {
                     epoch: epoch.clone(),
                     inputs: inputs.clone(),
+                })
+            }
+            Reducer::UseCollision { world_hash, cells } => {
+                __sats::bsatn::to_vec(&use_collision_reducer::UseCollisionArgs {
+                    world_hash: world_hash.clone(),
+                    cells: cells.clone(),
                 })
             }
             _ => unreachable!(),
