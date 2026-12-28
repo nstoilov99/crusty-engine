@@ -5,7 +5,7 @@
 //! and per-editor save/dirty state key off it.
 //!
 //! The variants historically named individual secondary-window kinds; some
-//! (Hierarchy, Inspector, AssetBrowser, Console, Profiler, InputSettings)
+//! (Hierarchy, Inspector, AssetBrowser, Console, Profiler)
 //! were only ever meaningful as OS windows and are now unused. Kept for the
 //! `EditorAction` payload's stable shape.
 
@@ -23,7 +23,6 @@ pub enum SecondaryWindowKind {
     AssetBrowser,
     Console,
     Profiler,
-    InputSettings,
     InputAction,
     InputContext,
     /// A plugin-contributed panel (Task 39.8 D6), keyed by panel id.
@@ -46,7 +45,6 @@ impl SecondaryWindowKind {
             | Self::AssetBrowser
             | Self::Console
             | Self::Profiler
-            | Self::InputSettings
             | Self::Plugin => None,
         }
     }

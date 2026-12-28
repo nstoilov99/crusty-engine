@@ -27,7 +27,6 @@ pub enum EditorTab {
     /// Performance profiler
     Profiler,
     /// Input settings / action map editor
-    InputSettings,
     /// Per-file mesh editor (keyed by content-relative mesh path)
     MeshEditor(String),
     /// Per-file node graph editor (keyed by content-relative graph path)
@@ -65,7 +64,6 @@ impl EditorTab {
             EditorTab::AssetBrowser => "Assets".to_string(),
             EditorTab::Console => "Console".to_string(),
             EditorTab::Profiler => "Profiler".to_string(),
-            EditorTab::InputSettings => "Input Settings".to_string(),
             EditorTab::MeshEditor(key) => {
                 let name = std::path::Path::new(key)
                     .file_name()
@@ -133,7 +131,6 @@ impl EditorTab {
             EditorTab::AssetBrowser => "tab_assets".to_string(),
             EditorTab::Console => "tab_console".to_string(),
             EditorTab::Profiler => "tab_profiler".to_string(),
-            EditorTab::InputSettings => "tab_input_settings".to_string(),
             EditorTab::MeshEditor(key) => format!("tab_mesh_{}", key),
             EditorTab::GraphEditor(key) => format!("tab_graph_{}", key),
             EditorTab::CurveEditor(key) => format!("tab_curve_{}", key),
@@ -158,7 +155,6 @@ impl EditorTab {
             EditorTab::AssetBrowser => Some((K::AssetBrowser, String::new())),
             EditorTab::Console => Some((K::Console, String::new())),
             EditorTab::Profiler => Some((K::Profiler, String::new())),
-            EditorTab::InputSettings => Some((K::InputSettings, String::new())),
             EditorTab::MeshEditor(key) => Some((K::Mesh, key.clone())),
             EditorTab::GraphEditor(key) => Some((K::Graph, key.clone())),
             EditorTab::CurveEditor(key) => Some((K::Curve, key.clone())),
@@ -182,7 +178,6 @@ impl EditorTab {
             K::AssetBrowser => EditorTab::AssetBrowser,
             K::Console => EditorTab::Console,
             K::Profiler => EditorTab::Profiler,
-            K::InputSettings => EditorTab::InputSettings,
             K::Mesh => EditorTab::MeshEditor(key),
             K::Graph => EditorTab::GraphEditor(key),
             K::Curve => EditorTab::CurveEditor(key),

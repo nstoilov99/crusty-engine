@@ -1,36 +1,53 @@
-//! Editor panel state + label helpers for the Enhanced Input action set.
-//!
-//! Holds an editable working copy of the InputActionSet. Changes are applied
-//! back to the InputSubsystem when the user clicks "Apply".
-//!
-//! The old rendering fns were removed; the crusty analog lives in
-//! `input_editors_crusty`. Small label helpers and enum-variant tables that
-//! the crusty code re-uses are kept here as `pub(crate)` items.
+//! The state of Project Settings ▸ Input, and the labels and tables of enum
+//! variants that all input editors share. `input_editors_crusty` draws them.
 
 use crate::engine::input::action::{
     GamepadAxisType, GamepadButton, InputSource, KeyCode, MouseAxisType, MouseButton,
 };
 use crate::engine::input::enhanced_action::InputActionSet;
+use crate::engine::input::enhanced_serialization::{default_action_set_path, save_action_set};
 use crate::engine::input::modifier::{CurveType, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
 
-/// Editor panel for enhanced input settings.
-#[derive(Default)]
-pub struct InputSettingsPanel {
-    pub(crate) working_copy: Option<InputActionSet>,
-    pub(crate) pending_apply: Option<InputActionSet>,
-    pub(crate) status_message: Option<(String, f64)>,
+/// The project's input actions and mapping contexts. Like the rest of Project
+/// Settings, they are used once they are saved.
+pub struct InputPage {
+    pub(crate) edited: InputActionSet,
+    saved: InputActionSet,
+    to_apply: bool,
 }
 
-impl InputSettingsPanel {
-    pub fn new() -> Self {
-        Self::default()
+impl InputPage {
+    /// `saved` is what the project's file says.
+    pub fn new(saved: InputActionSet) -> Self {
+        Self {
+            edited: saved.clone(),
+            saved,
+            to_apply: false,
+        }
     }
 
-    /// Take the pending apply. Caller writes it back to the InputSubsystem.
-    pub fn take_pending_apply(&mut self) -> Option<InputActionSet> {
-        self.pending_apply.take()
+    pub fn dirty(&self) -> bool {
+        self.edited != self.saved
+    }
+
+    pub(crate) fn revert(&mut self) {
+        self.edited = self.saved.clone();
+    }
+
+    pub(crate) fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.dirty() {
+            save_action_set(&self.edited, &default_action_set_path())?;
+            self.saved = self.edited.clone();
+            self.to_apply = true;
+        }
+        Ok(())
+    }
+
+    /// The set after a save, once: the caller gives it to the running game.
+    pub fn take_saved(&mut self) -> Option<InputActionSet> {
+        std::mem::take(&mut self.to_apply).then(|| self.saved.clone())
     }
 }
 

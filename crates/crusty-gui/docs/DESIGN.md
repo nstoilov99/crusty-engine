@@ -120,7 +120,7 @@ Unavailable items disable, never hide.
 
 One settings-window shell, two documents, told apart only by the title-bar scope chip:
 - **Editor Preferences** — user-local `editor_prefs.ron`; applies live, autosaves (no OK/Apply).
-- **Project Settings** — checked-in `project.ron`; dirties the project, saves with ⌘S.
+- **Project Settings** — checked-in `project.ron`; dirties the project, saves with ⌘S. Its Input page is saved with it, in `config/input_actions.ron`.
 
 Anatomy: 36px title bar (title + scope chip + search ⌘F) · 158px flat sidebar (categories,
 current = `selection.fill`) · content = 26px E2 section bars + 28px rows (170px label column

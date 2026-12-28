@@ -159,7 +159,7 @@ pub use hierarchy_panel::*;
 pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
 pub use input_action_editor::{InputActionEditor, InputActionEditorState};
 pub use input_context_editor::{InputContextEditor, InputContextEditorState};
-pub use input_settings_panel::InputSettingsPanel;
+pub use input_settings_panel::InputPage;
 pub use inspector_panel::*;
 pub use menu_bar::*;
 pub use new_entity::NewEntity;

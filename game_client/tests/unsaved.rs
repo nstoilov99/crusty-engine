@@ -631,3 +631,35 @@ fn a_move_that_play_cuts_short_can_be_undone() {
     ];
     run(&dir, &steps);
 }
+
+/// The project's input actions are saved with Project Settings, and the link in
+/// the editor of an input action leads to them.
+#[test]
+fn the_input_page_is_saved_with_the_project_settings() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-input", &["Shoot.inputaction"]);
+    // Save is there while something is unsaved.
+    let saved = r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#;
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("Shoot")"#,
+        r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+        r#"Click(widget: "dock/ia:content|Shoot.inputaction/Project Input…")"#,
+        r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
+        r#"AssertWidget(widget: "Project Settings/Revert", enabled: false)"#,
+        saved,
+        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"Click(widget: "Project Settings/Revert")"#,
+        saved,
+        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/Save")"#,
+        saved,
+    ];
+    run(&dir, &steps);
+    let file = std::fs::read_to_string(dir.join("config/input_actions.ron"));
+    assert!(file.expect("saved").contains("new_action_"));
+    assert!(!dir.join("project.ron").exists(), "only what changed");
+}

@@ -1,9 +1,8 @@
-//! Input settings / input action / mapping context editors rendered with
-//! crusty-gui (Phase 16 port).
+//! Project Settings ▸ Input and the input action and mapping context editors,
+//! drawn with crusty-gui.
 //!
-//! Reads/writes the input editor state structs from `input_action_editor` / `input_context_editor` / `input_settings_panel`
-//! (`InputSettingsPanel`, `InputActionEditorState`, `InputContextEditorState`);
-//! shared labels/variant tables come from `input_settings_panel`.
+//! Their state is in `input_settings_panel` (with the labels and tables they
+//! share), `input_action_editor` and `input_context_editor`.
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -16,14 +15,13 @@ use crusty_gui::widgets::{
 
 use super::input_action_editor::{InputActionEditor, InputActionEditorState};
 use super::input_context_editor::{InputContextEditor, InputContextEditorState};
-use super::input_settings_panel::{self as isp, InputSettingsPanel};
+use super::input_settings_panel::{self as isp, InputPage};
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
 };
 use crate::engine::input::enhanced_defaults::default_action_set;
-use crate::engine::input::enhanced_serialization;
 use crate::engine::input::modifier::{CurveType, DeadZoneKind, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -206,116 +204,36 @@ fn drag_u32(ui: &mut Ui, v: &mut u32, prefix: &str) {
     *v = f.round().max(0.0) as u32;
 }
 
-// ── Input Settings dock panel ───────────────────────────────────────────────
+// ── Project Settings ▸ Input ────────────────────────────────────────────────
 
-/// Draw the Input Settings panel into the dock tab's content rect.
-pub fn input_settings_panel(
-    ui: &mut Ui,
-    tab_rect: Rect,
-    panel: &mut InputSettingsPanel,
-    resource_set: Option<&InputActionSet>,
-) {
-    let rect = tab_rect;
-    let style = ui.style();
-    let opts = UiOptions {
-        padding: Vec2::new(6.0, 4.0),
-        spacing: style.spacing.item,
-    };
-    ui.run_at(
-        rect,
-        Direction::TopDown,
-        Id::new("engine_input_settings"),
-        opts,
-        |ui| settings_contents(ui, panel, resource_set),
-    );
-}
-
-fn settings_contents(
-    ui: &mut Ui,
-    panel: &mut InputSettingsPanel,
-    resource_set: Option<&InputActionSet>,
-) {
-    if panel.working_copy.is_none() {
-        panel.working_copy = resource_set.cloned();
-    }
-
-    let style = ui.style();
-    Label::new("Input Settings")
-        .size(style.fonts.title)
-        .show(ui);
-    ui.separator();
-
-    // Toolbar
-    let (apply, save, reload, reset) = ui.horizontal(|ui| {
-        (
-            Button::new("Apply").show(ui).clicked,
-            Button::new("Save to File").show(ui).clicked,
-            Button::new("Reload from Resource").show(ui).clicked,
-            Button::new("Reset to Defaults").show(ui).clicked,
-        )
+/// The rows of the page. The window saves it, with its other pages.
+pub(super) fn input_page(ui: &mut Ui, page: &mut InputPage) {
+    let spacing = ui.style().spacing.item;
+    ui.add_space(spacing);
+    ui.horizontal(|ui| {
+        let revert = Button::new("Revert")
+            .enabled(page.dirty())
+            .tooltip("Back to the bindings as they are saved");
+        if revert.show(ui).clicked {
+            page.revert();
+        }
+        let reset = Button::new("Reset to Defaults")
+            .tooltip("The bindings the engine comes with. Nothing is saved yet");
+        if reset.show(ui).clicked {
+            page.edited = default_action_set();
+        }
     });
-    let now = ui.ctx().time();
-    if apply {
-        if let Some(set) = &panel.working_copy {
-            panel.pending_apply = Some(set.clone());
-            panel.status_message = Some(("Applied to runtime".to_string(), now));
-        }
-    }
-    if save {
-        if let Some(set) = &panel.working_copy {
-            let path = enhanced_serialization::default_action_set_path();
-            let msg = match enhanced_serialization::save_action_set(set, &path) {
-                Ok(()) => format!("Saved to {}", path.display()),
-                Err(e) => format!("Save failed: {e}"),
-            };
-            panel.status_message = Some((msg, now));
-        }
-    }
-    if reload {
-        panel.working_copy = resource_set.cloned();
-        panel.status_message = Some(("Reloaded from runtime resource".to_string(), now));
-    }
-    if reset {
-        panel.working_copy = Some(default_action_set());
-        panel.status_message = Some(("Reset to defaults (click Apply to use)".to_string(), now));
-    }
-
-    // Status message (fades after 3s)
-    let mut clear_status = false;
-    if let Some((msg, time)) = &panel.status_message {
-        if now - time < 3.0 {
-            Label::new(msg.as_str())
-                .size(style.fonts.small)
-                .color(style.palette.text_secondary)
-                .show(ui);
-        } else {
-            clear_status = true;
-        }
-    }
-    if clear_status {
-        panel.status_message = None;
-    }
-
-    ui.separator();
-
-    let Some(set) = panel.working_copy.as_mut() else {
-        Label::new("No InputActionSet available.").show(ui);
-        return;
-    };
-
-    let h = ui.available_size().y;
-    ScrollArea::new(h).auto_shrink(false).show(ui, |ui| {
-        let title = ui.style().fonts.title;
-        CollapsingHeader::new("Actions")
-            .default_open(true)
-            .text_size(title)
-            .show(ui, |ui| actions_section(ui, set));
-        ui.add_space(8.0);
-        CollapsingHeader::new("Mapping Contexts")
-            .default_open(true)
-            .text_size(title)
-            .show(ui, |ui| contexts_section(ui, set));
-    });
+    ui.add_space(spacing);
+    let title = ui.style().fonts.title;
+    CollapsingHeader::new("Actions")
+        .default_open(true)
+        .text_size(title)
+        .show(ui, |ui| actions_section(ui, &mut page.edited));
+    ui.add_space(spacing);
+    CollapsingHeader::new("Mapping Contexts")
+        .default_open(true)
+        .text_size(title)
+        .show(ui, |ui| contexts_section(ui, &mut page.edited));
 }
 
 fn actions_section(ui: &mut Ui, set: &mut InputActionSet) {
@@ -873,21 +791,31 @@ fn trigger_params(ui: &mut Ui, trigger: &mut InputTrigger) {
 
 // ── Shared toolbar / status bar for the per-asset editors ──────────────────
 
+/// What was clicked in an [`editor_toolbar`].
+struct ToolbarClicks {
+    save: bool,
+    project_input: bool,
+}
+
 /// Save button + unsaved marker + right-aligned fading status. Returns
 /// whether Save was clicked.
-fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) -> bool {
+fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) -> ToolbarClicks {
     let style = ui.style();
     let now = ui.ctx().time();
     let row_top = ui.cursor();
     let right = ui.available().max.x;
 
-    let save_clicked = ui.horizontal(|ui| {
+    let clicks = ui.horizontal(|ui| {
         let btn = if dirty {
             Button::new("Save").primary()
         } else {
             Button::new("Save")
         };
-        let clicked = btn.show(ui).clicked;
+        let save = btn.show(ui).clicked;
+        let project_input = Button::new("Project Input…")
+            .ghost()
+            .tooltip("Open Project Settings at Input: the project's own actions and contexts");
+        let project_input = project_input.show(ui).clicked;
         if dirty {
             let warning_color = super::theme::Palette::invariant_status().warning;
             row_label(
@@ -897,7 +825,10 @@ fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) 
                 warning_color,
             );
         }
-        clicked
+        ToolbarClicks {
+            save,
+            project_input,
+        }
     });
 
     let mut clear = false;
@@ -921,7 +852,7 @@ fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) 
     if clear {
         *status = None;
     }
-    save_clicked
+    clicks
 }
 
 fn file_path_bar(ui: &mut Ui, path: &std::path::Path) {
@@ -936,27 +867,28 @@ fn file_path_bar(ui: &mut Ui, path: &std::path::Path) {
 // ── Input Action editor tab ─────────────────────────────────────────────────
 
 /// Draw one input action editor into the dock tab's content rect. `key`
-/// namespaces widget ids so several open action tabs don't collide.
+/// namespaces widget ids so several open action tabs don't collide. True when
+/// the link to Project Settings ▸ Input was clicked.
 pub fn input_action_panel(
     ui: &mut Ui,
     tab_rect: Rect,
     key: &str,
     state: &mut InputActionEditorState,
-) {
+) -> bool {
     let rect = tab_rect;
     let style = ui.style();
     let opts = UiOptions {
         padding: Vec2::new(6.0, 4.0),
         spacing: style.spacing.item,
     };
-    ui.run_at(
+    let (project_input, _) = ui.run_at(
         rect,
         Direction::TopDown,
         Id::new(("engine_input_action", key)),
         opts,
         |ui| {
-            let save = editor_toolbar(ui, state.dirty, &mut state.status_message);
-            if save {
+            let clicks = editor_toolbar(ui, state.dirty, &mut state.status_message);
+            if clicks.save {
                 let now = ui.ctx().time();
                 match InputActionEditor::save_state(state) {
                     Ok(()) => state.status_message = Some(("Saved".to_string(), now)),
@@ -1093,27 +1025,30 @@ pub fn input_action_panel(
             state.dirty = dirty;
 
             file_path_bar(ui, &state.file_path);
+            clicks.project_input
         },
     );
+    project_input
 }
 
 // ── Mapping Context editor tab ──────────────────────────────────────────────
 
-/// Draw one mapping context editor into the dock tab's content rect.
+/// Draw one mapping context editor into the dock tab's content rect. True when
+/// the link to Project Settings ▸ Input was clicked.
 pub fn input_context_panel(
     ui: &mut Ui,
     tab_rect: Rect,
     key: &str,
     state: &mut InputContextEditorState,
     available_actions: &[String],
-) {
+) -> bool {
     let rect = tab_rect;
     let style = ui.style();
     let opts = UiOptions {
         padding: Vec2::new(6.0, 4.0),
         spacing: style.spacing.item,
     };
-    ui.run_at(
+    let (project_input, _) = ui.run_at(
         rect,
         Direction::TopDown,
         Id::new(("engine_input_context", key)),
@@ -1138,8 +1073,8 @@ pub fn input_context_panel(
                 }
             }
 
-            let save = editor_toolbar(ui, state.dirty, &mut state.status_message);
-            if save {
+            let clicks = editor_toolbar(ui, state.dirty, &mut state.status_message);
+            if clicks.save {
                 let now = ui.ctx().time();
                 match InputContextEditor::save_state(state) {
                     Ok(()) => state.status_message = Some(("Saved".to_string(), now)),
@@ -1414,8 +1349,10 @@ pub fn input_context_panel(
             if state.listening_binding.is_some() {
                 listening_overlay(ui, rect, &mut state.listening_binding);
             }
+            clicks.project_input
         },
     );
+    project_input
 }
 
 /// Centered "Listening for input..." modal box over the panel.
