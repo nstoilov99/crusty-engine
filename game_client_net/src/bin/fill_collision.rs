@@ -17,7 +17,10 @@ const USAGE: &str = "usage: fill_collision <server> <database> <content>  (the l
        fill_collision --check <content>";
 
 fn read(content: &str) -> Result<CookedWorld, String> {
-    CookedWorld::read(&Path::new(content).join(WORLD_COLLISION))
+    let world = CookedWorld::read(&Path::new(content).join(WORLD_COLLISION))?;
+    // What cannot be built is not worth sending.
+    world.store()?;
+    Ok(world)
 }
 
 fn run() -> Result<(), String> {

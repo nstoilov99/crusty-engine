@@ -12,6 +12,7 @@ use game_shared::collision::format::{write_chunk, ChunkData, TriMeshSection};
 use game_shared::collision::{CELL_MISSING, FLAG_WALKABLE};
 use game_shared::hash::fnv1a_64;
 use game_shared::net::protocol::ModuleAddr;
+use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use glam::IVec2;
 
@@ -237,8 +238,8 @@ fn from_no_collision_to_another_one() {
 
     // The next collision arrives while somebody walks, and with it that of the
     // game's world, which is large and never used here.
-    let content = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
-    let large = CookedWorld::read(Path::new(content)).expect("cooked");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let large = CookedWorld::read(&content.join(WORLD_COLLISION)).expect("cooked");
     let from = walking.pos.expect("a position")[0];
     let started = Instant::now();
     let mut slowest = f32::MAX;

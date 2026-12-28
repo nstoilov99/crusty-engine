@@ -18,7 +18,8 @@ pub struct CookedWorld {
 
 impl CookedWorld {
     /// What the manifest in `dir` lists, so that a file that is gone is an
-    /// error and not a hole in the world. Builds it once, as the server will.
+    /// error and not a hole in the world. Whether it can be built, only
+    /// [`Self::store`] knows.
     pub fn read(dir: &Path) -> Result<Self, String> {
         let read = |name: &str| {
             let path = dir.join(name);
@@ -39,20 +40,17 @@ impl CookedWorld {
             }
             cells.push(cell);
         }
-        let world = Self {
+        Ok(Self {
             hash: manifest_hash(&bytes),
             cells,
-        };
-        world
-            .store()
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok(world)
+        })
     }
 
     pub fn cell_hashes(&self) -> Vec<u64> {
         self.cells.iter().map(|cell| fnv1a_64(cell)).collect()
     }
 
+    /// Builds all cells, as the server does.
     pub fn store(&self) -> Result<ChunkStore, String> {
         let mut store = ChunkStore::new();
         for cell in &self.cells {

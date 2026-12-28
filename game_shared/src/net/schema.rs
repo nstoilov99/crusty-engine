@@ -13,9 +13,11 @@ pub const PROTOCOL_VERSION: u32 = 8;
 /// (M8+) can never collide in identity-keyed structures.
 pub const REALM_ID: u32 = 0;
 
-/// The scene that the server's module simulates, and its cooked collision, both
-/// below `content/`. The server announces the scene in its `config` row.
+/// The scene that the server's module simulates, below `content/`. The server
+/// announces it in its `config` row.
 pub const WORLD_SCENE: &str = "scenes/greybox.scene";
+/// The cooked collision of [`WORLD_SCENE`], below `content/`: what a server is
+/// given and what a client predicts on.
 pub const WORLD_COLLISION: &str = "collision/greybox";
 
 /// Fixed client input rate: one per prediction step, never per frame.
