@@ -220,6 +220,9 @@ pub struct BuildDialog {
     copy_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
     /// Why this run may not build, when it may not.
     forbidden: Option<&'static str>,
+    /// The work that has to finish before a build can pack the files. Set every
+    /// frame by the editor.
+    pub wait_for: Option<String>,
 }
 
 impl Default for BuildDialog {
@@ -238,6 +241,7 @@ impl BuildDialog {
             build_thread: None,
             copy_thread: None,
             forbidden: None,
+            wait_for: None,
         }
     }
 
@@ -338,13 +342,15 @@ impl BuildDialog {
             return;
         }
 
-        if let Some(reason) = self.forbidden {
+        let busy = self
+            .wait_for
+            .as_ref()
+            .map(|work| format!("Wait until this is done: {work}"));
+        if let Some(error) = self.forbidden.map(str::to_string).or(busy) {
             if let Ok(mut log) = self.build_log.lock() {
-                log.push(format!("ERROR: {reason}"));
+                log.push(format!("ERROR: {error}"));
             }
-            self.state = BuildState::Failed {
-                error: reason.to_string(),
-            };
+            self.state = BuildState::Failed { error };
             return;
         }
 
@@ -713,6 +719,16 @@ mod tests {
             log.iter().any(|l| l.contains("Save project settings")),
             "the reason has to reach the build log: {log:?}"
         );
+    }
+
+    /// It would pack a file that is still being written.
+    #[test]
+    fn a_build_waits_for_background_work() {
+        let mut dialog = BuildDialog::new();
+        dialog.wait_for = Some("Importing tree.fbx".to_string());
+        dialog.start_build();
+        let error = "Wait until this is done: Importing tree.fbx".to_string();
+        assert_eq!(dialog.state, BuildState::Failed { error });
     }
 
     #[test]
