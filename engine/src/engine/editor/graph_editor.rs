@@ -873,12 +873,15 @@ pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
 /// document and are not counted.
 pub fn variable_use_nodes(doc: &GraphDoc, slug: &str) -> Vec<u64> {
     use crate::engine::animation::graph::plan::{
-        BLEND_PARAM_PROP, IK_WEIGHT_PARAM_PROP, SLOT_TRIGGER_PROP,
+        BLEND_PARAM_PROP, BLEND_PARAM_X_PROP, BLEND_PARAM_Y_PROP, IK_WEIGHT_PARAM_PROP,
+        SLOT_TRIGGER_PROP,
     };
     use crate::engine::animation::graph::LAYER_WEIGHT_PARAM_PROP;
     use crate::engine::node_graph::{VAR_GET_TYPE_ID, VAR_PROP, VAR_SET_TYPE_ID};
     let mut keys = vec![
         BLEND_PARAM_PROP,
+        BLEND_PARAM_X_PROP,
+        BLEND_PARAM_Y_PROP,
         IK_WEIGHT_PARAM_PROP,
         LAYER_WEIGHT_PARAM_PROP,
         SLOT_TRIGGER_PROP,
@@ -915,14 +918,16 @@ pub fn variable_use_nodes(doc: &GraphDoc, slug: &str) -> Vec<u64> {
 /// the canvas can never disagree about whether something is wrong: every
 /// `TypeMismatch` whose edge touches this variable's value pin votes, and the
 /// type the wire's *other* end expects is the one named.
-pub fn variable_mismatch(doc: &GraphDoc, slug: &str, errors: &[GraphError]) -> Option<String> {
-    let ids = variable_node_ids(doc, slug);
-    if ids.is_empty() {
-        return None;
-    }
+///
+/// `scopes` is each canvas with its own errors: the graph's, and an open rule's
+/// (node ids are only unique within one).
+pub fn variable_mismatch(scopes: &[(&GraphDoc, &[GraphError])], slug: &str) -> Option<String> {
     let mut count = 0usize;
     let mut expected: Option<PinType> = None;
-    for e in errors {
+    for (doc, e) in scopes
+        .iter()
+        .flat_map(|(doc, errors)| errors.iter().map(move |e| (*doc, e)))
+    {
         let GraphError::TypeMismatch {
             edge,
             from_ty,
@@ -932,6 +937,7 @@ pub fn variable_mismatch(doc: &GraphDoc, slug: &str, errors: &[GraphError]) -> O
             continue;
         };
         // A Get feeds the wire (its type is `from`); a Set is fed by it.
+        let ids = variable_node_ids(doc, slug);
         let (mine, theirs) = if ids.contains(&edge.from_node) {
             (from_ty, to_ty)
         } else if ids.contains(&edge.to_node) {
@@ -8873,6 +8879,25 @@ mod tests {
         );
         assert_eq!(variable_use_nodes(&doc, "upper"), vec![1, 2, 2]);
         assert!(variable_node_ids(&doc, "upper").is_empty());
+
+        // A 2D blend tree in a state names one variable for each axis.
+        let mut tree = node(0, [0.0, 0.0]);
+        tree.type_id = "anim_blend_tree".into();
+        for (key, slug) in [("param_x", "side"), ("param_y", "ahead")] {
+            tree.properties
+                .insert(key.into(), PropValue::Str(slug.into()));
+        }
+        let mut blend = doc.clone();
+        blend.regions.insert(
+            2,
+            crate::engine::node_graph::GraphRegion {
+                nodes: vec![tree],
+                edges: Vec::new(),
+            },
+        );
+        assert_eq!(variable_use_nodes(&blend, "side"), vec![2]);
+        assert_eq!(variable_use_nodes(&blend, "ahead"), vec![2]);
+
         let mut st = bare_state();
         st.doc = doc;
         assert_eq!(st.next_locate("upper"), Some(1));
@@ -9411,16 +9436,28 @@ mod tests {
             },
         ];
         assert_eq!(
-            variable_mismatch(&doc, "is_dead", &errors).as_deref(),
+            variable_mismatch(&[(&doc, &errors)], "is_dead").as_deref(),
             Some("2 wired uses expect Float")
         );
-        assert_eq!(variable_mismatch(&doc, "is_dead", &[]), None);
-        assert_eq!(variable_mismatch(&doc, "nobody", &errors), None);
+        assert_eq!(variable_mismatch(&[(&doc, &[])], "is_dead"), None);
+        assert_eq!(variable_mismatch(&[(&doc, &errors)], "nobody"), None);
         // One use reads as one, and the verb agrees with it.
         let single = vec![errors[0].clone()];
         assert_eq!(
-            variable_mismatch(&doc, "is_dead", &single).as_deref(),
+            variable_mismatch(&[(&doc, &single)], "is_dead").as_deref(),
             Some("1 wired use expects Float")
+        );
+        // An open rule's wires count too, by the rule's own node ids.
+        let mut rule = GraphDoc::default();
+        rule.nodes = vec![var_node(9, "is_dead", false)];
+        let in_rule = vec![GraphError::TypeMismatch {
+            edge: edge(9, 8),
+            from_ty: PinType::Bool,
+            to_ty: PinType::Float,
+        }];
+        assert_eq!(
+            variable_mismatch(&[(&doc, &errors), (&rule, &in_rule)], "is_dead").as_deref(),
+            Some("3 wired uses expect Float")
         );
     }
 

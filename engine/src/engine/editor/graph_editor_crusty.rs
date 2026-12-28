@@ -6326,6 +6326,10 @@ fn rule_scope_full(
     if let (Some(confirm), Some(scope)) = (state.vars.confirm.take(), &mut state.rule_scope) {
         scope.child.vars.confirm = Some(confirm);
     }
+    // The list is the graph's, and so is what its filter dims on the canvas.
+    if let Some(scope) = &mut state.rule_scope {
+        scope.child.vars.filter.clone_from(&state.vars.filter);
+    }
     // Whether Escape already had a job this frame — a gesture to abort, a
     // popup to pop — decided before the pass runs, because the pass consumes
     // exactly those.
@@ -7391,11 +7395,12 @@ fn palette_body(
                     .map_or(st.palette.text_disabled, category_tag_color)
                     .with_alpha(alpha),
             );
-            // A narrow palette cuts the category first, then the name.
+            // The name comes first; the category gets what is left of the row.
             let room = row.max.x - pad - text_x;
+            let left = room - pad - pt.measure_text(&label, st.fonts.body, None).x;
             let few_letters = st.fonts.body * 3.0;
-            let tag = tag.filter(|_| room * 0.45 > few_letters).map(|tag| {
-                let tag = clip_text(&mut pt, &tag, st.fonts.small, room * 0.45);
+            let tag = tag.filter(|_| left > few_letters).map(|tag| {
+                let tag = clip_text(&mut pt, &tag, st.fonts.small, left);
                 let tw = pt.measure_text(&tag, st.fonts.small, None).x;
                 (tag, tw)
             });
@@ -9190,9 +9195,15 @@ pub(super) fn variables_panel(
         .iter()
         .map(|v| state.variable_usage_count(&v.slug))
         .collect();
+    let rule = state.rule_scope.as_ref().filter(|scope| scope.full);
+    let scopes: Vec<(&GraphDoc, &[GraphError])> = [Some(&*state), rule.map(|r| &*r.child)]
+        .into_iter()
+        .flatten()
+        .map(|s| (&s.doc, &s.errors[..]))
+        .collect();
     let mismatch: Vec<Option<String>> = vars
         .iter()
-        .map(|v| variable_mismatch(&state.doc, &v.slug, &state.errors))
+        .map(|v| variable_mismatch(&scopes, &v.slug))
         .collect();
     let view = variables_view(&state.doc, &state.vars.filter, &state.vars.collapsed);
     let selected = state.vars.selected.clone();
