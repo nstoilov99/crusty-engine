@@ -73,11 +73,13 @@ Decided in ADR 0005 (`docs/adr/`), built in M16.
   `.obj`). The game never loads it.
 - **Import cache**: the meshes and clips made from source files. Not in Git;
   deleting it loses nothing.
-- **Content**: what the editor writes for the game, whatever folder it is in.
-  Not content: a **setting**, which the player's game writes, and the editor's
-  own files.
+- **Content**: every asset made for the game, in any folder: what the editor
+  saves for it, import results, and what tools such as `greybox_gen` make. Not
+  content: source files, a **setting** (written by the player's game) and the
+  editor's own files (layout, preferences).
 - **Cook**: turning content into the form the packaged game loads.
-- **Pak**: the one file (`game.pak`) with everything the packaged game loads.
+- **Pak**: an archive that the packaged game loads cooked content from
+  (`game.pak` today).
 
 ## Verification harness (M11)
 

@@ -32,8 +32,8 @@ files that cannot be merged and only remembers where the source was.
    content (scenes, prefabs, materials, graphs, animation graphs, blend spaces,
    curves, input assets). The pak holds no source file and no file that the
    game does not use.
-4. **Who writes a file decides what it is, not its folder.** What the editor
-   writes for the game is content and is cooked. That includes
+4. **What a file is for decides what it is, not its folder.** What the editor
+   or a tool makes for the game is content and is cooked. That includes
    `config/input_actions.ron`, the default key bindings. What the player's game
    writes is a setting: it is never in the pak and never cooked, and it belongs
    in a folder of the user. The game saves no key bindings today; a feature that
