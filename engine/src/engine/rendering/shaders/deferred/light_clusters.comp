@@ -17,7 +17,8 @@ layout(push_constant) uniform ClusterParams {
 } params;
 
 // How much of its distance from the camera a pixel's place may be off, by rounding here
-// and in the pass that lights it. For a view that is no wider than 90 degrees.
+// and in the pass that lights it. For a ray up to 45 degrees off the middle of the view;
+// `main` has more for a wider one.
 const float ROUNDING = 2e-5;
 
 // Right, up and forward of the camera.
