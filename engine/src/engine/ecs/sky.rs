@@ -31,9 +31,9 @@ pub const SKY_MAX_AMOUNT: f32 = 5.0;
 /// The thickest fog: nothing is left to see after a few metres.
 pub const SKY_MAX_FOG: f32 = 1000.0;
 /// Where the fog's base may be, in metres.
-pub const SKY_FOG_BASE: RangeInclusive<f32> = -1e5..=1e5;
+pub const SKY_FOG_BASE_RANGE: RangeInclusive<f32> = -1e5..=1e5;
 /// How far above it the fog may thin, in metres: at least one, so that it does thin.
-pub const SKY_FOG_HEIGHT: RangeInclusive<f32> = 1.0..=1e5;
+pub const SKY_FOG_HEIGHT_RANGE: RangeInclusive<f32> = 1.0..=1e5;
 
 /// A sky with the numbers that it is drawn with, whatever a scene file says.
 pub fn checked_sky(sky: &Sky) -> Sky {
@@ -56,8 +56,12 @@ pub fn checked_sky(sky: &Sky) -> Sky {
         air: amount(sky.air),
         haze: amount(sky.haze),
         fog: up_to(sky.fog, SKY_MAX_FOG),
-        fog_base: within(sky.fog_base, 0.0, SKY_FOG_BASE),
-        fog_height: within(sky.fog_height, Sky::default().fog_height, SKY_FOG_HEIGHT),
+        fog_base: within(sky.fog_base, 0.0, SKY_FOG_BASE_RANGE),
+        fog_height: within(
+            sky.fog_height,
+            Sky::default().fog_height,
+            SKY_FOG_HEIGHT_RANGE,
+        ),
     }
 }
 

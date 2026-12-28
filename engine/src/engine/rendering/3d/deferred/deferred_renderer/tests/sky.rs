@@ -3,6 +3,7 @@
 use super::{some_entities, Stage, Thing, FRAME_SLOTS, SIZE};
 use crate::engine::camera::Camera3D;
 use crate::engine::ecs::components::Sky;
+use crate::engine::rendering::rendering_3d::deferred::sky_pass::Fog;
 use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
@@ -194,16 +195,19 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
     let [mut least, mut most] = [1.0f32, 0.0];
     for (axis, away) in [(Vec3::X, 300.0), (Vec3::Z, 100.0), (Vec3::NEG_Z, 100.0)] {
         let camera = looking(axis);
+        let start = f64::from(camera.position.z);
         // The camera is over the base, under it, and a little of each.
-        for base in [60.0, 149.0, 170.0, 400.0] {
+        for over in [-90.0, -1.0, 20.0, 250.0] {
             for height in [1.0, 40.0, 1e5] {
                 let sky = Sky {
                     hour: 7.0,
                     fog: 5.0,
-                    fog_base: camera.position.z + base - 150.0,
+                    fog_base: camera.position.z + over,
                     fog_height: height,
                     ..Sky::default()
                 };
+                let (thickness, base) =
+                    (f64::from(Fog::new(&sky).thickness), f64::from(sky.fog_base));
                 stage.sky = Some(drawn(sky, Vec3::ONE));
                 stage.draw(&camera.view(), &[]);
                 let clear = stage.hdr();
@@ -214,11 +218,11 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
                     let steps = 10_000;
                     let sum: f64 = (0..steps)
                         .map(|i| {
-                            let up = 150.0 + ray.z * (f64::from(i) + 0.5) / f64::from(steps);
-                            (-(up - f64::from(base)).max(0.0) / f64::from(height)).exp()
+                            let up = start + ray.z * (f64::from(i) + 0.5) / f64::from(steps);
+                            (-(up - base).max(0.0) / f64::from(height)).exp()
                         })
                         .sum();
-                    let light = 0.005 * ray.length() * sum / f64::from(steps);
+                    let light = thickness * ray.length() * sum / f64::from(steps);
                     let expected = (1.0 - (-light).exp()) as f32;
                     let hides = color.z / clear.z;
                     [least, most] = [least.min(expected), most.max(expected)];

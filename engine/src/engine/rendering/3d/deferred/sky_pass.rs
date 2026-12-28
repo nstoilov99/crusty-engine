@@ -35,20 +35,22 @@ const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16)
 pub struct DrawnSky {
     pub air: Arc<Atmosphere>,
     pub light: SkyLight,
-    pub fog: Fog,
+    pub(crate) fog: Fog,
 }
 
+/// The fog of a [`Sky`], in the numbers the shader takes. Only [`DrawnSky::new`] makes
+/// one, so that it is of a `checked_sky`.
 #[derive(Debug, Clone, Copy)]
-pub struct Fog {
+pub(crate) struct Fog {
     /// How much of the light a metre of it takes, up to `base`.
-    pub thickness: f32,
-    pub base: f32,
+    pub(crate) thickness: f32,
+    pub(crate) base: f32,
     /// The metres over which it thins to 1/e, from the base up.
-    pub height: f32,
+    pub(crate) height: f32,
 }
 
 impl Fog {
-    pub fn new(sky: &Sky) -> Self {
+    pub(crate) fn new(sky: &Sky) -> Self {
         let sky = checked_sky(sky);
         Self {
             thickness: sky.fog / 1000.0,
