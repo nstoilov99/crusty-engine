@@ -148,7 +148,7 @@ pub fn shadow_up(direction: Vec3) -> Vec3 {
 /// A box follows the camera in whole texels of a grid that is anchored at the
 /// world's origin, across the light and along it. So shadows stand still while the
 /// camera moves.
-pub fn cascades(
+pub fn cascades_around(
     direction: Vec3,
     up: Vec3,
     camera_position: Vec3,
@@ -184,7 +184,7 @@ mod tests {
 
     /// In texels of each cascade, from the middle of its box.
     fn texels(world: Vec3, camera: Vec3) -> [Vec3; CASCADES] {
-        cascades(LIGHT, Vec3::Z, camera, &ShadowSettings::default())
+        cascades_around(LIGHT, Vec3::Z, camera, &ShadowSettings::default())
             .map(|cascade| cascade.texels_from_middle(world - camera))
     }
 
@@ -228,7 +228,7 @@ mod tests {
             };
             let light = air.light(&sky, Vec3::ONE);
             let settings = ShadowSettings::default();
-            cascades(-light.path.to_sun, light.path.axis, Vec3::ZERO, &settings)[0]
+            cascades_around(-light.path.to_sun, light.path.axis, Vec3::ZERO, &settings)[0]
                 .texels_from_middle(Vec3::new(10.0, 5.0, 0.0))
         };
         for minute in -30..30 {

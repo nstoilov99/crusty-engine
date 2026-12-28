@@ -867,7 +867,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   `Atmosphere::color` is the colour towards a direction, `light` that of an hour: the sun,
   and the light from everywhere else for what faces up and what faces down.
 - **The sun goes around one axis,** `SunPath::axis`. The shadow maps have it as their up,
-  so they do not flip when the sun passes overhead (`shadow::cascades`). It fades to
+  so they do not flip when the sun passes overhead (`shadow::cascades_around`). It fades to
   nothing at the horizon, and then casts no shadow.
 - **The picture gets it from `sky.glsl`:** `sky(towards)` is the colour in linear light,
   `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`

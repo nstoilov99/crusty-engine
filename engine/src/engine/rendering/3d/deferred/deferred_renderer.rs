@@ -30,7 +30,7 @@ use crate::engine::rendering::rendering_3d::gpu_cull::{
 };
 use crate::engine::rendering::rendering_3d::material::MATERIAL_SET;
 use crate::engine::rendering::rendering_3d::shadow::{
-    cascades, shadow_up, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
+    cascades_around, shadow_up, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
 };
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
@@ -1040,7 +1040,7 @@ impl DeferredRenderer {
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();
             let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.light.path.axis);
-            cascades(direction, up, camera_pos, shadows)
+            cascades_around(direction, up, camera_pos, shadows)
         });
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
