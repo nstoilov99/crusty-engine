@@ -345,6 +345,7 @@ impl FramePacket {
         self.light_data.directional_light_intensity = 0.0;
         self.light_data.ambient_intensity = 0.0;
         self.light_data.shadow_enabled = 0.0;
+        self.sky = None;
         self.local_lights.clear();
         self.post_processing = PostProcessingSettings {
             bloom_enabled: false,
