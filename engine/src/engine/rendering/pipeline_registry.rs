@@ -1,6 +1,6 @@
 //! Central pipeline registry for hot-reloadable graphics pipelines.
 //!
-//! Only Geometry and Lighting pipelines are registered here — other passes
+//! Only the Geometry (filled and wireframe) and Lighting pipelines are registered here — other passes
 //! keep their own `Arc<GraphicsPipeline>` fields unchanged.
 
 use std::collections::HashMap;
@@ -93,6 +93,8 @@ fn add_with_includes(path: &Path, files: &mut Vec<PathBuf>) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PipelineId {
     Geometry,
+    /// The same meshes as lines, on a device that can.
+    GeometryWireframe,
     Lighting,
 }
 
@@ -165,7 +167,7 @@ impl RegistryEntry {
     }
 }
 
-/// Central registry that owns Geometry and Lighting pipelines behind `ArcSwap`.
+/// Central registry that owns the pipelines of [`PipelineId`] behind `ArcSwap`.
 ///
 /// On editor builds, each entry also stores its shader sources and a closure
 /// that makes a fresh pipeline from their compiled SPIR-V.
@@ -211,11 +213,13 @@ impl PipelineRegistry {
     ///
     /// Panics if the ID is not registered (the registry is internally consistent).
     pub fn get(&self, id: PipelineId) -> Arc<GraphicsPipeline> {
-        self.entries
-            .get(&id)
+        self.try_get(id)
             .unwrap_or_else(|| panic!("Pipeline {:?} not registered", id))
-            .current
-            .load_full()
+    }
+
+    /// The current pipeline of an ID that not every device has.
+    pub fn try_get(&self, id: PipelineId) -> Option<Arc<GraphicsPipeline>> {
+        Some(self.entries.get(&id)?.current.load_full())
     }
 
     /// Rebuild all registered pipelines from their shader source files.

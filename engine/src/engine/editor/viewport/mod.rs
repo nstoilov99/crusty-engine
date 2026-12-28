@@ -14,6 +14,6 @@ mod settings;
 pub use camera_controller::{CameraControlMode, EditorCamera};
 pub use gizmo_handler::{GizmoHandler, GizmoInteractionResult};
 pub use settings::{
-    GizmoMode, GizmoOrientation, ToolMode, ViewportSettings, CAMERA_SPEED_VALUES, GRID_SNAP_VALUES,
-    ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
+    GizmoMode, GizmoOrientation, Shading, ToolMode, ViewportSettings, CAMERA_SPEED_VALUES,
+    GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
 };

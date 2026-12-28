@@ -58,9 +58,10 @@ void main() {
     out_material = vec4(metal, ao, frag_receives_shadows, 1.0);
     out_emissive = vec4(material.emissive_factor, 0.0);
 
-    // What was behind the camera was nowhere on screen. The limit is what the
-    // half floats of the target hold.
-    vec2 moved = vec2(0.0);
+    // What was behind the camera, or not there, was nowhere on screen. The limit is
+    // what the half floats of the target hold. `precise`, so that what stands still has
+    // 0: else a GPU may round one of the two quotients and not the other.
+    precise vec2 moved = vec2(0.0);
     if (frag_last_on_screen.z > 0.0) {
         moved = frag_on_screen.xy / frag_on_screen.z -
             frag_last_on_screen.xy / frag_last_on_screen.z;

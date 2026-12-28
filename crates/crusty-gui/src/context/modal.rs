@@ -110,6 +110,11 @@ impl ModalStack {
             .map(|(_, c)| *c)
     }
 
+    /// Did this frame's resolve step dismiss anything?
+    pub(crate) fn any_dismissed(&self) -> bool {
+        !self.dismissed.is_empty()
+    }
+
     pub(crate) fn reopen_at(&self) -> Option<Pos2> {
         self.reopen_at
     }

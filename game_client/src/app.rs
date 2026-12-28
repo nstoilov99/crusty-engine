@@ -32,6 +32,7 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
+use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
@@ -39,7 +40,7 @@ use rust_engine::engine::editor::{
     ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InputSettingsPanel,
     InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, NewEntity, ProfilerPanel,
     RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
-    Selection, SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
+    Selection, Shading, SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
@@ -55,7 +56,9 @@ use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
 use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
-use rust_engine::engine::rendering::pipeline_registry::{PipelineRegistry, RebuildResult};
+use rust_engine::engine::rendering::pipeline_registry::{
+    PipelineId, PipelineRegistry, RebuildResult,
+};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
@@ -125,13 +128,11 @@ pub struct CoreApp {
     pub render_thread: Option<RenderThread>,
     /// Every material that entities name, and the table made of them.
     pub materials: MaterialStore,
-    #[cfg(debug_assertions)]
     pub debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer,
     /// Cached collision-wireframe GPU lines, keyed by (collision generation,
     /// chunks toggle, grid toggle). Rebuilt only when the key changes — the
     /// full-world wireframe is millions of vertices and must not be
     /// regenerated per frame.
-    #[cfg(debug_assertions)]
     pub collision_debug_cache: Option<CollisionDebugCache>,
     /// M4 world streamer: cell/chunk streaming for scenes with a world
     /// manifest. Lives on CoreApp (not as a world resource) so streaming can
@@ -139,9 +140,8 @@ pub struct CoreApp {
     pub world_streamer: WorldStreamer,
 }
 
-#[cfg(debug_assertions)]
 pub struct CollisionDebugCache {
-    key: (u64, bool, bool),
+    key: (SceneId, u64, bool, bool),
     lines: Option<(
         vulkano::buffer::Subbuffer<[rust_engine::engine::debug_draw::DebugLineVertex]>,
         u32,
@@ -580,6 +580,13 @@ fn record_skinned_preview(
 
 impl CoreApp {
     /// Confine and hide the cursor. Nothing to do without a window.
+    /// Not every GPU has a pipeline that draws meshes as lines.
+    fn can_show_wireframe(&self) -> bool {
+        self.pipelines
+            .try_get(PipelineId::GeometryWireframe)
+            .is_some()
+    }
+
     fn capture_cursor(&self) {
         let Some(window) = self.output.window() else {
             return;
@@ -936,9 +943,7 @@ impl App {
             frame_number: 0,
             render_thread: Some(render_thread),
             materials,
-            #[cfg(debug_assertions)]
             debug_draw_buffer: rust_engine::engine::debug_draw::DebugDrawBuffer::new(),
-            #[cfg(debug_assertions)]
             collision_debug_cache: None,
             world_streamer: {
                 let mut s = WorldStreamer::default();
@@ -1766,6 +1771,10 @@ impl App {
             EditorAction::ToggleBottomPanel => {
                 self.editor.ui.crusty_dock.toggle_bottom_panel();
             }
+            EditorAction::ToggleFullSize => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.toggle_full_size(document);
+            }
             EditorAction::ResetLayoutToDefault => {
                 self.editor.ui.crusty_dock.reset();
                 let _ = self.editor.ui.crusty_dock.save_to_default();
@@ -1833,21 +1842,29 @@ impl App {
             EditorAction::SwitchDebugView(view) => {
                 self.core.current_debug_view = view;
             }
+            EditorAction::ToggleWireframe if !self.core.can_show_wireframe() => {
+                self.editor.console.messages.push(LogMessage::warning(
+                    "Wireframe: this GPU's driver cannot draw meshes as lines",
+                ));
+            }
             EditorAction::ToggleWireframe => {
-                self.push_action_unavailable(
-                    "Wireframe",
-                    "global wireframe mode is not implemented yet",
-                );
+                let shading = &mut self.editor.viewport.settings.shading;
+                *shading = match shading {
+                    Shading::Lit => Shading::Wireframe,
+                    Shading::Wireframe => Shading::Lit,
+                };
             }
             EditorAction::ToggleGrid => {
                 self.editor.viewport.grid_visible = !self.editor.viewport.grid_visible;
                 self.editor.viewport.settings.grid_visible = self.editor.viewport.grid_visible;
             }
+            EditorAction::ToggleCollision => {
+                let shown = &mut self.editor.viewport.settings.collision_visible;
+                *shown = !*shown;
+            }
             EditorAction::ToggleGizmos => {
-                self.push_action_unavailable(
-                    "Gizmos",
-                    "global gizmo visibility is not implemented yet",
-                );
+                let settings = &mut self.editor.viewport.settings;
+                settings.gizmos_visible = !settings.gizmos_visible;
             }
             EditorAction::ReimportSelected => {
                 self.editor.scene.asset_browser.request_rescan();
@@ -2053,7 +2070,6 @@ impl App {
         }
 
         // Update debug draw persistent line lifetimes
-        #[cfg(debug_assertions)]
         self.core.debug_draw_buffer.update(delta_time);
     }
 
@@ -2281,8 +2297,18 @@ impl App {
     /// Input from the window or from a replay: the UI first, then the
     /// hotkeys that act at once, then the `InputManager` the frame reads.
     pub fn handle_input(&mut self, input: &HostInput) {
+        // While the game has the mouse, its hidden pointer is still somewhere
+        // over the editor, and must not click there.
         #[cfg(feature = "editor")]
-        self.crusty_gui.handle_input(input);
+        {
+            let clicks = matches!(
+                input,
+                HostInput::MouseButton { pressed: true, .. } | HostInput::Wheel(_)
+            );
+            if !(clicks && self.game_has_mouse()) {
+                self.crusty_gui.handle_input(input);
+            }
+        }
 
         match input {
             HostInput::Key {
@@ -2320,23 +2346,7 @@ impl App {
 
                     // F1: toggle cursor capture during play mode
                     if keycode == Some(KeyCode::F1) && self.play_mode() == PlayMode::Playing {
-                        if self.editor.play.cursor_released {
-                            // Re-capture cursor
-                            self.core.capture_cursor();
-                            if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                                im.set_use_raw_mouse(true);
-                            }
-                            self.editor.play.cursor_released = false;
-                            log::info!("Cursor captured (F1)");
-                        } else {
-                            // Release cursor
-                            self.core.release_cursor();
-                            if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                                im.set_use_raw_mouse(false);
-                            }
-                            self.editor.play.cursor_released = true;
-                            log::info!("Cursor released (F1)");
-                        }
+                        self.give_mouse_to_game(self.editor.play.cursor_released);
                     }
 
                     if keycode == Some(KeyCode::KeyS)
@@ -2361,12 +2371,8 @@ impl App {
                     self.editor.viewport.drag_start_cursor_pos = None;
                 }
                 // Release play-mode cursor on unfocus
-                if self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released {
-                    self.core.release_cursor();
-                    if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                        im.set_use_raw_mouse(false);
-                    }
-                    self.editor.play.cursor_released = true;
+                if self.game_has_mouse() {
+                    self.give_mouse_to_game(false);
                 }
             }
             _ => {}
@@ -2748,98 +2754,61 @@ impl App {
 
         let is_editing = self.play_mode() == PlayMode::Edit;
 
+        // What the viewport's View menu shows.
+        let shows = &self.editor.viewport.settings;
+        let world = self.core.game_world.hecs();
+        let lines = &mut self.core.debug_draw_buffer;
+
         // Plugin debug overlays (39.8 D7): the collider wireframes come from
         // `RapierPhysicsPlugin`, so with it disabled nothing is drawn and this
         // path never mentions physics.
-        #[cfg(debug_assertions)]
-        self.core.plugin_set.run_debug_draw(
-            self.core.game_world.hecs(),
-            &mut self.core.debug_draw_buffer,
-        );
-
-        // Submit bone debug wireframes for skeletons with debug_draw_visible
-        #[cfg(debug_assertions)]
-        {
+        let options = rust_engine::engine::debug_draw::DebugDrawOptions {
+            colliders: shows.collision_visible,
+        };
+        if shows.gizmos_visible || shows.collision_visible {
+            self.core.plugin_set.run_debug_draw(world, options, lines);
+        }
+        if shows.gizmos_visible {
+            use rust_engine::engine::{animation, audio, ecs};
             let tc = self
                 .core
                 .game_world
                 .resource::<TransformCache>()
                 .expect("TransformCache resource missing");
-            rust_engine::engine::animation::debug_draw::submit_skeleton_debug_draws(
-                self.core.game_world.hecs(),
-                &mut self.core.debug_draw_buffer,
-                tc,
-            );
-            // IK effector/pole overlays (Task 41.5 P5) ride the same toggle.
-            rust_engine::engine::animation::debug_draw::submit_ik_debug_draws(
-                self.core.game_world.hecs(),
-                &mut self.core.debug_draw_buffer,
-                tc,
-            );
+            // Bones and IK effectors, for skeletons with debug_draw_visible.
+            animation::debug_draw::submit_skeleton_debug_draws(world, lines, tc);
+            animation::debug_draw::submit_ik_debug_draws(world, lines, tc);
+            // Spatial audio emitters only.
+            audio::debug_draw::submit_audio_debug_draws(world, lines, !is_editing);
+            ecs::plankton_debug_draw::submit_plankton_debug_draws(world, lines);
         }
 
-        // Submit audio emitter debug wireframes (spatial emitters only)
-        #[cfg(debug_assertions)]
-        rust_engine::engine::audio::debug_draw::submit_audio_debug_draws(
-            self.core.game_world.hecs(),
-            &mut self.core.debug_draw_buffer,
-            !is_editing,
-        );
-
-        // Submit plankton particle emitter debug gizmos
-        #[cfg(debug_assertions)]
-        rust_engine::engine::ecs::plankton_debug_draw::submit_plankton_debug_draws(
-            self.core.game_world.hecs(),
-            &mut self.core.debug_draw_buffer,
-        );
-
-        // Cooked collision debug: chunk wireframe / grid overlay, plus a
-        // temporary M2 verification — fly-camera raycast marker against the
-        // ChunkStore (visually checks cooked transforms against the render).
-        #[cfg(debug_assertions)]
+        // Cooked collision: chunk wireframe / grid overlay.
         if let Some(collision) = self.core.game_world.resource::<CollisionWorld>() {
             // Collision wireframes are static and huge (millions of lines for
             // a full world) — cache the uploaded GPU buffer and rebuild only
             // when the chunk contents or toggles change.
             let key = (
+                self.editor.scene.registry.active_id,
                 collision.generation(),
-                collision.debug_draw_chunks,
-                collision.debug_draw_grid,
+                shows.collision_visible,
+                shows.collision_grid_visible,
             );
             if self.core.collision_debug_cache.as_ref().map(|c| c.key) != Some(key) {
                 let mut lines = rust_engine::engine::debug_draw::DebugDrawBuffer::new();
-                collision.submit_debug_draws(&mut lines);
+                collision.submit_debug_draws(
+                    shows.collision_visible,
+                    shows.collision_grid_visible,
+                    &mut lines,
+                );
                 let (depth_lines, _) = lines.drain();
                 self.core.collision_debug_cache = Some(CollisionDebugCache {
                     key,
                     lines: render_loop::upload_debug_lines(&depth_lines, &self.core.renderer),
                 });
             }
-            if collision.debug_draw_chunks {
-                let origin = self.editor.viewport.camera.position;
-                let dir = (self.editor.viewport.camera.target - origin).normalize_or_zero();
-                if dir.length_squared() > 0.0 {
-                    if let Some(hit) = collision.store().raycast(origin, dir, 1000.0) {
-                        let p = hit.position;
-                        let red = [1.0, 0.15, 0.15, 1.0];
-                        for axis in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z] {
-                            let a = p - axis * 0.25;
-                            let b = p + axis * 0.25;
-                            self.core
-                                .debug_draw_buffer
-                                .line_overlay(a.into(), b.into(), red);
-                        }
-                        self.core.debug_draw_buffer.line_overlay(
-                            p.into(),
-                            (p + hit.normal).into(),
-                            [0.2, 0.4, 1.0, 1.0],
-                        );
-                    }
-                }
-            }
         }
 
-        #[cfg(debug_assertions)]
         let debug_draw_data = {
             let mut data = render_loop::prepare_debug_draw_data(
                 &mut self.core.debug_draw_buffer,
@@ -2856,8 +2825,6 @@ impl App {
             }
             data
         };
-        #[cfg(not(debug_assertions))]
-        let debug_draw_data = rust_engine::engine::debug_draw::DebugDrawData::empty();
 
         let window_size = self.core.output.size();
         let (vp_w, vp_h) = self.editor.viewport.size;
@@ -2874,6 +2841,9 @@ impl App {
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
         packet.sky = sky;
+        if self.editor.viewport.settings.shading == Shading::Wireframe {
+            packet.show_wireframe();
+        }
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.local_lights = local_lights;
@@ -2895,6 +2865,9 @@ impl App {
         );
 
         let current_play_mode = self.play_mode();
+
+        let game_has_mouse = self.game_has_mouse();
+        let can_show_wireframe = self.core.can_show_wireframe();
 
         // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
         let action_set_snapshot = self
@@ -3036,15 +3009,9 @@ impl App {
             MenuAction::Resume => self.resume_play_mode(),
             MenuAction::Stop => self.stop_play_mode(),
             MenuAction::RebuildShaders => self.rebuild_all_shaders(),
-            MenuAction::ToggleCollisionChunkDraw => {
-                if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-                    collision.debug_draw_chunks = !collision.debug_draw_chunks;
-                }
-            }
             MenuAction::ToggleCollisionGridDraw => {
-                if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-                    collision.debug_draw_grid = !collision.debug_draw_grid;
-                }
+                let shown = &mut self.editor.viewport.settings.collision_grid_visible;
+                *shown = !*shown;
             }
             MenuAction::ToggleStreamAroundCamera => {
                 // full→rings: far cells unload next update; rings→full: the
@@ -3833,6 +3800,8 @@ impl App {
         let mut graph_open_request: Option<
             rust_engine::engine::editor::graph_editor::GraphOpenRequest,
         > = None;
+        let mut viewport_action = ViewportAction::default();
+        let mut viewport_tab = None;
         // Set by a graph toolbar's "Clear trace"; applied after the UI, where
         // the world is reachable (GS-3).
         let mut graph_clear_trace: Option<String> = None;
@@ -4236,9 +4205,9 @@ impl App {
             let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
-            // While the game has the mouse, it has the keys too.
-            let game_has_keys =
-                current_play_mode == PlayMode::Playing && !self.editor.play.cursor_released;
+            let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
+            let full_size = crusty_dock.is_full_size();
+            let focused_document = self.focused_document.clone();
             let mut save_as_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
@@ -4246,7 +4215,8 @@ impl App {
                 let keys_are_free = keymap::global_keys_free(
                     ui.ctx(),
                     &keymap::HostKeyState {
-                        game_has_keys,
+                        // While the game has the mouse, it has the keys too.
+                        game_has_keys: game_has_mouse,
                         dragging_tab: dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
                         capturing_shortcut: settings.is_capturing_shortcut(),
                         palette_open: command_palette.open,
@@ -4287,6 +4257,8 @@ impl App {
                         scene_name: &current_scene_name,
                         plugin_panels: &plugin_panel_entries,
                         bottom_panel_key: bottom_panel_key.clone(),
+                        full_size_key: full_size_key.clone(),
+                        focused_document: focused_document.as_deref(),
                     },
                 );
                 let toolbar_action = main_toolbar(
@@ -4399,7 +4371,8 @@ impl App {
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
                                 Some(EditorTab::Viewport(id)) if id == active_scene_id => {
-                                    viewport_panel(
+                                    viewport_tab = Some(tab.to_string());
+                                    viewport_action = viewport_panel(
                                         ui,
                                         rect,
                                         ViewportPanelCtx {
@@ -4407,6 +4380,7 @@ impl App {
                                             viewport_size: &mut vp.size,
                                             viewport_rect: &mut vp.rect,
                                             viewport_hovered: &mut vp.hovered,
+                                            game_has_mouse,
                                             settings: &mut vp.settings,
                                             gizmo: &mut vp.gizmo_handler,
                                             grid_visible: &mut vp.grid_visible,
@@ -4417,13 +4391,16 @@ impl App {
                                             play_mode: current_play_mode,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
+                                            can_show_wireframe,
+                                            full_size,
+                                            full_size_key: full_size_key.as_deref(),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
                                             delta_ms,
                                             streaming: streaming_overlay,
                                             net_status: net_status.clone(),
                                         },
-                                    )
+                                    );
                                 }
                                 Some(EditorTab::Viewport(_)) => {
                                     dock_crusty::placeholder_panel(ui, "Activating scene...")
@@ -4782,8 +4759,21 @@ impl App {
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
                 }
-                if toggled && !crusty_dock.is_bottom_panel_showing() {
-                    // A field in the hidden panel must not keep the keyboard.
+                if viewport_action.toggle_full_size {
+                    let tab = viewport_tab.as_deref().or(focused_document.as_deref());
+                    crusty_dock.toggle_full_size(tab);
+                }
+                // After the panels: F11 also resumes a paused graph, and the
+                // graph that has the focus or the pointer goes first.
+                let pressed = keys_are_free
+                    && settings_keymap
+                        .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE);
+                if pressed && graph_editors.values().all(|g| g.debug_request.is_none()) {
+                    crusty_dock.toggle_full_size(focused_document.as_deref());
+                }
+                let hidden = toggled && !crusty_dock.is_bottom_panel_showing();
+                if hidden || crusty_dock.is_full_size() != full_size {
+                    // A field in a hidden panel must not keep the keyboard.
                     ui.ctx_mut().drop_absent_focus();
                 }
             });
@@ -4805,6 +4795,10 @@ impl App {
             crusty_result
         };
 
+        if let Some(axis) = viewport_action.look_from {
+            self.editor.viewport.camera.look_from(axis);
+            self.core.game_world.camera_cut();
+        }
         self.mark_panel_edits_unsaved();
 
         // Subgraph node double-clicked in a docked graph → open its doc (P6).
@@ -8017,11 +8011,7 @@ impl App {
         // (reads from the PlayerInput component's mapping_context field)
 
         // Capture cursor for mouse look during gameplay
-        self.editor.play.cursor_released = false;
-        self.core.capture_cursor();
-        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-            im.set_use_raw_mouse(true);
-        }
+        self.give_mouse_to_game(true);
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Edit,
@@ -8109,11 +8099,7 @@ impl App {
             }
         }
 
-        // Release cursor capture
-        self.core.release_cursor();
-        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-            im.set_use_raw_mouse(false);
-        }
+        self.give_mouse_to_game(false);
 
         self.core.game_world.reset_transients(false);
 
@@ -8188,6 +8174,7 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = true;
         }
+        self.give_mouse_to_game(false);
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Playing,
@@ -8218,6 +8205,7 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = false;
         }
+        self.give_mouse_to_game(true);
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Paused,
@@ -8225,6 +8213,25 @@ impl App {
         });
 
         log::info!("Play mode resumed");
+    }
+
+    /// Hide and hold the pointer for the game's mouse look, or give it back to
+    /// the editor.
+    fn give_mouse_to_game(&mut self, to_game: bool) {
+        if to_game {
+            self.core.capture_cursor();
+        } else {
+            self.core.release_cursor();
+        }
+        if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
+            im.set_use_raw_mouse(to_game);
+        }
+        self.editor.play.cursor_released = !to_game;
+    }
+
+    /// The game runs and has not let go of the mouse (F1).
+    fn game_has_mouse(&self) -> bool {
+        self.play_mode() == PlayMode::Playing && !self.editor.play.cursor_released
     }
 
     pub fn play_mode(&self) -> PlayMode {
@@ -8515,7 +8522,11 @@ impl App {
             input_manager.set_use_raw_mouse(false);
         }
 
-        if !gui_result.wants_keyboard && self.play_mode() == PlayMode::Edit {
+        // Other panels have number keys of their own, such as the curve editor.
+        if !gui_result.wants_keyboard
+            && self.play_mode() == PlayMode::Edit
+            && self.editor.viewport.hovered
+        {
             input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
         }
 
