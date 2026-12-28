@@ -1547,14 +1547,11 @@ mod tests {
         let materials = materials(&gpu, &wait_ready(&rt));
         let of_noon = Sky::default();
         let air = Arc::new(Atmosphere::new(&of_noon));
-        let light = air.light(&of_noon, Vec3::ONE);
+        let sky = DrawnSky::new(air, &of_noon, Vec3::ONE);
         let lamp = LocalLight::point(&PointLight::default(), Vec3::ZERO);
         let dark = |frame_number: u64, wireframe: bool| {
             let mut packet = empty_packet(&materials, frame_number);
-            packet.sky = Some(DrawnSky {
-                air: air.clone(),
-                light,
-            });
+            packet.sky = Some(sky.clone());
             packet.local_lights.push(lamp);
             if wireframe {
                 packet.show_wireframe();
