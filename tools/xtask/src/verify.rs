@@ -232,7 +232,8 @@ fn check(
         println!("  FAILED  the run captured no frame");
         return Ok(false);
     }
-    let over = over_the_limit(scenario, actual);
+    let mut over = over_the_limit(scenario, actual);
+    over.extend(shadow_draws_over(actual));
     for line in &over {
         println!("  counters  FAILED  {line}");
     }
@@ -240,7 +241,7 @@ fn check(
     let own_golden = scenario.golden_of.is_none();
     let bless = bless && own_golden;
     if own_golden {
-        passed &= check_counters(actual, dirs, bless)?;
+        passed &= check_counters(actual, dirs, bless, images)?;
     }
 
     if !images {
@@ -264,14 +265,20 @@ fn check(
 }
 
 /// Compares the counters with the scenario's own golden.
-fn check_counters(actual: &[FrameCounters], dirs: &Dirs, bless: bool) -> Result<bool, String> {
+/// `reference` is false off the reference platform.
+fn check_counters(
+    actual: &[FrameCounters],
+    dirs: &Dirs,
+    bless: bool,
+    reference: bool,
+) -> Result<bool, String> {
     if bless {
         fs::create_dir_all(&dirs.golden).map_err(at(&dirs.golden))?;
     }
     let counters_file = dirs.golden.join("counters.json");
     let expected: Option<Vec<FrameCounters>> = read_json(&counters_file)?;
     let differences = match &expected {
-        Some(expected) => counter_differences(expected, actual),
+        Some(expected) => counter_differences(expected, actual, reference),
         None => vec![no_golden(&dirs.golden)],
     };
     if differences.is_empty() {
@@ -294,6 +301,38 @@ fn no_golden(dir: &Path) -> String {
     format!("no golden yet; look at the capture, then run with --bless {name}")
 }
 
+/// A counter's value; of one that has a value for each cascade, the sum.
+fn total(value: &serde_json::Value) -> Option<u64> {
+    match value.as_array() {
+        Some(cascades) => cascades.iter().map(total).sum(),
+        None => value.as_u64(),
+    }
+}
+
+/// One line per frame in which a cascade of the sun's shadow has more draws than the
+/// opaque meshes. Both are one for each block that holds a mesh of the frame,
+/// whatever the camera or the cascade sees of it.
+fn shadow_draws_over(actual: &[FrameCounters]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for FrameCounters {
+        frame, counters, ..
+    } in actual
+    {
+        let value = |name| counters.get(name).unwrap_or(&serde_json::Value::Null);
+        let shadow = value("shadow_indirect_draws");
+        let opaque = value("geometry_indirect_draws");
+        let fits = |draws: &serde_json::Value| Some(draws.as_u64()? <= opaque.as_u64()?);
+        let cascades = shadow.as_array().filter(|cascades| !cascades.is_empty());
+        if !cascades.is_some_and(|all| all.iter().all(|draws| fits(draws) == Some(true))) {
+            lines.push(format!(
+                "frame {frame}: {shadow} shadow draws, one number for each cascade, \
+                 and none may be above the {opaque} opaque ones"
+            ));
+        }
+    }
+    lines
+}
+
 /// One line per counter above the scenario's limit for it.
 fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> {
     let mut lines = Vec::new();
@@ -302,7 +341,7 @@ fn over_the_limit(scenario: &Scenario, actual: &[FrameCounters]) -> Vec<String> 
             frame, counters, ..
         } in actual
         {
-            match counters.get(name).and_then(serde_json::Value::as_u64) {
+            match counters.get(name).and_then(total) {
                 Some(value) if value <= *limit => {}
                 Some(value) => lines.push(format!(
                     "frame {frame}: {name} is {value}, the limit is {limit}"
@@ -427,8 +466,16 @@ fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), 
     Ok(())
 }
 
+/// The counters that the GPU works out. Each GPU rounds in its own way, so off the
+/// reference platform only a scenario's `limits` hold them.
+const FROM_THE_GPU: [&str; 1] = ["max_lights_in_cluster"];
+
 /// One line per counter that is not what the golden says.
-fn counter_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> Vec<String> {
+fn counter_differences(
+    expected: &[FrameCounters],
+    actual: &[FrameCounters],
+    reference: bool,
+) -> Vec<String> {
     let frames = |list: &[FrameCounters]| list.iter().map(|f| f.frame).collect::<Vec<_>>();
     if frames(expected) != frames(actual) {
         return vec![format!(
@@ -445,6 +492,9 @@ fn counter_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> 
             .chain(actual.counters.keys())
             .collect();
         for name in names {
+            if !reference && FROM_THE_GPU.contains(&name.as_str()) {
+                continue;
+            }
             let show = |side: &FrameCounters| match side.counters.get(name) {
                 Some(value) => value.to_string(),
                 None => "missing".to_string(),
@@ -572,11 +622,35 @@ mod tests {
         let counters = counters
             .iter()
             .map(|(name, value)| (name.to_string(), (*value).into()));
+        // Every frame has these.
+        let draws = [
+            ("geometry_indirect_draws".into(), 1.into()),
+            ("shadow_indirect_draws".into(), vec![1; 4].into()),
+        ];
         FrameCounters {
             frame,
             image: format!("frame_{frame:05}.png"),
-            counters: counters.collect(),
+            counters: draws.into_iter().chain(counters).collect(),
         }
+    }
+
+    #[test]
+    fn a_cascade_has_no_more_draws_than_the_opaque_meshes() {
+        let drawn = |shadow: Option<serde_json::Value>| {
+            let mut frame = frame(7, &[("geometry_indirect_draws", 2)]);
+            let name = "shadow_indirect_draws";
+            frame.counters.remove(name);
+            frame.counters.extend(shadow.map(|s| (name.into(), s)));
+            shadow_draws_over(&[frame]).len()
+        };
+        let list = |draws: [u32; 4]| Some(draws.into_iter().collect());
+        assert_eq!(drawn(list([2, 2, 2, 2])), 0);
+        assert_eq!(drawn(list([0, 0, 0, 0])), 0);
+        assert_eq!(drawn(list([0, 0, 3, 0])), 1);
+        assert_eq!(drawn(None), 1);
+        assert_eq!(drawn(Some(1.into())), 1, "not a list");
+        assert_eq!(drawn(Some(Vec::<u32>::new().into())), 1, "empty");
+        assert_eq!(drawn(Some(vec!["1"].into())), 1, "not numbers");
     }
 
     /// A 4x2 image of one grey level.
@@ -669,21 +743,25 @@ mod tests {
             frame(60, &[("draw_calls", 6)]),
         ];
         let mut actual = golden.clone();
-        assert!(counter_differences(&golden, &actual).is_empty());
+        assert!(counter_differences(&golden, &actual, true).is_empty());
 
         actual[1].counters.insert("draw_calls".into(), 7.into());
         actual[0].counters.remove("triangles");
         assert_eq!(
-            counter_differences(&golden, &actual),
+            counter_differences(&golden, &actual, true),
             [
                 "frame 0: triangles is missing, expected 100",
                 "frame 60: draw_calls is 7, expected 6"
             ]
         );
         assert_eq!(
-            counter_differences(&golden, &actual[..1]),
+            counter_differences(&golden, &actual[..1], true),
             ["frames [0] were captured, the golden has [0, 60]"]
         );
+
+        let most = |lights| [frame(0, &[("max_lights_in_cluster", lights)])];
+        assert_eq!(counter_differences(&most(61), &most(60), true).len(), 1);
+        assert!(counter_differences(&most(61), &most(60), false).is_empty());
     }
 
     #[test]
@@ -742,14 +820,19 @@ mod tests {
     #[test]
     fn the_client_file_is_read_without_its_run_parameters() {
         let text = r#"{"size":[4,2],"dt":0.016,"seed":0,"device":"llvmpipe","driver":"Mesa 1",
-            "frames":[{"frame":3,"image":"frame_00003.png","counters":{"draw_calls":6}}]}"#;
+            "frames":[{"frame":3,"image":"frame_00003.png",
+            "counters":{"draw_calls":6,"geometry_indirect_draws":1,
+            "shadow_indirect_draws":[1,1,1,1]}}]}"#;
         let capture: Capture = serde_json::from_str(text).expect("parses");
         assert_eq!(capture.reference.driver, "Mesa 1");
         assert_eq!(capture.frames, [frame(3, &[("draw_calls", 6)])]);
         // The golden keeps the frame and its counters, and nothing of the machine.
         assert_eq!(
             serde_json::to_string(&capture.frames).expect("serialises"),
-            r#"[{"frame":3,"counters":{"draw_calls":6}}]"#
+            concat!(
+                r#"[{"frame":3,"counters":{"draw_calls":6,"geometry_indirect_draws":1,"#,
+                r#""shadow_indirect_draws":[1,1,1,1]}}]"#
+            )
         );
     }
 

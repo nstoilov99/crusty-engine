@@ -91,6 +91,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
+| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 prototype | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
@@ -111,7 +112,7 @@ through a hot-path PR.
 | **Infra** (runs alone) | M11, M12 | `.github/`, `scripts/`, `tools/xtask`, root `Cargo.toml` and `Cargo.lock`, the verification harness |
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
-| **Editor/Data** | M18 → M19 | `engine/src/engine/editor`, `crates/crusty-gui`, the graph crates, scenes, prefabs, assets |
+| **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, the graph crates, scenes, prefabs, assets |
 | **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, the terrain bake tool, asset cooking |
 
 The world-tooling role shares no files with the renderer; without a fifth
@@ -124,6 +125,7 @@ agent, Render/World takes those paths.
 2. After M12: M13, M14 and M18 together.
 3. Then M17, M15 → M16, and M18 → M19 together.
 4. M20 last.
+5. M21.1, the Claw prototype, beside anything; the rest of M21 after M18.2.
 
 Waits across tracks: M19 needs M16 and M18. Terrain brushes in M18 need the
 terrain runtime from M16. With one agent, follow the numbers.
@@ -174,7 +176,7 @@ waits for.
 M11 to M15 were fully specified before they began: every task had a goal,
 scope, what is out of scope, dependencies, acceptance and how to verify it.
 
-M16 to M20 are outlines: goal, demo, dependencies and the numeric gate. The
+M16 to M21 are outlines: goal, demo, dependencies and the numeric gate. The
 scope is left open; the gate is not. The agent that starts one of them first
 expands it in this file to the level of M11–M15, as a docs-only PR that gets
 a council review (`council` skill) and merges before that milestone's first
@@ -434,8 +436,8 @@ scene with 1,024 lights.
   light with shadows, with 768 point and 256 spot lights from a fixed seed. All
   1,024 go to the GPU in every frame. In the captured frame at least 500 of them
   reach into the view and some cluster holds at least 16.
-- **At most 64 lights in any cluster** is counted before the list is cut off
-  at 64, so a full cluster cannot hide lights.
+- **At most 64 lights in any cluster:** a cluster has room for all 1,024 and leaves none
+  out, so the count hides nothing.
 - **Shadow draw calls** are compared in every scenario of `verify`, not only in
   one. There is one call for each block and view, so this holds by itself; that each
   cascade draws the right casters is shown by the counters and tests of M15.2.
@@ -480,200 +482,13 @@ scene with 1,024 lights.
 - `reference_ssao_4km` compares two places that are a whole number of shadow
   texels apart. That has to hold for four texel sizes now.
 
-**Order:** by number. M15.2 and M15.3 do not need each other, but both change
-the lighting shader, and `bench_lights` is measured with the final shadows.
+**Order:** by number.
 
 **Hot paths:** `FramePacket` (M15.1, M15.2, M15.3, M15.5, M15.6), the components in
 `engine/src/engine/ecs` with the scene format (M15.2, M15.3, M15.5, M15.6),
 `game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
-
-### M15.2 Cascaded shadows
-
-**Goal:** the sun casts shadows as far as one looks, and they stand still.
-
-**Scope:** two PRs. First the cascades:
-- Four square boxes of fixed size, 40, 120, 360 and 1,080 m wide, each centred on
-  the camera as the one box is today. So there are full shadows to 470 m in
-  every direction, whatever the field of view, and turning the camera changes nothing.
-  The sizes are in the quality preset.
-- Each box moves in whole texels of its own, also along the light. Each texel is
-  three of the one before, so one new offset serves `reference_ssao_4km`. Along the
-  light a box reaches as far to either side of the camera as across it, and 1,000 m
-  more towards the sun for casters; what is farther casts nothing.
-- A layer of 2,048² for each cascade, a cull view for each, one pass for each.
-  A pixel takes the smallest box that holds it on all three axes with the filter's
-  margin, and fades linearly into the next over the 128 texels inside that margin,
-  measured in the box itself. The last one fades to no shadow.
-- The bias is a distance along the surface's normal, in texels of the cascade, so
-  one value fits all four; the rasterizer's slope bias stays. The field
-  gets a new name, so that a value in the old unit is dropped when a file is read.
-- Counters for each cascade: draws, instances, triangles. `verify` checks that
-  shadow draws are at most four times the opaque ones.
-- A debug view that colours the cascades.
-
-Then the switches:
-- Cast and receive shadows work (CRU-131): the shadow views skip an instance that
-  does not cast, and a bit in the material target tells the lighting.
-- While the sun casts shadows, characters off screen are animated at the rate for
-  their distance.
-
-**Out of scope:** shadows of point and spot lights (*Unscheduled*); softness by
-distance; reusing a far cascade for several frames; culling back faces; culling
-skinned meshes for each cascade.
-
-**Depends on:** M15.1.
-
-**Acceptance:**
-- The task starts with the stability test, on today's one box. If its rounding is
-  above the limit in the gate, the owner is asked before anything else is built.
-- Test on a device, through the lighting shader's own shadow function for a list of
-  points and not through pixels: the shadow term at 1,000 fixed points, on shadow
-  edges and in every cascade and fade band, while the camera walks across texel
-  borders, orbits and turns, at the origin and at 4 km. The sun stands still.
-- Test: a floor alone is fully lit in every cascade with the sun 5° to 90° high, the
-  map's axes along the floor's slope and at 45° to it. With the sun 5° to 60° high, the
-  term is below 0.5 within 3 texels of a box, on the side away from the sun.
-- Test: for each cascade, a caster outside the next smaller box is counted in this
-  one and the larger ones, and its shadow shows; also behind the camera and far
-  towards the sun. One with the switch off does not cast, and a surface that does not
-  receive stays lit.
-- Test: with the sun 5° high, a box 400 m from the camera has a shadow, whether it
-  stands towards the sun, away from it or to the side.
-- The GPU's culling equals the CPU's test in all five views.
-- `reference_ssao_4km` still passes at the golden tolerance. Every changed image is
-  explained.
-- Tier 2: the four passes on `bench_10k` at most 1.5 ms, the cull still at most
-  0.1 ms.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
-
-### M15.3 Point and spot lights
-
-**Goal:** lights that are placed are seen, by the simplest way that is right. It
-becomes the reference for M15.4.
-
-**Scope:**
-- A `SpotLight` component: colour, intensity, radius, inner and outer angle,
-  falloff. It shines along the entity's forward axis. Scene format, prefabs,
-  Inspector and *Add Component* know it.
-- Every falloff reaches exactly zero at the light's radius and, for a spot light, at
-  its outer angle, so leaving out a light that does not reach a pixel changes
-  nothing.
-- The packet carries the scene's lights in a fixed order, without those of hidden
-  entities and with no test against the view. At most 1,024: of more, those nearest
-  to the camera, and the Console says so once.
-- The lighting pass evaluates every light for every pixel, with the same surface
-  model as for the sun. Positions reach the shader relative to the camera.
-- `bench_lights`: `--bench-lights <n>`, a bench scene, a camera path, a scenario.
-- The unused light types in `3d/light.rs` go, and with them the rest of CRU-151, in
-  the same files.
-- `PointLight::shadow_enabled` stays in the format and leaves the Inspector until
-  something reads it.
-
-**Out of scope:** clusters; shadows of these lights; area lights; volumetric
-light; light on particles.
-
-**Depends on:** M15.1, M15.2.
-
-**Acceptance:**
-- Test on a device: a point and a spot light on a plane give the values that the
-  formula gives on the CPU, inside, at the edge and outside of radius and cone.
-- Scenes round-trip with spot lights, and old files load.
-- Images without point or spot lights are unchanged, byte for byte.
-- A light at 4 km looks as at the origin, within the golden tolerance.
-- `bench_lights` has its golden, one frame, and its counters (`lights`,
-  `lights_in_view`: spheres that touch the view, counted on the CPU in captured
-  frames, for the counter only).
-
-**Verify:** `cargo xtask verify`; a spot light placed and turned in the editor.
-
-### M15.4 Clusters
-
-**Goal:** the cost of a pixel depends on the lights that reach it, not on those
-in the scene.
-
-**Scope:**
-- The view is cut into tiles and, along the depth, into slices that grow with the
-  distance; 16×9×24 to begin with. The task measures and fixes the numbers.
-- A compute pass tests a sphere around each light, for a spot light around its cone,
-  against each cluster and writes the light's index. The test may let too many
-  through, never too few. Lists are in the order of the lights, so runs are equal.
-- The cluster's bounds use the same projection as the pixels, with the jitter.
-- The lighting pass reads the list of its pixel's cluster. In a cluster with more
-  than 64 lights it runs the loop over all of them: slower, and still right. A flag
-  for headless runs takes the loop everywhere.
-- Counters `max_lights_in_cluster` (before the cut at 64) and
-  `clusters_over_limit`.
-- A debug view: lights per cluster as a heat map.
-- If a cluster of `bench_lights` holds more than 64, the lights or the camera may
-  move. Its golden is then made again with the loop.
-
-**Out of scope:** clusters for particles and transparent surfaces; more than 1,024
-lights; a test of the cone itself, unless the 64 or the 1.5 ms need it.
-
-**Depends on:** M15.3.
-
-**Acceptance:**
-- `bench_lights` has an exact golden, drawn with the clusters, and exact counters. A
-  second scenario draws it with the loop and is compared with that image, at the
-  golden tolerance.
-- At most 64 lights in any cluster there, as a limit in the scenario.
-- Test on a device: for every pixel of `bench_lights`, each light that gives it any
-  light is in the list of its cluster.
-- Tests, each equal to the loop: no light, a camera inside a light, a light that
-  crosses the near plane, 65 lights in one cluster, a jittered projection, a picture
-  whose size the tiles do not divide.
-- Tier 2: assignment and lighting at most 1.5 ms on `bench_lights`.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
-
-### M15.5 Sky and time of day
-
-**Goal:** a scene has a sky, and the hour decides its light.
-
-**Scope:**
-- A `Sky` component, one for a scene: hour, length of a day in real minutes (0
-  stands still), the sun's tilt, air and haze. Without one a scene looks as today.
-- The sky is computed from scattering in the air, after Hillaire 2020: small
-  tables by compute, the one for the view each frame. No pictures of skies. The
-  picture reads the sky by one shader function, in linear light, which fog and M20
-  use as well. The sun's disc is drawn on top.
-- The hour gives the sun's direction, and the air its colour. The light's own
-  `color` and `intensity` are what the sun has high in a clear sky. Towards the
-  horizon it fades to nothing, and then casts no shadow; at night a dim ambient
-  light stays.
-- That is worked out when the frame is prepared. The `DirectionalLight` component
-  is not written, so a scene does not change by looking at it.
-- The axes of the shadow boxes follow the sun's arc, so they do not flip when it
-  passes overhead.
-- The background below the horizon has the horizon's colour on that side.
-- Ambient light comes from the sky, one colour from above and one from below.
-- The hour runs in Play with the game's time, and anything may set it: a shared
-  clock for all players can come later without a change here. `--hour` sets it in
-  headless runs.
-- The greybox scene gets a sky and sun shadows, through `greybox_gen`.
-
-**Out of scope:** moon and stars (*Unscheduled*); clouds and weather; the server's
-clock (M17); shadow edges that stand still while the hour runs; light from the sky by
-direction and reflections (M20); what a new scene starts with (CRU-76).
-
-**Depends on:** M15.2, because the sun is low at dusk and shadows are long.
-
-**Acceptance:**
-- Tests, in linear light: overhead at noon blue > green > red, and the horizon
-  brighter; near the setting sun red > green > blue; at midnight below 1% of noon.
-- Test: over a day in steps of one minute of its clock, midnight included, sunlight
-  and both ambient colours change in each channel by at most 6% of its highest value
-  for each step. A sun that is cut off at the horizon fails that.
-- The floor test of M15.2 passes along the sun's arc.
-- Scenes without a `Sky` are unchanged, byte for byte.
-- Playing for a while leaves the scene unmodified in the editor.
-- A capture of the greybox world at 12, 17, 19 and 21 o'clock.
-- Tier 2: the sky's passes alone at most 0.3 ms.
-
-**Verify:** `cargo xtask verify`; a day at high speed in the editor.
 
 ### M15.6 Fog, and the whole gate
 
@@ -925,6 +740,47 @@ dynamic compute updates.
   luminance by at most 2%.
 - The floor-preset result is recorded as a diagnostic.
 
+## M21: Claw, the scripting language
+
+**Track:** Editor/Data. **Depends on:** M18.2, whose component schema it
+builds on. The prototype depends on nothing and runs beside other work.
+
+**Goal:** gameplay in a language that reads like C#, runs within 3% of Rust,
+changes while the game runs, and shares code between game, graphs and server.
+The decisions are in [ADR 0004](../adr/0004-claw-scripting-language.md), the
+state of the language in [`docs/CLAW.md`](../CLAW.md).
+
+**Tasks known now, in order:**
+
+1. **M21.1 Prototype,** behind the `claw` feature. One `Door` script has to:
+   reload in under 0.5 s with its values kept, on Windows too; run within 3%
+   of the same code in Rust; appear as a graph node; report a mistake with
+   its line and not crash; share one function with the server module.
+   Results: `docs/CLAW.md` ▸ Results. If one is missed, the owner decides
+   before more is built.
+2. **The language:** `ref`, structs, lists, strings, `await`, events, calls
+   between scripts, `using`, several scripts on an entity, and a way to stop
+   an endless loop.
+3. **Rust and plugins offer components and functions to scripts** through the
+   schema of M18.2. `[Edit]` fields in the Inspector, with undo. Marks for
+   ranges, groups, tooltips and buttons.
+4. **Writing scripts:** a VS Code extension (errors, completion, go to
+   definition) from one language server that a script tab inside the editor
+   uses too. A setting chooses between the tab and an external program. A
+   graph's realm can be chosen in the editor; today a new graph is Shared and
+   cannot call a script.
+5. **Shipping:** scripts compiled into exported games and into the server
+   module, with commands that go through Rust's checks.
+6. **Graphs compiled through the same path.** Then a debugger, and a decision
+   on how player mods run without a Rust toolchain.
+
+**Demo:** a new gameplay feature, from an empty file to a node in a graph and
+a rule on the server, without restarting the editor.
+
+**Gate, fixed by the owner for the prototype:** the five points of M21.1,
+measured on the Windows desktop. The owner let the prototype start from this
+outline; it is expanded before M21.2 starts.
+
 ---
 
 ## Old task numbers
@@ -990,8 +846,8 @@ Wanted, with no milestone yet.
 - **Texture streaming.** After cooking in M16.
 - **Hardening:** a crash handler with a report file, fallbacks for failed
   asset loads.
-- **Lua scripting, a UI graph, motion matching, graphs running inside the
-  SpacetimeDB module.** Only when a concrete need appears. The CI check that
+- **A UI graph, motion matching, graphs running inside the SpacetimeDB
+  module.** Only when a concrete need appears. The CI check that
   keeps server-side graph execution possible stays.
 
 ## Open follow-ups

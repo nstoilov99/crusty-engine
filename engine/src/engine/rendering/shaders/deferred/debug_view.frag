@@ -19,17 +19,58 @@ layout(push_constant) uniform DebugViewParams {
 
 layout(location = 0) out vec4 out_color;
 
-// `DebugView`'s numbers. A test keeps them in this order.
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+#include "shadow_cascades.glsl"
+#include "local_lights.glsl"
+
+// `DebugView`'s numbers. With another one here a view shows the wrong thing, and the test
+// `a_debug_view_shows_the_values_of_the_scene` fails.
 const uint VIEW_NORMAL = 1u;
 const uint VIEW_ALBEDO = 2u;
 const uint VIEW_MATERIAL = 3u;
 const uint VIEW_DEPTH = 4u;
 const uint VIEW_VELOCITY = 5u;
 const uint VIEW_OCCLUSION = 6u;
+const uint VIEW_CASCADES = 7u;
+const uint VIEW_LIGHTS = 8u;
+
+const vec3 CASCADE_COLORS[SHADOW_CASCADES] = vec3[](
+    vec3(0.8, 0.2, 0.2), vec3(0.2, 0.7, 0.2), vec3(0.2, 0.4, 0.9), vec3(0.8, 0.7, 0.2));
+
+// The cascades that shade a point, blended as their shadows are. Dark grey is a point
+// that none shades.
+vec3 cascade_color(vec3 relative_pos) {
+    vec4 weights = cascade_weights(relative_pos);
+    vec3 color = (1.0 - dot(weights, vec4(1.0))) * vec3(0.1);
+    for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
+        color += weights[cascade] * CASCADE_COLORS[cascade];
+    }
+    return color;
+}
+
+// How many lights the cluster of a pixel has: from black for none over blue, green and
+// red to white for 64 and more.
+vec3 lights_color(float depth) {
+    if (local_lights.count == 0) {
+        return vec3(0.0);
+    }
+    uint cluster = light_cluster(frag_uv, distance_ahead(frag_uv, depth));
+    int lights = 0;
+    for (int word = 0; word < LIGHT_WORDS; word++) {
+        lights += bitCount(light_clusters[cluster].lights[word]);
+    }
+    const vec3 COLORS[] = vec3[](
+        vec3(0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(1.0));
+    float at = min(float(lights) / 16.0, 4.0);
+    int from = min(int(at), 3);
+    return mix(COLORS[from], COLORS[from + 1], at - float(from));
+}
 
 // The target encodes what it gets as sRGB. This undoes it: the byte in the
 // picture is then the value times 255.
-vec3 as_byte(vec3 value) {
+vec3 srgb_to_linear(vec3 value) {
     value = clamp(value, 0.0, 1.0);
     vec3 low = value / 12.92;
     vec3 high = pow((value + 0.055) / 1.055, vec3(2.4));
@@ -43,7 +84,7 @@ void main() {
     vec3 color = vec3(0.0);
     switch (params.view) {
     case VIEW_NORMAL:
-        color = as_byte(texture(g_normal, frag_uv).rgb * 0.5 + 0.5);
+        color = srgb_to_linear(texture(g_normal, frag_uv).rgb * 0.5 + 0.5);
         break;
     case VIEW_ALBEDO:
         // A colour, so the usual encoding is right.
@@ -51,27 +92,35 @@ void main() {
         break;
     case VIEW_MATERIAL:
         // Metallic, occlusion map, roughness.
-        color = as_byte(vec3(texture(g_material, frag_uv).rg, albedo.a));
+        color = srgb_to_linear(vec3(texture(g_material, frag_uv).rg, albedo.a));
         break;
     case VIEW_DEPTH: {
         // The distance along the view: each doubling is one step, from black at
         // the near plane to white at the far one.
         float distance = params.near * params.far
             / (params.near + (params.far - params.near) * depth);
-        color = as_byte(vec3(log(distance / params.near) / log(params.far / params.near)));
+        color = srgb_to_linear(vec3(log(distance / params.near) / log(params.far / params.near)));
         break;
     }
     case VIEW_VELOCITY:
         // Grey stands still. 32 pixels to the right are full red, down full green.
-        color = as_byte(vec3(texture(g_velocity, frag_uv).rg / 64.0 + 0.5, 0.5));
+        color = srgb_to_linear(vec3(texture(g_velocity, frag_uv).rg / 64.0 + 0.5, 0.5));
         break;
     case VIEW_OCCLUSION:
-        color = as_byte(texture(occlusion_map, frag_uv).rrr);
+        color = srgb_to_linear(texture(occlusion_map, frag_uv).rrr);
+        break;
+    case VIEW_CASCADES:
+        // Red, green, blue and yellow, from the smallest box on.
+        color = srgb_to_linear(cascade_color(relative_position(frag_uv, depth)));
+        break;
+    case VIEW_LIGHTS:
+        color = srgb_to_linear(lights_color(depth));
         break;
     }
     // What the surface views show where there is no surface.
     bool surface = params.view == VIEW_NORMAL || params.view == VIEW_ALBEDO
-        || params.view == VIEW_MATERIAL;
+        || params.view == VIEW_MATERIAL || params.view == VIEW_CASCADES
+        || params.view == VIEW_LIGHTS;
     if (depth == 0.0 && surface) {
         color = vec3(0.0);
     }

@@ -1,16 +1,17 @@
 use super::bloom_pass::{BloomPass, BloomSamplePush, BloomThresholdPush};
 use super::composite_pass::{CompositePass, CompositePushConstants};
-pub use super::debug_view_pass::DebugView;
-use super::debug_view_pass::{debug_view_fs, DebugViewPass};
-use super::frame_uniforms::{FrameUniformRing, FrameUniforms, FRAME_SLOTS};
+use super::debug_view_pass::{debug_view_fs, DebugView, DebugViewPass};
+use super::frame_uniforms::{FrameSetRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::{GridPass, GridPushConstants};
+use super::light_clusters::{DrawnClusters, LightClusterPass};
 use super::lighting_pass::LightingPass;
 use super::luminance_pass::{LuminancePass, LuminancePush};
 use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::plankton::PlanktonSystem;
-use super::shadow_pass::ShadowPass;
+use super::shadow_pass::{shadow_vs, ShadowPass};
+use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
@@ -28,16 +29,18 @@ use crate::engine::rendering::rendering_3d::gpu_cull::{
     CullView, DrawnMesh, GpuCull, IndirectDraws,
 };
 use crate::engine::rendering::rendering_3d::material::MATERIAL_SET;
-use crate::engine::rendering::rendering_3d::shadow::shadow_from_relative;
-use crate::engine::rendering::rendering_3d::skinning::{
-    FrameRegions, InstanceData, SkinnedPaletteFrame, NO_LAST,
+use crate::engine::rendering::rendering_3d::shadow::{
+    cascades_around, shadow_up, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
 };
-use crate::engine::rendering::rendering_3d::MaterialTable;
+use crate::engine::rendering::rendering_3d::skinning::{
+    FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
+};
+use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, MaterialTable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
-use vulkano::buffer::Subbuffer;
+use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::{
     allocator::StandardCommandBufferAllocator, AutoCommandBufferBuilder, CommandBufferUsage,
     PrimaryAutoCommandBuffer, RenderPassBeginInfo, SubpassBeginInfo, SubpassContents,
@@ -59,6 +62,8 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 pub struct DeferredRenderer {
     gbuffer: GBuffer,
     geometry_pass: GeometryPass,
+    light_cluster_pass: LightClusterPass,
+    sky_pass: SkyPass,
     lighting_pass: LightingPass,
     pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
@@ -89,10 +94,12 @@ pub struct DeferredRenderer {
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
     cull: GpuCull,
-    frame_uniforms: FrameUniformRing,
-    /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
+    frame_set: FrameSetRing,
+    /// By slot: `frame_set` as each of these passes binds it.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
+    light_cluster_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
+    debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
     /// The camera of the last frame, unless the next one cannot go on from it.
     last_camera: Option<CameraView>,
 }
@@ -176,7 +183,8 @@ impl PassMeshSet {
 
 struct MeshSetCache {
     geometry: PassMeshSet,
-    shadow: PassMeshSet,
+    /// One for each cascade.
+    shadow: [PassMeshSet; CASCADES],
     /// One identity matrix — bound when a frame carries no palette ring
     /// (tests, tools); static meshes still render via `palette_base = 0`.
     identity_region: Subbuffer<[[f32; 16]]>,
@@ -223,11 +231,12 @@ impl MeshSetCache {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: CASTS_SHADOWS | RECEIVES_SHADOWS,
             }],
         )?;
         Ok(Self {
             geometry: PassMeshSet::default(),
-            shadow: PassMeshSet::default(),
+            shadow: Default::default(),
             identity_region,
             identity_instances,
             fallback_slot: 0,
@@ -238,26 +247,27 @@ impl MeshSetCache {
 
 /// The places in the list of views to cull for.
 pub(crate) const CAMERA_VIEW: u32 = 0;
-pub(crate) const SHADOW_VIEW: u32 = 1;
+/// The other cascades follow.
+pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera (`view_proj`, as the passes
-/// draw with it, at `camera_position`), and the shadow map unless the light
-/// casts none. `shadow_from_relative` is the shadow pass's matrix, so that both
-/// see the same box.
+/// draw with it, at `camera_position`), and the shadow's cascades unless the
+/// light casts none.
 fn cull_views(
     view_proj: Mat4,
     camera_position: Vec3,
-    shadow_from_relative: Option<Mat4>,
+    cascades: Option<&[Cascade; CASCADES]>,
 ) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(view_proj),
-        every_skinned: false,
+        cascade: false,
     }];
-    if let Some(shadow_from_relative) = shadow_from_relative {
-        let relative_from_world = Mat4::from_translation(-camera_position);
+    let relative_from_world = Mat4::from_translation(-camera_position);
+    for cascade in cascades.into_iter().flatten() {
+        let clip_from_world = cascade.clip_from_relative * relative_from_world;
         views.push(CullView {
-            frustum: Frustum::from_view_projection(shadow_from_relative * relative_from_world),
-            every_skinned: true,
+            frustum: Frustum::from_view_projection(clip_from_world),
+            cascade: true,
         });
     }
     views
@@ -268,7 +278,8 @@ struct PreparedFrame {
     slot: usize,
     draws: IndirectDraws,
     geometry_set: Arc<DescriptorSet>,
-    shadow_set: Arc<DescriptorSet>,
+    /// One for each cascade; none if the light casts no shadow.
+    shadow_sets: Vec<Arc<DescriptorSet>>,
 }
 
 /// A recorded frame.
@@ -277,6 +288,8 @@ pub struct RecordedFrame {
     /// The mesh draws in it, and the views they were culled for.
     pub(crate) draws: IndirectDraws,
     pub(crate) views: Vec<CullView>,
+    /// `None` if the frame needs none.
+    pub(crate) clusters: Option<DrawnClusters>,
 }
 
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
@@ -292,7 +305,8 @@ fn create_hdr_target(
             image_type: ImageType::Dim2d,
             format: Format::R16G16B16A16_SFLOAT,
             extent: [width, height, 1],
-            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
+            // `TRANSFER_SRC`: the tests read it.
+            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED | ImageUsage::TRANSFER_SRC,
             ..Default::default()
         },
         AllocationCreateInfo::default(),
@@ -305,7 +319,6 @@ fn create_ssao_fallback(
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::command_buffer::CopyBufferToImageInfo;
 
     let image = Image::new(
@@ -604,7 +617,22 @@ impl DeferredRenderer {
                 PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag"),
+                // `light_clusters.comp` writes what this reads, and has to find the same place
+                // for a pixel.
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag")
+                    .with_fixed(
+                        "deferred/local_lights.glsl",
+                        include_str!("../../shaders/deferred/local_lights.glsl"),
+                    )
+                    .with_fixed(
+                        "deferred/frame_uniforms.glsl",
+                        include_str!("../../shaders/deferred/frame_uniforms.glsl"),
+                    )
+                    // And `sky_view.comp` this.
+                    .with_fixed(
+                        "deferred/sky.glsl",
+                        include_str!("../../shaders/deferred/sky.glsl"),
+                    ),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
@@ -626,15 +654,23 @@ impl DeferredRenderer {
             descriptor_set_allocator.clone(),
             FRAME_SLOTS,
         )?;
-        let frame_uniforms = FrameUniformRing::new(&allocator)?;
+        let frame_set = FrameSetRing::new(&allocator)?;
         let ssao_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
+            frame_set.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
+        let sky_pass = SkyPass::new(device.clone(), &frame_set, &descriptor_set_allocator)?;
+        let light_cluster_pass = LightClusterPass::new(device.clone())?;
+        let light_cluster_frame_sets =
+            frame_set.sets(&descriptor_set_allocator, light_cluster_pass.layout(), 0)?;
         let lighting_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
+            frame_set.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
+        let debug_view_frame_sets =
+            frame_set.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
 
         let mut renderer = Self {
             gbuffer,
             geometry_pass,
+            light_cluster_pass,
+            sky_pass,
             lighting_pass,
             pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
@@ -663,9 +699,11 @@ impl DeferredRenderer {
             plankton_system,
             mesh_sets,
             cull,
-            frame_uniforms,
+            frame_set,
             ssao_frame_sets,
+            light_cluster_frame_sets,
             lighting_frame_sets,
+            debug_view_frame_sets,
             last_camera: None,
         };
 
@@ -860,6 +898,10 @@ impl DeferredRenderer {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
+        camera_position: Vec3,
+        sky: Option<&DrawnSky>,
+        local_lights: &[LocalLight],
+        has_clusters: bool,
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
@@ -897,18 +939,18 @@ impl DeferredRenderer {
             palette: region.clone(),
             instances: instances.clone(),
         });
-        self.frame_uniforms.write(slot, uniforms)?;
+        self.frame_set.write(slot, uniforms)?;
+        self.frame_set.write_sky(slot, sky)?;
+        self.render_counters.lights =
+            self.frame_set
+                .write_local_lights(slot, camera_position, local_lights, has_clusters)?
+                as u32;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
             .visible(CAMERA_VIEW)
             .ok_or("the camera's view was not culled")?;
-        // The set is written whether the light casts a shadow or not; the pass
-        // is recorded only if it does. Without one, the camera's list fills it.
-        let shadow_visible = draws
-            .visible(SHADOW_VIEW)
-            .unwrap_or_else(|| camera_visible.clone());
-        let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
+        let uniforms = self.frame_set.buffer(slot).as_bytes();
         let (palette, instances) = (region.as_bytes(), instances.as_bytes());
         let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
@@ -922,23 +964,29 @@ impl DeferredRenderer {
                 last: Some(&last),
             },
         )?;
-        let shadow_set = self.mesh_sets.shadow.bind(
-            &self.descriptor_set_allocator,
-            self.shadow_pass.layout().set_layouts()[0].clone(),
-            slot,
-            &MeshBindings {
-                palette,
-                uniforms,
-                instances,
-                visible: shadow_visible.as_bytes(),
-                last: None,
-            },
-        )?;
+        let mut shadow_sets = Vec::new();
+        for (view, sets) in (FIRST_CASCADE_VIEW..).zip(&mut self.mesh_sets.shadow) {
+            let Some(visible) = draws.visible(view) else {
+                break;
+            };
+            shadow_sets.push(sets.bind(
+                &self.descriptor_set_allocator,
+                self.shadow_pass.layout().set_layouts()[0].clone(),
+                slot,
+                &MeshBindings {
+                    palette,
+                    uniforms,
+                    instances,
+                    visible: visible.as_bytes(),
+                    last: None,
+                },
+            )?);
+        }
         Ok(PreparedFrame {
             slot,
             draws,
             geometry_set,
-            shadow_set,
+            shadow_sets,
         })
     }
 
@@ -950,18 +998,24 @@ impl DeferredRenderer {
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
     /// done: the buffer does not hold the textures. The same goes for `meshes`.
+    /// With `every_light` a pixel goes through all of `local_lights` rather than those of
+    /// its cluster: to compare with.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         meshes: &[DrawnMesh],
         materials: &MaterialTable,
         light: &SceneLight,
+        sky: Option<&DrawnSky>,
+        local_lights: &[LocalLight],
+        every_light: bool,
         target: RenderTarget,
         wireframe: bool,
         grid_visible: bool,
         camera: &CameraView,
         debug_draw: &DebugDrawData,
         settings: &PostProcessingSettings,
+        shadows: &ShadowSettings,
         debug_view: DebugView,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
@@ -982,9 +1036,12 @@ impl DeferredRenderer {
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
         let view_proj = camera.jittered_projection(camera.jitter, render_size) * camera.view;
-        // Once, for the shadow pass and the cull alike.
-        let shadow = (light.shadow_enabled > 0.5)
-            .then(|| shadow_from_relative(light.directional_light_dir.into(), camera.position));
+        // Once, for the shadow passes and the cull alike.
+        let cascades = (light.shadow_enabled > 0.5).then(|| {
+            let direction = light.directional_light_dir.into();
+            let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.light.path.axis);
+            cascades_around(direction, up, camera_pos, shadows)
+        });
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
         let (target_framebuffer, depth_framebuffer, mut builder) = {
@@ -1006,16 +1063,34 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(view_proj, camera_pos, shadow);
+        let views = cull_views(view_proj, camera_pos, cascades.as_ref());
+        let uniforms =
+            FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
+        // Whether the pass that writes the clusters runs, for the picture or the view of
+        // them. The shader has to know: without it they are those of an older frame.
+        let has_clusters = !local_lights.is_empty()
+            && match debug_view {
+                DebugView::None => !every_light,
+                view => view == DebugView::Lights,
+            };
         let PreparedFrame {
             slot,
             draws,
             geometry_set,
-            shadow_set,
+            shadow_sets,
         } = {
             crate::profile_scope!("cull");
-            let uniforms = FrameUniforms::new(camera, shadow, last_camera.as_ref(), render_size);
-            self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
+            self.prepare_frame(
+                &mut builder,
+                palette,
+                uniforms,
+                camera_pos,
+                sky,
+                local_lights,
+                has_clusters,
+                meshes,
+                &views,
+            )?
         };
         if let Some(timer) = timer.as_deref_mut() {
             timer.mark(&mut builder, "cull")?;
@@ -1070,7 +1145,9 @@ impl DeferredRenderer {
         let depth_fb_ref = &depth_framebuffer;
         let draws_ref = &draws;
         let geometry_set_ref = &geometry_set;
-        let shadow_set_ref = &shadow_set;
+        let shadow_sets_ref = &shadow_sets;
+
+        let has_sky = sky.is_some() && debug_view == DebugView::None;
 
         let mut graph = RenderGraph::new();
         {
@@ -1088,6 +1165,8 @@ impl DeferredRenderer {
             let bloom_res = graph.declare_virtual("bloom_result");
             let lum_res = graph.declare_virtual("luminance_result");
 
+            let light_clusters_res = graph.declare_virtual("light_clusters");
+            let sky_res = graph.declare_virtual("sky");
             let shadow_map_res = graph.import_image("shadow_map", self.shadow_pass.shadow_map());
             let hdr_res = graph.import_image("hdr_target", self.hdr_target.clone());
 
@@ -1140,7 +1219,7 @@ impl DeferredRenderer {
                         this.record_shadow_pass(
                             ctx.builder,
                             draws_ref,
-                            shadow_set_ref,
+                            shadow_sets_ref,
                             counters_ref,
                         )
                     },
@@ -1177,6 +1256,33 @@ impl DeferredRenderer {
                 );
             }
 
+            if has_clusters {
+                graph.add_pass_with(
+                    "light_clusters",
+                    |b| {
+                        b.write(light_clusters_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_write(light_clusters_res);
+                        let set = this.light_cluster_frame_sets[slot].clone();
+                        this.light_cluster_pass.record(ctx.builder, set, camera)
+                    },
+                );
+            }
+
+            if has_sky {
+                graph.add_pass_with(
+                    "sky",
+                    |b| {
+                        b.write(sky_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_write(sky_res);
+                        this.sky_pass.record(ctx.builder, slot)
+                    },
+                );
+            }
+
             graph.add_pass_with(
                 "lighting",
                 |b| {
@@ -1193,6 +1299,12 @@ impl DeferredRenderer {
                     if ssao_enabled {
                         b.read(ssao_blurred_res);
                     }
+                    if has_clusters {
+                        b.read(light_clusters_res);
+                    }
+                    if has_sky {
+                        b.read(sky_res);
+                    }
                     b.write(hdr_res);
                 },
                 move |ctx| {
@@ -1203,6 +1315,12 @@ impl DeferredRenderer {
                     ctx.mark_read(shadow_map_res);
                     if ssao_enabled {
                         ctx.mark_read(ssao_blurred_res);
+                    }
+                    if has_clusters {
+                        ctx.mark_read(light_clusters_res);
+                    }
+                    if has_sky {
+                        ctx.mark_read(sky_res);
                     }
                     ctx.mark_write(hdr_res);
                     this.record_lighting_pass(ctx.builder, light, slot, ssao_enabled)
@@ -1293,6 +1411,9 @@ impl DeferredRenderer {
                         if shows_occlusion {
                             b.read(ssao_blurred_res);
                         }
+                        if has_clusters {
+                            b.read(light_clusters_res);
+                        }
                         b.write(target_res);
                     },
                     move |ctx| {
@@ -1302,8 +1423,17 @@ impl DeferredRenderer {
                         if shows_occlusion {
                             ctx.mark_read(ssao_blurred_res);
                         }
+                        if has_clusters {
+                            ctx.mark_read(light_clusters_res);
+                        }
                         ctx.mark_write(target_res);
-                        this.record_debug_view_pass(ctx.builder, target_fb_ref, debug_view, camera)
+                        this.record_debug_view_pass(
+                            ctx.builder,
+                            target_fb_ref,
+                            debug_view,
+                            camera,
+                            slot,
+                        )
                     },
                 );
             }
@@ -1363,10 +1493,16 @@ impl DeferredRenderer {
             builder.build()?
         };
 
+        let clusters = has_clusters.then(|| DrawnClusters {
+            clusters: self.frame_set.clusters(slot).clone(),
+            depth: self.gbuffer.depth.image().clone(),
+            uniforms,
+        });
         Ok(RecordedFrame {
             commands,
             draws,
             views,
+            clusters,
         })
     }
 
@@ -1391,54 +1527,59 @@ impl DeferredRenderer {
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         draws: &IndirectDraws,
-        skin_set: &Arc<DescriptorSet>,
+        skin_sets: &[Arc<DescriptorSet>],
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("shadow_pass");
 
-        let shadow_extent = self.shadow_pass.shadow_map().image().extent();
-        let shadow_w = shadow_extent[0];
-        let shadow_h = shadow_extent[1];
         let shadow_viewport = vulkano::pipeline::graphics::viewport::Viewport {
             offset: [0.0, 0.0],
-            extent: [shadow_w as f32, shadow_h as f32],
+            extent: [SHADOW_MAP_SIZE as f32; 2],
             depth_range: 0.0..=1.0,
         };
         let shadow_scissor = vulkano::pipeline::graphics::viewport::Scissor {
             offset: [0, 0],
-            extent: [shadow_w, shadow_h],
+            extent: [SHADOW_MAP_SIZE; 2],
         };
 
+        let layout = self.shadow_pass.layout();
         builder
-            .begin_render_pass(
-                RenderPassBeginInfo {
-                    clear_values: vec![Some(1.0.into())],
-                    ..RenderPassBeginInfo::framebuffer(self.shadow_pass.framebuffer())
-                },
-                SubpassBeginInfo {
-                    contents: SubpassContents::Inline,
-                    ..Default::default()
-                },
-            )?
             .bind_pipeline_graphics(self.shadow_pass.pipeline())?
             .set_viewport(0, smallvec![shadow_viewport])?
             .set_scissor(0, smallvec![shadow_scissor])?;
-
-        let shadow_layout = self.shadow_pass.layout();
-        builder.bind_descriptor_sets(
-            PipelineBindPoint::Graphics,
-            shadow_layout.clone(),
-            0,
-            skin_set.clone(),
-        )?;
-        // SAFETY: the pass, its pipeline and its set, which has the shadow view's
-        // list, are bound above.
-        let calls = unsafe { draws.draw(builder, SHADOW_VIEW) }?;
-        let mut counters = counters.borrow_mut();
-        counters.draw_calls += calls;
-        counters.shadow_indirect_draws += calls;
-
-        builder.end_render_pass(SubpassEndInfo::default())?;
+        for (cascade, skin_set) in skin_sets.iter().enumerate() {
+            builder
+                .begin_render_pass(
+                    RenderPassBeginInfo {
+                        clear_values: vec![Some(1.0.into())],
+                        ..RenderPassBeginInfo::framebuffer(self.shadow_pass.framebuffer(cascade))
+                    },
+                    SubpassBeginInfo {
+                        contents: SubpassContents::Inline,
+                        ..Default::default()
+                    },
+                )?
+                .bind_descriptor_sets(
+                    PipelineBindPoint::Graphics,
+                    layout.clone(),
+                    0,
+                    skin_set.clone(),
+                )?
+                .push_constants(
+                    layout.clone(),
+                    0,
+                    shadow_vs::Target {
+                        cascade: cascade as u32,
+                    },
+                )?;
+            // SAFETY: the pass, its pipeline and its set, which has this cascade's
+            // list, are bound above.
+            let calls = unsafe { draws.draw(builder, FIRST_CASCADE_VIEW + cascade as u32) }?;
+            builder.end_render_pass(SubpassEndInfo::default())?;
+            let mut counters = counters.borrow_mut();
+            counters.draw_calls += calls;
+            counters.shadow_indirect_draws[cascade] += calls;
+        }
         Ok(())
     }
 
@@ -1686,6 +1827,7 @@ impl DeferredRenderer {
         target_framebuffer: &Arc<Framebuffer>,
         view: DebugView,
         camera: &CameraView,
+        slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("debug_view_pass");
 
@@ -1716,7 +1858,12 @@ impl DeferredRenderer {
                     extent: [extent[0], extent[1]],
                 }],
             )?
-            .bind_descriptor_sets(PipelineBindPoint::Graphics, pass.layout(), 0, set.clone())?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                pass.layout(),
+                0,
+                (set.clone(), self.debug_view_frame_sets[slot].clone()),
+            )?
             .push_constants(
                 pass.layout(),
                 0,
@@ -2236,12 +2383,14 @@ impl DeferredRenderer {
 #[derive(Clone, Copy, Debug, vulkano::buffer::BufferContents)]
 pub struct SceneLight {
     pub directional_light_dir: [f32; 3],
-    pub shadow_bias: f32,
+    /// `DirectionalLight::shadow_normal_offset`.
+    pub shadow_normal_offset: f32,
     pub directional_light_color: [f32; 3],
     pub directional_light_intensity: f32,
-    pub ambient_color: [f32; 3],
-    pub ambient_intensity: f32,
+    /// The light from everywhere else, for what faces up and what faces down.
+    pub ambient_above: [f32; 3],
     pub shadow_enabled: f32,
+    pub ambient_below: [f32; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2308,11 +2457,18 @@ impl Default for PostProcessingSettings {
 
 #[cfg(test)]
 mod tests {
+    /// The sun's shadow at points of the world. A child, so that it reaches the
+    /// renderer's passes and `Stage` as this module does.
+    mod local_lights;
+    mod shadow;
+    mod sky;
+
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
+    use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
-    use crate::engine::rendering::render_thread::read_back;
+    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, DrawInstance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
         create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
@@ -2336,14 +2492,15 @@ mod tests {
                 assert_eq!(size_of::<$rust>(), size_of::<$shader>().next_multiple_of($align));
             };
         }
-        same_offsets!(SceneLight, LightData, 4: directional_light_dir shadow_bias
+        same_offsets!(SceneLight, LightData, 4: directional_light_dir shadow_normal_offset
             directional_light_color directional_light_intensity
-            ambient_color ambient_intensity shadow_enabled);
+            ambient_above shadow_enabled ambient_below);
         same_offsets!(SsaoPushConstants, SsaoParams, 4: screen_size radius bias);
         same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
             emissive_factor metallic_factor roughness_factor
             albedo normal metallic_roughness ao);
-        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material mesh rank last);
+        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material
+            mesh rank last shadows);
     }
 
     /// A renderer with what it needs to draw a scene to a picture.
@@ -2355,11 +2512,22 @@ mod tests {
         skinning: SkinningBackend,
         list: DrawList,
         settings: PostProcessingSettings,
+        shadows: ShadowSettings,
         debug_view: DebugView,
         light: SceneLight,
+        sky: Option<DrawnSky>,
+        local_lights: Vec<LocalLight>,
+        every_light: bool,
         /// What everything is made of.
         material: u32,
+        /// Those with a switch off (`MeshRenderer`).
+        not_casting: Vec<hecs::Entity>,
+        not_receiving: Vec<hecs::Entity>,
         frame: u64,
+        /// Of the last frame, in the rings.
+        slot: usize,
+        /// The last frame, and what it was made of.
+        last: Option<(RecordedFrame, Vec<DrawnMesh>, Vec<InstanceData>)>,
     }
 
     /// One mesh in the scene. An empty palette is a mesh that is not skinned.
@@ -2393,18 +2561,26 @@ mod tests {
                 skinning: SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings"),
                 list: DrawList::default(),
                 settings: PostProcessingSettings::default(),
+                shadows: ShadowSettings::default(),
                 debug_view: DebugView::None,
                 light: SceneLight {
                     directional_light_dir: [0.0, 0.0, -1.0],
-                    shadow_bias: 0.0,
+                    shadow_normal_offset: 0.0,
                     directional_light_color: [1.0; 3],
                     directional_light_intensity: 1.0,
-                    ambient_color: [0.0; 3],
-                    ambient_intensity: 0.0,
+                    ambient_above: [0.0; 3],
                     shadow_enabled: 0.0,
+                    ambient_below: [0.0; 3],
                 },
+                sky: None,
+                local_lights: Vec::new(),
+                every_light: false,
                 material: 0,
+                not_casting: Vec::new(),
+                not_receiving: Vec::new(),
                 frame: 0,
+                slot: 0,
+                last: None,
                 gpu,
                 renderer,
                 materials,
@@ -2482,21 +2658,30 @@ mod tests {
                     Some(owner),
                     mesh_index,
                     thing.mesh,
-                    thing.model.to_cols_array_2d(),
-                    palette_base,
-                    self.material,
+                    DrawInstance {
+                        palette_base,
+                        material: self.material,
+                        casts_shadows: !self.not_casting.contains(&thing.entity),
+                        receives_shadows: !self.not_receiving.contains(&thing.entity),
+                        ..DrawInstance::new(thing.model)
+                    },
                 );
             }
             let drawn = self.list.finish();
             self.skinning
                 .write_instances(drawn.instances())
                 .expect("written");
-            let commands = self
+            let palette = self.skinning.end_frame();
+            self.slot = palette.slot;
+            let recorded = self
                 .renderer
                 .render(
                     &drawn.meshes,
                     self.materials.table(),
                     &self.light,
+                    self.sky.as_ref(),
+                    &self.local_lights,
+                    self.every_light,
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
@@ -2505,13 +2690,14 @@ mod tests {
                     camera,
                     &DebugDrawData::empty(),
                     &self.settings,
+                    &self.shadows,
                     self.debug_view,
                     &[],
-                    Some(&self.skinning.end_frame()),
+                    Some(&palette),
                     None,
                 )
-                .expect("recorded")
-                .commands;
+                .expect("recorded");
+            let commands = recorded.commands.clone();
             vulkano::sync::now(self.gpu.device.clone())
                 .then_execute(self.gpu.queue.clone(), commands)
                 .expect("submitted")
@@ -2522,6 +2708,18 @@ mod tests {
             let fence_slot = (self.frame % PALETTE_RING_SLOTS as u64) as usize;
             self.skinning.sync().mark_done(fence_slot, self.frame);
             self.frame += 1;
+            self.last = Some((recorded, drawn.meshes.clone(), drawn.instances().to_vec()));
+        }
+
+        /// What each view of the last frame saw, by the GPU and the CPU alike.
+        fn seen(&self) -> Vec<SeenByView> {
+            let (frame, meshes, instances) = self.last.as_ref().expect("a frame");
+            let check = CullCheck {
+                instances: instances.clone(),
+                hashes: vec![0; instances.len()],
+            };
+            let seen = frame.draws.check(&self.gpu, meshes, &frame.views, &check);
+            seen.expect("the GPU culls as the CPU does")
         }
 
         fn depth(&self) -> Vec<f32> {
@@ -2530,18 +2728,6 @@ mod tests {
         }
 
         fn velocity(&self) -> Vec<Vec2> {
-            let half = |bits: u16| {
-                let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
-                let size = match exponent {
-                    0 => mantissa * 2f32.powi(-24),
-                    _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
-                };
-                if bits >> 15 == 1 {
-                    -size
-                } else {
-                    size
-                }
-            };
             let velocity = read_back(&self.gpu, self.renderer.gbuffer.velocity.image());
             let velocity: Vec<[u16; 2]> = bytemuck::pod_collect_to_vec(&velocity.expect("read"));
             velocity
@@ -2550,9 +2736,34 @@ mod tests {
                 .collect()
         }
 
+        /// The light before exposure and tone mapping.
+        fn hdr(&self) -> Vec<Vec3> {
+            let hdr = read_back(&self.gpu, self.renderer.hdr_target.image());
+            let hdr: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&hdr.expect("read"));
+            hdr.into_iter()
+                .map(|[r, g, b, _]| Vec3::new(half(r), half(g), half(b)))
+                .collect()
+        }
+
         fn picture(&self) -> Vec<[u8; 4]> {
             let picture = read_back(&self.gpu, &self.target).expect("the picture");
             bytemuck::pod_collect_to_vec(&picture)
+        }
+    }
+
+    /// The number that a half float is.
+    fn half(bits: u16) -> f32 {
+        let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+        let size = match exponent {
+            0 => mantissa * 2f32.powi(-24),
+            31 if mantissa == 0.0 => f32::INFINITY,
+            31 => f32::NAN,
+            _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
+        };
+        if bits >> 15 == 1 {
+            -size
+        } else {
+            size
         }
     }
 
@@ -2697,7 +2908,8 @@ mod tests {
         }
     }
 
-    /// The most pixels that anything moved, right or down.
+    /// The most pixels that anything moved, right or down. A NaN or an infinity in the
+    /// target is 65536 and more here, as `Stage::velocity` decodes it.
     fn longest(velocity: &[Vec2]) -> f32 {
         let along = velocity.iter().map(|v| v.abs().max_element());
         along.fold(0.0, f32::max)
@@ -2818,10 +3030,10 @@ mod tests {
             ..Default::default()
         };
         stage.light.directional_light_dir = Vec3::new(0.6, -0.4, -1.0).normalize().into();
-        stage.light.shadow_bias = 0.005;
+        stage.light.shadow_normal_offset = 4.0;
         stage.light.shadow_enabled = 1.0;
-        stage.light.ambient_color = [0.2; 3];
-        stage.light.ambient_intensity = 1.0;
+        stage.light.ambient_above = [0.2; 3];
+        stage.light.ambient_below = [0.2; 3];
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         let [ground, low, high] = some_entities();
         let thing = |entity, at: Vec3, size: Vec3| Thing {

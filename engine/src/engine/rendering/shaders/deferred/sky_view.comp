@@ -1,0 +1,98 @@
+#version 460
+
+// Works out the sky by direction. `Atmosphere::color` is the same on the CPU, with the
+// explanations, and a test holds the two against each other.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define FRAME_SET 0
+#define SKY_WRITER
+#include "sky.glsl"
+
+// `Atmosphere`'s tables: the light that is left of the sun's at a height, and what light
+// that was scattered more than once adds there.
+const uvec2 SUN_TABLE = uvec2(128, 32);
+const uvec2 REST_TABLE = uvec2(32, 12);
+#define SKY_TABLES_BINDING 5 // `frame_uniforms::SKY_TABLES_BINDING`
+layout(std430, set = FRAME_SET, binding = SKY_TABLES_BINDING) readonly buffer SkyTables {
+    vec4 sun[SUN_TABLE.x * SUN_TABLE.y];
+    vec4 rest[REST_TABLE.x * REST_TABLE.y];
+} tables;
+
+// In kilometres.
+const float GROUND = 6360.0;
+const float TOP = 100.0;
+const float AIR_HEIGHT = 8.0;
+const float HAZE_HEIGHT = 1.2;
+const float OZONE_MIDDLE = 25.0;
+const float OZONE_REACH = 15.0;
+const float HAZE_AHEAD = 0.8;
+const int STEPS = 32;
+
+#define TABLE(NAME, VALUES, SIZE)                                                            \
+    vec3 NAME(vec2 at) {                                                                     \
+        at = clamp(at, 0.0, 1.0) * vec2(SIZE - 1);                                           \
+        uvec2 corner = min(uvec2(at), SIZE - 2);                                             \
+        vec2 past = at - vec2(corner);                                                       \
+        uint i = corner.y * SIZE.x + corner.x;                                               \
+        vec3 low = mix(VALUES[i].rgb, VALUES[i + 1].rgb, past.x);                            \
+        vec3 high = mix(VALUES[i + SIZE.x].rgb, VALUES[i + SIZE.x + 1].rgb, past.x);         \
+        return mix(low, high, past.y);                                                       \
+    }
+TABLE(sun_table, tables.sun, SUN_TABLE)
+TABLE(rest_table, tables.rest, REST_TABLE)
+
+vec3 sun_at(float height, float mu) {
+    float horizon = -sqrt(height * (2.0 * GROUND + height)) / (GROUND + height);
+    float seen = smoothstep(horizon - SUN_RADIUS, horizon + SUN_RADIUS, mu);
+    float u = sqrt(max((mu - horizon) / (1.0 - horizon), 0.0));
+    return seen * sun_table(vec2(u, sqrt(height / TOP)));
+}
+
+void main() {
+    vec2 at = vec2(gl_GlobalInvocationID.xy) / vec2(SKY_VIEW - 1);
+    float around = at.x * at.x * SKY_PI;
+    float up = at.y * at.y * at.y * SKY_PI / 2.0;
+    vec3 to_sun = sky_frame.to_sun;
+    float mu = sin(up);
+    // Of the ray and the sun.
+    float along = mu * to_sun.z + cos(up) * cos(around) * length(to_sun.xy);
+
+    float molecules = 3.0 / (16.0 * SKY_PI) * (1.0 + along * along);
+    float g = HAZE_AHEAD;
+    float haze = 3.0 / (8.0 * SKY_PI) * (1.0 - g * g) * (1.0 + along * along)
+        / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * along, 1.5));
+
+    float above = TOP * (2.0 * GROUND + TOP);
+    float towards = GROUND * mu;
+    float ray = above / (towards + sqrt(towards * towards + above));
+    vec3 color = vec3(0.0);
+    vec3 left = vec3(1.0);
+    for (int i = 0; i < STEPS; i++) {
+        vec2 edges = vec2(i, i + 1) / float(STEPS);
+        edges *= edges;
+        float t = (edges.x + edges.y) / 2.0 * ray;
+        float step_length = (edges.y - edges.x) * ray;
+
+        float grown = t * (2.0 * towards + t);
+        float radius = sqrt(GROUND * GROUND + grown);
+        float height = grown / (radius + GROUND);
+        float sun_mu = clamp((GROUND * to_sun.z + t * along) / radius, -1.0, 1.0);
+
+        vec3 air = sky_frame.air_scatters * exp(-height / AIR_HEIGHT);
+        float haze_left = exp(-height / HAZE_HEIGHT);
+        float haze_here = sky_frame.haze_scatters * haze_left;
+        float ozone = max(1.0 - abs(height - OZONE_MIDDLE) / OZONE_REACH, 0.0);
+        vec3 lost = air + sky_frame.haze_lost * haze_left + sky_frame.ozone_absorbs * ozone;
+        vec3 passes = exp(-lost * step_length);
+
+        vec3 light = sun_at(height, sun_mu) * (air * molecules + haze_here * haze)
+            + rest_table(vec2(sun_mu * 0.5 + 0.5, sqrt(height / TOP))) * (air + haze_here);
+        // Without air it is the length itself.
+        vec3 share = mix(vec3(step_length), (1.0 - passes) / max(lost, 1e-9),
+                         greaterThan(lost * step_length, vec3(1e-4)));
+        color += left * light * share;
+        left *= passes;
+    }
+    uint i = gl_GlobalInvocationID.y * SKY_VIEW.x + gl_GlobalInvocationID.x;
+    sky_view.colors[i] = vec4(color * sky_frame.above_air + sky_frame.night, 1.0);
+}

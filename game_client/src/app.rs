@@ -22,6 +22,7 @@ use rust_engine::engine::ecs::hierarchy::{
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;
@@ -59,7 +60,7 @@ use rust_engine::engine::rendering::pipeline_registry::{
     PipelineId, PipelineRegistry, RebuildResult,
 };
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
@@ -364,6 +365,8 @@ pub struct App {
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
     /// What was wrong with the materials in the last frame.
     material_errors: Vec<String>,
+    outdoor_light: render_loop::OutdoorLight,
+    local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
@@ -726,6 +729,11 @@ impl App {
             EnhancedInputSystem,
             EnhancedInputSystem::stage(),
             EnhancedInputSystem::descriptor(),
+        );
+        schedule.add_system_described(
+            SkyClockSystem,
+            SkyClockSystem::stage(),
+            SkyClockSystem::descriptor(),
         );
         schedule.add_system_described(
             AnimationUpdateSystem,
@@ -1103,6 +1111,8 @@ impl App {
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
+            outdoor_light: Default::default(),
+            local_lights: Default::default(),
             net: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
@@ -2687,7 +2697,19 @@ impl App {
             &mut self.core.draw_list,
             self.core.output.captures(self.core.frame_number),
         )?;
-        let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
+        let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
+        // Here and not after the interface: what that adds has no transform yet.
+        let (local_lights, warning) = self.local_lights.gather(
+            self.core.game_world.hecs(),
+            transform_cache,
+            self.editor.viewport.camera.position,
+        );
+        if let Some(message) = warning {
+            self.editor
+                .console
+                .messages
+                .push(LogMessage::warning(message));
+        }
 
         {
             let tc = self
@@ -2820,11 +2842,13 @@ impl App {
             self.core.frame_number,
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
+        packet.sky = sky;
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
+        packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();
         }
-        packet.palette = Some(prepared.palette);
-        packet.cull_check = prepared.cull_check;
         packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
@@ -4139,6 +4163,7 @@ impl App {
                 .core
                 .plugin_set
                 .is_active(rust_engine::engine::plugins::GRAPH_SCRIPTING_ID);
+            let claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
             let gameplay_disabled = !self
                 .core
                 .plugin_set
@@ -4370,6 +4395,7 @@ impl App {
                                         world_object: world_object_info.as_ref(),
                                         physics_inactive,
                                         scripting_inactive,
+                                        claw_inactive,
                                         scene: scene_settings,
                                     },
                                 ),
@@ -6443,6 +6469,7 @@ impl App {
             collision: cooked_collision,
         };
         let (world, world_resources) = core.game_world.world_and_resources_mut();
+        let float_claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
         let plugin_set = &mut core.plugin_set;
         let float_scripting_inactive =
             !plugin_set.is_active(rust_engine::engine::plugins::GRAPH_SCRIPTING_ID);
@@ -6699,6 +6726,7 @@ impl App {
                                 world_object: world_object_info.as_ref(),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
+                                claw_inactive: float_claw_inactive,
                                 scene: scene_settings,
                             },
                         ),

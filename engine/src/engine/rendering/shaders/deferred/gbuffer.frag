@@ -7,6 +7,7 @@ layout(location = 2) in vec4 frag_world_tangent;
 layout(location = 3) flat in uint frag_material;
 layout(location = 4) in vec3 frag_on_screen;
 layout(location = 5) in vec3 frag_last_on_screen;
+layout(location = 6) flat in float frag_receives_shadows;
 
 // Every material there is (`material.rs`). An instance names its own.
 struct Material {
@@ -54,7 +55,7 @@ void main() {
 
     out_normal   = vec4(world_n, 1.0);
     out_albedo   = vec4(albedo_s.rgb, rough);
-    out_material = vec4(metal, ao, 0.0, 1.0);
+    out_material = vec4(metal, ao, frag_receives_shadows, 1.0);
     out_emissive = vec4(material.emissive_factor, 0.0);
 
     // What was behind the camera, or not there, was nowhere on screen. The limit is

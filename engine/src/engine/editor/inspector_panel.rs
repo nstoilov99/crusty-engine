@@ -9,7 +9,8 @@
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::ecs::{
-    Camera, DirectionalLight, MeshRenderer, Name, ParticleEffect, PointLight, Transform,
+    Camera, DirectionalLight, MeshRenderer, Name, ParticleEffect, PointLight, Sky, SpotLight,
+    Transform,
 };
 use crate::engine::math::exact_rot;
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
@@ -44,6 +45,9 @@ impl ComponentPresence {
     pub(crate) const CHARACTER_MOVEMENT: u32 = 1 << 16;
     pub(crate) const PLAYER_INPUT: u32 = 1 << 17;
     pub(crate) const ORBIT_CAMERA: u32 = 1 << 18;
+    pub(crate) const CLAW_SCRIPT: u32 = 1 << 19;
+    pub(crate) const SPOT_LIGHT: u32 = 1 << 20;
+    pub(crate) const SKY: u32 = 1 << 21;
 
     pub(crate) fn probe(world: &World, entity: Entity) -> Self {
         let mut bits = 0u32;
@@ -65,6 +69,12 @@ impl ComponentPresence {
         {
             bits |= Self::ANIM_GRAPH_RUNNER;
         }
+        if world
+            .get::<&crate::engine::scripting::ClawScript>(entity)
+            .is_ok()
+        {
+            bits |= Self::CLAW_SCRIPT;
+        }
         if world.get::<&Camera>(entity).is_ok() {
             bits |= Self::CAMERA;
         }
@@ -76,6 +86,12 @@ impl ComponentPresence {
         }
         if world.get::<&PointLight>(entity).is_ok() {
             bits |= Self::POINT_LIGHT;
+        }
+        if world.get::<&SpotLight>(entity).is_ok() {
+            bits |= Self::SPOT_LIGHT;
+        }
+        if world.get::<&Sky>(entity).is_ok() {
+            bits |= Self::SKY;
         }
         if world.get::<&RigidBody>(entity).is_ok() {
             bits |= Self::RIGID_BODY;
@@ -147,6 +163,8 @@ pub struct InspectorPanel {
     /// The same, for the `graph_scripting` plugin: a `GraphRunner` whose
     /// runtime is disabled says so rather than looking functional.
     pub(crate) scripting_inactive: bool,
+    /// The same, for `ClawScript`.
+    pub(crate) claw_inactive: bool,
     /// Whether the panel changed something a scene file holds.
     pub(crate) edited_scene: bool,
     /// A button of the scene settings that only the host can act on.
@@ -188,6 +206,7 @@ impl InspectorPanel {
             presence_entity: None,
             physics_inactive: false,
             scripting_inactive: false,
+            claw_inactive: false,
             edited_scene: false,
             request: None,
             #[cfg(feature = "editor")]

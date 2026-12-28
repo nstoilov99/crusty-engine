@@ -456,7 +456,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         OffscreenConfig, RenderOutput, RenderThread, RenderThreadConfig,
     };
     use rust_engine::engine::rendering::rendering_3d::{
-        CullCheck, DrawList, MaterialStore, SceneLight, SkinningBackend,
+        CullCheck, DrawInstance, DrawList, MaterialStore, SceneLight, SkinningBackend,
     };
 
     const SIZE: [u32; 2] = [64, 48];
@@ -498,7 +498,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     // Draws every mesh there is, and returns the triangles and the memory.
     let mut draw = |h: &Harness| {
         for (slot, mesh) in (0..).map_while(|slot| Some((slot, h.meshes.get(slot)?))) {
-            list.add(None, slot, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+            list.add(None, slot, mesh, DrawInstance::new(Mat4::IDENTITY));
         }
         let mut drawn = list.finish();
         let check = CullCheck {
@@ -514,11 +514,11 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             materials.table().clone(),
             SceneLight {
                 directional_light_dir: [0.0, 0.0, -1.0],
-                shadow_bias: 0.005,
+                shadow_normal_offset: 4.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
-                ambient_color: [0.1; 3],
-                ambient_intensity: 0.3,
+                ambient_above: [0.03; 3],
+                ambient_below: [0.03; 3],
                 shadow_enabled: 1.0,
             },
             Camera3D::new(SIZE[0] as f32, SIZE[1] as f32).view(),

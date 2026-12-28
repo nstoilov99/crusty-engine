@@ -1116,7 +1116,7 @@
                     color: (1.0, 1.0, 1.0),
                     intensity: 4.0,
                     shadow_enabled: true,
-                    shadow_bias: 0.005,
+                    shadow_normal_offset: 4.0,
                 ),
             ],
         ),

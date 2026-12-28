@@ -6,6 +6,7 @@
 //! initialization to validate GPU object construction off the main thread.
 
 use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
+use crate::engine::rendering::common::readback::read_back;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
@@ -13,7 +14,7 @@ use crate::engine::rendering::frame_packet::{
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, SHADOW_VIEW,
+    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -636,12 +637,16 @@ impl RenderThread {
                             &packet.meshes,
                             &packet.materials,
                             &packet.light_data,
+                            packet.sky.as_ref(),
+                            &packet.local_lights,
+                            packet.every_light,
                             render_target,
                             packet.is_wireframe(),
                             packet.grid_visible,
                             &packet.camera,
                             &packet.debug_draw,
                             &packet.post_processing,
+                            &packet.shadows,
                             packet.debug_view,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
@@ -797,12 +802,16 @@ impl RenderThread {
                         &packet.meshes,
                         &packet.materials,
                         &packet.light_data,
+                        packet.sky.as_ref(),
+                        &packet.local_lights,
+                        packet.every_light,
                         render_target,
                         packet.is_wireframe(),
                         packet.grid_visible,
                         &packet.camera,
                         &packet.debug_draw,
                         &packet.post_processing,
+                        &packet.shadows,
                         packet.debug_view,
                         &packet.plankton_emitters,
                         packet.palette.as_ref(),
@@ -1124,6 +1133,9 @@ impl FrameAck<'_> {
             if let Err(e) = self.check_culling(gpu, deferred, packet, check) {
                 self.fail(format!("checking the culling: {e}"));
             }
+            if let Err(e) = self.check_clusters(gpu, deferred, packet) {
+                self.fail(format!("checking the light clusters: {e}"));
+            }
         }
         if capture_frames.contains(&self.frame_number) {
             match read_back_rgba(gpu, target) {
@@ -1148,7 +1160,11 @@ impl FrameAck<'_> {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (draws, views) = (&deferred.draws, &deferred.views);
         let seen = draws.check(gpu, &packet.meshes, views, check)?;
-        for (name, seen) in ["camera", "shadow"].iter().zip(&seen) {
+        for (view, seen) in (0..).zip(&seen) {
+            let name = match view {
+                CAMERA_VIEW => "camera".into(),
+                _ => format!("cascade {}", view - FIRST_CASCADE_VIEW),
+            };
             println!(
                 "culling  frame {}, {name}: {} of {} instances differ from the CPU's test",
                 self.frame_number, seen.differ, seen.instances
@@ -1158,9 +1174,32 @@ impl FrameAck<'_> {
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
-        if let Some(shadow) = seen.get(SHADOW_VIEW as usize) {
-            self.counters.shadow_instances = shadow.instances;
-            self.counters.shadow_triangles = shadow.triangles;
+        let frustum = &views[CAMERA_VIEW as usize].frustum;
+        let in_view = packet
+            .local_lights
+            .iter()
+            .filter(|light| frustum.contains_sphere(light.position, light.radius));
+        self.counters.lights_in_view = in_view.count() as u32;
+        for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
+            self.counters.shadow_instances[cascade] = seen.instances;
+            self.counters.shadow_triangles[cascade] = seen.triangles;
+        }
+        Ok(())
+    }
+
+    /// Whether every pixel's cluster has the lights that reach it, and how many the
+    /// fullest one has.
+    fn check_clusters(
+        &mut self,
+        gpu: &GpuContext,
+        deferred: &RecordedFrame,
+        packet: &FramePacket,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(clusters) = &deferred.clusters {
+            let camera = packet.camera.position;
+            let lights = packet.local_lights.iter();
+            let lights: Vec<_> = lights.map(|light| light.relative_to(camera)).collect();
+            self.counters.max_lights_in_cluster = clusters.check(gpu, &lights)?.most_lights;
         }
         Ok(())
     }
@@ -1218,51 +1257,6 @@ fn read_back_rgba(
         size: [width, height],
         rgba,
     })
-}
-
-/// The bytes of a finished image of 4 bytes a texel.
-pub(crate) fn read_back(
-    gpu: &GpuContext,
-    target: &Arc<Image>,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-    use vulkano::command_buffer::{
-        AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo,
-    };
-    use vulkano::memory::allocator::MemoryTypeFilter;
-
-    let [width, height, _] = target.extent();
-    let readback = Buffer::new_slice::<u8>(
-        gpu.memory_allocator.clone(),
-        BufferCreateInfo {
-            usage: BufferUsage::TRANSFER_DST,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_HOST
-                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-            ..Default::default()
-        },
-        u64::from(width) * u64::from(height) * 4,
-    )?;
-    let mut copy = AutoCommandBufferBuilder::primary(
-        gpu.command_buffer_allocator.clone(),
-        gpu.queue.queue_family_index(),
-        CommandBufferUsage::OneTimeSubmit,
-    )?;
-    copy.copy_image_to_buffer(CopyImageToBufferInfo::image_buffer(
-        target.clone(),
-        readback.clone(),
-    ))?;
-    let fence = {
-        let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
-        vulkano::sync::now(gpu.device.clone())
-            .then_execute(gpu.queue.clone(), copy.build()?)?
-            .then_signal_fence_and_flush()?
-    };
-    fence.wait(None)?;
-    let bytes = readback.read()?.to_vec();
-    Ok(bytes)
 }
 
 /// Tells whoever waits for a ring slot that no more will come free.
@@ -1399,13 +1393,13 @@ mod tests {
             Vec::new(),
             materials.table().clone(),
             crate::engine::rendering::rendering_3d::SceneLight {
-                shadow_bias: 0.005,
+                shadow_normal_offset: 4.0,
                 directional_light_dir: [1.0, 0.0, -1.0],
                 shadow_enabled: 0.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
-                ambient_color: [0.1; 3],
-                ambient_intensity: 0.3,
+                ambient_above: [0.03; 3],
+                ambient_below: [0.03; 3],
             },
             crate::engine::camera::Camera3D::new(64.0, 48.0).view(),
             false,
@@ -1540,6 +1534,41 @@ mod tests {
         rt.shutdown();
     }
 
+    #[cfg(feature = "editor")]
+    #[test]
+    fn the_wireframe_view_has_no_sky_and_no_local_light() {
+        use crate::engine::ecs::components::{PointLight, Sky};
+        use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, LocalLight};
+        use glam::Vec3;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), vec![0, 1]));
+        let materials = materials(&gpu, &wait_ready(&rt));
+        let of_noon = Sky::default();
+        let air = Arc::new(Atmosphere::new(&of_noon));
+        let sky = DrawnSky::new(air, &of_noon, Vec3::ONE);
+        let lamp = LocalLight::point(&PointLight::default(), Vec3::ZERO);
+        let dark = |frame_number: u64, wireframe: bool| {
+            let mut packet = empty_packet(&materials, frame_number);
+            packet.sky = Some(sky.clone());
+            packet.local_lights.push(lamp);
+            if wireframe {
+                packet.show_wireframe();
+                assert!(packet.local_lights.is_empty());
+            }
+            rt.send(packet)
+                .unwrap_or_else(|_| panic!("render thread stopped"));
+            let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
+            let picture = frame.capture.expect("captured").rgba;
+            let pixels = picture.as_chunks::<4>().0;
+            pixels.iter().all(|pixel| pixel[..3] == [0; 3])
+        };
+        assert!(!dark(0, false));
+        assert!(dark(1, true));
+        rt.shutdown();
+    }
+
     /// A frame shows its materials as they were when it was sent, also if one
     /// has got another texture or factor by the time it is drawn.
     #[test]
@@ -1607,12 +1636,13 @@ mod tests {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: 0,
             }];
             skinning.write_instances(&instances).expect("an instance");
             let mut packet = empty_packet(&store, frame_number);
             packet.palette = Some(skinning.end_frame());
-            packet.light_data.ambient_color = [1.0; 3];
-            packet.light_data.ambient_intensity = 1.0;
+            packet.light_data.ambient_above = [1.0; 3];
+            packet.light_data.ambient_below = [1.0; 3];
             packet.meshes.push(DrawnMesh {
                 geometry: wall.clone(),
                 mesh_index: 0,
@@ -1644,7 +1674,7 @@ mod tests {
     fn a_caster_behind_the_camera_still_casts_its_shadow() {
         use crate::engine::camera::Camera3D;
         use crate::engine::rendering::rendering_3d::{
-            CullCheck, DrawList, GpuMesh, SkinningBackend, Vertex3D,
+            CullCheck, DrawInstance, DrawList, GpuMesh, SkinningBackend, Vertex3D,
         };
         use glam::{Mat4, Vec3};
         let Some(gpu) = GpuContext::for_tests() else {
@@ -1687,9 +1717,9 @@ mod tests {
         let mut middles = Vec::new();
         for frame_number in 0..2 {
             let mut list = DrawList::default();
-            list.add(None, 0, &square, ground.to_cols_array_2d(), 0, 0);
+            list.add(None, 0, &square, DrawInstance::new(ground));
             if frame_number == 1 {
-                list.add(None, 0, &square, caster.to_cols_array_2d(), 0, 0);
+                list.add(None, 0, &square, DrawInstance::new(caster));
             }
             let mut frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");
@@ -1708,7 +1738,8 @@ mod tests {
             assert!(rt.send(packet).is_ok());
             let frame = rt.wait_frame_finished(frame_number).expect("a frame");
             assert_eq!(frame.counters.visible_entities, 1);
-            assert_eq!(u64::from(frame.counters.shadow_instances), 1 + frame_number);
+            let in_each = [1 + frame_number as u32; 4];
+            assert_eq!(frame.counters.shadow_instances, in_each);
             let middle = (24 * 64 + 32) * 4;
             middles.push(frame.capture.expect("captured").rgba[middle]);
         }

@@ -100,6 +100,14 @@ pub fn client_plugin_set() -> PluginSet {
     set.add(rust_engine::engine::plugins::GraphScriptingPlugin::new(
         rust_engine::engine::assets::content_root::content_root(),
     ));
+    #[cfg(feature = "claw")]
+    {
+        let content = rust_engine::engine::assets::content_root::content_root();
+        let cache = content.join("../.claw-cache");
+        set.add(rust_engine::engine::plugins::ClawScriptingPlugin::new(
+            content, cache,
+        ));
+    }
     #[cfg(feature = "dev_nodes")]
     set.add(rust_engine::engine::plugins::DevNodesPlugin);
     set.add(ClientGamePlugin);
@@ -133,6 +141,7 @@ mod tests {
         use rust_engine::engine::animation::{AnimationUpdateSystem, FootPlacementSystem};
         use rust_engine::engine::audio::AudioSystem;
         use rust_engine::engine::ecs::hierarchy::TransformPropagationSystem;
+        use rust_engine::engine::ecs::sky::SkyClockSystem;
         use rust_engine::engine::input::subsystem::EnhancedInputSystem;
         use rust_engine::engine::physics::PhysicsWorld;
 
@@ -142,6 +151,7 @@ mod tests {
                 EnhancedInputSystem::stage(),
                 EnhancedInputSystem::descriptor(),
             ),
+            (SkyClockSystem::stage(), SkyClockSystem::descriptor()),
             (
                 AnimationUpdateSystem::stage(),
                 AnimationUpdateSystem::descriptor(),

@@ -26,7 +26,9 @@ void main() {
 
     uint slot = slot_of(instance);
     for (uint view = 0; view < push.view_count; view++) {
-        bool always = views[view].every_skinned != 0 && instance.palette_base != 0;
+        bool cascade = views[view].cascade != 0;
+        if (cascade && (instance.shadows & CASTS_SHADOWS) == 0) continue;
+        bool always = cascade && instance.palette_base != 0;
         if (always || sees(views[view], center, half_size)) {
             atomicOr(seen[view * push.words + slot / 32], 1u << (slot % 32));
         }

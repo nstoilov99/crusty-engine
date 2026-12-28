@@ -42,13 +42,25 @@ It runs the standalone client with these flags, which need `--headless`:
 - Writes the CPU, recording and per-pass GPU time of every frame as JSON
 
 `--preset <name>`
-- Takes the frame size and the post-processing from `presets/<name>.ron`; cannot be combined with `--size`
+- Takes the frame size, the post-processing and the shadow cascades' sizes from `presets/<name>.ron`; cannot be combined with `--size`
 
 `--camera-path <file>`
 - Flies the camera along timed positions and targets (`benchmarks/greybox.camera.ron` is one)
 
 `--bench-world <n>`
 - Adds `n` static boxes to the scene, of 50 meshes and 20 materials, always the same ones; made for `scenes/bench/bench.scene`
+
+`--bench-lights <n>`
+- Makes night and adds `n` lights over the boxes of `--bench-world`, which it needs: of four, three are point lights and one is a spot light
+
+`--every-light`
+- Each pixel goes through every point and spot light, not only through those near it: slow, to compare the picture with
+
+`--hour <h>`
+- Starts the scene's `Sky` at this hour, 0 to 24; the scene must have one
+
+`--day-minutes <n>`
+- With `--hour`: how many minutes a day of that sky lasts
 
 `--offset <x>,<y>`
 - Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`

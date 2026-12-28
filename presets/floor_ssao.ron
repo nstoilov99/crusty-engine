@@ -14,4 +14,7 @@
         vignette_intensity: 0.0,
         tone_map_mode: Reinhard,
     ),
+    shadows: (
+        cascade_sizes: (40.0, 120.0, 360.0, 1080.0),
+    ),
 )

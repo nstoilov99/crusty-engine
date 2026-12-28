@@ -187,6 +187,9 @@ let sun = DirectionalLight {
 };
 ```
 
+With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is highest at
+12, leaning towards -X, and sets at -Y at 18.
+
 ### The Scene's Depth Is Reversed (M14.2)
 
 - **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass
@@ -225,13 +228,48 @@ let sun = DirectionalLight {
   the view cannot tell that from a step, so SSAO asks how far something rises out of
   the plane through the pixel. That plane has the normal map's direction: a map that
   tilts it by 20° or more darkens a flat surface as much as a contact does.
-- **The shadow box moves in whole texels** of a grid anchored at the world's
-  origin (`shadow_from_relative`), so the shadows of still things do not swim
-  when the camera moves. Two images compare only when their offset is a whole
-  number of texels along the light's axes, as in `reference_ssao_4km`.
+- **The sun's shadow has four cascades** (`shadow::cascades_around`): cubes around the
+  camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
+  takes the smallest cube that holds it and fades into the next over 128 texels
+  (`shadow_cascades.glsl`). The sizes are in the quality preset. The debug view
+  `cascades` colours them.
+- **No `textureGrad` in a pass over the whole picture.** 25 of them for each pixel
+  took 1.4 ms on the RTX 5080, and 16 plain `texture` reads take 0.013 ms for the
+  same shadow. Lavapipe does not show it: measure on a real GPU.
+- **A cube moves in whole texels** of a grid anchored at the world's origin, across
+  the light and along it, so the shadows of still things do not swim when the
+  camera moves. Two images compare only when their offset is a whole number of texels
+  along all three axes of the light. By default a texel is three of the cascade
+  before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
+  1 mm along the light, a twentieth of the smallest texel, and closer across it.
+- **A caster more than 1,000 m past a cube towards the sun casts no shadow**
+  (`shadow::CASTER_REACH`).
+- **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
+  instances. The cull leaves out of a cascade what does not cast; what does not
+  receive writes 0 to the blue of the material target, and the lighting skips the
+  shadow there. An object that does not receive shows no shadow of its own either.
+- **`shadow_normal_offset` counts in texels.** The shadow is looked up that far off
+  the surface, times the sine of the angle between its normal and the sun; the
+  rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
+  shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
+  where the sun is low.
+- **Two known faults of that offset.** At the foot of a lit wall the filter reaches
+  into the wall, so the floor gets about a quarter less sun within 4 texels. And the
+  normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
+  high sun, a flat floor loses about a tenth of it.
+- **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
+  shader's own function about a list of points, without pixels.
+- **Every light ends at exactly zero** at its radius, and a spot light at its outer angle.
+  Leaving out a light that does not reach a pixel must change nothing; a new falloff
+  has to keep that. The test in `deferred_renderer/tests/local_lights.rs` has its own copy of
+  the formula.
+- **The order of the lights is part of the picture:** their sum is rounded. It follows
+  the entities and not the camera.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
-  `vulkano_shaders` generates from it, so there is no second copy.
+  `vulkano_shaders` generates from it, so there is no second copy. A pass that
+  reads the lights and their clusters too includes `local_lights.glsl` after it.
+  `FrameSetRing::sets` fills in what the pass's layout has.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
@@ -1406,7 +1444,7 @@ pub struct EntityRef {
 
 ## Debug Views (M15.1)
 
-- **Keys 2 to 7** with the pointer over the editor's viewport (0 goes back), the command palette's
+- **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
   "Render: Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which
@@ -1415,10 +1453,13 @@ pub struct EntityRef {
   channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
 - **The occlusion view computes occlusion** even when the settings have it off. The
   lit picture is then not computed at all, so do not take timings with a view on.
+- **Lights per Cluster** goes from black over blue (16), green (32) and red (48) to white
+  (64 and more). The squares are the tiles, the steps along the ground the slices.
 - **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
-  palette commands come from the list), a case in the shader and a key in
-  `input_handler::handle_debug_views`. One of a new target also needs that target in
-  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph.
+  palette commands come from the list), a case in the shader and a key at the same place
+  in `input_handler::DEBUG_VIEW_KEYS`. One of a new target also needs that target in
+  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph. The
+  shader has the frame's uniforms and lights in set 1.
 
 ## Build Directory Gotchas (M12.2)
 
@@ -1726,7 +1767,7 @@ for entity in entities {
 
 // GOOD: put every instance in the frame's list. The GPU culls it and draws all
 // that shares a vertex and index block with one call (`3d/gpu_cull.rs`).
-draws.add(mesh_index, mesh, model, palette_base, material);
+draws.add(owner, mesh_index, mesh, instance);
 ```
 
 ## Common Errors and Fixes

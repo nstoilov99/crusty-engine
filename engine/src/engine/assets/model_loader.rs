@@ -404,7 +404,7 @@ pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> 
 }
 
 /// [`Model::change_basis`] for vertices alone, with the same demand on `basis`.
-pub fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
+pub(crate) fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
     debug_assert!(swaps_axes(basis), "{basis}");
     let handedness = basis.determinant();
     for v in vertices {
