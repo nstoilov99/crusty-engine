@@ -260,14 +260,14 @@ fn cull_views(
 ) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(view_proj),
-        cascade: false,
+        cascade: None,
     }];
     let relative_from_world = Mat4::from_translation(-camera_position);
     for cascade in cascades.into_iter().flatten() {
         let clip_from_world = cascade.clip_from_relative * relative_from_world;
         views.push(CullView {
             frustum: Frustum::from_view_projection(clip_from_world),
-            cascade: true,
+            cascade: Some(cascade.texel),
         });
     }
     views

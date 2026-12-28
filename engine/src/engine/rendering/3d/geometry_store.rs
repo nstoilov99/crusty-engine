@@ -6,6 +6,7 @@
 //! takes no upload with it.
 
 use super::geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
+use super::shadow_mesh::{self, LEVELS};
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
@@ -82,13 +83,26 @@ impl GpuBlocks {
 /// until its frame is done on the GPU, and a preview pass. Their memory is free
 /// for another mesh when the last one lets go, and not before.
 pub struct MeshGeometry {
+    /// The indices of the whole mesh, and after them those of its coarse levels.
     range: PoolRange<GpuBlocks>,
+    /// Where each level ends among them. The first is the whole mesh; one that ends
+    /// where it begins does not exist.
+    level_ends: [u32; LEVELS],
     uploaded: AtomicBool,
 }
 
 impl MeshGeometry {
+    /// Of the whole mesh.
     pub fn index_count(&self) -> u32 {
-        self.range.index_count
+        self.level_ends[0]
+    }
+
+    pub(super) fn has_coarse_levels(&self) -> bool {
+        self.level_ends[0] != self.level_ends[LEVELS - 1]
+    }
+
+    pub(super) fn level_ends(&self) -> [u32; LEVELS] {
+        self.level_ends
     }
 
     /// The GPU has the mesh. A frame uploads what it draws, so only a pass
@@ -125,7 +139,7 @@ impl MeshGeometry {
         // count from its own first vertex.
         unsafe {
             builder.draw_indexed(
-                range.index_count,
+                self.index_count(),
                 1,
                 range.first_index,
                 range.first_vertex as i32,
@@ -192,12 +206,19 @@ impl GeometryStore {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
+        let mut indices = indices.to_vec();
+        let mut level_ends = [u32::try_from(indices.len())?; LEVELS];
+        let coarse = shadow_mesh::coarse_levels(vertices, &indices);
+        for (end, level) in level_ends[1..].iter_mut().zip(coarse) {
+            indices.extend(level);
+            *end = u32::try_from(indices.len())?;
+        }
         let vertex_count = u32::try_from(vertices.len())?;
-        let index_count = u32::try_from(indices.len())?;
         let staged_vertices = self.stage(vertices)?;
-        let staged_indices = self.stage(indices)?;
+        let staged_indices = self.stage(&indices)?;
         let mesh = Arc::new(MeshGeometry {
-            range: self.pool.allocate(vertex_count, index_count)?,
+            range: self.pool.allocate(vertex_count, level_ends[LEVELS - 1])?,
+            level_ends,
             uploaded: AtomicBool::new(false),
         });
         self.lock().waiting.push(Waiting {

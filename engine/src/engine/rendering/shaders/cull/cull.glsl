@@ -11,25 +11,29 @@ struct InstanceData {
 };
 struct Mesh {
     vec3 center;        // of its box, in its own space
-    uint index_count;
-    vec3 half_size;
     uint first_index;
-    int vertex_offset;
+    vec3 half_size;
     uint first_slot;    // the instances of a mesh have slots side by side
+    // The whole mesh, then coarser levels: where the indices of each end, counted from
+    // first_index, and how wide its cells are, in metres. One without indices is none.
+    uvec4 level_ends;
+    vec4 cells;
+    int vertex_offset;
     uint instance_count;
     uint command;
     uint block;
     uint block_first_command;
     uint _pad0;
     uint _pad1;
+    uint _pad2;
 };
 struct View {
     vec4 planes[6];     // a point is inside if dot(xyz, p) + w >= 0
     uint cascade;       // a shadow's: it sees what casts one; every skinned one of
                         // those, since their boxes do not follow the animation
+    float widest_cell;  // of the levels it may draw
     uint _pad0;
     uint _pad1;
-    uint _pad2;
 };
 struct Command {
     uint index_count;

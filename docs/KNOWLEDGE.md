@@ -242,6 +242,10 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   along all three axes of the light. By default a texel is three of the cascade
   before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
   1 mm along the light, a twentieth of the smallest texel, and closer across it.
+- **Characters are drawn into all four cubes,** which hold each other, so an outer one
+  draws a coarse mesh of them (`shadow_mesh.rs`): vertices that share a third of a texel
+  and a bone become one of them. The character of the locomotion demo has 49,000
+  triangles in the first cube, and 14,000, 2,200 and 200 in the others.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its

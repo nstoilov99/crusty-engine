@@ -7,7 +7,8 @@ use crate::engine::ecs::components::{DirectionalLight, Sky};
 use crate::engine::rendering::rendering_3d::shadow::{
     cascades_around, Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
 };
-use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
+use crate::engine::rendering::rendering_3d::shadow_mesh::tests::skinned_ball;
+use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh, Vertex3D};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
@@ -784,4 +785,102 @@ fn the_debug_view_colours_the_cascades() {
     stage.light.shadow_enabled = 0.0;
     let shown = column(&mut stage);
     assert!(near(&shown[0], &[26; 3]), "no shadow: {shown:?}");
+}
+
+/// Somebody 1.8 m tall with arms as thin as 8 cm, of 49,152 triangles on 3 bones. With
+/// `coarse`, the mesh has the levels that the outer cascades draw.
+fn figure(stage: &Stage, coarse: bool) -> (GpuMesh, Vec<Vertex3D>) {
+    // Where each part is, and how large.
+    let parts = [
+        ([0.0, 0.0, 1.66], [0.18, 0.18, 0.26]),
+        ([0.0, 0.0, 1.2], [0.24, 0.4, 0.7]),
+        ([0.0, 0.28, 1.15], [0.08, 0.08, 0.7]),
+        ([0.0, -0.28, 1.15], [0.08, 0.08, 0.7]),
+        ([0.0, 0.1, 0.45], [0.12, 0.12, 0.9]),
+        ([0.0, -0.1, 0.45], [0.12, 0.12, 0.9]),
+    ];
+    let (ball, triangles) = skinned_ball();
+    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+    for (at, size) in parts.map(|(at, size)| (Vec3::from(at), Vec3::from(size))) {
+        let first = vertices.len() as u32;
+        indices.extend(triangles.iter().map(|i| first + i));
+        vertices.extend(ball.iter().map(|vertex| {
+            let on_ball = Vec3::from(vertex.position);
+            Vertex3D {
+                position: (at + on_ball * size).into(),
+                normal: (on_ball / size).normalize().into(),
+                joint_indices: if coarse { vertex.joint_indices } else { [0; 4] },
+                ..*vertex
+            }
+        }));
+    }
+    let (middle, half) = (Vec3::Z * 0.9, Vec3::new(0.2, 0.4, 0.95));
+    let (from, to) = (middle - half, middle + half);
+    let store = &stage.gpu.geometry;
+    let mesh = GpuMesh::new(store, &vertices, &indices, middle, 1.1, from, to);
+    (mesh.expect("a mesh"), vertices)
+}
+
+/// The shadow of its coarse levels, on the floor and on the figure itself, against that
+/// of every triangle.
+#[test]
+fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
+    let Some((mut stage, probe, cube)) = sunny() else {
+        return;
+    };
+    let [floor, somebody] = some_entities();
+    let (whole, vertices) = figure(&stage, false);
+    let (coarse, _) = figure(&stage, true);
+    let bones = [Mat4::IDENTITY; 3];
+    let eye = Vec3::new(30.0, 20.0, 5.0);
+    for degrees in [15.0, 45.0, 80.0] {
+        let slope = Slope::new(degrees, false);
+        let side = slope.normal.cross(slope.ahead);
+        for cascade in 1..CASCADES {
+            let foot = eye + side * halves(&stage)[cascade] * 0.6;
+            let place = slope.standing(foot, Vec3::ONE) * Mat4::from_translation(Vec3::NEG_Z * 0.5);
+            // Around the foot, and twice as far as the shadow is long.
+            let long = 1.8 / degrees.to_radians().tan() * 2.0 + 1.0;
+            let ground = (0..4096).map(|i| {
+                let (x, y) = ((i / 64) as f32 / 64.0, (i % 64) as f32 / 64.0);
+                Point {
+                    position: foot - slope.ahead * (x * long - 0.5) + side * (y - 0.5) * 3.0,
+                    normal: slope.normal,
+                }
+            });
+            let skin = vertices.iter().step_by(7).map(|vertex| Point {
+                position: place.transform_point3(vertex.position.into()),
+                normal: place.transform_vector3(vertex.normal.into()),
+            });
+            let points: Vec<_> = ground.chain(skin).collect();
+            let mut shades = |mesh, palette| {
+                let ground = thing(floor, &cube, slope.floor(eye));
+                let mut figure = thing(somebody, mesh, place);
+                figure.palette = palette;
+                stage.draw(&walker(eye), &[ground, figure]);
+                probe.shades(&stage, &points)
+            };
+            let (of_whole, of_coarse) = (shades(&whole, &[]), shades(&coarse, &bones[..]));
+            let to_sun = -LIGHT.normalize();
+            for (what, range) in [("floor", 0..4096), ("skin", 4096..points.len())] {
+                let (mut most, mut sum, mut shadow) = (0.0f32, 0.0, 0.0);
+                for i in range.clone() {
+                    // The light does not reach what faces away.
+                    let facing = points[i].normal.dot(to_sun).max(0.0);
+                    let off = (of_coarse[i].sun - of_whole[i].sun).abs() * facing;
+                    most = most.max(off);
+                    sum += off;
+                    shadow += (1.0 - of_whole[i].sun) * facing;
+                }
+                let mean = sum / range.len() as f32;
+                eprintln!("{degrees}°, {cascade}, {what}: {most} at most, {mean} on average");
+                assert!(most < 0.08 && mean < 0.01, "{degrees}°, {cascade}, {what}");
+                // Texels of half a metre show nothing of somebody on the floor.
+                assert!(
+                    shadow > 1.0 || cascade == 3,
+                    "{degrees}°, {cascade}: a shadow"
+                );
+            }
+        }
+    }
 }

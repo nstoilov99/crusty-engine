@@ -13,6 +13,7 @@
 use super::geometry_store::MeshGeometry;
 use super::mesh_manager::GpuMesh;
 use super::shadow::CASCADES;
+use super::shadow_mesh::{self, CELL_IN_TEXELS, LEVELS};
 use super::skinning::{InstanceData, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS};
 use crate::engine::math::{Aabb, Frustum};
 use crate::engine::rendering::common::gpu_context::GpuContext;
@@ -62,6 +63,26 @@ pub struct DrawnMesh {
     /// Its box, in its own space.
     pub bounds: Aabb,
     pub instance_count: u32,
+    /// The scale of its largest instance, if it has coarse levels: how much they
+    /// are stretched.
+    pub scale: f32,
+}
+
+impl DrawnMesh {
+    /// Which of the block's indices `view` draws: the coarsest level that it may.
+    /// `cull_commands.comp` does the same.
+    fn indices(&self, view: &CullView) -> Range<u32> {
+        let first = self.geometry.range().first_index;
+        let ends = self.geometry.level_ends();
+        let cells = shadow_mesh::cells(self.scale);
+        let level = (1..LEVELS)
+            .rev()
+            .find(|&level| cells[level] <= view.widest_cell() && ends[level] > ends[level - 1]);
+        match level {
+            Some(level) => first + ends[level - 1]..first + ends[level],
+            None => first..first + ends[0],
+        }
+    }
 }
 
 /// Collects the instances of a frame in any order, and their meshes. The list
@@ -168,6 +189,7 @@ impl DrawList {
                 mesh_index,
                 bounds: Aabb::new(mesh.aabb_min, mesh.aabb_max),
                 instance_count: 0,
+                scale: 0.0,
             });
             *place = self.meshes.len() as u32;
         }
@@ -189,6 +211,10 @@ impl DrawList {
             shadows: casts | receives,
         });
         drawn.instance_count += 1;
+        if mesh.geometry.has_coarse_levels() {
+            let [x, y, z] = [0, 1, 2].map(|axis| instance.model.col(axis).length());
+            drawn.scale = drawn.scale.max(x).max(y).max(z);
+        }
     }
 
     /// The first instance of `entity` this frame is the next one added: notes
@@ -223,20 +249,26 @@ impl DrawList {
 #[derive(Clone)]
 pub struct CullView {
     pub frustum: Frustum,
-    /// The view is a shadow cascade's: it sees no instance that casts no
-    /// shadow, and every skinned one that does, since their boxes are those
-    /// of the bind pose.
-    pub cascade: bool,
+    /// How wide the texels are, in metres, if the view is a shadow cascade's. Such
+    /// a view sees no instance that casts no shadow, and every skinned one that
+    /// does, since their boxes are those of the bind pose. Of a skinned mesh it draws
+    /// a coarse level (`shadow_mesh`).
+    pub cascade: Option<f32>,
 }
 
 impl CullView {
+    /// Of the levels it may draw. The camera draws whole meshes: less than any.
+    fn widest_cell(&self) -> f32 {
+        self.cascade.map_or(-1.0, |texel| texel * CELL_IN_TEXELS)
+    }
+
     /// The CPU's test, which the GPU's is held against: how far the instance is
     /// from being seen (negative) or not (positive).
     fn margin(&self, instance: &InstanceData, mesh: &DrawnMesh) -> f32 {
-        if self.cascade && instance.shadows & CASTS_SHADOWS == 0 {
+        if self.cascade.is_some() && instance.shadows & CASTS_SHADOWS == 0 {
             return f32::NEG_INFINITY;
         }
-        if self.cascade && instance.palette_base != 0 {
+        if self.cascade.is_some() && instance.palette_base != 0 {
             return f32::INFINITY;
         }
         let model = Mat4::from_cols_array_2d(&instance.model);
@@ -250,16 +282,17 @@ impl CullView {
 #[repr(C)]
 struct MeshInfo {
     center: [f32; 3],
-    index_count: u32,
-    half_size: [f32; 3],
     first_index: u32,
-    vertex_offset: i32,
+    half_size: [f32; 3],
     first_slot: u32,
+    level_ends: [u32; LEVELS],
+    cells: [f32; LEVELS],
+    vertex_offset: i32,
     instance_count: u32,
     command: u32,
     block: u32,
     block_first_command: u32,
-    _pad: [u32; 2],
+    _pad: [u32; 3],
 }
 
 /// `View` in `cull.glsl` (std430).
@@ -268,7 +301,8 @@ struct MeshInfo {
 struct ViewInfo {
     planes: [[f32; 4]; 6],
     cascade: u32,
-    _pad: [u32; 3],
+    widest_cell: f32,
+    _pad: [u32; 2],
 }
 
 /// Passes and the buffers they need, one set for each ring slot.
@@ -462,10 +496,11 @@ impl IndirectDraws {
                 for i in instances {
                     let instance = check.instances.get(i as usize);
                     let instance = instance.ok_or_else(|| format!("no instance {i}"))?;
-                    let range = meshes[instance.mesh as usize].geometry.range();
-                    let right = command.index_count == range.index_count
-                        && command.first_index == range.first_index
-                        && command.vertex_offset == range.first_vertex;
+                    let mesh = &meshes[instance.mesh as usize];
+                    let indices = mesh.indices(view);
+                    let right = command.index_count == indices.end - indices.start
+                        && command.first_index == indices.start
+                        && command.vertex_offset == mesh.geometry.range().first_vertex;
                     if !right || std::mem::replace(&mut drawn[i as usize], true) {
                         let what = if right { "twice" } else { "with a wrong mesh" };
                         return Err(format!("the GPU draws instance {i} {what}").into());
@@ -478,7 +513,7 @@ impl IndirectDraws {
                 let margin = view.margin(instance, mesh);
                 if margin >= 0.0 {
                     seen.instances += 1;
-                    seen.triangles += mesh.geometry.index_count() / 3;
+                    seen.triangles += mesh.indices(view).len() as u32 / 3;
                     seen.fingerprint = seen.fingerprint.wrapping_add(check.hashes[i]);
                 }
                 if (margin >= 0.0) != drawn[i] {
@@ -604,8 +639,9 @@ impl GpuCull {
                     let [x, y, z] = plane.normal.into();
                     [x, y, z, plane.distance]
                 }),
-                cascade: view.cascade.into(),
-                _pad: [0; 3],
+                cascade: view.cascade.is_some().into(),
+                widest_cell: view.widest_cell(),
+                _pad: [0; 2],
             };
         }
 
@@ -761,16 +797,17 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
             let range = mesh.geometry.range();
             let info = MeshInfo {
                 center: mesh.bounds.center().into(),
-                index_count: range.index_count,
-                half_size: mesh.bounds.half_extents().into(),
                 first_index: range.first_index,
-                vertex_offset: range.first_vertex as i32,
+                half_size: mesh.bounds.half_extents().into(),
                 first_slot,
+                level_ends: mesh.geometry.level_ends(),
+                cells: shadow_mesh::cells(mesh.scale),
+                vertex_offset: range.first_vertex as i32,
                 instance_count: mesh.instance_count,
                 command: 0,
                 block: 0,
                 block_first_command: 0,
-                _pad: [0; 2],
+                _pad: [0; 3],
             };
             first_slot += mesh.instance_count;
             info
@@ -804,6 +841,8 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::rendering::rendering_3d::shadow::{ShadowSettings, SHADOW_MAP_SIZE};
+    use crate::engine::rendering::rendering_3d::shadow_mesh::tests::skinned_ball;
     use crate::engine::rendering::rendering_3d::Vertex3D;
     use glam::{Quat, Vec3};
 
@@ -842,13 +881,16 @@ mod tests {
             let mut random = Random(7);
             let mut meshes: Vec<DrawnMesh> = (0..small + large)
                 .map(|i| DrawnMesh {
-                    geometry: gpu
-                        .geometry
-                        .add(
-                            &[Vertex3D::default(); 3],
-                            &vec![0; 3 * (i + 1) + if i < small { 0 } else { 3 << 19 }],
-                        )
-                        .expect("a mesh"),
+                    // Every fourth of the small ones has coarse levels.
+                    geometry: if i < small && i % 4 == 1 {
+                        let (vertices, indices) = skinned_ball();
+                        gpu.geometry.add(&vertices, &indices)
+                    } else {
+                        let count = 3 * (i + 1) + if i < small { 0 } else { 3 << 19 };
+                        gpu.geometry.add(&[Vertex3D::default(); 3], &vec![0; count])
+                    }
+                    .expect("a mesh"),
+                    scale: [1.0, 3.0, 0.0][i % 3],
                     mesh_index: i,
                     bounds: Aabb::new(
                         Vec3::new(-0.5, random.between(-2.0, 0.0), -1.0),
@@ -977,15 +1019,16 @@ mod tests {
                 }
             }
             let draws = meshes.into_iter().map(|m| {
-                let range = self.meshes[m].geometry.range();
-                let mesh = [range.index_count, range.first_index, range.first_vertex];
+                let indices = self.meshes[m].indices(view);
+                let first_vertex = self.meshes[m].geometry.range().first_vertex;
+                let mesh = [indices.len() as u32, indices.start, first_vertex];
                 (mesh, std::mem::take(&mut seen[m]))
             });
             self.clear(view, draws.collect())
         }
     }
 
-    fn view(far: f32, cascade: bool) -> CullView {
+    fn view(far: f32, cascade: Option<f32>) -> CullView {
         let projection = Mat4::perspective_rh(1.0, 1.5, 0.1, far);
         let view = Mat4::look_at_rh(Vec3::new(3.0, 5.0, 40.0), Vec3::ZERO, Vec3::Y);
         CullView {
@@ -1004,7 +1047,12 @@ mod tests {
             let Some(mut scene) = Scene::with(count, small, large) else {
                 return;
             };
-            let views = [view(50.0, false), view(30.0, true)];
+            let views = [
+                view(50.0, None),
+                view(20.0, Some(0.02)),
+                view(30.0, Some(0.2)),
+                view(40.0, Some(0.6)),
+            ];
             let draws = scene.run(&views);
             for (draws, view) in draws.iter().zip(&views) {
                 assert_eq!(
@@ -1024,14 +1072,14 @@ mod tests {
         };
         let nothing = CullView {
             frustum: Frustum::from_view_projection(Mat4::from_translation(Vec3::X * 1e5)),
-            cascade: false,
+            cascade: None,
         };
         let everything = CullView {
             // Depth from 0 to 1, with the scene around the middle.
             frustum: Frustum::from_view_projection(
                 Mat4::from_translation(Vec3::Z * 0.5) * Mat4::from_scale(Vec3::splat(1e-4)),
             ),
-            cascade: false,
+            cascade: None,
         };
         let draws = scene.run(&[nothing, everything]);
         assert!(draws[0].is_empty(), "no command counts");
@@ -1162,7 +1210,7 @@ mod tests {
         let Some(mut scene) = Scene::with(3000, 200, 0) else {
             return;
         };
-        let views = [view(50.0, false), view(30.0, true)];
+        let views = [view(50.0, None), view(30.0, Some(0.6))];
         let one = scene.run(&views);
         // 47 groups of instances and 4 of meshes: both go past it.
         scene.cull.group_limit = 3;
@@ -1196,10 +1244,44 @@ mod tests {
                 0,
                 &instances,
                 &scene.meshes,
-                &[view(50.0, false)],
+                &[view(50.0, None)],
             )
             .expect("recorded");
         assert!(draws.visible(0).is_some());
         assert!(draws.visible(1).is_none(), "room for it, but not culled");
+    }
+
+    /// A level is as wrong as its cells are large on the largest instance.
+    #[test]
+    fn a_cascade_draws_the_level_that_fits_its_texels() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let (vertices, indices) = skinned_ball();
+        let (zero, half) = (Vec3::ZERO, Vec3::splat(0.5));
+        let mesh = GpuMesh::new(&gpu.geometry, &vertices, &indices, zero, 0.5, -half, half);
+        let mesh = mesh.expect("a mesh");
+        // The levels that the four default cascades and the camera draw.
+        let levels = |scales: &[f32]| {
+            let mut list = DrawList::default();
+            for &scale in scales {
+                let instance = DrawInstance::new(Mat4::from_scale(Vec3::new(0.1, scale, 0.1)));
+                list.add(None, 0, &mesh, instance);
+            }
+            let drawn = list.finish().meshes.remove(0);
+            let first = mesh.geometry.range().first_index;
+            let ends = mesh.geometry.level_ends();
+            let cascades = ShadowSettings::default().cascade_sizes;
+            let texels = cascades.map(|size| Some(size / SHADOW_MAP_SIZE as f32));
+            [texels[0], texels[1], texels[2], texels[3], None].map(|cascade| {
+                let view = view(10.0, cascade);
+                let end = drawn.indices(&view).end - first;
+                ends.iter().position(|&e| e == end).expect("a level")
+            })
+        };
+        assert_eq!(levels(&[1.0]), [0, 1, 2, 3, 0]);
+        assert_eq!(levels(&[0.2]), [1, 2, 3, 3, 0]);
+        assert_eq!(levels(&[1.0, 3.0, 1.0]), [0, 0, 1, 2, 0]);
+        assert_eq!(levels(&[50.0]), [0, 0, 0, 0, 0]);
     }
 }

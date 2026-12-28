@@ -64,7 +64,8 @@ src/engine/
 │       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
 │       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
-│       └── shadow.rs       # The sun's shadow map and its cascades
+│       ├── shadow.rs       # The sun's shadow map and its cascades
+│       └── shadow_mesh.rs  # Coarse triangles of skinned meshes, for the outer cascades
 │
 ├── ecs/            # Entity Component System
 │   ├── components.rs   # Core components (Transform, MeshRenderer, etc.)
@@ -802,7 +803,9 @@ element 0 of every palette region).
   vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
-  always drawn into every cascade.
+  always drawn into every cascade. A cascade draws the coarsest level of them that fits
+  its texels (`shadow_mesh.rs`): another part of the mesh's indices, over the same
+  vertices.
 - **A cascade sees only what casts a shadow** (`InstanceData::shadows`), skinned or not.
 - **The CPU's test is the reference.** In a frame that is captured, the render
   thread reads the GPU's commands back, compares them with
