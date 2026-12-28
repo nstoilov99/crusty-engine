@@ -94,8 +94,10 @@ fn merged(vertices: &[Vertex3D], indices: &[u32], cell: f32) -> Vec<u32> {
 
     let mut known = HashSet::new();
     indices
-        .chunks_exact(3)
-        .map(|triangle| [0, 1, 2].map(|i| cells[cell_of[triangle[i] as usize]].nearest.1))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|triangle| triangle.map(|i| cells[cell_of[i as usize]].nearest.1))
         .filter(|&[a, b, c]| {
             // The shadow pass draws both sides, so the order does not matter.
             let mut same = [a, b, c];
@@ -163,9 +165,8 @@ pub(super) mod tests {
         let (vertices, indices) = skinned_ball();
         let area = |indices: &[u32], along: Vec3| {
             // Of a closed shape every ray meets two sides.
-            let triangles = indices.chunks_exact(3).map(|triangle| {
-                let [a, b, c] =
-                    [0, 1, 2].map(|i| Vec3::from(vertices[triangle[i] as usize].position));
+            let triangles = indices.as_chunks::<3>().0.iter().map(|triangle| {
+                let [a, b, c] = triangle.map(|i| Vec3::from(vertices[i as usize].position));
                 (b - a).cross(c - a).dot(along).abs() / 4.0
             });
             triangles.sum::<f32>()
