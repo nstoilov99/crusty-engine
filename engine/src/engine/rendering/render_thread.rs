@@ -1202,7 +1202,7 @@ impl FrameAck<'_> {
             let camera = packet.camera.position;
             let lights = packet.local_lights.iter();
             let lights: Vec<_> = lights.map(|light| light.relative_to(camera)).collect();
-            self.counters.max_lights_in_cluster = clusters.check(gpu, &lights)?;
+            self.counters.max_lights_in_cluster = clusters.check(gpu, &lights)?.most_lights;
         }
         Ok(())
     }

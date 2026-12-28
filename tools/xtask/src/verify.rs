@@ -241,7 +241,7 @@ fn check(
     let own_golden = scenario.golden_of.is_none();
     let bless = bless && own_golden;
     if own_golden {
-        passed &= check_counters(actual, dirs, bless)?;
+        passed &= check_counters(actual, dirs, bless, images)?;
     }
 
     if !images {
@@ -265,14 +265,20 @@ fn check(
 }
 
 /// Compares the counters with the scenario's own golden.
-fn check_counters(actual: &[FrameCounters], dirs: &Dirs, bless: bool) -> Result<bool, String> {
+/// `reference` is false off the reference platform.
+fn check_counters(
+    actual: &[FrameCounters],
+    dirs: &Dirs,
+    bless: bool,
+    reference: bool,
+) -> Result<bool, String> {
     if bless {
         fs::create_dir_all(&dirs.golden).map_err(at(&dirs.golden))?;
     }
     let counters_file = dirs.golden.join("counters.json");
     let expected: Option<Vec<FrameCounters>> = read_json(&counters_file)?;
     let differences = match &expected {
-        Some(expected) => counter_differences(expected, actual),
+        Some(expected) => counter_differences(expected, actual, reference),
         None => vec![no_golden(&dirs.golden)],
     };
     if differences.is_empty() {
@@ -461,7 +467,15 @@ fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), 
 }
 
 /// One line per counter that is not what the golden says.
-fn counter_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> Vec<String> {
+/// The counters that the GPU works out. Each GPU rounds in its own way, so off the
+/// reference platform only a scenario's `limits` hold them.
+const FROM_THE_GPU: [&str; 1] = ["max_lights_in_cluster"];
+
+fn counter_differences(
+    expected: &[FrameCounters],
+    actual: &[FrameCounters],
+    reference: bool,
+) -> Vec<String> {
     let frames = |list: &[FrameCounters]| list.iter().map(|f| f.frame).collect::<Vec<_>>();
     if frames(expected) != frames(actual) {
         return vec![format!(
@@ -478,6 +492,9 @@ fn counter_differences(expected: &[FrameCounters], actual: &[FrameCounters]) -> 
             .chain(actual.counters.keys())
             .collect();
         for name in names {
+            if !reference && FROM_THE_GPU.contains(&name.as_str()) {
+                continue;
+            }
             let show = |side: &FrameCounters| match side.counters.get(name) {
                 Some(value) => value.to_string(),
                 None => "missing".to_string(),
@@ -726,21 +743,25 @@ mod tests {
             frame(60, &[("draw_calls", 6)]),
         ];
         let mut actual = golden.clone();
-        assert!(counter_differences(&golden, &actual).is_empty());
+        assert!(counter_differences(&golden, &actual, true).is_empty());
 
         actual[1].counters.insert("draw_calls".into(), 7.into());
         actual[0].counters.remove("triangles");
         assert_eq!(
-            counter_differences(&golden, &actual),
+            counter_differences(&golden, &actual, true),
             [
                 "frame 0: triangles is missing, expected 100",
                 "frame 60: draw_calls is 7, expected 6"
             ]
         );
         assert_eq!(
-            counter_differences(&golden, &actual[..1]),
+            counter_differences(&golden, &actual[..1], true),
             ["frames [0] were captured, the golden has [0, 60]"]
         );
+
+        let most = |lights| [frame(0, &[("max_lights_in_cluster", lights)])];
+        assert_eq!(counter_differences(&most(61), &most(60), true).len(), 1);
+        assert!(counter_differences(&most(61), &most(60), false).is_empty());
     }
 
     #[test]
