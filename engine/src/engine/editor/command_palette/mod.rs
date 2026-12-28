@@ -206,7 +206,7 @@ impl CommandRegistry {
             ),
             Command::new(
                 "play.toggle_eject",
-                "Play: Toggle Eject (F8)",
+                "Play: Toggle Eject",
                 EditorAction::ToggleEject,
             ),
             Command::new(

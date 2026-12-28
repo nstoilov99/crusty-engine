@@ -30,7 +30,7 @@ use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
-use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
+use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayState};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -2867,7 +2867,7 @@ impl App {
         let current_play_mode = self.play_mode();
 
         let game_has_mouse = self.game_has_mouse();
-        let ejected = self.editor.play.ejected;
+        let play_state = self.play_state();
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
@@ -4267,8 +4267,7 @@ impl App {
                     ui,
                     crusty_toolbar_rect,
                     MainToolbarCtx {
-                        play_mode: current_play_mode,
-                        ejected,
+                        play: play_state,
                         icons,
                         theme: &theme,
                         play_settings: &mut settings.prefs.play,
@@ -4289,8 +4288,7 @@ impl App {
                         unsaved_count,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
-                        play_mode: current_play_mode,
-                        ejected,
+                        play: play_state,
                         save: SaveTarget {
                             name: &save_name,
                             unsaved: save_unsaved,
@@ -4396,8 +4394,7 @@ impl App {
                                             selected: sel.primary(),
                                             world: &mut *world,
                                             command_history: vp_command_history,
-                                            play_mode: current_play_mode,
-                                            ejected,
+                                            play: play_state,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
                                             can_show_wireframe,
@@ -8185,7 +8182,9 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = true;
         }
-        self.give_mouse_to_game(false);
+        if !self.editor.play.ejected {
+            self.give_mouse_to_game(false);
+        }
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Playing,
@@ -8216,7 +8215,10 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = false;
         }
-        self.give_mouse_to_game(!self.editor.play.ejected);
+        // Ejected, the editor has it already, and may be flying right now.
+        if !self.editor.play.ejected {
+            self.give_mouse_to_game(true);
+        }
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Paused,
@@ -8254,7 +8256,14 @@ impl App {
 
     /// The viewport's camera is the editor's, and not the running game's.
     fn camera_is_the_editors(&self) -> bool {
-        self.play_mode() == PlayMode::Edit || self.editor.play.ejected
+        self.play_state().camera_is_the_editors()
+    }
+
+    fn play_state(&self) -> PlayState {
+        PlayState {
+            mode: self.play_mode(),
+            ejected: self.editor.play.ejected,
+        }
     }
 
     /// Hide and hold the pointer for the game's mouse look, or give it back to

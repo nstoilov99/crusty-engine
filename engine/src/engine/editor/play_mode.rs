@@ -12,14 +12,37 @@ use hecs::Entity;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-/// Green while the game runs and yellow while it is paused, for the Play button
-/// and the status bar.
-pub(super) fn play_state_color(mode: PlayMode) -> Option<crusty_gui::math::Color> {
-    let status = super::theme::Palette::invariant_status();
-    match mode {
-        PlayMode::Edit => None,
-        PlayMode::Playing => Some(status.success),
-        PlayMode::Paused => Some(status.warning),
+/// Whether the game runs, and whose the camera is.
+#[derive(Clone, Copy)]
+pub struct PlayState {
+    pub mode: PlayMode,
+    /// The game runs, but the camera, the mouse and the keys are the editor's.
+    pub ejected: bool,
+}
+
+impl PlayState {
+    pub fn camera_is_the_editors(self) -> bool {
+        self.mode == PlayMode::Edit || self.ejected
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match (self.mode, self.ejected) {
+            (PlayMode::Edit, _) => "Ready",
+            (PlayMode::Playing, false) => "Playing",
+            (PlayMode::Playing, true) => "Ejected",
+            (PlayMode::Paused, _) => "Paused",
+        }
+    }
+
+    /// Green while the game runs, ejected or not, and yellow while it is
+    /// paused.
+    pub(super) fn color(self) -> Option<crusty_gui::math::Color> {
+        let status = super::theme::Palette::invariant_status();
+        match self.mode {
+            PlayMode::Edit => None,
+            PlayMode::Playing => Some(status.success),
+            PlayMode::Paused => Some(status.warning),
+        }
     }
 }
 

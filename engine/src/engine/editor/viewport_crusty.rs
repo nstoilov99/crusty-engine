@@ -13,6 +13,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
 use super::icons::{bar_button, own_colors, paint_icon};
+use super::play_mode::PlayState;
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
@@ -56,9 +57,7 @@ pub struct ViewportPanelCtx<'a> {
     pub selected: Option<Entity>,
     pub world: &'a mut World,
     pub command_history: &'a mut CommandHistory,
-    pub play_mode: PlayMode,
-    /// The game runs, but the camera is the editor's.
-    pub ejected: bool,
+    pub play: PlayState,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
@@ -236,7 +235,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let view_button = view_button(ctx.icons);
     let view_button_w = view_button.desired_size(ui).x;
     // In play mode the camera is the game's, and there is nothing to turn.
-    let turns = ctx.play_mode == PlayMode::Edit || ctx.ejected;
+    let turns = ctx.play.camera_is_the_editors();
     let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w, turns);
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
@@ -293,7 +292,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     // Hidden during a drag, the handles stay until it is over.
     let wanted = ctx.settings.gizmos_visible || ctx.gizmo.is_dragging();
     let handles = wanted && ctx.gizmo.should_show_gizmo();
-    if ctx.play_mode == PlayMode::Edit && handles {
+    if ctx.play.mode == PlayMode::Edit && handles {
         if let Some(entity) = ctx.selected {
             let view = ctx.camera.view_matrix();
             let proj = ctx.camera.projection_matrix_for_gizmo();

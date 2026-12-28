@@ -18,7 +18,7 @@ use super::form_row_crusty::{form_row, form_row_value};
 use super::icons::{bar_button, own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
-use super::play_mode::play_state_color;
+use super::play_mode::PlayState;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
 use crate::engine::assets::AssetType;
@@ -37,9 +37,7 @@ const SEARCH_W: f32 = 260.0;
 const PLAY_W: f32 = 32.0;
 
 pub struct MainToolbarCtx<'a> {
-    pub play_mode: PlayMode,
-    /// The game runs, but the camera is the editor's.
-    pub ejected: bool,
+    pub play: PlayState,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
     pub play_settings: &'a mut PlaySettings,
@@ -88,17 +86,17 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
         x += w;
         slot(x - w, w)
     });
-    play_group(ui, &[play, pause, stop, eject, options], ctx.play_mode);
+    play_group(ui, &[play, pause, stop, eject, options], ctx.play);
     transport(ui, [play, pause, stop, eject], &ctx, action);
     let MainToolbarCtx {
-        play_mode,
+        play,
         icons,
         theme,
         play_settings,
         gameplay_disabled,
         ..
     } = ctx;
-    play_options(ui, options, play_mode, icons, play_settings);
+    play_options(ui, options, play.mode, icons, play_settings);
 
     // ── right
     let left = (bar.max.x - MARGIN - SEARCH_W).max(controls.max.x + MARGIN);
@@ -129,7 +127,7 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
 
 /// Returns the rect its button took.
 fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
-    let editing = ctx.play_mode == PlayMode::Edit;
+    let editing = ctx.play.mode == PlayMode::Edit;
     let popup = ui.alloc_id("add_popup");
     let button = bar_button(ctx.icons.get("add"), "Add")
         .ghost()
@@ -193,14 +191,14 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
 
 /// The one box the play controls are in, a line between each two of `slots`.
 /// The first of them, Play, has a colour while the game runs.
-fn play_group(ui: &mut Ui, slots: &[Rect], mode: PlayMode) {
+fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayState) {
     let [play, others @ ..] = slots else { return };
     let rect = slots.iter().fold(*play, |all, slot| all.union(*slot));
     let style = ui.style();
     let (palette, edge) = (style.palette, style.metrics.border);
     let round = style.rounding.widget;
     ui.painter().rect_filled(rect, round, palette.header);
-    if let Some(color) = play_state_color(mode) {
+    if let Some(color) = state.color() {
         let fill = palette.header.lerp(color, 0.15);
         ui.painter().rect_filled(*play, round, fill);
     }
@@ -213,7 +211,7 @@ fn play_group(ui: &mut Ui, slots: &[Rect], mode: PlayMode) {
 
 fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut MenuAction) {
     let [play, pause, stop, eject] = slots;
-    let mode = ctx.play_mode;
+    let PlayState { mode, ejected } = ctx.play;
     let mut show = |ui: &mut Ui, name: &str, button: Button, enabled: bool, does: MenuAction| {
         ui.name_next(name);
         if button.ghost().enabled(enabled).show(ui).clicked {
@@ -257,8 +255,8 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
 
     let button = icon_button(ctx.icons, "eject", "E")
         .at(eject)
-        .toggled(ctx.ejected)
-        .tooltip(match (running, ctx.ejected) {
+        .toggled(ejected)
+        .tooltip(match (running, ejected) {
             (false, _) => "Eject (F8): not playing",
             (true, false) => "Eject (F8): fly around while the game runs",
             (true, true) => "Back to the game (F8)",

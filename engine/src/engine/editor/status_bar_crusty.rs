@@ -15,10 +15,9 @@ use crusty_gui::ui_tree::WidgetKind;
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::icons::bar_button;
 use super::menu_bar::MenuAction;
-use super::play_mode::play_state_color;
+use super::play_mode::PlayState;
 use super::theme::EditorTheme;
 use super::EditorTab;
-use crate::engine::ecs::resources::PlayMode;
 
 pub struct StatusBarCtx<'a> {
     pub dock_state: &'a mut CrustyDockLayout,
@@ -28,9 +27,7 @@ pub struct StatusBarCtx<'a> {
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
     pub save: SaveTarget<'a>,
-    pub play_mode: PlayMode,
-    /// The game runs, but the camera is the editor's.
-    pub ejected: bool,
+    pub play: PlayState,
     pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
@@ -92,13 +89,8 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let cy = rect.center().y;
     let mut rx = rect.max.x - 10.0;
 
-    let state = match (ctx.play_mode, ctx.ejected) {
-        (PlayMode::Edit, _) => "Ready",
-        (PlayMode::Playing, false) => "Playing",
-        (PlayMode::Playing, true) => "Ejected",
-        (PlayMode::Paused, _) => "Paused",
-    };
-    let ready_col = play_state_color(ctx.play_mode).unwrap_or(ctx.theme.palette.status.success);
+    let state = ctx.play.label();
+    let ready_col = ctx.play.color().unwrap_or(ctx.theme.palette.status.success);
     // As wide as the widest, so that Save does not move.
     rx -= mono_width(ui, "Playing");
     let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);

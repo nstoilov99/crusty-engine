@@ -77,6 +77,11 @@ fn ends(center: Pos2, camera: &EditorCamera) -> [(Axis, Pos2); 3] {
     ends.map(|(axis, at, _)| (axis, at))
 }
 
+/// What a click on the end at `at` has to hit.
+fn end_rect(at: Pos2) -> Rect {
+    Rect::from_center_size(at, Vec2::splat(BALL * 2.0))
+}
+
 fn is_near(a: Pos2, b: Pos2) -> bool {
     let gap = a - b;
     gap.x.hypot(gap.y) < BALL
@@ -86,7 +91,7 @@ fn is_near(a: Pos2, b: Pos2) -> bool {
 pub fn covers(center: Pos2, camera: &EditorCamera, at: Pos2) -> bool {
     ends(center, camera)
         .iter()
-        .any(|(_, end)| is_near(*end, at))
+        .any(|(_, end)| end_rect(*end).contains(at))
 }
 
 /// Draw the compass around `center`. Returns the side to look from when an
@@ -121,7 +126,7 @@ pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera) -> Option<Vec3>
 /// The end of an axis, a click on which goes to `side`. Returns whether it was
 /// clicked.
 fn show_end(ui: &mut Ui, axis: &Axis, at: Pos2, side: &str, enabled: bool) -> bool {
-    let rect = Rect::from_center_size(at, Vec2::splat(BALL * 2.0));
+    let rect = end_rect(at);
     let tooltip = format!("Look from the {side}");
     let resp = enabled.then(|| {
         let id = ui.alloc_id(axis.name);
