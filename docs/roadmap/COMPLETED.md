@@ -5029,9 +5029,11 @@ clusters, for each of five ring slots.
   day changes the light by more than 6% where there is little air.
 - **The sun's disc is 20 times as bright** as a white surface in its light. Really it is
   15,000 times that, which no picture here can show; this is enough to glow.
-- **The sky at night is nearly black,** as the limit of 1% of noon wants it. What stands
-  under it gets a little more light, so that it can be seen. Moon and stars are
-  *Unscheduled*.
+- **The sky at night is nearly black,** as the limit of 1% of noon wants it (for the
+  default sky; thin air has a darker noon). What stands under it gets a little more light,
+  so that it can be seen. Moon and stars are *Unscheduled*.
+- **The drawn sky has most of its rows near the horizon.** Just after sunset the edge of
+  the ground's shadow is a band of a degree there, and evenly spread rows were 8% off.
 - **The clock's rounding is kept,** in a resource. Without it a day as long as a real one
   would stand still at high frame rates.
 
