@@ -660,6 +660,10 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
         r#"Click(widget: "Project Settings/Save")"#,
         saved,
+        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        saved,
         // Another page, but the search knows the names on this one.
         r#"Click(widget: "Project Settings/categories/Physics")"#,
         r#"Click(widget: "Project Settings/search")"#,

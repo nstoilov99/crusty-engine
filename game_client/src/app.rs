@@ -2129,9 +2129,10 @@ impl App {
     }
 
     fn open_start_screen(&mut self) {
-        let settings = &self.editor.ui.settings;
+        let settings = &mut self.editor.ui.settings;
         let project = &settings.project_saved.name;
-        let screen = StartScreen::new(project, &settings.prefs.recent_scenes, asset_source::exists);
+        let recent = &mut settings.prefs.recent_scenes;
+        let screen = StartScreen::new(project, recent, asset_source::exists);
         self.editor.ui.start_screen = Some(screen);
     }
 
@@ -2409,9 +2410,23 @@ impl App {
                         );
                     }
 
+                    let save = keycode == Some(KeyCode::KeyS)
+                        && self
+                            .core
+                            .game_world
+                            .resource::<InputManager>()
+                            .is_some_and(|im| im.is_winit_key_pressed(KeyCode::ControlLeft));
+
                     // Not from behind a dialog or a palette.
                     if self.dialog_has_keys() {
+                        let settings = &mut self.editor.ui.settings;
+                        if save && settings.project_open {
+                            // Its footer shows an error.
+                            let _ = settings.save_project();
+                        }
                         keycode = None;
+                    } else if save {
+                        self.save_focused();
                     }
 
                     if keycode == Some(KeyCode::F5) {
@@ -2435,16 +2450,6 @@ impl App {
                         && !self.editor.play.ejected
                     {
                         self.give_mouse_to_game(self.editor.play.cursor_released);
-                    }
-
-                    if keycode == Some(KeyCode::KeyS)
-                        && self
-                            .core
-                            .game_world
-                            .resource::<InputManager>()
-                            .is_some_and(|im| im.is_winit_key_pressed(KeyCode::ControlLeft))
-                    {
-                        self.save_focused();
                     }
                 }
             }
