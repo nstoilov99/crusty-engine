@@ -15,9 +15,9 @@ layout(push_constant) uniform LightData {
     float shadow_normal_offset;
     vec3 directional_light_color;
     float directional_light_intensity;
-    vec3 ambient_color;
-    float ambient_intensity;
+    vec3 ambient_above;
     float shadow_enabled;
+    vec3 ambient_below;
 } lights;
 
 // `LightFalloff`, whose discriminants these are.
@@ -169,7 +169,10 @@ void main() {
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;
-    vec3 ambient = lights.ambient_color * lights.ambient_intensity * albedo * ao * ssao;
+    // Not `mix`: with one colour for both the sum is exactly that.
+    vec3 ambient_light = lights.ambient_below
+        + (lights.ambient_above - lights.ambient_below) * (N.z * 0.5 + 0.5);
+    vec3 ambient = ambient_light * albedo * ao * ssao;
 
     // Emissive is added after shadow — it's a light source, not a shadow receiver.
     vec3 emissive = texture(g_emissive, frag_uv).rgb;

@@ -187,6 +187,9 @@ let sun = DirectionalLight {
 };
 ```
 
+With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is highest at
+12, leaning towards -X, and sets at -Y at 18.
+
 ### The Scene's Depth Is Reversed (M14.2)
 
 - **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass

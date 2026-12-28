@@ -3,11 +3,11 @@
 
 use super::{some_entities, DebugView, Stage, Thing, SIZE};
 use crate::engine::camera::{Camera3D, CameraView};
-use crate::engine::ecs::components::DirectionalLight;
+use crate::engine::ecs::components::{DirectionalLight, Sky};
 use crate::engine::rendering::rendering_3d::shadow::{
     cascades, Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
 };
-use crate::engine::rendering::rendering_3d::GpuMesh;
+use crate::engine::rendering::rendering_3d::{Atmosphere, GpuMesh};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
@@ -334,7 +334,7 @@ fn a_moving_camera_does_not_move_the_shadows() {
 fn moved_texels(stage: &Stage, from: Vec3, to: Vec3) -> [f32; CASCADES] {
     let [from, to] = [from, to].map(|camera| {
         let of_camera = |cascade: Cascade| cascade.texels_from_middle(from - camera);
-        cascades(LIGHT, camera, &stage.shadows).map(of_camera)
+        cascades(LIGHT, Vec3::Z, camera, &stage.shadows).map(of_camera)
     });
     std::array::from_fn(|i| (to[i] - from[i]).abs().max_element())
 }
@@ -430,6 +430,62 @@ fn each_cascade_fades_into_the_next_at_its_border() {
     }
 }
 
+/// The least that is left of the sun in each cascade, and past them, on a plane around
+/// a point.
+fn least_sun(stage: &Stage, probe: &Probe, at: Vec3, plane: &Slope) -> [f32; 5] {
+    let side = plane.normal.cross(plane.ahead);
+    let mut points = Vec::new();
+    for half in halves(stage) {
+        for i in 0..10_000 {
+            // Not in step with the texels.
+            let place = Vec2::new((i % 100) as f32 - 49.3, (i / 100) as f32 - 49.6);
+            let place = place * half * 1.013 / 50.0;
+            points.push(Point {
+                position: at + plane.ahead * place.x + side * place.y,
+                normal: plane.normal,
+            });
+        }
+    }
+    let mut least = [1.0f32; 5];
+    for shade in probe.shades(stage, &points) {
+        let least = &mut least[shade.cascade() as usize];
+        *least = least.min(shade.sun);
+    }
+    least
+}
+
+/// With the sun of a sky, from the morning to the evening, straight overhead among them.
+#[test]
+fn the_ground_is_fully_lit_all_day() {
+    let Some((mut stage, probe, cube)) = sunny() else {
+        return;
+    };
+    let [floor] = some_entities();
+    let at = Vec3::new(30.0, 20.0, 5.0);
+    let ground = Slope {
+        normal: Vec3::Z,
+        ahead: Vec3::X,
+    };
+    for tilt in [0.0, 30.0] {
+        for hour in [6.5, 7.0, 9.0, 11.9, 12.0, 12.1, 15.0, 17.5] {
+            let sky = Sky {
+                hour,
+                tilt,
+                ..Sky::default()
+            };
+            let light = Atmosphere::new(&sky).light(&sky, Vec3::ONE);
+            stage.light.directional_light_dir = (-light.to_sun).into();
+            stage.sky = Some(light);
+            stage.draw(&walker(at), &[thing(floor, &cube, ground.floor(at))]);
+            let least = least_sun(&stage, &probe, at, &ground);
+            assert!(
+                least.iter().all(|sun| *sun >= 0.999),
+                "{tilt} {hour}: {least:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_floor_alone_is_fully_lit() {
     let Some((mut stage, probe, cube)) = sunny() else {
@@ -443,24 +499,7 @@ fn a_floor_alone_is_fully_lit() {
             let at = Vec3::new(30.0, 20.0, 5.0);
             let things = [thing(floor, &cube, slope.floor(at))];
             stage.draw(&walker(at), &things);
-            let side = slope.normal.cross(slope.ahead);
-            let mut points = Vec::new();
-            for half in halves(&stage) {
-                for i in 0..10_000 {
-                    // Not in step with the texels.
-                    let place = Vec2::new((i % 100) as f32 - 49.3, (i / 100) as f32 - 49.6);
-                    let place = place * half * 1.013 / 50.0;
-                    points.push(Point {
-                        position: at + slope.ahead * place.x + side * place.y,
-                        normal: slope.normal,
-                    });
-                }
-            }
-            let mut least = [1.0f32; 5];
-            for shade in probe.shades(&stage, &points) {
-                let least = &mut least[shade.cascade() as usize];
-                *least = least.min(shade.sun);
-            }
+            let least = least_sun(&stage, &probe, at, &slope);
             eprintln!("{degrees}°, turned {turned}: {least:?}");
             if least.iter().any(|sun| *sun < 0.999) {
                 wrong.push((degrees, turned, least));

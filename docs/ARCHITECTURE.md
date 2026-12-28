@@ -271,6 +271,7 @@ them where the plugin registers it.
 | `DirectionalLight` | Sun-like light |
 | `PointLight` | Local light source |
 | `SpotLight` | Cone of light along the entity's forward axis |
+| `Sky` | Sky and time of day, one for a scene |
 | `RigidBody` | Physics body |
 | `Collider` | Physics collision shape |
 
@@ -840,6 +841,25 @@ in place of `composite`: it draws one target of the G-buffer, the ambient occlus
 which shadow cascade each point is in, or how many lights its cluster has, to the same
 image. The lit picture has no reader then, and the graph leaves out the passes that make
 it. With no view on, nothing is added to the frame.
+
+### Sky and time of day
+
+A scene with a `Sky` gets its light outdoors from the hour. Without one nothing changes.
+
+- **`render_loop::OutdoorLight`** makes the frame's `SceneLight` from the first
+  `DirectionalLight` and the first `Sky`. It writes neither: a scene does not change by
+  being looked at. The light keeps its colour, intensity and shadows; the sky decides
+  where it comes from and what the air leaves of it.
+- **`Atmosphere`** (`3d/atmosphere.rs`) is the air, after Hillaire 2020: tables of the
+  sunlight that is left at each height, and of what light that was scattered more than once
+  adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
+  `Atmosphere::sky` is the colour towards a direction, `light` that of an hour: the sun,
+  and the light from everywhere else for what faces up and what faces down.
+- **The sun goes around one axis,** `SkyLight::axis`. The shadow maps have it as their up,
+  so they do not flip when the sun passes overhead (`shadow::cascades`). It fades to
+  nothing at the horizon, and then casts no shadow.
+- **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
+  `Sky::hour` is as good: a clock that all players share can come later.
 
 ### Point and spot lights
 
@@ -1803,8 +1823,8 @@ cargo xtask bench ──► one release build of the standalone client
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light` and
-`--offset` work in the standalone build and with `--headless` only.
+`--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
+`--hour` and `--offset` work in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 

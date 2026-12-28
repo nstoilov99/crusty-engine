@@ -32,12 +32,14 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
+use crate::engine::ecs::lights;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
-    PointLight, SpawnShape, SpotLight, Transform, UpdateModule,
+    PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
+use crate::engine::rendering::rendering_3d::MAX_AMOUNT;
 use crate::engine::scene::serialize_entity_to_string;
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 
@@ -114,6 +116,7 @@ enum ComponentAction {
     RemoveDirectionalLight,
     RemovePointLight,
     RemoveSpotLight,
+    RemoveSky,
     RemoveRigidBody,
     RemoveCollider,
     RemoveGraphRunner,
@@ -1487,6 +1490,12 @@ fn render_components(
     {
         action = Some(ComponentAction::RemoveSpotLight);
     }
+    if (panel.matches_filter("sky") || panel.matches_filter("sun") || panel.matches_filter("light"))
+        && p.has(ComponentPresence::SKY)
+        && edit_sky(ui, world, entity)
+    {
+        action = Some(ComponentAction::RemoveSky);
+    }
     if (panel.matches_filter("rigid")
         || panel.matches_filter("body")
         || panel.matches_filter("physics"))
@@ -1601,6 +1610,9 @@ fn render_components(
             }
             ComponentAction::RemoveSpotLight => {
                 let _ = world.remove_one::<SpotLight>(entity);
+            }
+            ComponentAction::RemoveSky => {
+                let _ = world.remove_one::<Sky>(entity);
             }
             ComponentAction::RemoveRigidBody => {
                 let _ = world.remove_one::<RigidBody>(entity);
@@ -1902,6 +1914,7 @@ fn edit_directional_light(
     entity: Entity,
     picker: &mut Picker,
 ) -> bool {
+    let has_sky = lights::sky(world).is_some();
     let Ok(mut light) = world.get::<&mut DirectionalLight>(entity) else {
         return false;
     };
@@ -1916,6 +1929,12 @@ fn edit_directional_light(
             light.direction.z = 0.0;
         }
         let mut dir = [light.direction.x, light.direction.y, light.direction.z];
+        if has_sky {
+            let dim = ui.style().palette.text_secondary;
+            Label::new("The Sky's hour sets the direction")
+                .color(dim)
+                .show(ui);
+        }
         property_row(ui, "Direction", |ui| {
             let field_bg = ui.style().palette.input;
             for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
@@ -2023,6 +2042,41 @@ fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut 
         }
 
         falloff_row(ui, "spot_falloff", &mut light.falloff);
+    })
+}
+
+fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
+    let Ok(mut sky) = world.get::<&mut Sky>(entity) else {
+        return false;
+    };
+    component_section(ui, "Sky", cat("lights"), true, |ui| {
+        let default = Sky::default();
+        let sky = &mut *sky;
+        for (value, default) in [
+            (&mut sky.hour, default.hour),
+            (&mut sky.day_minutes, default.day_minutes),
+            (&mut sky.tilt, default.tilt),
+            (&mut sky.air, default.air),
+            (&mut sky.haze, default.haze),
+        ] {
+            if !value.is_finite() {
+                *value = default;
+            }
+        }
+
+        slider_row(ui, "Hour", &mut sky.hour, 0.0..=24.0, " h");
+        // How long a day is in Play; at 0 the hour stands still.
+        drag_row(
+            ui,
+            "Day Length",
+            &mut sky.day_minutes,
+            0.1,
+            0.0..=1440.0,
+            " min",
+        );
+        slider_row(ui, "Sun Tilt", &mut sky.tilt, -90.0..=90.0, "°");
+        slider_row(ui, "Air", &mut sky.air, 0.0..=MAX_AMOUNT, "");
+        slider_row(ui, "Haze", &mut sky.haze, 0.0..=MAX_AMOUNT, "");
     })
 }
 
@@ -3054,6 +3108,7 @@ fn render_add_component(
     let has_spot_light = p.has(ComponentPresence::SPOT_LIGHT);
     // An entity is a camera or one light.
     let taken = has_camera || has_dir_light || has_point_light || has_spot_light;
+    let has_sky = lights::sky(world).is_some();
 
     let warning = super::theme::Palette::invariant_status().warning;
     if has_rigidbody && !has_collider {
@@ -3104,6 +3159,11 @@ fn render_add_component(
             if !has_spot_light && entry(ui, "Spot Light", taken) {
                 let _ = world.insert_one(entity, SpotLight::default());
                 ensure_transform(world, entity);
+                added = true;
+            }
+            // A scene has one.
+            if !p.has(ComponentPresence::SKY) && entry(ui, "Sky", has_sky) {
+                let _ = world.insert_one(entity, Sky::default());
                 added = true;
             }
             if !p.has(ComponentPresence::MESH_RENDERER) && entry(ui, "Mesh Renderer", false) {

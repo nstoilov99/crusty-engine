@@ -12,7 +12,7 @@ use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DebugView, DrawnMesh, LocalLight, MaterialTable, PostProcessingSettings, SceneLight,
-    SkinnedPaletteFrame,
+    SkinnedPaletteFrame, SkyLight,
 };
 use std::sync::Arc;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
@@ -94,6 +94,8 @@ pub struct FramePacket {
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
+    /// `None` when the scene has no sky.
+    pub sky: Option<SkyLight>,
     /// Point and spot lights: at most
     /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS),
     /// the nearest to the camera.
@@ -253,6 +255,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            sky: None,
             local_lights: Vec::new(),
             every_light: false,
             camera,
@@ -303,6 +306,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            sky: None,
             local_lights: Vec::new(),
             every_light: false,
             camera,

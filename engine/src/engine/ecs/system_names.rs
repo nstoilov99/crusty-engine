@@ -22,6 +22,9 @@ pub const PHYSICS_STEP: &str = "PhysicsStepSystem";
 /// Transform propagation system — propagates hierarchy transforms.
 pub const TRANSFORM_PROPAGATION: &str = "TransformPropagationSystem";
 
+/// Sky clock system — moves the scene's hour on.
+pub const SKY_CLOCK: &str = "SkyClockSystem";
+
 /// Input action system (legacy) — maps keys to action states.
 pub const INPUT_ACTION: &str = "InputActionSystem";
 

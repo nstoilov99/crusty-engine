@@ -7,7 +7,7 @@ use hecs::World;
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
-    Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, SpotLight, Transform,
+    Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::scene_format::ComponentData;
@@ -30,6 +30,7 @@ pub enum NewEntity {
     PointLight,
     SpotLight,
     DirectionalLight,
+    Sky,
     Camera,
     /// A prefab, by its path in the content folder.
     Prefab(String),
@@ -37,13 +38,14 @@ pub enum NewEntity {
 
 impl NewEntity {
     /// The entries that need no asset, in menu order.
-    pub const BUILT_IN: [Self; 7] = [
+    pub const BUILT_IN: [Self; 8] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
+        Self::Sky,
         Self::Camera,
     ];
 
@@ -58,6 +60,7 @@ impl NewEntity {
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
             Self::DirectionalLight => "Directional Light",
+            Self::Sky => "Sky",
             Self::Camera => "Camera",
             Self::Prefab(path) => path,
         }
@@ -89,6 +92,7 @@ impl NewEntity {
                 scratch.spawn((transform, SpotLight::default()))
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
+            Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {
                 let forward = view.forward();
                 let camera = Camera {

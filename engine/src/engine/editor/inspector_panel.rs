@@ -9,7 +9,8 @@
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::ecs::{
-    Camera, DirectionalLight, MeshRenderer, Name, ParticleEffect, PointLight, SpotLight, Transform,
+    Camera, DirectionalLight, MeshRenderer, Name, ParticleEffect, PointLight, Sky, SpotLight,
+    Transform,
 };
 use crate::engine::math::exact_rot;
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
@@ -45,6 +46,7 @@ impl ComponentPresence {
     pub(crate) const PLAYER_INPUT: u32 = 1 << 17;
     pub(crate) const ORBIT_CAMERA: u32 = 1 << 18;
     pub(crate) const SPOT_LIGHT: u32 = 1 << 19;
+    pub(crate) const SKY: u32 = 1 << 20;
 
     pub(crate) fn probe(world: &World, entity: Entity) -> Self {
         let mut bits = 0u32;
@@ -80,6 +82,9 @@ impl ComponentPresence {
         }
         if world.get::<&SpotLight>(entity).is_ok() {
             bits |= Self::SPOT_LIGHT;
+        }
+        if world.get::<&Sky>(entity).is_ok() {
+            bits |= Self::SKY;
         }
         if world.get::<&RigidBody>(entity).is_ok() {
             bits |= Self::RIGID_BODY;

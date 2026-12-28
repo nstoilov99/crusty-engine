@@ -826,6 +826,13 @@ pub enum ComponentData {
         #[serde(default)]
         falloff: LightFalloffData,
     },
+    Sky {
+        hour: f32,
+        day_minutes: f32,
+        tilt: f32,
+        air: f32,
+        haze: f32,
+    },
     RigidBody {
         #[serde(default)]
         body_type: RigidBodyTypeData,

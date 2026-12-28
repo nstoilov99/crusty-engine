@@ -19,6 +19,7 @@ use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
     despawn_recursive, get_world_transform, TransformCache, TransformPropagationSystem,
 };
+use rust_engine::engine::ecs::lights::SkyClockSystem;
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
@@ -361,6 +362,7 @@ pub struct App {
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
     /// What was wrong with the materials in the last frame.
     material_errors: Vec<String>,
+    outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
@@ -804,6 +806,11 @@ impl App {
             TransformPropagationSystem::descriptor(),
         );
         schedule.add_system_described(
+            SkyClockSystem::default(),
+            SkyClockSystem::stage(),
+            SkyClockSystem::descriptor(),
+        );
+        schedule.add_system_described(
             AudioSystem::new(),
             AudioSystem::stage(),
             AudioSystem::descriptor(),
@@ -1095,6 +1102,7 @@ impl App {
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
+            outdoor_light: Default::default(),
             local_lights: Default::default(),
             net: None,
             listen_server_rx: None,
@@ -2681,7 +2689,7 @@ impl App {
             &mut self.core.draw_list,
             self.core.output.captures(self.core.frame_number),
         )?;
-        let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
+        let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
         // Here and not after the interface: what that adds has no transform yet.
         let (local_lights, warning) = self.local_lights.gather(
             self.core.game_world.hecs(),
@@ -2865,6 +2873,7 @@ impl App {
             self.core.frame_number,
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
+        packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.local_lights = local_lights;

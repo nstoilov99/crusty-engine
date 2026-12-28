@@ -7,9 +7,10 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Transform};
+use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
+use rust_engine::engine::ecs::lights::SkyClockSystem;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::input::action_state::ActionState;
@@ -48,6 +49,8 @@ pub struct StandaloneApp {
     bench_lights: usize,
     /// `--every-light`.
     every_light: bool,
+    /// `--hour`.
+    hour: Option<f32>,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -86,6 +89,7 @@ pub struct StandaloneApp {
     /// What was still missing after the last [`Self::resolve_assets`], so that no
     /// frame tries it again.
     failed_paths: HashSet<String>,
+    outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
@@ -313,6 +317,11 @@ impl StandaloneApp {
             TransformPropagationSystem::stage(),
             TransformPropagationSystem::descriptor(),
         );
+        schedule.add_system_described(
+            SkyClockSystem::default(),
+            SkyClockSystem::stage(),
+            SkyClockSystem::descriptor(),
+        );
 
         let validation_errors = schedule.validate();
         if !validation_errors.is_empty() {
@@ -400,6 +409,7 @@ impl StandaloneApp {
             bench_world: headless.map_or(0, |o| o.bench_world),
             bench_lights: headless.map_or(0, |o| o.bench_lights),
             every_light: headless.is_some_and(|o| o.every_light),
+            hour: headless.and_then(|o| o.hour),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -425,6 +435,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             failed_paths: HashSet::new(),
+            outdoor_light: Default::default(),
             local_lights: Default::default(),
             world_ready: false,
             plane_mesh_index,
@@ -502,6 +513,17 @@ impl StandaloneApp {
         if self.bench_lights > 0 {
             let world = self.game_world.hecs_mut();
             crate::bench_world::spawn_lights(world, self.bench_lights, self.bench_world);
+        }
+        if let Some(hour) = self.hour {
+            let skies = self.game_world.hecs_mut().query_mut::<&mut Sky>();
+            let mut set = 0;
+            for (_, sky) in skies {
+                sky.hour = hour;
+                set += 1;
+            }
+            if set == 0 {
+                return Err(format!("--hour: '{scene_relative}' has no Sky").into());
+            }
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.
@@ -854,7 +876,7 @@ impl StandaloneApp {
             &mut self.draw_list,
             self.output.captures(self.frame_number),
         )?;
-        let light_data = render_loop::prepare_light_data(self.game_world.hecs());
+        let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
 
         {
             let tc = self
@@ -886,6 +908,7 @@ impl StandaloneApp {
             self.frame_number,
             std::mem::take(&mut self.plankton_emitter_buffer),
         );
+        packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         let (lights, warning) = self.local_lights.gather(

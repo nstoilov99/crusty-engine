@@ -57,6 +57,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--bench-world",
     "--bench-lights",
     "--every-light",
+    "--hour",
     "--offset",
 ];
 
@@ -68,6 +69,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--bench-world",
     "--bench-lights",
     "--every-light",
+    "--hour",
     "--offset",
 ];
 
@@ -110,6 +112,9 @@ pub struct HeadlessOptions {
     /// `--every-light`: `FramePacket::every_light`.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub every_light: bool,
+    /// `--hour`: what the scene's `Sky` starts with.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub hour: Option<f32>,
     /// `--offset`: how far to move the scene, in metres along X and Y.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub offset: Vec2,
@@ -208,6 +213,15 @@ impl HeadlessOptions {
                 .ok_or(format!("--offset: expected x,y in metres, got '{v}'"))?,
             None => Vec2::ZERO,
         };
+        let hour = match arg_value(args, "--hour") {
+            Some(v) => Some(
+                v.parse()
+                    .ok()
+                    .filter(|hour| (0.0..=24.0).contains(hour))
+                    .ok_or(format!("--hour: expected 0 to 24, got '{v}'"))?,
+            ),
+            None => None,
+        };
         let debug_view = match arg_value(args, "--debug-view") {
             Some(name) => name.parse().map_err(|e| format!("--debug-view: {e}"))?,
             None => DebugView::None,
@@ -239,6 +253,7 @@ impl HeadlessOptions {
             bench_world,
             bench_lights,
             every_light: is_given(args, "--every-light"),
+            hour,
             offset,
         }))
     }
@@ -847,18 +862,23 @@ mod tests {
             "--bench-lights",
             "1024",
             "--every-light",
+            "--hour",
+            "17.5",
             "--offset",
             "4000,-8.5",
         ])
         .expect("parses");
         assert_eq!((given.bench_world, given.bench_lights), (10_000, 1024));
         assert!(given.every_light);
+        assert_eq!(given.hour, Some(17.5));
         assert!(!options(&[]).expect("parses").every_light);
         assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
         for (bad, names) in [
             (vec!["--bench-world", "many"], "--bench-world"),
             (vec!["--bench-lights", "many"], "--bench-lights"),
             (vec!["--bench-lights", "8"], "--bench-world"),
+            (vec!["--hour", "25"], "--hour"),
+            (vec!["--hour", "noon"], "--hour"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
             // The path says where the camera is, and would stay behind.

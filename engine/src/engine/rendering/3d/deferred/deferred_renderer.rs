@@ -30,12 +30,12 @@ use crate::engine::rendering::rendering_3d::gpu_cull::{
 };
 use crate::engine::rendering::rendering_3d::material::MATERIAL_SET;
 use crate::engine::rendering::rendering_3d::shadow::{
-    cascades, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
+    cascades, shadow_up, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
 };
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{LocalLight, MaterialTable};
+use crate::engine::rendering::rendering_3d::{LocalLight, MaterialTable, SkyLight};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -966,6 +966,7 @@ impl DeferredRenderer {
         meshes: &[DrawnMesh],
         materials: &MaterialTable,
         light: &SceneLight,
+        sky: Option<&SkyLight>,
         local_lights: &[LocalLight],
         every_light: bool,
         target: RenderTarget,
@@ -995,9 +996,11 @@ impl DeferredRenderer {
         let camera_pos = camera.position;
         let view_proj = camera.jittered_projection(camera.jitter, render_size) * camera.view;
         // Once, for the shadow passes and the cull alike.
-        let direction = light.directional_light_dir.into();
-        let cascades =
-            (light.shadow_enabled > 0.5).then(|| cascades(direction, camera_pos, shadows));
+        let cascades = (light.shadow_enabled > 0.5).then(|| {
+            let direction = light.directional_light_dir.into();
+            let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.axis);
+            cascades(direction, up, camera_pos, shadows)
+        });
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
 
         let (target_framebuffer, depth_framebuffer, mut builder) = {
@@ -2315,9 +2318,10 @@ pub struct SceneLight {
     pub shadow_normal_offset: f32,
     pub directional_light_color: [f32; 3],
     pub directional_light_intensity: f32,
-    pub ambient_color: [f32; 3],
-    pub ambient_intensity: f32,
+    /// The light from everywhere else, for what faces up and what faces down.
+    pub ambient_above: [f32; 3],
     pub shadow_enabled: f32,
+    pub ambient_below: [f32; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2420,7 +2424,7 @@ mod tests {
         }
         same_offsets!(SceneLight, LightData, 4: directional_light_dir shadow_normal_offset
             directional_light_color directional_light_intensity
-            ambient_color ambient_intensity shadow_enabled);
+            ambient_above shadow_enabled ambient_below);
         same_offsets!(SsaoPushConstants, SsaoParams, 4: screen_size radius bias);
         same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
             emissive_factor metallic_factor roughness_factor
@@ -2441,6 +2445,7 @@ mod tests {
         shadows: ShadowSettings,
         debug_view: DebugView,
         light: SceneLight,
+        sky: Option<SkyLight>,
         local_lights: Vec<LocalLight>,
         every_light: bool,
         /// What everything is made of.
@@ -2493,10 +2498,11 @@ mod tests {
                     shadow_normal_offset: 0.0,
                     directional_light_color: [1.0; 3],
                     directional_light_intensity: 1.0,
-                    ambient_color: [0.0; 3],
-                    ambient_intensity: 0.0,
+                    ambient_above: [0.0; 3],
                     shadow_enabled: 0.0,
+                    ambient_below: [0.0; 3],
                 },
+                sky: None,
                 local_lights: Vec::new(),
                 every_light: false,
                 material: 0,
@@ -2603,6 +2609,7 @@ mod tests {
                     &drawn.meshes,
                     self.materials.table(),
                     &self.light,
+                    self.sky.as_ref(),
                     &self.local_lights,
                     self.every_light,
                     RenderTarget::Texture {
@@ -2943,8 +2950,8 @@ mod tests {
         stage.light.directional_light_dir = Vec3::new(0.6, -0.4, -1.0).normalize().into();
         stage.light.shadow_normal_offset = 4.0;
         stage.light.shadow_enabled = 1.0;
-        stage.light.ambient_color = [0.2; 3];
-        stage.light.ambient_intensity = 1.0;
+        stage.light.ambient_above = [0.2; 3];
+        stage.light.ambient_below = [0.2; 3];
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         let [ground, low, high] = some_entities();
         let thing = |entity, at: Vec3, size: Vec3| Thing {

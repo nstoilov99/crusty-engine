@@ -220,6 +220,27 @@ fn a_spot_light_survives_scenes_and_prefabs() {
 }
 
 #[test]
+fn a_sky_survives_scenes_and_prefabs() {
+    let sky = Sky {
+        hour: 17.25,
+        day_minutes: 40.0,
+        tilt: -12.5,
+        air: 1.5,
+        haze: 0.25,
+    };
+    let mut world = hecs::World::new();
+    let entity = world.spawn((Name::new("Sky"), EntityGuid::new(), sky));
+
+    let mut loaded = roundtrip(&world, &[entity]);
+    let template = serialize_entity_to_string(&world, entity).expect("a template");
+    let prefab = format!(r#"(name: "Sky", description: "", template: {template})"#);
+    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
+    prefab.instantiate(&mut loaded);
+    let skies: Vec<_> = loaded.query::<&Sky>().iter().map(|e| *e.1).collect();
+    assert_eq!(skies, [sky; 2]);
+}
+
+#[test]
 fn rigidbody_collider_roundtrip() {
     let mut world = hecs::World::new();
     let entity = world.spawn((

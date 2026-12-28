@@ -132,22 +132,29 @@ impl Cascade {
     }
 }
 
-/// The cascades for light that falls along `direction`.
+/// What is up in the shadow maps of light that falls along `direction`, when nothing
+/// says how that will move.
+pub fn shadow_up(direction: Vec3) -> Vec3 {
+    if direction.normalize().z.abs() > 0.99 {
+        Vec3::Y
+    } else {
+        Vec3::Z
+    }
+}
+
+/// The cascades for light that falls along `direction`, with `up` in the maps, which
+/// must not be along the light.
 ///
 /// A box follows the camera in whole texels of a grid that is anchored at the
 /// world's origin, across the light and along it. So shadows stand still while the
 /// camera moves.
 pub fn cascades(
     direction: Vec3,
+    up: Vec3,
     camera_position: Vec3,
     settings: &ShadowSettings,
 ) -> [Cascade; CASCADES] {
     let direction = direction.normalize();
-    let up = if direction.z.abs() > 0.99 {
-        Vec3::Y
-    } else {
-        Vec3::Z
-    };
     // Looks along the light. In f64: this is where the camera's distance from
     // the origin cancels out.
     let light = view_matrix(Vec3::ZERO, direction, up).as_dmat4();
@@ -177,7 +184,7 @@ mod tests {
 
     /// In texels of each cascade, from the middle of its box.
     fn texels(world: Vec3, camera: Vec3) -> [Vec3; CASCADES] {
-        cascades(LIGHT, camera, &ShadowSettings::default())
+        cascades(LIGHT, Vec3::Z, camera, &ShadowSettings::default())
             .map(|cascade| cascade.texels_from_middle(world - camera))
     }
 
@@ -203,6 +210,31 @@ mod tests {
             for middle in texels(at, at) {
                 assert!(middle.abs().max_element() <= 0.51, "{middle}");
             }
+        }
+    }
+
+    /// A minute of a sky's day turns the map a little, at noon as well.
+    #[test]
+    fn the_map_does_not_flip_when_the_sun_passes_overhead() {
+        use crate::engine::ecs::components::Sky;
+        use crate::engine::rendering::rendering_3d::Atmosphere;
+        let air = Atmosphere::new(&Sky::default());
+        let map = |minute: i32| {
+            let hour = 12.0 + minute as f32 / 60.0;
+            let sky = Sky {
+                hour,
+                tilt: 0.0,
+                ..Sky::default()
+            };
+            let light = air.light(&sky, Vec3::ONE);
+            let settings = ShadowSettings::default();
+            cascades(-light.to_sun, light.axis, Vec3::ZERO, &settings)[0]
+                .texels_from_middle(Vec3::new(10.0, 5.0, 0.0))
+        };
+        for minute in -30..30 {
+            let moved = (map(minute + 1) - map(minute)).truncate().length();
+            // Of 572 from the middle: 0.25 degrees are 2.5.
+            assert!(moved < 4.0, "{minute}: {moved}");
         }
     }
 

@@ -8,17 +8,18 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{
-    EditorVisibility, EntityGuid, ParticleEffect, PointLight, SpawnShape, SpotLight,
+    EditorVisibility, EntityGuid, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight,
 };
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::lights;
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, Instance, LocalLight, MaterialStore, Owner, SceneLight,
-    SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
+    Atmosphere, CullCheck, DrawList, DrawnMesh, Instance, LocalLight, MaterialStore, Owner,
+    SceneLight, SkinnedPaletteFrame, SkinningBackend, SkyLight, MAX_LOCAL_LIGHTS,
 };
 use rust_engine::Renderer;
 
@@ -222,32 +223,68 @@ fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
     splitmix64(splitmix64(hash) ^ submesh as u64)
 }
 
-/// The scene's light from the ECS world
-pub fn prepare_light_data(world: &World) -> SceneLight {
-    rust_engine::profile_scope!("prepare_light_data");
+/// The sun and the light from everywhere, of a frame. Keeps what of a sky takes long
+/// to work out, until that changes.
+#[derive(Default)]
+pub struct OutdoorLight {
+    air: Option<Atmosphere>,
+    last: Option<(Sky, Vec3, SkyLight)>,
+}
 
-    let mut light_data = SceneLight {
-        shadow_normal_offset: EcsDirectionalLight::default().shadow_normal_offset,
-        directional_light_dir: [1.0, 0.0, -1.0],
-        shadow_enabled: 0.0,
-        directional_light_color: [1.0, 1.0, 1.0],
-        directional_light_intensity: 1.0,
-        ambient_color: [0.1, 0.1, 0.15],
-        ambient_intensity: 0.3,
-    };
+impl OutdoorLight {
+    /// The scene's light from the ECS world.
+    pub fn prepare(&mut self, world: &World) -> (SceneLight, Option<SkyLight>) {
+        rust_engine::profile_scope!("OutdoorLight::prepare");
 
-    if let Some(dir_light) = rust_engine::engine::ecs::lights::sun(world) {
-        // Not `normalize`, which rounds differently: the goldens are exact.
-        let direction = dir_light.direction / dir_light.direction.length();
-        light_data.directional_light_dir = [direction.x, direction.y, direction.z];
-        light_data.directional_light_color =
-            [dir_light.color.x, dir_light.color.y, dir_light.color.z];
-        light_data.directional_light_intensity = dir_light.intensity;
-        light_data.shadow_normal_offset = dir_light.shadow_normal_offset;
-        light_data.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
+        let ambient = [0.1 * 0.3, 0.1 * 0.3, 0.15 * 0.3];
+        let mut scene = SceneLight {
+            shadow_normal_offset: EcsDirectionalLight::default().shadow_normal_offset,
+            directional_light_dir: [1.0, 0.0, -1.0],
+            shadow_enabled: 0.0,
+            directional_light_color: [1.0, 1.0, 1.0],
+            directional_light_intensity: 1.0,
+            ambient_above: ambient,
+            ambient_below: ambient,
+        };
+
+        if let Some(dir_light) = lights::sun(world) {
+            // Not `normalize`, which rounds differently: the goldens are exact.
+            let direction = dir_light.direction / dir_light.direction.length();
+            scene.directional_light_dir = [direction.x, direction.y, direction.z];
+            scene.directional_light_color =
+                [dir_light.color.x, dir_light.color.y, dir_light.color.z];
+            scene.directional_light_intensity = dir_light.intensity;
+            scene.shadow_normal_offset = dir_light.shadow_normal_offset;
+            scene.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
+        }
+
+        let sky = lights::sky(world).map(|sky| {
+            let sun = Vec3::from(scene.directional_light_color) * scene.directional_light_intensity;
+            self.of_sky(&sky, sun)
+        });
+        if let Some(light) = &sky {
+            scene.directional_light_dir = (-light.to_sun).into();
+            scene.directional_light_color = light.sun.into();
+            scene.directional_light_intensity = 1.0;
+            scene.ambient_above = light.above.into();
+            scene.ambient_below = light.below.into();
+            if light.sun == Vec3::ZERO {
+                scene.shadow_enabled = 0.0;
+            }
+        }
+        (scene, sky)
     }
 
-    light_data
+    fn of_sky(&mut self, sky: &Sky, sun: Vec3) -> SkyLight {
+        if let Some((_, _, light)) = self.last.filter(|last| last.0 == *sky && last.1 == sun) {
+            return light;
+        }
+        let air = self.air.take().filter(|air| air.is_of(sky));
+        let air = self.air.insert(air.unwrap_or_else(|| Atmosphere::new(sky)));
+        let light = air.light(sky, sun);
+        self.last = Some((*sky, sun, light));
+        light
+    }
 }
 
 /// Gathers the point and spot lights of a frame, and remembers whether the last
@@ -507,6 +544,54 @@ mod tests {
         ] {
             assert_ne!(seen, print(&other), "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_sky_decides_the_light_and_leaves_the_scene_alone() {
+        let mut outdoor = OutdoorLight::default();
+        let mut world = World::new();
+        let sun = EcsDirectionalLight {
+            intensity: 2.0,
+            shadow_enabled: true,
+            ..Default::default()
+        };
+        world.spawn((sun,));
+        let (plain, none) = outdoor.prepare(&world);
+        assert!(none.is_none());
+        assert_eq!(plain.directional_light_dir, [0.0, 0.0, -1.0]);
+        assert_eq!(plain.ambient_above, plain.ambient_below);
+
+        let sky = world.spawn((Sky::default(),));
+        let mut at = |hour| {
+            world.get::<&mut Sky>(sky).unwrap().hour = hour;
+            let (light, sky) = outdoor.prepare(&world);
+            (light, sky.expect("a sky"))
+        };
+        let (noon, _) = at(12.0);
+        // 2 less a little: it is 30 degrees from straight up.
+        assert!((1.9..2.0).contains(&noon.directional_light_color[1]));
+        assert_eq!(
+            (noon.directional_light_intensity, noon.shadow_enabled),
+            (1.0, 1.0)
+        );
+        assert_ne!(noon.ambient_above, noon.ambient_below);
+        let (evening, _) = at(17.0);
+        assert!(evening.directional_light_dir[1] > 0.9, "from -Y");
+        let (night, light) = at(23.0);
+        assert_eq!(night.directional_light_color, [0.0; 3]);
+        assert_eq!(night.shadow_enabled, 0.0);
+        assert!(night.ambient_above[2] > 0.0);
+        assert!(light.to_sun.z < 0.0);
+        assert_eq!(
+            world
+                .query_mut::<&EcsDirectionalLight>()
+                .into_iter()
+                .next()
+                .unwrap()
+                .1
+                .intensity,
+            2.0
+        );
     }
 
     /// A world, and its transforms.
