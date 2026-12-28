@@ -1,9 +1,13 @@
 // The point and spot lights of a frame, and which of them reach each part of the view.
 // The includer defines FRAME_SET, and CLUSTER_ACCESS if it does more than read them.
-// Rust uses the structs generated from these blocks (`frame_uniforms.rs`).
+// Rust uses the structs generated from these blocks (`light_clusters.rs`, `light_clusters_cs`).
 #ifndef CLUSTER_ACCESS
 #define CLUSTER_ACCESS readonly
 #endif
+
+// `frame_uniforms::LOCAL_LIGHTS_BINDING` and `LIGHT_CLUSTERS_BINDING`.
+#define LOCAL_LIGHTS_BINDING 1
+#define LIGHT_CLUSTERS_BINDING 2
 
 struct LocalLight {
     vec3 position; // relative to the camera
@@ -18,28 +22,28 @@ struct LocalLight {
     float sphere_radius;
 };
 
-layout(std430, set = FRAME_SET, binding = 1) readonly buffer LocalLights {
+layout(std430, set = FRAME_SET, binding = LOCAL_LIGHTS_BINDING) readonly buffer LocalLights {
     uint count;
     uint every_light; // 1: a pixel goes through all of them, to compare with
     LocalLight lights[];
 } local_lights;
 
 // A cluster is a tile of the picture between two depths. Rust has the same numbers
-// (`light_clusters.rs`).
+// (`light_clusters.rs`), and a test there checks them against this text.
 const uvec3 CLUSTERS = uvec3(16, 9, 24);
-#define LIGHT_WORDS 32 // for 32 lights each, `MAX_LOCAL_LIGHTS` in all
+#define LIGHT_WORDS 32 // for 32 lights each, `MAX_LOCAL_LIGHTS` in all; Rust asserts it
 
 struct LightCluster {
     uint words; // a bit for each word below that is not 0
     uint lights[LIGHT_WORDS]; // a bit for each light
 };
 
-layout(std430, set = FRAME_SET, binding = 2) CLUSTER_ACCESS buffer LightClusters {
+layout(std430, set = FRAME_SET, binding = LIGHT_CLUSTERS_BINDING) CLUSTER_ACCESS buffer LightClusters {
     LightCluster light_clusters[];
 };
 
 // The first slice ends 1 m from the camera, and each next one is 1.35 times as deep.
-// The last begins at 757 m and has no end.
+// The last begins at 757 m and ends at the camera's far plane.
 const float SLICES_PER_DOUBLING = 2.3;
 
 // Where a slice begins. Not for the first, which begins at the camera.
