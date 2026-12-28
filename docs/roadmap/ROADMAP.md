@@ -686,15 +686,16 @@ from its documentation):
    still arrive after it, and then there are two players.
 2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
    call is gone, and asks the other zone by transfer id. Only the answer that the id is unknown
-   rolls back; after any other error it asks again. So the new zone keeps the ids it admitted. A
+   rolls back; after any other error it asks again. So the new zone keeps the ids it admitted, and
+   refuses anybody whose player or `transit` row it still has. A
    result or an answer acts on its own transfer only.
 3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
    than 2 s, so a player is never moved long after the fact. Each second a zone tells its
    neighbours how many players it has, unless its last such call still waits. If the last one that
-   was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 4 m
-   outside: the `border` table shows it, and the shared movement code stops the player there on both
-   sides. It pulls back nobody who is already beyond it. After a rollback the player walks on and
-   is not offered again for 1 s.
+   was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 3 m
+   outside, a metre before the line where players are handed over: the `border` table shows it,
+   and the shared movement code stops the player there on both sides. It pulls back nobody who is
+   already beyond it. After a rollback the player walks on and is not offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
    `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them
    are applied, past the usual limit of 8. What is lost beyond 40 counts as position error. The
@@ -747,10 +748,10 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
   PR of its own. The 50 calls at once, and their order, are checked before and after.
 - A private table with the collision of a cell in each row, filled by an owner-only
   reducer, one cell per call. `build.rs` embeds no collision any more.
-- The last call names the hash of the whole world's collision, which clients compare as today,
-  and the cells this database must have. Each row names the hash it belongs to, so that old and new
-  cells never mix. Until all are there nobody comes in and nothing moves. The module builds its
-  store anew when the hash changes.
+- The last call names the hash of the whole world's collision, which clients compare as today, and
+  the cells this database must have. Each row names the hash it belongs to, so that old and new
+  cells never mix. Until a first set is complete nobody comes in and nothing moves; a later one
+  takes over with the last call, and until then play goes on with the old one.
 - `host`, `server-gate` and `publish.ps1` fill the table by the same code.
 
 **Out of scope:** more than one zone.
@@ -760,7 +761,8 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 **Acceptance:**
 - The WASM parity suite and the live tests pass with collision from the table.
 - Live tests: a fill that stops halfway lets nobody in and drops nobody through the ground, and
-  goes on when repeated; changed collision takes effect in a running module; the same again writes
+  goes on when repeated; changed collision takes effect in a running module,
+  where nobody stops moving while it is filled; the same again writes
   no row.
 - A client with other collision than the server's is refused, as today.
 - uniform-250 on one zone holds the M13 bars, before and after shown. The first tick after a
@@ -775,10 +777,10 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 **Scope:**
 - First [the identity contract](M5-WORLD-IDENTITY-CONTRACT.md): that zones name a player by
   `character_id` (§ 1.3), `realm_id` in every key (§ 2.1), who makes an account (§ 4.2) and
-  `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a handoff gives the player a
-  new `entity_id` under the new zone's `realm_id`, while `generation` and `epoch` go on and count
-  for the character. The "zone change" of M5 there means cells within one database and is
-  renamed.
+  `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a handoff gives the
+  player a new `entity_id` under the new zone's `realm_id`, while `generation` and `epoch` go on
+  and count for the character. The "zone change" of M5 there means cells within one database and
+  is renamed.
 - A public table `zone`, written only by the owner and the same in every database: number,
   database and its identity, cells, spawn point and neighbours. `realm_id` is the zone's number. A
   row of its own says which one this database is. A reducer meant for a neighbour accepts
@@ -872,9 +874,10 @@ two sides, by script.
 **Depends on:** M17.3.
 
 **Acceptance:**
-- Live tests: cross and come back with every field compared; A to B to A and a login with an old
-  memory of where the player was; the corner; a full zone; a client that leaves in transit; two
-  logins at once, through two zones, make one player; a second login during a handoff.
+- Live tests: cross and come back with every field compared; A to B to A, also while A has not yet
+  got its result; a login with an old memory of where the player was; the corner; a full zone; a
+  client that leaves in transit; two logins at once, through two zones, make one player; a second
+  login during a handoff.
 - Live test of a result reducer that fails, after an admission and after a refusal: decision 2
   ends both rightly.
 - **Faults with 50 handoffs under way:** the old zone published anew, the new zone published anew,
