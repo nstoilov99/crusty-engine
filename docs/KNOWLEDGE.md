@@ -395,9 +395,11 @@ Gotchas:
   the tree without tabs, so a scene can be carried off and brought back to its place. The search for
   the leaf with the most documents is in `settle_strip` alone: a strip left without tabs beside a
   document, or a tree from before there was a mark, gets the mark where the documents are. So close
-  a tab with `CrustyDockLayout::close_tab`, which settles, not on the tree; and `app.rs` does not
-  settle while a tab is carried, or the place it came from would be gone. The row's height is `strip_height()`: 0 while its tabs are hidden, and then the
-  leaf has the corner triangle, as any leaf.
+  a tab with `CrustyDockLayout::close_tab`, not on the tree: `app.rs` settles every frame, but
+  `close_scene` reads the front document right after the close. `app.rs` does not settle while a tab
+  is carried, or the place it came from would be gone. The row's height is `DockState::strip_height`:
+  0 beside a document with full size, and while its tabs are hidden; then the leaf has the corner
+  triangle, as any leaf.
 - **Profile gate vs preview gate.** `profile_of` uses `GraphDomain::is_animation_family` (machine
   *and* embedded rule graphs get the AnimGraph layout); `anim_preview_body` needs `is_animation`
   (the machine), so a focused rule graph shows the Preview panel with "Not an animation graph".

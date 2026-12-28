@@ -478,7 +478,9 @@ impl CrustyDockLayout {
         let incoming = shelf.remove(&layout);
         self.chosen.insert(self.active, layout);
         let focus = self.front_document(document);
-        let outgoing = self.exchange_tree(incoming, focus);
+        let mut outgoing = self.exchange_tree(incoming, focus);
+        // Chosen again, it is to show its panels.
+        outgoing.state.maximized = None;
         let shelf = self.shelved.entry(self.active).or_default();
         shelf.insert(leaving, outgoing);
     }
@@ -628,23 +630,13 @@ impl CrustyDockLayout {
 
     /// The document strip's front tab.
     pub fn active_document(&self) -> Option<String> {
-        let leaf = strip_leaf(&self.tree)?;
+        let leaf = self.tree.strip_leaf()?;
         leaf.tabs.get(leaf.active).cloned()
     }
 
-    /// The room the document strip's row takes: none while its tabs are
-    /// hidden, or a document docked beside it has full size.
+    /// The room the document strip's row takes.
     pub fn strip_height(&self) -> f32 {
-        let full = self.state.maximized.as_ref();
-        let full = full.filter(|tab| self.tree.contains_tab(tab));
-        let hidden = |leaf: &Leaf| {
-            let beside = full.is_some_and(|full| !leaf.tabs.contains(full));
-            leaf.tabs_hidden || beside
-        };
-        match strip_leaf(&self.tree) {
-            Some(leaf) if hidden(leaf) => 0.0,
-            _ => TAB_BAR_H,
-        }
+        self.state.strip_height(&self.tree, TAB_BAR_H)
     }
 
     /// Bring the tree back to what the rest relies on, after tabs were closed,
@@ -910,12 +902,6 @@ fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
     with_document.or_else(most_documents).or(marked)
 }
 
-fn strip_leaf(tree: &DockNode) -> Option<&Leaf> {
-    let mut leaves = Vec::new();
-    collect_leaves(tree, &mut leaves);
-    strip_leaf_index(&leaves).map(|i| leaves[i])
-}
-
 fn strip_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
     let mut leaves = Vec::new();
     collect_leaves(tree, &mut leaves);
@@ -995,7 +981,7 @@ fn split_off_bottom(tree: &mut DockNode, panel: DockNode) {
 /// Make the whole tree `split(tree, new)`, or just `new` when it is empty.
 fn split_off(tree: &mut DockNode, new: DockNode, split: fn(DockNode, DockNode) -> DockNode) {
     let whole = std::mem::replace(tree, DockNode::tabs([]));
-    *tree = if whole.is_empty_leaf() {
+    *tree = if whole.is_disposable_leaf() {
         new
     } else {
         split(whole, new)
@@ -1028,7 +1014,7 @@ pub fn document_tabs(tree: &DockNode) -> Vec<String> {
 fn push_document(tree: &mut DockNode, id: String) {
     // One without tabs is where a carried document came from: it goes back
     // there, not to a document docked beside it.
-    if strip_leaf(tree).is_none() {
+    if tree.strip_leaf().is_none() {
         settle_strip(tree);
     }
     if let Some(leaf) = strip_leaf_mut(tree) {
@@ -1657,6 +1643,16 @@ mod tests {
         assert_eq!(layout.focused_viewport_id(), Some(SceneId(1)));
     }
 
+    #[test]
+    fn a_layout_comes_back_with_its_panels_and_not_at_full_size() {
+        let mut layout = CrustyDockLayout::new();
+        layout.toggle_full_size(None);
+        layout.choose_layout(DEBUG, None);
+        assert!(!layout.is_full_size());
+        layout.choose_layout(LEVEL, None);
+        assert!(!layout.is_full_size());
+    }
+
     /// The row of document tabs goes with the leaf it belongs to, and comes
     /// back with a document that comes back.
     #[test]
@@ -1752,7 +1748,7 @@ mod tests {
         layout.tree.activate_tab("viewport:1");
         let mut focused = CrustyDockLayout::from_ron(&ron::to_string(&layout).unwrap()).unwrap();
         layout.settle();
-        let strip = strip_leaf(&layout.tree).unwrap();
+        let strip = layout.tree.strip_leaf().unwrap();
         assert_eq!(strip.tabs, ["viewport:0", "viewport:1", "graph:g.graph"]);
         assert_eq!(layout.active_document().as_deref(), Some("viewport:1"));
         assert_eq!(layout.bottom_tabs(), ["console"]);
@@ -1782,7 +1778,7 @@ mod tests {
         let before = ron_of(&layout.tree);
         layout.tree.close_tab("viewport:0");
         layout.settle();
-        assert!(strip_leaf(&layout.tree).unwrap().tabs.is_empty());
+        assert!(layout.tree.strip_leaf().unwrap().tabs.is_empty());
         assert_eq!(layout.active_document(), None);
         redock_tab(&mut layout.tree, "viewport:0");
         assert_eq!(ron_of(&layout.tree), before);
@@ -1805,13 +1801,13 @@ mod tests {
         // A new document joins the strip, not the first leaf with one.
         layout.open_tab(EditorTab::CurveEditor("c.curve".into()));
         assert_eq!(
-            strip_leaf(&layout.tree).unwrap().tabs,
+            layout.tree.strip_leaf().unwrap().tabs,
             ["viewport:0", "curve:c.curve"]
         );
         layout.tree.close_tab("curve:c.curve");
         layout.tree.close_tab("viewport:0");
         layout.settle();
-        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["graph:g.graph"]);
+        assert_eq!(layout.tree.strip_leaf().unwrap().tabs, ["graph:g.graph"]);
         let mut leaves = Vec::new();
         collect_leaves(&layout.tree, &mut leaves);
         assert_eq!(leaves.len(), 2, "the empty one is gone");
@@ -2042,7 +2038,7 @@ mod tests {
         let tabs = ["viewport:0", "assets", "console"].map(String::from);
         layout.tree = DockNode::tabs(tabs);
         layout.settle();
-        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["viewport:0"]);
+        assert_eq!(layout.tree.strip_leaf().unwrap().tabs, ["viewport:0"]);
         assert_eq!(layout.bottom_tabs(), ["assets", "console"]);
         layout.toggle_bottom_panel();
         assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
@@ -2070,7 +2066,7 @@ mod tests {
 
         layout.tree = DockNode::tabs([]);
         layout.settle();
-        assert!(strip_leaf(&layout.tree).unwrap().tabs.is_empty());
+        assert!(layout.tree.strip_leaf().unwrap().tabs.is_empty());
 
         // A mark on side panels, in a file edited by hand, does not move them.
         let tree = |panels, documents| {
@@ -2105,7 +2101,7 @@ mod tests {
             leaf_tabs(&layout.tree, "inspector").unwrap().0,
             ["inspector"]
         );
-        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["viewport:0"]);
+        assert_eq!(layout.tree.strip_leaf().unwrap().tabs, ["viewport:0"]);
     }
 
     #[test]
