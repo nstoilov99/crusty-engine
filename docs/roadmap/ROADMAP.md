@@ -87,7 +87,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
-| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan) |
+| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) (M17.1) |
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
@@ -650,7 +650,7 @@ the middle of a fight, among bots, and nothing is lost.
   three runs that are measured have no faults in them.
 
 **What was found** and shapes the tasks. How calls between databases behave, tried on 2026-12-28
-with SpacetimeDB 2.16.3, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas
+with SpacetimeDB 2.16.3 and 2.19.0, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas
 (M17). In our own code:
 - The client keeps a login for each module name, so it would be somebody else in every
   zone.
@@ -680,8 +680,8 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 **Goal:** one module that runs any part of the world.
 
 **Scope:**
-- SpacetimeDB 2.17 or later (2.19.0 is the newest today), by the steps in `KNOWLEDGE.md`, in a
-  PR of its own. The 50 calls at once, and their order, are checked before and after.
+- SpacetimeDB 2.19.0, by the steps in `KNOWLEDGE.md`, in a PR of its own. Done, with the 50 calls
+  at once and their order checked before and after.
 - A private table with the collision of a cell in each row, filled by an owner-only
   reducer, one cell per call. `build.rs` embeds no collision any more.
 - The last call names the hash of the whole world's collision, which clients compare as today, and

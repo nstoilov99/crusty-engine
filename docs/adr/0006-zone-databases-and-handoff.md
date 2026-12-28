@@ -15,7 +15,7 @@ zones open.
 Databases commit independently, and can only send each other calls. How those behave is in
 [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas (M17). The three facts that decide
 most: a call runs exactly once but cannot be taken back; its result is delivered once and never
-again if the reducer for it fails; and 80 calls a second is far too few to copy movement.
+again if the reducer for it fails; and some 900 calls a second are far too few to copy movement.
 
 ## Decision
 
@@ -78,9 +78,10 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    for 1 s. The price: whoever is just in transit is missed, a hit that the other zone refuses
    costs mana and cooldown, and a bolt can hit two people of different zones who stand about a
    metre apart.
-10. **SpacetimeDB is upgraded first,** to a release with several calls under way. M17.1 measures
-    there whether 50 handoffs in one tick are fast enough with a call for each. A call for several
-    players would need one result for each of them, and so another decision than 1 and 2.
+10. **SpacetimeDB is upgraded first,** to a release with several calls under way. On 2.19.0 the last
+    of 50 small calls queued at once arrives after 0.06 s, so a handoff starts with a call for each
+    player; the gate measures whole handoffs. A call for several players would need one result for
+    each of them, and so another decision than 1 and 2.
 
 ## Consequences
 
