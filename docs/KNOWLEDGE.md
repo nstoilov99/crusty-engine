@@ -304,6 +304,14 @@ picking and the gizmo see the pointer there too. `Overlay::covers` in `viewport_
 them it is not on the scene: a new thing on the picture goes into `Overlay`, not only into the
 drawing.
 
+### Input while ejected
+
+Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
+editor reads the real one to fly. `App::update` runs the network update and the schedule inside
+`input::with_input_hidden`: a new call there that runs game code goes inside it too. On the way
+back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
+press for the game.
+
 ### Closing and unsaved work
 
 - **Every close goes through `game_client/src/app/unsaved.rs`:** the window's ×, File ▸ Exit,

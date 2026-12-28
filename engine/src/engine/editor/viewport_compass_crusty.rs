@@ -28,9 +28,9 @@ struct Axis {
 impl Axis {
     fn color(&self) -> Color {
         let axes = Palette::invariant_axis();
-        match self.name {
-            "x" => axes.x,
-            "y" => axes.y,
+        match self.direction {
+            d if d.x > 0.5 => axes.x,
+            d if d.y > 0.5 => axes.y,
             _ => axes.z,
         }
     }

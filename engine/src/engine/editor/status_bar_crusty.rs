@@ -92,7 +92,8 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let state = ctx.play.label();
     let ready_col = ctx.play.color().unwrap_or(ctx.theme.palette.status.success);
     // As wide as the widest, so that Save does not move.
-    rx -= mono_width(ui, "Playing");
+    let widths = PlayState::LABELS.map(|label| mono_width(ui, label));
+    rx -= widths.into_iter().fold(0.0, f32::max);
     let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
     mono_text(ui, at, state, ready_col);
     let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + MONO_SIZE));

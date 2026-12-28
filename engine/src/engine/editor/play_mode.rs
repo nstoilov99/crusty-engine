@@ -25,12 +25,16 @@ impl PlayState {
         self.mode == PlayMode::Edit || self.ejected
     }
 
+    /// Everything `label` can say, to leave room for the widest.
+    pub(super) const LABELS: [&'static str; 4] = ["Ready", "Playing", "Ejected", "Paused"];
+
     pub(super) fn label(self) -> &'static str {
+        let [ready, playing, ejected, paused] = Self::LABELS;
         match (self.mode, self.ejected) {
-            (PlayMode::Edit, _) => "Ready",
-            (PlayMode::Playing, false) => "Playing",
-            (PlayMode::Playing, true) => "Ejected",
-            (PlayMode::Paused, _) => "Paused",
+            (PlayMode::Edit, _) => ready,
+            (PlayMode::Playing, false) => playing,
+            (PlayMode::Playing, true) => ejected,
+            (PlayMode::Paused, _) => paused,
         }
     }
 
