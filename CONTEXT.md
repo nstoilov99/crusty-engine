@@ -92,6 +92,8 @@ conversation use these words with exactly these meanings.
   `bench_100k` are measured on them.
 - **Local light**: a point or a spot light, as the renderer gets it: with a place and
   a radius. The sun is not one.
+- **Sky**: the component that gives a scene an hour, and by it the light outdoors. The
+  sun is still the scene's directional light.
 - **Light cluster**: a tile of the picture between two depths, with the local lights that
   may reach it.
 - **Shot**: a world and the camera that shows it. What the renderer keeps from

@@ -37,9 +37,7 @@ const SUN_RADIUS: f32 = 0.0047;
 /// height, about 5 degrees. The air alone leaves it a tenth there.
 const SUN_FADES: f32 = 0.09;
 
-/// What is left at night, as a share of the sun's light: the sky's own colour, and what
-/// it gives to surfaces, which is more, so that something can be seen.
-const NIGHT_SKY: Vec3 = Vec3::new(0.6e-4, 1.0e-4, 2.2e-4);
+/// What surfaces get at night, as a share of the sun's light: enough to see something.
 const NIGHT_AMBIENT: Vec3 = Vec3::new(1.6e-3, 2.4e-3, 4.4e-3);
 
 /// Steps along a ray through the air. They get longer away from its start.
@@ -427,7 +425,7 @@ mod tests {
         let east = color(17.75, towards(2.0, -1.0));
         assert!(west.x > east.x * 3.0, "{west}, {east}");
         for to in [Vec3::Z, towards(0.0, 1.0), towards(0.0, -1.0)] {
-            let night = color(0.0, to) + NIGHT_SKY;
+            let night = color(0.0, to);
             assert!(night.cmplt(color(12.0, to) * 0.01).all(), "{night} at {to}");
         }
     }
