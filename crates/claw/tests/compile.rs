@@ -266,6 +266,7 @@ fn damaged_source_is_an_error_and_never_a_panic() {
 /// messages, the same entities marked as moved. Also between rows of another
 /// script, rows that have stopped, and rows that fail.
 #[test]
+#[cfg(target_arch = "x86_64")]
 fn a_block_leaves_what_its_entities_would_on_their_own() {
     let s = compile(include_str!("blocks/mix.claw")).unwrap_or_else(|e| panic!("{e:?}"));
     rustc("mix", &s.client, &[LIB, "-Dwarnings"]);
@@ -282,6 +283,7 @@ fn a_block_leaves_what_its_entities_would_on_their_own() {
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
 fn only_scripts_that_gain_from_it_run_in_blocks() {
     let blocks = |source: &str| compile(source).unwrap().client.contains("mod blocks {");
     let heavy = "for (int i = 0; i < 9; i++) { a = Sqrt(a) / 2; }";

@@ -96,7 +96,8 @@ compiler: it is not for running.
 
 A script that calculates a lot runs for eight entities at once, with the
 vector instructions every x86-64 processor has. Nobody has to ask for it, and
-the results are the same to the last bit.
+the results are the same to the last bit, but for one mistake of `rustc`
+([Limits](#limits-of-the-prototype), 0.0 divided by 0).
 
 - `crates/claw/src/blocks.rs` writes `Update` a second time, on the types in
   `rt_blocks.rs`. The loop over single entities stays, and runs whatever does
