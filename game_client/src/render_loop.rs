@@ -686,7 +686,7 @@ mod tests {
             create_cube, DeferredRenderer, GpuMesh,
         };
 
-        let gpu = match Renderer::new_headless([64, 48], false) {
+        let gpu = match rust_engine::Renderer::new_headless([64, 48], false) {
             Ok(renderer) => renderer.gpu,
             Err(e) => {
                 return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
