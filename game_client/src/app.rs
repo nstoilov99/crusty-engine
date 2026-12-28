@@ -5427,7 +5427,7 @@ impl App {
         }
     }
 
-    /// Create a new empty scene as a fresh tab and make it active.
+    /// Create a scene from `template` as a fresh tab and make it active.
     /// Returns the new scene id (and pushes a viewport tab into the dock).
     fn create_new_scene(&mut self, template: SceneTemplate) -> Option<SceneId> {
         if self.play_mode() != PlayMode::Edit {

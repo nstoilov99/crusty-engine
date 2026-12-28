@@ -256,7 +256,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    if in_panel && !camera_dragging && !ctx.game_has_mouse {
+    let typing = ui.ctx().text_was_focused();
+    if in_panel && !camera_dragging && !ctx.game_has_mouse && !typing {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }

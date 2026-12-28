@@ -179,6 +179,39 @@ fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
     run(&dir, &[&open[..], &named, &quit, &[asked_not]].concat());
 }
 
+/// The tools of the viewport have letters, which are text while a field has the
+/// keyboard, also when the mouse is over the viewport.
+#[test]
+fn letters_typed_in_a_field_do_not_choose_a_tool() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-tools", &[]);
+    let over = r#"MoveTo(At(640, 300))"#;
+    let scale = r#"AssertWidget(widget: "dock/viewport:0/scale", checked: true)"#;
+    let translate = r#"AssertWidget(widget: "dock/viewport:0/translate", checked: true)"#;
+    run(
+        &dir,
+        &[
+            over,
+            r#"Type("r")"#,
+            scale,
+            r#"Type("w")"#,
+            translate,
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/Open Scene…")"#,
+            over,
+            r#"Type("greybox")"#,
+            translate,
+            r#"Tap(key: Escape)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            over,
+            r#"Type("r")"#,
+            translate,
+        ],
+    );
+}
+
 /// A project with more prefabs than fit under the Add menu: the last one is
 /// reached by scrolling.
 #[test]
