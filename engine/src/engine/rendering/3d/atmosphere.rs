@@ -467,6 +467,10 @@ mod tests {
         }
         let line = format!("const int STEPS = {STEPS};");
         assert!(glsl.contains(&line), "{line}");
+        for (name, [x, y]) in [("SUN_TABLE", SUN_TABLE), ("REST_TABLE", REST_TABLE)] {
+            let line = format!("const uvec2 {name} = uvec2({x}, {y});");
+            assert!(glsl.contains(&line), "{line}");
+        }
     }
 
     #[test]
