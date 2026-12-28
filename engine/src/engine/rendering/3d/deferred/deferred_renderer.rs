@@ -34,12 +34,12 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::MaterialTable;
+use crate::engine::rendering::rendering_3d::{LocalLight, MaterialTable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
-use vulkano::buffer::Subbuffer;
+use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::{
     allocator::StandardCommandBufferAllocator, AutoCommandBufferBuilder, CommandBufferUsage,
     PrimaryAutoCommandBuffer, RenderPassBeginInfo, SubpassBeginInfo, SubpassContents,
@@ -92,7 +92,8 @@ pub struct DeferredRenderer {
     mesh_sets: MeshSetCache,
     cull: GpuCull,
     frame_uniforms: FrameUniformRing,
-    /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them.
+    /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them, with
+    /// the lights in the latter.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -299,7 +300,8 @@ fn create_hdr_target(
             image_type: ImageType::Dim2d,
             format: Format::R16G16B16A16_SFLOAT,
             extent: [width, height, 1],
-            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
+            // `TRANSFER_SRC`: the tests read it.
+            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED | ImageUsage::TRANSFER_SRC,
             ..Default::default()
         },
         AllocationCreateInfo::default(),
@@ -312,7 +314,6 @@ fn create_ssao_fallback(
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
 ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
     use vulkano::command_buffer::CopyBufferToImageInfo;
 
     let image = Image::new(
@@ -636,8 +637,11 @@ impl DeferredRenderer {
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
-        let lighting_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
+        let lighting_frame_sets = frame_uniforms.sets_with_lights(
+            &descriptor_set_allocator,
+            &lighting_pass.layout(),
+            3,
+        )?;
         let debug_view_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
 
@@ -870,6 +874,8 @@ impl DeferredRenderer {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
+        camera_position: Vec3,
+        local_lights: &[LocalLight],
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
@@ -908,6 +914,9 @@ impl DeferredRenderer {
             instances: instances.clone(),
         });
         self.frame_uniforms.write(slot, uniforms)?;
+        self.render_counters.lights =
+            self.frame_uniforms
+                .write_local_lights(slot, camera_position, local_lights)? as u32;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
@@ -967,6 +976,7 @@ impl DeferredRenderer {
         meshes: &[DrawnMesh],
         materials: &MaterialTable,
         light: &SceneLight,
+        local_lights: &[LocalLight],
         target: RenderTarget,
         wireframe: bool,
         grid_visible: bool,
@@ -1029,7 +1039,15 @@ impl DeferredRenderer {
             crate::profile_scope!("cull");
             let uniforms =
                 FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
-            self.prepare_frame(&mut builder, palette, uniforms, meshes, &views)?
+            self.prepare_frame(
+                &mut builder,
+                palette,
+                uniforms,
+                camera_pos,
+                local_lights,
+                meshes,
+                &views,
+            )?
         };
         if let Some(timer) = timer.as_deref_mut() {
             timer.mark(&mut builder, "cull")?;
@@ -2342,6 +2360,7 @@ impl Default for PostProcessingSettings {
 mod tests {
     /// The sun's shadow at points of the world. A child, so that it reaches the
     /// renderer's passes and `Stage` as this module does.
+    mod local_lights;
     mod shadow;
 
     use super::*;
@@ -2396,6 +2415,7 @@ mod tests {
         shadows: ShadowSettings,
         debug_view: DebugView,
         light: SceneLight,
+        local_lights: Vec<LocalLight>,
         /// What everything is made of.
         material: u32,
         /// Those with a switch off (`MeshRenderer`).
@@ -2450,6 +2470,7 @@ mod tests {
                     ambient_intensity: 0.0,
                     shadow_enabled: 0.0,
                 },
+                local_lights: Vec::new(),
                 material: 0,
                 not_casting: Vec::new(),
                 not_receiving: Vec::new(),
@@ -2554,6 +2575,7 @@ mod tests {
                     &drawn.meshes,
                     self.materials.table(),
                     &self.light,
+                    &self.local_lights,
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
@@ -2600,18 +2622,6 @@ mod tests {
         }
 
         fn velocity(&self) -> Vec<Vec2> {
-            let half = |bits: u16| {
-                let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
-                let size = match exponent {
-                    0 => mantissa * 2f32.powi(-24),
-                    _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
-                };
-                if bits >> 15 == 1 {
-                    -size
-                } else {
-                    size
-                }
-            };
             let velocity = read_back(&self.gpu, self.renderer.gbuffer.velocity.image());
             let velocity: Vec<[u16; 2]> = bytemuck::pod_collect_to_vec(&velocity.expect("read"));
             velocity
@@ -2620,9 +2630,32 @@ mod tests {
                 .collect()
         }
 
+        /// The light before exposure and tone mapping.
+        fn hdr(&self) -> Vec<Vec3> {
+            let hdr = read_back(&self.gpu, self.renderer.hdr_target.image());
+            let hdr: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&hdr.expect("read"));
+            hdr.into_iter()
+                .map(|[r, g, b, _]| Vec3::new(half(r), half(g), half(b)))
+                .collect()
+        }
+
         fn picture(&self) -> Vec<[u8; 4]> {
             let picture = read_back(&self.gpu, &self.target).expect("the picture");
             bytemuck::pod_collect_to_vec(&picture)
+        }
+    }
+
+    /// The number that a half float is.
+    fn half(bits: u16) -> f32 {
+        let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+        let size = match exponent {
+            0 => mantissa * 2f32.powi(-24),
+            _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
+        };
+        if bits >> 15 == 1 {
+            -size
+        } else {
+            size
         }
     }
 

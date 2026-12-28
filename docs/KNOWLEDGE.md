@@ -256,9 +256,18 @@ let sun = DirectionalLight {
   high sun, a flat floor loses about a tenth of it.
 - **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
   shader's own function about a list of points, without pixels.
+- **Every light ends at exactly zero** at its radius, and a spot light at its outer angle.
+  Leaving out a light that does not reach a pixel must change nothing; a new falloff
+  has to keep that. The test in `deferred_renderer/tests/local_lights.rs` has its own copy of
+  the formula.
+- **The order of the lights is part of the picture:** their sum is rounded. It follows
+  the entities and not the camera.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
-  `vulkano_shaders` generates from it, so there is no second copy.
+  `vulkano_shaders` generates from it, so there is no second copy. A pass that
+  reads the lights too declares them in `FRAME_SET` at `LOCAL_LIGHTS_BINDING`
+  (`frame_uniforms::LOCAL_LIGHTS_BINDING`) and takes its sets from
+  `FrameUniformRing::sets_with_lights`.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 

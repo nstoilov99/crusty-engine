@@ -104,6 +104,8 @@ conversation use these words with exactly these meanings.
 - **Bench world**: static boxes generated from a fixed seed, not `--seed`
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
+- **Local light**: a point or a spot light, as the renderer gets it: with a place and
+  a radius. The sun is not one.
 - **Shot**: a world and the camera that shows it. What the renderer keeps from
   one frame for the next ends with the shot; `GameWorld::camera_cut()` starts another.
 - **Velocity target**: how far each pixel's surface moved on screen since the

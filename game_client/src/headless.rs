@@ -55,6 +55,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--preset",
     "--camera-path",
     "--bench-world",
+    "--bench-lights",
     "--offset",
 ];
 
@@ -64,6 +65,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--preset",
     "--camera-path",
     "--bench-world",
+    "--bench-lights",
     "--offset",
 ];
 
@@ -100,6 +102,9 @@ pub struct HeadlessOptions {
     /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_world: usize,
+    /// `--bench-lights`: how many lights to spawn over them.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub bench_lights: usize,
     /// `--offset`: how far to move the scene, in metres along X and Y.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub offset: Vec2,
@@ -206,6 +211,11 @@ impl HeadlessOptions {
         if offset != Vec2::ZERO && camera_path.is_some() {
             return Err("--offset does not move a --camera-path".into());
         }
+        let bench_world = parsed(args, "--bench-world", 0)?;
+        let bench_lights = parsed(args, "--bench-lights", 0)?;
+        if bench_lights > 0 && bench_world == 0 {
+            return Err("--bench-lights needs --bench-world <n>".into());
+        }
         Ok(Some(Self {
             size,
             frames,
@@ -221,7 +231,8 @@ impl HeadlessOptions {
             timings,
             preset,
             camera_path,
-            bench_world: parsed(args, "--bench-world", 0)?,
+            bench_world,
+            bench_lights,
             offset,
         }))
     }
@@ -824,11 +835,21 @@ mod tests {
             let list: Vec<&str> = ["game", "--headless"].iter().chain(list).copied().collect();
             HeadlessOptions::from_args(&args(&list)).map(|o| o.expect("headless"))
         };
-        let given = options(&["--bench-world", "10000", "--offset", "4000,-8.5"]).expect("parses");
-        assert_eq!(given.bench_world, 10_000);
+        let given = options(&[
+            "--bench-world",
+            "10000",
+            "--bench-lights",
+            "1024",
+            "--offset",
+            "4000,-8.5",
+        ])
+        .expect("parses");
+        assert_eq!((given.bench_world, given.bench_lights), (10_000, 1024));
         assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
         for (bad, names) in [
             (vec!["--bench-world", "many"], "--bench-world"),
+            (vec!["--bench-lights", "many"], "--bench-lights"),
+            (vec!["--bench-lights", "8"], "--bench-world"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
             // The path says where the camera is, and would stay behind.
@@ -866,10 +887,12 @@ mod tests {
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
             has_last_frame: 11,
+            lights: 12,
+            lights_in_view: 13,
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 11);
+        assert_eq!(fields.len(), 13);
         for (name, value) in fields {
             let value = match value.as_array() {
                 Some(cascades) => cascades.iter().map(|n| n.as_u64()).sum(),
@@ -877,7 +900,7 @@ mod tests {
             };
             assert_eq!(counters.get(name), value, "{name}");
         }
-        assert_eq!(counters.get("lights"), None);
+        assert_eq!(counters.get("lamps"), None);
     }
 
     #[test]
@@ -932,7 +955,8 @@ mod tests {
             "        \"shadow_instances\": [\n          20,\n          21,\n          22,\n          23\n        ],\n",
             "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 18446744073709551615,\n",
-            "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0\n      }\n    },\n",
+            "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0,\n",
+            "        \"lights\": 0,\n        \"lights_in_view\": 0\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
@@ -941,7 +965,8 @@ mod tests {
             "        \"shadow_instances\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 0,\n",
-            "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0\n      }\n    }\n",
+            "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0,\n",
+            "        \"lights\": 0,\n        \"lights_in_view\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",
         );

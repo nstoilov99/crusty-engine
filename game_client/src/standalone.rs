@@ -44,6 +44,8 @@ pub struct StandaloneApp {
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
     /// `--bench-world`.
     bench_world: usize,
+    /// `--bench-lights`.
+    bench_lights: usize,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -82,6 +84,7 @@ pub struct StandaloneApp {
     /// What was still missing after the last [`Self::resolve_assets`], so that no
     /// frame tries it again.
     failed_paths: HashSet<String>,
+    local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
@@ -393,6 +396,7 @@ impl StandaloneApp {
             shadows,
             camera_path,
             bench_world: headless.map_or(0, |o| o.bench_world),
+            bench_lights: headless.map_or(0, |o| o.bench_lights),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -418,6 +422,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             failed_paths: HashSet::new(),
+            local_lights: Default::default(),
             world_ready: false,
             plane_mesh_index,
             cube_mesh_index,
@@ -490,6 +495,10 @@ impl StandaloneApp {
         if self.bench_world > 0 {
             let world = self.game_world.hecs_mut();
             crate::bench_world::spawn(world, &self.asset_manager, self.bench_world)?;
+        }
+        if self.bench_lights > 0 {
+            let world = self.game_world.hecs_mut();
+            crate::bench_world::spawn_lights(world, self.bench_lights, self.bench_world);
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.
@@ -876,6 +885,17 @@ impl StandaloneApp {
         );
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        let (lights, warning) = self.local_lights.gather(
+            self.game_world.hecs(),
+            self.game_world
+                .resource::<TransformCache>()
+                .expect("TransformCache resource missing"),
+            packet.camera.position,
+        );
+        packet.local_lights = lights;
+        if let Some(message) = warning {
+            eprintln!("render: {message}");
+        }
         packet.post_processing = self.post_processing.clone();
         packet.shadows = self.shadows.clone();
         packet.debug_view = self.debug_view;

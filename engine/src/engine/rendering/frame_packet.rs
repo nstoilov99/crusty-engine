@@ -11,7 +11,7 @@ use crate::engine::debug_draw::DebugDrawData;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DebugView, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight,
+    CullCheck, DebugView, DrawnMesh, LocalLight, MaterialTable, PostProcessingSettings, SceneLight,
     SkinnedPaletteFrame,
 };
 use std::sync::Arc;
@@ -94,6 +94,10 @@ pub struct FramePacket {
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
+    /// Point and spot lights: at most
+    /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS),
+    /// the nearest to the camera.
+    pub local_lights: Vec<LocalLight>,
     pub camera: CameraView,
     wireframe: bool,
     pub grid_visible: bool,
@@ -247,6 +251,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            local_lights: Vec::new(),
             camera,
             wireframe: false,
             grid_visible,
@@ -296,6 +301,7 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            local_lights: Vec::new(),
             camera,
             wireframe: false,
             grid_visible,
@@ -322,13 +328,15 @@ impl FramePacket {
         self.wireframe
     }
 
-    /// Draw the meshes as plain lines: no light and no effect changes them.
+    /// Draw the meshes as plain lines: no light and no effect changes them. For a packet
+    /// that has all its lights: it takes them away.
     #[cfg(feature = "editor")]
     pub fn show_wireframe(&mut self) {
         self.wireframe = true;
         self.light_data.directional_light_intensity = 0.0;
         self.light_data.ambient_intensity = 0.0;
         self.light_data.shadow_enabled = 0.0;
+        self.local_lights.clear();
         self.post_processing = PostProcessingSettings {
             bloom_enabled: false,
             ssao_enabled: false,

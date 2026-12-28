@@ -39,6 +39,12 @@ pub struct RenderCounters {
     /// known of that and they are all zero.
     #[serde(default)]
     pub has_last_frame: u32,
+    /// Point and spot lights that the GPU got.
+    #[serde(default)]
+    pub lights: u32,
+    /// Those whose sphere touches the camera's view.
+    #[serde(default)]
+    pub lights_in_view: u32,
 }
 
 impl RenderCounters {
@@ -62,6 +68,8 @@ impl RenderCounters {
             "visible_fingerprint" => self.visible_fingerprint,
             "gpu_memory_bytes" => self.gpu_memory_bytes,
             "has_last_frame" => self.has_last_frame.into(),
+            "lights" => self.lights.into(),
+            "lights_in_view" => self.lights_in_view.into(),
             _ => return None,
         })
     }
@@ -113,6 +121,8 @@ mod tests {
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
             has_last_frame: 11,
+            lights: 12,
+            lights_in_view: 13,
         };
         let RenderCounters {
             draw_calls,
@@ -126,6 +136,8 @@ mod tests {
             visible_fingerprint,
             gpu_memory_bytes,
             has_last_frame,
+            lights,
+            lights_in_view,
         } = counters.clone();
         for (name, value) in [
             ("draw_calls", u64::from(draw_calls)),
@@ -148,9 +160,11 @@ mod tests {
             ("visible_fingerprint", visible_fingerprint),
             ("gpu_memory_bytes", gpu_memory_bytes),
             ("has_last_frame", has_last_frame.into()),
+            ("lights", lights.into()),
+            ("lights_in_view", lights_in_view.into()),
         ] {
             assert_eq!(counters.get(name), Some(value), "{name}");
         }
-        assert_eq!(counters.get("lights"), None);
+        assert_eq!(counters.get("lamps"), None);
     }
 }

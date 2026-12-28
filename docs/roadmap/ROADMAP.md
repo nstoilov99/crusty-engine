@@ -482,54 +482,13 @@ scene with 1,024 lights.
 - `reference_ssao_4km` compares two places that are a whole number of shadow
   texels apart. That has to hold for four texel sizes now.
 
-**Order:** by number. M15.2 and M15.3 do not need each other, but both change
-the lighting shader, and `bench_lights` is measured with the final shadows.
+**Order:** by number.
 
 **Hot paths:** `FramePacket` (M15.1, M15.2, M15.3, M15.5, M15.6), the components in
 `engine/src/engine/ecs` with the scene format (M15.2, M15.3, M15.5, M15.6),
 `game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
-
-### M15.3 Point and spot lights
-
-**Goal:** lights that are placed are seen, by the simplest way that is right. It
-becomes the reference for M15.4.
-
-**Scope:**
-- A `SpotLight` component: colour, intensity, radius, inner and outer angle,
-  falloff. It shines along the entity's forward axis. Scene format, prefabs,
-  Inspector and *Add Component* know it.
-- Every falloff reaches exactly zero at the light's radius and, for a spot light, at
-  its outer angle, so leaving out a light that does not reach a pixel changes
-  nothing.
-- The packet carries the scene's lights in a fixed order, without those of hidden
-  entities and with no test against the view. At most 1,024: of more, those nearest
-  to the camera, and the Console says so once.
-- The lighting pass evaluates every light for every pixel, with the same surface
-  model as for the sun. Positions reach the shader relative to the camera.
-- `bench_lights`: `--bench-lights <n>`, a bench scene, a camera path, a scenario.
-- The unused light types in `3d/light.rs` go, and with them the rest of CRU-151, in
-  the same files.
-- `PointLight::shadow_enabled` stays in the format and leaves the Inspector until
-  something reads it.
-
-**Out of scope:** clusters; shadows of these lights; area lights; volumetric
-light; light on particles.
-
-**Depends on:** M15.1, M15.2.
-
-**Acceptance:**
-- Test on a device: a point and a spot light on a plane give the values that the
-  formula gives on the CPU, inside, at the edge and outside of radius and cone.
-- Scenes round-trip with spot lights, and old files load.
-- Images without point or spot lights are unchanged, byte for byte.
-- A light at 4 km looks as at the origin, within the golden tolerance.
-- `bench_lights` has its golden, one frame, and its counters (`lights`,
-  `lights_in_view`: spheres that touch the view, counted on the CPU in captured
-  frames, for the counter only).
-
-**Verify:** `cargo xtask verify`; a spot light placed and turned in the editor.
 
 ### M15.4 Clusters
 

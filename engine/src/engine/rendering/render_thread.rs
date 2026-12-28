@@ -636,6 +636,7 @@ impl RenderThread {
                             &packet.meshes,
                             &packet.materials,
                             &packet.light_data,
+                            &packet.local_lights,
                             render_target,
                             packet.is_wireframe(),
                             packet.grid_visible,
@@ -798,6 +799,7 @@ impl RenderThread {
                         &packet.meshes,
                         &packet.materials,
                         &packet.light_data,
+                        &packet.local_lights,
                         render_target,
                         packet.is_wireframe(),
                         packet.grid_visible,
@@ -1164,6 +1166,12 @@ impl FrameAck<'_> {
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
+        let frustum = &views[CAMERA_VIEW as usize].frustum;
+        let in_view = packet
+            .local_lights
+            .iter()
+            .filter(|light| frustum.contains_sphere(light.position, light.radius));
+        self.counters.lights_in_view = in_view.count() as u32;
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;
             self.counters.shadow_triangles[cascade] = seen.triangles;
@@ -1226,7 +1234,7 @@ fn read_back_rgba(
     })
 }
 
-/// The bytes of a finished image of 4 bytes a texel.
+/// The bytes of a finished image.
 pub(crate) fn read_back(
     gpu: &GpuContext,
     target: &Arc<Image>,
@@ -1249,7 +1257,7 @@ pub(crate) fn read_back(
                 | MemoryTypeFilter::HOST_RANDOM_ACCESS,
             ..Default::default()
         },
-        u64::from(width) * u64::from(height) * 4,
+        u64::from(width) * u64::from(height) * target.format().block_size(),
     )?;
     let mut copy = AutoCommandBufferBuilder::primary(
         gpu.command_buffer_allocator.clone(),

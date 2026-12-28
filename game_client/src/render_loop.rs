@@ -2,12 +2,13 @@
 //!
 //! Prepares mesh and light data for the render thread.
 
+use glam::Vec3;
 use hecs::World;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{
-    EditorVisibility, EntityGuid, ParticleEffect, SpawnShape,
+    EditorVisibility, EntityGuid, ParticleEffect, PointLight, SpawnShape, SpotLight,
 };
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
@@ -16,8 +17,8 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, Instance, MaterialStore, Owner, SceneLight,
-    SkinnedPaletteFrame, SkinningBackend,
+    CullCheck, DrawList, DrawnMesh, Instance, LocalLight, MaterialStore, Owner, SceneLight,
+    SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
@@ -250,6 +251,77 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
     light_data
 }
 
+/// Gathers the point and spot lights of a frame, and remembers whether the last
+/// one had more than are drawn, to say so once.
+#[derive(Default)]
+pub struct LocalLightGather {
+    too_many: bool,
+}
+
+impl LocalLightGather {
+    /// The lights of the ECS world, at most `MAX_LOCAL_LIGHTS` of them, the nearest
+    /// to `camera`; and a warning the frame that starts to have more.
+    pub fn gather(
+        &mut self,
+        world: &World,
+        transform_cache: &TransformCache,
+        camera: Vec3,
+    ) -> (Vec<LocalLight>, Option<String>) {
+        rust_engine::profile_scope!("LocalLightGather::gather");
+        let (lights, all) = local_lights(world, transform_cache, camera);
+        let warning = self.notice(all, lights.len());
+        (lights, warning)
+    }
+
+    /// The warning, when `all` lights first exceed the `drawn`.
+    fn notice(&mut self, all: usize, drawn: usize) -> Option<String> {
+        let now = all > drawn;
+        let starts = now && !self.too_many;
+        self.too_many = now;
+        starts.then(|| {
+            format!(
+                "The scene has {all} point and spot lights. Only the {MAX_LOCAL_LIGHTS} nearest \
+                 to the camera are drawn."
+            )
+        })
+    }
+}
+
+/// The lights nearest to the camera, in an order that does not depend on it, and
+/// how many there are in all.
+fn local_lights(
+    world: &World,
+    transform_cache: &TransformCache,
+    camera: Vec3,
+) -> (Vec<LocalLight>, usize) {
+    let mut lights = Vec::new();
+    let mut add = |entity, light: LocalLight| {
+        if light.can_be_drawn() && is_editor_visible(world, entity) {
+            lights.push((entity, light));
+        }
+    };
+    for (entity, (_, light)) in world.query::<(&Transform, &PointLight)>().iter() {
+        let position = transform_cache.get_world(entity).w_axis.truncate();
+        add(entity, LocalLight::point(light, position));
+    }
+    for (entity, (_, light)) in world.query::<(&Transform, &SpotLight)>().iter() {
+        let model = transform_cache.get_world(entity);
+        let position = model.w_axis.truncate();
+        let forward = model.x_axis.truncate().normalize_or(Vec3::X);
+        add(entity, LocalLight::spot(light, position, forward));
+    }
+
+    let all = lights.len();
+    lights.sort_by_key(|(entity, _)| *entity);
+    if all > MAX_LOCAL_LIGHTS {
+        let distance = |light: &LocalLight| camera.distance_squared(light.position);
+        lights.sort_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)));
+        lights.truncate(MAX_LOCAL_LIGHTS);
+        lights.sort_by_key(|(entity, _)| *entity);
+    }
+    (lights.into_iter().map(|(_, light)| light).collect(), all)
+}
+
 /// Prepare debug draw GPU data from the debug draw buffer.
 ///
 /// Drains lines from the buffer and uploads them to GPU vertex buffers.
@@ -437,9 +509,94 @@ mod tests {
         }
     }
 
+    /// A world, and its transforms.
+    fn propagated(mut world: World) -> (World, TransformCache) {
+        let mut cache = TransformCache::new();
+        cache.propagate(&mut world);
+        (world, cache)
+    }
+
+    #[test]
+    fn the_frame_gets_the_lights_of_what_is_not_hidden() {
+        use glam::Quat;
+        use rust_engine::engine::ecs::hierarchy::set_parent;
+
+        let mut world = World::new();
+        let point = PointLight {
+            color: Vec3::new(1.0, 0.5, 0.25),
+            intensity: 4.0,
+            radius: 3.0,
+            ..PointLight::default()
+        };
+        let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
+        let hidden = EditorVisibility { visible: false };
+        // Points down, and is larger than life: that does not reach the light.
+        let down = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let turned = at(4100.0).with_rotation(down).with_scale(Vec3::splat(3.0));
+        world.spawn((turned, SpotLight::default()));
+        world.spawn((at(4003.0), point));
+        world.spawn((at(4004.0), point, hidden));
+        let parent = world.spawn((at(0.0), hidden));
+        let child = world.spawn((at(4005.0), point));
+        set_parent(&mut world, child, parent);
+        for radius in [0.0, f32::INFINITY] {
+            world.spawn((at(4006.0), PointLight { radius, ..point }));
+        }
+        for intensity in [f32::NAN, f32::INFINITY] {
+            world.spawn((at(4007.0), PointLight { intensity, ..point }));
+        }
+        world.spawn((at(f32::NAN), point));
+
+        let (world, cache) = propagated(world);
+        let (lights, all) = local_lights(&world, &cache, Vec3::ZERO);
+        assert_eq!((lights.len(), all), (2, 2));
+        let [spot, point] = [lights[0], lights[1]];
+        assert_eq!(spot.position, Vec3::X * 4100.0);
+        assert_eq!(spot.radius, SpotLight::default().radius);
+        let cone = spot.cone.expect("a spot light");
+        assert!(cone.direction.distance(Vec3::NEG_Z) < 1e-6);
+        assert!(point.cone.is_none());
+        assert_eq!(point.position, Vec3::X * 4003.0);
+        assert_eq!(point.color, Vec3::new(4.0, 2.0, 1.0));
+    }
+
+    /// The order has to stay: the sum of the lights is rounded.
+    #[test]
+    fn of_too_many_lights_the_nearest_are_drawn_in_the_order_of_all() {
+        let mut world = World::new();
+        let last = MAX_LOCAL_LIGHTS as i32 + 9;
+        // The far ones first, and the kinds in turns.
+        for x in (0..=last).rev() {
+            let transform = Transform::new(Vec3::X * x as f32);
+            match x % 2 {
+                0 => world.spawn((transform, PointLight::default())),
+                _ => world.spawn((transform, SpotLight::default())),
+            };
+        }
+        let (world, cache) = propagated(world);
+        let seen_from = |camera: f32| {
+            let (lights, all) = local_lights(&world, &cache, Vec3::X * camera);
+            assert_eq!(all, last as usize + 1);
+            let places = lights.iter().map(|l| l.position.x as i32);
+            places.collect::<Vec<_>>()
+        };
+        assert!(seen_from(0.0).into_iter().eq((0..=last - 10).rev()));
+        assert!(seen_from(last as f32).into_iter().eq((10..=last).rev()));
+    }
+
+    #[test]
+    fn too_many_lights_are_noticed_when_they_start() {
+        let mut gather = LocalLightGather::default();
+        let drawn = MAX_LOCAL_LIGHTS;
+        assert!(gather.notice(drawn, drawn).is_none());
+        assert!(gather.notice(drawn + 1, drawn).is_some());
+        assert!(gather.notice(drawn + 2, drawn).is_none());
+        assert!(gather.notice(drawn, drawn).is_none());
+        assert!(gather.notice(drawn + 1, drawn).is_some());
+    }
+
     #[test]
     fn the_shadow_switches_reach_the_instances() {
-        use glam::Vec3;
         use rust_engine::engine::rendering::rendering_3d::skinning::{
             CASTS_SHADOWS, RECEIVES_SHADOWS,
         };

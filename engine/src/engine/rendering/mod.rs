@@ -18,6 +18,7 @@ pub mod rendering_3d {
     mod geometry_pool;
     mod geometry_store;
     pub mod gpu_cull;
+    mod local_lights;
     pub mod material;
     pub mod material_instance;
     pub mod mesh;
@@ -29,6 +30,7 @@ pub mod rendering_3d {
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
     pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws, Instance, Owner};
+    pub use local_lights::{LocalLight, MAX_LOCAL_LIGHTS};
     pub use material::{Material, MaterialStore, MaterialTable};
     pub use material_instance::MaterialInstanceDef;
     pub use mesh::{create_cube, create_plane};

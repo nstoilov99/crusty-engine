@@ -4910,6 +4910,52 @@ switches changed none.
 
 ---
 
+### M15.3 Point and spot lights
+**Status:** ✅ **Complete** (2026-12-27), in [#84](https://github.com/nstoilov99/crusty-engine/pull/84)
+and [#85](https://github.com/nstoilov99/crusty-engine/pull/85).
+
+**Goal:** lights that are placed are seen, by the simplest way that is right. It is the
+reference for M15.4.
+
+**What changed**
+
+- **`SpotLight`,** a component with an inner and an outer angle. It shines along the
+  entity's forward axis. The *Add* menu, the Inspector, scenes and prefabs know it.
+- **Point and spot lights light the scene.** Point lights could be placed and edited
+  before, and nothing drew them.
+- **Every light for every pixel,** up to 1,024: of more, the nearest to the camera, and
+  the Console says so once. Hidden entities give no light.
+- **Three falloffs,** all exactly zero at the radius.
+- **`bench_lights`:** 768 point and 256 spot lights over the boxes of `bench_10k`, at night.
+- **The rest of CRU-151:** the unused light types are gone, and the bench boxes are
+  written in the game's axes. `PointLight::shadow_enabled` is out of the Inspector.
+
+**Decisions**
+
+- **`--bench-lights` makes the night itself** and uses the scene of `bench_10k`. A scene
+  file more would change the number of assets that every image of the editor shows.
+- **`InverseSquare` is `1 / (d² + 1)`,** so that a surface at the lamp is not infinitely
+  bright.
+
+| Acceptance | |
+|---|---|
+| A point and a spot light on a plane equal the formula on the CPU | ✅ Within 1% at every pixel but those on a hard edge, three falloffs, soft and hard cones; exactly zero outside |
+| A light at 4 km looks as at the origin | ✅ The same test, at the origin and in two places far away: no pixel differs from the origin by more than 2 of 255 |
+| Scenes round-trip with spot lights, and old files load | ✅ Test, in #84 |
+| Images without point or spot lights unchanged | ✅ Byte for byte, all of them |
+| `bench_lights` with golden and counters | ✅ 1,024 lights, 772 in view |
+| A spot light placed and turned in the editor | ✅ Scenario `editor_spot_light` |
+
+**Blessed again:** no image. The counters of every scenario have two more names and 327,760
+bytes more: the buffers for the lights.
+
+**Deferred ledger**
+
+- These lights cast no shadows, so they shine through walls (Backlog in `ROADMAP.md`).
+- They do not light particles.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

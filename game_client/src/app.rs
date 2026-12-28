@@ -361,6 +361,7 @@ pub struct App {
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
     /// What was wrong with the materials in the last frame.
     material_errors: Vec<String>,
+    local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
@@ -1099,6 +1100,7 @@ impl App {
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
+            local_lights: Default::default(),
             net: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
@@ -2683,6 +2685,18 @@ impl App {
             self.core.output.captures(self.core.frame_number),
         )?;
         let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
+        // Here and not after the interface: what that adds has no transform yet.
+        let (local_lights, warning) = self.local_lights.gather(
+            self.core.game_world.hecs(),
+            transform_cache,
+            self.editor.viewport.camera.position,
+        );
+        if let Some(message) = warning {
+            self.editor
+                .console
+                .messages
+                .push(LogMessage::warning(message));
+        }
 
         {
             let tc = self
@@ -2815,11 +2829,12 @@ impl App {
             self.core.frame_number,
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
+        packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();
         }
-        packet.palette = Some(prepared.palette);
-        packet.cull_check = prepared.cull_check;
         packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
