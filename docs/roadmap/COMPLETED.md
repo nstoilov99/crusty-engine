@@ -5057,6 +5057,70 @@ engine reads it.
 
 ---
 
+## M17: Server scale II
+
+### M17.1 Collision from a table
+**Status:** ✅ **Complete** (2026-12-28), in [#105](https://github.com/nstoilov99/crusty-engine/pull/105) (SpacetimeDB 2.19.0) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (the table).
+
+**Goal:** one module that runs any part of the world.
+
+**What changed**
+
+- **SpacetimeDB 2.19.0,** which has up to 16 calls between databases under way at once.
+- **The module holds no collision any more** and is 1.4 MB instead of 5.7 MB. A private table has
+  the bytes of each cell, and one row, the collision set, says which of them are in use.
+- **The owner of the database gives it its collision,** one cell for each call, and the last call
+  switches to the new set. Until a first set is complete nobody comes in and nothing moves. After
+  that, play goes on with the old set until the last call.
+- **`host`, `server-gate` and `publish.ps1` do it after the publish,** by one program, which looks
+  at the cooked files before. The same collision again sends nothing.
+- **The client shows why a server did not let it in,** and leaves when the server changes to other
+  collision than its own.
+
+**Decisions**
+
+- **A cell is stored by the hash of its bytes,** and the set lists the cells it needs. Rejected: the
+  world's hash in every cell's row, as planned: a cell that did not change would be written again
+  for each new world.
+- **The set is built before anything is written.** A cell that cannot be read, one that is missing
+  and two for the same place all leave the old set in use.
+- **Our own program sends the cells.** `spacetime call` takes them on the command line only, and
+  that is too short for a cell. The program gets the login on its standard input, where no other
+  user can read it.
+- **Nobody who rests is woken by new ground.** A game client leaves when the ground changes, and
+  who comes in is settled anyway.
+- **No new protocol number:** the tables are private, and an old client works with the new server.
+
+| Acceptance | |
+|---|---|
+| The WASM parity suite and the live tests with collision from the table | ✅ The 23 live tests of `acceptance.rs`, twice, the parity suite among them |
+| A fill that stops halfway lets nobody in and goes on when repeated; changed collision takes effect while people walk; the same again sends nothing | ✅ Live, `cargo xtask collision-check` |
+| A client with other collision is refused | ✅ Live, when it connects and when the collision changes |
+| uniform-250 holds the M13 bars | ✅ One run of 10 minutes, below. Not the whole gate of M13.4 |
+| The first tick after a publish is no slower | The same within a fraction of a millisecond, 12 publishes each with 50 bots: the store takes 17.0 ms (median) from the table and 16.7 ms from the module; the tick that builds it at most 19.2 against 18.7 ms |
+| `publish.ps1` | **Not run.** `cargo xtask fill-collision`, which it calls, was tried with the address of a local server, and not on one elsewhere |
+
+**uniform-250,** on the agent machine; before is #105:
+
+| | Bar | before, 3 min, two runs | after, 3 min | after, 10 min |
+|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 / 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 35 ms | 5.89 / 5.74 ms | 5.79 ms | 5.82 ms |
+| `move_tick` maximum | 50 ms | 6.8 / 6.3 ms | 6.33 ms | 6.95 ms |
+| Round trip p95 | 80 ms | 10.4 / 10.2 ms | 9.81 ms | 10.3 ms |
+| Predictions corrected | none | 0.6% | 0.5% | 0.5% |
+| Server memory, highest | none for this run | 510 / 516 MiB | 486 MiB | 492 MiB |
+
+**Deferred ledger**
+
+- **No way back to a module from before this task** without `--wipe`: SpacetimeDB does not remove a
+  table that has rows. It refuses, and the players stay.
+- **Ground raised by more than 80 cm** leaves a player who logged out there inside it. The server
+  pushes nobody out further than that, as before.
+- **A new world needs every player's build first.** Clients with the old one are refused, as before.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

@@ -524,7 +524,10 @@ cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
 
 - Also available as an editor menu action. Export scripts cook every scene
   before packing.
-- Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`.
+- Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`. A server has its own copy in
+  a table: run `cargo xtask host` again after cooking.
+- **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
+  with it shows no error: its players hover there and fall for ever.
 - **Staleness**: manifest stores `scene_hash` (fnv1a of scene bytes),
   `format_version`, `cooker_hash`; the cooker skips when all match. The hash
   does not cover referenced mesh assets — after editing a mesh, use `--force`.
@@ -1644,6 +1647,15 @@ pub struct EntityRef {
   another beside it, `--wipe` deletes the database. It prints the command to
   join and the one that shows the log. The data is in `.spacetime/<port>` in
   the checkout; removing a worktree removes it.
+- **A server has no collision until it is given some** (M17.1), and until then it lets
+  nobody in: the client prints `EntryRefused`. `host`, `server-gate` and `publish.ps1` give it
+  some after the publish. After a `spacetime publish` by hand:
+  `cargo xtask fill-collision --server <address or name> --module <name>`. It needs the login that
+  published the database.
+- **New collision takes effect at once,** without a publish. A game client that has other
+  collision leaves then, so give players the new build first.
+- **A module from before M17.1 cannot follow a newer one** in the same database. SpacetimeDB refuses
+  to remove a table that has rows, so it needs another name or `--wipe`.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
 - **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
@@ -1678,24 +1690,33 @@ pub struct EntityRef {
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
   game_client_net/src/module_bindings`.
-- **To upgrade SpacetimeDB:** set the `=` version in `server/game_module`, both
-  modules of `server/idc_check` and `game_client_net`. Run
-  `cargo update -p spacetimedb --precise <version>` in the first three and
+- **To upgrade SpacetimeDB:** first stop every server that `host` started, with
+  `cargo xtask host --stop`: a running one stays on its old version. Set the `=`
+  version in `server/game_module`, both modules of `server/idc_check` and `game_client_net`.
+  Run `cargo update -p spacetimedb --precise <version>` in the first three and
   `-p spacetimedb-sdk` in the root. Install that CLI, regenerate the bindings,
   and run `cargo xtask idc-check` and the live tests in
   `game_client_net/tests/acceptance.rs`. An xtask test finds a missed version.
+  A database on disk goes along (tried from 2.16.3 to 2.19.0, players kept), but not back: the older
+  server refuses it from then on. Copy `.spacetime/<port>` of the stopped server first if you may
+  want to return.
+- **The client library's automatic reconnect stays off:** nobody calls `with_automatic_reconnect` (new in 2.18).
+  After a lost connection our client starts from nothing, with a new `enter_world`.
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
-- **Removing or changing a column needs `--wipe`.** SpacetimeDB cannot carry the
-  old rows over and refuses the publish.
+- **Removing or changing a column needs `--wipe`, or a migration in the module.** By
+  itself SpacetimeDB cannot carry the old rows over and refuses the publish. Since 2.19 the
+  module can bring code that does (`spacetime migrate generate`, by its release notes); we have
+  not used it yet.
 - **`held_intent` is the list of players online**, one row each, dead ones
   included. Loops about players go through it: `player` keeps everybody who ever
   played.
 - **`move_tick` does not step a player at rest**: grounded, no velocity, nothing
   queued or held. Code that moves a player or the ground under one must say so:
   set `grounded` to false, give a velocity, or reset the row with
-  `stop_and_settle`, which allows a second to settle.
+  `stop_and_settle`, which allows a second to settle. New collision wakes nobody:
+  clients leave when it changes, and settle when they come back.
 
 ## Replication Cost Gotchas (M13.3)
 
@@ -1771,15 +1792,16 @@ pub struct EntityRef {
 ## Inter-database Call Gotchas (M17)
 
 A module can call a reducer of another database (`spacetimedb::outbox!`, `#[reducer(on_result(..))]`).
-Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent server, or taken from
-[its documentation](https://spacetimedb.com/docs/databases/inter-database-communication):
+Tried on 2026-12-28 with SpacetimeDB 2.16.3 and 2.19.0 and two small databases on the agent server,
+their data on disk, or taken from [its documentation](https://spacetimedb.com/docs/databases/inter-database-communication):
 
 - **A call between databases runs exactly once,** also over a crash. In trials with
   `kill -9` none was lost or doubled. Calls through one outbox to one database stay in
-  order, with one under way at a time.
-  Alone, a call arrives after 5 ms and its result is back after 11 ms. But only one at
-  a time makes about 80 a second: the last of 50 queued at once arrives after 0.6 s.
-  From 2.17.0 up to 16 are under way, by its release notes.
+  order, and so do their results.
+  Alone, a call arrives after 5 ms and its result is back after 11 ms, on both versions; in
+  some runs, also on both, it was three times that.
+  2.19.0 has up to 16 under way at once: the last of 50 queued together arrives after 0.06 s,
+  and about 870 arrive a second. On 2.16.3, with one at a time, it was 0.6 s and 80.
 - **The reducer that gets the result runs once,** and hears only success or an error. If it
   fails, its changes are lost, the call is deleted all the same, and nothing runs it again.
 - **A call cannot be taken back.** While its target does not answer it waits, for ever if
@@ -1787,9 +1809,9 @@ Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent
 - **After a start of the server a database sleeps until somebody contacts it,** and its
   calls wait with it.
 - **Publishing a changed module:** with a reducer added the connections stayed, and calls were
-  held up for 29 ms at most. With a column added it took 0.6 s, disconnected the clients of that
-  database only and kept the rows. The database itself stays open; only a start of the server
-  reads it from disk.
+  held up for 32 ms at most on 2.16.3; on 2.19.0 once for 35 and once for 112 ms. With a
+  column added it took 0.6 s, disconnected the clients of that database only and kept the rows.
+  The database itself stays open; only a start of the server reads it from disk.
 - Databases can call each other only on one server or cluster.
 - A module can call a copy of itself: tried with one module in two databases.
 - One login is the same identity in every database of a server. The receiver of a call

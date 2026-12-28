@@ -343,7 +343,7 @@ fn wasm_parity_traces_match_native() {
     use game_shared::collision::ChunkStore;
     use game_shared::motion::trace::{load_embedded, EMBEDDED_TRACES, TRACE_TOLERANCE};
 
-    // Native store from the same cooked chunks the module embeds.
+    // The cooked chunks that `cargo xtask host` has given the server.
     let dir =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/collision/greybox");
     let store = ChunkStore::from_dir(&dir).unwrap();

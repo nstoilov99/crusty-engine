@@ -13,6 +13,7 @@ use game_shared::collision::format::CollisionManifest;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
+use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{ConnectionState, NetClient, NetEvent};
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
@@ -101,7 +102,8 @@ impl NetSession {
         // M9 D4: advisory build stamp (short git hash from build.rs).
         client.set_expected_build_id(env!("GIT_HASH").to_string());
         // M6 D1: refuse servers whose collision content differs from ours.
-        match rust_engine::assets::asset_source::read_bytes("collision/greybox/manifest.ron") {
+        let manifest = format!("{WORLD_COLLISION}/manifest.ron");
+        match rust_engine::assets::asset_source::read_bytes(&manifest) {
             Ok(bytes) => {
                 client.set_expected_collision_hash(game_shared::collision::manifest_hash(&bytes));
             }
@@ -407,17 +409,17 @@ fn read_move_keys(im: &InputManager) -> ([f32; 2], bool, bool) {
     )
 }
 
-/// Load the cooked greybox collision content prediction simulates against —
-/// the same chunk set whose manifest hash gated the connection (M6 D1).
+/// Load the cooked collision that prediction simulates against — the same
+/// chunk set whose manifest hash gated the connection (M6 D1).
 fn load_store() -> Option<Arc<ChunkStore>> {
     use rust_engine::assets::asset_source;
-    let manifest = asset_source::read_string("collision/greybox/manifest.ron")
+    let manifest = asset_source::read_string(&format!("{WORLD_COLLISION}/manifest.ron"))
         .ok()
         .and_then(|s| ron::from_str::<CollisionManifest>(&s).ok())?;
     let mut store = ChunkStore::new();
     for chunk in &manifest.chunks {
         let rel = format!(
-            "collision/greybox/{}_{}.ccol",
+            "{WORLD_COLLISION}/{}_{}.ccol",
             chunk.coord[0], chunk.coord[1]
         );
         match asset_source::read_bytes(&rel) {

@@ -52,22 +52,40 @@ pub fn build(root: &Path, features: &[String], profile: Profile) -> Result<PathB
     if !output.status.success() {
         return Err(format!("building the client failed ({})", output.status));
     }
-    built_binary(&String::from_utf8_lossy(&output.stdout))
+    built_binary(&String::from_utf8_lossy(&output.stdout), "game")
         .ok_or_else(|| "cargo built no `game` binary".to_string())
 }
 
-/// The `game` executable named in cargo's JSON build messages.
-fn built_binary(messages: &str) -> Option<PathBuf> {
+/// The executable of a program, from cargo's JSON build messages.
+fn built_binary(messages: &str, name: &str) -> Option<PathBuf> {
     let messages = messages
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok());
     messages
-        .filter(|m: &serde_json::Value| m["target"]["name"] == "game")
+        .filter(|m: &serde_json::Value| m["target"]["name"] == name)
         .filter_map(|m| Some(PathBuf::from(m["executable"].as_str()?)))
         .next_back()
 }
 
-fn cargo() -> Command {
+/// Builds a program of the workspace and returns it.
+pub fn build_tool(package: &str, bin: &str, release: bool) -> Result<PathBuf, String> {
+    let mut command = cargo();
+    command.current_dir(root());
+    command.args(["build", "-p", package, "--bin", bin]);
+    if release {
+        command.arg("--release");
+    }
+    command.arg("--message-format=json-render-diagnostics");
+    command.stderr(Stdio::inherit());
+    let output = command.output().map_err(|e| format!("cargo: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("building {bin} failed ({})", output.status));
+    }
+    built_binary(&String::from_utf8_lossy(&output.stdout), bin)
+        .ok_or_else(|| format!("cargo built no `{bin}`"))
+}
+
+pub fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
@@ -203,11 +221,11 @@ not json
 {"reason":"compiler-artifact","target":{"name":"game"},"executable":"/t/x86_64/debug/game"}
 {"reason":"build-finished","success":true}"#;
         assert_eq!(
-            built_binary(messages),
+            built_binary(messages, "game"),
             Some(PathBuf::from("/t/x86_64/debug/game"))
         );
         assert_eq!(
-            built_binary(r#"{"reason":"build-finished","success":true}"#),
+            built_binary(r#"{"reason":"build-finished","success":true}"#, "game"),
             None
         );
     }
