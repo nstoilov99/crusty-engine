@@ -295,10 +295,7 @@ fn local_lights(
 ) -> (Vec<LocalLight>, usize) {
     let mut lights = Vec::new();
     let mut add = |entity, light: LocalLight| {
-        // Without a size it lights nothing, and would take the place of one that does.
-        // A number that is none would spoil the whole picture.
-        let sound = light.radius > 0.0 && light.color.is_finite() && light.position.is_finite();
-        if sound && is_editor_visible(world, entity) {
+        if light.can_be_drawn() && is_editor_visible(world, entity) {
             lights.push((entity, light));
         }
     };
