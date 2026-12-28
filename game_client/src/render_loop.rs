@@ -19,6 +19,7 @@ use rust_engine::engine::rendering::rendering_3d::{
     CullCheck, DrawList, DrawnMesh, Instance, MaterialStore, Owner, SceneLight,
     SkinnedPaletteFrame, SkinningBackend,
 };
+#[cfg(feature = "editor")]
 use rust_engine::Renderer;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
@@ -252,8 +253,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
 /// Prepare debug draw GPU data from the debug draw buffer.
 ///
 /// Drains lines from the buffer and uploads them to GPU vertex buffers.
-#[cfg(debug_assertions)]
-#[allow(dead_code)]
+#[cfg(feature = "editor")]
 pub fn prepare_debug_draw_data(
     debug_draw_buffer: &mut rust_engine::engine::debug_draw::DebugDrawBuffer,
     renderer: &Renderer,
@@ -283,7 +283,7 @@ pub fn prepare_debug_draw_data(
 
 /// Upload debug lines as a GPU vertex buffer. Callers may hold the returned buffer across frames (used to cache
 /// static line sets like collision wireframes).
-#[cfg(debug_assertions)]
+#[cfg(feature = "editor")]
 pub fn upload_debug_lines(
     lines: &[rust_engine::engine::debug_draw::DebugLineData],
     renderer: &Renderer,

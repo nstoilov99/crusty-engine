@@ -63,8 +63,6 @@ pub enum MenuAction {
     Stop,
     /// Rebuild all registered shader pipelines from source.
     RebuildShaders,
-    /// Toggle wireframe debug draw of cooked collision chunks.
-    ToggleCollisionChunkDraw,
     /// Toggle the collision chunk-grid overlay.
     ToggleCollisionGridDraw,
     /// Toggle editor world streaming between full-world and camera rings.

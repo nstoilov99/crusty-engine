@@ -3,7 +3,6 @@ use crate::context::Ui;
 use crate::math::{Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
-use crate::widgets::button::lerp_color;
 
 /// Toggle switch — 28×15 track with an 11px knob. Checked = accent track
 /// + white knob; unchecked = neutral chrome.
@@ -107,14 +106,12 @@ impl<'a> Toggle<'a> {
             let stroke = if focused {
                 p.focus_ring
             } else {
-                lerp_color(
-                    lerp_color(p.stroke, p.stroke_strong, hover_anim),
-                    p.accent_active,
-                    on_anim,
-                )
+                p.stroke
+                    .lerp(p.stroke_strong, hover_anim)
+                    .lerp(p.accent_active, on_anim)
             };
             (
-                lerp_color(p.hover, p.accent_active, on_anim),
+                p.hover.lerp(p.accent_active, on_anim),
                 stroke,
                 p.text_secondary,
                 crate::math::Color::WHITE,
@@ -130,7 +127,7 @@ impl<'a> Toggle<'a> {
             Pos2::new(knob_x, track.min.y + (track_size.y - knob_d) * 0.5),
             Vec2::splat(knob_d),
         );
-        let knob_fill = lerp_color(knob_off, knob_on, on_anim);
+        let knob_fill = knob_off.lerp(knob_on, on_anim);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
             knob,
             Rounding::same(knob_d * 0.5),

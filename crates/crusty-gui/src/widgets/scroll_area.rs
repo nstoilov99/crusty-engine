@@ -1,6 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::context::{Direction, Ui, UiOptions};
-use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crate::math::{Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 /// A scrollable viewport. `max_height` caps the rect we allocate; if the
@@ -207,11 +207,10 @@ impl ScrollArea {
             let thumb_color = if is_active && pointer_down {
                 style.palette.text_disabled
             } else {
-                lerp_color(
-                    style.palette.active,
-                    style.palette.stroke_strong,
-                    hover_anim,
-                )
+                style
+                    .palette
+                    .active
+                    .lerp(style.palette.stroke_strong, hover_anim)
             };
             ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
                 thumb_rect,
@@ -230,17 +229,4 @@ impl ScrollArea {
 
         result
     }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
-    )
 }
