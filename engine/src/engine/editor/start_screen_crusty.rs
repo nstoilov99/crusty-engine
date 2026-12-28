@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::response::Response;
@@ -85,6 +86,10 @@ pub struct StartScreen {
     project: String,
     recent: Vec<RecentScene>,
     samples: Vec<&'static Sample>,
+    /// What had the keyboard in the last frame.
+    focused: Option<Id>,
+    /// What Tab went to, for the side that it is in.
+    reveal: [Option<(f32, f32)>; 2],
 }
 
 impl StartScreen {
@@ -104,6 +109,8 @@ impl StartScreen {
             project: project.to_string(),
             recent: recent.take(RECENT).cloned().collect(),
             samples: samples.collect(),
+            focused: None,
+            reveal: [None; 2],
         }
     }
 }
@@ -156,6 +163,7 @@ pub fn start_screen_panel(
             // In the order that Tab goes through them.
             rail_side(ui, shown, &mut ctx, rail, &mut action);
             scenes_side(ui, shown, &mut ctx, right, height, &mut action);
+            shown.focused = ui.ctx().memory.focused_widget;
             close = close_button(ui, ctx.icons, Pos2::new(body.max.x, body.min.y));
             // The window adds its padding again.
             ui.set_cursor(Pos2::new(
@@ -205,7 +213,7 @@ fn picture_height(width: f32, square: bool) -> f32 {
 
 fn rail_side(
     ui: &mut Ui,
-    screen: &StartScreen,
+    screen: &mut StartScreen,
     ctx: &mut StartScreenCtx,
     rail: Rect,
     action: &mut MenuAction,
@@ -244,7 +252,8 @@ fn rail_side(
         Pos2::new(rail.min.x + 8.0, rail.min.y + HEAD_H),
         Pos2::new(rail.max.x - 8.0, rail.max.y - FOOT_H),
     );
-    column(ui, "rail", rows, |ui| {
+    let mut reveal = screen.reveal[0].take();
+    scrolled(ui, "rail", rows, screen.focused, &mut reveal, |ui| {
         let head = ui.allocate(Vec2::new(ui.available().width(), TITLE_H));
         let (at, color) = (head.min + Vec2::new(8.0, 0.0), ui.style().palette.text);
         let medium = FontFamily::Medium;
@@ -273,6 +282,7 @@ fn rail_side(
             }
         }
     });
+    screen.reveal[0] = reveal;
 
     let foot = Rect::from_min_max(
         Pos2::new(rail.min.x + RAIL_PAD, rail.max.y - 32.0),
@@ -285,51 +295,51 @@ fn rail_side(
 
 fn scenes_side(
     ui: &mut Ui,
-    screen: &StartScreen,
+    screen: &mut StartScreen,
     ctx: &mut StartScreenCtx,
     rect: Rect,
     height: f32,
     action: &mut MenuAction,
 ) {
-    column(ui, "scenes", rect, |ui| {
-        let area = ScrollArea::new(height).inset(0.0).spacing(0.0);
-        area.show(ui, |ui| {
-            ui.add_space(TOP);
-            if !screen.recent.is_empty() {
-                section(ui, "Recent scenes");
-                let now = now();
-                let cards = screen.recent.iter().map(|scene| Card {
-                    key: &scene.path,
-                    name: scene_name(scene),
-                    about: ago(now.saturating_sub(scene.used)),
-                    picture: &scene.path,
-                });
-                let picked = card_grid(ui, "recent", RECENT_COLUMNS, false, cards, ctx);
-                if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
-                    *action = MenuAction::OpenSceneFile(scene.path.clone());
-                }
-                ui.add_space(LIST_GAP);
+    let rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
+    let mut reveal = screen.reveal[1].take();
+    scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
+        ui.add_space(TOP);
+        if !screen.recent.is_empty() {
+            section(ui, "Recent scenes");
+            let now = now();
+            let cards = screen.recent.iter().map(|scene| Card {
+                key: &scene.path,
+                name: scene_name(scene),
+                about: ago(now.saturating_sub(scene.used)),
+                picture: &scene.path,
+            });
+            let picked = card_grid(ui, "recent", RECENT_COLUMNS, false, cards, ctx);
+            if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
+                *action = MenuAction::OpenSceneFile(scene.path.clone());
             }
-            if !screen.samples.is_empty() {
-                let square = screen.square();
-                section(ui, "Samples");
-                let cards = screen.samples.iter().map(|sample| Card {
-                    key: sample.name,
-                    name: sample.name,
-                    about: sample.about.to_string(),
-                    picture: match (sample.graph, square) {
-                        (Some(_), true) => GRAPH_SQUARE,
-                        (graph, _) => graph.unwrap_or(sample.scene),
-                    },
-                });
-                let picked = card_grid(ui, "samples", SAMPLE_COLUMNS, square, cards, ctx);
-                if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
-                    *action = MenuAction::OpenSample(sample);
-                }
-                ui.add_space(LIST_GAP);
+            ui.add_space(LIST_GAP);
+        }
+        if !screen.samples.is_empty() {
+            let square = screen.square();
+            section(ui, "Samples");
+            let cards = screen.samples.iter().map(|sample| Card {
+                key: sample.name,
+                name: sample.name,
+                about: sample.about.to_string(),
+                picture: match (sample.graph, square) {
+                    (Some(_), true) => GRAPH_SQUARE,
+                    (graph, _) => graph.unwrap_or(sample.scene),
+                },
+            });
+            let picked = card_grid(ui, "samples", SAMPLE_COLUMNS, square, cards, ctx);
+            if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
+                *action = MenuAction::OpenSample(sample);
             }
-        });
+            ui.add_space(LIST_GAP);
+        }
     });
+    screen.reveal[1] = reveal;
 }
 
 struct Card<'a> {
@@ -545,6 +555,34 @@ fn column(ui: &mut Ui, id: &str, rect: Rect, body: impl FnOnce(&mut Ui)) {
         spacing: 0.0,
     };
     ui.run_at(rect, Direction::TopDown, id, options, body);
+}
+
+/// A column that scrolls when it is too long, also to what Tab goes to:
+/// `reveal` is where that is, for the next frame.
+fn scrolled(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    had_focus: Option<Id>,
+    reveal: &mut Option<(f32, f32)>,
+    body: impl FnOnce(&mut Ui),
+) {
+    column(ui, id, rect, |ui| {
+        let mut area = ScrollArea::new(rect.height()).inset(0.0).spacing(0.0);
+        if let Some((top, bottom)) = reveal.take() {
+            area = area.reveal(top, bottom);
+        }
+        area.show(ui, |ui| {
+            let top = ui.available().min.y;
+            body(ui);
+            let memory = &ui.ctx().memory;
+            let focused = memory.focused_widget.filter(|&id| Some(id) != had_focus);
+            let place = focused.and_then(|id| memory.get(id)).map(|w| w.last_rect);
+            // Not what is on the other side.
+            let place = place.filter(|at| at.min.x >= rect.min.x && at.max.x <= rect.max.x);
+            *reveal = place.map(|at| (at.min.y - top, at.max.y - top));
+        });
+    });
 }
 
 fn section(ui: &mut Ui, text: &str) {

@@ -12,7 +12,7 @@ use crate::engine::scene::scene_serializer::serialize_subtree;
 use crate::engine::scene::EntityData;
 
 /// The floor's edge, in metres, and its thickness.
-const FLOOR: Vec3 = Vec3::new(3000.0, 3000.0, 1.0);
+const FLOOR: Vec3 = Vec3::new(200.0, 200.0, 1.0);
 /// Darker than an object without a material, so that one stands out on it.
 const FLOOR_MATERIAL: &str = "materials/floor.material";
 

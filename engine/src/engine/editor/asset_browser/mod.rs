@@ -156,6 +156,7 @@ impl AssetBrowserPanel {
     pub(crate) fn process_rescan(&mut self) {
         if self.needs_rescan {
             self.needs_rescan = false;
+            self.thumbnails.retry_missing();
             let _ = self.registry.scan_directory();
         }
         if let Some(path) = self.pending_select_rename.take() {

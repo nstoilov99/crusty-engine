@@ -1241,6 +1241,35 @@ mod editor {
         dump("walk-inspector", &(frame + 1).to_string(), Some(&steps));
     }
 
+    /// In a low window both sides of the start screen scroll, to what Tab goes
+    /// to as well. A click fails on what is out of view.
+    #[test]
+    fn tab_scrolls_a_low_start_screen() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let steps = r#"(steps: [
+            (frame: 3, do: Click(widget: "menu/Help")),
+            (frame: 7, do: Click(widget: "menu/Help/Start Screen")),
+            (frame: 12, do: AssertNamed),
+            // Basic, Empty, Open Scene, Project Settings.
+            (frame: 12, do: Tap(key: Tab)),
+            (frame: 14, do: Tap(key: Tab)),
+            (frame: 16, do: Tap(key: Tab)),
+            (frame: 18, do: Tap(key: Tab)),
+            (frame: 22, do: Click(widget: "Start/actions/Project Settings…")),
+            (frame: 27, do: AssertWidget(widget: "Project Settings")),
+        ])"#;
+        let dir = scratch("low-start-screen");
+        let mut command = client();
+        command
+            .args(SCENE)
+            .args(["--size", "800x360", "--frames", "29", "--replay"])
+            .arg(write(&dir, "steps.replay.ron", steps));
+        let output = command.output().expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
     /// Each menu of the menu bar, open.
     #[test]
     fn every_menu_of_the_menu_bar_is_named() {

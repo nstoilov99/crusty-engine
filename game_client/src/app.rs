@@ -37,7 +37,7 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
-use rust_engine::engine::editor::scene_pictures::{self, PictureQueue};
+use rust_engine::engine::editor::scene_pictures::PictureQueue;
 use rust_engine::engine::editor::scene_template::SceneTemplate;
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
@@ -1006,6 +1006,8 @@ impl App {
 
         let mut services = EditorServices::new();
         services.load_keymap();
+        let mut pictures = PictureQueue::default();
+        pictures.opened(&startup_scene);
         let editor = EditorApp {
             services,
             viewport: ViewportState {
@@ -1044,7 +1046,7 @@ impl App {
                 command_history: CommandHistory::new(100),
                 asset_browser,
                 current_scene_relative: startup_scene.clone(),
-                pictures: PictureQueue::for_scene(&startup_scene),
+                pictures,
                 cooked_collision: CookStatusCache::default(),
                 current_scene_name: scene_display_name,
                 active_dirty: false,
@@ -2123,7 +2125,7 @@ impl App {
             relative,
             name,
         );
-        self.editor.scene.pictures = PictureQueue::for_scene(relative);
+        self.editor.scene.pictures.opened(relative);
         true
     }
 
@@ -2734,20 +2736,12 @@ impl App {
                             .thumbnails
                             .apply_crusty_registered(regs);
                     }
-                    rust_engine::engine::rendering::frame_packet::RenderEvent::ViewportPicture(frame) => {
-                        if let Some(scene) = self.editor.scene.pictures.answered() {
-                            match scene_pictures::save(&scene, frame) {
-                                Ok(()) => self
-                                    .editor
-                                    .scene
-                                    .asset_browser
-                                    .thumbnails
-                                    .invalidate_scene_picture(&scene),
-                                Err(error) => self.editor.console.messages.push(LogMessage::warning(
-                                    format!("The picture of {scene} was not saved: {error}"),
-                                )),
-                            }
-                        }
+                    rust_engine::engine::rendering::frame_packet::RenderEvent::ViewportPicture { scene, picture } => {
+                        self.editor
+                            .scene
+                            .asset_browser
+                            .thumbnails
+                            .save_scene_picture(&scene, picture);
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::CrustyNativeRegistered(regs) => {
                         for (key, tid) in regs {
@@ -5084,10 +5078,14 @@ impl App {
             packet.crusty_paint = Some(crusty_result.paint);
             let editing = self.play_mode() == PlayMode::Edit;
             let scene = &mut self.editor.scene;
-            let active = editing.then_some(scene.current_scene_relative.as_str());
-            packet.viewport_picture = scene.pictures.is_due(active);
-            packet.crusty_texture_uploads =
-                self.editor.scene.asset_browser.thumbnails.poll_crusty();
+            let as_saved = editing && !scene.command_history.is_dirty();
+            let shown = as_saved.then_some(scene.current_scene_relative.as_str());
+            packet.viewport_picture = scene.pictures.next(shown);
+            let thumbnails = &mut scene.asset_browser.thumbnails;
+            packet.crusty_texture_uploads = thumbnails.poll_crusty();
+            packet
+                .crusty_native_removals
+                .extend(thumbnails.take_replaced());
 
             // Mesh-preview render targets: register new ones with the render
             // thread's crusty renderer, re-point ids after a resize recreated
@@ -5445,6 +5443,7 @@ impl App {
         self.editor.scene.hierarchy_panel.set_root_order(roots);
         let [eye, target] = SceneTemplate::VIEW;
         self.editor.viewport.camera.look_at(eye, target);
+        self.run_world_population_hooks();
 
         // Push a new viewport tab into the existing viewport leaf and focus it.
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
@@ -7625,7 +7624,7 @@ impl App {
             &relative,
             name,
         );
-        self.editor.scene.pictures.ask(&relative, 0);
+        self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
         if !rust_engine::engine::collision::output::cook_is_current(&relative) {
             self.cook_scene_collision();
