@@ -1534,6 +1534,44 @@ mod tests {
         rt.shutdown();
     }
 
+    #[cfg(feature = "editor")]
+    #[test]
+    fn the_wireframe_view_has_no_sky_and_no_local_light() {
+        use crate::engine::ecs::components::{PointLight, Sky};
+        use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, LocalLight};
+        use glam::Vec3;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), vec![0, 1]));
+        let materials = materials(&gpu, &wait_ready(&rt));
+        let of_noon = Sky::default();
+        let air = Arc::new(Atmosphere::new(&of_noon));
+        let light = air.light(&of_noon, Vec3::ONE);
+        let lamp = LocalLight::point(&PointLight::default(), Vec3::ZERO);
+        let dark = |frame_number: u64, wireframe: bool| {
+            let mut packet = empty_packet(&materials, frame_number);
+            packet.sky = Some(DrawnSky {
+                air: air.clone(),
+                light,
+            });
+            packet.local_lights.push(lamp);
+            if wireframe {
+                packet.show_wireframe();
+                assert!(packet.local_lights.is_empty());
+            }
+            rt.send(packet)
+                .unwrap_or_else(|_| panic!("render thread stopped"));
+            let frame = rt.wait_frame_finished(frame_number).expect("frame renders");
+            let picture = frame.capture.expect("captured").rgba;
+            let pixels = picture.as_chunks::<4>().0;
+            pixels.iter().all(|pixel| pixel[..3] == [0; 3])
+        };
+        assert!(!dark(0, false));
+        assert!(dark(1, true));
+        rt.shutdown();
+    }
+
     /// A frame shows its materials as they were when it was sent, also if one
     /// has got another texture or factor by the time it is drawn.
     #[test]
