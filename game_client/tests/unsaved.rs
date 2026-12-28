@@ -827,6 +827,10 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     }
     let scene = "scenes/locomotion_demo.scene";
     let dir = project("unsaved-parked-cook", &[scene]);
+    // A scene whose world file does not load does not stream.
+    let world = dir.join("content/world");
+    std::fs::create_dir_all(&world).expect("writable");
+    std::fs::write(world.join("locomotion_demo.world.ron"), "broken").expect("writable");
     // The grid has lines only where there is cooked collision.
     let grid = [
         r#"Click(widget: "menu/Debug")"#,
