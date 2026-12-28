@@ -7,7 +7,6 @@ use vulkano::instance::debug::{
     DebugUtilsMessengerCallback, DebugUtilsMessengerCreateInfo,
 };
 use vulkano::instance::{Instance, InstanceCreateInfo, InstanceExtensions};
-use vulkano::VulkanLibrary;
 
 const VALIDATION_LAYER: &str = "VK_LAYER_KHRONOS_validation";
 
@@ -38,7 +37,7 @@ impl VulkanContext {
         app_name: &str,
         options: InstanceOptions,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let library = VulkanLibrary::new()?;
+        let library = vulkan_loader::load_vulkan_library()?;
 
         let enabled_extensions = if options.headless {
             InstanceExtensions {
@@ -82,7 +81,9 @@ impl VulkanContext {
                 enabled_layers,
                 ..Default::default()
             },
-        )?;
+        )
+        // `{e}` alone leaves out what went wrong.
+        .map_err(|e| format!("making the Vulkan instance: {e:?}"))?;
 
         if options.validate {
             // Never dropped: the device is destroyed after everything that
@@ -130,25 +131,23 @@ mod tests {
     use super::*;
     use crate::engine::core::device_caps::REQUIRED;
     use crate::engine::core::{create_logical_device, select_physical_device};
+    use crate::engine::rendering::common::gpu_context::skip_device_test;
 
-    /// `--validate` must notice a real mistake. Skips where the layer is not
-    /// installed; the Linux CI job installs it.
+    /// `--validate` must notice a real mistake. Needs the layer
+    /// (`skip_device_test`).
     #[test]
     fn a_validation_error_is_counted() {
         let options = InstanceOptions {
             headless: true,
             validate: true,
         };
-        let Ok(vulkan) = VulkanContext::new("validation test", options) else {
-            eprintln!("skipping: no Vulkan driver or no validation layer");
-            return;
+        let vulkan = match VulkanContext::new("validation test", options) {
+            Ok(vulkan) => vulkan,
+            Err(e) => return skip_device_test(e),
         };
         let physical_device = match select_physical_device(vulkan.instance.clone(), None) {
             Ok(device) => device,
-            Err(e) => {
-                eprintln!("skipping: {e}");
-                return;
-            }
+            Err(e) => return skip_device_test(e),
         };
         let device = create_logical_device(physical_device, None)
             .expect("device")

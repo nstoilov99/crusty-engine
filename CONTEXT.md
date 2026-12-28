@@ -19,6 +19,20 @@ conversation use these words with exactly these meanings.
 - **Activation**: one execution thread of a graph instance, spawned by an
   event, with its own frames/locals; suspends across frames when latent.
 
+## Scripts (M21)
+
+- **Claw**: the engine's scripting language; a `.claw` file is translated to
+  Rust and compiled. Not a graph: "script graph" still means a `.graph`.
+- **Script**: one `.claw` file with at most one component in it. Attached to
+  an entity, the component's fields are state that entity has of its own. A
+  file with only functions cannot be attached.
+- **Mark**: a word in brackets that exposes script code to the engine
+  (`[Edit]`, `[Node]`) or says where it runs (`[Client]`, `[Server]`,
+  `[Shared]`, as realms do in graphs).
+- **Reload**: swapping a script's new version into the running game, keeping
+  its fields by name and type. A field still at its old default takes the
+  new one.
+
 ## Animation (Task 41)
 
 - **Animation graph** (`.animgraph`): a graph asset evaluated per frame to
@@ -90,6 +104,12 @@ conversation use these words with exactly these meanings.
 - **Bench world**: static boxes generated from a fixed seed, not `--seed`
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
+- **Local light**: a point or a spot light, as the renderer gets it: with a place and
+  a radius. The sun is not one.
+- **Sky**: the component that gives a scene an hour, and by it the light outdoors. The
+  sun is still the scene's directional light.
+- **Light cluster**: a tile of the picture between two depths, with the local lights that
+  may reach it.
 - **Shot**: a world and the camera that shows it. What the renderer keeps from
   one frame for the next ends with the shot; `GameWorld::camera_cut()` starts another.
 - **Velocity target**: how far each pixel's surface moved on screen since the

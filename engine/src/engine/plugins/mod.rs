@@ -35,9 +35,15 @@ pub mod export;
 #[cfg(feature = "graph-scripting")]
 pub mod graph_scripting;
 
+/// Claw scripts (M21.1, prototype).
+#[cfg(feature = "claw")]
+pub mod claw_scripting;
+
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "claw")]
+pub use claw_scripting::ClawScriptingPlugin;
 pub use context::{DebugDrawFn, PluginContext, PluginCounts, WorldLoadedFn};
 #[cfg(feature = "dev_nodes")]
 pub use dev_nodes::DevNodesPlugin;

@@ -14,6 +14,7 @@ use glam::{IVec2, Mat4, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
+use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
 use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
@@ -25,9 +26,15 @@ fn init_content() {
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
 }
 
+/// `None` without a Vulkan device (`skip_device_test`).
+fn headless_renderer() -> Option<Renderer> {
+    Renderer::new_headless([64, 48], false)
+        .inspect_err(|e| skip_device_test(e))
+        .ok()
+}
+
 fn headless_geometry() -> Option<Arc<GeometryStore>> {
-    let renderer = Renderer::new_headless([64, 48], false).ok()?;
-    Some(renderer.gpu.geometry.clone())
+    Some(headless_renderer()?.gpu.geometry.clone())
 }
 
 fn chebyshev(a: IVec2, b: IVec2) -> i32 {
@@ -163,7 +170,6 @@ impl Harness {
 fn synchronous_streaming_finishes_inside_one_update() {
     init_content();
     let Some(geometry) = headless_geometry() else {
-        eprintln!("skipping: no Vulkan device");
         return;
     };
     let mut h = Harness::new(geometry);
@@ -307,7 +313,6 @@ fn streamed_collision_matches_full_load() {
 fn streamed_cell_guids_stable_across_reload() {
     init_content();
     let Some(geometry) = headless_geometry() else {
-        eprintln!("skipping: no Vulkan device");
         return;
     };
     let mut h = Harness::new(geometry);
@@ -379,7 +384,6 @@ fn flythrough_streaming_stays_within_budget() {
     const FLIGHTS: usize = 3;
     for flight in 1..=FLIGHTS {
         let Some(geometry) = headless_geometry() else {
-            eprintln!("skipping: no Vulkan device");
             return;
         };
         let (worst, fly, base) = fly_across(Harness::new(geometry));
@@ -452,17 +456,13 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         OffscreenConfig, RenderOutput, RenderThread, RenderThreadConfig,
     };
     use rust_engine::engine::rendering::rendering_3d::{
-        CullCheck, DrawList, MaterialStore, SceneLight, SkinningBackend,
+        CullCheck, DrawInstance, DrawList, MaterialStore, SceneLight, SkinningBackend,
     };
 
     const SIZE: [u32; 2] = [64, 48];
     init_content();
-    let renderer = match Renderer::new_headless(SIZE, false) {
-        Ok(renderer) => renderer,
-        Err(e) => {
-            eprintln!("skipping: {e}");
-            return;
-        }
+    let Some(renderer) = headless_renderer() else {
+        return;
     };
     let mut skinning =
         SkinningBackend::new(renderer.gpu.memory_allocator.clone()).expect("the rings");
@@ -498,7 +498,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     // Draws every mesh there is, and returns the triangles and the memory.
     let mut draw = |h: &Harness| {
         for (slot, mesh) in (0..).map_while(|slot| Some((slot, h.meshes.get(slot)?))) {
-            list.add(None, slot, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+            list.add(None, slot, mesh, DrawInstance::new(Mat4::IDENTITY));
         }
         let mut drawn = list.finish();
         let check = CullCheck {
@@ -514,11 +514,11 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             materials.table().clone(),
             SceneLight {
                 directional_light_dir: [0.0, 0.0, -1.0],
-                shadow_bias: 0.005,
+                shadow_normal_offset: 4.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
-                ambient_color: [0.1; 3],
-                ambient_intensity: 0.3,
+                ambient_above: [0.03; 3],
+                ambient_below: [0.03; 3],
                 shadow_enabled: 1.0,
             },
             Camera3D::new(SIZE[0] as f32, SIZE[1] as f32).view(),

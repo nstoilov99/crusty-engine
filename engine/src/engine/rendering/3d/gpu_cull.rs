@@ -12,9 +12,11 @@
 
 use super::geometry_store::MeshGeometry;
 use super::mesh_manager::GpuMesh;
-use super::skinning::{InstanceData, NO_LAST};
+use super::shadow::CASCADES;
+use super::skinning::{InstanceData, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS};
 use crate::engine::math::{Aabb, Frustum};
-use crate::engine::rendering::common::gpu_context::{lock_queue_submit, GpuContext};
+use crate::engine::rendering::common::gpu_context::GpuContext;
+use crate::engine::rendering::common::readback::{self, copy_to_host};
 use crate::engine::rendering::common::GpuAllocator;
 use glam::Mat4;
 use std::error::Error;
@@ -22,8 +24,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::{
-    AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferInfo, DrawIndexedIndirectCommand,
-    PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
+    AutoCommandBufferBuilder, DrawIndexedIndirectCommand, PrimaryAutoCommandBuffer,
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
@@ -34,7 +35,6 @@ use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{
     ComputePipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 };
-use vulkano::sync::GpuFuture;
 
 mod shaders {
     vulkano_shaders::shader! {
@@ -94,6 +94,31 @@ pub struct Owner {
     pub palette_len: usize,
 }
 
+/// An instance to draw, for [`DrawList::add`].
+#[derive(Clone, Copy)]
+pub struct DrawInstance {
+    pub model: Mat4,
+    /// Where its palette is ([`InstanceData::palette_base`]).
+    pub palette_base: u32,
+    pub material: u32,
+    pub casts_shadows: bool,
+    pub receives_shadows: bool,
+}
+
+impl DrawInstance {
+    /// An instance of `model` with the fallback palette and material, casting
+    /// and receiving shadows: what an unconfigured `MeshRenderer` means.
+    pub const fn new(model: Mat4) -> Self {
+        Self {
+            model,
+            palette_base: 0,
+            material: 0,
+            casts_shadows: true,
+            receives_shadows: true,
+        }
+    }
+}
+
 /// `None` is nobody's instance, which no other is the same as.
 type Known = Option<(Owner, usize)>;
 
@@ -125,9 +150,7 @@ impl DrawList {
         owner: Option<Owner>,
         mesh_index: usize,
         mesh: &GpuMesh,
-        model: [[f32; 4]; 4],
-        palette_base: u32,
-        material: u32,
+        instance: DrawInstance,
     ) {
         if owner != self.owner {
             self.owner = owner;
@@ -154,13 +177,16 @@ impl DrawList {
         let same = known.is_some() && self.last_known.get(last) == Some(&known);
         self.next_last += 1;
         self.known.push(known);
+        let casts = u32::from(instance.casts_shadows) * CASTS_SHADOWS;
+        let receives = u32::from(instance.receives_shadows) * RECEIVES_SHADOWS;
         self.instances.push(InstanceData {
-            model,
-            palette_base,
-            material,
+            model: instance.model.to_cols_array_2d(),
+            palette_base: instance.palette_base,
+            material: instance.material,
             mesh: *place - 1,
             rank: drawn.instance_count,
             last: if same { last as u32 } else { NO_LAST },
+            shadows: casts | receives,
         });
         drawn.instance_count += 1;
     }
@@ -197,15 +223,20 @@ impl DrawList {
 #[derive(Clone)]
 pub struct CullView {
     pub frustum: Frustum,
-    /// Skinned instances count as seen: their boxes are those of the bind pose.
-    pub every_skinned: bool,
+    /// The view is a shadow cascade's: it sees no instance that casts no
+    /// shadow, and every skinned one that does, since their boxes are those
+    /// of the bind pose.
+    pub cascade: bool,
 }
 
 impl CullView {
     /// The CPU's test, which the GPU's is held against: how far the instance is
     /// from being seen (negative) or not (positive).
     fn margin(&self, instance: &InstanceData, mesh: &DrawnMesh) -> f32 {
-        if self.every_skinned && instance.palette_base != 0 {
+        if self.cascade && instance.shadows & CASTS_SHADOWS == 0 {
+            return f32::NEG_INFINITY;
+        }
+        if self.cascade && instance.palette_base != 0 {
             return f32::INFINITY;
         }
         let model = Mat4::from_cols_array_2d(&instance.model);
@@ -236,7 +267,7 @@ struct MeshInfo {
 #[repr(C)]
 struct ViewInfo {
     planes: [[f32; 4]; 6],
-    every_skinned: u32,
+    cascade: u32,
     _pad: [u32; 3],
 }
 
@@ -382,20 +413,11 @@ impl IndirectDraws {
         gpu: &GpuContext,
         views: usize,
     ) -> Result<Vec<Vec<(DrawIndexedIndirectCommand, Vec<u32>)>>, Box<dyn Error>> {
-        let mut builder = AutoCommandBufferBuilder::primary(
-            gpu.command_buffer_allocator.clone(),
-            gpu.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )?;
-        let visible = copy_to_host(gpu, &mut builder, &self.visible)?;
-        let commands = copy_to_host(gpu, &mut builder, &self.commands)?;
-        let counts = copy_to_host(gpu, &mut builder, &self.counts)?;
-        let commands_done = builder.build()?.execute(gpu.queue.clone())?;
-        let fence = {
-            let _submit_guard = lock_queue_submit();
-            commands_done.then_signal_fence_and_flush()?
-        };
-        fence.wait(None)?;
+        let mut copies = readback::commands(gpu)?;
+        let visible = copy_to_host(gpu, &mut copies, &self.visible)?;
+        let commands = copy_to_host(gpu, &mut copies, &self.commands)?;
+        let counts = copy_to_host(gpu, &mut copies, &self.counts)?;
+        readback::submit_and_wait(gpu, copies)?;
         let (visible, commands, counts) = (visible.read()?, commands.read()?, counts.read()?);
 
         let mut result = Vec::new();
@@ -499,28 +521,6 @@ pub struct SeenByView {
     pub differ: u32,
 }
 
-fn copy_to_host<T: BufferContents>(
-    gpu: &GpuContext,
-    builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-    from: &Subbuffer<[T]>,
-) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
-    let to = Buffer::new_slice(
-        gpu.memory_allocator.clone(),
-        BufferCreateInfo {
-            usage: BufferUsage::TRANSFER_DST,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_HOST
-                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-            ..Default::default()
-        },
-        from.len(),
-    )?;
-    builder.copy_buffer(CopyBufferInfo::buffers(from.clone(), to.clone()))?;
-    Ok(to)
-}
-
 impl GpuCull {
     /// For frames in `slots` ring slots.
     pub fn new(
@@ -604,7 +604,7 @@ impl GpuCull {
                     let [x, y, z] = plane.normal.into();
                     [x, y, z, plane.distance]
                 }),
-                every_skinned: view.every_skinned.into(),
+                cascade: view.cascade.into(),
                 _pad: [0; 3],
             };
         }
@@ -668,11 +668,11 @@ impl GpuCull {
 
 impl Size {
     /// `visible` is bound for one view alone, at an offset that a storage
-    /// buffer may have: 256 bytes on every device. Two views are what a frame
-    /// with a shadow needs; nothing depends on it, since [`IndirectDraws`]
-    /// knows how many were culled.
+    /// buffer may have: 256 bytes on every device. The camera and each cascade
+    /// are what a frame with a shadow needs; nothing depends on it, since
+    /// [`IndirectDraws`] knows how many were culled.
     const LEAST: Size = Size {
-        views: 2,
+        views: 1 + CASCADES as u32,
         instances: 256,
         meshes: 64,
         blocks: 4,
@@ -874,6 +874,7 @@ mod tests {
                         mesh,
                         rank,
                         last: NO_LAST,
+                        shadows: if rank % 5 == 1 { 0 } else { CASTS_SHADOWS },
                     }
                 })
                 .collect();
@@ -901,6 +902,7 @@ mod tests {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: 0,
             };
             let instances = Buffer::from_iter(
                 gpu.memory_allocator.clone(),
@@ -915,25 +917,12 @@ mod tests {
                 [self.instances.as_slice(), &[spare]].concat(),
             )
             .expect("a buffer");
-            let mut builder = AutoCommandBufferBuilder::primary(
-                gpu.command_buffer_allocator.clone(),
-                gpu.queue.queue_family_index(),
-                CommandBufferUsage::OneTimeSubmit,
-            )
-            .expect("a builder");
+            let mut builder = readback::commands(gpu).expect("a builder");
             let draws = self
                 .cull
                 .record(&mut builder, 0, &instances, &self.meshes, views)
                 .expect("recorded");
-            builder
-                .build()
-                .expect("commands")
-                .execute(gpu.queue.clone())
-                .expect("submitted")
-                .then_signal_fence_and_flush()
-                .expect("flushed")
-                .wait(None)
-                .expect("finished");
+            readback::submit_and_wait(gpu, builder).expect("done");
             let check = CullCheck {
                 instances: self.instances.clone(),
                 hashes: vec![1; self.instances.len()],
@@ -996,12 +985,12 @@ mod tests {
         }
     }
 
-    fn view(far: f32, every_skinned: bool) -> CullView {
+    fn view(far: f32, cascade: bool) -> CullView {
         let projection = Mat4::perspective_rh(1.0, 1.5, 0.1, far);
         let view = Mat4::look_at_rh(Vec3::new(3.0, 5.0, 40.0), Vec3::ZERO, Vec3::Y);
         CullView {
             frustum: Frustum::from_view_projection(projection * view),
-            every_skinned,
+            cascade,
         }
     }
 
@@ -1035,20 +1024,22 @@ mod tests {
         };
         let nothing = CullView {
             frustum: Frustum::from_view_projection(Mat4::from_translation(Vec3::X * 1e5)),
-            every_skinned: false,
+            cascade: false,
         };
         let everything = CullView {
             // Depth from 0 to 1, with the scene around the middle.
             frustum: Frustum::from_view_projection(
                 Mat4::from_translation(Vec3::Z * 0.5) * Mat4::from_scale(Vec3::splat(1e-4)),
             ),
-            every_skinned: false,
+            cascade: false,
         };
         let draws = scene.run(&[nothing, everything]);
         assert!(draws[0].is_empty(), "no command counts");
         let seen: usize = draws[1].iter().map(|(_, instances)| instances.len()).sum();
         assert_eq!(seen, 3000);
     }
+
+    const INSTANCE: DrawInstance = DrawInstance::new(Mat4::IDENTITY);
 
     #[test]
     fn the_list_gives_each_mesh_a_place_and_each_instance_a_rank() {
@@ -1072,7 +1063,7 @@ mod tests {
         let mut list = DrawList::default();
         for round in 0..2 {
             let mut add = |index, mesh| {
-                list.add(None, index, mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+                list.add(None, index, mesh, INSTANCE);
             };
             // Another first one each time, so a place left over would show.
             if round == 1 {
@@ -1121,7 +1112,7 @@ mod tests {
                         entity,
                         palette_len,
                     });
-                    list.add(owner, index, &mesh, Mat4::IDENTITY.to_cols_array_2d(), 0, 0);
+                    list.add(owner, index, &mesh, INSTANCE);
                 }
             }
             let frame = list.finish();
@@ -1146,14 +1137,13 @@ mod tests {
         assert_eq!(last(&[(d, 0, &[2]), (a, 5, &[1, 2])]), [NEW, 1, 2]);
         // Without an owner there is nothing to go by, also right after one.
         for _ in 0..2 {
-            let model = Mat4::IDENTITY.to_cols_array_2d();
             let a = Some(Owner {
                 entity: a,
                 palette_len: 5,
             });
-            list.add(a, 1, &mesh, model, 0, 0);
-            list.add(None, 1, &mesh, model, 0, 0);
-            list.add(None, 1, &mesh, model, 0, 0);
+            list.add(a, 1, &mesh, INSTANCE);
+            list.add(None, 1, &mesh, INSTANCE);
+            list.add(None, 1, &mesh, INSTANCE);
             let last: Vec<_> = list.finish().instances().iter().map(|i| i.last).collect();
             assert_eq!(last[1..], [NEW, NEW]);
         }
@@ -1198,12 +1188,7 @@ mod tests {
             scene.instances.clone(),
         )
         .expect("a buffer");
-        let mut builder = AutoCommandBufferBuilder::primary(
-            gpu.command_buffer_allocator.clone(),
-            gpu.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )
-        .expect("a builder");
+        let mut builder = readback::commands(&gpu).expect("a builder");
         let draws = scene
             .cull
             .record(

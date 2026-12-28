@@ -14,10 +14,15 @@ pub fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// `Some(layer installed)` when this machine can run the client at all.
+/// `Some(layer installed)` when this machine can run the client at all. Where
+/// device tests are required, the layer must be installed too.
 pub fn vulkan_support() -> Option<bool> {
+    use rust_engine::engine::core::load_vulkan_library;
+    use rust_engine::engine::rendering::common::gpu_context::{
+        device_tests_required, skip_device_test,
+    };
     let found = (|| {
-        let library = vulkano::VulkanLibrary::new().ok()?;
+        let library = load_vulkan_library().ok()?;
         let validation = library
             .layer_properties()
             .ok()?
@@ -26,16 +31,13 @@ pub fn vulkan_support() -> Option<bool> {
         instance.enumerate_physical_devices().ok()?.next()?;
         Some(validation)
     })();
-    if std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some() {
-        assert_eq!(
-            found,
-            Some(true),
-            "CRUSTY_REQUIRE_GPU_TESTS is set, so this machine must have a Vulkan device \
-             and the validation layer"
-        );
-    }
-    if found.is_none() {
-        eprintln!("skipping: no Vulkan device on this machine");
+    match found {
+        None => skip_device_test("no Vulkan device on this machine"),
+        Some(false) => assert!(
+            !device_tests_required(),
+            "CRUSTY_REQUIRE_GPU_TESTS is set, but there is no validation layer"
+        ),
+        Some(true) => {}
     }
     found
 }

@@ -655,6 +655,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "claw"
+version = "0.1.0"
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -946,6 +950,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "swash",
+ "vulkan_loader",
  "vulkano",
  "winit",
 ]
@@ -4302,6 +4307,7 @@ dependencies = [
  "arboard",
  "arc-swap",
  "bytemuck",
+ "claw",
  "crossbeam-channel",
  "crusty-gui",
  "curve_asset",
@@ -4313,6 +4319,7 @@ dependencies = [
  "image",
  "inventory",
  "kira",
+ "libloading",
  "log",
  "mint",
  "node_graph_exec",
@@ -4333,6 +4340,7 @@ dependencies = [
  "transform-gizmo",
  "ufbx",
  "uuid",
+ "vulkan_loader",
  "vulkano",
  "vulkano-shaders",
  "windows-sys 0.52.0",
@@ -5801,6 +5809,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3859da4d7b98bec73e68fb65815d47a263819c415c90eed42b80440a02cbce8c"
 dependencies = [
  "xml-rs",
+]
+
+[[package]]
+name = "vulkan_loader"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "vulkano",
 ]
 
 [[package]]

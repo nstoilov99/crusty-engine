@@ -1,6 +1,7 @@
-//! Quality presets: a frame size and the post-processing settings, as a
+//! Quality presets: a frame size and the settings of the renderer, as a
 //! named file in `presets/`.
 
+use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::PostProcessingSettings;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -11,6 +12,7 @@ pub struct QualityPreset {
     /// Size of the rendered frame in pixels.
     pub size: [u32; 2],
     pub post_processing: PostProcessingSettings,
+    pub shadows: ShadowSettings,
 }
 
 impl QualityPreset {
@@ -25,6 +27,8 @@ impl QualityPreset {
         if preset.size.contains(&0) {
             return Err(format!("{}: the size must not be 0", path.display()));
         }
+        let checked = preset.shadows.check();
+        checked.map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(preset)
     }
 }
@@ -43,6 +47,7 @@ mod tests {
             Ok(QualityPreset {
                 size: [1920, 1080],
                 post_processing: PostProcessingSettings::default(),
+                shadows: ShadowSettings::default(),
             })
         );
     }
@@ -55,7 +60,6 @@ mod tests {
         };
         let mut expected = read("floor.ron");
         expected.post_processing.ssao_enabled = true;
-        expected.post_processing.ssao_bias = 0.0005;
         assert_eq!(read("floor_ssao.ron"), expected);
     }
 }

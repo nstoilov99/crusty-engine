@@ -1728,7 +1728,7 @@ fn a_print_reaches_the_log_sink_with_its_tag_fields() {
     );
     let e = entries[0];
     assert_eq!(e.level, node_graph_exec::LogLevel::Info);
-    assert_eq!(e.graph, "graphs/t.graph");
+    assert_eq!(e.asset, "graphs/t.graph");
     assert_eq!(e.entity, "Duck");
     assert_eq!(e.text, "hello");
     assert_eq!(
@@ -1773,7 +1773,7 @@ fn a_refusal_reaches_the_log_sink_as_an_error() {
     let entries: Vec<_> = sink.iter().collect();
     assert_eq!(entries.len(), 1, "reported once, not once per frame");
     assert_eq!(entries[0].level, node_graph_exec::LogLevel::Error);
-    assert_eq!(entries[0].graph, "graphs/missing.graph");
+    assert_eq!(entries[0].asset, "graphs/missing.graph");
     assert!(
         entries[0].text.starts_with("will not run — "),
         "{}",

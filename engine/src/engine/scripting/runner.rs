@@ -37,15 +37,18 @@ use node_graph_exec::{
 /// which instantiates the interpreter against `NoTrace` (see [`super::trace`]).
 #[cfg(feature = "editor")]
 use node_graph_exec::{tick_debug, DEFAULT_BUDGET};
-use node_graph_types::{EventPhase, GraphDoc, GraphRealm, NodeRegistry};
+use node_graph_types::{
+    EventPhase, GraphDoc, GraphRealm, NodeRegistry, PinType, PropValue, SCRIPT_ARG_PREFIX,
+    SCRIPT_NODE_PREFIX,
+};
 
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{EntityGuid, Name, Transform};
+use crate::engine::ecs::components::{name_of, EntityGuid, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::input::subsystem::InputSubsystem;
 
-use super::log_sink::{GraphLogEntry, GraphLogSink};
+use super::log_sink::{flush_logs, GraphLogEntry};
 use super::GraphRunner;
 
 /// The runtime half of a running graph. **Never serialized**: it holds a
@@ -336,9 +339,49 @@ fn compile_asset(
         .collect();
     curves.prefetch(&curve_refs, loader);
 
+    for doc in std::iter::once(&root).chain(docs.values()) {
+        stale_script_input(doc, registry)?;
+    }
     compile_with_curves(&root, content_rel, registry, &docs, curves)
         .map(Arc::new)
         .map_err(|e| e.to_string())
+}
+
+/// A value typed into a script node belongs to a parameter of that name and
+/// type. Once the script changes, it would quietly turn into a zero.
+fn stale_script_input(doc: &GraphDoc, registry: &NodeRegistry) -> Result<(), String> {
+    for node in doc
+        .nodes
+        .iter()
+        .filter(|n| n.type_id.starts_with(SCRIPT_NODE_PREFIX))
+    {
+        let Some(known) = registry.get(&node.type_id) else {
+            continue;
+        };
+        for (slug, value) in &node.properties {
+            let Some(parameter) = slug.strip_prefix(SCRIPT_ARG_PREFIX) else {
+                continue;
+            };
+            let pin = known.inputs.iter().find(|p| p.slug == *slug);
+            let fits = pin.is_some_and(|p| {
+                matches!(
+                    (&p.ty, value),
+                    (PinType::Int, PropValue::Int(_))
+                        | (PinType::Float, PropValue::Float(_))
+                        | (PinType::Bool, PropValue::Bool(_))
+                        | (PinType::Vec3, PropValue::Vec3(_))
+                )
+            });
+            if !fits {
+                return Err(format!(
+                    "the script behind `{}` has changed: its input `{parameter}` is gone or has \
+                     another type; replace the node",
+                    known.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Does this build admit a graph of this realm? The client refuses anything
@@ -465,6 +508,13 @@ impl GraphScriptRunnerSystem {
             loader,
             content_root: content_root.into(),
         }
+    }
+
+    /// Nodes beyond the standard library: the ones scripts offer.
+    #[cfg(feature = "claw")]
+    pub fn with_node(mut self, type_id: &str, node: node_graph_exec::NodeImpl) -> Self {
+        self.impls.insert(type_id, node);
+        self
     }
 }
 
@@ -702,6 +752,7 @@ impl System for GraphScriptRunnerSystem {
         //    effect emitted before it existed.
         let mut spawns: Vec<PendingSpawn> = Vec::new();
         let mut despawns: Vec<hecs::Entity> = Vec::new();
+        let mut calls: Vec<(hecs::Entity, Effect)> = Vec::new();
         for (owner, list) in &effects {
             for effect in list {
                 apply(
@@ -711,6 +762,7 @@ impl System for GraphScriptRunnerSystem {
                     effect,
                     &mut spawns,
                     &mut despawns,
+                    &mut calls,
                     &mut logs,
                 );
             }
@@ -724,10 +776,15 @@ impl System for GraphScriptRunnerSystem {
                 apply_structural(&content_root, world, resources, spawns, despawns);
             });
         }
+        // Last, so that a script on something spawned just now is there.
+        #[cfg(feature = "claw")]
+        if !calls.is_empty() {
+            commands.custom(move |world, resources| call_scripts(world, resources, calls));
+        }
     }
 
     fn name(&self) -> &str {
-        "GraphScriptRunnerSystem"
+        crate::engine::ecs::system_names::GRAPH_SCRIPT_RUNNER
     }
 }
 
@@ -823,6 +880,63 @@ impl GraphScriptRunnerSystem {
     }
 }
 
+fn resolve(world: &hecs::World, owner: hecs::Entity, e: EntityRef) -> Option<hecs::Entity> {
+    match e {
+        EntityRef::SelfEntity => Some(owner),
+        EntityRef::Spawned(a) => world
+            .get::<&GraphRuntime>(owner)
+            .ok()
+            .and_then(|rt| rt.aliases.get(&a).copied()),
+    }
+}
+
+/// Hands a graph's calls to the scripts, which run after it.
+#[cfg(feature = "claw")]
+fn call_scripts(
+    world: &mut hecs::World,
+    resources: &mut Resources,
+    calls: Vec<(hecs::Entity, Effect)>,
+) {
+    use super::claw::{ClawRuntime, ScriptCall};
+    let mut logs = Vec::new();
+    for (owner, effect) in calls {
+        let Effect::CallScript {
+            entity,
+            component,
+            signature,
+            args,
+        } = effect
+        else {
+            continue;
+        };
+        let why = match (
+            resolve(world, owner, entity),
+            resources.get_mut::<ClawRuntime>(),
+        ) {
+            (Some(entity), Some(rt)) => {
+                rt.call(ScriptCall {
+                    entity,
+                    component,
+                    signature,
+                    args,
+                });
+                continue;
+            }
+            (None, _) => "its entity was not spawned",
+            (_, None) => "scripts do not run here",
+        };
+        let graph = world.get::<&GraphRunner>(owner).map(|r| r.graph.clone());
+        let entry = GraphLogEntry::graph(
+            node_graph_exec::LogLevel::Warning,
+            &graph.unwrap_or_default(),
+            &name_of(world, owner),
+            format!("`{component}.{signature}` was not called: {why}"),
+        );
+        entry.emit(&mut logs);
+    }
+    flush_logs(resources, logs);
+}
+
 fn apply(
     world: &hecs::World,
     commands: &mut CommandBuffer,
@@ -830,23 +944,13 @@ fn apply(
     effect: &Effect,
     spawns: &mut Vec<PendingSpawn>,
     despawns: &mut Vec<hecs::Entity>,
+    calls: &mut Vec<(hecs::Entity, Effect)>,
     logs: &mut Vec<GraphLogEntry>,
 ) {
-    let resolve = |world: &hecs::World, e: EntityRef| -> Option<hecs::Entity> {
-        match e {
-            EntityRef::SelfEntity => Some(owner),
-            EntityRef::Spawned(a) => world
-                .get::<&GraphRuntime>(owner)
-                .ok()
-                .and_then(|rt| rt.aliases.get(&a).copied()),
-        }
-    };
+    let resolve = |world: &hecs::World, e: EntityRef| resolve(world, owner, e);
     match effect {
         Effect::Log { level, text } => {
-            let who = world
-                .get::<&Name>(owner)
-                .map(|n| n.0.clone())
-                .unwrap_or_else(|_| format!("{owner:?}"));
+            let who = name_of(world, owner);
             let graph = world
                 .get::<&GraphRunner>(owner)
                 .map(|r| r.graph.clone())
@@ -858,8 +962,11 @@ fn apply(
             // has a terminal and no console, the editor has a console and
             // no terminal, and the line should be readable in whichever
             // one the person is looking at.
+            //
+            // With the level, which `GraphLogEntry::emit` leaves out: a
+            // terminal has no color to show it.
             println!("[graph {graph} on {who}] {level:?}: {text}");
-            logs.push(GraphLogEntry::new(*level, &graph, &who, text.clone()));
+            logs.push(GraphLogEntry::graph(*level, &graph, &who, text.clone()));
         }
         Effect::SetPosition { entity, position } => {
             if let Some(e) = resolve(world, *entity) {
@@ -901,6 +1008,7 @@ fn apply(
                 despawns.push(e);
             }
         }
+        Effect::CallScript { .. } => calls.push((owner, effect.clone())),
         // The core already queued this on the emitting instance
         // (same-entity scope, resolved question 3). Delivering it again
         // here would double-fire it.
@@ -996,19 +1104,6 @@ fn collect_subtree(world: &hecs::World, entity: hecs::Entity, out: &mut Vec<hecs
     }
 }
 
-/// Hand a tick's console lines to the editor. Absent sink = a shipped game,
-/// where the `println!`s are the whole story.
-fn flush_logs(resources: &mut Resources, logs: Vec<GraphLogEntry>) {
-    if logs.is_empty() {
-        return;
-    }
-    if let Some(sink) = resources.get_mut::<GraphLogSink>() {
-        for entry in logs {
-            sink.push(entry);
-        }
-    }
-}
-
 /// Say why an instance will not run, on the console the author is watching.
 /// Not "once" like [`report_once`]: this fires at arm time, and arming only
 /// happens when there is no runtime — so it cannot repeat per frame.
@@ -1023,10 +1118,7 @@ fn report_disabled(
     why: &str,
     logs: &mut Vec<GraphLogEntry>,
 ) {
-    let who = world
-        .get::<&Name>(entity)
-        .map(|n| n.0.clone())
-        .unwrap_or_else(|_| format!("{entity:?}"));
+    let who = name_of(world, entity);
     println!("[graph] {who} will not run — {why}");
     // `why` is already prefixed with the asset path; the sink entry carries it
     // in its own field, so the console line does not say it twice.
@@ -1034,7 +1126,7 @@ fn report_disabled(
         .strip_prefix(graph)
         .map(|r| r.trim_start_matches(':').trim_start())
         .unwrap_or(why);
-    logs.push(GraphLogEntry::new(
+    logs.push(GraphLogEntry::graph(
         node_graph_exec::LogLevel::Error,
         graph,
         &who,
@@ -1053,13 +1145,10 @@ fn report_once(
     if rt.disabled.is_some() {
         return;
     }
-    let who = world
-        .get::<&Name>(entity)
-        .map(|n| n.0.clone())
-        .unwrap_or_else(|_| format!("{entity:?}"));
+    let who = name_of(world, entity);
     let msg = format!("{}: {err}", rt.graph);
     println!("[graph] {who} stopped — {msg}");
-    logs.push(GraphLogEntry::new(
+    logs.push(GraphLogEntry::graph(
         node_graph_exec::LogLevel::Error,
         &rt.graph,
         &who,

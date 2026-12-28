@@ -29,6 +29,7 @@ struct InstanceData {
     uint mesh;
     uint rank;
     uint last;
+    uint shadows;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -36,6 +37,8 @@ layout(set = 0, binding = 2) readonly buffer Instances {
 layout(set = 0, binding = 3) readonly buffer Visible {
     uint visible[];
 };
+
+const uint RECEIVES_SHADOWS = 2;  // `skinning::RECEIVES_SHADOWS`
 
 // The regions of the last frame. An instance's `last` is its place in there.
 const uint NO_LAST = 0xffffffff;
@@ -52,9 +55,10 @@ layout(location = 1) out vec2 frag_uv;
 layout(location = 2) out vec4 frag_world_tangent;
 layout(location = 3) flat out uint frag_material;
 // Where this point is on screen, and where it was in the last frame: pixels from
-// the middle, times `z`.
+// the middle, times `z`. A last `z` of 0: it was nowhere.
 layout(location = 4) out vec3 frag_on_screen;
 layout(location = 5) out vec3 frag_last_on_screen;
+layout(location = 6) flat out float frag_receives_shadows;  // 1 or 0
 
 vec3 on_screen(vec4 clip) {
     return vec3(clip.xy * 0.5 * frame.render_size, clip.w);
@@ -84,13 +88,15 @@ void main() {
     // Pass through UV
     frag_uv = uv;
     frag_material = instances.data[instance].material;
+    bool receives = (instances.data[instance].shadows & RECEIVES_SHADOWS) != 0;
+    frag_receives_shadows = receives ? 1.0 : 0.0;
 
     // Final clip-space position
     gl_Position = frame.clip_from_relative *
         relative_from_model(model, skinned_pos, frame.camera_position);
 
     frag_on_screen = on_screen(gl_Position);
-    frag_last_on_screen = frag_on_screen;
+    frag_last_on_screen = vec3(0.0);
     uint last = instances.data[instance].last;
     if (frame.has_last != 0 && last != NO_LAST) {
         uint last_base = last_instances.data[last].palette_base;

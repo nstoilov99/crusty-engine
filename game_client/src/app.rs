@@ -22,6 +22,7 @@ use rust_engine::engine::ecs::hierarchy::{
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;
@@ -59,7 +60,7 @@ use rust_engine::engine::rendering::pipeline_registry::{
     PipelineId, PipelineRegistry, RebuildResult,
 };
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
@@ -318,6 +319,9 @@ pub struct GraphResolverDocs {
 pub struct EditorUIState {
     /// Crusty dock layout — drives the editor panel layout.
     pub crusty_dock: rust_engine::engine::editor::dock_crusty::CrustyDockLayout,
+    /// Open while the user names a layout.
+    pub save_layout_dialog:
+        Option<rust_engine::engine::editor::layout_menu_crusty::SaveLayoutDialog>,
     pub show_stat_fps: bool,
     pub show_profiler: bool,
     pub profiler_panel: ProfilerPanel,
@@ -364,6 +368,8 @@ pub struct App {
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
     /// What was wrong with the materials in the last frame.
     material_errors: Vec<String>,
+    outdoor_light: render_loop::OutdoorLight,
+    local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
@@ -728,6 +734,11 @@ impl App {
             EnhancedInputSystem::descriptor(),
         );
         schedule.add_system_described(
+            SkyClockSystem,
+            SkyClockSystem::stage(),
+            SkyClockSystem::descriptor(),
+        );
+        schedule.add_system_described(
             AnimationUpdateSystem,
             AnimationUpdateSystem::stage(),
             AnimationUpdateSystem::descriptor(),
@@ -928,7 +939,7 @@ impl App {
             pipelines,
             skinning,
             game_loop: GameLoop::new(),
-            current_debug_view: DebugView::None,
+            current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             camera_distance: 5.0,
             mesh_indices,
             plane_mesh_index,
@@ -1054,6 +1065,7 @@ impl App {
             },
             ui: EditorUIState {
                 crusty_dock,
+                save_layout_dialog: None,
                 show_stat_fps: false,
                 show_profiler: false,
                 profiler_panel,
@@ -1103,6 +1115,8 @@ impl App {
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
+            outdoor_light: Default::default(),
+            local_lights: Default::default(),
             net: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
@@ -1198,10 +1212,7 @@ impl App {
             let mut tabs = Vec::new();
             fw.tree.collect_tabs(&mut tabs);
             for tab in tabs {
-                rust_engine::engine::editor::dock_crusty::redock_tab(
-                    &mut self.editor.ui.crusty_dock.tree,
-                    tab,
-                );
+                self.editor.ui.crusty_dock.redock(tab);
             }
         }
         #[cfg(feature = "editor")]
@@ -1770,8 +1781,9 @@ impl App {
                 self.editor.ui.crusty_dock.toggle_full_size(document);
             }
             EditorAction::ResetLayoutToDefault => {
-                self.editor.ui.crusty_dock.reset();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset(document);
+                self.layout_changed();
                 self.editor
                     .console
                     .messages
@@ -2709,7 +2721,19 @@ impl App {
             &mut self.core.draw_list,
             self.core.output.captures(self.core.frame_number),
         )?;
-        let light_data = render_loop::prepare_light_data(self.core.game_world.hecs());
+        let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
+        // Here and not after the interface: what that adds has no transform yet.
+        let (local_lights, warning) = self.local_lights.gather(
+            self.core.game_world.hecs(),
+            transform_cache,
+            self.editor.viewport.camera.position,
+        );
+        if let Some(message) = warning {
+            self.editor
+                .console
+                .messages
+                .push(LogMessage::warning(message));
+        }
 
         {
             let tc = self
@@ -2843,11 +2867,14 @@ impl App {
             self.core.frame_number,
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
+        packet.sky = sky;
+        packet.palette = Some(prepared.palette);
+        packet.cull_check = prepared.cull_check;
+        packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();
         }
-        packet.palette = Some(prepared.palette);
-        packet.cull_check = prepared.cull_check;
+        packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
         let physics_ref = self
@@ -2916,12 +2943,24 @@ impl App {
         } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
-        let crusty_toolbar_rect = CRect::from_min_max(
+        // The document tabs, over everything that belongs to the open one.
+        // Not while a tab is carried: the strip it left empty keeps its place,
+        // which would go to a document docked beside it.
+        if self.crusty_dock_drag.is_none() {
+            self.editor.ui.crusty_dock.settle();
+        }
+        let crusty_strip_rect = CRect::from_min_max(
             CPos2::new(0.0, crusty_menu_bar_rect.max.y),
             CPos2::new(
                 screen_w,
-                crusty_menu_bar_rect.max.y
-                    + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
+                crusty_menu_bar_rect.max.y + self.editor.ui.crusty_dock.strip_height(),
+            ),
+        );
+        let crusty_toolbar_rect = CRect::from_min_max(
+            CPos2::new(0.0, crusty_strip_rect.max.y),
+            CPos2::new(
+                screen_w,
+                crusty_strip_rect.max.y + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
             ),
         );
         let crusty_status_bar_rect = CRect::from_min_max(
@@ -2996,14 +3035,32 @@ impl App {
                 }
             }
             MenuAction::ResetLayout => {
-                self.editor.ui.crusty_dock.reset();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset(document);
+                self.layout_changed();
                 println!("Layout reset to default");
             }
             MenuAction::ResetAllLayouts => {
-                self.editor.ui.crusty_dock.reset_all();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset_all(document);
+                self.layout_changed();
                 println!("All layouts reset to default");
+            }
+            MenuAction::ChooseLayout(layout) => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.choose_layout(layout, document);
+                self.layout_changed();
+            }
+            MenuAction::SaveLayoutAs => {
+                use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutDialog;
+                let ui = &mut self.editor.ui;
+                let current = ui.crusty_dock.current_layout();
+                ui.save_layout_dialog = Some(SaveLayoutDialog::new(&current));
+            }
+            MenuAction::DeleteLayout(name) => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.delete_layout(&name, document);
+                self.layout_changed();
             }
             MenuAction::Play => self.enter_play_mode(),
             MenuAction::Pause => self.pause_play_mode(),
@@ -3790,6 +3847,7 @@ impl App {
         let mut crusty_close_tab: Option<String> = None;
         let mut crusty_ctx_close: Vec<String> = Vec::new();
         let mut crusty_docked = false;
+        let mut layout_saved = false;
         let mut crusty_float_drag: Option<(winit::window::WindowId, bool)> = None;
         let mut crusty_dialog_actions = Vec::new();
         let mut crusty_import_action = ImportDialogAction::None;
@@ -4132,6 +4190,7 @@ impl App {
                 .core
                 .plugin_set
                 .is_active(rust_engine::engine::plugins::GRAPH_SCRIPTING_ID);
+            let claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
             let gameplay_disabled = !self
                 .core
                 .plugin_set
@@ -4206,6 +4265,8 @@ impl App {
             let import_dialog = &mut self.editor.scene.import_dialog;
             let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
+            let save_layout_dialog = &mut self.editor.ui.save_layout_dialog;
+            let mut save_layout_answer = None;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let full_size = crusty_dock.is_full_size();
@@ -4318,7 +4379,9 @@ impl App {
                         .titles(&titles)
                         .show_close_buttons(true)
                         .min_tab_width(120.0)
-                        .tab_bar_height(30.0)
+                        .tab_bar_height(dock_crusty::TAB_BAR_H)
+                        .strip(crusty_strip_rect)
+                        .can_join(&dock_crusty::can_join)
                         .dirty_tabs(&dirty_tabs, theme.palette.status.warning)
                         .min_panel_width(&dock_crusty::min_panel_width)
                         .external_drag(ext)
@@ -4363,6 +4426,7 @@ impl App {
                                         world_object: world_object_info.as_ref(),
                                         physics_inactive,
                                         scripting_inactive,
+                                        claw_inactive,
                                         scene: scene_settings,
                                     },
                                 ),
@@ -4656,13 +4720,9 @@ impl App {
                             }
                         });
 
-                // "+" new-scene button after the viewport tab strip (same
-                // deferred path as the crusty menu's New Scene).
-                if let Some(slot) = resp
-                    .tab_bar_slots
-                    .iter()
-                    .find(|s| dock_crusty::is_scene_id(&s.anchor))
-                {
+                // "+" new-scene button after the document tabs (same deferred
+                // path as the crusty menu's New Scene).
+                if let Some(slot) = resp.tab_bar_slots.iter().find(|s| s.strip) {
                     if dock_crusty::new_tab_button(ui, slot) {
                         crusty_menu_action = MenuAction::NewScene;
                     }
@@ -4671,13 +4731,17 @@ impl App {
                 // Button at the right end of every tab bar: hides that leaf's
                 // strip (the corner triangle restores it).
                 for slot in &resp.tab_bar_slots {
-                    if crusty_dock.bottom_tabs().contains(&slot.anchor) {
+                    // The strip without tabs has none to hide.
+                    let Some(anchor) = &slot.anchor else {
+                        continue;
+                    };
+                    if crusty_dock.bottom_tabs().contains(anchor) {
                         let key = bottom_panel_key.as_deref();
                         if dock_crusty::hide_panel_button(ui, slot, key) {
                             crusty_dock.toggle_bottom_panel();
                         }
                     } else if dock_crusty::hide_tabs_button(ui, slot) {
-                        crusty_dock.tree.set_tabs_hidden(&slot.anchor, true);
+                        crusty_dock.tree.set_tabs_hidden(anchor, true);
                     }
                 }
 
@@ -4703,7 +4767,7 @@ impl App {
                     if let Some(tab) = dock_drag.take() {
                         if dock_crusty::is_scene_id(&tab) {
                             // Viewports render only in the main window.
-                            crusty_dock.tree.add_tab(tab);
+                            crusty_dock.redock(tab);
                         } else if headless {
                             // A float is an OS window, and there is none to
                             // make: say so, where the next step would only
@@ -4712,7 +4776,7 @@ impl App {
                                 "tab '{tab}' was dropped outside every dock target; \
                                  a headless run has no float windows"
                             ));
-                            crusty_dock.tree.add_tab(tab);
+                            crusty_dock.redock(tab);
                         } else {
                             pending_floats.push(
                                 rust_engine::engine::editor::crusty_window::CrustyWindowRequest {
@@ -4749,6 +4813,10 @@ impl App {
                 if let Some(dlg) = save_as_dialog.as_mut() {
                     save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
                 }
+                if let Some(dialog) = save_layout_dialog.as_mut() {
+                    use rust_engine::engine::editor::layout_menu_crusty::save_layout_panel;
+                    save_layout_answer = save_layout_panel(ui, dialog, crusty_dock);
+                }
                 // After the other dialogs, so that a question about closing the
                 // editor is not hidden behind the one that is open.
                 crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
@@ -4783,8 +4851,17 @@ impl App {
                     ui.ctx_mut().drop_absent_focus();
                 }
             });
+            if let Some(answer) = save_layout_answer {
+                use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutAnswer;
+                *save_layout_dialog = None;
+                self.crusty_gui.context_mut().clear_focus();
+                if let SaveLayoutAnswer::Save(name) = answer {
+                    layout_saved = crusty_dock.save_layout_as(&name).is_ok();
+                }
+            }
             if save_as_cancel {
                 *save_as_dialog = None;
+                self.crusty_gui.context_mut().clear_focus();
                 self.editor.scene.close_after_save = None;
             }
             // Ticket 06: land the preview strips' parameter edits on their
@@ -4806,6 +4883,9 @@ impl App {
             self.core.game_world.camera_cut();
         }
         self.mark_panel_edits_unsaved();
+        if layout_saved {
+            self.write_layout();
+        }
 
         // Subgraph node double-clicked in a docked graph → open its doc (P6).
         if let Some(style) = graph_style_request {
@@ -5296,7 +5376,7 @@ impl App {
             Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
             _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
             _ => {
-                self.editor.ui.crusty_dock.tree.close_tab(tab);
+                self.editor.ui.crusty_dock.close_tab(tab);
             }
         }
     }
@@ -6327,10 +6407,7 @@ impl App {
                 Ok(w) => Arc::new(w),
                 Err(e) => {
                     eprintln!("Failed to create float window: {e}");
-                    rust_engine::engine::editor::dock_crusty::redock_tab(
-                        &mut self.editor.ui.crusty_dock.tree,
-                        req.tab,
-                    );
+                    self.editor.ui.crusty_dock.redock(req.tab);
                     // A tab re-entering the dock re-arms the scan; its
                     // document normally survives the round trip, but this
                     // costs one boolean and closes the gap either way.
@@ -6352,10 +6429,7 @@ impl App {
                 }
                 Err(e) => {
                     eprintln!("Failed to init float window: {e}");
-                    rust_engine::engine::editor::dock_crusty::redock_tab(
-                        &mut self.editor.ui.crusty_dock.tree,
-                        req.tab,
-                    );
+                    self.editor.ui.crusty_dock.redock(req.tab);
                     self.pending_hydration = true;
                 }
             }
@@ -6426,6 +6500,7 @@ impl App {
             collision: cooked_collision,
         };
         let (world, world_resources) = core.game_world.world_and_resources_mut();
+        let float_claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
         let plugin_set = &mut core.plugin_set;
         let float_scripting_inactive =
             !plugin_set.is_active(rust_engine::engine::plugins::GRAPH_SCRIPTING_ID);
@@ -6682,6 +6757,7 @@ impl App {
                                 world_object: world_object_info.as_ref(),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
+                                claw_inactive: float_claw_inactive,
                                 scene: scene_settings,
                             },
                         ),
@@ -7362,6 +7438,30 @@ impl App {
                 .console
                 .messages
                 .push(LogMessage::error(format!("Cook Collision failed: {error}"))),
+        }
+    }
+
+    /// After another layout: a panel that is in a window of its own stays there
+    /// and is not docked as well.
+    #[cfg(feature = "editor")]
+    fn layout_changed(&mut self) {
+        let mut floating = Vec::new();
+        for window in self.crusty_floats.values() {
+            window.tree.collect_tabs(&mut floating);
+        }
+        for tab in floating {
+            self.editor.ui.crusty_dock.close_tab(&tab);
+        }
+        self.write_layout();
+    }
+
+    /// Write the layout file, so that a choice in the layout menu is there
+    /// after a crash too.
+    #[cfg(feature = "editor")]
+    fn write_layout(&mut self) {
+        if let Err(error) = self.editor.ui.crusty_dock.save_to_default() {
+            let text = format!("The layout was not saved: {error}");
+            self.editor.console.messages.push(LogMessage::error(text));
         }
     }
 
@@ -8600,7 +8700,11 @@ impl App {
             input_manager.set_use_raw_mouse(false);
         }
 
-        if !gui_result.wants_keyboard && self.play_mode() == PlayMode::Edit {
+        // Other panels have number keys of their own, such as the curve editor.
+        if !gui_result.wants_keyboard
+            && self.play_mode() == PlayMode::Edit
+            && self.editor.viewport.hovered
+        {
             input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
         }
 

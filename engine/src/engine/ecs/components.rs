@@ -78,10 +78,10 @@ pub struct MeshRenderer {
     /// Whether this mesh is rendered
     #[serde(default = "default_true")]
     pub visible: bool,
-    /// Whether this mesh casts shadows (when shadow mapping is active)
+    /// Whether this mesh casts a shadow, when the sun does (`DirectionalLight::shadow_enabled`)
     #[serde(default = "default_true")]
     pub cast_shadows: bool,
-    /// Whether this mesh receives shadows from other objects
+    /// Whether shadows show on this mesh, its own among them
     #[serde(default = "default_true")]
     pub receive_shadows: bool,
     /// Per-instance base color factor override (RGBA).
@@ -201,9 +201,10 @@ pub struct DirectionalLight {
     /// Enable shadow mapping for this light
     #[serde(default)]
     pub shadow_enabled: bool,
-    /// Shadow bias to prevent shadow acne artifacts
-    #[serde(default = "default_shadow_bias")]
-    pub shadow_bias: f32,
+    /// How far off its surface a point's shadow is looked up, so that the surface
+    /// does not shade itself. In texels of the shadow map.
+    #[serde(default = "default_shadow_normal_offset")]
+    pub shadow_normal_offset: f32,
 }
 
 impl Default for DirectionalLight {
@@ -213,21 +214,24 @@ impl Default for DirectionalLight {
             color: Vec3::ONE,
             intensity: 1.0,
             shadow_enabled: false,
-            shadow_bias: default_shadow_bias(),
+            shadow_normal_offset: default_shadow_normal_offset(),
         }
     }
 }
 
-/// Light attenuation falloff model
+/// How a light fades with the distance `d`, as a share `x` of its radius. All of
+/// them end at exactly zero there. The numbers are the `FALLOFF_*` of
+/// `lighting.frag`, which gets them as they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[repr(u32)]
 pub enum LightFalloff {
-    /// Light fades linearly with distance
-    Linear,
-    /// Physically-based quadratic falloff
+    /// `1 - x`
+    Linear = 0,
+    /// `(1 - x)²`
     #[default]
-    Quadratic,
-    /// Realistic inverse-square law
-    InverseSquare,
+    Quadratic = 1,
+    /// `1 / (d² + 1)`, like real light but finite at the lamp; `(1 - x⁴)²` ends it.
+    InverseSquare = 2,
 }
 
 /// Point light component
@@ -237,7 +241,8 @@ pub struct PointLight {
     pub color: Vec3,
     pub intensity: f32,
     pub radius: f32,
-    /// Enable shadow mapping for this light
+    /// Not read yet and not shown in the Inspector; kept so scene files keep
+    /// their value until point-light shadows land.
     #[serde(default)]
     pub shadow_enabled: bool,
     /// Attenuation falloff model
@@ -253,6 +258,80 @@ impl Default for PointLight {
             radius: 10.0,
             shadow_enabled: false,
             falloff: LightFalloff::default(),
+        }
+    }
+}
+
+/// Spot light component. It shines along the entity's forward axis (+X).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotLight {
+    #[serde(with = "vec3_serde")]
+    pub color: Vec3,
+    pub intensity: f32,
+    /// How far it reaches, in metres.
+    pub radius: f32,
+    /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
+    /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
+    /// keeps the rule, but a scene file or game code need not, so a reader clamps.
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+    /// Attenuation falloff model
+    pub falloff: LightFalloff,
+}
+
+impl Default for SpotLight {
+    fn default() -> Self {
+        Self {
+            color: Vec3::ONE,
+            intensity: 1.0,
+            radius: 10.0,
+            inner_angle: 30.0,
+            outer_angle: 45.0,
+            falloff: LightFalloff::default(),
+        }
+    }
+}
+
+/// The sky of a scene, and the time of day. A scene has one at most; without any it has
+/// neither.
+///
+/// The hour then decides the sun's direction and the colour of all light outdoors. The
+/// scene's [`DirectionalLight`] keeps its colour and intensity, which are what the sun
+/// has when it is high in the default sky, and its shadows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sky {
+    /// 0..24. The sun rises at 6 and sets at 18, all year.
+    pub hour: f32,
+    /// How many real minutes a day lasts in Play. At 0 the hour stands still.
+    pub day_minutes: f32,
+    /// How far from straight up the sun is at noon, in degrees.
+    pub tilt: f32,
+    /// How much air there is, 1 on Earth: more makes the day bluer and the evening redder.
+    pub air: f32,
+    /// How much haze, 1 on a clear day: more makes the horizon and the sun's side whiter.
+    pub haze: f32,
+    /// How thick the fog is, by the kilometre: at 1, about a third (1/e) of what is a
+    /// kilometre away is left to see. 0 is none.
+    pub fog: f32,
+    /// Up to this height (Z) it is that thick.
+    pub fog_base: f32,
+    /// Over this many metres above the base about a third (1/e) of it is left.
+    pub fog_falloff: f32,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            hour: 12.0,
+            day_minutes: 0.0,
+            tilt: 30.0,
+            air: 1.0,
+            haze: 1.0,
+            fog: 0.0,
+            fog_base: 0.0,
+            fog_falloff: 100.0,
         }
     }
 }
@@ -277,8 +356,8 @@ fn default_clear_color() -> [f32; 3] {
     [0.1, 0.1, 0.15]
 }
 
-fn default_shadow_bias() -> f32 {
-    0.005
+fn default_shadow_normal_offset() -> f32 {
+    4.0
 }
 
 /// Spawn shape for particle emitters (Z-up game space)
@@ -622,9 +701,17 @@ impl Name {
     }
 }
 
+/// The entity's `Name`, or its debug id.
+pub fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
+    match world.get::<&Name>(entity) {
+        Ok(n) => n.0.clone(),
+        Err(_) => format!("{entity:?}"),
+    }
+}
+
 /// Globally unique identifier for entities.
 /// Survives serialization round-trips and is used for snapshot restore.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct EntityGuid(pub uuid::Uuid);
 
 impl EntityGuid {

@@ -76,6 +76,16 @@ pub enum Effect {
     DestroyEntity {
         entity: EntityRef,
     },
+    /// Call a `[Node]` function of the script on `entity`.
+    CallScript {
+        entity: EntityRef,
+        component: String,
+        /// The name with its parameter types, `Lock(bool)`: a graph compiled
+        /// against an older one then finds nothing, instead of passing wrong
+        /// values.
+        signature: String,
+        args: Vec<Value>,
+    },
     /// A custom event. **The core has already queued this on the emitting
     /// instance** (same-entity scope, resolved question 3); the effect is in
     /// the stream so the console and the P7 trace can see it. A runner must

@@ -187,6 +187,9 @@ let sun = DirectionalLight {
 };
 ```
 
+With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is highest at
+12, leaning towards -X, and sets at -Y at 18.
+
 ### The Scene's Depth Is Reversed (M14.2)
 
 - **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass
@@ -218,13 +221,55 @@ let sun = DirectionalLight {
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
 - **Depth 0 means that nothing was drawn.** Ask for it before using the position,
   which is at the far plane or at infinity there.
-- **The shadow box moves in whole texels** of a grid anchored at the world's
-  origin (`shadow_from_relative`), so the shadows of still things do not swim
-  when the camera moves. Two images compare only when their offset is a whole
-  number of texels along the light's axes, as in `reference_ssao_4km`.
+- **Compare distances in metres, not stored depth.** A step of stored depth is a
+  millimetre near the camera and metres far away, so no single bias fits.
+  `dot(ahead, relative_position(…))` in `ssao.frag` is the distance along the view.
+- **A floor seen at a low angle is metres nearer in the next pixel.** A bias along
+  the view cannot tell that from a step, so SSAO asks how far something rises out of
+  the plane through the pixel. That plane has the normal map's direction: a map that
+  tilts it by 20° or more darkens a flat surface as much as a contact does.
+- **The sun's shadow has four cascades** (`shadow::cascades_around`): cubes around the
+  camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
+  takes the smallest cube that holds it and fades into the next over 128 texels
+  (`shadow_cascades.glsl`). The sizes are in the quality preset. The debug view
+  `cascades` colours them.
+- **No `textureGrad` in a pass over the whole picture.** 25 of them for each pixel
+  took 1.4 ms on the RTX 5080, and 16 plain `texture` reads take 0.013 ms for the
+  same shadow. Lavapipe does not show it: measure on a real GPU.
+- **A cube moves in whole texels** of a grid anchored at the world's origin, across
+  the light and along it, so the shadows of still things do not swim when the
+  camera moves. Two images compare only when their offset is a whole number of texels
+  along all three axes of the light. By default a texel is three of the cascade
+  before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
+  1 mm along the light, a twentieth of the smallest texel, and closer across it.
+- **A caster more than 1,000 m past a cube towards the sun casts no shadow**
+  (`shadow::CASTER_REACH`).
+- **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
+  instances. The cull leaves out of a cascade what does not cast; what does not
+  receive writes 0 to the blue of the material target, and the lighting skips the
+  shadow there. An object that does not receive shows no shadow of its own either.
+- **`shadow_normal_offset` counts in texels.** The shadow is looked up that far off
+  the surface, times the sine of the angle between its normal and the sun; the
+  rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
+  shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
+  where the sun is low.
+- **Two known faults of that offset.** At the foot of a lit wall the filter reaches
+  into the wall, so the floor gets about a quarter less sun within 4 texels. And the
+  normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
+  high sun, a flat floor loses about a tenth of it.
+- **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
+  shader's own function about a list of points, without pixels.
+- **Every light ends at exactly zero** at its radius, and a spot light at its outer angle.
+  Leaving out a light that does not reach a pixel must change nothing; a new falloff
+  has to keep that. The test in `deferred_renderer/tests/local_lights.rs` has its own copy of
+  the formula.
+- **The order of the lights is part of the picture:** their sum is rounded. It follows
+  the entities and not the camera.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
-  `vulkano_shaders` generates from it, so there is no second copy.
+  `vulkano_shaders` generates from it, so there is no second copy. A pass that
+  reads the lights and their clusters too includes `local_lights.glsl` after it.
+  `FrameSetRing::sets` fills in what the pass's layout has.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
@@ -342,9 +387,12 @@ Gotchas:
   there. Every default tree has exactly one marker (test-pinned); a stored tree that lost its
   marker falls back to `default_tree`. A marker that leaks into the live tree is stripped on load.
 - **Gather rule.** Document tabs (`viewport:*`, `graph:*`, `curve:*`, `blendspace:*`, `mesh:*`,
-  `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one elsewhere works until the next
+  `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one beside another works until the next
   swap, which gathers every document back into the incoming profile's strip (strip order, then
   strays in traversal order). Side panels stay in whichever profile tree they were docked in.
+- **Documents and side panels never share a leaf.** `can_join` keeps a carried tab off the tab bars
+  and the `center` target of the other kind; it can still be docked beside them. `settle`, called
+  each frame before the dock is laid out and on load, takes apart a leaf from an older file.
 - **Full size hides the other panels, it does not close them.** `DockState::maximized` leaves the
   tree as it is and draws one leaf over all of it, so "is it in the tree" is not "is it on screen":
   ask `is_tab_showing`. Opening a panel that is hidden brings the layout back. It is not saved.
@@ -360,13 +408,21 @@ Gotchas:
   that reads keys takes a `has_keys` from it. A float window holds one panel, which always has them.
 - **Layout file v1 → v2.** `editor_layout_crusty.ron` gained `version`, `active` and `profiles`
   (inactive profiles only — `profiles` never contains `active`). `tree`/`state` stay the active
-  profile's live copy. A v1 file (no `version`) loads as the `Scene` profile verbatim and is
+  profile's live copy. A v1 file (no `version`) loads as the `Scene` profile as it is and is
   rewritten as v2 on the next save. View ▸ Reset Layout resets the active profile only; Reset All
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
-- **The bottom panel is a heuristic too.** `bottom_leaf` picks the leaf with the most of
-  Assets, Console and Profiler, and never one that also holds a document. Ctrl+Space
+- **A layout is chosen for a kind of document.** `chosen` has the `LayoutName` of a profile, and none
+  means its default (`ReadyLayout::of`). `choose_layout` puts the live tree in `shelved` under the
+  layout it leaves, so each layout is found as it was left; Reset Layout goes back to how it came or
+  was saved (`own`). Every change of the live tree, of profile or of layout, goes through
+  `exchange_tree`, which moves the documents over. `chosen`, `own` and `shelved` are optional in the
+  file, so it is still v2. The host passes `focused_document`, or a click in a side panel before the
+  choice would bring another document to the front, and with it another scene. A panel in a float
+  window is taken out of the new tree (`App::layout_changed`).
+- **The bottom panel is a heuristic.** `bottom_leaf` picks the leaf with the most of
+  Assets, Console and Profiler. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
   keeps its tabs, order and split. `open_tab` on a folded tab unfolds it, and a tab dropped on the
   dock never lands in a folded leaf. So `is_tab_open` (docked) and `is_tab_showing` (in front, not
@@ -388,9 +444,15 @@ Gotchas:
 - **A panel's minimum width beats its stored split.** `dock_crusty::min_panel_width` keeps the
   Inspector and the graph Details at 280 px while their neighbours have room; the stored ratio is
   not changed, so a wider window gives the user's own split back.
-- **The document strip is a heuristic, not an id.** `documents_leaf_index` picks the leaf holding
-  the most document tabs (ties → first in traversal order); `active_document`, `reset` and the
-  swap write-back all use it.
+- **The document strip is the leaf marked `Leaf::strip`**, and `strip_leaf` is only that. It stays in
+  the tree without tabs, so a scene can be carried off and brought back to its place. The search for
+  the leaf with the most documents is in `settle_strip` alone: a strip left without tabs beside a
+  document, or a tree from before there was a mark, gets the mark where the documents are. So close
+  a tab with `CrustyDockLayout::close_tab`, not on the tree: `app.rs` settles every frame, but
+  `close_scene` reads the front document right after the close. `app.rs` does not settle while a tab
+  is carried, or the place it came from would be gone. The row's height is `DockState::strip_height`:
+  0 beside a document with full size, and while its tabs are hidden; then the leaf has the corner
+  triangle, as any leaf.
 - **Profile gate vs preview gate.** `profile_of` uses `GraphDomain::is_animation_family` (machine
   *and* embedded rule graphs get the AnimGraph layout); `anim_preview_body` needs `is_animation`
   (the machine), so a focused rule graph shows the Preview panel with "Not an animation graph".
@@ -896,7 +958,8 @@ pub struct EntityRef {
 - **Run it.** `cargo run -p game_client -- --headless --scene
   scenes/locomotion_demo.scene --frames 120 --capture out --capture-frames
   0,60,119 --validate`; add `--features editor` for the editor. Other flags:
-  `--size WxH` (1280x720), `--dt` (1/60), `--seed` (0). The binary is called
+  `--size WxH` (1280x720), `--dt` (1/60), `--seed` (0), `--debug-view normal`
+  (one target instead of the picture, see *Debug Views*). The binary is called
   `game`. Run it from the repository root: `content/` is found from the
   working directory.
 - **The machine needs two packages** on Ubuntu: `mesa-vulkan-drivers`
@@ -905,9 +968,11 @@ pub struct EntityRef {
 - **A test that skips without a GPU can skip forever.** The two render-thread
   tests asked for `khr_swapchain` on an instance with no surface extension,
   so device creation failed and both printed "skipping" and passed on every
-  machine from the day they were written. `game_client/tests/headless.rs`
-  fails instead of skipping when `CRUSTY_REQUIRE_GPU_TESTS` is set, and the
-  Linux CI job sets it.
+  machine from the day they were written. Every test that needs a device
+  fails instead of skipping when `CRUSTY_REQUIRE_GPU_TESTS` is set, as in the
+  local gate and in CI. `gpu_context::skip_device_test` does that: call it
+  instead of printing "skipping" (`GpuContext::for_tests` does). `crusty-gui`
+  cannot depend on the engine, so `harness_or_skip!` has its own copy.
 - **New wall-clock reads break captures.** Use `utils::clock::now()` and
   `clock::elapsed(t)` for anything a user can see (toasts, fades, hover
   delays); they follow frame time in a headless run. Keep `Instant::now()`
@@ -1194,7 +1259,8 @@ pub struct EntityRef {
 - **Drop targets exist only while a tab is carried:**
   `dock/drop/<first tab of the leaf>/tabs|center|north|south|east|west`,
   for every leaf, though the compass is drawn only in the leaf under the
-  pointer. A target is the part of its button below the leaf's tab bar,
+  pointer. A document strip with no tabs is `dock/drop/strip`, and a leaf the
+  tab may not join has no `tabs` and no `center`. A target is the part of its button below the leaf's tab bar,
   because a release in the tab bar docks as a tab: with the editor's 30 px
   bar, `north` shrinks in a leaf under 186 px tall and is gone at 110 px. The centre of a panel is the
   `center` target: release somewhere else to leave a tab undocked.
@@ -1270,6 +1336,12 @@ pub struct EntityRef {
   failed there with `VUID-VkPresentInfoKHR-pImageIndices-01430`. The helper
   flushes the present before it attaches the fence. No CI job can show
   this: lavapipe does not reject that present.
+- **Load Vulkan through `vulkan_loader::load_vulkan_library`, not
+  `VulkanLibrary::new`.** On the Windows PC with the RTX 5080, 75 of 1,600
+  processes (16 threads each) got `VK_INCOMPLETE` from it, and vulkano 0.35
+  returns that as an error. One more try worked every time, after at most
+  86 ms. Turning the overlay layers off did not help, and why the loader
+  says it is not known (CRU-165).
 - **Under Xvfb the window gets exactly what it asks for.** No window manager
   runs there. `xtask` sets `WINIT_X11_SCALE_FACTOR=1` (the virtual screen
   reports no physical size) and removes `WAYLAND_DISPLAY`, so that a run
@@ -1301,9 +1373,8 @@ pub struct EntityRef {
   elevated. `HKLM\SOFTWARE\Khronos\Vulkan\Drivers` is what it reads there.
 - **The script ends by checking what the engine will find:** lavapipe as
   the only device, the validation layer, and `vulkan-1.dll` in `System32`.
-  It has to. Only `game_client`'s tests fail without a device
-  (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip
-  quietly, and `verify`'s counters match on any device.
+  Otherwise a run on another device could pass: `verify`'s counters match on
+  any.
 - **Do not pass `VULKAN_SDK` to the build.** With it set, `shaderc-sys`
   links the SDK's shader compiler instead of building its own. The script
   exports nothing, and what the installer writes to the machine's
@@ -1380,15 +1451,29 @@ pub struct EntityRef {
   pins the world's hash. Bless `verify` and `bench` again after a change.
 - **The renderer before M14 is the tag `pre-m14`.** Its images and counters were
   in `tests/visual/pre-m14/` until M14 was closed and are in the history.
-- **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
-  compares it with stored depth, where 0.025 is a long way.
-  `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
-  holds SSAO to something: without it 0.4% of the pixels are off by more than
-  2, eight times the tolerance.
 - **Compare record time in one session.** Build the old commit and measure it
   twice beside the new one; the committed baseline is for `bench --check`.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
   lavapipe, most of it shadows. Keep the captured frames few.
+
+## Debug Views (M15.1)
+
+- **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
+  "Render: Debug View …", and `--debug-view <name>` in a headless run show one
+  target instead of the picture. The names are in `DebugView::ALL`.
+- **A byte in the picture is the value times 255,** except in the albedo view, which
+  shows colours. So a capture can be measured (in the editor without the grid, which
+  is drawn over the view). `debug_view.frag` says what each
+  channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
+- **The occlusion view computes occlusion** even when the settings have it off. The
+  lit picture is then not computed at all, so do not take timings with a view on.
+- **Lights per Cluster** goes from black over blue (16), green (32) and red (48) to white
+  (64 and more). The squares are the tiles, the steps along the ground the slices.
+- **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
+  palette commands come from the list), a case in the shader and a key at the same place
+  in `input_handler::DEBUG_VIEW_KEYS`. One of a new target also needs that target in
+  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph. The
+  shader has the frame's uniforms and lights in set 1.
 
 ## Build Directory Gotchas (M12.2)
 
@@ -1696,7 +1781,7 @@ for entity in entities {
 
 // GOOD: put every instance in the frame's list. The GPU culls it and draws all
 // that shares a vertex and index block with one call (`3d/gpu_cull.rs`).
-draws.add(mesh_index, mesh, model, palette_base, material);
+draws.add(owner, mesh_index, mesh, instance);
 ```
 
 ## Common Errors and Fixes

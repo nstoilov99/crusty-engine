@@ -14,11 +14,12 @@ Read this before designing or changing an editor surface. Visual style
 
 | Surface | Reference | Pattern to copy |
 |---|---|---|
-| Docking and layout | Unreal | A saved layout per asset-editor type |
+| Docking and layout | Unreal | A saved layout per asset-editor type; ready-made layouts and the user's own in one menu |
 | Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values |
 | Content browser | Unreal | Sources tree on the left, tiles with an asset-type colour strip, type-filter chips |
 | Outliner (Hierarchy) | Unreal | Filterable tree with folders, visibility and lock columns, prefab-instance badges |
 | Viewport and gizmos | Unreal | W / E / R modes, world/local toggle, a snapping bar inside the viewport, right-mouse fly; the tools float on the picture instead of taking a strip above it; the compass is clicked as in Unity |
+| Document tabs | Unreal | One row across the window, over everything that belongs to the open document; side panels keep their own tab bars |
 | Main toolbar | Unreal | One strip for the whole editor: Add on the left, then the play controls; an added entity lands where the camera looks and is selected |
 | Play controls | Unreal | One joined group of icons, names and keys in the tooltips, a play-mode dropdown at its end, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
 | Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property |
@@ -56,7 +57,7 @@ when you start work on a surface.
 
 | Surface | Verified today | Roadmap |
 |---|---|---|
-| Docking and layout | Per-document layout profiles exist; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides | none |
+| Docking and layout | Per-document layout profiles exist, under one row of document tabs; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides; a layout menu with five ready-made layouts and the user's own | none |
 | Details panel | Has a filter box; sections are hand-coded and edits bypass undo | M18.2 |
 | Content browser | Folder tree, thumbnails and a type filter exist | M18 |
 | Outliner | Not checked | M18 |

@@ -1,18 +1,22 @@
 pub mod bloom_pass;
 pub mod composite_pass;
+pub mod debug_view_pass;
 pub mod deferred_renderer;
 pub mod frame_uniforms;
 pub mod gbuffer;
 pub mod geometry_pass;
 pub mod grid_pass;
+pub mod light_clusters;
 pub mod lighting_pass;
 pub mod luminance_pass;
 pub mod pass;
 pub mod pass_pipeline;
 pub mod plankton;
 pub mod shadow_pass;
+pub mod sky_pass;
 pub mod ssao_pass;
 
+pub use debug_view_pass::DebugView;
 pub use deferred_renderer::*;
 pub use gbuffer::*;
 pub use geometry_pass::*;

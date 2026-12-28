@@ -9,8 +9,10 @@ use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
+    CullCheck, DebugView, DrawnMesh, DrawnSky, LocalLight, MaterialTable, PostProcessingSettings,
+    SceneLight, SkinnedPaletteFrame,
 };
 use std::sync::Arc;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
@@ -87,16 +89,27 @@ pub struct FramePacket {
     /// culled nor sorted: the GPU picks what each view draws.
     pub meshes: Vec<DrawnMesh>,
     /// Asks a headless frame to hold the GPU's culling against the CPU's, and
-    /// to count what the views see.
+    /// to count what the views see. The light clusters are checked with it.
     pub cull_check: Option<CullCheck>,
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,
     pub light_data: SceneLight,
+    /// `None` when the scene has no sky.
+    pub sky: Option<DrawnSky>,
+    /// Point and spot lights: at most
+    /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS),
+    /// the nearest to the camera.
+    pub local_lights: Vec<LocalLight>,
+    /// Every pixel goes through all of them, not only through those of its cluster. Slow:
+    /// what the clusters are compared with.
+    pub every_light: bool,
     pub camera: CameraView,
     wireframe: bool,
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
     pub post_processing: PostProcessingSettings,
+    pub shadows: ShadowSettings,
+    pub debug_view: DebugView,
     pub plankton_emitters: Vec<PlanktonEmitterFrameData>,
 
     /// This frame's regions of the palette and instance rings, and its slot.
@@ -243,11 +256,16 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            sky: None,
+            local_lights: Vec::new(),
+            every_light: false,
             camera,
             wireframe: false,
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
+            shadows: ShadowSettings::default(),
+            debug_view: DebugView::None,
             plankton_emitters,
             palette: None,
             #[cfg(any(feature = "editor", feature = "hud"))]
@@ -290,11 +308,16 @@ impl FramePacket {
             cull_check: None,
             materials,
             light_data,
+            sky: None,
+            local_lights: Vec::new(),
+            every_light: false,
             camera,
             wireframe: false,
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
+            shadows: ShadowSettings::default(),
+            debug_view: DebugView::None,
             plankton_emitters,
             palette: None,
             crusty_paint: None,
@@ -314,13 +337,17 @@ impl FramePacket {
         self.wireframe
     }
 
-    /// Draw the meshes as plain lines: no light and no effect changes them.
+    /// Draw the meshes as plain lines: no light and no effect changes them. For a packet
+    /// that has all its lights: it takes them away.
     #[cfg(feature = "editor")]
     pub fn show_wireframe(&mut self) {
         self.wireframe = true;
         self.light_data.directional_light_intensity = 0.0;
-        self.light_data.ambient_intensity = 0.0;
+        self.light_data.ambient_above = [0.0; 3];
+        self.light_data.ambient_below = [0.0; 3];
         self.light_data.shadow_enabled = 0.0;
+        self.sky = None;
+        self.local_lights.clear();
         self.post_processing = PostProcessingSettings {
             bloom_enabled: false,
             ssao_enabled: false,

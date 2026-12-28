@@ -2,25 +2,28 @@
 //!
 //! Prepares mesh and light data for the render thread.
 
+use glam::Vec3;
 use hecs::World;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{
-    EditorVisibility, EntityGuid, ParticleEffect, SpawnShape,
+    EditorVisibility, EntityGuid, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight,
 };
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::{lights, sky};
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, MaterialStore, Owner, SceneLight, SkinnedPaletteFrame,
-    SkinningBackend,
+    Atmosphere, CullCheck, DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore,
+    Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
+use std::sync::Arc;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
 /// runs every frame — without the seen-set a single broken path would spam
@@ -127,7 +130,7 @@ pub fn prepare_mesh_data(
                 continue;
             };
 
-        let model = transform_cache.get_world(entity).to_cols_array_2d();
+        let model = transform_cache.get_world(entity);
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
@@ -183,7 +186,14 @@ pub fn prepare_mesh_data(
                     entity,
                     palette_len,
                 });
-                draw_list.add(owner, mesh_idx, gpu_mesh, model, palette_base, material);
+                let instance = DrawInstance {
+                    model,
+                    palette_base,
+                    material,
+                    casts_shadows: mesh_renderer.cast_shadows,
+                    receives_shadows: mesh_renderer.receive_shadows,
+                };
+                draw_list.add(owner, mesh_idx, gpu_mesh, instance);
             }
         }
     }
@@ -215,32 +225,137 @@ fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
     splitmix64(splitmix64(hash) ^ submesh as u64)
 }
 
-/// The scene's light from the ECS world
-pub fn prepare_light_data(world: &World) -> SceneLight {
-    rust_engine::profile_scope!("prepare_light_data");
+/// The sun and the light from everywhere, of a frame. Keeps what of a sky takes long
+/// to work out, until that changes.
+#[derive(Default)]
+pub struct OutdoorLight {
+    last: Option<(Sky, Vec3, DrawnSky)>,
+}
 
-    let mut light_data = SceneLight {
-        shadow_bias: 0.005,
-        directional_light_dir: [1.0, 0.0, -1.0],
-        shadow_enabled: 0.0,
-        directional_light_color: [1.0, 1.0, 1.0],
-        directional_light_intensity: 1.0,
-        ambient_color: [0.1, 0.1, 0.15],
-        ambient_intensity: 0.3,
-    };
+impl OutdoorLight {
+    /// The scene's light from the ECS world.
+    pub fn prepare(&mut self, world: &World) -> (SceneLight, Option<DrawnSky>) {
+        rust_engine::profile_scope!("OutdoorLight::prepare");
 
-    if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
-        // Not `normalize`, which rounds differently: the goldens are exact.
-        let direction = dir_light.direction / dir_light.direction.length();
-        light_data.directional_light_dir = [direction.x, direction.y, direction.z];
-        light_data.directional_light_color =
-            [dir_light.color.x, dir_light.color.y, dir_light.color.z];
-        light_data.directional_light_intensity = dir_light.intensity;
-        light_data.shadow_bias = dir_light.shadow_bias;
-        light_data.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
+        let ambient = [0.1 * 0.3, 0.1 * 0.3, 0.15 * 0.3];
+        let mut scene = SceneLight {
+            shadow_normal_offset: EcsDirectionalLight::default().shadow_normal_offset,
+            directional_light_dir: [1.0, 0.0, -1.0],
+            shadow_enabled: 0.0,
+            directional_light_color: [1.0, 1.0, 1.0],
+            directional_light_intensity: 1.0,
+            ambient_above: ambient,
+            ambient_below: ambient,
+        };
+
+        if let Some(dir_light) = lights::sun(world) {
+            // Not `normalize`, which rounds differently: the goldens are exact.
+            let direction = dir_light.direction / dir_light.direction.length();
+            scene.directional_light_dir = [direction.x, direction.y, direction.z];
+            scene.directional_light_color =
+                [dir_light.color.x, dir_light.color.y, dir_light.color.z];
+            scene.directional_light_intensity = dir_light.intensity;
+            scene.shadow_normal_offset = dir_light.shadow_normal_offset;
+            scene.shadow_enabled = f32::from(lights::sun_casts_shadows(world));
+        }
+
+        let sky = sky::sky(world).map(|sky| {
+            let sun = Vec3::from(scene.directional_light_color) * scene.directional_light_intensity;
+            self.of_sky(&sky, sun)
+        });
+        if let Some(DrawnSky { light, .. }) = &sky {
+            scene.directional_light_dir = (-light.path.to_sun).into();
+            scene.directional_light_color = light.sun.into();
+            scene.directional_light_intensity = 1.0;
+            scene.ambient_above = light.above.into();
+            scene.ambient_below = light.below.into();
+        }
+        (scene, sky)
     }
 
-    light_data
+    fn of_sky(&mut self, sky: &Sky, sun: Vec3) -> DrawnSky {
+        let air = match self.last.take() {
+            Some(last) if last.0 == *sky && last.1 == sun => {
+                return self.last.insert(last).2.clone();
+            }
+            Some((_, _, last)) if last.air.is_of(sky) => last.air,
+            _ => Arc::new(Atmosphere::new(sky)),
+        };
+        let drawn = DrawnSky::new(air, sky, sun);
+        self.last = Some((*sky, sun, drawn.clone()));
+        drawn
+    }
+}
+
+/// Gathers the point and spot lights of a frame, and remembers whether the last
+/// one had more than are drawn, to say so once.
+#[derive(Default)]
+pub struct LocalLightGather {
+    too_many: bool,
+}
+
+impl LocalLightGather {
+    /// The lights of the ECS world, at most `MAX_LOCAL_LIGHTS` of them, the nearest
+    /// to `camera`; and a warning the frame that starts to have more.
+    pub fn gather(
+        &mut self,
+        world: &World,
+        transform_cache: &TransformCache,
+        camera: Vec3,
+    ) -> (Vec<LocalLight>, Option<String>) {
+        rust_engine::profile_scope!("LocalLightGather::gather");
+        let (lights, all) = local_lights(world, transform_cache, camera);
+        let warning = self.notice(all, lights.len());
+        (lights, warning)
+    }
+
+    /// The warning, when `all` lights first exceed the `drawn`.
+    fn notice(&mut self, all: usize, drawn: usize) -> Option<String> {
+        let now = all > drawn;
+        let starts = now && !self.too_many;
+        self.too_many = now;
+        starts.then(|| {
+            format!(
+                "The scene has {all} point and spot lights. Only the {MAX_LOCAL_LIGHTS} nearest \
+                 to the camera are drawn."
+            )
+        })
+    }
+}
+
+/// The lights nearest to the camera, in an order that does not depend on it, and
+/// how many there are in all.
+fn local_lights(
+    world: &World,
+    transform_cache: &TransformCache,
+    camera: Vec3,
+) -> (Vec<LocalLight>, usize) {
+    let mut lights = Vec::new();
+    let mut add = |entity, light: LocalLight| {
+        if light.can_be_drawn() && is_editor_visible(world, entity) {
+            lights.push((entity, light));
+        }
+    };
+    for (entity, (_, light)) in world.query::<(&Transform, &PointLight)>().iter() {
+        let position = transform_cache.get_world(entity).w_axis.truncate();
+        add(entity, LocalLight::point(light, position));
+    }
+    for (entity, (_, light)) in world.query::<(&Transform, &SpotLight)>().iter() {
+        let model = transform_cache.get_world(entity);
+        let position = model.w_axis.truncate();
+        let forward = model.x_axis.truncate().normalize_or(Vec3::X);
+        add(entity, LocalLight::spot(light, position, forward));
+    }
+
+    let all = lights.len();
+    lights.sort_by_key(|(entity, _)| *entity);
+    if all > MAX_LOCAL_LIGHTS {
+        let distance = |light: &LocalLight| camera.distance_squared(light.position);
+        lights.sort_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)));
+        lights.truncate(MAX_LOCAL_LIGHTS);
+        lights.sort_by_key(|(entity, _)| *entity);
+    }
+    (lights.into_iter().map(|(_, light)| light).collect(), all)
 }
 
 /// Prepare debug draw GPU data from the debug draw buffer.
@@ -427,6 +542,202 @@ mod tests {
             [(1, "b.mesh", 0), (2, "a.mesh", 0)],
         ] {
             assert_ne!(seen, print(&other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_sky_decides_the_light_and_leaves_the_scene_alone() {
+        let mut outdoor = OutdoorLight::default();
+        let mut world = World::new();
+        let sun = EcsDirectionalLight {
+            intensity: 2.0,
+            shadow_enabled: true,
+            ..Default::default()
+        };
+        world.spawn((sun,));
+        let (plain, none) = outdoor.prepare(&world);
+        assert!(none.is_none());
+        assert_eq!(plain.directional_light_dir, [0.0, 0.0, -1.0]);
+        assert_eq!(plain.ambient_above, plain.ambient_below);
+
+        let sky = world.spawn((Sky::default(),));
+        let mut at = |hour| {
+            world.get::<&mut Sky>(sky).unwrap().hour = hour;
+            let (light, sky) = outdoor.prepare(&world);
+            (light, sky.expect("a sky"))
+        };
+        let (noon, _) = at(12.0);
+        // 2 less a little: it is 30 degrees from straight up.
+        assert!((1.9..2.0).contains(&noon.directional_light_color[1]));
+        assert_eq!(
+            (noon.directional_light_intensity, noon.shadow_enabled),
+            (1.0, 1.0)
+        );
+        assert_ne!(noon.ambient_above, noon.ambient_below);
+        let (evening, _) = at(17.0);
+        assert!(evening.directional_light_dir[1] > 0.9, "from -Y");
+        let (night, light) = at(23.0);
+        assert_eq!(night.directional_light_color, [0.0; 3]);
+        assert_eq!(night.shadow_enabled, 0.0);
+        assert!(night.ambient_above[2] > 0.0);
+        assert!(light.light.path.to_sun.z < 0.0);
+        assert_eq!(
+            world
+                .query_mut::<&EcsDirectionalLight>()
+                .into_iter()
+                .next()
+                .unwrap()
+                .1
+                .intensity,
+            2.0
+        );
+    }
+
+    /// A world, and its transforms.
+    fn propagated(mut world: World) -> (World, TransformCache) {
+        let mut cache = TransformCache::new();
+        cache.propagate(&mut world);
+        (world, cache)
+    }
+
+    #[test]
+    fn the_frame_gets_the_lights_of_what_is_not_hidden() {
+        use glam::Quat;
+        use rust_engine::engine::ecs::hierarchy::set_parent;
+
+        let mut world = World::new();
+        let point = PointLight {
+            color: Vec3::new(1.0, 0.5, 0.25),
+            intensity: 4.0,
+            radius: 3.0,
+            ..PointLight::default()
+        };
+        let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
+        let hidden = EditorVisibility { visible: false };
+        // Points down, and is larger than life: that does not reach the light.
+        let down = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let turned = at(4100.0).with_rotation(down).with_scale(Vec3::splat(3.0));
+        world.spawn((turned, SpotLight::default()));
+        world.spawn((at(4003.0), point));
+        world.spawn((at(4004.0), point, hidden));
+        let parent = world.spawn((at(0.0), hidden));
+        let child = world.spawn((at(4005.0), point));
+        set_parent(&mut world, child, parent);
+        for radius in [0.0, f32::INFINITY] {
+            world.spawn((at(4006.0), PointLight { radius, ..point }));
+        }
+        for intensity in [f32::NAN, f32::INFINITY] {
+            world.spawn((at(4007.0), PointLight { intensity, ..point }));
+        }
+        world.spawn((at(f32::NAN), point));
+
+        let (world, cache) = propagated(world);
+        let (lights, all) = local_lights(&world, &cache, Vec3::ZERO);
+        assert_eq!((lights.len(), all), (2, 2));
+        let [spot, point] = [lights[0], lights[1]];
+        assert_eq!(spot.position, Vec3::X * 4100.0);
+        assert_eq!(spot.radius, SpotLight::default().radius);
+        let cone = spot.cone.expect("a spot light");
+        assert!(cone.direction.distance(Vec3::NEG_Z) < 1e-6);
+        assert!(point.cone.is_none());
+        assert_eq!(point.position, Vec3::X * 4003.0);
+        assert_eq!(point.color, Vec3::new(4.0, 2.0, 1.0));
+    }
+
+    /// The order has to stay: the sum of the lights is rounded.
+    #[test]
+    fn of_too_many_lights_the_nearest_are_drawn_in_the_order_of_all() {
+        let mut world = World::new();
+        let last = MAX_LOCAL_LIGHTS as i32 + 9;
+        // The far ones first, and the kinds in turns.
+        for x in (0..=last).rev() {
+            let transform = Transform::new(Vec3::X * x as f32);
+            match x % 2 {
+                0 => world.spawn((transform, PointLight::default())),
+                _ => world.spawn((transform, SpotLight::default())),
+            };
+        }
+        let (world, cache) = propagated(world);
+        let seen_from = |camera: f32| {
+            let (lights, all) = local_lights(&world, &cache, Vec3::X * camera);
+            assert_eq!(all, last as usize + 1);
+            let places = lights.iter().map(|l| l.position.x as i32);
+            places.collect::<Vec<_>>()
+        };
+        assert!(seen_from(0.0).into_iter().eq((0..=last - 10).rev()));
+        assert!(seen_from(last as f32).into_iter().eq((10..=last).rev()));
+    }
+
+    #[test]
+    fn too_many_lights_are_noticed_when_they_start() {
+        let mut gather = LocalLightGather::default();
+        let drawn = MAX_LOCAL_LIGHTS;
+        assert!(gather.notice(drawn, drawn).is_none());
+        assert!(gather.notice(drawn + 1, drawn).is_some());
+        assert!(gather.notice(drawn + 2, drawn).is_none());
+        assert!(gather.notice(drawn, drawn).is_none());
+        assert!(gather.notice(drawn + 1, drawn).is_some());
+    }
+
+    #[test]
+    fn the_shadow_switches_reach_the_instances() {
+        use rust_engine::engine::rendering::rendering_3d::skinning::{
+            CASTS_SHADOWS, RECEIVES_SHADOWS,
+        };
+        use rust_engine::engine::rendering::rendering_3d::{
+            create_cube, DeferredRenderer, GpuMesh,
+        };
+
+        let gpu = match rust_engine::Renderer::new_headless([64, 48], false) {
+            Ok(renderer) => renderer.gpu,
+            Err(e) => {
+                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
+            }
+        };
+        let deferred = DeferredRenderer::new(
+            gpu.device.clone(),
+            gpu.queue.clone(),
+            gpu.memory_allocator.clone(),
+            gpu.command_buffer_allocator.clone(),
+            gpu.descriptor_set_allocator.clone(),
+            64,
+            48,
+        )
+        .expect("a renderer");
+        let materials =
+            MaterialStore::new(gpu.clone(), deferred.material_layout()).expect("the materials");
+        let assets = AssetManager::new(&gpu);
+        let (vertices, indices) = create_cube();
+        let (zero, half) = (Vec3::ZERO, Vec3::splat(0.5));
+        let cube = GpuMesh::new(&gpu.geometry, &vertices, &indices, zero, 1.0, -half, half);
+        let cube = vec![cube.expect("a mesh")];
+        assets.meshes.write().insert_streamed("cube.mesh", cube);
+
+        for (cast_shadows, receive_shadows, shadows) in [
+            (true, false, CASTS_SHADOWS),
+            (false, true, RECEIVES_SHADOWS),
+        ] {
+            let mut world = World::new();
+            let renderer = MeshRenderer {
+                mesh_path: "cube.mesh".into(),
+                cast_shadows,
+                receive_shadows,
+                ..Default::default()
+            };
+            world.spawn((Transform::default(), renderer));
+            let prepared = prepare_mesh_data(
+                &world,
+                &assets,
+                &TransformCache::default(),
+                &mut SkinningBackend::new(gpu.memory_allocator.clone()).expect("the rings"),
+                0,
+                &materials,
+                &mut DrawList::default(),
+                true,
+            );
+            let check = prepared.expect("prepared").cull_check.expect("wanted");
+            let found: Vec<_> = check.instances.iter().map(|i| i.shadows).collect();
+            assert_eq!(found, [shadows]);
         }
     }
 }

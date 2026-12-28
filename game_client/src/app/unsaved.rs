@@ -303,6 +303,7 @@ impl App {
             name => name.to_string(),
         };
         scene.save_as_dialog = None;
+        self.crusty_gui.context_mut().clear_focus();
         let close = scene.close_after_save.take();
         if let Err(error) = self.write_active_scene(relative.clone(), name) {
             self.report_save_failure(&relative, &error.to_string());
@@ -425,7 +426,7 @@ impl App {
         let Some(tab) = tab_of(&(kind, key.to_string())) else {
             return;
         };
-        self.editor.ui.crusty_dock.tree.close_tab(&tab);
+        self.editor.ui.crusty_dock.close_tab(&tab);
         for window in self.crusty_floats.values_mut() {
             window.tree.close_tab(&tab);
         }
@@ -492,7 +493,7 @@ impl App {
                 if is_asset_document(&tab) {
                     self.request_close_document(&tab);
                 } else {
-                    dock_crusty::redock_tab(&mut self.editor.ui.crusty_dock.tree, tab);
+                    self.editor.ui.crusty_dock.redock(tab);
                 }
             }
         }

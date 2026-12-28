@@ -1,0 +1,7 @@
+// Over the field of `--bench-lights 1024`. From the first key, at least 500 of
+// the lights reach into the view.
+(keys: [
+    (at: 0.0, from: (-150.0, -120.0, 45.0), to: (0.0, 0.0, 0.0)),
+    (at: 8.0, from: (-40.0, -100.0, 12.0), to: (30.0, 20.0, 0.0)),
+    (at: 16.0, from: (90.0, 40.0, 25.0), to: (0.0, 0.0, 0.0)),
+])

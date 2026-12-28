@@ -4799,6 +4799,264 @@ editor's interface reached the renderer a frame late. The new scenario
 
 ---
 
+## M15: Clustered lights, cascaded shadows, sky and fog
+
+### M15.1 Debug views and ambient occlusion
+**Status:** ✅ **Complete** (2026-12-27), in [#78](https://github.com/nstoilov99/crusty-engine/pull/78).
+
+**Goal:** a pass can be looked at by itself, and SSAO works at any distance.
+
+**What changed**
+
+- **Six debug views:** normal, albedo, material, depth, velocity and ambient
+  occlusion. The keys and the palette commands existed and set a value that nothing
+  read. It now travels in the packet, and `--debug-view <name>` sets it in a
+  headless run.
+- **SSAO counts in metres.** It compared stored depth, so its default bias occluded
+  nothing beyond 1.5 m. Beside a box, the floor now has 201, 200 and 201 of 255 at
+  2, 20 and 100 m, with one bias of 2.5 cm.
+- **The edge of the screen:** a sample beyond it occludes nothing, and the blur no
+  longer reads the opposite side.
+- **The kernel turns in every pixel.** The noise gave nearly one direction on a floor and
+  on some walls, which left streaks.
+- **Every test that needs a device fails without one** in the local gate and in CI.
+
+**Decisions**
+
+- **A view is a pass of its own** in place of the composite pass. The plan said that the
+  composite pass shows it. A frame without a view is the frame of before, and the passes that make the
+  lit picture drop out by themselves.
+- **The bias is the height above the pixel's own surface,** not a distance along the
+  view as the plan said. Seen at 10° from 100 m, a floor is half a metre nearer in the
+  next pixel, so a bias along the view that spares it would hide every real corner.
+  Whether something hides a sample, and the range check, do go along the view.
+- **One PR,** though `FramePacket` is a hot path whose changes go first: it is one field,
+  and nothing could show that it works without the rest.
+
+| Acceptance | |
+|---|---|
+| Each view shows the known values of a small scene | ✅ Test, to within 1.5 of 255; occlusion only as darker in the corner than on the open floor |
+| With the view off, images unchanged but for `reference_ssao` | ✅ Every other image is identical |
+| One bias: a box darkens the floor at 2, 20 and 100 m; a floor alone stays within 2 of 255, at 45° and 10°, and at the screen's edge | ✅ Test |
+| The keys in the editor's viewport | ✅ Scenario `editor_debug_view` (7 and 0); 2 and 6 by hand. `debug_view` has the flag |
+
+**Blessed again**
+
+- `reference_ssao`: 66,340 pixels (3.2%) differ, by at most 14 of 255. The mannequin,
+  the steps and the undersides of the ramps have other shades, the wide halo around the
+  mannequin is lighter and the lines where the blocks stand are darker: from the new
+  comparison, its range check and the turned kernel.
+- `editor_focus`: only `gpu_memory_bytes`, by 84 KB. The scenario opens the command
+  palette, which has two more rows.
+
+**Deferred ledger**
+
+- `ssao_intensity` is in the settings and the presets, and nothing reads it.
+- A normal map that tilts the normal by 20° or more darkens a flat surface as much as a
+  contact does. The old shader did too, within its 1.5 m. A normal from the geometry for
+  the comparison would end it.
+
+### M15.2 Cascaded shadows
+**Status:** ✅ **Complete** (2026-12-27), in [#81](https://github.com/nstoilov99/crusty-engine/pull/81)
+and [#83](https://github.com/nstoilov99/crusty-engine/pull/83).
+
+**Goal:** the sun casts shadows as far as one looks, and they stand still.
+
+**What changed**
+
+- **Four cascades** instead of one box of ±50 m: cubes around the camera, 40, 120, 360
+  and 1,080 m wide, with sizes from the quality preset. Full shadow goes to 470 m in every
+  direction. Each has a layer of 2,048², a view of the GPU's cull, a pass and counters.
+- **Shadows stand still:** a cube moves in whole texels, also along the light, and
+  turning the camera changes nothing.
+- **`shadow_normal_offset`, in texels, replaces `shadow_bias`.** The old bias reached up
+  to a metre, so shadows began away from the foot of what cast them.
+- **Cast Shadows and Receive Shadows work.** Both were saved and could be edited, and
+  the renderer read neither.
+- **Characters off screen** are animated at the rate for their distance while the sun
+  casts shadows. Before, all of them were at the slowest rate, and a shadow in view
+  stuttered.
+- **Debug view `cascades`.**
+
+**Decisions**
+
+- **The stability gate allows rounding,** and in the bands between two cascades 0.01
+  for each texel that the inner cube moves (the owner, 2026-12-27).
+- **Which cascade a point uses** follows from its place on the surface, not from the place
+  off it where the shadow is looked up. Otherwise the offset moves the borders and
+  full shadow ends before 470 m.
+- **A cascade carries the mapping to its own box.** The shader worked it out from the
+  sizes, and so did two tests.
+
+| Acceptance | |
+|---|---|
+| Stability at 1,000 points, at the origin and at 4 km | ✅ At most 58 of 99,000 samples above 1/255 (495 allowed), at most 0.027 (0.05 allowed) |
+| A floor alone is fully lit; a shadow starts within 3 texels of its box | ✅ Sun 5° to 90°, and 5° to 60° |
+| A caster counts in the cascades that hold it, and its shadow shows | ✅ Test, also behind the camera and far towards the sun |
+| One with the switch off does not cast; a surface that does not receive stays lit | ✅ Test, on the counts, the shadow and the picture |
+| With the sun 5° high, a box 400 m away has a shadow | ✅ Test, in four directions |
+| The GPU's culling equals the CPU's test | ✅ In all five views |
+| `reference_ssao_4km` at the golden tolerance | ✅ 223 pixels differ, 1,036 allowed |
+| Tier 2 on the RTX 5080 | In #81 |
+
+**Blessed again:** every scene with a sun, in #81, which explains the images. The
+switches changed none.
+
+**Deferred ledger**
+
+- At the foot of a lit wall the floor gets about a quarter less sun, within 4 texels.
+- The offset follows the normal with the normal map in it, as SSAO does (CRU-159).
+- Skinned meshes that cast shadows are drawn into all four cascades.
+
+---
+
+### M15.3 Point and spot lights
+**Status:** ✅ **Complete** (2026-12-27), in [#84](https://github.com/nstoilov99/crusty-engine/pull/84)
+and [#85](https://github.com/nstoilov99/crusty-engine/pull/85).
+
+**Goal:** lights that are placed are seen, by the simplest way that is right. It is the
+reference for M15.4.
+
+**What changed**
+
+- **`SpotLight`,** a component with an inner and an outer angle. It shines along the
+  entity's forward axis. The *Add* menu, the Inspector, scenes and prefabs know it.
+- **Point and spot lights light the scene.** Point lights could be placed and edited
+  before, and nothing drew them.
+- **Every light for every pixel,** up to 1,024: of more, the nearest to the camera, and
+  the Console says so once. Hidden entities give no light.
+- **Three falloffs,** all exactly zero at the radius.
+- **`bench_lights`:** 768 point and 256 spot lights over the boxes of `bench_10k`, at night.
+- **The rest of CRU-151:** the unused light types are gone, and the bench boxes are
+  written in the game's axes. `PointLight::shadow_enabled` is out of the Inspector.
+
+**Decisions**
+
+- **`--bench-lights` makes the night itself** and uses the scene of `bench_10k`. A scene
+  file more would change the number of assets that every image of the editor shows.
+- **`InverseSquare` is `1 / (d² + 1)`,** so that a surface at the lamp is not infinitely
+  bright.
+
+| Acceptance | |
+|---|---|
+| A point and a spot light on a plane equal the formula on the CPU | ✅ Within 1% at every pixel but those on a hard edge, three falloffs, soft and hard cones; exactly zero outside |
+| A light at 4 km looks as at the origin | ✅ The same test, at the origin and in two places far away: no pixel differs from the origin by more than 2 of 255 |
+| Scenes round-trip with spot lights, and old files load | ✅ Test, in #84 |
+| Images without point or spot lights unchanged | ✅ Byte for byte, all of them |
+| `bench_lights` with golden and counters | ✅ 1,024 lights, 772 in view |
+| A spot light placed and turned in the editor | ✅ Scenario `editor_spot_light` |
+
+**Blessed again:** no image. The counters of every scenario have two more names and 327,760
+bytes more: the buffers for the lights.
+
+**Deferred ledger**
+
+- These lights cast no shadows, so they shine through walls (Backlog in `ROADMAP.md`).
+- They do not light particles.
+
+---
+
+### M15.4 Clusters
+**Status:** ✅ **Complete** (2026-12-28), in [#86](https://github.com/nstoilov99/crusty-engine/pull/86).
+
+**Goal:** the cost of a pixel depends on the lights that reach it, not on those in the scene.
+
+**What changed**
+
+- **The view is cut into clusters:** 16×9 tiles, and 24 slices along the depth. The first
+  slice ends at 1 m, each next one is 1.35 times as deep, and the last ends at the far plane.
+- **A compute pass writes which lights reach each cluster,** and a pixel goes through those
+  of its own. A frame without point or spot lights has no such pass.
+- **`--every-light`** draws with the loop of M15.3, to compare with.
+- **Counter `max_lights_in_cluster`,** and the debug view *Lights per Cluster*.
+- **Every captured frame with clusters is checked:** no pixel is in reach of a light that
+  its cluster does not have.
+- **`cargo xtask bench` can report passes `together`,** as the sum in each frame: the budget
+  is for the clusters and the lighting as one.
+
+**Decisions**
+
+- **A bit for each light instead of a list of 64.** The plan was a list of indices, and the
+  loop over all lights where there are more. With bits nothing is ever cut off, the order
+  is that of the lights by itself, and it takes half the memory: 132 bytes for a cluster.
+  The counter `clusters_over_limit` is left out: the most in any cluster says as much for
+  the gate.
+- **The spheres are a little larger than the lights,** by the rounding at their distance
+  from the camera. The review found lights that were lost without it: 100 km away, at the
+  edge of a view of 120 degrees and 136:1, and at the tip of a cone of 5 km.
+- **The test is a sphere against a box** around the cluster. For a spot light it is the
+  smallest sphere around its cone. That was enough: 61 lights at most in `bench_lights`.
+
+| Acceptance | |
+|---|---|
+| `bench_lights` with golden and counters | ✅ The golden of M15.3 did not change |
+| The same with the loop, against that image | ✅ Scenario `bench_lights_every`: identical, not only within the tolerance |
+| At most 64 lights in any cluster | ✅ 61; the scenario's limit is 64 |
+| Every light that a pixel of `bench_lights` gets is in its cluster | ✅ Checked in the scenario itself, on every captured frame |
+| Equal to the loop: no light, camera inside a light, a light across the near plane, 65 lights in a cluster, a jitter, a size that the tiles do not divide | ✅ Test, equal to the last bit; also with 1,024 lights |
+| Tier 2 on the RTX 5080, at most 1.5 ms | In #86 |
+
+On lavapipe the lighting pass of `bench_lights` takes 8.7 ms instead of 88 ms.
+
+**Blessed again:** no image. The counters have one more name and about 2.3 MB more: the
+clusters, for each of five ring slots.
+
+---
+
+### M15.5 Sky and time of day
+**Status:** ✅ **Complete** (2026-12-28), in [#87](https://github.com/nstoilov99/crusty-engine/pull/87) (the light) and [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (the picture).
+
+**Goal:** a scene has a sky, and the hour decides its light.
+
+**What changed**
+
+- **Component `Sky`,** one for a scene: the hour, how many real minutes a day takes, how
+  far the sun's path leans, air and haze. The scene's directional light stays the sun: its
+  colour and intensity are what it has high on a clear day, and the hour does the rest.
+- **The air is calculated,** after Hillaire 2020: what is left of the sunlight, what the
+  sky sends, and from that the light on what faces up and what faces down.
+- **The sky is drawn** where nothing else is, with the sun's disc, from one shader function
+  that fog and reflections can read too. Below the horizon it has the horizon's colour.
+- **The hour runs in Play,** and `--hour` sets it in headless and standalone runs.
+- **The greybox world has a sky,** and a sun with shadows.
+
+**Decisions**
+
+- **The CPU makes the small tables,** not a compute shader. It needs the light of the sun
+  and the sky anyway, so there is one version of that. They take about 11 ms, and only when
+  the air or the haze changes. The view of the sky is made on the GPU each frame.
+- **The sun fades over the last 7 degrees** above the horizon. With less, a minute of its
+  day changes the light by more than 6% where there is little air.
+- **The sun's disc is 20 times as bright** as a white surface in its light. Really it is
+  15,000 times that, which no picture here can show; this is enough to glow.
+- **The sky at night is nearly black,** as the limit of 1% of noon wants it (for the
+  default sky; thin air has a darker noon). What stands under it gets a little more light,
+  so that it can be seen. Moon and stars are *Unscheduled*.
+- **The drawn sky has most of its rows near the horizon.** Just after sunset the edge of
+  the ground's shadow is a band of a degree there, and evenly spread rows were 8% off.
+- **The clock's rounding is kept,** in a resource. Without it a day as long as a real one
+  would stand still at high frame rates.
+
+| Acceptance | |
+|---|---|
+| Overhead at noon blue > green > red, and the horizon brighter; near the setting sun red > green > blue; at midnight below 1% of noon | ✅ Test on the CPU's sky; the drawn one is held against it on a device and is off by at most 1.3% |
+| A minute of a day changes sunlight and ambient light by at most 6% of their most | ✅ Test, for 48 kinds of sky |
+| The floor test of M15.2 along the sun's path | ✅ Test, with a shadow where one belongs |
+| Scenes without a `Sky` are unchanged, byte for byte | ✅ No image of theirs changed |
+| Playing leaves the scene unmodified | ✅ Scenario `editor_sky` |
+| The greybox world at 12, 17, 19 and 21 o'clock | ✅ Scenarios `greybox`, `greybox_17h`, `greybox_19h`, `greybox_21h`, and `greybox_sunset` towards the sun |
+| Tier 2 on the RTX 5080: the sky's pass at most 0.3 ms | In #88 |
+
+**Blessed again:** `editor_sky`, for its sky; `greybox`, for its sky, its shadows and a sun as strong as in the other
+scenes (4 instead of 1). `main_toolbar`'s menu has the new row. The counters of every
+scenario have 1 MB more: the sky and its tables, for each of five ring slots.
+
+**Left over:** an icon of its own for a Sky (CRU-162). The committed terrain of the greybox
+world is in an older version of the mesh format, so `greybox_gen --check` fails; the
+engine reads it.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

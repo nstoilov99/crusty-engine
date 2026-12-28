@@ -30,32 +30,66 @@ use std::collections::VecDeque;
 
 use node_graph_exec::LogLevel;
 
+use crate::engine::ecs::resources::Resources;
+
 /// How many lines the sink holds before dropping the oldest. One frame of a
 /// runaway graph is thousands of lines; the editor's own console keeps 2000,
 /// so buffering more than this between drains would only delay a loss the
 /// console is about to take anyway.
 pub const GRAPH_LOG_CAP: usize = 1024;
 
-/// One line a graph produced, still structured: the console decides how to
+/// What kind of asset said something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogSource {
+    Graph,
+    Script,
+}
+
+/// One line a graph or a script produced, still structured: the console decides how to
 /// render it, and the level becomes a severity rather than text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphLogEntry {
     pub level: LogLevel,
-    /// Content-relative `.graph` path — which asset said this.
-    pub graph: String,
+    pub source: LogSource,
+    /// Content-relative path — which asset said this.
+    pub asset: String,
     /// The entity's `Name`, or its debug id when it has none.
     pub entity: String,
     pub text: String,
 }
 
 impl GraphLogEntry {
-    pub fn new(level: LogLevel, graph: &str, entity: &str, text: impl Into<String>) -> Self {
+    fn new(
+        source: LogSource,
+        level: LogLevel,
+        asset: &str,
+        entity: &str,
+        text: impl Into<String>,
+    ) -> Self {
         Self {
             level,
-            graph: graph.to_string(),
+            source,
+            asset: asset.to_string(),
             entity: entity.to_string(),
             text: text.into(),
         }
+    }
+
+    /// From a graph.
+    pub fn graph(level: LogLevel, graph: &str, entity: &str, text: impl Into<String>) -> Self {
+        Self::new(LogSource::Graph, level, graph, entity, text)
+    }
+
+    /// From a Claw script.
+    pub fn script(level: LogLevel, script: &str, entity: &str, text: impl Into<String>) -> Self {
+        Self::new(LogSource::Script, level, script, entity, text)
+    }
+
+    /// Says it on the terminal now and in the console with the others.
+    #[cfg(feature = "claw")]
+    pub(super) fn emit(self, logs: &mut Vec<Self>) {
+        println!("{}", self.line());
+        logs.push(self);
     }
 
     /// The console line. The tag is the P7 spelling — `[graph X on Y]` — kept
@@ -64,7 +98,24 @@ impl GraphLogEntry {
     /// *not* in the text: it becomes the row's severity, which is what colours
     /// it and what the console's filter counts.
     pub fn line(&self) -> String {
-        format!("[graph {} on {}] {}", self.graph, self.entity, self.text)
+        let kind = match self.source {
+            LogSource::Graph => "graph",
+            LogSource::Script => "script",
+        };
+        format!("[{kind} {} on {}] {}", self.asset, self.entity, self.text)
+    }
+}
+
+/// Hand a tick's console lines to the editor. Absent sink = a shipped game,
+/// where the `println!`s are the whole story.
+pub(super) fn flush_logs(resources: &mut Resources, logs: Vec<GraphLogEntry>) {
+    if logs.is_empty() {
+        return;
+    }
+    if let Some(sink) = resources.get_mut::<GraphLogSink>() {
+        for entry in logs {
+            sink.push(entry);
+        }
     }
 }
 
@@ -153,7 +204,7 @@ mod tests {
     fn the_cap_drops_the_oldest_and_counts_it() {
         let mut sink = GraphLogSink::new();
         for i in 0..(GRAPH_LOG_CAP + 5) {
-            sink.push(GraphLogEntry::new(
+            sink.push(GraphLogEntry::graph(
                 LogLevel::Info,
                 "graphs/t.graph",
                 "Duck",
@@ -172,8 +223,10 @@ mod tests {
 
     #[test]
     fn the_tag_is_the_p7_spelling() {
-        let e = GraphLogEntry::new(LogLevel::Warning, "graphs/t.graph", "Duck", "hello");
+        let e = GraphLogEntry::graph(LogLevel::Warning, "graphs/t.graph", "Duck", "hello");
         assert_eq!(e.line(), "[graph graphs/t.graph on Duck] hello");
+        let e = GraphLogEntry::script(LogLevel::Info, "scripts/T.claw", "Duck", "hello");
+        assert_eq!(e.line(), "[script scripts/T.claw on Duck] hello");
     }
 
     /// Levels map to console severities, and the drain empties the sink.
@@ -188,7 +241,7 @@ mod tests {
             (LogLevel::Warning, "w"),
             (LogLevel::Error, "e"),
         ] {
-            sink.push(GraphLogEntry::new(level, "graphs/t.graph", "Duck", text));
+            sink.push(GraphLogEntry::graph(level, "graphs/t.graph", "Duck", text));
         }
 
         let mut console = ConsoleLog::new();
@@ -226,7 +279,7 @@ mod tests {
 
         let mut sink = GraphLogSink::new();
         for i in 0..(GRAPH_LOG_CAP + 2) {
-            sink.push(GraphLogEntry::new(
+            sink.push(GraphLogEntry::graph(
                 LogLevel::Info,
                 "graphs/t.graph",
                 "Duck",

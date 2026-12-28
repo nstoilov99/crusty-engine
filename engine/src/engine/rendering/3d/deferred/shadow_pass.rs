@@ -3,7 +3,8 @@ use std::sync::Arc;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::device::Device;
 use vulkano::image::sampler::Sampler;
-use vulkano::image::view::ImageView;
+use vulkano::image::view::{ImageView, ImageViewCreateInfo, ImageViewType};
+use vulkano::image::ImageUsage;
 use vulkano::pipeline::graphics::{
     depth_stencil::{CompareOp, DepthState},
     rasterization::{DepthBiasState, RasterizationState},
@@ -35,9 +36,11 @@ pub struct ShadowPass {
     pipeline: Arc<GraphicsPipeline>,
     layout: Arc<PipelineLayout>,
     render_pass: Arc<RenderPass>,
+    /// All the cascades, a layer each.
     shadow_map: Arc<ImageView>,
     shadow_sampler: Arc<Sampler>,
-    framebuffer: Arc<Framebuffer>,
+    /// One for each cascade.
+    framebuffers: Vec<Arc<Framebuffer>>,
 }
 
 impl ShadowPass {
@@ -47,17 +50,26 @@ impl ShadowPass {
         _descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let render_pass = shadow::create_shadow_render_pass(device.clone())?;
-        let shadow_map =
-            shadow::create_shadow_map(device.clone(), allocator, shadow::SHADOW_MAP_SIZE)?;
+        let image = shadow::create_shadow_map(allocator)?;
+        let shadow_map = ImageView::new_default(image.clone())?;
         let shadow_sampler = shadow::create_shadow_sampler(device.clone())?;
 
-        let framebuffer = Framebuffer::new(
-            render_pass.clone(),
-            FramebufferCreateInfo {
-                attachments: vec![shadow_map.clone()],
+        let framebuffer = |cascade| {
+            let mut layer = ImageViewCreateInfo {
+                view_type: ImageViewType::Dim2d,
+                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
+                ..ImageViewCreateInfo::from_image(&image)
+            };
+            layer.subresource_range.array_layers = cascade..cascade + 1;
+            let info = FramebufferCreateInfo {
+                attachments: vec![ImageView::new(image.clone(), layer)?],
                 ..Default::default()
-            },
-        )?;
+            };
+            Ok::<_, Box<dyn std::error::Error>>(Framebuffer::new(render_pass.clone(), info)?)
+        };
+        let framebuffers = (0..shadow::CASCADES as u32)
+            .map(framebuffer)
+            .collect::<Result<_, _>>()?;
 
         let vs = shadow_vs::load(device.clone())?
             .entry_point("main")
@@ -93,7 +105,7 @@ impl ShadowPass {
             render_pass,
             shadow_map,
             shadow_sampler,
-            framebuffer,
+            framebuffers,
         })
     }
 
@@ -113,8 +125,8 @@ impl ShadowPass {
         self.layout.clone()
     }
 
-    pub fn framebuffer(&self) -> Arc<Framebuffer> {
-        self.framebuffer.clone()
+    pub fn framebuffer(&self, cascade: usize) -> Arc<Framebuffer> {
+        self.framebuffers[cascade].clone()
     }
 
     pub fn render_pass(&self) -> Arc<RenderPass> {

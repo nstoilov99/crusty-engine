@@ -1,5 +1,5 @@
 //! `--bench-world <n>`: fill the scene with `n` static boxes, for a frame
-//! that costs the CPU something.
+//! that costs the CPU something. `--bench-lights <n>`: night, with `n` lights.
 //!
 //! The world is the same on every system and in every build, because its
 //! numbers are compared with earlier ones. So there is no `sin` or `cos` in
@@ -8,9 +8,9 @@
 
 use glam::{Quat, Vec3};
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::assets::model_loader::change_vertex_basis;
-use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
-use rust_engine::engine::math::axes::FROM_Y_UP;
+use rust_engine::engine::ecs::components::{
+    DirectionalLight, LightFalloff, MeshRenderer, PointLight, SpotLight, Transform,
+};
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use rust_engine::engine::utils::run_seed::splitmix64;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -65,7 +65,7 @@ pub fn spawn(
     n: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for mesh in 0..MESHES {
-        let (vertices, indices) = game_mesh(mesh);
+        let (vertices, indices) = build_mesh(mesh);
         assets.add_procedural_mesh(&vertices, &indices, Some(&mesh_path(mesh)))?;
     }
     spawn_instances(world, n);
@@ -93,7 +93,7 @@ fn spawn_instances(world: &mut hecs::World, n: usize) {
         let position = Vec3::new(
             first + (i % side) as f32 * CELL + random.sixteenths(-0.5, 16),
             first + (i / side) as f32 * CELL + random.sixteenths(-0.5, 16),
-            half_size(mesh).y * scale,
+            half_size(mesh).z * scale,
         );
         world.spawn((
             Transform::new(position)
@@ -108,19 +108,60 @@ fn spawn_instances(world: &mut hecs::World, n: usize) {
     }
 }
 
-/// Half a box's size in metres, in the axes of a mesh (Y is up).
-fn half_size(mesh: u64) -> Vec3 {
-    let mut random = Random::new(mesh);
-    let mut side = || random.sixteenths(0.25, 12);
-    Vec3::new(side(), side(), side())
+/// Lights over the field of `boxes` boxes: of four, three are point lights and one
+/// is a spot light, which shines down at an angle. The sun becomes a moon.
+pub fn spawn_lights(world: &mut hecs::World, n: usize, boxes: usize) {
+    for (_, sun) in world.query_mut::<&mut DirectionalLight>() {
+        sun.color = Vec3::new(0.6, 0.7, 1.0);
+        sun.intensity = 0.05;
+    }
+    // 16-9-25: 74° down, by numbers that are the same everywhere.
+    let down = Quat::from_xyzw(0.0, 0.6, 0.0, 0.8);
+    let mut random = Random::new(SEED);
+    let half = side(boxes) as u64 * CELL as u64 / 2;
+    for i in 0..n {
+        let [x, y] = [(); 2].map(|()| random.sixteenths(-(half as f32), half * 2 * 16));
+        let color = [(); 3].map(|()| random.sixteenths(0.25, 12)).into();
+        let falloff = match random.below(3) {
+            0 => LightFalloff::Linear,
+            1 => LightFalloff::Quadratic,
+            _ => LightFalloff::InverseSquare,
+        };
+        if i % 4 == 3 {
+            let inner_angle = random.sixteenths(10.0, 20 * 16);
+            let transform = Transform::new(Vec3::new(x, y, random.sixteenths(5.0, 48)))
+                .with_rotation(TURNS[random.below(4) as usize] * down);
+            let light = SpotLight {
+                color,
+                intensity: random.sixteenths(16.0, 256),
+                radius: random.sixteenths(10.0, 96),
+                inner_angle,
+                outer_angle: inner_angle + random.sixteenths(5.0, 160),
+                falloff,
+            };
+            world.spawn((transform, light));
+        } else {
+            let transform = Transform::new(Vec3::new(x, y, random.sixteenths(3.0, 32)));
+            let light = PointLight {
+                color,
+                intensity: random.sixteenths(8.0, 128),
+                radius: random.sixteenths(6.0, 96),
+                falloff,
+                ..PointLight::default()
+            };
+            world.spawn((transform, light));
+        }
+    }
+    println!("bench: {n} lights");
 }
 
-/// [`build_mesh`] in the game's axes. The old renderer was measured with meshes
-/// whose Y is up and Z points back, and a test holds them to the bit.
-fn game_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
-    let (mut vertices, indices) = build_mesh(mesh);
-    change_vertex_basis(&mut vertices, FROM_Y_UP);
-    (vertices, indices)
+/// Half a box's size in metres.
+fn half_size(mesh: u64) -> Vec3 {
+    let mut random = Random::new(mesh);
+    // Drawn in the old Y-up order (width, height, depth), so the bench boxes, and
+    // their goldens, stay the same.
+    let [y, z, x] = [(); 3].map(|()| random.sixteenths(0.25, 12));
+    Vec3::new(x, y, z)
 }
 
 /// A box of 12 to 192 triangles, 36 on average.
@@ -135,14 +176,14 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
     };
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for (normal, tangent) in [
-        (Vec3::Z, Vec3::X),
-        (Vec3::NEG_Z, Vec3::NEG_X),
-        (Vec3::X, Vec3::NEG_Z),
-        (Vec3::NEG_X, Vec3::Z),
+        (Vec3::NEG_X, Vec3::Y),
+        (Vec3::X, Vec3::NEG_Y),
         (Vec3::Y, Vec3::X),
-        (Vec3::NEG_Y, Vec3::X),
+        (Vec3::NEG_Y, Vec3::NEG_X),
+        (Vec3::Z, Vec3::Y),
+        (Vec3::NEG_Z, Vec3::Y),
     ] {
-        let up = normal.cross(tangent);
+        let up = tangent.cross(normal);
         let first = vertices.len() as u32;
         for row in 0..=squares {
             for column in 0..=squares {
@@ -155,7 +196,8 @@ fn build_mesh(mesh: u64) -> (Vec<Vertex3D>, Vec<u32>) {
                     position: (corner * half).to_array(),
                     normal: normal.to_array(),
                     uv: [u, v],
-                    tangent: tangent.extend(1.0).to_array(),
+                    // w = -1 keeps the handedness the old Y-up basis change produced.
+                    tangent: tangent.extend(-1.0).to_array(),
                     ..Default::default()
                 });
             }
@@ -235,14 +277,14 @@ mod tests {
             turn.iter().for_each(|x| add(&x.to_bits().to_le_bytes()));
         }
         let hash = fnv1a_64(&bytes);
-        assert_eq!(hash, 0xf539_b0ec_d8c3_e881, "{hash:#x}");
+        assert_eq!(hash, 0x070e_bbbf_a0de_25e9, "{hash:#x}");
     }
 
     #[test]
     fn meshes_are_closed_boxes_with_few_triangles() {
         let mut triangles = 0;
         for mesh in 0..MESHES {
-            let (vertices, indices) = game_mesh(mesh);
+            let (vertices, indices) = build_mesh(mesh);
             triangles += indices.len() / 3;
             for corners in indices.as_chunks::<3>().0 {
                 let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
@@ -263,7 +305,7 @@ mod tests {
             pairs.insert((m.mesh_path.clone(), m.material_paths[0].clone()));
             let mesh = m.mesh_path["bench/".len()..].parse().expect("a number");
             // As wide as its longer side, whichever way it is turned.
-            let half = half_size(mesh).x.max(half_size(mesh).z) * t.scale.x;
+            let half = half_size(mesh).x.max(half_size(mesh).y) * t.scale.x;
             boxes.push((t.position.truncate(), half));
         }
         assert!(pairs.len() > 990, "{} batches", pairs.len());
@@ -279,6 +321,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn of_four_lights_one_is_a_spot_light_and_the_sun_is_dim() {
+        let mut world = hecs::World::new();
+        world.spawn((DirectionalLight::default(),));
+        spawn_lights(&mut world, 1024, 10_000);
+        assert_eq!(world.query_mut::<&PointLight>().into_iter().count(), 768);
+        assert_eq!(world.query_mut::<&SpotLight>().into_iter().count(), 256);
+        for (_, (transform, _)) in world.query_mut::<(&Transform, &SpotLight)>() {
+            assert!((transform.rotation * Vec3::X).z < -0.9);
+        }
+        for (_, transform) in world.query_mut::<&Transform>() {
+            assert!(transform.position.truncate().abs().max_element() <= 200.0);
+        }
+        for (_, sun) in world.query_mut::<&DirectionalLight>() {
+            assert!(sun.intensity < 0.1);
+        }
+    }
+
     /// The gate asks for 10% to 60% of the instances in view.
     #[test]
     fn each_path_sees_a_part_of_its_world_all_the_way() {
@@ -291,7 +351,7 @@ mod tests {
             cache.propagate(&mut world);
             let boxes: HashMap<_, _> = (0..MESHES)
                 .map(|mesh| {
-                    let corners = game_mesh(mesh)
+                    let corners = build_mesh(mesh)
                         .0
                         .into_iter()
                         .map(|v| Vec3::from(v.position));

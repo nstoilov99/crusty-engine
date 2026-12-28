@@ -238,6 +238,36 @@ fn save_as_replaces_another_scene_only_on_request() {
     assert_ne!(content(&dir, "scenes/main.scene"), before);
 }
 
+/// The filename keeps the keyboard while Save Scene As is open, also after a
+/// name that is taken, and the editor has it again afterwards.
+#[test]
+fn save_as_gives_the_keys_back() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-keys", &["scenes/main.scene"]);
+    let ask = [
+        r#"Click(widget: "dock/new tab")"#,
+        r#"Click(widget: "toolbar/add")"#,
+        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("main")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "Save Scene As/Replace")"#,
+    ];
+    let undo = [
+        r#"AssertWidget(widget: "Save Scene As/name", exists: false)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+    ];
+    let another = [r#"Type("2")"#, r#"Tap(key: Enter)"#];
+    run(&dir, &[&ask[..], &another, &undo].concat());
+    assert!(dir.join("content/scenes/main2.scene").exists());
+    run(&dir, &[&ask[..], &[r#"Tap(key: Escape)"#], &undo].concat());
+}
+
 /// The Save button writes what Ctrl+S writes: the document in front, and the
 /// scene when that is in front.
 #[test]

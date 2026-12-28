@@ -109,6 +109,76 @@ fn ctrl_z_still_undoes_after_a_click_on_save() {
     );
 }
 
+/// The layout menu and its dialog do not keep the keys either.
+#[test]
+fn ctrl_z_still_undoes_after_a_choice_of_layout() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-layout", &[]);
+    let add = [
+        r#"Click(widget: "toolbar/add")"#,
+        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "menu/layout")"#,
+    ];
+    let undo = [
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+    ];
+    let choose = [r#"Click(widget: "menu/layout/Debug")"#];
+    let save = [
+        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Type("Mine")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "menu/layout", text: "Layout: Mine")"#,
+    ];
+    // Escape, also when the name does not have the focus.
+    let cancel = [
+        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"AssertWidget(widget: "Save Layout As/name")"#,
+        r#"Tap(key: Tab)"#,
+        r#"Tap(key: Escape)"#,
+        r#"AssertWidget(widget: "Save Layout As/name", exists: false)"#,
+    ];
+    for steps in [&choose[..], &save, &cancel] {
+        run(&dir, &[&add[..], steps, &undo].concat());
+    }
+}
+
+/// Delete in the name of a layout takes a letter, not the node that is selected
+/// in the graph behind the dialog.
+#[test]
+fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-layout-graph", &["graphs/demo.graph"]);
+    let open = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("demo")"#,
+        r#"DoubleClick(widget: "dock/assets/items/graphs|demo.graph")"#,
+        r#"Click(widget: "dock/graph:graphs|demo.graph/nodes/calc")"#,
+    ];
+    let delete = r#"Tap(key: Delete)"#;
+    let quit = [
+        r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
+        r#"Type("quit")"#,
+        r#"Tap(key: Enter)"#,
+    ];
+    let named = [
+        r#"Click(widget: "menu/layout")"#,
+        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        delete,
+        r#"Tap(key: Escape)"#,
+    ];
+    let asks = r#"AssertWidget(widget: "Unsaved Changes/Save")"#;
+    // Without the dialog it does, and the editor asks before it quits.
+    run(&dir, &[&open[..], &[delete], &quit, &[asks]].concat());
+    let asked_not = r#"AssertWidget(widget: "Unsaved Changes/Save", exists: false)"#;
+    run(&dir, &[&open[..], &named, &quit, &[asked_not]].concat());
+}
+
 /// A project with more prefabs than fit under the Add menu: the last one is
 /// reached by scrolling.
 #[test]
@@ -137,7 +207,7 @@ fn a_long_prefab_list_scrolls() {
 
 const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
 
-/// Docked somewhere else, and with the Console moved to the scene's tabs,
+/// Docked somewhere else, and with the Console moved to the Inspector's tabs,
 /// it is still one panel, with one of each tab.
 #[test]
 fn the_bottom_panel_is_found_where_it_was_moved() {
@@ -148,48 +218,144 @@ fn the_bottom_panel_is_found_where_it_was_moved() {
     run(
         &dir,
         &[
-            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/viewport:0"))"#,
+            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/inspector"))"#,
             r#"Drag(from: Widget("dock/tabs/profiler"), to: Widget("dock/tabs/hierarchy"))"#,
             r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/profiler"))"#,
             CLICK_THE_ASSET,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             HIDE_THE_PANEL,
             r#"AssertWidget(widget: "dock/tabs/assets", exists: false)"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
+            r#"AssertWidget(widget: "dock/tabs/console")"#,
             "AssertNamed",
             HIDE_THE_PANEL,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             "AssertNamed",
             // The tabs that do not fit beside the Hierarchy do not lie over
-            // the scene's.
-            r#"Click(widget: "dock/tabs/viewport:0")"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            // the scene's tools.
+            r#"Click(widget: "dock/viewport:0/translate")"#,
+            r#"AssertWidget(widget: "dock/viewport:0/translate", checked: true)"#,
         ],
     );
 }
 
-/// With its last tab beside the scene there is no bottom panel, and the key
-/// opens the other two, not a second Console.
+/// The row over the window holds documents only: a side panel can be docked
+/// beside the scene, not among its tabs.
 #[test]
-fn showing_the_bottom_panel_makes_no_second_tab() {
+fn a_side_panel_does_not_join_the_document_tabs() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("keys-one-console", &[]);
+    let dir = project("keys-panel-beside", &[]);
     run(
         &dir,
         &[
-            r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/viewport:0"))"#,
-            r#"Click(widget: "dock/tabs/assets/close")"#,
-            r#"Click(widget: "dock/tabs/profiler")"#,
-            r#"Click(widget: "dock/tabs/profiler/close")"#,
-            r#"AssertWidget(widget: "dock/tabs/profiler", exists: false)"#,
-            HIDE_THE_PANEL,
-            r#"AssertWidget(widget: "dock/tabs/assets")"#,
-            r#"AssertWidget(widget: "dock/tabs/profiler")"#,
-            r#"AssertWidget(widget: "dock/tabs/console")"#,
-            // Two Consoles would share a name.
+            r#"MoveTo(Widget("dock/tabs/console"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/viewport:0/view"))"#,
+            r#"AssertWidget(widget: "dock/drop/viewport:0/tabs", exists: false)"#,
+            r#"AssertWidget(widget: "dock/drop/viewport:0/center", exists: false)"#,
+            r#"MoveTo(Widget("dock/drop/viewport:0/south"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/viewport:0+console")"#,
             "AssertNamed",
+        ],
+    );
+}
+
+/// A scene that is not the active one, dropped in the row or let go over
+/// nothing, comes to the front and is the one that is drawn.
+#[test]
+fn a_scene_that_is_dropped_is_the_active_one() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-dropped-scene", &[]);
+    let duck = "dock/hierarchy/entities/Duck";
+    let shown = format!("AssertWidget(widget: {duck:?})");
+    let not_shown = format!("AssertWidget(widget: {duck:?}, exists: false)");
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            &not_shown,
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/viewport:0/translate")"#,
+            &shown,
+            r#"MoveTo(Widget("dock/tabs/viewport:1"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"MoveTo(Widget("dock/drop/viewport:0/tabs"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            r#"AssertWidget(widget: "dock/viewport:1/translate")"#,
+            &not_shown,
+        ],
+    );
+}
+
+/// The only scene, picked up by accident: the row and its place in the window
+/// wait for it.
+#[test]
+fn the_only_scene_goes_back_to_its_place() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-only-scene", &[]);
+    run(
+        &dir,
+        &[
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", exists: false)"#,
+            "AssertNamed",
+            r#"MoveTo(Widget("dock/drop/strip/tabs"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/hierarchy+viewport:0")"#,
+            r#"AssertWidget(widget: "dock/split/viewport:0+inspector")"#,
+            // Let go over nothing, it goes back by itself.
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/hierarchy+viewport:0")"#,
+            r#"AssertWidget(widget: "dock/split/viewport:0+inspector")"#,
+            CLICK_THE_DUCK,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
+        ],
+    );
+}
+
+/// Also with another scene docked beside it, which would be the strip without
+/// it.
+#[test]
+fn a_carried_scene_keeps_its_place_beside_another() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-scene-beside", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"MoveTo(Widget("dock/tabs/viewport:1"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"MoveTo(Widget("dock/drop/viewport:0/east"))"#,
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/viewport:0+viewport:1")"#,
+            r#"MoveTo(Widget("dock/tabs/viewport:0"))"#,
+            "MouseDown(Left)",
+            r#"MoveTo(Widget("dock/hierarchy/search"))"#,
+            r#"AssertWidget(widget: "dock/drop/strip/tabs")"#,
+            // Let go over nothing, it goes back by itself.
+            "MouseUp(Left)",
+            r#"AssertWidget(widget: "dock/split/viewport:0+viewport:1")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
         ],
     );
 }
@@ -212,7 +378,7 @@ fn the_panel_does_not_open_while_its_last_tab_is_carried() {
             r#"MoveTo(Widget("dock/viewport:0/view"))"#,
             r#"AssertWidget(widget: "dock/tabs/console", exists: false)"#,
             HIDE_THE_PANEL,
-            r#"MoveTo(Widget("dock/drop/viewport:0/tabs"))"#,
+            r#"MoveTo(Widget("dock/drop/inspector/tabs"))"#,
             "MouseUp(Left)",
             r#"AssertWidget(widget: "dock/tabs/console", checked: true)"#,
             "AssertNamed",
@@ -443,6 +609,10 @@ fn a_scene_name_cannot_end_in_a_dot() {
                 &format!("Type({name:?})"),
                 r#"AssertWidget(widget: "Save Scene As/Save", enabled: false)"#,
                 r#"Tap(key: Enter)"#,
+                // Escape closes it from anywhere in it, not only the field.
+                r#"Click(widget: "Save Scene As")"#,
+                r#"Tap(key: Escape)"#,
+                r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
             ],
         );
         assert!(dir.join("content/scenes/demo.scene").exists());

@@ -15,11 +15,14 @@ use crate::id::Id;
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
+use crate::widgets::ScrollArea;
 
 const MENU_WIDTH: f32 = 200.0;
 /// Menu rows are a fixed 24px tall (Crusty Design System).
-/// Height of a [`Ui::menu_item`] row.
-pub const MENU_ROW_H: f32 = 24.0;
+const MENU_ROW_H: f32 = 24.0;
+const MENU_ROW_GAP: f32 = 2.0;
+/// What a [`Ui::menu_list`] keeps free under it, for the panel's edge.
+const MENU_LIST_MARGIN: f32 = 16.0;
 
 impl Ui<'_> {
     /// Lay out a horizontal menu bar across the available width. Put
@@ -229,6 +232,27 @@ impl Ui<'_> {
         self.menu_row(label.as_ref(), Some(shortcut.as_ref()), enabled)
     }
 
+    /// One menu item for each of `items`, drawn by `row`, as the last part of
+    /// a menu: when they do not fit above the bottom of the screen, they
+    /// scroll.
+    pub fn menu_list<I>(&mut self, items: I, mut row: impl FnMut(&mut Ui, I::Item))
+    where
+        I: IntoIterator<IntoIter: ExactSizeIterator>,
+    {
+        let items = items.into_iter();
+        let room = self.ctx().screen_rect().max.y - self.cursor().y - MENU_LIST_MARGIN;
+        let fits = items.len() as f32 * (MENU_ROW_H + MENU_ROW_GAP) <= room;
+        let body = |ui: &mut Ui| items.for_each(|item| row(ui, item));
+        if fits {
+            return body(self);
+        }
+        ScrollArea::new(room.max(MENU_ROW_H))
+            .auto_shrink(false)
+            .inset(0.0)
+            .spacing(MENU_ROW_GAP)
+            .show(self, body);
+    }
+
     /// A menu entry that switches `value` on and off. The menu stays open.
     /// Returns whether it was clicked.
     pub fn menu_check(&mut self, label: &str, shortcut: Option<&str>, value: &mut bool) -> bool {
@@ -245,6 +269,14 @@ impl Ui<'_> {
         if clicked {
             *picked = option;
         }
+        clicked
+    }
+
+    /// One of a group of menu entries, `on` for the one that is chosen now. The
+    /// menu closes. Returns whether it was clicked.
+    pub fn menu_choice(&mut self, label: &str, on: bool) -> bool {
+        let clicked = self.menu_row_marked(label, None, true, Some(Mark::Radio(on)));
+        self.ctx_mut().memory.popup_close_requested |= clicked;
         clicked
     }
 
@@ -444,7 +476,7 @@ fn menu_panel(
         let Ui { ctx, text, .. } = ui;
         let opts = UiOptions {
             padding: Vec2::new(4.0, 4.0),
-            spacing: 2.0,
+            spacing: MENU_ROW_GAP,
         };
         let mut inner = Ui::with_root(
             ctx,
