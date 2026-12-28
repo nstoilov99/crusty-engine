@@ -333,13 +333,15 @@ impl FramePacket {
         self.wireframe
     }
 
-    /// Draw the meshes as plain lines: no light and no effect changes them.
+    /// Draw the meshes as plain lines: no light and no effect changes them. For a packet
+    /// that has all its lights: it takes them away.
     #[cfg(feature = "editor")]
     pub fn show_wireframe(&mut self) {
         self.wireframe = true;
         self.light_data.directional_light_intensity = 0.0;
         self.light_data.ambient_intensity = 0.0;
         self.light_data.shadow_enabled = 0.0;
+        self.local_lights.clear();
         self.post_processing = PostProcessingSettings {
             bloom_enabled: false,
             ssao_enabled: false,
