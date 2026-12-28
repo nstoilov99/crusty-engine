@@ -246,6 +246,9 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   draws a coarse mesh of them (`shadow_mesh.rs`): vertices that share a third of a texel
   and hang on their bones alike become one of them. The character of the locomotion demo has 49,000
   triangles in the first cube, and about 14,000, 2,400 and 300 in the others.
+  The levels are made for the default `cascade_sizes`; other sizes get the next finer
+  one that fits. A mesh has one level for each cascade in a frame, that of its largest
+  instance.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
