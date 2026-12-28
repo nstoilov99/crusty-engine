@@ -163,7 +163,7 @@ impl App {
 
     /// Dialogs show in the main window only. It may be minimized, or behind
     /// the float window that led to the dialog.
-    fn show_main_window(&self) {
+    pub(super) fn show_main_window(&self) {
         if let Some(window) = self.core.output.window() {
             window.set_minimized(false);
             window.focus_window();

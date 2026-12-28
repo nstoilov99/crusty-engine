@@ -16,7 +16,7 @@ use super::value::InputValueType;
 ///
 /// Actions define what value type they produce, and carry optional
 /// per-action modifiers and triggers applied after all bindings merge.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InputActionDefinition {
     pub name: String,
     pub value_type: InputValueType,
@@ -66,7 +66,7 @@ impl InputActionDefinition {
 ///
 /// Each binding maps one input source to contribute to an action's value,
 /// with optional per-binding modifiers and trigger overrides.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnhancedBinding {
     pub source: InputSource,
     /// Per-binding modifiers applied before merging into the action value.
@@ -125,7 +125,7 @@ impl EnhancedBinding {
 }
 
 /// An entry in a mapping context: links an action name to its bindings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MappingContextEntry {
     pub action_name: String,
     pub bindings: Vec<EnhancedBinding>,
@@ -149,7 +149,7 @@ impl MappingContextEntry {
 ///
 /// Higher priority contexts are processed first and can consume input,
 /// preventing lower-priority contexts from seeing those sources.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MappingContext {
     pub name: String,
     /// Higher priority = processed first. Default 0.
@@ -177,7 +177,7 @@ impl MappingContext {
 ///
 /// Contains all action definitions and all available mapping contexts.
 /// Replaces the legacy `ActionMap`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InputActionSet {
     pub actions: HashMap<String, InputActionDefinition>,
     pub contexts: Vec<MappingContext>,

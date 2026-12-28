@@ -1,38 +1,11 @@
-//! Editor panel state + label helpers for the Enhanced Input action set.
-//!
-//! Holds an editable working copy of the InputActionSet. Changes are applied
-//! back to the InputSubsystem when the user clicks "Apply".
-//!
-//! The old rendering fns were removed; the crusty analog lives in
-//! `input_editors_crusty`. Small label helpers and enum-variant tables that
-//! the crusty code re-uses are kept here as `pub(crate)` items.
+//! The labels, and the tables of enum variants, that all input editors share.
 
 use crate::engine::input::action::{
     GamepadAxisType, GamepadButton, InputSource, KeyCode, MouseAxisType, MouseButton,
 };
-use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::input::modifier::{CurveType, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
-
-/// Editor panel for enhanced input settings.
-#[derive(Default)]
-pub struct InputSettingsPanel {
-    pub(crate) working_copy: Option<InputActionSet>,
-    pub(crate) pending_apply: Option<InputActionSet>,
-    pub(crate) status_message: Option<(String, f64)>,
-}
-
-impl InputSettingsPanel {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Take the pending apply. Caller writes it back to the InputSubsystem.
-    pub fn take_pending_apply(&mut self) -> Option<InputActionSet> {
-        self.pending_apply.take()
-    }
-}
 
 // ── Enum variant tables ──
 
@@ -193,7 +166,7 @@ pub(crate) const KEY_PUNCTUATION: &[KeyCode] = &[
     KeyCode::Backquote,
 ];
 
-// ── Label helpers (shared with the crusty editors) ──
+// ── Labels ──
 
 pub(crate) fn modifier_label(m: &InputModifier) -> &'static str {
     match m {

@@ -32,15 +32,16 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
+use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
     EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, ImportDialogAction,
-    ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InputSettingsPanel,
-    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, NewEntity, ProfilerPanel,
-    RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
-    Selection, Shading, SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
+    ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InspectorPanel,
+    InspectorRequest, LogFilter, LogMessage, MenuAction, NewEntity, ProfilerPanel, RenameTarget,
+    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading,
+    SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
@@ -325,9 +326,8 @@ pub struct EditorUIState {
     pub show_stat_fps: bool,
     pub show_profiler: bool,
     pub profiler_panel: ProfilerPanel,
-    pub input_settings_panel: InputSettingsPanel,
     /// Editor Preferences + Project Settings windows (M10 P7).
-    pub settings: rust_engine::engine::editor::settings_crusty::SettingsState,
+    pub settings: settings_crusty::SettingsState,
 }
 
 /// Play-mode snapshots and build dialog.
@@ -698,7 +698,7 @@ impl App {
                 .map(|legacy| enhanced_serialization::migrate_legacy_action_map(&legacy))
         })
         .unwrap_or_else(default_action_set);
-        let mut subsystem = InputSubsystem::new(action_set);
+        let mut subsystem = InputSubsystem::new(action_set.clone());
         subsystem.add_context("global");
         game_world.resources_mut().insert(subsystem);
         game_world.resources_mut().insert(ActionState::new());
@@ -985,9 +985,10 @@ impl App {
             // dock layout (their pre-M10 home).
             editor_prefs.play = crusty_dock.play_settings.clone();
         }
-        let settings_state = rust_engine::engine::editor::settings_crusty::SettingsState::new(
+        let settings_state = settings_crusty::SettingsState::new(
             editor_prefs,
             project_config.clone(),
+            action_set,
             window_config.vsync,
         );
         let scene_display_name = if let Some(name) = loaded_scene {
@@ -1069,7 +1070,6 @@ impl App {
                 show_stat_fps: false,
                 show_profiler: false,
                 profiler_panel,
-                input_settings_panel: InputSettingsPanel::new(),
                 settings: settings_state,
             },
             play: PlayModeState {
@@ -1900,12 +1900,7 @@ impl App {
                 self.editor.ui.crusty_dock.open_tab(EditorTab::AssetBrowser);
             }
             EditorAction::ReloadAllShaders => self.rebuild_all_shaders(),
-            EditorAction::OpenSettings => {
-                self.editor
-                    .ui
-                    .crusty_dock
-                    .open_tab(EditorTab::InputSettings);
-            }
+            EditorAction::OpenSettings => self.editor.ui.settings.open_project_window(),
             EditorAction::SaveAndClose(target) => self.save_and_close(target),
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
@@ -2897,13 +2892,6 @@ impl App {
         let play_view = self.play_view();
         let can_show_wireframe = self.core.can_show_wireframe();
 
-        // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
-        let action_set_snapshot = self
-            .core
-            .game_world
-            .resource::<InputSubsystem>()
-            .map(|s| s.action_set.clone());
-
         // Derive dirty flag from the active command history each frame so it stays in sync.
         // Done BEFORE we take the mutable borrow of command_history below.
         self.editor.scene.active_dirty = self.editor.scene.command_history.is_dirty();
@@ -2970,10 +2958,15 @@ impl App {
 
         let is_hovering_files = self.crusty_gui.is_hovering_external_files();
 
-        // Apply edited input bindings back to the InputSubsystem
-        if let Some(new_set) = self.editor.ui.input_settings_panel.take_pending_apply() {
-            if let Some(subsystem) = self.core.game_world.resource_mut::<InputSubsystem>() {
-                subsystem.set_action_set(new_set);
+        // Saved input actions go to the running game.
+        if let Some(new_set) = self.editor.ui.settings.input.take_saved() {
+            // Each scene that is open has its own.
+            let others = self.editor.scene.registry.dormant.iter_mut();
+            let worlds = others.map(|scene| &mut scene.world);
+            for world in worlds.chain([&mut self.core.game_world]) {
+                if let Some(subsystem) = world.resource_mut::<InputSubsystem>() {
+                    subsystem.set_action_set(new_set.clone());
+                }
             }
         }
 
@@ -3011,19 +3004,15 @@ impl App {
             MenuAction::OpenEditorPreferences => {
                 self.editor.ui.settings.prefs_open = true;
             }
-            MenuAction::OpenProjectSettings => {
-                self.editor.ui.settings.project_open = true;
-            }
+            MenuAction::OpenProjectSettings => self.editor.ui.settings.open_project_window(),
             MenuAction::OpenKeyboardShortcuts => {
                 self.editor.ui.settings.prefs_open = true;
                 self.editor.ui.settings.select_prefs_category(
-                    rust_engine::engine::editor::settings_crusty::shortcuts_category(),
+                    settings_crusty::shortcuts_category(),
                 );
             }
             MenuAction::OpenPlugins => {
-                self.editor.ui.settings.project_open = true;
-                self.editor.ui.settings.project_cat =
-                    rust_engine::engine::editor::settings_crusty::plugins_category();
+                self.editor.ui.settings.open_project(ProjectPage::Plugins);
             }
             MenuAction::SaveLayout => {
                 match self.editor.ui.crusty_dock.save_to_default() {
@@ -3851,6 +3840,7 @@ impl App {
         let mut crusty_float_drag: Option<(winit::window::WindowId, bool)> = None;
         let mut crusty_dialog_actions = Vec::new();
         let mut crusty_import_action = ImportDialogAction::None;
+        let mut open_project_input = false;
         let mut anim_events_action =
             rust_engine::engine::editor::anim_events_dialog::AnimEventsAction::None;
         // Graph-file descend (subgraph node, nested `.animgraph` state) in a
@@ -3897,7 +3887,7 @@ impl App {
                 hierarchy_panel, HierarchyPanelCtx,
             };
             use rust_engine::engine::editor::input_editors_crusty::{
-                input_action_panel, input_context_panel, input_settings_panel,
+                input_action_panel, input_context_panel,
             };
             use rust_engine::engine::editor::inspector_crusty::{
                 inspector_panel, InspectorPanelCtx,
@@ -4020,8 +4010,6 @@ impl App {
             let anim_assets = anim_asset_paths(&asset_browser.registry);
             let mesh_assets = mesh_asset_paths(&asset_browser.registry);
             let profiler = &mut self.editor.ui.profiler_panel;
-            let input_settings = &mut self.editor.ui.input_settings_panel;
-            let action_set = action_set_snapshot.as_ref();
             let ia_states = &mut self.editor.scene.input_action_editor.open_actions;
             let input_context_editor = &mut self.editor.scene.input_context_editor;
             let mc_states = &mut input_context_editor.open_contexts;
@@ -4475,12 +4463,12 @@ impl App {
                                 Some(EditorTab::Viewport(_)) => {
                                     dock_crusty::placeholder_panel(ui, "Activating scene...")
                                 }
-                                Some(EditorTab::InputSettings) => {
-                                    input_settings_panel(ui, rect, input_settings, action_set)
-                                }
                                 Some(EditorTab::InputActionEditor(key)) => {
                                     match ia_states.get_mut(&key) {
-                                        Some(state) => input_action_panel(ui, rect, &key, state),
+                                        Some(state) => {
+                                            open_project_input |=
+                                                input_action_panel(ui, rect, &key, state);
+                                        }
                                         None => dock_crusty::missing_document_panel(
                                             ui,
                                             "Input action",
@@ -4492,7 +4480,9 @@ impl App {
                                 Some(EditorTab::InputContextEditor(key)) => {
                                     match mc_states.get_mut(&key) {
                                         Some(state) => {
-                                            input_context_panel(ui, rect, &key, state, mc_actions)
+                                            open_project_input |= input_context_panel(
+                                                ui, rect, &key, state, mc_actions,
+                                            );
                                         }
                                         None => dock_crusty::missing_document_panel(
                                             ui,
@@ -4821,7 +4811,6 @@ impl App {
                 // editor is not hidden behind the one that is open.
                 crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
-                    use rust_engine::engine::editor::settings_crusty;
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap);
                     settings_crusty::project_settings_window(
                         ui,
@@ -4957,6 +4946,9 @@ impl App {
         }
 
         self.handle_import_dialog_action(crusty_import_action);
+        if open_project_input {
+            self.editor.ui.settings.open_project(ProjectPage::Input);
+        }
         self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
             self.handle_editor_action(action);
@@ -4971,7 +4963,9 @@ impl App {
             None => {}
             Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
             Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
-            Some(InspectorRequest::OpenPhysicsSettings) => self.editor.ui.settings.open_physics(),
+            Some(InspectorRequest::OpenPhysicsSettings) => {
+                self.editor.ui.settings.open_project(ProjectPage::Physics)
+            }
         }
         self.handle_frame_input(&crusty_result);
 
@@ -6454,7 +6448,7 @@ impl App {
         };
         use rust_engine::engine::editor::hierarchy_crusty::{hierarchy_panel, HierarchyPanelCtx};
         use rust_engine::engine::editor::input_editors_crusty::{
-            input_action_panel, input_context_panel, input_settings_panel,
+            input_action_panel, input_context_panel,
         };
         use rust_engine::engine::editor::inspector_crusty::{inspector_panel, InspectorPanelCtx};
         use rust_engine::engine::editor::mesh_editor_crusty::{
@@ -6485,10 +6479,6 @@ impl App {
             ..
         } = self;
         let mut float_previews = std::mem::take(crusty_float_previews);
-        let action_set_snapshot = core
-            .game_world
-            .resource::<InputSubsystem>()
-            .map(|s| s.action_set.clone());
         let world_object_info =
             rust_engine::engine::editor::world_object::WorldObjectInfo::from_streamer(
                 &core.world_streamer,
@@ -6516,8 +6506,6 @@ impl App {
         let profiler = &mut editor.ui.profiler_panel;
         let sel = &mut editor.scene.selection;
         let dormant = &editor.scene.registry.dormant;
-        let input_settings = &mut editor.ui.input_settings_panel;
-        let action_set = action_set_snapshot.as_ref();
         let ia_states = &mut editor.scene.input_action_editor.open_actions;
         let input_context_editor = &mut editor.scene.input_context_editor;
         let mc_states = &mut input_context_editor.open_contexts;
@@ -6602,6 +6590,7 @@ impl App {
         let mut graph_style_request: Option<WireStyle> = None;
         // Curve tabs in float windows that asked to save (their own Ctrl+S or
         // the toolbar). Applied after the window loop, like the graph opens.
+        let mut open_project_input = false;
         let mut float_curve_saves: Vec<String> = Vec::new();
         let mut float_blend_space_saves: Vec<String> = Vec::new();
         // Blend spaces descended into from a float `.animgraph` (ticket 06):
@@ -6771,17 +6760,19 @@ impl App {
                             },
                         ),
                         Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
-                        Some(EditorTab::InputSettings) => {
-                            input_settings_panel(ui, rect, input_settings, action_set)
-                        }
                         Some(EditorTab::InputActionEditor(key)) => match ia_states.get_mut(&key) {
-                            Some(state) => input_action_panel(ui, rect, &key, state),
+                            Some(state) => {
+                                open_project_input |= input_action_panel(ui, rect, &key, state)
+                            }
                             None => {
                                 dock_crusty::missing_document_panel(ui, "Input action", &key, None)
                             }
                         },
                         Some(EditorTab::InputContextEditor(key)) => match mc_states.get_mut(&key) {
-                            Some(state) => input_context_panel(ui, rect, &key, state, mc_actions),
+                            Some(state) => {
+                                open_project_input |=
+                                    input_context_panel(ui, rect, &key, state, mc_actions)
+                            }
                             None => dock_crusty::missing_document_panel(
                                 ui,
                                 "Mapping context",
@@ -7077,6 +7068,10 @@ impl App {
         for relative in float_blend_space_opens {
             self.open_blend_space_document(relative);
         }
+        if open_project_input {
+            self.editor.ui.settings.open_project(ProjectPage::Input);
+            self.show_main_window();
+        }
         for key in float_curve_saves {
             self.save_document(SecondaryWindowKind::Curve, &key);
         }
@@ -7135,9 +7130,10 @@ impl App {
             match self.editor.ui.settings.save_project() {
                 Ok(()) => {
                     self.apply_project_settings();
-                    self.editor.console.messages.push(LogMessage::info(
-                        "Saved project settings: project.ron".to_string(),
-                    ));
+                    self.editor
+                        .console
+                        .messages
+                        .push(LogMessage::info("Saved project settings".to_string()));
                 }
                 Err(e) => self.editor.console.messages.push(LogMessage::error(format!(
                     "Failed to save project settings: {e}"

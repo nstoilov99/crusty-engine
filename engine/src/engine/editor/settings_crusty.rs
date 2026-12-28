@@ -11,7 +11,7 @@ use std::time::Instant;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, Checkbox, ComboBox, DragValue, ScrollArea, SelectableValue, Slider, TextEdit, Toggle,
@@ -23,11 +23,15 @@ use super::editor_prefs::{EditorPrefs, ThemePreset, PREFS_FILE};
 use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
+use super::input_editors_crusty::draw_input_page;
+use super::input_page::InputPage;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
 use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
+use crate::engine::input::enhanced_action::InputActionSet;
+use crate::engine::input::enhanced_serialization::default_action_set_path;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 use crusty_gui::input::Key;
@@ -142,27 +146,37 @@ const PROJECT_CATS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Build", &["Default target", "Output directory"]),
+    // Kept in its own file, which the footer names.
+    (
+        "Input",
+        &["Input", "Actions", "Mapping Contexts", "Bindings"],
+    ),
     // 39.8 D8 delta 4: the Plugin Manager is a Project Settings page — the
     // plugin set is `project.ron`, VCS-checked-in, Ctrl+S dirty semantics.
     ("Plugins", &["Plugins", "Enable", "Disable", "Relaunch"]),
 ];
 
-/// Index of the Plugins category — it replaces the rows pane wholesale
-/// rather than drawing setting rows.
-const PLUGINS_CAT: usize = PROJECT_CATS.len() - 1;
-
-/// Category index the Edit menu's `Plugins…` row deep-links to.
-pub const fn plugins_category() -> usize {
-    PLUGINS_CAT
+/// A page of Project Settings that a link opens.
+#[derive(Clone, Copy)]
+pub enum ProjectPage {
+    Physics,
+    Input,
+    Plugins,
 }
 
-/// Category index of Project Settings ▸ Physics.
-fn physics_category() -> usize {
-    PROJECT_CATS
-        .iter()
-        .position(|(name, _)| *name == "Physics")
-        .unwrap_or(0)
-}
+const PHYSICS_CAT: usize = 2;
+/// Its rows are not a [`ProjectConfig`]'s.
+const INPUT_CAT: usize = 6;
+/// It replaces the rows pane wholesale rather than drawing setting rows.
+const PLUGINS_CAT: usize = 7;
+
+// A page inserted before one of these fails here, instead of sending the
+// links to the wrong page.
+const _: () = {
+    assert!(matches!(PROJECT_CATS[PHYSICS_CAT].0.as_bytes(), b"Physics"));
+    assert!(matches!(PROJECT_CATS[INPUT_CAT].0.as_bytes(), b"Input"));
+    assert!(matches!(PROJECT_CATS[PLUGINS_CAT].0.as_bytes(), b"Plugins"));
+};
 
 /// Category index of Editor Preferences ▸ Keyboard Shortcuts — what the Edit
 /// menu's `Keyboard Shortcuts…` row opens. Looked up by label so inserting a
@@ -172,6 +186,15 @@ pub fn shortcuts_category() -> usize {
         .iter()
         .position(|(name, _)| *name == "Keyboard Shortcuts")
         .unwrap_or(0)
+}
+
+/// The file the page `category` of Project Settings is saved in.
+fn project_file(category: usize) -> String {
+    if category == INPUT_CAT {
+        default_action_set_path().display().to_string()
+    } else {
+        PROJECT_FILE.to_string()
+    }
 }
 
 /// UI + persistence state for both settings windows. Owned by the app;
@@ -187,11 +210,14 @@ pub struct SettingsState {
 
     pub project: ProjectConfig,
     pub project_saved: ProjectConfig,
-    pub project_open: bool,
+    project_open: bool,
     project_search: String,
-    /// Selected Project Settings category. Public so the app can deep-link
-    /// (Edit ▸ Plugins opens straight to the manager).
-    pub project_cat: usize,
+    /// Selected Project Settings category.
+    project_cat: usize,
+    /// The Input page, saved with the others but in its own file.
+    pub input: InputPage,
+    /// Why the last save of the project did not work.
+    save_error: Option<String>,
 
     /// Mirror of `WindowConfig.vsync`; the app persists changes + flags restart.
     pub vsync: VSyncMode,
@@ -225,15 +251,33 @@ impl SettingsState {
         self.prefs_search.clear();
     }
 
-    /// Open Project Settings at Physics, whatever was searched for before.
-    pub fn open_physics(&mut self) {
+    /// Open Project Settings at the page it showed last. What was searched
+    /// for then would hide it.
+    pub fn open_project_window(&mut self) {
         self.project_open = true;
-        self.project_cat = physics_category();
         self.project_search.clear();
     }
 
-    pub fn new(prefs: EditorPrefs, project: ProjectConfig, vsync: VSyncMode) -> Self {
+    /// Open Project Settings at `page`.
+    pub fn open_project(&mut self, page: ProjectPage) {
+        self.project_cat = match page {
+            ProjectPage::Physics => PHYSICS_CAT,
+            ProjectPage::Input => INPUT_CAT,
+            ProjectPage::Plugins => PLUGINS_CAT,
+        };
+        self.open_project_window();
+    }
+
+    /// `input` is the project's saved set of input actions.
+    pub fn new(
+        prefs: EditorPrefs,
+        project: ProjectConfig,
+        input: InputActionSet,
+        vsync: VSyncMode,
+    ) -> Self {
         Self {
+            input: InputPage::new(input),
+            save_error: None,
             prefs_applied: prefs.clone(),
             prefs,
             prefs_dirty_at: None,
@@ -257,7 +301,7 @@ impl SettingsState {
     }
 
     pub fn project_dirty(&self) -> bool {
-        self.project != self.project_saved
+        self.project != self.project_saved || self.input.dirty()
     }
 
     pub fn prefs_saving(&self) -> bool {
@@ -297,7 +341,12 @@ impl SettingsState {
     }
 
     /// Debounced autosave of `editor_prefs.ron` (~500ms after the last edit).
+    /// Also forgets why a save of the project did not work, once nothing of
+    /// it is unsaved.
     pub fn flush_prefs(&mut self) {
+        if self.save_error.is_some() && !self.project_dirty() {
+            self.save_error = None;
+        }
         if let Some(t) = self.prefs_dirty_at {
             if crate::engine::utils::clock::elapsed(t).as_millis() >= 500 {
                 let _ = self.prefs.save();
@@ -306,10 +355,23 @@ impl SettingsState {
         }
     }
 
-    /// Save `project.ron` (+ exported net_config passthrough); Ctrl+S path.
+    /// Save the pages of Project Settings that changed: `project.ron` (+
+    /// exported net_config passthrough) and the input actions; Ctrl+S path.
     pub fn save_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        self.project.save()?;
-        self.project_saved = self.project.clone();
+        let result = self.write_project();
+        self.save_error = result.as_ref().err().map(ToString::to_string);
+        result
+    }
+
+    fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        // First: when it fails, `project.ron` must stay unsaved too, since
+        // callers apply its values only after a save that worked.
+        self.input.save()?;
+        if self.project != self.project_saved {
+            let saved = self.project.save();
+            saved.map_err(|error| format!("{PROJECT_FILE}: {error}"))?;
+            self.project_saved = self.project.clone();
+        }
         Ok(())
     }
 }
@@ -2275,24 +2337,35 @@ pub fn project_settings_window(
                     || c.stream_budget_ms != s.stream_budget_ms
                     || c.stream_max_in_flight != s.stream_max_in_flight,
                 c.build_target != s.build_target || c.build_output_dir != s.build_output_dir,
+                state.input.dirty(),
             ];
 
             // Built-in categories plus one per plugin page. `label_store`
             // backs the borrowed label slices for the length of the call.
             let label_store: Vec<[&str; 1]> =
                 plugin_pages.iter().map(|p| [p.title.as_str()]).collect();
+            let input_names: Vec<String> = state.input.names().map(String::from).collect();
+            let input_rows = PROJECT_CATS[INPUT_CAT].1.iter().copied();
+            let input_rows: Vec<&str> = input_rows
+                .chain(input_names.iter().map(String::as_str))
+                .collect();
             let mut cats: Vec<(&str, &[&str])> = PROJECT_CATS.to_vec();
+            cats[INPUT_CAT].1 = &input_rows;
             for (page, labels) in plugin_pages.iter().zip(label_store.iter()) {
                 cats.push((page.title.as_str(), labels.as_slice()));
             }
             let mut cat_mod = cat_mod.to_vec();
             cat_mod.resize(cats.len(), false);
 
+            // A search shows rows of other pages than the selected one.
+            let searching = Filter::new(&state.project_search).active();
+            let page = (!searching).then_some(state.project_cat);
+            let file = page.map_or(PROJECT_FILE.to_string(), project_file);
             let (content, footer, filter) = shell_chrome(
                 ui,
                 "project",
                 "project",
-                PROJECT_FILE,
+                &file,
                 &mut state.project_search,
                 &cats,
                 &mut state.project_cat,
@@ -2348,6 +2421,10 @@ pub fn project_settings_window(
                         .spacing(0.0)
                         .show(ui, |ui| {
                             draw_project_rows(ui, &filter, selected, project, &saved);
+                            if filter.cat_visible(INPUT_CAT, selected, &input_rows) {
+                                section_bar(ui, "Input");
+                                draw_input_page(ui, &mut state.input);
+                            }
                             // A plugin page owns everything below the built-in
                             // categories; it draws only when its own row is the
                             // selected one (or search is showing everything).
@@ -2580,16 +2657,28 @@ fn draw_project_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
     let status = super::theme::Palette::invariant_status();
     let cy = footer.center().y;
 
-    ui.painter().text_family(
+    let dirty = state.project_dirty();
+    // What Save writes, or the page's file.
+    let files = [
+        (state.project != state.project_saved).then(|| PROJECT_FILE.to_string()),
+        state.input.dirty().then(|| project_file(INPUT_CAT)),
+    ];
+    let files: Vec<String> = files.into_iter().flatten().collect();
+    let files = if dirty {
+        files.join(", ")
+    } else {
+        project_file(state.project_cat)
+    };
+    let files_width = ui.painter().text_family(
         Pos2::new(footer.min.x + 10.0, cy - 5.0),
-        PROJECT_FILE,
+        &files,
         10.0,
         pal.text_mono,
         None,
         FontFamily::Mono,
     );
 
-    if state.project_dirty() {
+    if dirty {
         let btn_w = 54.0;
         ui.set_cursor(Pos2::new(footer.max.x - btn_w - 8.0, footer.min.y + 4.0));
         if Button::new("Save")
@@ -2600,15 +2689,16 @@ fn draw_project_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
         {
             let _ = state.save_project();
         }
-        let text = "Modified — saves with Ctrl+S";
-        let w = ui.painter().measure_text(text, 11.0, None).x;
-        ui.painter().text(
-            Pos2::new(footer.max.x - btn_w - 20.0 - w, cy - 5.5),
-            text,
-            11.0,
-            status.warning,
-            None,
-        );
+        let (text, color) = match &state.save_error {
+            Some(error) => (format!("Not saved: {error}"), status.error),
+            None => ("Modified — saves with Ctrl+S".to_string(), status.warning),
+        };
+        let right = footer.max.x - btn_w - 20.0;
+        let room = right - (footer.min.x + 10.0 + files_width.x + 20.0);
+        let text = ui.painter().elide(&text, 11.0, room, Elide::End);
+        let w = ui.painter().measure_text(&text, 11.0, None).x;
+        ui.painter()
+            .text(Pos2::new(right - w, cy - 5.5), &text, 11.0, color, None);
     } else {
         let text = "Saved";
         let w = ui.painter().measure_text(text, 11.0, None).x;
@@ -2629,16 +2719,22 @@ mod tests {
 
     /// A search left from before would hide the page it opens at.
     #[test]
-    fn opening_physics_clears_the_search() {
+    fn opening_a_page_clears_the_search() {
         let mut state = SettingsState::new(
             EditorPrefs::default(),
             ProjectConfig::default(),
+            InputActionSet::new(),
             VSyncMode::default(),
         );
         state.project_search = "Name".into();
-        state.open_physics();
+        state.open_project(ProjectPage::Physics);
         assert!(state.project_open && state.project_search.is_empty());
-        assert_eq!(PROJECT_CATS[state.project_cat].0, "Physics");
+        assert_eq!(state.project_cat, PHYSICS_CAT);
+
+        state.project_search = "Name".into();
+        state.open_project_window();
+        assert!(state.project_search.is_empty());
+        assert_eq!(state.project_cat, PHYSICS_CAT, "the page it showed last");
     }
 
     fn route_sample(i: usize, style: WireStyle) -> Vec<Pos2> {
