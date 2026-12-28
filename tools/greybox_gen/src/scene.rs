@@ -254,6 +254,6 @@ mod tests {
         let (name, roots) =
             load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap()).unwrap();
         assert_eq!(name, "Greybox World");
-        assert_eq!(roots.len(), 2 + crate::gym::gym_entities().len());
+        assert_eq!(roots.len(), 3 + crate::gym::gym_entities().len());
     }
 }
