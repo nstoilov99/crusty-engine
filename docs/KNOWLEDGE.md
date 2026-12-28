@@ -233,6 +233,9 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   takes the smallest cube that holds it and fades into the next over 128 texels
   (`shadow_cascades.glsl`). The sizes are in the quality preset. The debug view
   `cascades` colours them.
+- **No `textureGrad` in a pass over the whole picture.** 25 of them for each pixel
+  took 1.4 ms on the RTX 5080, and 16 plain `texture` reads take 0.013 ms for the
+  same shadow. Lavapipe does not show it: measure on a real GPU.
 - **A cube moves in whole texels** of a grid anchored at the world's origin, across
   the light and along it, so the shadows of still things do not swim when the
   camera moves. Two images compare only when their offset is a whole number of texels
