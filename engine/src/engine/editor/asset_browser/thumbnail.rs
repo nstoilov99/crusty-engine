@@ -9,8 +9,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
+use std::time::SystemTime;
 
+use super::super::scene_pictures;
 use super::thumbnail_renderer::GpuThumbnailContext;
+use crate::engine::rendering::frame_packet::{CapturedFrame, ViewportPicture};
 
 /// Size of generated thumbnails (square)
 pub const THUMBNAIL_SIZE: u32 = 128;
@@ -37,11 +40,12 @@ impl RgbaImage {
 }
 
 /// Request to generate a thumbnail
-#[derive(Debug)]
 struct ThumbnailRequest {
     id: AssetId,
     path: PathBuf,
     asset_type: AssetType,
+    /// To keep as the scene's picture first.
+    new_picture: Option<(SystemTime, CapturedFrame)>,
 }
 
 /// Result of thumbnail generation
@@ -61,6 +65,9 @@ pub struct ThumbnailCache {
     pub synchronous: bool,
     /// Assets currently being generated
     pending: std::collections::HashSet<AssetId>,
+    /// Assets that turned out to have no picture: not asked for again until
+    /// the assets are scanned.
+    missing: std::collections::HashSet<AssetId>,
     /// Channel to send requests to worker thread
     request_tx: Option<mpsc::Sender<ThumbnailRequest>>,
     /// Channel to receive results from worker thread; `None` once dropped,
@@ -77,6 +84,8 @@ pub struct ThumbnailCache {
     /// texture ids haven't come back yet.
     #[cfg(feature = "editor")]
     crusty_uploading: std::collections::HashSet<AssetId>,
+    #[cfg(feature = "editor")]
+    replaced: Vec<crusty_gui::paint::TextureId>,
     /// Retained pixel data for material thumbnails, so secondary OS windows
     /// (each with its own texture registry) can upload their own copies.
     #[cfg(feature = "editor")]
@@ -101,6 +110,7 @@ impl ThumbnailCache {
         Self {
             synchronous: false,
             pending: std::collections::HashSet::new(),
+            missing: std::collections::HashSet::new(),
             request_tx: Some(request_tx),
             result_rx: Some(result_rx),
             worker: Some(worker),
@@ -109,6 +119,8 @@ impl ThumbnailCache {
             crusty_ids: HashMap::new(),
             #[cfg(feature = "editor")]
             crusty_uploading: std::collections::HashSet::new(),
+            #[cfg(feature = "editor")]
+            replaced: Vec::new(),
             #[cfg(feature = "editor")]
             crusty_rgba: HashMap::new(),
             #[cfg(feature = "editor")]
@@ -127,15 +139,19 @@ impl ThumbnailCache {
             self.material_ids.insert(asset.id);
         }
 
-        if let Some(tx) = &self.request_tx {
-            let request = ThumbnailRequest {
-                id: asset.id,
-                path: asset.path.clone(),
-                asset_type: asset.asset_type,
-            };
+        self.request(ThumbnailRequest {
+            id: asset.id,
+            path: asset.path.clone(),
+            asset_type: asset.asset_type,
+            new_picture: None,
+        });
+    }
 
+    fn request(&mut self, request: ThumbnailRequest) {
+        let id = request.id;
+        if let Some(tx) = &self.request_tx {
             if tx.send(request).is_ok() {
-                self.pending.insert(asset.id);
+                self.pending.insert(id);
             }
         }
     }
@@ -148,13 +164,69 @@ impl ThumbnailCache {
         &mut self,
         asset: &AssetMetadata,
     ) -> Option<crusty_gui::paint::TextureId> {
+        if asset.asset_type == AssetType::Scene {
+            return self.scene_picture(&asset.path.to_string_lossy());
+        }
         if let Some(id) = self.crusty_ids.get(&asset.id) {
             return Some(*id);
         }
-        if !self.pending.contains(&asset.id) && !self.crusty_uploading.contains(&asset.id) {
+        if self.is_unknown(asset.id) {
             self.request_thumbnail(asset);
         }
         None
+    }
+
+    /// The picture of a scene, a scene template or a sample, from
+    /// [`scene_pictures`]. `None` when it has none, or not yet.
+    #[cfg(feature = "editor")]
+    pub fn scene_picture(&mut self, scene: &str) -> Option<crusty_gui::paint::TextureId> {
+        let scene = &scene_pictures::key(scene);
+        let id = scene_picture_id(scene);
+        if let Some(texture) = self.crusty_ids.get(&id) {
+            return Some(*texture);
+        }
+        if self.is_unknown(id) {
+            self.request_scene_picture(scene, None);
+        }
+        None
+    }
+
+    /// Keep `pixels` as the picture of its scene. The old one shows until the
+    /// new one is there: the worker answers in order.
+    #[cfg(feature = "editor")]
+    pub fn save_scene_picture(&mut self, picture: ViewportPicture, pixels: CapturedFrame) {
+        self.request_scene_picture(&picture.scene, Some((picture.at, pixels)));
+    }
+
+    #[cfg(feature = "editor")]
+    fn request_scene_picture(
+        &mut self,
+        scene: &str,
+        new_picture: Option<(SystemTime, CapturedFrame)>,
+    ) {
+        self.request(ThumbnailRequest {
+            id: scene_picture_id(scene),
+            path: PathBuf::from(scene),
+            asset_type: AssetType::Scene,
+            new_picture,
+        });
+    }
+
+    /// Textures that a newer one took the place of, to remove.
+    #[cfg(feature = "editor")]
+    pub fn take_replaced(&mut self) -> Vec<crusty_gui::paint::TextureId> {
+        std::mem::take(&mut self.replaced)
+    }
+
+    /// Ask again for what had no picture: its file may be another one now.
+    pub fn retry_missing(&mut self) {
+        self.missing.clear();
+    }
+
+    #[cfg(feature = "editor")]
+    fn is_unknown(&self, id: AssetId) -> bool {
+        let sets = [&self.pending, &self.crusty_uploading, &self.missing];
+        !sets.iter().any(|set| set.contains(&id))
     }
 
     /// Drain finished worker results into upload commands for the frame
@@ -176,7 +248,11 @@ impl ThumbnailCache {
         };
         while let Some(result) = next(self) {
             self.pending.remove(&result.id);
+            if result.image_data.is_none() {
+                self.missing.insert(result.id);
+            }
             if let Some(img) = result.image_data {
+                self.missing.remove(&result.id);
                 let (w, h) = (img.size[0] as u32, img.size[1] as u32);
                 let rgba = img.rgba;
                 if self.material_ids.contains(&result.id) {
@@ -216,13 +292,14 @@ impl ThumbnailCache {
     ) {
         for (id, tex) in registered {
             self.crusty_uploading.remove(&id);
-            self.crusty_ids.insert(id, tex);
+            self.replaced.extend(self.crusty_ids.insert(id, tex));
         }
     }
 
     /// Invalidate a thumbnail (e.g., after file modification)
     pub fn invalidate(&mut self, id: AssetId) {
         self.pending.remove(&id);
+        self.missing.remove(&id);
         #[cfg(feature = "editor")]
         {
             // The old GPU texture stays registered (no cross-thread remove
@@ -236,6 +313,7 @@ impl ThumbnailCache {
     /// Clear all cached thumbnails
     pub fn clear(&mut self) {
         self.pending.clear();
+        self.missing.clear();
         #[cfg(feature = "editor")]
         {
             self.crusty_ids.clear();
@@ -270,6 +348,10 @@ impl Drop for ThumbnailCache {
     }
 }
 
+fn scene_picture_id(scene: &str) -> AssetId {
+    AssetId::from_path(&format!("__scene_picture__/{scene}"))
+}
+
 /// Statistics about the thumbnail cache
 #[derive(Debug, Clone, Copy)]
 pub struct ThumbnailCacheStats {
@@ -289,7 +371,13 @@ fn thumbnail_worker(
     // Lazily initialize the GPU renderer on first model request
     let mut renderer: Option<ThumbnailRenderer> = None;
 
-    while let Ok(request) = rx.recv() {
+    while let Ok(mut request) = rx.recv() {
+        if let Some((at, pixels)) = request.new_picture.take() {
+            let scene = request.path.to_string_lossy();
+            if let Err(error) = scene_pictures::save(&scene, pixels, at) {
+                eprintln!("The picture of {scene} was not saved: {error}");
+            }
+        }
         let result = generate_thumbnail(&request, &assets_root, &gpu_ctx, &mut renderer);
         // A failed send is the shutdown signal from `ThumbnailCache::drop`.
         if tx.send(result).is_err() {
@@ -320,6 +408,10 @@ fn generate_thumbnail(
         }
         AssetType::Animation => generate_anim_thumbnail(request.id, &full_path, gpu_ctx, renderer),
         AssetType::Material => generate_material_thumbnail(request.id, &full_path),
+        AssetType::Scene => ThumbnailResult {
+            id: request.id,
+            image_data: scene_pictures::load(&path_str),
+        },
         _ => ThumbnailResult {
             id: request.id,
             image_data: None,
@@ -807,6 +899,7 @@ mod tests {
                 id: AssetId(id),
                 path: PathBuf::from("textures/sprite.png"),
                 asset_type: AssetType::Texture,
+                new_picture: None,
             };
             tx.send(request).expect("worker alive");
         }

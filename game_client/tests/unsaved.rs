@@ -252,7 +252,7 @@ fn save_as_gives_the_keys_back() {
     let ask = [
         r#"Click(widget: "dock/new tab")"#,
         r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "toolbar/add/Sphere")"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("main")"#,
@@ -261,9 +261,9 @@ fn save_as_gives_the_keys_back() {
     ];
     let undo = [
         r#"AssertWidget(widget: "Save Scene As/name", exists: false)"#,
-        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sphere")"#,
         r#"Tap(key: KeyZ, with: [ControlLeft])"#,
-        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sphere", exists: false)"#,
     ];
     let another = [r#"Type("2")"#, r#"Tap(key: Enter)"#];
     run(&dir, &[&ask[..], &another, &undo].concat());

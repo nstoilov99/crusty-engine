@@ -4,6 +4,7 @@
 //! This avoids closure-vs-borrow-checker issues by keeping actions as plain data.
 
 use crate::engine::editor::scene_tab::SceneId;
+use crate::engine::editor::scene_template::SceneTemplate;
 use crate::engine::editor::secondary_kind::SecondaryWindowKind;
 use crate::engine::editor::theme::Density;
 use crate::engine::rendering::rendering_3d::DebugView;
@@ -16,7 +17,7 @@ use crate::engine::rendering::rendering_3d::DebugView;
 #[derive(Clone, Debug)]
 pub enum EditorAction {
     // --- File ---
-    NewScene,
+    NewScene(SceneTemplate),
     /// Ask which one.
     OpenScene,
     /// Content-relative.

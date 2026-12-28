@@ -601,26 +601,11 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
 
 // ── view row ────────────────────────────────────────────────────────────────
 
-/// Selection fill: accent over the backdrop, strong enough to read as a
-/// solid chip (a 0.55 tint would be barely visible on our darker theme).
-fn selection_fill(accent: Color) -> Color {
-    accent.with_alpha(0.8)
-}
-
-/// Selected-button variant: a regular button that switches to the
-/// accent selection fill when active. Returns true on click.
+/// A button that is on while its option is the chosen one. Returns true on
+/// click.
 fn toggle_chip<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, option: T, label: &str) -> bool {
-    let clicked = if *value == option {
-        let style = ui.style();
-        let a = style.palette.accent_active;
-        Button::new(label)
-            .fill(selection_fill(a))
-            .text_color(style.palette.text)
-            .show(ui)
-            .clicked
-    } else {
-        Button::new(label).show(ui).clicked
-    };
+    let on = *value == option;
+    let clicked = Button::new(label).toggled(on).show(ui).clicked;
     if clicked {
         *value = option;
     }
@@ -645,15 +630,13 @@ fn select_chip<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, option: T, label
     if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Selectable, label, rect) {
         node.checked = Some(selected);
     }
-    if selected || resp.hovered {
-        let fill = if selected {
-            selection_fill(style.palette.accent_active)
-        } else {
-            style.palette.hover
-        };
-        ui.painter().rect_filled(rect, style.rounding.widget, fill);
+    let rounding = style.rounding.widget;
+    if selected {
+        ui.painter().selected_segment(rect, rounding, &style);
+    } else if resp.hovered {
+        ui.painter()
+            .rect_filled(rect, rounding, style.palette.hover);
     }
-    // Full-brightness text on the accent fill — accent-on-accent text was unreadable.
     let text_color = style.palette.text;
     ui.painter().text(
         Pos2::new(rect.min.x + pad.x, rect.min.y + pad.y),

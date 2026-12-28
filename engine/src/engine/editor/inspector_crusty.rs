@@ -1264,8 +1264,7 @@ fn asset_ref_picker(
             }
             let style = ui.style();
             if is_current {
-                ui.painter()
-                    .rect_filled(r, 3.0, style.palette.selection_fill);
+                ui.painter().selected_row(r, 3.0, &style);
             } else if resp.hovered {
                 ui.painter().rect_filled(r, 3.0, style.palette.hover);
             }

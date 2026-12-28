@@ -3,6 +3,7 @@ use crate::context::Ui;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
+use crate::text::FontFamily;
 
 /// Visual role per the design system's button family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -159,8 +160,8 @@ impl Button {
         self.variant(ButtonVariant::Ghost)
     }
 
-    /// Toggled-tool state: `accent_soft` fill + accent border + accent
-    /// label — the only accent-filled thing in a toolbar.
+    /// The button is on: the selection surface, with an accent line under the
+    /// label or, without a label, an accent icon.
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = on;
         self
@@ -178,10 +179,19 @@ impl Button {
         self.measure(ui).size
     }
 
+    fn family(&self) -> FontFamily {
+        match self.variant {
+            ButtonVariant::Primary => FontFamily::Medium,
+            _ => FontFamily::Ui,
+        }
+    }
+
     fn measure(&self, ui: &mut Ui) -> Measured {
         let style = ui.style();
         let font_size = self.size.unwrap_or(style.fonts.body);
-        let text = ui.text_mut().measure(&self.text, font_size, None);
+        let text = ui
+            .text_mut()
+            .measure_family(&self.text, font_size, None, self.family());
         let icon_w = match (self.icon, self.text.is_empty()) {
             (None, _) => 0.0,
             (Some(_), true) => ICON,
@@ -292,12 +302,16 @@ impl Button {
             }
         } else if self.toggled {
             Colors {
-                base: p.accent_soft,
-                hover: p.accent_soft,
-                press: p.accent_soft,
-                border: p.accent_active,
-                border_hover: p.accent_active,
-                text: p.accent_active,
+                base: p.selection_fill,
+                hover: p.selection_fill,
+                press: p.selection_fill,
+                border: Color::TRANSPARENT,
+                border_hover: Color::TRANSPARENT,
+                text: if self.text.is_empty() {
+                    p.accent_active
+                } else {
+                    p.selection_text
+                },
             }
         } else {
             match self.variant {
@@ -363,7 +377,16 @@ impl Button {
             RectShape::fill(rect, style.rounding.widget, fill)
         }
         .with_stroke(style.metrics.border, stroke);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        if self.toggled && self.enabled && !self.text.is_empty() {
+            let rounding = style.rounding.widget;
+            ui.painter().selected_segment(rect, rounding, &style);
+            if focused {
+                let width = style.metrics.border;
+                ui.painter().rect_stroke(rect, rounding, width, stroke);
+            }
+        } else {
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        }
 
         let text_color = self.text_color.unwrap_or(
             if self.enabled && self.variant == ButtonVariant::Ghost && !self.toggled {
@@ -398,14 +421,16 @@ impl Button {
             left + icon_w,
             rect.min.y + (rect.height() - text_size.y) * 0.5 + press_anim * 1.0,
         );
+        let family = self.family();
         let Ui { ctx, text, .. } = ui;
-        text.add_text(
+        text.add_text_family(
             &mut ctx.paint,
             &self.text,
             font_size,
             text_pos,
             text_color,
             None,
+            family,
         );
 
         let label = match &self.tooltip {

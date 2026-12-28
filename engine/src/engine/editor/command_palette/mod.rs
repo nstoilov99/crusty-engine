@@ -92,12 +92,23 @@ impl CommandRegistry {
     }
 
     fn register_defaults(&mut self) {
+        use crate::engine::editor::scene_template::SceneTemplate;
         use crate::engine::editor::theme::Density;
         use crate::engine::rendering::rendering_3d::DebugView;
 
         let defaults = vec![
-            Command::new("file.new_scene", "File: New Scene", EditorAction::NewScene)
-                .with_keywords(["create", "empty"]),
+            Command::new(
+                "file.new_scene",
+                "File: New Scene",
+                EditorAction::NewScene(SceneTemplate::Basic),
+            )
+            .with_keywords(["create", "sky", "floor"]),
+            Command::new(
+                "file.new_empty_scene",
+                "File: New Empty Scene",
+                EditorAction::NewScene(SceneTemplate::Empty),
+            )
+            .with_keywords(["create"]),
             Command::new(
                 "file.open_scene",
                 "File: Open Scene",

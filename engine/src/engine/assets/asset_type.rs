@@ -193,6 +193,7 @@ impl AssetType {
                 | AssetType::Mesh
                 | AssetType::Animation
                 | AssetType::Material
+                | AssetType::Scene
         )
     }
 }

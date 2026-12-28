@@ -37,8 +37,12 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
+use rust_engine::engine::editor::scene_pictures::PictureQueue;
+use rust_engine::engine::editor::scene_template::SceneTemplate;
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
-use rust_engine::engine::editor::start_screen_crusty::{start_screen_panel, StartScreen};
+use rust_engine::engine::editor::start_screen_crusty::{
+    start_screen_panel, StartScreen, StartScreenCtx,
+};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -194,6 +198,7 @@ pub struct SceneEditorState {
     pub command_history: CommandHistory,
     pub asset_browser: AssetBrowserPanel,
     pub current_scene_relative: String,
+    pub pictures: PictureQueue,
     cooked_collision: CookStatusCache,
     pub current_scene_name: String,
     /// Whether the active scene has unsaved changes.
@@ -1001,6 +1006,8 @@ impl App {
 
         let mut services = EditorServices::new();
         services.load_keymap();
+        let mut pictures = PictureQueue::default();
+        pictures.opened(&startup_scene);
         let editor = EditorApp {
             services,
             viewport: ViewportState {
@@ -1039,6 +1046,7 @@ impl App {
                 command_history: CommandHistory::new(100),
                 asset_browser,
                 current_scene_relative: startup_scene.clone(),
+                pictures,
                 cooked_collision: CookStatusCache::default(),
                 current_scene_name: scene_display_name,
                 active_dirty: false,
@@ -1653,8 +1661,8 @@ impl App {
             }
         }
         match action {
-            EditorAction::NewScene => {
-                let _ = self.create_new_scene();
+            EditorAction::NewScene(template) => {
+                let _ = self.create_new_scene(template);
             }
             EditorAction::OpenScene => {
                 let scenes = self.scene_commands();
@@ -2111,7 +2119,13 @@ impl App {
         } else if !self.open_scene_in_new_tab(relative) {
             return false;
         }
-        remember_scene(&mut self.editor.ui.settings.prefs.recent_scenes, relative);
+        let name = &self.editor.scene.current_scene_name;
+        remember_scene(
+            &mut self.editor.ui.settings.prefs.recent_scenes,
+            relative,
+            name,
+        );
+        self.editor.scene.pictures.opened(relative);
         true
     }
 
@@ -2130,9 +2144,8 @@ impl App {
 
     fn open_start_screen(&mut self) {
         let settings = &mut self.editor.ui.settings;
-        let project = &settings.project_saved.name;
         let recent = &mut settings.prefs.recent_scenes;
-        let screen = StartScreen::new(project, recent, asset_source::exists);
+        let screen = StartScreen::new(recent, asset_source::exists);
         self.editor.ui.start_screen = Some(screen);
     }
 
@@ -2223,6 +2236,12 @@ impl App {
             self.core.game_world.hecs_mut(),
             &self.core.asset_manager,
         );
+    }
+
+    /// The active scene, when it is as its file has it.
+    fn scene_as_saved(&self) -> Option<String> {
+        let as_saved = self.play_mode() == PlayMode::Edit && !self.has_unsaved_edits();
+        as_saved.then(|| self.editor.scene.current_scene_relative.clone())
     }
 
     /// Load the materials that entities name, so `prepare_mesh_data` finds them.
@@ -2727,6 +2746,12 @@ impl App {
                             .thumbnails
                             .apply_crusty_registered(regs);
                     }
+                    rust_engine::engine::rendering::frame_packet::RenderEvent::ViewportPicture(picture, pixels) => {
+                        let scene = &mut self.editor.scene;
+                        scene.pictures.arrived(&picture);
+                        let thumbnails = &mut scene.asset_browser.thumbnails;
+                        thumbnails.save_scene_picture(picture, pixels);
+                    }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::CrustyNativeRegistered(regs) => {
                         for (key, tid) in regs {
                             if let Some(k) = key.strip_prefix("mesh_preview:") {
@@ -2927,6 +2952,7 @@ impl App {
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
         packet.sky = sky;
+        let drawn_scene = self.scene_as_saved();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.local_lights = local_lights;
@@ -3042,8 +3068,8 @@ impl App {
         // crusty layout is at the end of the frame), so apply last frame's.
         match std::mem::replace(&mut self.crusty_menu_action, MenuAction::None) {
             MenuAction::None => {}
-            MenuAction::NewScene => {
-                let _ = self.create_new_scene();
+            MenuAction::NewScene(template) => {
+                let _ = self.create_new_scene(template);
             }
             MenuAction::OpenScene => self.handle_editor_action(EditorAction::OpenScene),
             MenuAction::OpenSceneFile(path) => {
@@ -4285,7 +4311,7 @@ impl App {
                 // build rather than silently ship.
                 let dirty = self.editor.ui.settings.project_dirty();
                 let bd = &mut self.editor.play.build_dialog;
-                bd.wait_for = self.editor.background.running_label();
+                bd.wait_for = self.editor.background.unfinished();
                 bd.settings.features = features;
                 bd.settings.exported_plugins = listed;
                 bd.settings.project_dirty = dirty;
@@ -4779,7 +4805,7 @@ impl App {
                 // path as the crusty menu's New Scene).
                 if let Some(slot) = resp.tab_bar_slots.iter().find(|s| s.strip) {
                     if dock_crusty::new_tab_button(ui, slot) {
-                        crusty_menu_action = MenuAction::NewScene;
+                        crusty_menu_action = MenuAction::NewScene(SceneTemplate::Basic);
                     }
                 }
 
@@ -4861,7 +4887,13 @@ impl App {
                     ));
                 }
                 let at_startup = &mut settings.prefs.show_start_screen;
-                match start_screen_panel(ui, start_screen, at_startup) {
+                let thumbnails = &mut asset_browser.thumbnails;
+                let start = StartScreenCtx {
+                    icons,
+                    picture: &mut |scene| thumbnails.scene_picture(scene),
+                    at_startup,
+                };
+                match start_screen_panel(ui, start_screen, start) {
                     MenuAction::None => {}
                     chosen => crusty_menu_action = chosen,
                 }
@@ -5054,8 +5086,11 @@ impl App {
         let mut packet = packet;
         {
             packet.crusty_paint = Some(crusty_result.paint);
-            packet.crusty_texture_uploads =
-                self.editor.scene.asset_browser.thumbnails.poll_crusty();
+            let thumbnails = &mut self.editor.scene.asset_browser.thumbnails;
+            packet.crusty_texture_uploads = thumbnails.poll_crusty();
+            packet
+                .crusty_native_removals
+                .extend(thumbnails.take_replaced());
 
             // Mesh-preview render targets: register new ones with the render
             // thread's crusty renderer, re-point ids after a resize recreated
@@ -5230,6 +5265,12 @@ impl App {
         if packet.camera.shot != shot {
             self.core.game_world.camera_cut();
         }
+        // The interface can bring another scene to the front too. Then the
+        // camera is of that one and the meshes are not.
+        let shown = drawn_scene.filter(|drawn| self.scene_as_saved().as_ref() == Some(drawn));
+        let loading = self.core.world_streamer.is_loading();
+        let pictures = &mut self.editor.scene.pictures;
+        packet.viewport_picture = pictures.next(shown.as_deref(), loading);
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {
@@ -5337,8 +5378,12 @@ impl App {
         let mut parked_history = CommandHistory::new(100);
         std::mem::swap(&mut parked_history, &mut self.editor.scene.command_history);
         let parked_hierarchy = self.editor.scene.hierarchy_panel.root_order().to_vec();
+        // After Play, which gives the editor its camera back.
+        let camera = &self.editor.viewport.camera;
+        let view = [camera.position, camera.target];
         DormantScene {
             id,
+            view,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
             display_name: std::mem::take(&mut self.editor.scene.current_scene_name),
             dirty: parked_history.is_dirty(),
@@ -5366,6 +5411,8 @@ impl App {
             .scene
             .hierarchy_panel
             .set_root_order(dormant.hierarchy_root_order);
+        let [eye, target] = dormant.view;
+        self.editor.viewport.camera.look_at(eye, target);
 
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.
@@ -5380,9 +5427,9 @@ impl App {
         }
     }
 
-    /// Create a new empty scene as a fresh tab and make it active.
+    /// Create a scene from `template` as a fresh tab and make it active.
     /// Returns the new scene id (and pushes a viewport tab into the dock).
-    fn create_new_scene(&mut self) -> Option<SceneId> {
+    fn create_new_scene(&mut self, template: SceneTemplate) -> Option<SceneId> {
         if self.play_mode() != PlayMode::Edit {
             self.editor.console.messages.push(LogMessage::warning(
                 "Stop play mode before creating a new scene".to_string(),
@@ -5404,7 +5451,16 @@ impl App {
         self.editor.scene.active_dirty = false;
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
-        self.editor.scene.hierarchy_panel.set_root_order(Vec::new());
+
+        // What it starts with is the scene, not a change to it.
+        let world = self.core.game_world.hecs_mut();
+        let mut start = SpawnSubtreeCommand::new(world, template.entities(), None, "New Scene");
+        start.execute(world);
+        let roots = start.roots(world);
+        self.editor.scene.hierarchy_panel.set_root_order(roots);
+        let [eye, target] = SceneTemplate::VIEW;
+        self.editor.viewport.camera.look_at(eye, target);
+        self.run_world_population_hooks();
 
         // Push a new viewport tab into the existing viewport leaf and focus it.
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
@@ -7579,7 +7635,13 @@ impl App {
             .console
             .messages
             .push(LogMessage::info(format!("Saved scene: {relative}")));
-        remember_scene(&mut self.editor.ui.settings.prefs.recent_scenes, &relative);
+        let name = &self.editor.scene.current_scene_name;
+        remember_scene(
+            &mut self.editor.ui.settings.prefs.recent_scenes,
+            &relative,
+            name,
+        );
+        self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
         if !rust_engine::engine::collision::output::cook_is_current(&relative) {
             self.cook_scene_collision();

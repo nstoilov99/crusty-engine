@@ -10,6 +10,7 @@ pub struct Slider<'a> {
     value: &'a mut f32,
     range: RangeInclusive<f32>,
     width: Option<f32>,
+    quiet: bool,
 }
 
 impl<'a> Slider<'a> {
@@ -18,11 +19,18 @@ impl<'a> Slider<'a> {
             value,
             range,
             width: None,
+            quiet: false,
         }
     }
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// Without the accent: for how something is shown, not what it is.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 
@@ -117,7 +125,10 @@ impl<'a> Slider<'a> {
             let filled_shape = RectShape::fill(
                 filled,
                 Rounding::same(track_h * 0.5),
-                style.palette.accent_active,
+                match self.quiet {
+                    true => style.palette.text_secondary,
+                    false => style.palette.accent_active,
+                },
             );
             ui.ctx_mut().paint.push(PaintCmd::Rrect(filled_shape));
         }

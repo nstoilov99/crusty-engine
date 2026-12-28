@@ -57,10 +57,14 @@ impl BackgroundWork {
         self.waiting.push_back(job);
     }
 
-    /// Not while a build is `copying` the files that jobs write.
-    fn start_next(&mut self, copying: bool) {
+    /// Not while a build is `copying` the files that jobs write. A cook also
+    /// waits while the game is `playing` on the last one.
+    fn start_next(&mut self, copying: bool, playing: bool) {
         if self.running.is_none() && !copying {
-            self.running = self.waiting.pop_front().map(Job::run);
+            let mut waiting = self.waiting.iter();
+            let next = waiting.position(|job| !(playing && matches!(job, Job::Cook { .. })));
+            let next = next.and_then(|next| self.waiting.remove(next));
+            self.running = next.map(Job::run);
         }
     }
 
@@ -79,8 +83,11 @@ impl BackgroundWork {
         running == Some(scene) || self.waits_to_cook(scene)
     }
 
-    pub(super) fn running_label(&self) -> Option<String> {
-        self.running.as_ref().map(|run| run.label.clone())
+    /// What a build has to wait for.
+    pub(super) fn unfinished(&self) -> Option<String> {
+        let running = self.running.as_ref().map(|run| run.label.clone());
+        let held = || "Cooking collision, after the game stops".to_string();
+        running.or_else(|| self.is_cooking_any().then(held))
     }
 
     /// For the status bar. A headless run shows no progress: how far the
@@ -147,7 +154,7 @@ impl App {
         (!tasks.is_empty()).then(|| tasks.join(" · "))
     }
 
-    /// Start `job`, or let it wait for the one that runs or for a build.
+    /// Start `job`, or let it wait for the one that runs, a build or the game.
     pub(super) fn start_job(&mut self, job: Job) {
         self.editor.background.add(job);
         self.start_next_job();
@@ -155,7 +162,8 @@ impl App {
 
     fn start_next_job(&mut self) {
         let copying = self.editor.play.build_dialog.is_copying();
-        self.editor.background.start_next(copying);
+        let playing = self.play_mode() != PlayMode::Edit;
+        self.editor.background.start_next(copying, playing);
     }
 
     /// Take over what the running job has made, once a frame. A headless run
@@ -175,7 +183,7 @@ impl App {
     /// Wait for all jobs: the editor exits, which ends a build as well.
     pub(super) fn finish_background(&mut self) {
         loop {
-            self.editor.background.start_next(false);
+            self.editor.background.start_next(false, false);
             if self.editor.background.running.is_none() {
                 return;
             }
@@ -396,7 +404,7 @@ mod tests {
         let mut work = BackgroundWork::default();
         for scene in ["a.scene", "a.scene", "b.scene", "a.scene", "b.scene"] {
             work.add(cook(scene));
-            work.start_next(false);
+            work.start_next(false, false);
         }
         assert!(work.running.is_some() && work.waiting.len() == 2);
         assert!(work.is_cooking("a.scene") && work.is_cooking("b.scene"));
@@ -411,10 +419,29 @@ mod tests {
         let mut work = BackgroundWork::default();
         let scene = "a.scene".to_string();
         work.add(Job::Cook { scene });
-        work.start_next(true);
+        work.start_next(true, false);
         assert!(work.running.is_none() && work.is_cooking("a.scene"));
         assert_eq!(work.describe(true).as_deref(), Some("1 waiting"));
-        work.start_next(false);
+        work.start_next(false, false);
         assert!(work.running.is_some());
+    }
+
+    /// The collision must not change under a running game. An import may go on.
+    #[test]
+    fn a_cook_waits_until_the_game_stops() {
+        let mut work = BackgroundWork::default();
+        let scene = "a.scene".to_string();
+        work.add(Job::Cook { scene });
+        work.start_next(false, true);
+        assert!(work.running.is_none() && work.unfinished().is_some());
+        work.add(Job::Import(ModelImport {
+            files: Vec::new(),
+            settings: MeshImportSettings::default(),
+            folder: PathBuf::new(),
+        }));
+        work.start_next(false, true);
+        assert!(work.running.take().is_some_and(|run| run.scene.is_none()));
+        work.start_next(false, false);
+        assert!(work.running.is_some_and(|run| run.scene.is_some()));
     }
 }

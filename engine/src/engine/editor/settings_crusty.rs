@@ -511,7 +511,7 @@ fn shell_chrome(
         1.0,
         pal.stroke,
     );
-    let overridden = super::theme::Palette::invariant_status().overridden;
+    let changed = super::theme::Palette::invariant_status().warning;
     for (i, (name, rows)) in cats.iter().enumerate() {
         let r = Rect::from_min_size(
             Pos2::new(sidebar.min.x, sidebar.min.y + 6.0 + i as f32 * CAT_ROW_H),
@@ -529,7 +529,7 @@ fn shell_chrome(
             }
         });
         if is_sel {
-            ui.painter().rect_filled(r, 0.0, pal.selection_fill);
+            ui.painter().selected_row(r, 0.0, &style);
         } else if resp.hovered {
             ui.painter().rect_filled(r, 0.0, pal.hover);
         }
@@ -552,7 +552,7 @@ fn shell_chrome(
             ui.painter().rect_filled(
                 Rect::from_center_size(Pos2::new(r.max.x - 12.0, r.center().y), Vec2::splat(5.0)),
                 2.5,
-                overridden,
+                changed,
             );
         }
     }
@@ -802,7 +802,7 @@ fn keymap_row(
                     Vec2::splat(5.0),
                 ),
                 2.5,
-                status.overridden,
+                status.warning,
             );
         }
         // An action Pass C still owes reads as pending, not broken: dimmed
@@ -846,7 +846,7 @@ fn keymap_row(
                 Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 6.0),
                 "Press a key\u{2026}  (Esc cancels, Del unbinds)",
                 style.fonts.body,
-                status.overridden,
+                status.warning,
                 None,
             );
         } else {
@@ -1008,7 +1008,7 @@ fn setting_row(
                     Vec2::splat(5.0),
                 ),
                 2.5,
-                status.overridden,
+                status.warning,
             );
         }
         let label_color = if modified {

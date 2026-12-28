@@ -241,7 +241,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   camera moves. Two images compare only when their offset is a whole number of texels
   along all three axes of the light. By default a texel is three of the cascade
   before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
-  1 mm along the light, a twentieth of the smallest texel, and closer across it.
+  0.1 mm along each of them. It needs another offset when the scene's sun moves:
+  with the one for the old sun, twice as many pixels differ.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
@@ -373,8 +374,9 @@ press for the game.
 - **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread
   (cooking collision, importing models), the main thread takes over what it made, and the status
   bar shows it. An exit waits for all jobs, and Play for the cooks. A job waits while a build
-  copies the project's files, and a build does not copy them while a job runs. A headless run
-  waits for a job in the frame after it starts, so that it stays the same twice.
+  copies the project's files, and a build does not copy them while a job runs. A cook that is
+  still held when the game starts runs after it stops. A headless run waits for a job in the
+  frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets

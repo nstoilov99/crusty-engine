@@ -7,6 +7,7 @@
 #[cfg(feature = "editor")]
 use super::dock_crusty::LayoutName;
 use super::new_entity::NewEntity;
+use super::scene_template::SceneTemplate;
 #[cfg(feature = "editor")]
 use super::start_screen_crusty::Sample;
 #[cfg(feature = "editor")]
@@ -17,8 +18,8 @@ use super::EditorTab;
 pub enum MenuAction {
     /// No action
     None,
-    /// Create a fresh empty scene
-    NewScene,
+    /// Create a scene that starts with this
+    NewScene(SceneTemplate),
     /// Choose a scene of the project to open
     OpenScene,
     /// Open the scene at this content-relative path

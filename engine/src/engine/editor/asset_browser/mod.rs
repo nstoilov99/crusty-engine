@@ -17,7 +17,7 @@ pub mod thumbnail_renderer;
 pub use events::{AssetBrowserEvent, AssetEventQueue};
 pub use registry::{AssetFilter, AssetRegistry, FolderNode, ScanResult, SortCriteria};
 pub use selection::AssetSelection;
-pub use thumbnail::{ThumbnailCache, ThumbnailCacheStats, THUMBNAIL_SIZE};
+pub use thumbnail::{RgbaImage, ThumbnailCache, ThumbnailCacheStats, THUMBNAIL_SIZE};
 pub use thumbnail_renderer::GpuThumbnailContext;
 
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
@@ -156,6 +156,7 @@ impl AssetBrowserPanel {
     pub(crate) fn process_rescan(&mut self) {
         if self.needs_rescan {
             self.needs_rescan = false;
+            self.thumbnails.retry_missing();
             let _ = self.registry.scan_directory();
         }
         if let Some(path) = self.pending_select_rename.take() {

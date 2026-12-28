@@ -23,14 +23,23 @@ elements should be countable on one hand — typically: the active tool, the ena
 toggle(s), the active tab underline. If a screen feels like it needs more accent, it needs
 better layout instead.
 
-- DO: 2px active-tab top edge; toggled tool button (`accent_soft` fill + accent border + accent
-  icon); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill; live profiler chips; the fill of the
+- DO: 2px active-tab top edge, of the open document and of the panel with the focus (`stroke_strong` in the others); the mark of a selected row, segment or tool (see Selection); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill (a `quiet` slider, for how something is shown, has none); live profiler chips; the fill of the
   one primary button of a view (Save in a dialog).
-- DON'T: menu hover, selected rows, panel headers, filter chips at rest, window frame, scrollbars.
+- DON'T: the fill of a selected thing, menu hover, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection
 
-- `selection.fill` (#3C4654) + `selection.text` (#FFFFFF), fully opaque, in every preset.
+- `selection.fill` (#3A3C42, a neutral gray) + `selection.text` (#FFFFFF), fully opaque, in every
+  preset, and one small mark in the accent. The accent never fills or frames what is selected:
+  - a row (list, tree, sidebar, palette): a 2px line down its left edge — `Painter::selected_row`,
+    with the corners that the hover has in the same list
+  - one of several labels, or a labelled button that is on: a 2px line under the label —
+    `Painter::selected_segment`
+  - an icon button that is on: the icon itself, no line; the line if the icon has colours of
+    its own
+  - an asset card: the fill of its caption, and the line at its bottom —
+    `Painter::selection_line`
+  - a status bar chip whose panel can be seen: the fill alone, the tab above it has the line
 - Applies to: hierarchy rows, asset tiles, dropdown current value, mode-selector current mode,
   command-palette highlighted row.
 - Pointer hover is always the *neutral* `hover` surface. Selected ≠ hovered — different colors,
@@ -88,7 +97,7 @@ R-reset buttons are standard buttons, one per row.
 
 ## Asset tiles
 
-- Thumbnail area never tints — selection wraps it (`selection.fill` card + `focus_ring` border).
+- Thumbnail area never tints — selection wraps it (`selection.fill` caption + accent line at the bottom).
 - 2px bottom type edge in the asset's `type_colors` entry + small mono type label.
 - One tooltip, single instance, structured: name / type · size / mono path. Tooltips never stack.
 
@@ -154,5 +163,6 @@ full-color crab only on splash/about.
 - DON'T introduce a second accent hue inside one preset.
 - DON'T use `selection.fill` for anything that isn't a current selection/value.
 - DON'T round anything beyond `radius_panel` (6). No pills except count chips (h/2).
-- DON'T add borders thicker than 1px — 2px is reserved for the active-tab edge and tile type edge.
+- DON'T add borders thicker than 1px — 2px is reserved for the active-tab edge, the mark of a
+  selection and the tile type edge.
 - DON'T let transient UI (tooltips/menus) own state: they render from tokens and die on dismiss.

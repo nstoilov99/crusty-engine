@@ -15,6 +15,7 @@ use super::dock_crusty::CrustyDockLayout;
 use super::form_row_crusty::{form_row, form_row_value};
 use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
+use super::scene_template::SceneTemplate;
 use super::theme::EditorTheme;
 use super::{CommandHistory, EditorTab};
 use crate::engine::ecs::resources::PlayMode;
@@ -144,7 +145,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             }
             ui.menu_button("File", |ui| {
                 if ui.menu_item("New Scene") {
-                    action = MenuAction::NewScene;
+                    action = MenuAction::NewScene(SceneTemplate::Basic);
+                }
+                if ui.menu_item("New Empty Scene") {
+                    action = MenuAction::NewScene(SceneTemplate::Empty);
                 }
                 if ui.menu_item("Open Scene\u{2026}") {
                     action = MenuAction::OpenScene;
