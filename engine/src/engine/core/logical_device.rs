@@ -66,7 +66,9 @@ pub fn create_logical_device(
             },
             ..Default::default()
         },
-    )?;
+    )
+    // `{e}` alone leaves out what went wrong.
+    .map_err(|e| format!("making the Vulkan device: {e:?}"))?;
 
     let queue = queues.next().ok_or("No queue created")?;
 

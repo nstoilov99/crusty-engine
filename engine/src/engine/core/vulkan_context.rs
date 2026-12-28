@@ -7,7 +7,6 @@ use vulkano::instance::debug::{
     DebugUtilsMessengerCallback, DebugUtilsMessengerCreateInfo,
 };
 use vulkano::instance::{Instance, InstanceCreateInfo, InstanceExtensions};
-use vulkano::VulkanLibrary;
 
 const VALIDATION_LAYER: &str = "VK_LAYER_KHRONOS_validation";
 
@@ -38,7 +37,7 @@ impl VulkanContext {
         app_name: &str,
         options: InstanceOptions,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let library = VulkanLibrary::new()?;
+        let library = vulkan_loader::load_vulkan_library()?;
 
         let enabled_extensions = if options.headless {
             InstanceExtensions {
@@ -82,7 +81,9 @@ impl VulkanContext {
                 enabled_layers,
                 ..Default::default()
             },
-        )?;
+        )
+        // `{e}` alone leaves out what went wrong.
+        .map_err(|e| format!("making the Vulkan instance: {e:?}"))?;
 
         if options.validate {
             // Never dropped: the device is destroyed after everything that

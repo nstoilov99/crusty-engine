@@ -9,3 +9,4 @@ pub use logical_device::{create_logical_device, LogicalDeviceContext};
 pub use physical_device::select_physical_device;
 pub use swapchain::*;
 pub use vulkan_context::{validation_error_count, InstanceOptions, VulkanContext};
+pub use vulkan_loader::load_vulkan_library;
