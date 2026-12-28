@@ -322,6 +322,11 @@ impl BuildDialog {
         messages
     }
 
+    /// Whether it reads the project's files right now.
+    pub fn is_copying(&self) -> bool {
+        self.state == BuildState::CopyingContent
+    }
+
     /// What the running build does and for how long.
     pub fn running(&self) -> Option<String> {
         let what = match self.state {
