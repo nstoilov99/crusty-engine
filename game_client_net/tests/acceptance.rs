@@ -151,12 +151,14 @@ impl Bot {
             .find(|e| e.entity_id == entity_id)
     }
 
-    /// Teleports via the dev reducer and waits until the own row lands.
+    /// Teleports via the dev reducer and waits until the own row lands. The
+    /// server pushes a body out of solid ground, by up to 80 cm in the first
+    /// second, so the exact place may be gone before a frame here sees it.
     fn teleport_and_settle(&mut self, pos: [f32; 3]) {
         self.client.dev_teleport(pos);
         self.wait("teleport to land", |b| {
             let p = b.own_pos();
-            (p[0] - pos[0]).abs() < 0.01 && (p[1] - pos[1]).abs() < 0.01
+            (p[0] - pos[0]).abs() < 0.9 && (p[1] - pos[1]).abs() < 0.9
         });
     }
 
