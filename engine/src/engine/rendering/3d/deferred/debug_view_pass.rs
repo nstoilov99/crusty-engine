@@ -42,8 +42,8 @@ pub enum DebugView {
 impl DebugView {
     /// Every view with its name, as `--debug-view` takes it, and the label the
     /// editor shows, in the order of the numbers
-    /// (`tests::all_is_in_the_order_of_the_numbers`). The palette and the key
-    /// table come from this list.
+    /// (`tests::all_is_in_the_order_of_the_numbers`). The palette commands come
+    /// from this list; the keys are in `input_handler::handle_debug_views`.
     pub const ALL: [(Self, &'static str, &'static str); 7] = [
         (Self::None, "none", "None"),
         (Self::Normal, "normal", "Normal"),
