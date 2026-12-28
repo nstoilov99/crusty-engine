@@ -65,6 +65,28 @@ conversation use these words with exactly these meanings.
 - **Sync group** (minimal form): normalized-phase matching between clips in
   one blend node so cyclic clips blend without stutter.
 
+## Assets and packaging (M16)
+
+Decided in ADR 0005 (`docs/adr/`), built in M16. These terms describe the
+target; the ADR's Context says what the engine does today.
+
+- **Source file**: the file a model is imported from (`.fbx`, `.glb`, `.gltf`,
+  `.obj`). Not for the packaged game, which loads the import result.
+- **Import cache**: the meshes and clips made from source files. Not in Git;
+  deleting it loses nothing.
+- **Content**: every asset made for the game, in any folder: what the editor
+  saves for it, import results, and what tools such as `greybox_gen` make. Not
+  content: source files, player settings, deployment config and the editor's own
+  files (layout, preferences).
+- **Import settings**: how a source file is imported, with the edits made by
+  hand on the result. In Git, beside the source file.
+- **Player setting**: what the player's game saves, such as a graphics option.
+- **Deployment config**: what whoever ships or hosts the game sets
+  (`net_config.ron`). Text beside the executable, never cooked.
+- **Cook**: turning content into the form the packaged game loads.
+- **Pak**: an archive that the packaged game loads cooked content from
+  (`game.pak` today).
+
 ## Verification harness (M11)
 
 - **Headless run**: the client or the editor started with `--headless`. It

@@ -1,6 +1,6 @@
 # Rust Game Engine - Architectural Decision Records
 
-This document records significant architectural decisions made during engine development, including context, alternatives considered, and rationale. Newer decisions use the `docs/adr/NNNN-slug.md` format (see `docs/agents/domain.md`); task-scoped rulings live in `docs/roadmap/COMPLETED.md`.
+This document records significant architectural decisions made during engine development, including context, alternatives considered, and rationale. Newer decisions use the `docs/adr/NNNN-slug.md` format (see `docs/agents/domain.md`), with numbers of their own: ADR 0005 there is not ADR-005 here; task-scoped rulings live in `docs/roadmap/COMPLETED.md`.
 
 ---
 
@@ -229,7 +229,7 @@ Use **egui** for all editor UI.
 
 **Date**: 2024
 
-**Status**: Accepted
+**Status**: Accepted for the files the editor saves and Git keeps. What a packaged game loads: [ADR 0005, assets: source, cache and package](adr/0005-assets-source-cache-and-package.md).
 
 ### Context
 
