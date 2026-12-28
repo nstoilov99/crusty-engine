@@ -299,6 +299,11 @@ if let Some(selected) = editor_state.selected_entity {
 3. Entity selection
 4. Panel interaction (lowest when cursor in viewport)
 
+What floats on the picture (tools, View menu, compass) lies inside the image rect, so the camera,
+picking and the gizmo see the pointer there too. `Overlay::covers` in `viewport_crusty.rs` tells
+them it is not on the scene: a new thing on the picture goes into `Overlay`, not only into the
+drawing.
+
 ### Closing and unsaved work
 
 - **Every close goes through `game_client/src/app/unsaved.rs`:** the window's ×, File ▸ Exit,
@@ -335,6 +340,9 @@ Gotchas:
 - **Documents and side panels never share a leaf.** `can_join` keeps a carried tab off the tab bars
   and the `center` target of the other kind; it can still be docked beside them. `settle`, called
   each frame before the dock is laid out and on load, takes apart a leaf from an older file.
+- **Full size hides the other panels, it does not close them.** `DockState::maximized` leaves the
+  tree as it is and draws one leaf over all of it, so "is it in the tree" is not "is it on screen":
+  ask `is_tab_showing`. Opening a panel that is hidden brings the layout back. It is not saved.
 - **`focused_document` is not the dock focus.** `DockState::focused_tab` is whatever was clicked
   last, side panels included. `App::focused_document` remembers the last focused *document* and
   only changes when another document takes focus or the current one closes. Profile swaps and the

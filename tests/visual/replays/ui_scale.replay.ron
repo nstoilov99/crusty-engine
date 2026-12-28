@@ -22,7 +22,7 @@
     (frame: 48, do: Click(widget: "dock/viewport:0/translate")),
     (frame: 53, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "0.0")),
     // The gizmo's Y arrow.
-    (frame: 54, do: Drag(from: At(985.0, 439.0), to: At(1085.0, 439.0))),
-    (frame: 64, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "1.501")),
+    (frame: 54, do: Drag(from: At(985.0, 407.0), to: At(1085.0, 407.0))),
+    (frame: 64, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "1.376")),
     (frame: 64, do: Capture("large")),
 ])

@@ -11606,7 +11606,7 @@ fn draw_wires(
         // toggled tool and a running profiler use), which keeps the pulse
         // distinct from selection's amber and from focus.
         let color = if w.pulse > 0.0 {
-            mix(color, st.palette.accent_active, PULSE_TINT * w.pulse)
+            color.lerp(st.palette.accent_active, PULSE_TINT * w.pulse)
         } else {
             color
         };
@@ -11772,18 +11772,6 @@ const PULSE_TINT: f32 = 0.75;
 /// How much a full-strength pulse thickens a wire, as a fraction of its normal
 /// width. Enough to read at a glance, not enough to change the canvas's rhythm.
 const PULSE_WEIGHT: f32 = 0.75;
-
-/// Linear blend, `t = 0` -> `a`. Straight lerp in crusty's linear-space color,
-/// which is where a blend is meant to happen.
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    Color::rgba(
-        a.r + (b.r - a.r) * t,
-        a.g + (b.g - a.g) * t,
-        a.b + (b.b - a.b) * t,
-        a.a + (b.a - a.a) * t,
-    )
-}
 
 /// The point halfway along a polyline **by arc length**, not the midpoint of
 /// its endpoints — on an L-shaped route the latter is off the wire entirely.
