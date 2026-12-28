@@ -588,8 +588,8 @@ player noticing a border.
 **What it replaces:** one database for the whole world becomes one for each zone, all
 from the same module. The collision compiled into the module becomes a table. The client's
 one connection becomes one to the zone it is in and one to each neighbour it can see
-into. Kept as they are: the movement tick, the three rows of a player, the interest
-rings, and a world of one zone, which works as today.
+into. Kept as they are: the movement tick, the three rows of a player, the near ring,
+and a world of one zone, which works as today.
 
 **Demo (the MMO slice):** a packaged client walks across a zone border in
 the middle of a fight, among bots, and nothing is lost.
@@ -614,234 +614,334 @@ the middle of a fight, among bots, and nothing is lost.
 
 **What the gate's words mean:**
 - **Zones:** the greybox world, whose manifest already has four zones of 4 × 4 cells
-  that meet at the origin. For the eight-zone run each is cut in two.
-- **Held at 250:** bots that leave the full zone are replaced by others that enter, so
-  it has between 240 and 250 at every sample. 250 is also the most that a zone
-  admits: it refuses the next one, and that handoff is rolled back.
-- **Active** in a zone is a player who is on its list of those online (`held_intent`).
-  **In transit** is a player whom one zone has taken off that list and no zone has put
-  on it again.
+  that meet at the origin. For the eight-zone run each is cut in two. The full zone is not
+  the one with the world's spawn point.
+- **Held at 250:** at least 250 at every sample. Bots that leave the full zone are
+  replaced by others that enter.
+- **Crossing:** a committed handoff on foot. Teleports do not count.
+- **Active** in a zone is a player whom that zone simulates or lets act. The audit asks for more:
+  at the end every identity has its rows in exactly one zone. A player who was
+  let go has a `transit` row in the old zone (decision 1). **In transit** lasts from that
+  row until one zone has the player again, online or offline, on the wall clock.
 - **Handoff time** runs from the tick in which the old zone lets go to the first input
-  that the new zone applies, both from the servers' rows.
-- **Position error at handoff** is the correction that the client's prediction gets
-  from the first answer of the new zone. The bots run the same prediction.
-- **Near radius** is the ring of 3 × 3 cells around the player.
-- **Three runs, every bar in each,** as in M13, and void when other programs used the
-  machine.
-- **A restart of one zone** is a new publish of its module, which is what ends one database
-  and not the server. The whole server is killed (`kill -9`) in a second test.
+  that the new zone applies, both from the servers' rows. A handoff that is rolled back
+  ends with the first input that the old zone applies again. One without such an input
+  after 5 s has failed, unless its client had disconnected.
+- **Position error at handoff** is the largest correction that the client's prediction gets
+  in the first second after a handoff, for every handoff and not at a percentile. The bots
+  run the same prediction.
+- **Near radius** is the ring of 3 × 3 cells that the client subscribes to. Of the players
+  whom the servers have there, none may be missing or there twice for longer than 1 s.
+- **Three runs, every bar in each,** as in M13 and void by its rule for a busy machine.
+- **A restart of one zone** is a publish of its module with one more column. SpacetimeDB then
+  disconnects everybody in that database, and in no other (tried, see below). The whole
+  server is also killed (`kill -9`). Both have a run of their own with the same bots; the
+  three runs that are measured have no faults in them.
 
-**What was found** and shapes the tasks (checked 2026-12-28, SpacetimeDB 2.16.3):
+**What was found** and shapes the tasks (tried on 2026-12-28 with SpacetimeDB 2.16.3, or
+from its documentation):
 - **A call between databases runs exactly once,** also over a crash. In trials with
   `kill -9` none was lost or doubled. Calls through one outbox to one database stay in
   order, with one under way at a time.
   Alone, a call arrives after 5 ms and its result is back after 11 ms. But only one at
   a time makes about 80 a second: the last of 50 queued at once arrives after 0.6 s.
-  2.17.0 has up to 16 under way, by its release notes.
-- **A new publish of a zone does not disturb the calls to it:** the longest gap was 29 ms.
+  From 2.17.0 up to 16 are under way, by its release notes.
+- **The reducer that gets the result runs once,** and hears only success or an error. If it
+  fails, its changes are lost, the call is deleted all the same, and nothing runs it again.
 - **A call cannot be taken back.** While its target does not answer it waits, for ever if
   need be, and those behind it as well.
 - **After a start of the server a database sleeps until somebody contacts it,** and its
   calls wait with it.
+- **Publishing a changed module** kept the connections and held up calls for 29 ms at most.
+  With a column added it took 0.6 s, disconnected the clients of that database only and
+  kept the rows. Publishing the same module does nothing.
 - Databases can call each other only on one server or cluster.
 - A module can call a copy of itself: tried with one module in two databases.
 - One login is the same identity in every database of a server. The receiver of a call
-  sees the calling database's identity as the sender.
+  sees the calling database's identity as the sender. Anybody may call the same reducer.
 - `client_connected` also runs for a database that calls. Ours would make it an account.
+  If it refuses, the call is tried again for ever.
 - The client keeps a login for each module name, so it would be somebody else in every
   zone.
-- `character_id` comes from a counter in each database, so two zones would give out the same.
 - `NetIndex` and the buffers in `game_client/src/replication.rs` use `(entity_id,
-  generation)` and leave out `realm_id`, which the identity contract forbids.
-- The spawn point is where the four zones meet, and respawning puts a player there from
-  any zone.
-- Crossing a border always interrupts a cast, because moving does.
+  generation)` and leave out `realm_id`, which the identity contract needs from the second
+  realm on.
+- After a start the module puts everybody with an open session back on the list of those
+  online (`check_online_list`), and input, casts and hits ask for the session, not the list.
+- The spawn point is where the four zones meet.
 
 **Decisions**
-1. **A handoff is one call, and its result ends it.** The old zone takes the player off its
-   list and queues `admit_player` with everything the player is, in one transaction.
-   The new zone inserts the player. The result deletes the old rows (committed)
-   or puts the player back on the list (rolled back). Rejected: a timer in the old zone that
-   rolls back. The call may still arrive after it, and then there are two players.
-2. **The new zone refuses what is older than 3 s,** so a player is never moved long after
-   the fact. A zone hands nobody to a neighbour whose last answer, to a call that is sent
-   every second, is older than 2 s: the border is a wall then. If a zone fails with a
-   handoff under way, that player waits until it is back; the others play on.
-3. **`epoch` and the input numbers travel along.** The client keeps predicting and sends
-   what is not yet answered to the new zone. So there is nothing to correct as long
-   as a handoff takes less than the 8 inputs (400 ms) that a zone queues.
-4. **A border has 4 m of play:** a player is handed over that far outside, so walking along
-   it does not bounce. A zone therefore has the collision of its own cells and of
-   one ring around them.
-5. **The zone that a player left remembers where they went** (`moved_to`). A client that
-   starts asks the zone it was in last, and follows. Only the zone with the spawn point
-   makes new players. Rejected: a database that lists all players. It would be one more
-   write for each handoff, and nobody could play without it.
-6. **The client is connected to its neighbours before it crosses,** and reads the cells
-   of each zone from that zone. Rejected: copying players at the border into the
-   neighbour. At 20 Hz that is far more than calls between databases carry.
-7. **SpacetimeDB is upgraded first,** to a release that has several calls under way. If
-   50 handoffs at once still take too long there, one call carries all players who leave
-   in a tick, and the new zone takes all or none.
-8. **Across a seam, the caster's zone checks the caster and the target's zone checks the
-   target.** Hits go to the neighbour in one call per tick.
+1. **A handoff is one call, and its result ends it.** In one transaction the old zone writes
+   a `transit` row with the transfer id and queues `admit_player` with everything the player
+   is. While that row exists the player cannot be moved, hit or logged in there, nor act, nor
+   come back on the list by a restart. The new zone inserts the player. The result deletes
+   the old rows (committed), or only the `transit` row (rolled back): the player goes on, or is
+   offline if the client left. Rejected: a timer in the old zone that rolls back. The call may
+   still arrive after it, and then there are two players.
+2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
+   call is gone, and asks the other zone by transfer id. An unknown id was never admitted.
+   So the new zone keeps the ids it admitted.
+3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff
+   older than 3 s, so a player is never moved long after the fact. Each second a zone tells
+   its neighbours how many players it has and what time it is, unless its last such call still
+   waits. If that time is more than 2 s ago, the border is closed. A closed border is a wall
+   4 m outside: the `zone` table shows it, and the shared movement code stops the player there
+   on both sides. After a rollback the player is not handed over again for 1 s.
+4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
+   `take_over` brings every input without an answer, up to the 40 that it keeps and no more
+   than the time since the old zone let go. The new zone does not step the player before
+   that. A player whose client does not come within 3 s is offline.
+5. **A border has 4 m of play:** a player is handed over that far outside, so walking along
+   it does not bounce. A zone therefore has the collision of its own cells and of one
+   ring around them, and people of two zones stand in the same strip. So the client asks each
+   zone for **all cells of its ring that the zone has collision for**, not only for those
+   it owns.
+6. **The zone that a player left remembers where they went** (`moved_to`), written with the
+   committed result and deleted only when the player comes back. A client that starts asks the
+   zone it was in last, or the one with the world's spawn point, and follows. Only the zone with the world's spawn point makes new
+   accounts, in `enter_world` and no longer when somebody connects. Rejected: a database that
+   lists all players. It would be one more write for each handoff, and nobody could play
+   without it.
+7. **The client is connected to its neighbours before it crosses,** and reads the players
+   of each zone from that zone. Rejected: copying players at the border into the neighbour. At
+   20 Hz that is far more than calls between databases carry.
+   The price is that the far ring ends where no neighbour is connected, about 100 m beyond a
+   border at the least.
+8. **Players respawn in the zone they died in,** which has a spawn point of its own, and the
+   world's moves away from the corner. So respawning is no handoff.
+9. **Only the zone that has a player decides whether that player is hit.** The caster's zone
+   checks the caster, takes the cost and sends the attack to the neighbour. An attack has an id
+   that travels with the players it hit, so none is hit twice, and is dropped after 1 s.
+   The price: whoever is just in transit is missed, and a hit that the other zone refuses
+   costs mana and cooldown.
+10. **SpacetimeDB is upgraded first,** to a release with several calls under way. If 50
+    handoffs in one tick still take too long there, one call carries all who leave in a tick, and
+    those refused go again one by one.
 
-**Order:** by number. M17.4 needs M17.3 only for its tests.
-
-**Hot paths:** `game_client/` (M17.2, M17.3, M17.4). Each goes first, in a small PR.
-`tools/xtask` belongs to Infra, and `server-gate` and `host` in it to this track.
+**Order:** by number. **Hot paths:** `game_client/` (M17.2, M17.3, M17.5, M17.6), the root
+`Cargo.lock` (M17.1) and `tools/xtask`, where `server-gate` and `host` are this track's.
+Each task starts with the part others need, in a small PR. M18 moves the
+abilities into a table and M17.6 changes how they are cast: whichever comes second adapts.
 
 **Out of scope:** publishing gameplay tables to zones (M18); NPCs that cross
 a border (after M19); zones that split or merge while they run; trade and parties;
 zones on several clusters. **Before a server is public**, and not here: the reducers
 for tests that anybody may call, and a limit on the size of a call (M13.3's ledger).
 
-### M17.1 One module, many zones
+### M17.1 Collision from a table
 
-**Goal:** the same module runs as one zone or as four, each with its own part of
-the world.
+**Goal:** one module that runs any part of the world.
 
 **Scope:**
-- SpacetimeDB 2.17 or later, by the steps in `KNOWLEDGE.md`, in a PR of its own. The 50
-  calls at once are measured before and after.
+- SpacetimeDB 2.17 or later (2.19.0 is the newest today), by the steps in `KNOWLEDGE.md`, in a
+  PR of its own. The 50 calls at once are measured before and after.
 - A private table with the collision of a cell in each row, filled by an owner-only
-  reducer. The module builds its store from it. `build.rs` embeds no collision any more.
-- A public table `zone`: number, database name, cells, and which one this database is.
-  `realm_id` is the zone's number. `character_id` starts at a number of the zone's own.
-- `cargo xtask host --zones`: reads the zones from the world manifest, publishes
-  a database for each, fills its tables, and names its neighbours. It contacts every zone
-  after a start, because they sleep until then. Without `--zones` there is one, as today.
-- `client_connected` makes no account for a neighbour.
-- NPCs belong to the zone of their cell and stay in it.
+  reducer, one cell per call. `build.rs` embeds no collision any more.
+- The last call names the hash of the whole world's collision, which clients compare as today,
+  and the cells this database must have. Until they are all there nobody comes in
+  and nothing moves. The module builds its store anew when the hash changes.
+- `host`, `server-gate` and `publish.ps1` fill the table by the same code.
 
-**Out of scope:** the client, which plays in one zone as before.
+**Out of scope:** more than one zone.
 
 **Depends on:** nothing.
 
 **Acceptance:**
-- The module without collision in it is smaller by at least the size of the greybox chunks,
-  and a zone of four holds only its cells and their ring.
-- The WASM parity suite and the 23 live tests pass with collision from the table.
-- Publishing the same collision again writes no row, by hash. A client with other
-  collision than the zone's is refused, as today.
-- uniform-250 on one zone holds the M13 bars, before and after shown.
-- After `kill -9` and a start with `host --zones`, all four zones tick without a client.
+- The WASM parity suite and the live tests pass with collision from the table.
+- Live tests: a fill that stops halfway lets nobody in and drops nobody through the ground, and goes on
+  when repeated; changed collision takes effect in a running module; the same again writes no row.
+- A client with other collision than the server's is refused, as today.
+- uniform-250 on one zone holds the M13 bars, before and after shown, and so does the first tick
+  after a publish, which builds the store.
 
-**Verify:** `cargo xtask host --zones`; live tests; `cargo xtask server-gate uniform-250`.
+**Verify:** live tests; `cargo xtask server-gate uniform-250`.
 
-### M17.2 Seeing across a seam
+### M17.2 Many zones
 
-**Goal:** a player near a border sees the other side as if there were none.
+**Goal:** the same module runs as one zone or as four, and a client can play in any of them.
 
 **Scope:**
-- The client's login is kept for each server and world, not for each module name.
-- `SpacetimeNetClient` holds a connection to the zone it plays in and one to each zone
-  that its near ring touches, opened 32 m before and closed 64 m after. Interest
-  queries go to the zone that owns the cell. Each connection has its own clock offset.
-- The far ring shows what the open connections have.
-- Everything that is keyed by `entity_id` gets the zone too, as the contract demands.
-- `cargo xtask server-gate` starts several zones, and `net_bots` measures the age of
-  players on the other side.
+- First the identity contract: `realm_id` in every key (§ 2.1), who makes an account (§ 4.2),
+  `take_over` (§ 4.5), and that `epoch` and `generation` go on over a handoff (§ 6).
+- A public table `zone`, written by the owner: number, database and its identity, cells, spawn
+  point, neighbours, whether each border is open, and which one this database is. `realm_id` is
+  the zone's number. A reducer meant for a neighbour accepts only a sender from this table.
+- `cargo xtask host --zones`: reads the zones from the world manifest, publishes a database for
+  each and fills its tables. It contacts every zone after a start, because they
+  sleep until then. Without `--zones` there is one, as today.
+- Accounts by decision 6. Connecting makes none, for a client or a database. Until M17.4 a
+  reducer for tests makes a player in any zone, with numbers of that zone's own.
+- The client keeps one login for each server and world, not for each module name. Everything
+  keyed by `entity_id` gets the zone too.
+- Spawn points by decision 8. NPCs start around the spawn point of their zone, at
+  least 12 m from a border, and stay in it.
 
-**Out of scope:** crossing.
+**Out of scope:** seeing or crossing a border.
 
 **Depends on:** M17.1.
 
 **Acceptance:**
-- Live test: two players 10 m apart on two sides of a seam, and one in each zone at the corner
-  where four meet, see each other, with the right position, hp and death.
-- Pacing along a border opens and closes no connection.
-- A neighbour that goes away takes its players with it; the client plays on in its own
-  zone, and they come back with the neighbour.
-- 250 bots within one near radius of a seam: age of the others p95 at most 250 ms.
-- With one zone, the live tests and the M13 bars are unchanged.
+- Live tests: a player in each of four zones, with the same identity rules as in one; looking into a
+  zone makes no account; a client that calls a reducer for neighbours is refused.
+- A player from before this task is found again after it.
+- A zone of four holds exactly its cells and their ring.
+- After `kill -9` and a start with `host --zones`, all four zones tick without a client.
+- With one zone, the live tests and uniform-250 are unchanged.
 
-**Verify:** live tests; `cargo xtask server-gate` with the new scenario; two clients on
-two sides, by script.
+**Verify:** `cargo xtask host --zones`; live tests; `cargo xtask server-gate uniform-250`.
 
-### M17.3 Handoff
+### M17.3 Seeing across a seam
 
-**Goal:** a player crosses a border and loses nothing.
+**Goal:** a player near a border sees the other side as if there were none.
 
 **Scope:**
-- `admit_player`, its outbox and its result, by decisions 1 to 4. What travels: identity,
-  `character_id`, name, motion state, hp, mana, cooldowns, `epoch`, the last applied input, and
-  how many times the player was handed over.
-- A private log of transfers in both zones (id, player, state, times), for the audit.
-  Rows are removed after 10 minutes.
-- `take_over` in the new zone: the client's connection there becomes its session, with
-  `epoch` unchanged. Who does not come is offline there.
-- `moved_to`, and a client that follows it at login. A login while in transit waits.
-- Others see one player who walks on: the client knows them by `character_id` and shows
-  the row that was handed over more often.
-- Respawning in another zone is a handoff like any other. If that zone is full, the
-  player respawns at the spawn point of the zone they died in; each zone has one.
-- A login to a full zone is refused, and the client says so.
-- `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md` § 6 says that `epoch` restarts. It is
-  changed first.
+- `SpacetimeNetClient` holds a connection to the zone it plays in and one to each zone
+  that its near ring touches, opened 32 m before and closed 64 m after. It asks for cells by
+  decision 5. The connections to neighbours only read: login, session, scene and
+  prediction belong to the first one.
+- Each connection has its own clock offset, used for everything that comes from it.
+- `cargo xtask server-gate` starts several zones and reports ticks and pings for each.
+  `net_bots` measures the age of players on the other side, and who is missing or there twice.
 
-**Out of scope:** hits across a seam.
+**Out of scope:** crossing.
 
 **Depends on:** M17.2.
 
 **Acceptance:**
-- Live tests: cross and come back with every field compared; the corner where four zones
-  meet; death in one zone and respawn in another; a full zone refuses, and the player
-  plays on at the border; the client disconnects in transit and finds its player
-  again; two logins at once make one player.
-- Live test: the new zone is published anew, and the server killed, with 50 handoffs under way.
-  Each ends as one of the two, and no player is missing or there twice.
-- 50 players who cross in the same second: handoff p95 at most 500 ms.
-- Position error at most 0.5 m, measured by the bots.
-- An observer's proxy of a crossing player is neither removed nor made anew.
+- Live test: two players 10 m apart on two sides of a seam, and one in each zone at the corner
+  where four meet, see each other, with the right position, hp and death. So do two who have the
+  same `entity_id` in their zones, and one who stands 2 m outside their own zone.
+- Pacing along a border opens and closes no connection.
+- A neighbour that goes away or refuses the login takes its players with it; the client plays
+  on in its own zone, and they come back with the neighbour.
+- 250 bots within one near radius of a seam: age of the others p95 at most 250 ms.
+- **A first look at the gate's load:** 500 bots near the seams of four zones, without crossing.
+  Late inputs at most 1%, cores and memory of bots and server recorded. In M13, 500 bots took 3 to 6.4
+  cores with one connection each; here it is up to four. If they are late, all connections
+  of a process share one runtime. If that is not enough, the owner decides about a
+  second computer for the bots.
 
-**Verify:** live tests; a `seams` scenario of `cargo xtask server-gate`.
+**Verify:** live tests; `cargo xtask server-gate` with the new scenario; two clients on
+two sides, by script.
 
-### M17.4 Fighting across a seam
+### M17.4 Handoff on the server
 
-**Goal:** a border protects nobody.
+**Goal:** no crash and no publish loses a player or doubles one.
 
 **Scope:**
-- Strike and Nova reach over the border: the caster's zone checks session, mana and cooldown,
-  takes the cost and sends the hit with the caster's position. The target's zone checks
-  range, line of sight and whether the target lives, by the same code as for its own.
-- A Firebolt that crosses is handed to the other zone with its caster and flies on.
-- A hit that the other zone refuses costs what a miss costs.
-- A target is a zone and an `entity_id`, in the client, the HUD and the reducer.
+- `transit`, `admit_player`, its outbox and its result, `take_over` and `moved_to`, by
+  decisions 1 to 6. What travels: identity, `character_id`, name, motion state, hp, mana, global
+  and other cooldowns, `epoch`, the last applied input, and how many times the player was handed
+  over. It travels as one value with a version, so that a later field (an inventory) does not
+  change the outbox table. A cast ends with the handoff.
+- `dev_teleport` into another zone is a handoff too. That is how bots get to their zones.
+- `take_over` needs the `epoch` that was admitted and works once. Whoever logged in
+  since then keeps the player.
+- The limit of players in a zone is a setting, 250 by default. A login or a handoff to a full zone is
+  refused; a rollback never is.
+- A private log in both zones: id, player, both zones, what happened, and when. Rows are removed
+  an hour after a transfer ended, never before, and the audit joins the logs of all zones.
+- Test clients that cross, without the game client.
 
-**Out of scope:** new abilities; anything that heals or helps others.
+**Out of scope:** the game client; what others see.
 
 **Depends on:** M17.3.
 
 **Acceptance:**
-- Live tests: each ability across a seam hits, and is refused out of range, behind a wall
-  and on a dead target. A Firebolt cast at a player who then crosses, and one whose caster
-  crosses, hit or miss as in one zone.
-- Killing across a seam: the victim respawns, and both sides see one death.
-- 100 bots who fight over a seam: at most one call per tick and neighbour, and both zones hold
+- Live tests: cross and come back with every field compared; A to B to A and a login with an old
+  memory of where the player was; the corner; a full zone; a client that leaves in transit; two
+  logins at once, through two zones, make one player; a second login during a handoff.
+- Live test of a result reducer that fails, after an admission and after a refusal: decision 2
+  ends both rightly.
+- **Faults with 50 handoffs under way:** the old zone published anew, the new zone published anew, each with
+  and without disconnecting, and 20 kills of the server at different moments. The logs must show
+  that both a call not yet run and a result not yet back were hit. Each transfer
+  ends as one of the two, and no player is missing or there twice.
+- Players return after a restart where the zone's rows had them, before they move.
+- 50 players who cross to one zone in the same tick: handoff p95 at most 500 ms.
+- In transit for at most 5 s, with the time in which the server is down. If its start alone
+  takes longer, that number goes to the owner.
+
+**Verify:** live tests; a `seams` scenario of `cargo xtask server-gate`, with and without faults.
+
+### M17.5 Handoff in the client
+
+**Goal:** a player crosses a border and notices nothing.
+
+**Scope:**
+- The client keeps its inputs over a handoff and sends those without an answer to the zone that
+  has the player afterwards, the new or the old one. Answers of the zone it left are ignored.
+- The wall of decision 3 in the shared movement code.
+- Others see one player who walks on: the client knows them by `character_id`, also in the far
+  ring, and shows the row that was handed over more often.
+- At login the client follows `moved_to`, waits while the player is in transit, and says so when a
+  zone is full.
+
+**Out of scope:** hits across a seam.
+
+**Depends on:** M17.4.
+
+**Acceptance:**
+- Position error at most 0.5 m in the bots' handoffs, and in tests that cross at a sprint, in a
+  jump, while stopping, and with 400 to 500 ms of delay.
+- An observer's proxy of a crossing player is neither removed nor made anew, whichever zone's
+  change arrives first, and when the player stops within the strip.
+- A player walks against a full zone's border for 10 s without corrections after the first, and
+  is let in when there is room.
+
+**Verify:** live tests; the `seams` scenario; a recording of two clients.
+
+### M17.6 Fighting across a seam
+
+**Goal:** a border protects nobody.
+
+**Scope:**
+- A target is a zone and an `entity_id`, in the client, the HUD and the reducer.
+- **Strike and Nova:** by decision 9. The target's zone checks what it has (alive, range, and sight for
+  Strike), by the same code as for its own players.
+- **Firebolt:** the target's zone aims, because it knows where the target is, and starts the bolt.
+  A bolt that comes near a border flies in both zones; each tests its own players, and the
+  first hit ends it in both.
+- One call per tick and neighbour carries all attacks of that tick.
+
+**Out of scope:** new abilities; anything that heals or helps others.
+
+**Depends on:** M17.5.
+
+**Acceptance:**
+- Live tests: each ability across a seam hits, and is refused out of range and on a dead target,
+  Strike and Firebolt also behind a wall. A Firebolt at a player who crosses during the cast or the
+  flight, or whose caster does, hits or misses as in one zone, at the corner too.
+- Nobody is hit twice by one attack, tested with players who cross while a Nova is under way.
+- Killing across a seam: the victim respawns, and both sides see one death. An attack that arrives after
+  the respawn does nothing.
+- 100 bots who fight over a seam: at most one such call per tick and neighbour, and both zones hold
   the uniform bars.
 
 **Verify:** live tests; `cargo xtask server-gate` with the new scenario.
 
-### M17.5 The gate
+### M17.7 The gate
 
 **Goal:** the numbers, and the slice to play.
 
 **Scope:**
-- The scenario `zones-500` in `cargo xtask server-gate`, with an audit that joins the
-  transfer logs of all zones, and the bars above. M13's gate once more, three runs.
-- The two restarts, during that scenario.
+- The scenario `zones-500` in `cargo xtask server-gate` with the audit and the bars above, three
+  runs. Before the warm-up the bots log in at the spawn point, a few at a time,
+  and teleport to their zones. The full zone's limit is set to 260.
+- The two restarts, each in a run of its own.
+- M13's gate once more: three runs, and its long one.
 - `zones-1000` on eight zones, recorded.
 - The packaged client on the owner's PC against four zones and 100 bots, as a script and a
   recording.
-- What the owner needs to choose a host: cores, memory and traffic for each zone, what the
-  server must allow (all zones on one server or cluster), and the prices of three offers.
+- What the owner needs to choose a host: cores, memory and traffic for each zone as far as they can be
+  told apart, what the server must allow (all zones on one server or cluster), and the
+  prices of three offers.
 
-**Depends on:** M17.4.
+**Depends on:** M17.6.
 
 **Acceptance:** every line of the gate, with its number, in the close-out.
 
-**Verify:** `cargo xtask server-gate --runs 3 zones-500`; the recording.
+**Verify:** `cargo xtask server-gate --runs 3 zones-500`; `cargo xtask server-gate --runs 3 --soak`; the recording.
 
 ---
 
