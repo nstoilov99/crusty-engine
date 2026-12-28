@@ -21,24 +21,24 @@ files that cannot be merged and only remembers where the source was.
 ## Decision
 
 1. **In Git: what people make.** RON stays the format that the editor saves. The
-   source file of a model lives in `content/`, with a settings file beside it
-   that holds the import settings and every edit made by hand: the material
-   slots, and the animation markers that are inside the `.anim` today. It
-   replaces the `.mesh.ron` beside the mesh and saves no path to the source.
+   source file of a model lives in `content/`, with a file beside it that holds
+   the import settings and every edit made by hand: the material slots, and the
+   animation markers that are inside the `.anim` today. It replaces the
+   `.mesh.ron` beside the mesh and saves no path to the source.
 2. **In a cache: what an import produces.** The cache is outside `content/`,
    Git ignores it, and deleting it is always safe. A result is made again when
-   its source, its settings or the importer changes.
+   its source, its import settings or the importer changes.
 3. **In the game: only what it uses, in binary.** The cook converts all RON
    content (scenes, prefabs, materials, graphs, animation graphs, blend spaces,
    curves, input assets). The pak holds no source file and no file that the
    game does not use.
-4. **What a file is for decides what it is, not its folder.** What the editor
-   or a tool makes for the game is content and is cooked. That includes
-   `config/input_actions.ron`, the default key bindings. What the player's game
-   writes is a setting: it is never in the pak and never cooked, and it belongs
-   in a folder of the user. The game saves no key bindings today; a feature that
-   adds it follows this rule. The editor's own files (layout, preferences) never
-   ship.
+4. **What a file is for decides what it is, not its folder.**
+   - *Content* is made for the game by the editor or a tool. It is cooked.
+   - A *player setting* is written by the player's game. It is never in a pak and
+     belongs in a folder of the user.
+   - *Deployment config* (`net_config.ron`) belongs to whoever ships or hosts the
+     game. It stays text beside the executable.
+   - The editor's own files (layout, preferences) never ship.
 5. **A `.mesh` or `.anim` without a source stays a valid asset** and stays in
    Git, such as the greybox meshes that `tools/greybox_gen` makes.
 
@@ -69,11 +69,16 @@ files that cannot be merged and only remembers where the source was.
   mesh. The correction is applied once, when old meshes and clips are
   imported again or, without a source, rewritten in the current version.
 - Every runtime loader has to read from the pak and accept the binary form.
+- Key bindings have to become content. Today the defaults are in code
+  (`default_action_set`), the editor saves changes to `config/input_actions.ron`
+  in the working directory, and an export leaves that file out. The
+  `.inputaction` and `.mappingcontext` files in `content/` are read only by the
+  editor. The plan of M16 decides which of the two stays.
 
 ## Left open for the plan of M16
 
 - The binary format. Encoding the same serde types keeps one schema and one way
   to migrate, so a second, hand-written schema needs a reason.
-- The name of the settings file, where the cache is, and how a scene names one
-  mesh or clip inside a source file.
+- The name of the file beside the source, where the cache is, and how a scene
+  names one mesh or clip inside a source file.
 - When large source files move to Git LFS.
