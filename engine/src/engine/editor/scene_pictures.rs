@@ -15,6 +15,9 @@ const FRAMES_TO_LOAD: u32 = 120;
 /// What a square has to cut from each side of a picture, as a part of its width.
 pub const SQUARE_CUT: f32 = (1.0 - 9.0 / 16.0) / 2.0;
 
+/// The graph sample again, as a square.
+pub const GRAPH_SQUARE: &str = "graphs/runner_demo.graph/square";
+
 /// A scene's path in the content folder, the same on every system.
 pub fn key(scene: &Path) -> String {
     scene.to_string_lossy().replace('\\', "/")
@@ -62,6 +65,7 @@ fn shipped(scene: &str) -> Option<&'static [u8]> {
         "scenes/greybox.scene" => include_bytes!("scene_pictures/greybox.png"),
         "scenes/main.scene" => include_bytes!("scene_pictures/main.png"),
         "graphs/runner_demo.graph" => include_bytes!("scene_pictures/graph.png"),
+        GRAPH_SQUARE => include_bytes!("scene_pictures/graph_square.png"),
         _ if scene == SceneTemplate::Basic.picture() => include_bytes!("scene_pictures/basic.png"),
         _ if scene == SceneTemplate::Empty.picture() => include_bytes!("scene_pictures/empty.png"),
         _ => return None,

@@ -137,7 +137,7 @@ impl CollapsingHeader {
         // Disclosure chevron: down "v" when open, right ">" when closed.
         // Driven by the raw bool — no animation lag.
         let chev_color = if hovered {
-            style.palette.accent_active
+            style.palette.text
         } else {
             style.palette.text_secondary
         };

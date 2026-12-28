@@ -163,7 +163,7 @@ impl Style {
                 accent_active: rgb(242, 132, 48),
                 focus_ring: rgb(250, 172, 110),
                 accent_soft: rgb(242, 132, 48).with_alpha(0.15),
-                accent_text: rgb(26, 16, 8),
+                accent_text: rgb(0, 0, 0),
                 danger: rgb(179, 56, 47),
                 selection_fill: rgb(58, 60, 66),
                 selection_text: Color::WHITE,

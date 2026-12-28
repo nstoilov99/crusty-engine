@@ -14,6 +14,7 @@ use crusty_gui::widgets::{show_tooltip_for, Checkbox, ScrollArea, Window};
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::recent_scenes::{now, RecentScene};
+use super::scene_pictures::{GRAPH_SQUARE, SQUARE_CUT};
 use super::scene_template::SceneTemplate;
 
 const WIDTH: f32 = 1024.0;
@@ -87,6 +88,12 @@ pub struct StartScreen {
 }
 
 impl StartScreen {
+    /// Without recent scenes the samples have the room to themselves, and
+    /// larger pictures.
+    fn square(&self) -> bool {
+        self.recent.is_empty()
+    }
+
     /// Lists only what `exists` says is there.
     pub fn new(project: &str, recent: &[RecentScene], exists: impl Fn(&str) -> bool) -> Self {
         let recent = recent.iter().filter(|scene| exists(&scene.path));
@@ -177,15 +184,23 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
     let lists = lists.into_iter().filter(|&(cards, _)| cards > 0);
     let heights = lists.map(|(cards, columns)| {
         let rows = cards.div_ceil(columns) as f32;
-        TITLE_H + rows * (card_size(width, columns).y + GAP) + LIST_GAP
+        let card = card_size(width, columns, screen.square());
+        TITLE_H + rows * (card.y + GAP) + LIST_GAP
     });
     TOP + heights.sum::<f32>()
 }
 
-fn card_size(width: f32, columns: usize) -> Vec2 {
+fn card_size(width: f32, columns: usize, square: bool) -> Vec2 {
     let columns = columns as f32;
     let width = (width - GAP * (columns - 1.0)) / columns;
-    Vec2::new(width, width * 9.0 / 16.0 + CARD_TEXT_H)
+    Vec2::new(width, picture_height(width, square) + CARD_TEXT_H)
+}
+
+fn picture_height(width: f32, square: bool) -> f32 {
+    match square {
+        true => width,
+        false => width * 9.0 / 16.0,
+    }
 }
 
 fn rail_side(
@@ -289,21 +304,25 @@ fn scenes_side(
                     about: ago(now.saturating_sub(scene.used)),
                     picture: &scene.path,
                 });
-                let picked = card_grid(ui, "recent", RECENT_COLUMNS, cards, ctx);
+                let picked = card_grid(ui, "recent", RECENT_COLUMNS, false, cards, ctx);
                 if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
                     *action = MenuAction::OpenSceneFile(scene.path.clone());
                 }
                 ui.add_space(LIST_GAP);
             }
             if !screen.samples.is_empty() {
+                let square = screen.square();
                 section(ui, "Samples");
                 let cards = screen.samples.iter().map(|sample| Card {
                     key: sample.name,
                     name: sample.name,
                     about: sample.about.to_string(),
-                    picture: sample.graph.unwrap_or(sample.scene),
+                    picture: match (sample.graph, square) {
+                        (Some(_), true) => GRAPH_SQUARE,
+                        (graph, _) => graph.unwrap_or(sample.scene),
+                    },
                 });
-                let picked = card_grid(ui, "samples", SAMPLE_COLUMNS, cards, ctx);
+                let picked = card_grid(ui, "samples", SAMPLE_COLUMNS, square, cards, ctx);
                 if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
                     *action = MenuAction::OpenSample(sample);
                 }
@@ -327,11 +346,12 @@ fn card_grid<'a>(
     ui: &mut Ui,
     list: &str,
     columns: usize,
+    square: bool,
     cards: impl Iterator<Item = Card<'a>>,
     ctx: &mut StartScreenCtx,
 ) -> Option<usize> {
     let left = ui.available().min.x;
-    let size = card_size(ui.available().width(), columns);
+    let size = card_size(ui.available().width(), columns, square);
     let mut row = Rect::from_min_size(Pos2::new(left, 0.0), Vec2::ZERO);
     let mut picked = None;
     for (i, card) in cards.enumerate() {
@@ -342,7 +362,7 @@ fn card_grid<'a>(
         let x = left + column as f32 * (size.x + GAP);
         let rect = Rect::from_min_size(Pos2::new(x, row.min.y), size);
         let picture = (ctx.picture)(card.picture);
-        let shown = scene_card(ui, list, &card, rect, picture, ctx.icons);
+        let shown = scene_card(ui, list, &card, rect, square, picture, ctx.icons);
         if shown.hovered && list == "recent" {
             show_tooltip_for(ui, rect, card.key);
         }
@@ -358,6 +378,7 @@ fn scene_card(
     list: &str,
     card: &Card,
     rect: Rect,
+    square: bool,
     picture: Option<TextureId>,
     icons: &HashMap<String, TextureId>,
 ) -> Response {
@@ -374,10 +395,14 @@ fn scene_card(
     let edge = style.metrics.border;
     let well = Rect::from_min_size(
         rect.min + Vec2::splat(edge),
-        Vec2::new(rect.width() - 2.0 * edge, rect.width() * 9.0 / 16.0),
+        Vec2::new(rect.width() - 2.0 * edge, rect.height() - CARD_TEXT_H),
     );
     match picture {
-        Some(texture) => image(ui, well, texture, Color::WHITE),
+        Some(texture) => {
+            let whole = !square || card.picture == GRAPH_SQUARE;
+            let cut = if whole { 0.0 } else { SQUARE_CUT };
+            image_cut(ui, well, texture, Color::WHITE, cut)
+        }
         None => {
             ui.painter().rect_filled(well, 0.0, pal.input);
             if let Some(&texture) = icons.get("scene") {
@@ -533,10 +558,15 @@ fn section(ui: &mut Ui, text: &str) {
 }
 
 fn image(ui: &mut Ui, rect: Rect, texture: TextureId, tint: Color) {
+    image_cut(ui, rect, texture, tint, 0.0);
+}
+
+/// Without `cut` of its width at each side.
+fn image_cut(ui: &mut Ui, rect: Rect, texture: TextureId, tint: Color, cut: f32) {
     ui.ctx_mut().paint.push(PaintCmd::Image {
         rect,
-        uv_min: Pos2::new(0.0, 0.0),
-        uv_max: Pos2::new(1.0, 1.0),
+        uv_min: Pos2::new(cut, 0.0),
+        uv_max: Pos2::new(1.0 - cut, 1.0),
         tint,
         texture,
     });

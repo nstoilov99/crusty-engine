@@ -681,7 +681,10 @@ fn render_toolbar(
     let dim = ui.style().palette.text_secondary;
     let small = ui.style().fonts.small;
     let mono = crusty_gui::text::FontFamily::Mono;
-    let count_text = format!("{asset_count} assets");
+    let count_text = match asset_count {
+        1 => "1 asset".to_string(),
+        count => format!("{count} assets"),
+    };
     let sz = ui
         .painter()
         .measure_text_family(&count_text, small, None, mono);
@@ -1411,7 +1414,7 @@ fn render_grid(
     // Square thumbnail well (mockup aspect-ratio:1) — square thumbnails
     // render undistorted.
     let thumb_h = card_w - 2.0;
-    let card_h = thumb_h + 2.0 + 32.0;
+    let card_h = thumb_h + 2.0 + 36.0;
     // Mockup grid rhythm: 14px outer padding, 10px tile gaps.
     let gap = 10.0;
     let inset = 14.0;
@@ -1489,10 +1492,6 @@ fn render_grid_card(
     ui.painter().rect_filled(card, 4.0, fill);
     ui.painter()
         .rect_stroke(card, 4.0, style.metrics.border, border);
-    if is_selected {
-        let inside = card.shrink(style.metrics.border);
-        ui.painter().selection_line(inside, &style);
-    }
 
     // Thumbnail well.
     let thumb = Rect::from_min_max(
@@ -1542,6 +1541,21 @@ fn render_grid_card(
     ui.painter()
         .rect_filled(edge, 0.0, type_color(row.asset_type));
 
+    if is_selected {
+        let mut inside = card.shrink(style.metrics.border);
+        let end = ui.clip_rect().max.y - 1.0;
+        if inside.max.y > end {
+            // The panel cuts the card off: the line goes where it ends, on
+            // the fill that the caption would have been.
+            inside.max.y = end;
+            let mut fill = inside;
+            fill.min.y = end - 4.0;
+            ui.painter()
+                .rect_filled(fill, 0.0, style.palette.selection_fill);
+        }
+        ui.painter().selection_line(inside, &style);
+    }
+
     // Label frame: name + mono type line (or the rename editor).
     let label_rect = Rect::from_min_max(
         Pos2::new(card.min.x + 6.0, edge.max.y + 4.0),
@@ -1579,7 +1593,8 @@ fn render_grid_card(
             None,
         );
         let type_text = row.asset_type.display_name().to_uppercase();
-        let type_col = if is_selected || resp.hovered {
+        // Beside the line of a selected card it would be one colour too many.
+        let type_col = if resp.hovered && !is_selected {
             type_color(row.asset_type)
         } else {
             style.palette.text_secondary

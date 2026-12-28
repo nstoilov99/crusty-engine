@@ -31,7 +31,8 @@ better layout instead.
 
 - `selection.fill` (#3A3C42, a neutral gray) + `selection.text` (#FFFFFF), fully opaque, in every
   preset, and one small mark in the accent. The accent never fills or frames what is selected:
-  - a row (list, tree, sidebar, palette): a 2px line down its left edge — `Painter::selected_row`
+  - a row (list, tree, sidebar, palette): a 2px line down its left edge — `Painter::selected_row`,
+    with the corners that the hover has in the same list
   - one of several labels, or a labelled button that is on: a 2px line under the label —
     `Painter::selected_segment`
   - an icon button that is on: the icon itself, no line; the line if the icon has colours of

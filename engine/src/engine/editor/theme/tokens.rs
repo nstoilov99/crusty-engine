@@ -571,7 +571,7 @@ impl Palette {
                 accent_active: rgb(242, 132, 48),
                 focus_ring: rgb(250, 172, 110),
                 accent_soft: rgba(242, 132, 48, 0.15),
-                on_accent: rgb(26, 16, 8),
+                on_accent: rgb(0, 0, 0),
             },
             ..Self::invariants()
         }

@@ -3,23 +3,6 @@
     name: "Main Scene",
     entities: [
         (
-            name: "Sky",
-            guid: Some("3aa66a26-4811-47e4-b62d-718d90c6c5bf"),
-            components: [
-                (
-                    type: "Sky",
-                    hour: 9.0,
-                    day_minutes: 0.0,
-                    tilt: 30.0,
-                    air: 1.0,
-                    haze: 1.0,
-                    fog: 0.0,
-                    fog_base: 0.0,
-                    fog_falloff: 100.0,
-                ),
-            ],
-        ),
-        (
             name: "FallingCube2",
             guid: Some("cc7ab692-1c6d-4275-b03e-5a0134cf446f"),
             components: [
@@ -412,6 +395,23 @@
                 ),
                 (
                     type: "StaticCollision",
+                ),
+            ],
+        ),
+        (
+            name: "Sky",
+            guid: Some("3aa66a26-4811-47e4-b62d-718d90c6c5bf"),
+            components: [
+                (
+                    type: "Sky",
+                    hour: 9.0,
+                    day_minutes: 0.0,
+                    tilt: 30.0,
+                    air: 1.0,
+                    haze: 1.0,
+                    fog: 0.0,
+                    fog_base: 0.0,
+                    fog_falloff: 100.0,
                 ),
             ],
         ),
