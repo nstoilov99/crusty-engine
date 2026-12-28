@@ -102,6 +102,7 @@ pub struct FramePacket {
     /// what the clusters are compared with.
     pub every_light: bool,
     pub camera: CameraView,
+    wireframe: bool,
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
     pub post_processing: PostProcessingSettings,
@@ -256,6 +257,7 @@ impl FramePacket {
             local_lights: Vec::new(),
             every_light: false,
             camera,
+            wireframe: false,
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
@@ -306,6 +308,7 @@ impl FramePacket {
             local_lights: Vec::new(),
             every_light: false,
             camera,
+            wireframe: false,
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
@@ -324,6 +327,24 @@ impl FramePacket {
             viewport_dimensions,
             frame_number,
         }
+    }
+
+    pub fn is_wireframe(&self) -> bool {
+        self.wireframe
+    }
+
+    /// Draw the meshes as plain lines: no light and no effect changes them.
+    #[cfg(feature = "editor")]
+    pub fn show_wireframe(&mut self) {
+        self.wireframe = true;
+        self.light_data.directional_light_intensity = 0.0;
+        self.light_data.ambient_intensity = 0.0;
+        self.light_data.shadow_enabled = 0.0;
+        self.post_processing = PostProcessingSettings {
+            bloom_enabled: false,
+            ssao_enabled: false,
+            ..Default::default()
+        };
     }
 }
 

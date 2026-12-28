@@ -6,8 +6,11 @@ layout(set = 0, binding = 0) uniform sampler2D g_depth;
 layout(set = 0, binding = 1) uniform sampler2D g_normal;
 layout(set = 0, binding = 2) uniform sampler2D noise_texture;
 
+// They go around seven times (`generate_kernel`): not a multiple of seven, or they
+// would lie in few directions.
+const int SAMPLES = 55;
 layout(set = 1, binding = 0) uniform SsaoKernel {
-    vec4 samples[64];
+    vec4 samples[SAMPLES];
 } kernel;
 
 layout(push_constant) uniform SsaoParams {
@@ -42,25 +45,38 @@ void main() {
     vec3 bitangent = cross(tangent, world_normal);
     mat3 TBN = mat3(tangent, bitangent, world_normal);
 
-    // A point's distance along the view is `dot(ahead, point)`: the last row of
-    // a perspective matrix.
-    mat4 clip = frame.clip_from_relative;
-    vec3 ahead = vec3(clip[0].w, clip[1].w, clip[2].w);
-    float here = dot(ahead, relative_pos);
+    // What is the same for all samples is worked out here, once.
+    //
+    // From the kernel to x, y and w of clip space. The w is the distance along the view.
+    mat3 clip = mat3(frame.clip_from_relative[0].xyw, frame.clip_from_relative[1].xyw,
+        frame.clip_from_relative[2].xyw);
+    vec3 here = clip * relative_pos;
+    mat3 clip_from_kernel = clip * TBN * params.radius;
+    // `relative_position` in two parts. A point is its distance along the view times
+    // `ray`, which goes through its pixel, and `1 / dot(to_distance, vec2(depth, 1))` is
+    // that distance. Of the ray only what it rises along the normal is needed: for the
+    // middle of a pixel, `dot(rise, vec3(pixel, 1))`.
+    vec2 to_distance = vec2(frame.relative_from_clip[2].w, frame.relative_from_clip[3].w);
+    mat3 ray = mat3(frame.relative_from_clip[0].xyz, frame.relative_from_clip[1].xyz,
+        frame.relative_from_clip[3].xyz);
+    vec3 rise = world_normal * ray;
+    rise.xy *= 2.0 / params.screen_size;
+    rise.z += dot(rise.xy, 0.5 - 0.5 * params.screen_size);
+    float plane = dot(relative_pos, world_normal) + params.bias;
 
     float occlusion = 0.0;
-    for (int i = 0; i < 64; ++i) {
-        vec3 sample_offset = TBN * kernel.samples[i].xyz;
-        vec4 sample_clip = clip * vec4(relative_pos + sample_offset * params.radius, 1.0);
+    for (int i = 0; i < SAMPLES; ++i) {
+        vec3 at = here + clip_from_kernel * kernel.samples[i].xyz;
         // Nothing is known of what is behind the camera or beside the picture.
-        if (!(sample_clip.w > 0.0)) {
+        if (!(at.z > 0.0)) {
             continue;
         }
-        vec2 uv = sample_clip.xy / sample_clip.w * 0.5 + 0.5;
-        if (!(all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))))) {
+        vec2 pixel = (at.xy / at.z * 0.5 + 0.5) * params.screen_size;
+        if (!(all(greaterThanEqual(pixel, vec2(0.0))) &&
+                all(lessThan(pixel, params.screen_size)))) {
             continue;
         }
-        ivec2 texel = ivec2(uv * params.screen_size);
+        ivec2 texel = ivec2(pixel);
         float surface_depth = texelFetch(g_depth, texel, 0).r;
         if (surface_depth == 0.0) {
             continue;
@@ -70,12 +86,11 @@ void main() {
         // rise out of the plane through this pixel: seen at a low angle, a floor is
         // metres nearer in the next pixel, and does not occlude itself. The plane
         // is the normal map's, so one that tilts it far darkens a flat surface.
-        vec3 surface = relative_position((vec2(texel) + 0.5) / params.screen_size, surface_depth);
-        float there = dot(ahead, surface);
-        if (there < sample_clip.w && dot(surface - relative_pos, world_normal) > params.bias) {
-            occlusion += smoothstep(0.0, 1.0, params.radius / max(abs(here - there), 0.001));
+        float there = 1.0 / (to_distance.x * surface_depth + to_distance.y);
+        if (there < at.z && there * (dot(rise.xy, vec2(texel)) + rise.z) > plane) {
+            occlusion += smoothstep(0.0, 1.0, params.radius / max(abs(here.z - there), 0.001));
         }
     }
 
-    out_occlusion = 1.0 - occlusion / 64.0;
+    out_occlusion = 1.0 - occlusion / float(SAMPLES);
 }

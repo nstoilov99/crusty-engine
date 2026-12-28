@@ -317,11 +317,11 @@ impl EditorCamera {
 
         // Spherical coordinates
         let mut yaw = offset.y.atan2(offset.x);
-        let mut pitch = (offset.z / distance).clamp(-0.999, 0.999).asin();
+        let was = offset.z.atan2(offset.x.hypot(offset.y));
 
         yaw -= dx * self.mouse_sensitivity;
         let dy = if self.invert_y { -dy } else { dy };
-        pitch = (pitch - dy * self.mouse_sensitivity).clamp(-1.5, 1.5);
+        let pitch = limited_pitch(was, was - dy * self.mouse_sensitivity, 1.5);
 
         // Reconstruct position
         self.position = self.target
@@ -399,26 +399,57 @@ impl EditorCamera {
         self.orbit_distance = distance;
     }
 
-    /// Rotate the camera view direction
+    /// Look at the target from the side that `axis`, a world axis, points to,
+    /// from as far away as now.
+    pub fn look_from(&mut self, axis: Vec3) {
+        self.position = self.position_from(axis);
+        self.orbit_distance = (self.target - self.position).length();
+    }
+
+    /// Whether [`look_from`](Self::look_from) would leave the camera about
+    /// where it is.
+    pub fn is_looking_from(&self, axis: Vec3) -> bool {
+        let distance = (self.target - self.position).length();
+        let rounding = 4.0 * self.target.abs().max_element() * f32::EPSILON;
+        let gap = self.position_from(axis).distance(self.position);
+        gap < distance * 0.045 + rounding
+    }
+
+    fn position_from(&self, axis: Vec3) -> Vec3 {
+        let distance = (self.target - self.position).length();
+        let mut side = axis;
+        if axis.z.abs() > 0.5 {
+            // Straight down there is no telling which way is up on screen. Lean
+            // back a little from the world axis that is up now.
+            let forward = self.forward();
+            let heading = if forward.x.abs() >= forward.y.abs() {
+                Vec3::X * forward.x.signum()
+            } else {
+                Vec3::Y * forward.y.signum()
+            };
+            // Far from the origin, enough that the lean is not rounded away.
+            let step = self.target.abs().max_element() * f32::EPSILON;
+            let lean = (4.0 * step / distance).clamp(0.01, 1.0);
+            side = (axis - heading * lean).normalize();
+        }
+        self.target + side * distance
+    }
+
+    /// Rotate the camera view direction. A positive yaw turns left, which is
+    /// against the left-handed axes, and a positive pitch looks up.
     fn rotate_view(&mut self, yaw: f32, pitch: f32) {
-        let direction = self.target - self.position;
+        let direction = Quat::from_axis_angle(self.up, -yaw) * (self.target - self.position);
         let distance = direction.length();
 
-        // Positive turns left and up, which is against the axes: they are
-        // left-handed.
-        let yaw_rotation = Quat::from_rotation_z(-yaw);
-        let new_dir = yaw_rotation * direction;
-
-        // Apply pitch (around local right axis)
-        let right = right_of(new_dir.normalize(), self.up);
-        let pitch_rotation = Quat::from_axis_angle(right, -pitch);
-        let final_dir = pitch_rotation * new_dir;
-
-        // Prevent flipping (don't let camera go past vertical)
-        let dot = final_dir.normalize().dot(self.up).abs();
-        if dot < 0.99 {
-            self.target = self.position + final_dir.normalize() * distance;
-        }
+        // Never past vertical: the picture would turn over.
+        const STEEPEST: f32 = 1.43;
+        let height = direction.dot(self.up);
+        let level = direction - self.up * height;
+        let was = height.atan2(level.length());
+        let pitch = limited_pitch(was, was + pitch, STEEPEST);
+        let heading = level.try_normalize().unwrap_or(Vec3::X);
+        let turned = heading * pitch.cos() + self.up * pitch.sin();
+        self.target = self.position + turned * distance;
     }
 
     /// Get the forward direction (normalized)
@@ -429,5 +460,118 @@ impl EditorCamera {
     /// Get the right direction (normalized)
     pub fn right(&self) -> Vec3 {
         right_of(self.forward(), self.up)
+    }
+}
+
+/// `to`, within `limit` of level. An angle steeper than that, which a view from
+/// the top is, may stay but not get steeper.
+fn limited_pitch(from: f32, to: f32, limit: f32) -> f32 {
+    let limit = limit.max(from.abs());
+    to.clamp(-limit, limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_from_an_axis_keeps_the_target_and_the_distance() {
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z]
+            .into_iter()
+            .flat_map(|a| [a, -a])
+        {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            camera.target = Vec3::new(3.0, 4.0, 1.0);
+            let distance = (camera.target - camera.position).length();
+            camera.look_from(axis);
+            assert_eq!(camera.target, Vec3::new(3.0, 4.0, 1.0));
+            assert!(camera.forward().dot(-axis) > 0.9999, "from {axis}");
+            let now = (camera.target - camera.position).length();
+            assert!((now - distance).abs() < 1e-4);
+            assert!(camera.view_matrix().is_finite());
+        }
+    }
+
+    #[test]
+    fn the_view_follows_the_mouse() {
+        let moved = |x, y, look_drag| {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            let (forward, right) = (camera.forward(), camera.right());
+            let mut input = InputManager::new();
+            input.handle_mouse_move(0.0, 0.0);
+            input.clear_transient_state();
+            input.handle_mouse_move(x, y);
+            if look_drag {
+                camera.process_look_drag_mode(&input, 0.0, 1.0);
+            } else {
+                camera.process_fly_mode(&input, 0.0, 1.0);
+            }
+            let now = camera.forward();
+            (now.dot(right), now.z - forward.z)
+        };
+        assert!(moved(20.0, 0.0, false).0 > 0.01, "right");
+        assert!(moved(-20.0, 0.0, false).0 < -0.01, "left");
+        assert!(moved(0.0, 20.0, false).1 < -0.01, "down");
+        assert!(moved(0.0, -20.0, false).1 > 0.01, "up");
+        assert!(moved(20.0, 0.0, true).0 > 0.01, "right, with LMB");
+    }
+
+    #[test]
+    fn a_view_from_the_top_can_be_left_again() {
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.look_from(Vec3::Z);
+        // What was ahead is up on screen.
+        assert!(camera.right().dot(Vec3::Y) > 0.99);
+
+        camera.rotate_view(0.5, 0.0);
+        assert!(camera.right().dot(Vec3::Y) < 0.9, "it turns in place");
+        for _ in 0..200 {
+            camera.rotate_view(0.0, 0.01);
+        }
+        assert!(camera.forward().z > 0.0, "and pitches up past level");
+        for _ in 0..200 {
+            camera.rotate_view(0.0, 0.01);
+        }
+        let up = camera.forward().z;
+        assert!((0.98..0.995).contains(&up), "but not over the top: {up}");
+    }
+
+    #[test]
+    fn no_step_goes_over_a_pole() {
+        for pole in [Vec3::Z, Vec3::NEG_Z] {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            camera.look_from(pole);
+            let right = camera.right();
+            camera.rotate_view(0.0, camera.forward().z * 0.03);
+            assert!(camera.right().dot(right) > 0.99, "from {pole}");
+        }
+    }
+
+    #[test]
+    fn an_orbit_goes_on_from_the_top() {
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.look_from(Vec3::Z);
+        let before = camera.forward();
+        let mut input = InputManager::new();
+        input.handle_mouse_move(0.0, 0.0);
+        input.clear_transient_state();
+        input.handle_mouse_move(0.0, -1.0);
+        camera.process_orbit_mode(&input);
+        let turned = camera.forward().angle_between(before);
+        assert!(turned < 2.0 * camera.mouse_sensitivity, "{turned}");
+    }
+
+    #[test]
+    fn a_view_from_the_top_has_an_up_far_from_the_origin() {
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.target = Vec3::new(100_000.0, 0.0, 0.0);
+        camera.position = Vec3::new(99_999.75, 0.0, 0.0);
+        camera.look_from(Vec3::Z);
+        assert!(camera.view_matrix().is_finite());
+        for side in [Vec3::Z, Vec3::NEG_Z] {
+            camera.look_from(side);
+            assert!(camera.is_looking_from(side), "there already: {side}");
+            assert!(!camera.is_looking_from(-side), "not there: {side}");
+        }
     }
 }
