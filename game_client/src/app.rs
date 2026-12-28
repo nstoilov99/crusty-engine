@@ -4311,7 +4311,7 @@ impl App {
                 // build rather than silently ship.
                 let dirty = self.editor.ui.settings.project_dirty();
                 let bd = &mut self.editor.play.build_dialog;
-                bd.wait_for = self.editor.background.running_label();
+                bd.wait_for = self.editor.background.unfinished();
                 bd.settings.features = features;
                 bd.settings.exported_plugins = listed;
                 bd.settings.project_dirty = dirty;
