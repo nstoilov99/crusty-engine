@@ -1388,7 +1388,7 @@ pub struct EntityRef {
 
 ## Debug Views (M15.1)
 
-- **Keys 2 to 7** in the editor's viewport (0 goes back), the command palette's
+- **Keys 2 to 7** with the pointer over the editor's viewport (0 goes back), the command palette's
   "Render: Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which

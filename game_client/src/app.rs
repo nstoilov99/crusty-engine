@@ -8498,7 +8498,11 @@ impl App {
             input_manager.set_use_raw_mouse(false);
         }
 
-        if !gui_result.wants_keyboard && self.play_mode() == PlayMode::Edit {
+        // Other panels have number keys of their own, such as the curve editor.
+        if !gui_result.wants_keyboard
+            && self.play_mode() == PlayMode::Edit
+            && self.editor.viewport.hovered
+        {
             input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
         }
 
