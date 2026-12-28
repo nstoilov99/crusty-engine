@@ -81,7 +81,9 @@ impl VulkanContext {
                 enabled_layers,
                 ..Default::default()
             },
-        )?;
+        )
+        // `{e}` alone leaves out what went wrong.
+        .map_err(|e| format!("making the Vulkan instance: {e:?}"))?;
 
         if options.validate {
             // Never dropped: the device is destroyed after everything that
