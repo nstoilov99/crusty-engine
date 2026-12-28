@@ -885,17 +885,18 @@ fn strip_leaf_index(leaves: &[&Leaf]) -> Option<usize> {
 }
 
 /// The leaf that [`settle_strip`] marks next: the strip while it has a
-/// document; otherwise the leaf holding the most document tabs (ties → first
-/// in traversal order), so that a strip left without one beside a document,
-/// or a tree from before there was a mark, gets the mark where the documents
-/// are; otherwise the strip without documents. `None` when there is no mark and
-/// no document.
+/// document; otherwise the leaf holding the most document tabs (ties → one
+/// without side panels, which would have to go, then the first in traversal
+/// order), so that a strip left without one beside a document, or a tree from
+/// before there was a mark, gets the mark where the documents are; otherwise
+/// the strip without documents. `None` when there is no mark and no document.
 fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
     let most_documents = || {
         let documents = |leaf: &Leaf| leaf.tabs.iter().filter(|t| is_document_id(t)).count();
         let counts = leaves.iter().map(|leaf| documents(leaf)).enumerate();
         // `max_by_key` takes the last of equals.
-        let most = counts.filter(|(_, n)| *n > 0).rev().max_by_key(|(_, n)| *n);
+        let most = counts.filter(|(_, n)| *n > 0).rev();
+        let most = most.max_by_key(|&(i, n)| (n, n == leaves[i].tabs.len()));
         most.map(|(i, _)| i)
     };
     let marked = strip_leaf_index(leaves);
@@ -1768,6 +1769,12 @@ mod tests {
         focused.state.focused_tab = Some("graph:g.graph".into());
         focused.settle();
         assert_eq!(focused.active_document().as_deref(), Some("graph:g.graph"));
+        // As many documents in both: the Hierarchy keeps its place.
+        let mut strip = Leaf::new(vec!["viewport:0".into(), "graph:g.graph".into()], 1);
+        strip.strip = true;
+        let hierarchy = DockNode::leaf("hierarchy");
+        let expected = DockNode::split_h(0.3, hierarchy, DockNode::Leaf(strip));
+        assert_eq!(ron_of(&focused.tree), ron_of(&expected));
     }
 
     /// The only scene is carried off its place and let go over nothing: it

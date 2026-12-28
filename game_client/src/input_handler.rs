@@ -75,23 +75,23 @@ pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, loo
     }
 }
 
-/// Handle debug view toggles (keys 0-5)
-///
-/// Uses lookup table instead of 6 repetitive if-blocks.
+/// Handle debug view toggles (keys 0 and 2-7)
 #[allow(dead_code)]
 pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
-    let view_mappings: &[(KeyCode, DebugView, &str)] = &[
-        (KeyCode::Digit0, DebugView::None, "Normal rendering"),
-        (KeyCode::Digit2, DebugView::Normal, "Normal buffer"),
-        (KeyCode::Digit3, DebugView::Albedo, "Albedo buffer"),
-        (KeyCode::Digit4, DebugView::Material, "Material buffer"),
-        (KeyCode::Digit5, DebugView::Depth, "Depth buffer"),
+    let view_mappings: &[(KeyCode, DebugView)] = &[
+        (KeyCode::Digit0, DebugView::None),
+        (KeyCode::Digit2, DebugView::Normal),
+        (KeyCode::Digit3, DebugView::Albedo),
+        (KeyCode::Digit4, DebugView::Material),
+        (KeyCode::Digit5, DebugView::Depth),
+        (KeyCode::Digit6, DebugView::Velocity),
+        (KeyCode::Digit7, DebugView::Occlusion),
     ];
 
-    for (key, view, name) in view_mappings {
+    for (key, view) in view_mappings {
         if input.is_key_just_pressed(*key) {
             *current_view = *view;
-            println!("Debug: {}", name);
+            println!("Debug view: {}", view.label());
             break;
         }
     }

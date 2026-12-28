@@ -1,3 +1,4 @@
+use self::ssao_fs::SsaoKernel;
 use super::pass_pipeline::PassPipelineBuilder;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
@@ -60,7 +61,7 @@ pub struct SsaoPass {
     ssao_render_pass: Arc<RenderPass>,
     blur_render_pass: Arc<RenderPass>,
     sampler: Arc<Sampler>,
-    kernel_buffer: Subbuffer<[[f32; 4]; 64]>,
+    kernel_buffer: Subbuffer<SsaoKernel>,
     noise_texture: Arc<ImageView>,
     ssao_raw: Arc<ImageView>,
     ssao_blurred: Arc<ImageView>,
@@ -87,7 +88,8 @@ impl SsaoPass {
             SamplerCreateInfo {
                 mag_filter: Filter::Nearest,
                 min_filter: Filter::Nearest,
-                address_mode: [SamplerAddressMode::Repeat; 3],
+                // The blur reads the edge pixel beyond the edge.
+                address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 ..Default::default()
             },
         )?;
@@ -271,10 +273,12 @@ impl SsaoPass {
         self.blur_set.as_ref()
     }
 
-    fn generate_kernel() -> [[f32; 4]; 64] {
-        let mut kernel = [[0.0f32; 4]; 64];
-        for (i, sample) in kernel.iter_mut().enumerate() {
-            let t = i as f32 / 64.0;
+    fn generate_kernel() -> SsaoKernel {
+        let samples = std::array::from_fn(|_| [0.0; 4]);
+        let mut kernel = SsaoKernel { samples };
+        let count = kernel.samples.len() as f32;
+        for (i, sample) in kernel.samples.iter_mut().enumerate() {
+            let t = i as f32 / count;
             let phi = t * std::f32::consts::PI * 2.0 * 7.0;
             let cos_theta = 1.0 - t;
             let sin_theta = (1.0 - cos_theta * cos_theta).sqrt();
@@ -283,8 +287,7 @@ impl SsaoPass {
             let mut y = sin_theta * phi.sin();
             let mut z = cos_theta.abs();
 
-            let scale_factor = i as f32 / 64.0;
-            let scale = 0.1 + 0.9 * scale_factor * scale_factor;
+            let scale = 0.1 + 0.9 * t * t;
             x *= scale;
             y *= scale;
             z *= scale;
@@ -464,7 +467,7 @@ impl SsaoPass {
         self.sampler.clone()
     }
 
-    pub fn kernel_buffer(&self) -> &Subbuffer<[[f32; 4]; 64]> {
+    pub fn kernel_buffer(&self) -> &Subbuffer<SsaoKernel> {
         &self.kernel_buffer
     }
 

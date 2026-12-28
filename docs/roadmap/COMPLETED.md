@@ -4799,6 +4799,65 @@ editor's interface reached the renderer a frame late. The new scenario
 
 ---
 
+## M15: Clustered lights, cascaded shadows, sky and fog
+
+### M15.1 Debug views and ambient occlusion
+**Status:** ✅ **Complete** (2026-12-27), in [#78](https://github.com/nstoilov99/crusty-engine/pull/78).
+
+**Goal:** a pass can be looked at by itself, and SSAO works at any distance.
+
+**What changed**
+
+- **Six debug views:** normal, albedo, material, depth, velocity and ambient
+  occlusion. The keys and the palette commands existed and set a value that nothing
+  read. It now travels in the packet, and `--debug-view <name>` sets it in a
+  headless run.
+- **SSAO counts in metres.** It compared stored depth, so its default bias occluded
+  nothing beyond 1.5 m. Beside a box, the floor now has 201, 200 and 201 of 255 at
+  2, 20 and 100 m, with one bias of 2.5 cm.
+- **The edge of the screen:** a sample beyond it occludes nothing, and the blur no
+  longer reads the opposite side.
+- **The kernel turns in every pixel.** The noise gave nearly one direction on a floor and
+  on some walls, which left streaks.
+- **Every test that needs a device fails without one** in the local gate and in CI.
+
+**Decisions**
+
+- **A view is a pass of its own** in place of the composite pass. The plan said that the
+  composite pass shows it. A frame without a view is the frame of before, and the passes that make the
+  lit picture drop out by themselves.
+- **The bias is the height above the pixel's own surface,** not a distance along the
+  view as the plan said. Seen at 10° from 100 m, a floor is half a metre nearer in the
+  next pixel, so a bias along the view that spares it would hide every real corner.
+  Whether something hides a sample, and the range check, do go along the view.
+- **One PR,** though `FramePacket` is a hot path whose changes go first: it is one field,
+  and nothing could show that it works without the rest.
+
+| Acceptance | |
+|---|---|
+| Each view shows the known values of a small scene | ✅ Test, to within 1.5 of 255; occlusion only as darker in the corner than on the open floor |
+| With the view off, images unchanged but for `reference_ssao` | ✅ Every other image is identical |
+| One bias: a box darkens the floor at 2, 20 and 100 m; a floor alone stays within 2 of 255, at 45° and 10°, and at the screen's edge | ✅ Test |
+| The keys in the editor's viewport | ✅ Scenario `editor_debug_view` (7 and 0); 2 and 6 by hand. `debug_view` has the flag |
+
+**Blessed again**
+
+- `reference_ssao`: 66,340 pixels (3.2%) differ, by at most 14 of 255. The mannequin,
+  the steps and the undersides of the ramps have other shades, the wide halo around the
+  mannequin is lighter and the lines where the blocks stand are darker: from the new
+  comparison, its range check and the turned kernel.
+- `editor_focus`: only `gpu_memory_bytes`, by 84 KB. The scenario opens the command
+  palette, which has two more rows.
+
+**Deferred ledger**
+
+- `ssao_intensity` is in the settings and the presets, and nothing reads it.
+- A normal map that tilts the normal by 20° or more darkens a flat surface as much as a
+  contact does. The old shader did too, within its 1.5 m. A normal from the geometry for
+  the comparison would end it.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)
