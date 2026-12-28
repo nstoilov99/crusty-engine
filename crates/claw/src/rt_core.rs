@@ -67,16 +67,16 @@ pub fn sin(a: f32) -> f32 {
 pub fn cos(a: f32) -> f32 {
     wave(a, 1)
 }
-/// From here on an `f32` has no digits left for an angle.
+/// From here on the next `f32` is more than a full turn away, so no angle is
+/// left: it counts as 0.
 pub const FAR: f32 = 1e8;
 
 /// The sine of `a` and `quarters` of a turn.
 #[inline(always)]
-pub fn wave(a: f32, quarters: i32) -> f32 {
-    let near = a.abs() < FAR;
-    let a = f64::from(a);
-    let a = if near { a } else { a % core::f64::consts::TAU };
-    let (turned, sine, cosine) = waves(a, |v| v);
+fn wave(a: f32, quarters: i32) -> f32 {
+    // Infinity becomes NaN.
+    let a = if a.abs() < FAR { a } else { a * 0.0 };
+    let (turned, sine, cosine) = waves(f64::from(a), |v| v);
     let quarter = (turned.to_bits() as i32).wrapping_add(quarters);
     let v = if quarter & 1 == 0 { sine } else { cosine };
     (if quarter & 2 == 0 { v } else { -v }) as f32

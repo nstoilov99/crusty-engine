@@ -119,7 +119,8 @@ the results are the same to the last bit, but for one mistake of `rustc`
 This is also why some maths is not Rust's (`rt_core.rs`, `rt_helpers.rs`). Of 0.0 and -0.0 its
 `min` and `max` may give either one. Its `sin` and `cos` are those of the system,
 or of `rustc` for a number it knows, and differ in the last bit. Claw's are as
-exact, and the same on every system and on the server.
+exact, and the same on every system and on the server. From 100,000,000 on, where
+an `f32` skips whole turns, an angle counts as 0.
 
 A worker thread looks at `content/scripts` every 30 ms. A script that
 compiles replaces the one before it between two frames. A field that still

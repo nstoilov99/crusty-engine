@@ -174,11 +174,9 @@ fn wave4(a: __m128, quarters: i32) -> __m128 {
 impl Floats {
     #[inline(always)]
     fn wave(self, quarters: i32) -> Self {
-        if self.abs().lt(Self::of(FAR)).all() {
-            Self(self.0.map(|a| wave4(a, quarters)))
-        } else {
-            self.map(|a| wave(a, quarters))
-        }
+        let near = self.abs().lt(Self::of(FAR));
+        let a = Self::pick(near, self, self * Self::of(0.0));
+        Self(a.0.map(|a| wave4(a, quarters)))
     }
     #[inline(always)]
     pub fn sqrt(self) -> Self {

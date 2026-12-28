@@ -32,7 +32,7 @@ const CALLS: i32 = -8;
 
 /// Whole numbers are divided one after another, so a block only takes them
 /// apart and puts them together again.
-const APART: i32 = -6;
+const APART: i32 = -8;
 
 /// From where on it matters how many go to one side of an `if`.
 const COSTLY: i32 = 24;
@@ -93,6 +93,8 @@ impl Work {
 }
 
 struct Gen<'a> {
+    /// What `Update` calls its parameter.
+    dt: &'a str,
     fields: HashMap<&'a str, Ty>,
     functions: HashMap<&'a str, &'a Function>,
     /// What one call costs, or `None`: not in a block, or not finished yet,
@@ -114,10 +116,11 @@ pub fn generate(file: &File) -> Option<String> {
     }
     let c = file.component.as_ref()?;
     // A function outside the component can have that name, too.
-    c.methods.iter().find(|f| f.name == "Update")?;
+    let update = c.methods.iter().find(|f| f.name == "Update")?;
     let fields = c.fields.iter();
     let functions = c.methods.iter().chain(&file.functions);
     let mut g = Gen {
+        dt: &update.params.first()?.1,
         fields: fields
             .filter_map(|f| Some((f.name.as_str(), ty(&f.ty)?)))
             .collect(),
@@ -213,6 +216,12 @@ fn convert((code, from): Typed, to: Ty) -> String {
     } else {
         code
     }
+}
+
+/// The number, if `code` is nothing but `of` a number.
+fn literal<'c>(code: &'c str, of: &str) -> Option<&'c str> {
+    let number = code.strip_prefix(of)?.strip_suffix(')')?;
+    (!number.contains('(')).then_some(number)
 }
 
 /// A guess how often a loop goes round: `i < 3` is taken at its word, and
@@ -555,6 +564,17 @@ impl<'a> Gen<'a> {
         scopes.into_iter().find_map(|s| s.get(name)).copied()
     }
 
+    /// Whether it is the same for every entity, going by the name of `dt`.
+    fn steady(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) => true,
+            ExprKind::Name(n) => *n == self.dt,
+            ExprKind::Unary(_, v) | ExprKind::Cast(_, v) => self.steady(v),
+            ExprKind::Binary(_, a, b) => self.steady(a) && self.steady(b),
+            _ => false,
+        }
+    }
+
     /// Notes work that a block does eight times at once.
     fn work(&mut self, n: i32) {
         self.frame.work = self.frame.work.and(Work { here: n, all: n });
@@ -635,7 +655,7 @@ impl<'a> Gen<'a> {
         self.work(match op {
             "%" if number == Float => CALLS,
             // `rustc` knows a way without dividing.
-            "/" | "%" if number == Int && b.0.starts_with("Ints::of(") => 0,
+            "/" | "%" if number == Int && literal(&b.0, "Ints::of(").is_some() => 0,
             "/" | "%" if number == Int => APART,
             "/" => 4 * wide,
             _ => wide,
@@ -723,11 +743,10 @@ impl<'a> Gen<'a> {
             _ => Ty::Float,
         };
         if let ("Sin" | "Cos", [(code, Ty::Float)]) = (name, v.as_slice()) {
-            // Of a number in the script `rustc` calculates it, but only for one.
-            let number = code.strip_prefix("Floats::of(");
-            if let Some(n) = number.and_then(|n| n.strip_suffix(')')?.parse::<f32>().ok()) {
+            // `rustc` calculates it, but only for one.
+            if let Some(n) = literal(code, "Floats::of(") {
                 let function = name.to_lowercase();
-                return Some((format!("Floats::of({function}({n:?}))"), Ty::Float));
+                return Some((format!("Floats::of({function}({n}))"), Ty::Float));
             }
         }
         let mut v = v.into_iter();
@@ -735,6 +754,8 @@ impl<'a> Gen<'a> {
         self.work(match name {
             "Sqrt" | "Floor" => 4,
             "Vec3" => 0,
+            // The loop over single entities does it once for all of them.
+            "Sin" | "Cos" if args.iter().all(|a| self.steady(a)) => 0,
             "Sin" | "Cos" => 8,
             _ => 1,
         });
