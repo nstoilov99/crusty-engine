@@ -1,0 +1,29 @@
+// A warning counted in the status bar, and the list of what is unsaved.
+(steps: [
+    (frame: 3, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)),
+    // The scene's collision is not cooked.
+    (frame: 3, do: AssertWidget(widget: "status/warning", text: "1")),
+    (frame: 3, do: AssertWidget(widget: "status/error", exists: false)),
+    (frame: 4, do: Click(widget: "dock/hierarchy/entities/Floor")),
+    (frame: 9, do: Tap(key: KeyD, with: [ControlLeft])),
+    // It refuses: the scene has to be saved first.
+    (frame: 14, do: Click(widget: "menu/File")),
+    (frame: 19, do: Click(widget: "menu/File/Cook Collision")),
+    (frame: 24, do: AssertWidget(widget: "status/warning", text: "2")),
+    (frame: 25, do: Click(widget: "menu/Edit")),
+    (frame: 30, do: Click(widget: "menu/Edit/Project Settings…")),
+    (frame: 35, do: Click(widget: "Project Settings/categories/Networking")),
+    (frame: 40, do: Click(widget: "Project Settings/Auto connect")),
+    (frame: 45, do: Tap(key: Escape)),
+    // Only the warnings, in the Console.
+    (frame: 50, do: Click(widget: "status/warning")),
+    (frame: 55, do: AssertWidget(widget: "dock/console/Info", checked: false)),
+    (frame: 55, do: AssertWidget(widget: "dock/console/Warnings", checked: true)),
+    (frame: 56, do: AssertWidget(widget: "status/unsaved", text: "2 unsaved", enabled: true)),
+    (frame: 57, do: Click(widget: "status/unsaved")),
+    (frame: 65, do: AssertNamed),
+    (frame: 65, do: MoveTo(Widget("status/unsaved/Save All"))),
+    (frame: 70, do: Capture("unsaved")),
+    (frame: 71, do: Click(widget: "status/unsaved/items/Project settings")),
+    (frame: 76, do: AssertWidget(widget: "Project Settings/Save")),
+])
