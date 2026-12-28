@@ -1136,6 +1136,9 @@ impl FrameAck<'_> {
             if let Err(e) = self.check_culling(gpu, deferred, packet, check) {
                 self.fail(format!("checking the culling: {e}"));
             }
+            if let Err(e) = self.check_clusters(gpu, deferred, packet) {
+                self.fail(format!("checking the light clusters: {e}"));
+            }
         }
         if capture_frames.contains(&self.frame_number) {
             match read_back_rgba(gpu, target) {
@@ -1150,7 +1153,7 @@ impl FrameAck<'_> {
     /// Compares what the GPU culled with the CPU's test, prints the difference
     /// (`cargo xtask verify` shows it),
     /// and counts what the views see. The counts are the CPU's, so they are the
-    /// same on every GPU. Then that every pixel's cluster has the lights that reach it.
+    /// same on every GPU.
     fn check_culling(
         &mut self,
         gpu: &GpuContext,
@@ -1180,15 +1183,26 @@ impl FrameAck<'_> {
             .iter()
             .filter(|light| frustum.contains_sphere(light.position, light.radius));
         self.counters.lights_in_view = in_view.count() as u32;
+        for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
+            self.counters.shadow_instances[cascade] = seen.instances;
+            self.counters.shadow_triangles[cascade] = seen.triangles;
+        }
+        Ok(())
+    }
+
+    /// Whether every pixel's cluster has the lights that reach it, and how many the
+    /// fullest one has.
+    fn check_clusters(
+        &mut self,
+        gpu: &GpuContext,
+        deferred: &RecordedFrame,
+        packet: &FramePacket,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(clusters) = &deferred.clusters {
             let camera = packet.camera.position;
             let lights = packet.local_lights.iter();
             let lights: Vec<_> = lights.map(|light| light.relative_to(camera)).collect();
             self.counters.max_lights_in_cluster = clusters.check(gpu, &lights)?;
-        }
-        for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
-            self.counters.shadow_instances[cascade] = seen.instances;
-            self.counters.shadow_triangles[cascade] = seen.triangles;
         }
         Ok(())
     }

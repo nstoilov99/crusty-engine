@@ -42,6 +42,11 @@ const SLICES_PER_DOUBLING: f32 = 2.3;
 /// of bits for those words: `LIGHT_WORDS` of the shader must follow `MAX_LOCAL_LIGHTS`.
 const _: () = assert!(size_of::<LightCluster>() == size_of::<u32>() * (1 + MAX_LOCAL_LIGHTS / 32));
 
+/// How many clusters a group of `light_clusters.comp` writes, its `local_size_x`. Whole
+/// groups have to cover them.
+const GROUP: usize = 64;
+const _: () = assert!(CLUSTER_COUNT.is_multiple_of(GROUP));
+
 pub struct LightClusterPass {
     pipeline: Arc<ComputePipeline>,
     layout: Arc<PipelineLayout>,
@@ -89,7 +94,7 @@ impl LightClusterPass {
             )?;
         // SAFETY: each of the shader's invocations writes the cluster with its number,
         // and the buffer has them all.
-        unsafe { builder.dispatch([CLUSTER_COUNT as u32 / 64, 1, 1]) }?;
+        unsafe { builder.dispatch([(CLUSTER_COUNT / GROUP) as u32, 1, 1]) }?;
         Ok(())
     }
 }
