@@ -344,12 +344,12 @@ impl Button {
             }
         };
 
-        let mut fill = lerp_color(c.base, c.hover, hover_anim);
-        fill = lerp_color(fill, c.press, press_anim);
+        let mut fill = c.base.lerp(c.hover, hover_anim);
+        fill = fill.lerp(c.press, press_anim);
         let stroke = if focused && self.enabled {
             p.focus_ring
         } else {
-            lerp_color(c.border, c.border_hover, hover_anim)
+            c.border.lerp(c.border_hover, hover_anim)
         };
         // A plain fill is opaque whatever its alpha says: these two show what is
         // under them.
@@ -367,7 +367,7 @@ impl Button {
 
         let text_color = self.text_color.unwrap_or(
             if self.enabled && self.variant == ButtonVariant::Ghost && !self.toggled {
-                lerp_color(c.text, p.text, hover_anim)
+                c.text.lerp(p.text, hover_anim)
             } else {
                 c.text
             },
@@ -455,18 +455,5 @@ pub(crate) fn darken(c: Color, amt: f32) -> Color {
         (c.g - amt).max(0.0),
         (c.b - amt).max(0.0),
         c.a,
-    )
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
     )
 }

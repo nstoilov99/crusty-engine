@@ -38,6 +38,7 @@ pub enum EditorAction {
     ToggleConsole,
     ToggleProfiler,
     ToggleBottomPanel,
+    ToggleFullSize,
     ResetLayoutToDefault,
     SwitchDensity(Density),
     ToggleDevShowcase,
@@ -58,6 +59,7 @@ pub enum EditorAction {
     ToggleWireframe,
     ToggleGrid,
     ToggleGizmos,
+    ToggleCollision,
 
     // --- Asset ---
     ReimportSelected,

@@ -1,29 +1,40 @@
-//! Viewport panel rendered with crusty-gui.
-//!
-//! One user-approved deviation from the historical reference: the toolbar
-//! is a dedicated strip *above* the scene image instead of a floating
-//! overlay, so nothing covers the render.
+//! Viewport panel rendered with crusty-gui: the scene image over the whole
+//! panel, and on it the tools in small groups along the top and the compass in
+//! the corner.
 
 use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::{show_tooltip_for, DragValue, Label, Popup, SelectableValue};
+use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
 use super::icons::{own_colors, paint_icon};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
-    ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
+    Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
 };
+use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::{CommandHistory, TransformChangeCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use hecs::{Entity, World};
 
-const TOOLBAR_H: f32 = 36.0;
+/// Between the edge of the picture and what floats on it.
+const MARGIN: f32 = 8.0;
+/// Between two groups of tools.
+const GROUP_GAP: f32 = 6.0;
+/// Around the buttons of a group.
+const GROUP_PAD: f32 = 3.0;
+const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
+const SPLIT_ICON_W: f32 = 24.0;
+const SPLIT_DROPDOWN_W: f32 = 36.0;
+const SPLIT_BUTTON_W: f32 = SPLIT_ICON_W + SPLIT_DROPDOWN_W;
+const BUTTON_GAP: f32 = 2.0;
+const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
@@ -49,8 +60,16 @@ pub struct ViewportPanelCtx<'a> {
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
-    /// the toolbar's top-left, so its left padding steps 6 → 16px (mockup).
+    /// the top-left corner, so the tools step past it.
     pub strip_hidden: bool,
+    /// The device can draw meshes as lines.
+    pub can_show_wireframe: bool,
+    /// The viewport has the whole dock to itself.
+    pub full_size: bool,
+    /// The chord that switches `full_size`.
+    pub full_size_key: Option<&'a str>,
+    /// The game has the mouse and the keys, so none of them are for the tools.
+    pub game_has_mouse: bool,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -70,8 +89,17 @@ pub struct StreamingOverlay {
     pub worst_ms: f32,
 }
 
+/// What the user asked for that the panel cannot do itself.
+#[derive(Default)]
+pub struct ViewportAction {
+    /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
+    pub look_from: Option<glam::Vec3>,
+    pub toggle_full_size: bool,
+}
+
 /// Render the viewport panel into `tab_rect`.
-pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) {
+pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) -> ViewportAction {
+    let mut action = ViewportAction::default();
     let rect = tab_rect;
     let opts = UiOptions {
         padding: Vec2::ZERO,
@@ -83,31 +111,103 @@ pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) {
         Id::new("engine_viewport_panel"),
         opts,
         |ui| {
-            panel_body(ui, rect, 1.0, ctx);
+            panel_body(ui, rect, ctx, &mut action);
         },
     );
+    action
 }
 
-fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
-    let toolbar_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), TOOLBAR_H * s));
-    toolbar(
-        ui,
-        toolbar_rect,
-        s,
-        ctx.settings,
-        ctx.camera.current_mode(),
-        ctx.icons,
-        ctx.strip_hidden,
-    );
+/// Where the things that float on the picture are. What does not fit beside
+/// the rest is left out, the camera speed first and the View menu last: all of
+/// it is in the preferences, on a key or in the command palette too.
+struct Overlay {
+    tools: Rect,
+    snap: Option<Rect>,
+    view: Option<Rect>,
+    speed: Option<Rect>,
+    full_size: Rect,
+    /// Its centre.
+    compass: Option<Pos2>,
+    /// Where the dock takes the pointer while the tab strip is hidden.
+    show_tabs: Option<Rect>,
+}
 
+impl Overlay {
+    fn new(image: Rect, strip_hidden: bool, view_button_w: f32) -> Self {
+        let padded = |w: f32| w + 2.0 * GROUP_PAD;
+        let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
+        let snap_w = padded(3.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
+        let view_w = padded(view_button_w);
+        let speed_w = padded(SPLIT_BUTTON_W);
+        let full_w = padded(BUTTON_W);
+
+        let left = image.min.x
+            + if strip_hidden {
+                SHOW_TABS_CORNER
+            } else {
+                MARGIN
+            };
+        let mut room = image.max.x - MARGIN - left - tools_w - full_w - GROUP_GAP;
+        let mut fits = |w: f32| {
+            let yes = room >= w + GROUP_GAP;
+            if yes {
+                room -= w + GROUP_GAP;
+            }
+            yes
+        };
+        let (view_fits, snap_fits, speed_fits) = (fits(view_w), fits(snap_w), fits(speed_w));
+
+        let top = image.min.y + MARGIN;
+        let group = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, GROUP_H));
+        let tools = group(left, tools_w);
+        let mut x = tools.max.x + GROUP_GAP;
+        let snap = snap_fits.then(|| group(x, snap_w));
+        if let Some(snap) = snap {
+            x = snap.max.x + GROUP_GAP;
+        }
+        let view = view_fits.then(|| group(x, view_w));
+        let full_size = group(image.max.x - MARGIN - full_w, full_w);
+        let speed = speed_fits.then(|| group(full_size.min.x - GROUP_GAP - speed_w, speed_w));
+
+        let reach = viewport_compass::RADIUS + MARGIN;
+        let compass_fits = image.width() > 4.0 * reach && image.height() > 4.0 * reach;
+        let compass = compass_fits.then(|| Pos2::new(image.max.x - reach, image.max.y - reach));
+        let corner = Vec2::splat(SHOW_TABS_CORNER);
+        let show_tabs = strip_hidden.then(|| Rect::from_min_size(image.min, corner));
+        Self {
+            tools,
+            snap,
+            view,
+            speed,
+            full_size,
+            compass,
+            show_tabs,
+        }
+    }
+
+    /// Whether the pointer at `at` is on one of them, and not on the picture.
+    fn covers(&self, at: Pos2) -> bool {
+        let groups = [self.snap, self.view, self.speed, self.show_tabs];
+        let on_compass = self.compass.is_some_and(|center| {
+            let from = at - center;
+            from.x.hypot(from.y) < viewport_compass::RADIUS
+        });
+        let mut groups = groups
+            .into_iter()
+            .flatten()
+            .chain([self.tools, self.full_size]);
+        on_compass || groups.any(|group| group.contains(at))
+    }
+}
+
+fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
     // On whole points: at a scale of 1 the paint list is not snapped, so this
     // is what lands the image on whole pixels there.
-    let image_area = Rect::from_min_max(Pos2::new(rect.min.x, toolbar_rect.max.y), rect.max);
-    let w = image_area.width().floor().max(1.0);
-    let h = image_area.height().floor().max(1.0);
+    let w = rect.width().floor().max(1.0);
+    let h = rect.height().floor().max(1.0);
     let image_rect = Rect::from_min_size(
-        Pos2::new(image_area.min.x.floor(), image_area.min.y.floor()),
+        Pos2::new(rect.min.x.floor(), rect.min.y.floor()),
         Vec2::new(w, h),
     );
     *ctx.viewport_size = ui.ctx().pixel_size(image_rect);
@@ -121,7 +221,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
             texture,
         });
     } else {
-        placeholder(ui, image_rect, s);
+        placeholder(ui, image_rect);
     }
 
     *ctx.viewport_rect = image_rect;
@@ -132,12 +232,28 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
         "view",
         image_rect,
     );
-    let hovered = ui.contains_pointer(image_rect);
-    *ctx.viewport_hovered = hovered;
+    let view_button = view_button(ctx.icons);
+    let view_button_w = view_button.desired_size(ui).x;
+    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w);
+    let in_panel = ui.contains_pointer(image_rect);
+    let pointer = ui.ctx().input.pointer_pos;
+    let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at));
+    // A press or a wheel turn that closed a menu is used up, and buttons that
+    // went down elsewhere are not the camera's when the pointer comes here.
+    let used_up = ui.ctx().modal_any_dismissed();
+    let input = &ui.ctx().input;
+    let pressed = input.pointer_down || input.right_down || input.middle_down;
+    let went_down = !input.button_presses.is_empty() || used_up;
+    let elsewhere = ui
+        .ctx_mut()
+        .memory
+        .data_get_or_insert_with(Id::new("vp_press_is_elsewhere"), || false);
+    *elsewhere = pressed && (*elsewhere || went_down && (!hovered || used_up));
+    *ctx.viewport_hovered = hovered && !used_up && !*elsewhere;
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    if hovered && !camera_dragging {
+    if in_panel && !camera_dragging && !ctx.game_has_mouse {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -171,7 +287,10 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
     ctx.gizmo.snapping_enabled = ctx.settings.current_snap_enabled();
     *ctx.grid_visible = ctx.settings.grid_visible;
 
-    if ctx.play_mode == PlayMode::Edit && ctx.gizmo.should_show_gizmo() {
+    // Hidden during a drag, the handles stay until it is over.
+    let wanted = ctx.settings.gizmos_visible || ctx.gizmo.is_dragging();
+    let handles = wanted && ctx.gizmo.should_show_gizmo();
+    if ctx.play_mode == PlayMode::Edit && handles {
         if let Some(entity) = ctx.selected {
             let view = ctx.camera.view_matrix();
             let proj = ctx.camera.projection_matrix_for_gizmo();
@@ -215,29 +334,29 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
         PlayMode::Edit => None,
     };
     if let Some(color) = bar_color {
-        let bar = Rect::from_min_size(image_rect.min, Vec2::new(image_rect.width(), 3.0 * s));
+        let bar = Rect::from_min_size(image_rect.min, Vec2::new(image_rect.width(), 3.0));
         ui.painter().rect_filled(bar, 0.0, color);
     }
 
     // ── stat fps overlay (Unreal style)
     if ctx.show_stat_fps {
-        let padding = 8.0 * s;
-        let line_height = 18.0 * s;
+        let padding = 8.0;
+        let line_height = 18.0;
         let extra_lines = if ctx.streaming.is_some() { 2.0 } else { 0.0 }
             + if ctx.net_status.is_some() { 1.0 } else { 0.0 };
         let wide = ctx.streaming.is_some() || ctx.net_status.is_some();
-        let pos = Pos2::new(image_rect.min.x + padding, image_rect.min.y + padding);
+        let pos = Pos2::new(image_rect.min.x + padding, overlay.tools.max.y + padding);
         let bg = Rect::from_min_size(
             pos,
             Vec2::new(
-                if wide { 190.0 } else { 120.0 } * s,
+                if wide { 190.0 } else { 120.0 },
                 line_height * (2.0 + extra_lines) + padding,
             ),
         );
         let style = ui.style();
         let stat_status = super::theme::Palette::invariant_status();
         ui.painter()
-            .rect_filled(bg, 4.0 * s, style.palette.window.with_alpha(0.85));
+            .rect_filled(bg, 4.0, style.palette.window.with_alpha(0.85));
         let fps_color = if ctx.fps >= 60.0 {
             stat_status.success
         } else if ctx.fps >= 30.0 {
@@ -248,14 +367,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
         ui.painter().text(
             Pos2::new(pos.x + padding * 0.5, pos.y + padding * 0.5),
             &format!("FPS: {:.1}", ctx.fps),
-            13.0 * s,
+            13.0,
             fps_color,
             None,
         );
         ui.painter().text(
             Pos2::new(pos.x + padding * 0.5, pos.y + padding * 0.5 + line_height),
             &format!("Frame: {:.2} ms", ctx.delta_ms),
-            13.0 * s,
+            13.0,
             style.palette.text,
             None,
         );
@@ -266,7 +385,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
                     pos.y + padding * 0.5 + line_height * 2.0,
                 ),
                 &format!("Stream: {} cells, {} chunks", st.cells, st.chunks),
-                13.0 * s,
+                13.0,
                 style.palette.text,
                 None,
             );
@@ -279,7 +398,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
                     "IO: {} in-flight, {} ready, {:.2} ms worst",
                     st.in_flight, st.ready, st.worst_ms
                 ),
-                13.0 * s,
+                13.0,
                 style.palette.text,
                 None,
             );
@@ -292,11 +411,65 @@ fn panel_body(ui: &mut Ui, rect: Rect, s: f32, ctx: ViewportPanelCtx) {
                     pos.y + padding * 0.5 + line_height * line,
                 ),
                 net,
-                13.0 * s,
+                13.0,
                 style.palette.text,
                 None,
             );
         }
+    }
+
+    draw_overlay(ui, &overlay, view_button, ctx, action);
+}
+
+/// The groups of tools along the top of the picture, and the compass.
+fn draw_overlay(
+    ui: &mut Ui,
+    overlay: &Overlay,
+    view_button: Button,
+    ctx: ViewportPanelCtx,
+    action: &mut ViewportAction,
+) {
+    let (settings, icons) = (ctx.settings, ctx.icons);
+    transform_tools(ui, overlay.tools, settings, icons);
+    if let Some(rect) = overlay.snap {
+        snap_tools(ui, rect, settings, icons);
+    }
+    if let Some(rect) = overlay.view {
+        view_menu(ui, rect, view_button, settings, ctx.can_show_wireframe);
+    }
+    if let Some(rect) = overlay.speed {
+        let icon = icons.get("camera-speed").copied();
+        let at = group(ui, rect);
+        camera_speed_button(ui, at, icon, settings);
+    }
+    camera_mode_label(ui, overlay.full_size, ctx.camera.current_mode(), settings);
+
+    let key = ctx.full_size_key.map(|key| format!(" ({key})"));
+    let tooltip = format!(
+        "{}{}",
+        if ctx.full_size {
+            "Leave full size"
+        } else {
+            "Full size"
+        },
+        key.unwrap_or_default()
+    );
+    let at = group(ui, overlay.full_size);
+    action.toggle_full_size = pill_button(
+        ui,
+        Rect::from_min_size(at, Vec2::new(BUTTON_W, BUTTON_H)),
+        icons.get("fullscreen").copied(),
+        "⛶",
+        ctx.full_size,
+        None,
+        "full size",
+        &tooltip,
+    );
+
+    if let Some(center) = overlay.compass {
+        // In play mode the camera is the game's.
+        let editing = ctx.play_mode == PlayMode::Edit;
+        action.look_from = compass(ui, center, ctx.camera, editing);
     }
 }
 
@@ -306,33 +479,33 @@ fn key_pressed(ui: &Ui, c: char) -> bool {
     input.key_pressed(Key::Char(c)) || input.key_pressed(Key::Char(c.to_ascii_uppercase()))
 }
 
-fn placeholder(ui: &mut Ui, rect: Rect, s: f32) {
+fn placeholder(ui: &mut Ui, rect: Rect) {
     let style = ui.style();
     let center = rect.center();
     let heading = "3D Viewport";
-    let hw = ui.painter().measure_text(heading, 20.0 * s, None).x;
+    let hw = ui.painter().measure_text(heading, 20.0, None).x;
     ui.painter().text(
-        Pos2::new(center.x - hw * 0.5, center.y - 40.0 * s),
+        Pos2::new(center.x - hw * 0.5, center.y - 40.0),
         heading,
-        20.0 * s,
+        20.0,
         style.palette.text,
         None,
     );
     let size_text = format!("Size: {:.0} x {:.0}", rect.width(), rect.height());
-    let sw = ui.painter().measure_text(&size_text, 14.0 * s, None).x;
+    let sw = ui.painter().measure_text(&size_text, 14.0, None).x;
     ui.painter().text(
-        Pos2::new(center.x - sw * 0.5, center.y - 12.0 * s),
+        Pos2::new(center.x - sw * 0.5, center.y - 12.0),
         &size_text,
-        14.0 * s,
+        14.0,
         style.palette.text_secondary,
         None,
     );
     let init = "Initializing viewport texture...";
-    let iw = ui.painter().measure_text(init, 14.0 * s, None).x;
+    let iw = ui.painter().measure_text(init, 14.0, None).x;
     ui.painter().text(
-        Pos2::new(center.x - iw * 0.5, center.y + 14.0 * s),
+        Pos2::new(center.x - iw * 0.5, center.y + 14.0),
         init,
-        14.0 * s,
+        14.0,
         style.palette.text_disabled,
         None,
     );
@@ -340,25 +513,23 @@ fn placeholder(ui: &mut Ui, rect: Rect, s: f32) {
 
 // ── toolbar ─────────────────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
-fn toolbar(
+/// The background of a group of tools. Returns where its first button goes.
+fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
+    let style = ui.style();
+    ui.painter()
+        .rect_filled(rect, style.rounding.widget, style.palette.window);
+    ui.painter()
+        .rect_stroke(rect, style.rounding.widget, 1.0, style.palette.stroke);
+    Pos2::new(rect.min.x + GROUP_PAD, rect.min.y + GROUP_PAD)
+}
+
+fn transform_tools(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     settings: &mut ViewportSettings,
-    camera_mode: CameraControlMode,
     icons: &HashMap<String, TextureId>,
-    strip_hidden: bool,
 ) {
-    let panel_fill = ui.style().palette.panel;
-    ui.painter().rect_filled(rect, 0.0, panel_fill);
-
-    // Step past the show-tabs corner triangle when the strip is hidden.
-    let left_pad = if strip_hidden { 16.0 } else { 6.0 };
-    let mut x = rect.min.x + left_pad * s;
-    let y = rect.min.y + (rect.height() - BUTTON_H * s) * 0.5;
-
-    // Transform tools
+    let Pos2 { mut x, y } = group(ui, rect);
     let tools = [
         (ToolMode::Select, "select", "select", "Q", "Select (Q)"),
         (
@@ -372,12 +543,11 @@ fn toolbar(
         (ToolMode::Scale, "scale", "scale", "R", "Scale (R)"),
     ];
     for (mode, name, stem, fallback, tooltip) in tools {
-        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
+        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
         let selected = settings.tool_mode == mode;
         if pill_button(
             ui,
             r,
-            s,
             icons.get(stem).copied(),
             fallback,
             selected,
@@ -387,10 +557,10 @@ fn toolbar(
         ) {
             settings.tool_mode = mode;
         }
-        x = r.max.x + 2.0 * s;
+        x = r.max.x + BUTTON_GAP;
     }
 
-    x = separator(ui, rect, x, s);
+    x = separator(ui, rect, x - BUTTON_GAP);
 
     // World/local orientation toggle
     let is_world = settings.gizmo_orientation == GizmoOrientation::World;
@@ -399,25 +569,28 @@ fn toolbar(
     } else {
         ("space-local", "L", "Local space (click for World)")
     };
-    let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W * s, BUTTON_H * s));
+    let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
     // One name for both states of the toggle.
     let icon = icons.get(stem).copied();
-    if pill_button(ui, r, s, icon, fallback, false, None, "space", tooltip) {
+    if pill_button(ui, r, icon, fallback, false, None, "space", tooltip) {
         settings.gizmo_orientation = if is_world {
             GizmoOrientation::Local
         } else {
             GizmoOrientation::World
         };
     }
-    x = r.max.x + 2.0 * s;
+}
 
-    x = separator(ui, rect, x, s);
-
-    // Snap split-buttons
+fn snap_tools(
+    ui: &mut Ui,
+    rect: Rect,
+    settings: &mut ViewportSettings,
+    icons: &HashMap<String, TextureId>,
+) {
+    let Pos2 { mut x, y } = group(ui, rect);
     let (clicked, next_x) = snap_split_button(
         ui,
         Pos2::new(x, y),
-        s,
         icons.get("snap-grid").copied(),
         "▦",
         settings.grid_snap_enabled,
@@ -425,7 +598,7 @@ fn toolbar(
         "grid snap",
         "Grid snapping",
         Id::new("vp_grid_snap"),
-        100.0 * s,
+        100.0,
         GRID_SNAP_VALUES,
         &mut settings.snap_translate,
         format_snap_value,
@@ -438,7 +611,6 @@ fn toolbar(
     let (clicked, next_x) = snap_split_button(
         ui,
         Pos2::new(x, y),
-        s,
         icons.get("snap-angle").copied(),
         "∠",
         settings.rotation_snap_enabled,
@@ -446,7 +618,7 @@ fn toolbar(
         "rotation snap",
         "Rotation snapping",
         Id::new("vp_rotation_snap"),
-        80.0 * s,
+        80.0,
         ROTATION_SNAP_VALUES,
         &mut settings.snap_rotate,
         |v| format!("{}°", v as i32),
@@ -456,10 +628,9 @@ fn toolbar(
     }
     x = next_x;
 
-    let (clicked, next_x) = snap_split_button(
+    let (clicked, _) = snap_split_button(
         ui,
         Pos2::new(x, y),
-        s,
         icons.get("snap-scale").copied(),
         "⊞",
         settings.scale_snap_enabled,
@@ -467,7 +638,7 @@ fn toolbar(
         "scale snap",
         "Scale snapping",
         Id::new("vp_scale_snap"),
-        100.0 * s,
+        100.0,
         SCALE_SNAP_VALUES,
         &mut settings.snap_scale,
         format_snap_value,
@@ -475,21 +646,54 @@ fn toolbar(
     if clicked {
         settings.scale_snap_enabled = !settings.scale_snap_enabled;
     }
-    let _ = next_x;
+}
 
-    // Right cluster (mockup): camera speed lives at the right edge, with the
-    // camera-mode indicator to its left.
-    let speed_w = 60.0 * s;
-    let speed_x = rect.max.x - 8.0 * s - speed_w;
-    camera_speed_button(
-        ui,
-        Pos2::new(speed_x, y),
-        s,
-        icons.get("camera-speed").copied(),
-        settings,
-    );
+fn view_button(icons: &HashMap<String, TextureId>) -> Button {
+    Button::new("View")
+        .icon(icons.get("visible").copied())
+        .icon_tint(own_colors(false))
+        .caret()
+        .ghost()
+        .takes_focus(false)
+        .tooltip("Shading, and what is drawn over the scene")
+}
 
-    // Camera mode indicator, left of the speed cluster
+/// The View button and its menu: how the scene is drawn, and what is drawn
+/// with it.
+fn view_menu(
+    ui: &mut Ui,
+    rect: Rect,
+    button: Button,
+    settings: &mut ViewportSettings,
+    can_show_wireframe: bool,
+) {
+    let at = group(ui, rect);
+    let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
+    let id = Id::new("vp_view_menu");
+    ui.name_next("view menu");
+    let button = button.at(Rect::from_min_size(at, size)).show(ui);
+    popup(ui, id, button.rect, 150.0, button.clicked, |ui| {
+        ui.named("view menu", |ui| {
+            ui.menu_group_header("Shading");
+            ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
+            if can_show_wireframe {
+                ui.menu_radio("Wireframe", &mut settings.shading, Shading::Wireframe);
+            }
+            ui.menu_group_header("Show");
+            ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);
+            ui.menu_check("Gizmos", None, &mut settings.gizmos_visible);
+            ui.menu_check("Collision", None, &mut settings.collision_visible);
+        });
+    });
+}
+
+/// What a drag does to the camera now, under the right end of the tools.
+fn camera_mode_label(
+    ui: &mut Ui,
+    above: Rect,
+    camera_mode: CameraControlMode,
+    settings: &ViewportSettings,
+) {
     let cam_status = super::theme::Palette::invariant_status();
     // Small typed marks: the assets map's bright tone, same slots the modes
     // always used (cameras / vfx / materials).
@@ -503,28 +707,27 @@ fn toolbar(
         CameraControlMode::LookDrag => ("Look".to_string(), super::theme::asset_color("materials")),
         CameraControlMode::None => return,
     };
-    let font = 11.0 * s;
-    let tw = ui.painter().measure_text(&text, font, None).x;
-    ui.painter().text(
-        Pos2::new(speed_x - 8.0 * s - tw, rect.center().y - font * 1.25 * 0.5),
-        &text,
-        font,
-        color,
-        None,
+    let font = 11.0;
+    let width = ui.painter().measure_text(&text, font, None).x + 2.0 * GROUP_PAD;
+    let rect = Rect::from_min_size(
+        Pos2::new(above.max.x - width, above.max.y + GROUP_GAP),
+        Vec2::new(width, font * 1.25 + 2.0 * GROUP_PAD),
     );
+    let at = group(ui, rect);
+    ui.painter().text(at, &text, font, color, None);
 }
 
 /// Vertical separator line; returns the next cursor x.
-fn separator(ui: &mut Ui, toolbar_rect: Rect, x: f32, s: f32) -> f32 {
+fn separator(ui: &mut Ui, group: Rect, x: f32) -> f32 {
     let stroke = ui.style().palette.stroke;
-    let line_x = x + 4.0 * s;
+    let line_x = x + (SEPARATOR_W * 0.5).floor();
     ui.painter().line_segment(
-        Pos2::new(line_x, toolbar_rect.min.y + 10.0 * s),
-        Pos2::new(line_x, toolbar_rect.max.y - 10.0 * s),
+        Pos2::new(line_x, group.min.y + 7.0),
+        Pos2::new(line_x, group.max.y - 7.0),
         1.0,
         stroke,
     );
-    x + 13.0 * s
+    x + SEPARATOR_W
 }
 
 /// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the
@@ -535,7 +738,6 @@ fn separator(ui: &mut Ui, toolbar_rect: Rect, x: f32, s: f32) -> f32 {
 fn pill_button(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     selected: bool,
@@ -570,7 +772,7 @@ fn pill_button(
     } else {
         style.palette.text_secondary
     });
-    paint_icon_centered(ui, rect, s, icon, fallback, tint);
+    paint_icon_centered(ui, rect, icon, fallback, tint);
 
     if resp.hovered {
         show_tooltip_for(ui, rect, tooltip);
@@ -581,15 +783,14 @@ fn pill_button(
 fn paint_icon_centered(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     tint: Color,
 ) {
     if let Some(texture) = icon {
-        paint_icon(ui, texture, rect.center(), ICON_PX * s, tint);
+        paint_icon(ui, texture, rect.center(), ICON_PX, tint);
     } else {
-        let font = 12.0 * s;
+        let font = 12.0;
         let size = ui.painter().measure_text(fallback, font, None);
         let c = rect.center();
         ui.painter().text(
@@ -609,7 +810,6 @@ fn paint_icon_centered(
 fn snap_split_button(
     ui: &mut Ui,
     pos: Pos2,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     enabled: bool,
@@ -623,7 +823,7 @@ fn snap_split_button(
     fmt: impl Fn(f32) -> String,
 ) -> (bool, f32) {
     let (total_rect, icon_rect, dropdown_rect, icon_clicked, dd_clicked) = split_button_chrome(
-        ui, pos, s, icon, fallback, enabled, value_text, name, tooltip, id,
+        ui, pos, icon, fallback, enabled, value_text, name, tooltip, id,
     );
 
     popup(ui, id, total_rect, popup_width, dd_clicked, |ui| {
@@ -635,7 +835,7 @@ fn snap_split_button(
     });
 
     let _ = (icon_rect, dropdown_rect);
-    (icon_clicked, total_rect.max.x + 2.0 * s)
+    (icon_clicked, total_rect.max.x + BUTTON_GAP)
 }
 
 /// Shared chrome for split buttons: pill background, enabled highlight,
@@ -645,7 +845,6 @@ fn snap_split_button(
 fn split_button_chrome(
     ui: &mut Ui,
     pos: Pos2,
-    s: f32,
     icon: Option<TextureId>,
     fallback: &str,
     enabled: bool,
@@ -654,13 +853,13 @@ fn split_button_chrome(
     tooltip: &str,
     id: Id,
 ) -> (Rect, Rect, Rect, bool, bool) {
-    let icon_w = 24.0 * s;
-    let dropdown_w = 36.0 * s;
-    let h = BUTTON_H * s;
-    let total_rect = Rect::from_min_size(pos, Vec2::new(icon_w + dropdown_w, h));
-    let icon_rect = Rect::from_min_size(pos, Vec2::new(icon_w, h));
-    let dropdown_rect =
-        Rect::from_min_size(Pos2::new(pos.x + icon_w, pos.y), Vec2::new(dropdown_w, h));
+    let h = BUTTON_H;
+    let total_rect = Rect::from_min_size(pos, Vec2::new(SPLIT_BUTTON_W, h));
+    let icon_rect = Rect::from_min_size(pos, Vec2::new(SPLIT_ICON_W, h));
+    let dropdown_rect = Rect::from_min_size(
+        Pos2::new(pos.x + SPLIT_ICON_W, pos.y),
+        Vec2::new(SPLIT_DROPDOWN_W, h),
+    );
 
     // The toggle is `name` and holds its dropdown, `<name>/value`. The
     // tooltip is only its text: copy may be reworded, a path may not.
@@ -703,8 +902,8 @@ fn split_button_chrome(
         );
     }
     ui.painter().line_segment(
-        Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0 * s),
-        Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0 * s),
+        Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0),
+        Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0),
         1.0,
         style.palette.stroke,
     );
@@ -714,14 +913,14 @@ fn split_button_chrome(
     } else {
         style.palette.text_secondary
     };
-    paint_icon_centered(ui, icon_rect, s, icon, fallback, tint);
+    paint_icon_centered(ui, icon_rect, icon, fallback, tint);
 
     // Value text centered in the dropdown zone (nudged left of the caret).
-    let font = 11.0 * s;
+    let font = 11.0;
     let tw = ui.painter().measure_text(value_text, font, None).x;
     let tc = dropdown_rect.center();
     ui.painter().text(
-        Pos2::new(tc.x - 4.0 * s - tw * 0.5, tc.y - font * 1.25 * 0.5),
+        Pos2::new(tc.x - 4.0 - tw * 0.5, tc.y - font * 1.25 * 0.5),
         value_text,
         font,
         style.palette.text,
@@ -729,8 +928,8 @@ fn split_button_chrome(
     );
 
     // Caret
-    let cc = Pos2::new(dropdown_rect.max.x - 6.0 * s, dropdown_rect.center().y);
-    let cs = 3.0 * s;
+    let cc = Pos2::new(dropdown_rect.max.x - 6.0, dropdown_rect.center().y);
+    let cs = 3.0;
     ui.painter().triangle(
         Pos2::new(cc.x - cs, cc.y - cs * 0.5),
         Pos2::new(cc.x + cs, cc.y - cs * 0.5),
@@ -779,7 +978,6 @@ fn split_button_chrome(
 fn camera_speed_button(
     ui: &mut Ui,
     pos: Pos2,
-    s: f32,
     icon: Option<TextureId>,
     settings: &mut ViewportSettings,
 ) {
@@ -788,7 +986,6 @@ fn camera_speed_button(
     let (total_rect, _, _, _, dd_clicked) = split_button_chrome(
         ui,
         pos,
-        s,
         icon,
         "📷",
         false,
@@ -800,14 +997,14 @@ fn camera_speed_button(
 
     let camera_speed = &mut settings.camera_speed;
     let camera_speed_scalar = &mut settings.camera_speed_scalar;
-    popup(ui, id, total_rect, 180.0 * s, dd_clicked, |ui| {
+    popup(ui, id, total_rect, 180.0, dd_clicked, |ui| {
         ui.named("camera speed", |ui| {
             let style = ui.style();
             Label::new("CAMERA SPEED")
-                .size(10.0 * s)
+                .size(10.0)
                 .color(style.palette.text_disabled)
                 .show(ui);
-            let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0 * s));
+            let sep = ui.allocate(Vec2::new(ui.available().width(), 5.0));
             ui.painter().line_segment(
                 Pos2::new(sep.min.x, sep.center().y),
                 Pos2::new(sep.max.x, sep.center().y),
@@ -816,29 +1013,23 @@ fn camera_speed_button(
             );
 
             ui.horizontal(|ui| {
-                Label::new("Camera Speed").size(12.0 * s).show(ui);
+                Label::new("Camera Speed").size(12.0).show(ui);
                 ui.name_next("speed");
                 DragValue::new(camera_speed)
                     .range(0.03..=8.0)
                     .speed(0.01)
                     .decimals(2)
-                    .width(52.0 * s)
+                    .width(52.0)
                     .show(ui);
             });
 
             // Logarithmic slider.
-            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0 * s));
+            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0));
             ui.name_next("slider");
             let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
             let track = Rect::from_min_max(
-                Pos2::new(
-                    slider_rect.min.x + 4.0 * s,
-                    slider_rect.center().y - 2.0 * s,
-                ),
-                Pos2::new(
-                    slider_rect.max.x - 4.0 * s,
-                    slider_rect.center().y + 2.0 * s,
-                ),
+                Pos2::new(slider_rect.min.x + 4.0, slider_rect.center().y - 2.0),
+                Pos2::new(slider_rect.max.x - 4.0, slider_rect.center().y + 2.0),
             );
             let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
             if resp.pressed {
@@ -847,8 +1038,7 @@ fn camera_speed_button(
                     *camera_speed = (log_min + t * (log_max - log_min)).exp();
                 }
             }
-            ui.painter()
-                .rect_filled(track, 2.0 * s, style.palette.header);
+            ui.painter().rect_filled(track, 2.0, style.palette.header);
             let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
             let handle_color = if resp.pressed {
                 style.palette.accent_active
@@ -859,18 +1049,18 @@ fn camera_speed_button(
             };
             ui.painter().circle_filled(
                 Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
-                6.0 * s,
+                6.0,
                 handle_color,
             );
 
             ui.horizontal(|ui| {
-                Label::new("Speed Scalar").size(12.0 * s).show(ui);
+                Label::new("Speed Scalar").size(12.0).show(ui);
                 ui.name_next("scalar");
                 DragValue::new(camera_speed_scalar)
                     .range(0.1..=10.0)
                     .speed(0.1)
                     .decimals(1)
-                    .width(52.0 * s)
+                    .width(52.0)
                     .show(ui);
             });
         });
@@ -896,5 +1086,33 @@ fn format_snap_value(value: f32) -> String {
             .to_string()
     } else {
         format!("{}", value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever the width, nothing lies on top of something else, and full
+    /// size is there.
+    #[test]
+    fn the_tools_fit_beside_each_other_or_are_left_out() {
+        for width in 230..900 {
+            let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
+            let overlay = Overlay::new(image, false, 78.0);
+            let groups = [
+                Some(overlay.tools),
+                overlay.snap,
+                overlay.view,
+                overlay.speed,
+                Some(overlay.full_size),
+            ];
+            let groups: Vec<_> = groups.into_iter().flatten().collect();
+            for pair in groups.windows(2) {
+                assert!(pair[0].max.x + GROUP_GAP <= pair[1].min.x, "at {width}");
+            }
+            assert!(overlay.full_size.max.x <= image.max.x);
+            assert!(width < 600 || groups.len() == 5, "at {width}");
+        }
     }
 }
