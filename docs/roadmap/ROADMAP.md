@@ -91,7 +91,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
-| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 prototype | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
+| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest after M18.2 | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
