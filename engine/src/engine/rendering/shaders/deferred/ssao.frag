@@ -6,8 +6,11 @@ layout(set = 0, binding = 0) uniform sampler2D g_depth;
 layout(set = 0, binding = 1) uniform sampler2D g_normal;
 layout(set = 0, binding = 2) uniform sampler2D noise_texture;
 
+// They go around seven times (`generate_kernel`): not a multiple of seven, or they
+// would lie in few directions.
+const int SAMPLES = 55;
 layout(set = 1, binding = 0) uniform SsaoKernel {
-    vec4 samples[64];
+    vec4 samples[SAMPLES];
 } kernel;
 
 layout(push_constant) uniform SsaoParams {
@@ -62,7 +65,7 @@ void main() {
     float plane = dot(relative_pos, world_normal) + params.bias;
 
     float occlusion = 0.0;
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 0; i < SAMPLES; ++i) {
         vec3 at = here + clip_from_kernel * kernel.samples[i].xyz;
         // Nothing is known of what is behind the camera or beside the picture.
         if (!(at.z > 0.0)) {
@@ -89,5 +92,5 @@ void main() {
         }
     }
 
-    out_occlusion = 1.0 - occlusion / 64.0;
+    out_occlusion = 1.0 - occlusion / float(SAMPLES);
 }
