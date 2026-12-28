@@ -24,7 +24,6 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::TextRenderer;
 use golden_image::{Tolerance, read_png, write_png};
 
-use vulkano::VulkanLibrary;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::allocator::{
     StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
@@ -94,7 +93,7 @@ impl Harness {
     /// physical device. Everything after device selection still panics, because
     /// those failures are bugs, not missing hardware.
     pub fn try_new(size: [u32; 2]) -> Option<Self> {
-        let library = VulkanLibrary::new()
+        let library = vulkan_loader::load_vulkan_library()
             .map_err(|e| eprintln!("no local vulkan library / loader: {e}"))
             .ok()?;
         let instance = Instance::new(

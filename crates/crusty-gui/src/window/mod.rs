@@ -21,7 +21,6 @@ use crate::backend::vulkano::{
 use crate::paint::{Mesh, PaintCmd, Tessellator};
 use crate::text::TextRenderer;
 
-use vulkano::VulkanLibrary;
 use vulkano::command_buffer::allocator::{
     StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
 };
@@ -177,7 +176,8 @@ impl WindowRenderer {
         event_loop: &ActiveEventLoop,
         attrs: WindowAttributes,
     ) -> (GpuContext, Self) {
-        let library = VulkanLibrary::new().expect("no local vulkan library / loader");
+        let library =
+            vulkan_loader::load_vulkan_library().expect("no local vulkan library / loader");
         let required_extensions = Surface::required_extensions(event_loop)
             .expect("could not query required winit surface extensions");
 

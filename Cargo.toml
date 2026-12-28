@@ -17,6 +17,7 @@ members = [
     "crates/node_graph_exec",
     "crates/crusty-gui",
     "crates/golden_image",
+    "crates/vulkan_loader",
     "crates/claw",
 ]
 # SpacetimeDB module: built by the spacetime CLI toolchain, own lockfile.

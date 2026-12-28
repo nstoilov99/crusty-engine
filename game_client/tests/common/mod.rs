@@ -17,11 +17,12 @@ pub fn repo_root() -> PathBuf {
 /// `Some(layer installed)` when this machine can run the client at all. Where
 /// device tests are required, the layer must be installed too.
 pub fn vulkan_support() -> Option<bool> {
+    use rust_engine::engine::core::load_vulkan_library;
     use rust_engine::engine::rendering::common::gpu_context::{
         device_tests_required, skip_device_test,
     };
     let found = (|| {
-        let library = vulkano::VulkanLibrary::new().ok()?;
+        let library = load_vulkan_library().ok()?;
         let validation = library
             .layer_properties()
             .ok()?
