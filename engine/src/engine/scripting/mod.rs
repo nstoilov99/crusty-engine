@@ -36,8 +36,6 @@ pub mod trace;
 mod acceptance;
 
 #[cfg(feature = "graph-scripting")]
-pub(crate) use log_sink::name_of;
-#[cfg(feature = "graph-scripting")]
 pub use log_sink::{GraphLogEntry, GraphLogSink};
 #[cfg(feature = "graph-scripting")]
 pub use runner::{CurveCache, GraphPlanCache, GraphRuntime, GraphScriptRunnerSystem};

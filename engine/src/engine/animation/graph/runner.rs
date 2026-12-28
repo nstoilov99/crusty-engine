@@ -1674,7 +1674,7 @@ impl System for AnimGraphSystem {
                 println!("[animgraph] {entity:?} will not animate — {why}");
                 #[cfg(feature = "graph-scripting")]
                 {
-                    let who = crate::engine::scripting::name_of(world, entity);
+                    let who = crate::engine::ecs::components::name_of(world, entity);
                     sink_line(
                         resources,
                         graph,

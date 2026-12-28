@@ -43,12 +43,12 @@ use node_graph_types::{
 };
 
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{EntityGuid, Transform};
+use crate::engine::ecs::components::{name_of, EntityGuid, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::input::subsystem::InputSubsystem;
 
-use super::log_sink::{flush_logs, name_of, GraphLogEntry};
+use super::log_sink::{flush_logs, GraphLogEntry};
 use super::GraphRunner;
 
 /// The runtime half of a running graph. **Never serialized**: it holds a

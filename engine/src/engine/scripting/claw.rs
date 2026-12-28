@@ -36,10 +36,10 @@ use claw::rt_core::Vec3 as ScriptVec3;
 use claw::rt_host::{Batch, Field, Host, Module, Row, Seen, ABI_VERSION, SEEN, STARTED, STOPPED};
 use node_graph_exec::{LogLevel, Value};
 
-use super::log_sink::{flush_logs, name_of, GraphLogEntry};
+use super::log_sink::{flush_logs, GraphLogEntry};
 use super::{claw_script_changes, ClawScript};
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{Name, Transform};
+use crate::engine::ecs::components::{name_of, Name, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 

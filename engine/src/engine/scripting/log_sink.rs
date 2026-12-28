@@ -30,7 +30,6 @@ use std::collections::VecDeque;
 
 use node_graph_exec::LogLevel;
 
-use crate::engine::ecs::components::Name;
 use crate::engine::ecs::resources::Resources;
 
 /// How many lines the sink holds before dropping the oldest. One frame of a
@@ -104,14 +103,6 @@ impl GraphLogEntry {
             LogSource::Script => "script",
         };
         format!("[{kind} {} on {}] {}", self.asset, self.entity, self.text)
-    }
-}
-
-/// The entity's `Name`, or its debug id.
-pub(crate) fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
-    match world.get::<&Name>(entity) {
-        Ok(n) => n.0.clone(),
-        Err(_) => format!("{entity:?}"),
     }
 }
 

@@ -622,6 +622,14 @@ impl Name {
     }
 }
 
+/// The entity's `Name`, or its debug id.
+pub fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
+    match world.get::<&Name>(entity) {
+        Ok(n) => n.0.clone(),
+        Err(_) => format!("{entity:?}"),
+    }
+}
+
 /// Globally unique identifier for entities.
 /// Survives serialization round-trips and is used for snapshot restore.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
