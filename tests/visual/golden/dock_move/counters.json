@@ -4,7 +4,7 @@
     "counters": {
       "draw_calls": 2,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 94824943,
+      "gpu_memory_bytes": 94856431,
       "has_last_frame": 1,
       "material_changes": 1,
       "shadow_indirect_draws": 1,
@@ -20,7 +20,7 @@
     "counters": {
       "draw_calls": 2,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 99059167,
+      "gpu_memory_bytes": 99090655,
       "has_last_frame": 1,
       "material_changes": 1,
       "shadow_indirect_draws": 1,
@@ -36,7 +36,7 @@
     "counters": {
       "draw_calls": 2,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 99059167,
+      "gpu_memory_bytes": 99090655,
       "has_last_frame": 1,
       "material_changes": 1,
       "shadow_indirect_draws": 1,
