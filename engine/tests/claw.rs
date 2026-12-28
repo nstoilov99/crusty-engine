@@ -454,6 +454,42 @@ fn entities_that_come_and_go_reuse_their_fields_room() {
     assert!(game.at(off).x > 0.0);
 }
 
+/// The generated loop steps from one row's fields to the next one's and only
+/// looks them up again where the order breaks. Here it breaks often.
+#[test]
+fn everyone_keeps_their_own_fields_in_any_order() {
+    let own = "component Own { float mine; int n; void Start() { mine = Position.X; }
+        void Update(float dt) { n += 1; Position.Y = n; Position.Z = mine; } }";
+    let mut game = Game::new("order", &[("Own.claw", own)], &[]);
+    let mut all: Vec<_> = (0..600)
+        .map(|i| (game.spawn("", i as f32, "Own.claw"), i as f32, 0.0))
+        .collect();
+    let mut name = 600.0;
+    for round in 0..4 {
+        for (e, _, n) in all.iter_mut().skip(round).step_by(3) {
+            game.world.despawn(*e).unwrap();
+            *n = -1.0;
+        }
+        all.retain(|(_, _, n)| *n >= 0.0);
+        while all.len() < 600 {
+            all.push((game.spawn("", name, "Own.claw"), name, 0.0));
+            name += 1.0;
+        }
+        game.tick(2);
+        for (e, mine, n) in &mut all {
+            *n += 2.0;
+            assert_eq!(game.at(*e), Vec3::new(*mine, *n, *mine), "round {round}");
+        }
+    }
+    // Both happened: rows with neighbouring fields and rows without.
+    let mut slots = Vec::new();
+    for i in game.world.query::<&ClawInstance>().iter() {
+        slots.push(i.1 .0.slot);
+    }
+    let steps = slots.windows(2).filter(|w| w[1] == w[0] + 1).count();
+    assert!((1..500).contains(&steps), "{steps} of 599 in order");
+}
+
 #[test]
 fn every_kind_of_value_reaches_a_script_function() {
     let script = "component Gate { [Node] void Go(int n, float f, bool b, Vec3 v) {

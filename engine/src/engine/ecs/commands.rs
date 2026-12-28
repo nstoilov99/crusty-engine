@@ -347,6 +347,25 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_panics_leaves_nothing_behind() {
+        use crate::engine::ecs::components::TransformDirty;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let mut world = World::new();
+        let [a, b] = [1, 2].map(|n: i32| world.spawn((n,)));
+        let mut resources = Resources::new();
+        let mut buf = CommandBuffer::new();
+        buf.mark_transform_dirty(a);
+        buf.custom(|_: &mut World, _: &mut Resources| panic!("on purpose"));
+        buf.mark_transform_dirty(b);
+        let run = catch_unwind(AssertUnwindSafe(|| buf.apply(&mut world, &mut resources)));
+        assert!(run.is_err());
+        assert!(buf.is_empty());
+        buf.apply(&mut world, &mut resources);
+        let dirty = [a, b].map(|e| world.satisfies::<&TransformDirty>(e).unwrap_or(false));
+        assert_eq!(dirty, [true, false]);
+    }
+
+    #[test]
     fn empty_buffer_apply_is_noop() {
         let mut world = World::new();
         let _entity = world.spawn((42_i32,));

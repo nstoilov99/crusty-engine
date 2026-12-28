@@ -535,9 +535,11 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
     let at = core::cell::Cell::new((0, 0));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        // What a started row of this script reads as, if its fields come right
-        // after those of the row before it. Most do.
         let started = |slot| {{ let r = Row::new(0, b.script, STARTED, slot); unsafe {{ Row::word(&r) }} }};
+        // What the next row reads as if it is a started one of this script and
+        // its fields come right after those of the row before it. Most do.
+        // `s` is always at the fields of the slot in `next`, so a row that
+        // reads so needs no other test.
         let (mut next, mut s) = (started(0), b.states as *mut State);
         let mut last = NOBODY;
         let mut movers = 0;
