@@ -9,9 +9,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{
-    Button, ComboBox, Popup, ScrollArea, SelectableValue, TextEdit, MENU_ROW_H,
-};
+use crusty_gui::widgets::{Button, ComboBox, Popup, SelectableValue, TextEdit};
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::form_row_crusty::{form_row, form_row_value};
@@ -187,10 +185,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
                 if prefabs.is_empty() {
                     let _ = ui.menu_item_enabled("No prefabs in this project", false);
                 }
-                // More rows than fit under the flyout's top edge scroll.
-                let room = ui.ctx().screen_rect().max.y - ui.cursor().y - 2.0 * MARGIN;
-                let rows = prefabs.len() as f32 * (MENU_ROW_H + 2.0);
-                let mut list = |ui: &mut Ui| {
+                ui.menu_list(prefabs.len(), |ui| {
                     for prefab in &prefabs {
                         let path = prefab.path.to_string_lossy().replace('\\', "/");
                         // Two folders may each have a prefab of one name.
@@ -199,16 +194,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
                             *action = MenuAction::AddEntity(NewEntity::Prefab(path));
                         }
                     }
-                };
-                if rows > room {
-                    ScrollArea::new(room.max(MENU_ROW_H))
-                        .auto_shrink(false)
-                        .inset(0.0)
-                        .spacing(2.0)
-                        .show(ui, list);
-                } else {
-                    list(ui);
-                }
+                });
             });
         });
     });
