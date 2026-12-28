@@ -24,7 +24,7 @@ struct LocalLight {
 
 layout(std430, set = FRAME_SET, binding = LOCAL_LIGHTS_BINDING) readonly buffer LocalLights {
     uint count;
-    uint every_light; // 1: a pixel goes through all of them, to compare with
+    uint has_clusters; // 0: no pass wrote them, and a pixel goes through all lights
     LocalLight lights[];
 } local_lights;
 

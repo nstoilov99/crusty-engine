@@ -179,7 +179,7 @@ void main() {
 
     vec3 color = ambient + shadow * Lo + emissive;
 
-    if (local_lights.every_light != 0) {
+    if (local_lights.has_clusters == 0) {
         for (uint i = 0; i < local_lights.count; i++) {
             color += from_local_light(i, relative_pos, N, V, albedo, roughness, metallic);
         }

@@ -32,8 +32,8 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
-use crate::engine::ecs::sky::{self, checked_sky, SKY_MAX_AMOUNT};
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::sky::{self, checked_sky, SKY_MAX_AMOUNT};
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
     PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
