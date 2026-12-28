@@ -65,7 +65,12 @@ impl World {
         let mut rows = Vec::new();
         for (i, slot) in slots.into_iter().enumerate() {
             let odd = if messy { r.below(80) } else { 9 };
-            let script = if odd == 0 { SCRIPT + 1 } else { SCRIPT };
+            // The slots of another script are places among other fields.
+            let (script, slot) = if odd == 0 {
+                (SCRIPT + 1, slot + (r.below(2) << 30) as u32)
+            } else {
+                (SCRIPT, slot)
+            };
             let flags = match odd {
                 1 => 0,
                 2 => STARTED | STOPPED,
@@ -115,9 +120,9 @@ impl World {
                 continue;
             }
             let b = Batch {
-                rows: &raw mut self.rows[from],
+                rows: unsafe { self.rows.as_mut_ptr().add(from) },
                 len: (self.rows.len() - from).min(most),
-                positions: (&raw mut self.positions[from * STRIDE]).cast(),
+                positions: unsafe { self.positions.as_mut_ptr().add(from * STRIDE) }.cast(),
                 stride: STRIDE * 4,
                 states: self.states.as_mut_ptr().cast(),
                 script: SCRIPT,

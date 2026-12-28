@@ -559,8 +559,9 @@ unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers
     // What the next row reads as if it is a started one of this script and
     // its fields come right after those of the row before it. Most do.
     // `s` is always at the fields of the slot in `next`, so a row that
-    // reads so needs no other test.
-    let (mut next, mut s) = (started(slot), (b.states as *mut State).add(slot as usize));
+    // reads so needs no other test. The first may be of another script, whose
+    // slots say nothing about these fields.
+    let (mut next, mut s) = (started(slot), (b.states as *mut State).wrapping_add(slot as usize));
     let mut last = NOBODY;
     for i in i..until {{
         let mut moved = false;
