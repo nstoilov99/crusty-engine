@@ -925,7 +925,7 @@ impl App {
             pipelines,
             skinning,
             game_loop: GameLoop::new(),
-            current_debug_view: DebugView::None,
+            current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             camera_distance: 5.0,
             mesh_indices,
             plane_mesh_index,
@@ -2823,6 +2823,7 @@ impl App {
         }
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
         let physics_ref = self
@@ -8497,7 +8498,11 @@ impl App {
             input_manager.set_use_raw_mouse(false);
         }
 
-        if !gui_result.wants_keyboard && self.play_mode() == PlayMode::Edit {
+        // Other panels have number keys of their own, such as the curve editor.
+        if !gui_result.wants_keyboard
+            && self.play_mode() == PlayMode::Edit
+            && self.editor.viewport.hovered
+        {
             input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
         }
 

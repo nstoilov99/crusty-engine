@@ -50,7 +50,7 @@ pub struct StandaloneApp {
     pub game_world: GameWorld,
     pub skinning: SkinningBackend,
     pub game_loop: GameLoop,
-    pub current_debug_view: DebugView,
+    debug_view: DebugView,
     pub _camera_distance: f32,
     pub _mesh_indices: Vec<usize>,
     draw_list: DrawList,
@@ -397,7 +397,7 @@ impl StandaloneApp {
             game_world,
             skinning,
             game_loop: GameLoop::new(),
-            current_debug_view: DebugView::None,
+            debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             _camera_distance: 5.0,
             _mesh_indices: mesh_indices,
             draw_list: DrawList::default(),
@@ -875,6 +875,7 @@ impl StandaloneApp {
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.post_processing = self.post_processing.clone();
+        packet.debug_view = self.debug_view;
         self.frame_number += 1;
 
         #[cfg(feature = "hud")]
