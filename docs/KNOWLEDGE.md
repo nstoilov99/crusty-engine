@@ -1633,8 +1633,11 @@ pub struct EntityRef {
   is on it. Set the port to 3100 in the play settings.
 - **A client keeps one login per module name and server** (`credentials_key` in
   `game_client_net`): a server on this machine by its port, one elsewhere by its
-  address. The same server under another name or IP counts as another one, and
-  the client is a new player there. `--net-id <name>` keeps a separate login.
+  address and port. The same server under another name or IP counts as another
+  one, and the client is a new player there. `--net-id <name>` keeps a separate
+  login. Until CRU-135 all servers elsewhere shared one file,
+  `rust-engine-<module>`: to keep that player, rename it, for example to
+  `rust-engine-<module>@maincloud.spacetimedb.com%3A443`.
   Two clients with one login put each other out of the world, the editor
   included: give a second one a `--net-id`. When a server refuses a login, the
   client takes a new one and is a new player there. So two checkouts that take

@@ -1221,14 +1221,23 @@ impl NetClient for SpacetimeNetClient {
     }
 }
 
-/// The address of a server elsewhere as a part of a file name: without the
-/// scheme, and with every character escaped that Windows forbids there or that
-/// would read as the `-` before a `--net-id`.
+/// The address of a server elsewhere as a part of a file name, always with its
+/// port: `http` and `https` are two servers. Escaped is every character that
+/// Windows forbids there, that would read as the `-` before a `--net-id`, or
+/// that differs from another one only in its case.
 fn remote_server(host: &str) -> String {
-    let address = host.split_once("://").map_or(host, |(_, address)| address);
-    address
-        .trim_end_matches('/')
-        .to_ascii_lowercase()
+    let (scheme, address) = host.split_once("://").unwrap_or(("http", host));
+    let address = address.trim_end_matches('/');
+    let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "https" | "wss" => 443,
+        _ => 80,
+    };
+    let port = server
+        .rsplit_once(':')
+        .and_then(|(name, port)| Some((name, port.parse().ok()?)));
+    let (name, port): (_, u16) = port.unwrap_or((server, default_port));
+    format!("{}:{port}{path}", name.to_ascii_lowercase())
         .bytes()
         .map(|b| match b {
             b'a'..=b'z' | b'0'..=b'9' | b'.' => char::from(b).to_string(),
@@ -1258,24 +1267,30 @@ mod tests {
         assert_eq!(key(one, Some("p1")), "rust-engine-m@3100-p1");
         assert_eq!(key(two, Some("p1")), "rust-engine-m@3101-p1");
         let elsewhere = "https://maincloud.spacetimedb.com";
-        assert_eq!(
-            key(elsewhere, None),
-            "rust-engine-m@maincloud.spacetimedb.com"
-        );
-        assert_eq!(
-            key(elsewhere, Some("p1")),
-            "rust-engine-m@maincloud.spacetimedb.com-p1"
-        );
-        // One server, written in two ways.
-        assert_eq!(
-            key("https://Maincloud.SpacetimeDB.com/", None),
-            key(elsewhere, None)
-        );
-        // Windows allows no `:` in a file name, and `-` starts the `--net-id`.
-        assert_eq!(
-            key("http://my-game.net:3000", None),
-            "rust-engine-m@my%2Dgame.net%3A3000"
-        );
-        assert_ne!(key("http://game-eu", None), key("http://game", Some("eu")));
+        let file = "rust-engine-m@maincloud.spacetimedb.com%3A443";
+        assert_eq!(key(elsewhere, None), file);
+        assert_eq!(key(elsewhere, Some("p1")), format!("{file}-p1"));
+        for same in [
+            "https://Maincloud.SpacetimeDB.com/",
+            "https://maincloud.spacetimedb.com:443",
+        ] {
+            assert_eq!(key(same, None), file, "{same}");
+        }
+        let others = [
+            "http://maincloud.spacetimedb.com",
+            "https://maincloud.spacetimedb.com:3000",
+            "https://maincloud.spacetimedb.com/eu",
+            "https://maincloud.spacetimedb.com/EU",
+            "http://[2001:db8::1]:3100",
+            "http://3100",
+        ];
+        let files = others.map(|host| key(host, None));
+        for (i, file) in files.iter().enumerate() {
+            // Two names that differ only in case are one file on Windows.
+            let is = |other: &String| other.eq_ignore_ascii_case(file);
+            assert_eq!(files.iter().position(is), Some(i), "{file}");
+            assert!(!file.contains([':', '/']), "{file}");
+        }
+        assert_ne!(key("http://a-b", None), key("http://a", Some("b")));
     }
 }
