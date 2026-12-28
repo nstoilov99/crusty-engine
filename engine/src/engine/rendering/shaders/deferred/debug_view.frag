@@ -25,7 +25,8 @@ layout(location = 0) out vec4 out_color;
 #include "shadow_cascades.glsl"
 #include "local_lights.glsl"
 
-// `DebugView`'s numbers. A test keeps them in this order.
+// `DebugView`'s numbers. With another one here a view shows the wrong thing, and the test
+// `a_debug_view_shows_the_values_of_the_scene` fails.
 const uint VIEW_NORMAL = 1u;
 const uint VIEW_ALBEDO = 2u;
 const uint VIEW_MATERIAL = 3u;
