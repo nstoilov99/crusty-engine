@@ -60,10 +60,11 @@ impl LocalLight {
         }
     }
 
-    /// False without a size, which would only take the place of another light, and for a
-    /// place or colour that is no number, which would spoil the whole picture.
+    /// False without a size, which would only take the place of another light, and for
+    /// numbers that are none or infinite, which would spoil the whole picture.
     pub fn can_be_drawn(&self) -> bool {
-        self.radius > 0.0 && self.color.is_finite() && self.position.is_finite()
+        let finite = self.radius.is_finite() && self.color.is_finite();
+        self.radius > 0.0 && finite && self.position.is_finite()
     }
 
     /// As the shader gets it.

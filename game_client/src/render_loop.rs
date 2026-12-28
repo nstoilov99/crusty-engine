@@ -539,11 +539,9 @@ mod tests {
         let parent = world.spawn((at(0.0), hidden));
         let child = world.spawn((at(4005.0), point));
         set_parent(&mut world, child, parent);
-        let no_size = PointLight {
-            radius: 0.0,
-            ..point
-        };
-        world.spawn((at(4006.0), no_size));
+        for radius in [0.0, f32::INFINITY] {
+            world.spawn((at(4006.0), PointLight { radius, ..point }));
+        }
         for intensity in [f32::NAN, f32::INFINITY] {
             world.spawn((at(4007.0), PointLight { intensity, ..point }));
         }
