@@ -184,6 +184,72 @@ mod editor {
         assert_eq!((menu, closed), run("second"), "a replay is the same twice");
     }
 
+    /// The camera reads the mouse by itself: what a menu used up, or what went
+    /// down on a tool, must not reach it.
+    #[test]
+    fn input_for_the_tools_on_the_picture_leaves_the_camera_alone() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let dir = scratch("replay-viewport-input");
+        // Flies the camera to the right when it starts on the picture.
+        let drag = |frame: u64, from: &str| {
+            let step = |after: u64, does: &str| format!("(frame: {}, do: {does}),", frame + after);
+            [
+                step(0, &format!("MoveTo({from})")),
+                step(1, "MouseDown(Right)"),
+                step(3, "MoveTo(At(600.0, 300.0))"),
+                step(4, "KeyDown(KeyD)"),
+                step(8, "KeyUp(KeyD)"),
+                step(9, "MouseUp(Right)"),
+            ]
+            .concat()
+        };
+        let menu = |frame: u64| {
+            format!("(frame: {frame}, do: Click(widget: \"dock/viewport:0/view menu\")),")
+        };
+        let picture = "At(500.0, 300.0)";
+        let run = |name: &str, steps: &str| {
+            let text = format!("(steps: [{steps} (frame: 40, do: MoveTo(At(500.0, 400.0))),])");
+            let replay = write(&dir, &format!("{name}.replay.ron"), &text);
+            let out = dir.join(name);
+            let output = client()
+                .args(SCENE)
+                .args(["--frames", "46", "--capture-frames", "45", "--replay"])
+                .arg(&replay)
+                .arg("--capture")
+                .arg(&out)
+                .output()
+                .expect("the client starts");
+            assert!(output.status.success(), "{}", stderr(&output));
+            std::fs::read(out.join("frame_00045.png")).expect("the capture")
+        };
+        let wheel = format!(
+            "{} (frame: 10, do: MoveTo({picture})), (frame: 11, do: Scroll(3)),",
+            menu(5)
+        );
+        let runs = [
+            ("still", String::new()),
+            ("flown", drag(5, picture)),
+            ("wheel closes the menu", wheel),
+            ("press closes the menu", menu(5) + &drag(10, picture)),
+            (
+                "press on a tool",
+                drag(5, "Widget(\"dock/viewport:0/translate\")"),
+            ),
+        ];
+        let [still, flown, used_up @ ..] = std::thread::scope(|scope| {
+            let run = &run;
+            runs.each_ref()
+                .map(|(name, steps)| scope.spawn(move || run(name, steps)))
+                .map(|run| run.join().expect("the run"))
+        });
+        assert!(still != flown, "a press on the picture flies the camera");
+        for (picture, (name, _)) in used_up.iter().zip(&runs[2..]) {
+            assert!(*picture == still, "{name}");
+        }
+    }
+
     /// The last line names the step, and the tree it was looked up in is
     /// left beside the captures.
     #[test]

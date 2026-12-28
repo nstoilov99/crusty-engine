@@ -6,7 +6,6 @@
 
 pub mod blend_space;
 pub mod components;
-#[cfg(debug_assertions)]
 pub mod debug_draw;
 pub mod foot_placement;
 pub mod footfall;

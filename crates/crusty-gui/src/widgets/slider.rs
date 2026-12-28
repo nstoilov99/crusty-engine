@@ -127,7 +127,7 @@ impl<'a> Slider<'a> {
         let handle_x = rect.min.x + rect.width() * t;
         let handle_center = Pos2::new(handle_x, rect.min.y + rect.height() * 0.5);
         let handle_rect = Rect::from_center_size(handle_center, Vec2::splat(handle_radius * 2.0));
-        let handle_fill = lerp_color(style.palette.text_mono, Color::WHITE, hover_anim);
+        let handle_fill = style.palette.text_mono.lerp(Color::WHITE, hover_anim);
         let handle_stroke = if focused {
             style.palette.focus_ring
         } else {
@@ -150,17 +150,4 @@ impl<'a> Slider<'a> {
             press_anim,
         }
     }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
-    )
 }

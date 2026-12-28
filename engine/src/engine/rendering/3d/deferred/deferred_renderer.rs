@@ -50,6 +50,7 @@ use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreate
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
+use vulkano::pipeline::graphics::rasterization::PolygonMode;
 use vulkano::pipeline::PipelineBindPoint;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
@@ -371,7 +372,7 @@ impl DeferredRenderer {
         height: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let gbuffer = GBuffer::new(device.clone(), allocator.clone(), width, height)?;
-        let (geometry_pass, geometry_pipeline) =
+        let (geometry_pass, geometry_pipelines) =
             GeometryPass::new(device.clone(), gbuffer.render_pass.clone())?;
 
         let hdr_render_pass = vulkano::single_pass_renderpass!(
@@ -558,15 +559,33 @@ impl DeferredRenderer {
         // --- Pipeline Registry ---
         let mut pipeline_registry = PipelineRegistry::new();
 
-        {
+        let geometry = [
+            (
+                PipelineId::Geometry,
+                Some(geometry_pipelines.filled),
+                "deferred/gbuffer.frag",
+                PolygonMode::Fill,
+            ),
+            (
+                PipelineId::GeometryWireframe,
+                geometry_pipelines.wireframe,
+                "deferred/wireframe.frag",
+                PolygonMode::Line,
+            ),
+        ];
+        #[cfg_attr(not(feature = "editor"), allow(unused_variables))]
+        for (id, pipeline, fragment, polygon_mode) in geometry {
+            let Some(pipeline) = pipeline else {
+                continue;
+            };
             #[cfg(feature = "editor")]
             let (gbuffer_rp, layout) = (gbuffer.render_pass.clone(), geometry_pass.layout());
 
             pipeline_registry.register(
-                PipelineId::Geometry,
-                geometry_pipeline,
+                id,
+                pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new("deferred/gbuffer.vert", "deferred/gbuffer.frag"),
+                ShaderSources::new("deferred/gbuffer.vert", fragment),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
@@ -575,6 +594,7 @@ impl DeferredRenderer {
                         layout.clone(),
                         vs,
                         fs,
+                        polygon_mode,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -938,6 +958,7 @@ impl DeferredRenderer {
         materials: &MaterialTable,
         light: &SceneLight,
         target: RenderTarget,
+        wireframe: bool,
         grid_visible: bool,
         camera: &CameraView,
         debug_draw: &DebugDrawData,
@@ -1101,6 +1122,7 @@ impl DeferredRenderer {
                         draws_ref,
                         materials,
                         geometry_set_ref,
+                        wireframe,
                         counters_ref,
                     )
                 },
@@ -1391,9 +1413,14 @@ impl DeferredRenderer {
         draws: &IndirectDraws,
         materials: &MaterialTable,
         skin_set: &Arc<DescriptorSet>,
+        wireframe: bool,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("geometry_pass");
+
+        let pipeline = self
+            .geometry_pass
+            .pipeline(&self.pipeline_registry, wireframe);
 
         let gbuffer_extent = self.gbuffer.framebuffer.extent();
         let viewport = vulkano::pipeline::graphics::viewport::Viewport {
@@ -1424,7 +1451,7 @@ impl DeferredRenderer {
                     ..Default::default()
                 },
             )?
-            .bind_pipeline_graphics(self.geometry_pass.pipeline(&self.pipeline_registry))?
+            .bind_pipeline_graphics(pipeline)?
             .set_viewport(0, smallvec![viewport])?
             .set_scissor(0, smallvec![scissor])?;
 
@@ -2377,6 +2404,7 @@ mod tests {
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
+                    false,
                     false,
                     camera,
                     &DebugDrawData::empty(),
