@@ -19,10 +19,10 @@ use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
     despawn_recursive, get_world_transform, TransformCache, TransformPropagationSystem,
 };
-use rust_engine::engine::ecs::lights::SkyClockSystem;
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as _;

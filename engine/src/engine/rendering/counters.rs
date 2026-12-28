@@ -45,7 +45,8 @@ pub struct RenderCounters {
     /// Those whose sphere touches the camera's view.
     #[serde(default)]
     pub lights_in_view: u32,
-    /// Lights of the cluster of the view that has the most.
+    /// Lights of the cluster of the view that has the most. Only in a frame that is
+    /// checked (`xtask verify`) and whose pixels read the clusters; else 0.
     #[serde(default)]
     pub max_lights_in_cluster: u32,
 }

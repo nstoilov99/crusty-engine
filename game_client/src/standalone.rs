@@ -10,9 +10,9 @@ use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
-use rust_engine::engine::ecs::lights::{self, SkyClockSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::ecs::sky::{self, SkyClockSystem};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -516,7 +516,7 @@ impl StandaloneApp {
         }
         if let Some(hour) = self.hour {
             let world = self.game_world.hecs();
-            let sky = lights::sky_entity(world).and_then(|e| world.get::<&mut Sky>(e).ok());
+            let sky = sky::sky_entity(world).and_then(|e| world.get::<&mut Sky>(e).ok());
             sky.ok_or(format!("--hour: '{scene_relative}' has no Sky"))?
                 .hour = hour;
         }

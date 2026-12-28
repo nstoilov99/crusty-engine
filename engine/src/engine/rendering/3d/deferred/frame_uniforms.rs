@@ -5,7 +5,7 @@ use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use crate::engine::rendering::rendering_3d::{Atmosphere, LocalLightSet, MAX_LOCAL_LIGHTS};
+use crate::engine::rendering::rendering_3d::{LocalLight, MAX_LOCAL_LIGHTS};
 use glam::{Vec2, Vec3, Vec4};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -184,17 +184,19 @@ impl FrameUniformRing {
     }
 
     /// The lights of the frame, as many as the buffer holds (`MAX_LOCAL_LIGHTS`; the
-    /// packet brings no more). Returns how many that is.
+    /// packet brings no more), and whether the frame's clusters say which of them reach a
+    /// pixel. Returns how many that is.
     pub fn write_local_lights(
         &self,
         slot: usize,
         camera: Vec3,
-        lights: LocalLightSet,
+        lights: &[LocalLight],
+        has_clusters: bool,
     ) -> Result<usize, Box<dyn std::error::Error>> {
-        debug_assert!(lights.lights.len() <= MAX_LOCAL_LIGHTS);
+        debug_assert!(lights.len() <= MAX_LOCAL_LIGHTS);
+        let lights = &lights[..lights.len().min(MAX_LOCAL_LIGHTS)];
         let mut buffer = self.local_lights[slot].write()?;
-        buffer.every_light = u32::from(lights.every_light).into();
-        let lights = &lights.lights[..lights.lights.len().min(MAX_LOCAL_LIGHTS)];
+        buffer.has_clusters = u32::from(has_clusters).into();
         buffer.count = lights.len() as u32;
         for (to, light) in buffer.lights.iter_mut().zip(lights) {
             *to = light.relative_to(camera).into();

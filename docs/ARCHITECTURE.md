@@ -846,6 +846,7 @@ it. With no view on, nothing is added to the frame.
 ### Sky and time of day
 
 A scene with a `Sky` gets its light outdoors from the hour. Without one nothing changes.
+What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphere.rs`.
 
 - **`render_loop::OutdoorLight`** makes the frame's `SceneLight` from the first
   `DirectionalLight` and the first `Sky`. It writes neither: a scene does not change by

@@ -36,7 +36,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLightSet, MaterialTable};
+use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, LocalLightSet, MaterialTable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -876,7 +876,8 @@ impl DeferredRenderer {
         uniforms: FrameUniforms,
         camera_position: Vec3,
         sky: Option<&DrawnSky>,
-        local_lights: LocalLightSet,
+        local_lights: &[LocalLight],
+        has_clusters: bool,
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
@@ -916,9 +917,12 @@ impl DeferredRenderer {
         });
         self.frame_uniforms.write(slot, uniforms)?;
         self.frame_uniforms.write_sky(slot, sky)?;
-        self.render_counters.lights =
-            self.frame_uniforms
-                .write_local_lights(slot, camera_position, local_lights)? as u32;
+        self.render_counters.lights = self.frame_uniforms.write_local_lights(
+            slot,
+            camera_position,
+            local_lights,
+            has_clusters,
+        )? as u32;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
@@ -1037,17 +1041,12 @@ impl DeferredRenderer {
         let uniforms =
             FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
         // Whether the pass that writes the clusters runs, for the picture or the view of
-        // them. The lighting pass reads them only if it does: `every_light` says that to
-        // the shader.
+        // them. The shader has to know: without it they are those of an older frame.
         let has_clusters = !local_lights.lights.is_empty()
             && match debug_view {
                 DebugView::None => !local_lights.every_light,
                 view => view == DebugView::Lights,
             };
-        let local_lights = LocalLightSet {
-            every_light: !has_clusters,
-            ..local_lights
-        };
         let PreparedFrame {
             slot,
             draws,
@@ -1061,7 +1060,8 @@ impl DeferredRenderer {
                 uniforms,
                 camera_pos,
                 sky,
-                local_lights,
+                local_lights.lights,
+                has_clusters,
                 meshes,
                 &views,
             )?
@@ -2439,8 +2439,8 @@ mod tests {
     use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, Instance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
-        create_cube, DrawList, GpuMesh, LocalLight, MaterialStore, Owner, SkinningBackend,
-        Vertex3D, PALETTE_RING_SLOTS,
+        create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
+        PALETTE_RING_SLOTS,
     };
 
     #[test]

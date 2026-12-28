@@ -7,7 +7,7 @@
 
 use super::deferred::sky_pass::{SkyTables, SkyUniforms};
 use crate::engine::ecs::components::Sky;
-use crate::engine::ecs::lights::{checked_sky, sun_place};
+use crate::engine::ecs::sky::{checked_sky, sun_path, SunPath};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -307,7 +307,7 @@ impl Atmosphere {
     pub fn light(&self, sky: &Sky, sun: Vec3) -> SkyLight {
         const UP: usize = 6;
         const AROUND: usize = 6;
-        let (to_sun, axis) = sun_place(sky);
+        let SunPath { to_sun, axis } = sun_path(sky);
         let sun = Vec3::from(sun.to_array().map(|part| within(part, MAX_SUN)));
         let above_air = sun / clear();
         let seen = smoothstep(0.0, SUN_FADES, to_sun.z);
@@ -424,7 +424,7 @@ fn share_scattered(air: &Air, passes: Vec3, length: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::lights::SKY_MAX_AMOUNT;
+    use crate::engine::ecs::sky::SKY_MAX_AMOUNT;
 
     fn at(hour: f32) -> Sky {
         Sky {
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn the_day_is_blue_the_evening_red_and_the_night_dark() {
         let air = Atmosphere::new(&Sky::default());
-        let color = |hour, to| air.sky(to, sun_place(&at(hour)).0);
+        let color = |hour, to| air.sky(to, sun_path(&at(hour)).to_sun);
         let noon = color(12.0, Vec3::Z);
         assert!(noon.z > noon.y && noon.y > noon.x, "{noon}");
         for side in [1.0, -1.0] {
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn the_sky_ends_with_the_colour_of_the_horizon() {
         let air = Atmosphere::new(&Sky::default());
-        let to_sun = sun_place(&at(16.0)).0;
+        let to_sun = sun_path(&at(16.0)).to_sun;
         for side in [1.0, -1.0] {
             let horizon = air.sky(towards(0.0, side), to_sun);
             let below = air.sky(towards(-40.0, side), to_sun);
@@ -535,14 +535,14 @@ mod tests {
                 tilt,
                 ..Sky::default()
             };
-            let axis = sun_place(&sky(12.0)).1;
+            let axis = sun_path(&sky(12.0)).axis;
             for hour in 0..=48 {
-                let (to_sun, now) = sun_place(&sky(hour as f32 / 2.0));
+                let SunPath { to_sun, axis: now } = sun_path(&sky(hour as f32 / 2.0));
                 assert_eq!(now, axis);
                 assert!(to_sun.is_normalized() && to_sun.dot(axis).abs() < 1e-6);
             }
-            assert!(sun_place(&sky(6.0)).0.abs_diff_eq(Vec3::Y, 1e-6));
-            assert!(sun_place(&sky(18.0)).0.abs_diff_eq(Vec3::NEG_Y, 1e-6));
+            assert!(sun_path(&sky(6.0)).to_sun.abs_diff_eq(Vec3::Y, 1e-6));
+            assert!(sun_path(&sky(18.0)).to_sun.abs_diff_eq(Vec3::NEG_Y, 1e-6));
         }
     }
 
@@ -579,7 +579,7 @@ mod tests {
                 ..Sky::default()
             };
             assert_eq!(Atmosphere::new(&sky).light(&sky, Vec3::ONE).sun, Vec3::ZERO);
-            assert!(sun_place(&sky).0.z <= 0.0);
+            assert!(sun_path(&sky).to_sun.z <= 0.0);
         }
     }
 }

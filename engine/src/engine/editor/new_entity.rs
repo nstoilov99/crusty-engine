@@ -9,7 +9,7 @@ use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
-use crate::engine::ecs::lights;
+use crate::engine::ecs::sky;
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::scene_format::ComponentData;
 use crate::engine::scene::scene_serializer::serialize_subtree;
@@ -93,7 +93,7 @@ impl NewEntity {
                 scratch.spawn((transform, SpotLight::default()))
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
-            Self::Sky if lights::sky_entity(world).is_some() => {
+            Self::Sky if sky::sky_entity(world).is_some() => {
                 return Err("The scene has a Sky already, and can have one only.".into());
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),

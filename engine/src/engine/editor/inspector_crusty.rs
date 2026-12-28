@@ -32,8 +32,8 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
-use crate::engine::ecs::lights::{self, checked_sky, SKY_MAX_AMOUNT};
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::sky::{self, checked_sky, SKY_MAX_AMOUNT};
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
     PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
@@ -1932,7 +1932,7 @@ fn edit_directional_light(
     entity: Entity,
     picker: &mut Picker,
 ) -> bool {
-    let has_sky = lights::sky(world).is_some();
+    let has_sky = sky::sky(world).is_some();
     let Ok(mut light) = world.get::<&mut DirectionalLight>(entity) else {
         return false;
     };
@@ -2053,7 +2053,7 @@ fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut 
 }
 
 fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    let is_used = lights::sky_entity(world) == Some(entity);
+    let is_used = sky::sky_entity(world) == Some(entity);
     let Ok(mut sky) = world.get::<&mut Sky>(entity) else {
         return false;
     };
@@ -3115,7 +3115,7 @@ fn render_add_component(
     let has_spot_light = p.has(ComponentPresence::SPOT_LIGHT);
     // An entity is a camera or one light.
     let taken = has_camera || has_dir_light || has_point_light || has_spot_light;
-    let has_sky = lights::sky(world).is_some();
+    let has_sky = sky::sky(world).is_some();
 
     let warning = super::theme::Palette::invariant_status().warning;
     if has_rigidbody && !has_collider {
