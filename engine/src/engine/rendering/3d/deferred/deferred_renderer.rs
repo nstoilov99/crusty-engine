@@ -596,7 +596,11 @@ impl DeferredRenderer {
                 PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag"),
+                // `light_clusters.comp` writes what this reads.
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag").with_fixed(
+                    "deferred/local_lights.glsl",
+                    include_str!("../../shaders/deferred/local_lights.glsl"),
+                ),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
@@ -1219,8 +1223,7 @@ impl DeferredRenderer {
                     move |ctx| {
                         ctx.mark_write(light_clusters_res);
                         let set = this.light_cluster_frame_sets[slot].clone();
-                        this.light_cluster_pass
-                            .record(ctx.builder, set, camera.view)
+                        this.light_cluster_pass.record(ctx.builder, set, camera)
                     },
                 );
             }
@@ -2396,8 +2399,8 @@ mod tests {
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
+    use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
-    use crate::engine::rendering::render_thread::read_back;
     use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, Instance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{

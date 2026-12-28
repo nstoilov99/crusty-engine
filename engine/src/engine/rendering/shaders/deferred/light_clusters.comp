@@ -13,7 +13,12 @@ layout(local_size_x = 64) in;
 
 layout(push_constant) uniform ClusterParams {
     mat4 view; // the camera's rotation
+    float far; // the camera's far plane: nothing drawn is beyond it
 } params;
+
+// How much of its distance from the camera a pixel's place may be off, by rounding here
+// and in the pass that lights it. For a view that is no wider than 90 degrees.
+const float ROUNDING = 2e-5;
 
 // Right, up and forward of the camera.
 vec3 in_view(vec3 relative) {
@@ -30,15 +35,18 @@ void main() {
     uint cluster = gl_GlobalInvocationID.x;
     uvec3 at = uvec3(cluster, cluster / CLUSTERS.x, cluster / (CLUSTERS.x * CLUSTERS.y)) % CLUSTERS;
     float near = at.z == 0 ? 0.0 : slice_start(at.z);
-    float far = at.z == CLUSTERS.z - 1 ? 1e5 : slice_start(at.z + 1);
+    // A far plane before the last slice leaves it empty; the box must still be a box.
+    float far = at.z == CLUSTERS.z - 1 ? max(params.far, near) : slice_start(at.z + 1);
     vec2 a = ray(vec2(at.xy) / vec2(CLUSTERS.xy));
     vec2 b = ray(vec2(at.xy + 1) / vec2(CLUSTERS.xy));
     vec2 low = min(a, b);
     vec2 high = max(a, b);
     vec3 box_min = vec3(min(low * near, low * far), near);
     vec3 box_max = vec3(max(high * near, high * far), far);
-    // A pixel at the edge may be rounded into the cluster beside its own.
-    float slack = 1e-4 * max(near, 1.0);
+    // A pixel at the edge may be rounded into the cluster beside its own, and a small step
+    // of a steep ray's depth is a large one to the side.
+    vec2 steep = max(abs(ray(vec2(0.0))), abs(ray(vec2(1.0))));
+    float rounding = ROUNDING * max(max(steep.x, steep.y), 1.0);
 
     uint words = 0;
     for (uint word = 0; word < LIGHT_WORDS; word++) {
@@ -49,7 +57,9 @@ void main() {
             LocalLight light = local_lights.lights[i];
             vec3 center = in_view(light.position + light.direction * light.sphere_offset);
             vec3 away = center - clamp(center, box_min, box_max);
-            float reach = light.sphere_radius + slack;
+            // No pixel that it lights is farther from the camera.
+            float farthest = length(light.position) + light.sphere_offset + light.sphere_radius;
+            float reach = light.sphere_radius + rounding * farthest;
             if (dot(away, away) <= reach * reach) {
                 bits |= 1u << (i - first);
             }

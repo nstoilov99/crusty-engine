@@ -328,6 +328,113 @@ fn clusters_give_the_picture_of_every_light() {
     }
 }
 
+/// Where rounding is large next to what is lit: very far away, at the edge of a very wide
+/// view, and at the tip of a very long cone.
+#[test]
+fn clusters_lose_no_light_at_extreme_sizes() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    stage.light.directional_light_intensity = 0.0;
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let eye = |fov: f32, planes: [f32; 2], target: Vec3, size: [u32; 2]| {
+        let mut eye = Camera3D::new(size[0] as f32, size[1] as f32);
+        (eye.position, eye.target) = (Vec3::ZERO, target);
+        (eye.fov, [eye.near, eye.far]) = (fov.to_radians(), planes);
+        eye
+    };
+    let point = |at: Vec3, radius: f32| {
+        let light = PointLight {
+            radius,
+            intensity: 5.0,
+            ..PointLight::default()
+        };
+        LocalLight::point(&light, at)
+    };
+    let axis = Vec3::new(4.0, 1.0, 1.0).normalize();
+    let long_cone = |radius: f32| {
+        let light = SpotLight {
+            radius,
+            intensity: 5.0,
+            inner_angle: 20.0,
+            outer_angle: 30.0,
+            ..SpotLight::default()
+        };
+        LocalLight::spot(&light, axis * 0.9997, axis)
+    };
+    let facing_x = |x: f32, width: f32| {
+        Mat4::from_translation(Vec3::X * (x + 0.5)) * Mat4::from_scale(Vec3::new(1.0, width, width))
+    };
+    // Across the view, this far ahead.
+    let across = |eye: &Camera3D, ahead: f32| {
+        eye.view_matrix().inverse()
+            * Mat4::from_translation(Vec3::NEG_Z * (ahead + 0.5))
+            * Mat4::from_scale(Vec3::new(4000.0, 10.0, 1.0))
+    };
+    let (size, wide) = ([321, 181], [2040, 15]);
+    let far = eye(45.0, [2.0, 200_000.0], Vec3::X, size);
+    let wide_a = eye(120.0, [0.1, 1000.0], Vec3::new(4.0, 1.0, 1.0), wide);
+    let wide_b = eye(120.0, [0.1, 1000.0], Vec3::new(17.0, 2.0, 33.0), wide);
+    let near = eye(45.0, [0.1, 1000.0], Vec3::new(4.0, 1.0, 1.0), size);
+    let tip = facing_x(0.99995 * axis.x, 20.0);
+    let (at_a, at_b) = (
+        Vec3::new(50.932545, -199.72403, 0.2356547),
+        Vec3::new(24.53987, -204.64848, 0.8875983),
+    );
+    for (what, eye, wall, light, size) in [
+        (
+            "120 km away",
+            &far,
+            facing_x(120_000.0, 200_000.0),
+            point(Vec3::X * 119_000.0, 5000.0),
+            size,
+        ),
+        (
+            "a border of a wide view",
+            &wide_a,
+            across(&wide_a, 1.0),
+            point(at_a, 0.0004),
+            wide,
+        ),
+        (
+            "another border",
+            &wide_b,
+            across(&wide_b, 1.00001),
+            point(at_b, 0.0002),
+            wide,
+        ),
+        ("a cone of 5 km", &near, tip, long_cone(5002.0), size),
+        ("a cone of 100 km", &near, tip, long_cone(100_000.0), size),
+    ] {
+        stage.renderer.resize(size[0], size[1]).expect("resized");
+        stage.target = Stage::target(&stage.gpu, size);
+        stage.local_lights = vec![light];
+        let thing = Thing {
+            entity,
+            mesh: &cube,
+            model: wall,
+            palette: &[],
+        };
+        stage.every_light = false;
+        stage.draw(&eye.view(), &[thing]);
+        let lights = [light.relative_to(eye.position)];
+        let clusters = stage
+            .last
+            .as_ref()
+            .and_then(|last| last.0.clusters.as_ref());
+        let most = clusters.expect("drawn").check(&stage.gpu, &lights);
+        assert_eq!(most.expect(what), 1, "{what}");
+        let clustered = stage.hdr();
+        stage.every_light = true;
+        stage.draw(&eye.view(), &[thing]);
+        let every = stage.hdr();
+        let lit = every.iter().filter(|color| color.max_element() > 0.0);
+        assert!(lit.count() > 0, "{what}: the light reaches nothing");
+        assert!(clustered == every, "{what}");
+    }
+}
+
 #[test]
 fn the_debug_view_counts_the_lights_of_a_cluster() {
     let Some(mut stage) = Stage::new() else {

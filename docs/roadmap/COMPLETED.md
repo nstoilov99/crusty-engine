@@ -4964,19 +4964,26 @@ bytes more: the buffers for the lights.
 **What changed**
 
 - **The view is cut into clusters:** 16×9 tiles, and 24 slices along the depth. The first
-  slice ends at 1 m, each next one is 1.35 times as deep, and the last has no end.
+  slice ends at 1 m, each next one is 1.35 times as deep, and the last ends at the far plane.
 - **A compute pass writes which lights reach each cluster,** and a pixel goes through those
   of its own. A frame without point or spot lights has no such pass.
 - **`--every-light`** draws with the loop of M15.3, to compare with.
 - **Counter `max_lights_in_cluster`,** and the debug view *Lights per Cluster*.
-- **Every captured frame is checked:** no pixel gets light that its cluster does not have.
+- **Every captured frame with clusters is checked:** no pixel is in reach of a light that
+  its cluster does not have.
+- **`cargo xtask bench` can report passes `together`,** as the sum in each frame: the budget
+  is for the clusters and the lighting as one.
 
 **Decisions**
 
 - **A bit for each light instead of a list of 64.** The plan was a list of indices, and the
   loop over all lights where there are more. With bits nothing is ever cut off, the order
   is that of the lights by itself, and it takes half the memory: 132 bytes for a cluster.
-  So there is no counter `clusters_over_limit`.
+  The counter `clusters_over_limit` is left out: the most in any cluster says as much for
+  the gate.
+- **The spheres are a little larger than the lights,** by the rounding at their distance
+  from the camera. The review found lights that were lost without it: 100 km away, at the
+  edge of a view of 120 degrees and 136:1, and at the tip of a cone of 5 km.
 - **The test is a sphere against a box** around the cluster. For a spot light it is the
   smallest sphere around its cone. That was enough: 61 lights at most in `bench_lights`.
 
@@ -4984,7 +4991,7 @@ bytes more: the buffers for the lights.
 |---|---|
 | `bench_lights` with golden and counters | ✅ The golden of M15.3 did not change |
 | The same with the loop, against that image | ✅ Scenario `bench_lights_every`: identical, not only within the tolerance |
-| At most 64 lights in any cluster | ✅ 61, as a limit in the scenario |
+| At most 64 lights in any cluster | ✅ 61; the scenario's limit is 64 |
 | Every light that a pixel of `bench_lights` gets is in its cluster | ✅ Checked in the scenario itself, on every captured frame |
 | Equal to the loop: no light, camera inside a light, a light across the near plane, 65 lights in a cluster, a jitter, a size that the tiles do not divide | ✅ Test, equal to the last bit; also with 1,024 lights |
 | Tier 2 on the RTX 5080, at most 1.5 ms | In #86 |

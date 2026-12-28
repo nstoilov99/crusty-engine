@@ -51,12 +51,11 @@ vec3 cascade_color(vec3 relative_pos) {
 
 // How many lights the cluster of a pixel has: from black for none over blue, green and
 // red to white for 64 and more.
-vec3 lights_color(vec3 relative_pos) {
+vec3 lights_color(float depth) {
     if (local_lights.count == 0) {
         return vec3(0.0);
     }
-    float ahead = (frame.clip_from_relative * vec4(relative_pos, 1.0)).w;
-    uint cluster = light_cluster(frag_uv, ahead);
+    uint cluster = light_cluster(frag_uv, distance_ahead(frag_uv, depth));
     int lights = 0;
     for (int word = 0; word < LIGHT_WORDS; word++) {
         lights += bitCount(light_clusters[cluster].lights[word]);
@@ -114,7 +113,7 @@ void main() {
         color = as_byte(cascade_color(relative_position(frag_uv, depth)));
         break;
     case VIEW_LIGHTS:
-        color = as_byte(lights_color(relative_position(frag_uv, depth)));
+        color = as_byte(lights_color(depth));
         break;
     }
     // What the surface views show where there is no surface.

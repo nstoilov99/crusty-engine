@@ -6,6 +6,7 @@
 //! initialization to validate GPU object construction off the main thread.
 
 use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
+use crate::engine::rendering::common::readback::read_back;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
@@ -1240,51 +1241,6 @@ fn read_back_rgba(
         size: [width, height],
         rgba,
     })
-}
-
-/// The bytes of a finished image.
-pub(crate) fn read_back(
-    gpu: &GpuContext,
-    target: &Arc<Image>,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-    use vulkano::command_buffer::{
-        AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo,
-    };
-    use vulkano::memory::allocator::MemoryTypeFilter;
-
-    let [width, height, _] = target.extent();
-    let readback = Buffer::new_slice::<u8>(
-        gpu.memory_allocator.clone(),
-        BufferCreateInfo {
-            usage: BufferUsage::TRANSFER_DST,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_HOST
-                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-            ..Default::default()
-        },
-        u64::from(width) * u64::from(height) * target.format().block_size(),
-    )?;
-    let mut copy = AutoCommandBufferBuilder::primary(
-        gpu.command_buffer_allocator.clone(),
-        gpu.queue.queue_family_index(),
-        CommandBufferUsage::OneTimeSubmit,
-    )?;
-    copy.copy_image_to_buffer(CopyImageToBufferInfo::image_buffer(
-        target.clone(),
-        readback.clone(),
-    ))?;
-    let fence = {
-        let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
-        vulkano::sync::now(gpu.device.clone())
-            .then_execute(gpu.queue.clone(), copy.build()?)?
-            .then_signal_fence_and_flush()?
-    };
-    fence.wait(None)?;
-    let bytes = readback.read()?.to_vec();
-    Ok(bytes)
 }
 
 /// Tells whoever waits for a ring slot that no more will come free.
