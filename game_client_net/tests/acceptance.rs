@@ -151,14 +151,12 @@ impl Bot {
             .find(|e| e.entity_id == entity_id)
     }
 
-    /// Teleports via the dev reducer and waits until the own row lands. The
-    /// server pushes a body out of solid ground, by up to 80 cm in the first
-    /// second, so the exact place may be gone before a frame here sees it.
+    /// Teleports via the dev reducer and waits until the own row lands.
     fn teleport_and_settle(&mut self, pos: [f32; 3]) {
         self.client.dev_teleport(pos);
         self.wait("teleport to land", |b| {
             let p = b.own_pos();
-            (p[0] - pos[0]).abs() < 0.9 && (p[1] - pos[1]).abs() < 0.9
+            (p[0] - pos[0]).abs() < 0.01 && (p[1] - pos[1]).abs() < 0.01
         });
     }
 
@@ -488,7 +486,7 @@ fn gcd_blocks_back_to_back_strikes() {
 #[ignore = "needs local spacetime standalone + published module"]
 fn cooldown_blocks_early_nova_recast() {
     let mut a = Bot::enter("acc-nova-cd");
-    a.teleport_and_settle([70.0, 15.0, 9.0]); // alone: nova needs no target
+    a.teleport_and_settle([70.0, 70.0, 9.0]); // alone: nova needs no target
     a.wait_mana_full();
     let mana0 = a.combat().mana;
     a.client.cast_ability(NOVA, 0);
@@ -648,7 +646,7 @@ fn mana_floor_stops_casts() {
 #[ignore = "needs local spacetime standalone + published module"]
 fn movement_input_interrupts_cast() {
     let mut a = Bot::enter("acc-interrupt");
-    a.teleport_and_settle([70.0, 40.0, 9.0]);
+    a.teleport_and_settle([70.0, 70.0, 9.0]);
     a.wait_mana_full();
     let mana0 = a.combat().mana;
     a.client.cast_ability(HEAL, 0);
