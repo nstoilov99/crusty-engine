@@ -1,7 +1,8 @@
 # ADR 0006 — One database for each zone, and how a player gets from one to the next
 
 **Status:** accepted (2026-12-28) with the plan of M17, after three rounds of council review. Not
-built yet: M17.1 to M17.7 in [the roadmap](../roadmap/ROADMAP.md) do that.
+built yet: M17.2 to M17.7 in [the roadmap](../roadmap/ROADMAP.md) do that. M17.1 has put
+the collision into a table.
 
 ## Context
 
