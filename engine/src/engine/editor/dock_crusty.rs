@@ -680,11 +680,11 @@ fn strip_leaf_index(leaves: &[&Leaf]) -> Option<usize> {
     leaves.iter().position(|leaf| leaf.strip)
 }
 
-/// The leaf that [`settle_strip`] marks next: the strip while it has tabs;
-/// otherwise the leaf holding the most document tabs (ties → first in
-/// traversal order), so that a strip left without tabs beside a document, or
-/// a tree from before there was a mark, gets the mark where the documents
-/// are; otherwise the strip without tabs. `None` when there is no mark and
+/// The leaf that [`settle_strip`] marks next: the strip while it has a
+/// document; otherwise the leaf holding the most document tabs (ties → first
+/// in traversal order), so that a strip left without one beside a document,
+/// or a tree from before there was a mark, gets the mark where the documents
+/// are; otherwise the strip without documents. `None` when there is no mark and
 /// no document.
 fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
     let most_documents = || {
@@ -695,8 +695,8 @@ fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
         most.map(|(i, _)| i)
     };
     let marked = strip_leaf_index(leaves);
-    let with_tabs = marked.filter(|&i| !leaves[i].tabs.is_empty());
-    with_tabs.or_else(most_documents).or(marked)
+    let with_document = marked.filter(|&i| leaves[i].tabs.iter().any(|t| is_document_id(t)));
+    with_document.or_else(most_documents).or(marked)
 }
 
 fn strip_leaf(tree: &DockNode) -> Option<&Leaf> {
@@ -1660,6 +1660,18 @@ mod tests {
         layout.tree = DockNode::tabs([]);
         layout.settle();
         assert!(strip_leaf(&layout.tree).unwrap().tabs.is_empty());
+
+        // A mark on side panels, in a file edited by hand, does not move them.
+        let tree = |panels, documents| {
+            DockNode::split_h(
+                0.3,
+                leaf(&["hierarchy"], panels),
+                leaf(&["viewport:0"], documents),
+            )
+        };
+        layout.tree = tree(true, false);
+        layout.settle();
+        assert_eq!(ron_of(&layout.tree), ron_of(&tree(false, true)));
     }
 
     #[test]
