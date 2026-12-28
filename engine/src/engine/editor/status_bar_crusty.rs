@@ -13,10 +13,10 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
-use super::icons::bar_button;
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayState;
 use super::theme::EditorTheme;
+use super::widgets::bar_button;
 use super::EditorTab;
 
 pub struct StatusBarCtx<'a> {
@@ -90,12 +90,12 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let mut rx = rect.max.x - 10.0;
 
     let state = ctx.play.label();
-    let ready_col = ctx.play.color().unwrap_or(ctx.theme.palette.status.success);
+    let state_col = ctx.play.color();
     // As wide as the widest, so that Save does not move.
     let widths = PlayState::LABELS.map(|label| mono_width(ui, label));
     rx -= widths.into_iter().fold(0.0, f32::max);
     let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
-    mono_text(ui, at, state, ready_col);
+    mono_text(ui, at, state, state_col);
     let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + MONO_SIZE));
     ui.name_next("state");
     ui.record(
@@ -109,7 +109,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     ui.painter().rect_filled(
         Rect::from_center_size(Pos2::new(rx + dot_r, cy), Vec2::splat(dot_r * 2.0)),
         dot_r,
-        ready_col,
+        state_col,
     );
 
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).

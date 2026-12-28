@@ -12,13 +12,14 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
-use super::icons::{bar_button, own_colors, paint_icon};
+use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayState;
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
+use super::widgets::bar_button;
 use super::{CommandHistory, TransformChangeCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;

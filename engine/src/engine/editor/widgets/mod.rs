@@ -1,5 +1,16 @@
 //! Reusable editor widgets.
 
+/// A button of the main toolbar, the status bar or the viewport. It leaves the
+/// keyboard alone: after a click on it, Ctrl+Z must still undo.
+pub(super) fn bar_button(
+    icon: Option<&crusty_gui::paint::TextureId>,
+    label: &str,
+) -> crusty_gui::widgets::Button {
+    crusty_gui::widgets::Button::new(label)
+        .icon(icon.copied())
+        .takes_focus(false)
+}
+
 fn record_segment(
     ui: &mut crusty_gui::context::Ui,
     id: crusty_gui::id::Id,

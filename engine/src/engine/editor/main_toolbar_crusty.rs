@@ -15,12 +15,13 @@ use crusty_gui::widgets::{
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::form_row_crusty::{form_row, form_row_value};
-use super::icons::{bar_button, own_colors, paint_icon};
+use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
 use super::play_mode::PlayState;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
+use super::widgets::bar_button;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -198,8 +199,8 @@ fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayState) {
     let (palette, edge) = (style.palette, style.metrics.border);
     let round = style.rounding.widget;
     ui.painter().rect_filled(rect, round, palette.header);
-    if let Some(color) = state.color() {
-        let fill = palette.header.lerp(color, 0.15);
+    if state.mode != PlayMode::Edit {
+        let fill = palette.header.lerp(state.color(), 0.15);
         ui.painter().rect_filled(*play, round, fill);
     }
     for slot in others {

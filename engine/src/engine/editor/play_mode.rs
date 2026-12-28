@@ -38,14 +38,12 @@ impl PlayState {
         }
     }
 
-    /// Green while the game runs, ejected or not, and yellow while it is
-    /// paused.
-    pub(super) fn color(self) -> Option<crusty_gui::math::Color> {
+    /// Yellow while the game is paused, else green.
+    pub(super) fn color(self) -> crusty_gui::math::Color {
         let status = super::theme::Palette::invariant_status();
         match self.mode {
-            PlayMode::Edit => None,
-            PlayMode::Playing => Some(status.success),
-            PlayMode::Paused => Some(status.warning),
+            PlayMode::Edit | PlayMode::Playing => status.success,
+            PlayMode::Paused => status.warning,
         }
     }
 }

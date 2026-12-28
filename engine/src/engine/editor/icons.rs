@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Color, Pos2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::Button;
 
 /// The folder of the icon set, from the working directory.
 pub const ICONS_DIR: &str = "engine/icons";
@@ -20,12 +19,6 @@ const ICON_MIPS: [u32; 3] = [64, 32, 16];
 /// `dimmed` (disabled, hidden).
 pub fn own_colors(dimmed: bool) -> Color {
     Color::WHITE.with_alpha(if dimmed { 0.4 } else { 1.0 })
-}
-
-/// A button of the main toolbar, the status bar or the viewport. It leaves the
-/// keyboard alone: after a click on it, Ctrl+Z must still undo.
-pub(super) fn bar_button(icon: Option<&TextureId>, label: &str) -> Button {
-    Button::new(label).icon(icon.copied()).takes_focus(false)
 }
 
 /// Draw an icon `size` points square around `center`, on whole pixels and the
