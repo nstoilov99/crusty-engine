@@ -96,6 +96,15 @@
         replay: "tests/visual/replays/main_toolbar.replay.ron",
         size: (1280, 720),
     ),
+    // The View menu, wireframe, collision, the compass and full size.
+    (
+        name: "viewport_view",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 50,
+        replay: "tests/visual/replays/viewport_view.replay.ron",
+        size: (1280, 720),
+    ),
     // The editor at UI scale 1.5: panels, text, icons and the gizmo.
     (
         name: "ui_scale",

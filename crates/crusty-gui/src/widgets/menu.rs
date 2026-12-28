@@ -8,6 +8,8 @@
 //! (or any `SelectableValue`) sets `popup_close_requested`, which cascades up
 //! and closes the whole chain.
 
+use super::checkbox::{BoxState, paint_box};
+use super::radio::paint_circle;
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::layer::Order;
@@ -227,6 +229,25 @@ impl Ui<'_> {
         self.menu_row(label.as_ref(), Some(shortcut.as_ref()), enabled)
     }
 
+    /// A menu entry that switches `value` on and off. The menu stays open.
+    /// Returns whether it was clicked.
+    pub fn menu_check(&mut self, label: &str, shortcut: Option<&str>, value: &mut bool) -> bool {
+        let clicked = self.menu_row_marked(label, shortcut, true, Some(Mark::Check(*value)));
+        *value ^= clicked;
+        clicked
+    }
+
+    /// One of a group of menu entries, which picks `option`. The menu stays
+    /// open. Returns whether it was clicked.
+    pub fn menu_radio<T: PartialEq>(&mut self, label: &str, picked: &mut T, option: T) -> bool {
+        let mark = Mark::Radio(*picked == option);
+        let clicked = self.menu_row_marked(label, None, true, Some(mark));
+        if clicked {
+            *picked = option;
+        }
+        clicked
+    }
+
     /// Uppercase mono group header inside a menu (History / Edit / ...).
     pub fn menu_group_header(&mut self, label: impl AsRef<str>) {
         let style = self.style();
@@ -246,6 +267,16 @@ impl Ui<'_> {
     }
 
     fn menu_row(&mut self, label: &str, shortcut: Option<&str>, enabled: bool) -> bool {
+        self.menu_row_marked(label, shortcut, enabled, None)
+    }
+
+    fn menu_row_marked(
+        &mut self,
+        label: &str,
+        shortcut: Option<&str>,
+        enabled: bool,
+        mark: Option<Mark>,
+    ) -> bool {
         let style = self.style();
         let id = self.alloc_id(("menu_item", label));
 
@@ -253,9 +284,14 @@ impl Ui<'_> {
         let rect = self.allocate(Vec2::new(self.available().width(), MENU_ROW_H));
         if let Some(node) = self.record(id, crate::ui_tree::WidgetKind::MenuItem, label, rect) {
             node.enabled = enabled;
+            node.checked = mark.map(Mark::is_on);
         }
+        let mark_w = match mark {
+            Some(_) => style.sizes.checkbox + style.spacing.box_label_gap,
+            None => 0.0,
+        };
         let text_pos = Pos2::new(
-            rect.min.x + 10.0,
+            rect.min.x + 10.0 + mark_w,
             rect.min.y + (MENU_ROW_H - text_size.y) * 0.5,
         );
 
@@ -271,7 +307,9 @@ impl Ui<'_> {
             let is_active = active_id == Some(id) || (pointer_pressed && hovered);
             if pointer_released && is_active && hovered {
                 clicked = true;
-                self.ctx_mut().memory.popup_close_requested = true;
+                if mark.is_none() {
+                    self.ctx_mut().memory.popup_close_requested = true;
+                }
             }
 
             // The dropdown panel is itself painted with `surface_hover`, so a
@@ -292,6 +330,11 @@ impl Ui<'_> {
                     fill,
                 )));
             }
+        }
+
+        if let Some(mark) = mark {
+            let at = Pos2::new(rect.min.x + 10.0, rect.center().y);
+            self.paint_mark(mark, at);
         }
 
         let label_color = if enabled {
@@ -341,6 +384,40 @@ impl Ui<'_> {
             );
         }
         clicked
+    }
+}
+
+/// What a row of a menu shows before its label: the box of a
+/// [`Checkbox`](super::Checkbox) or the circle of a [`Radio`](super::Radio),
+/// on or off.
+#[derive(Clone, Copy)]
+enum Mark {
+    Check(bool),
+    Radio(bool),
+}
+
+impl Mark {
+    fn is_on(self) -> bool {
+        let (Mark::Check(on) | Mark::Radio(on)) = self;
+        on
+    }
+}
+
+impl Ui<'_> {
+    /// `at` is the middle of its left edge.
+    fn paint_mark(&mut self, mark: Mark, at: Pos2) {
+        let size = self.style().sizes.checkbox;
+        let rect = Rect::from_min_size(Pos2::new(at.x, at.y - size * 0.5), Vec2::splat(size));
+        match mark {
+            Mark::Check(on) => {
+                let state = BoxState {
+                    on: f32::from(on),
+                    ..Default::default()
+                };
+                paint_box(self, rect, state);
+            }
+            Mark::Radio(on) => paint_circle(self, rect, f32::from(on), 0.0, false),
+        }
     }
 }
 

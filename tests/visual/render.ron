@@ -77,7 +77,7 @@
         name: "editor_play",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 12,
+        frames: 35,
         replay: "tests/visual/replays/editor_play.replay.ron",
         size: (1280, 720),
     ),

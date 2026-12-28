@@ -638,6 +638,7 @@ impl RenderThread {
                             &packet.light_data,
                             &packet.local_lights,
                             render_target,
+                            packet.is_wireframe(),
                             packet.grid_visible,
                             &packet.camera,
                             &packet.debug_draw,
@@ -800,6 +801,7 @@ impl RenderThread {
                         &packet.light_data,
                         &packet.local_lights,
                         render_target,
+                        packet.is_wireframe(),
                         packet.grid_visible,
                         &packet.camera,
                         &packet.debug_draw,
@@ -1475,12 +1477,18 @@ mod tests {
             let changed = !Arc::ptr_eq(&before, &pipelines.get(PipelineId::Geometry));
             (results.len(), changed)
         };
+        // Not every device has the wireframe pipeline.
+        let wireframe = usize::from(pipelines.try_get(PipelineId::GeometryWireframe).is_some());
         assert_eq!(rebuilt(&["deferred/lighting.frag"]), (1, false));
-        assert_eq!(rebuilt(&["deferred/frame_uniforms.glsl"]), (2, true));
+        assert_eq!(
+            rebuilt(&["deferred/frame_uniforms.glsl"]),
+            (2 + wireframe, true)
+        );
+        assert_eq!(rebuilt(&["deferred/wireframe.frag"]), (wireframe, false));
         assert_eq!(rebuilt(&["deferred/ssao.frag"]), (0, false));
         assert_eq!(rebuilt(&["deferred/not_there.frag"]), (0, false));
         let both = ["deferred/gbuffer.vert", "deferred/gbuffer.frag"];
-        assert_eq!(rebuilt(&both), (1, true));
+        assert_eq!(rebuilt(&both), (1 + wireframe, true));
 
         let mut packet = empty_packet(&materials(&gpu, &ready), 1);
         packet.meshes.push(DrawnMesh {

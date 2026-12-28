@@ -1,7 +1,11 @@
-// Ambient occlusion in the viewport by its key, and the picture again.
+// Ambient occlusion in the viewport by its key, and the picture again. The key does
+// nothing while the pointer is over another panel.
 (steps: [
+    (frame: 3, do: MoveTo(Widget("dock/viewport:0/view"))),
     (frame: 5, do: Tap(key: Digit7)),
     (frame: 7, do: Capture("occlusion")),
-    (frame: 9, do: Tap(key: Digit0)),
+    (frame: 8, do: Tap(key: Digit0)),
+    (frame: 9, do: MoveTo(Widget("dock/tabs/hierarchy"))),
+    (frame: 10, do: Tap(key: Digit7)),
     (frame: 11, do: Capture("picture")),
 ])

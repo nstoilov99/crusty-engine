@@ -409,6 +409,14 @@ impl Context {
         self.modals.was_dismissed(id)
     }
 
+    /// Did this frame's input close a transient surface? A press or a wheel
+    /// turn that did is used up: a host that reads the same device by itself
+    /// must not act on it as well.
+    #[inline]
+    pub fn modal_any_dismissed(&self) -> bool {
+        self.modals.any_dismissed()
+    }
+
     #[inline]
     pub fn modal_is_open(&self, id: Id) -> bool {
         self.modals.is_open(id)
