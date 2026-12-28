@@ -795,8 +795,10 @@ two sides, by script.
   over. It travels as one value with a version, so that a later field (an inventory) does not
   change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into another zone is a handoff too. That is how bots get to their zones.
-- `take_over` needs the transfer id and the `epoch`, and works once. Whoever logged in since then
-  keeps the player.
+- `transit` and `moved_to` are public, and a client subscribes to its own rows, as with `own_player`.
+  So the transfer id is no secret, and knowing it allows nothing.
+- `take_over` needs the transfer id and the `epoch`, and works once, only for the login that the
+  transfer is for. Whoever logged in since then keeps the player.
 - The wall of decision 3 in the shared movement code, on the server.
 - The limit of players in a zone is a setting, 250 by default. A login or a handoff to a full zone
   is refused; a rollback never is. Whoever lost the connection less than a minute ago keeps their

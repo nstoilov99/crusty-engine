@@ -36,8 +36,10 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    neighbours how many players it has, unless its last such call still waits. If the last one that
    was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 3 m
    outside, a metre before the line where players are handed over: the `border` table shows it,
-   and the shared movement code stops the player there on both sides. It pulls back nobody who is
-   already beyond it. After a rollback the player walks on and is not offered again for 1 s.
+   and the shared movement code stops the player there on both sides. No handoff starts across a
+   closed border. Whoever is already beyond the wall is not pulled back, but gets no further than
+   the line of the handoff. After a rollback at an open border the player walks on and is not
+   offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
    `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them
    are applied, past the usual limit of 8. What is lost beyond 40 counts as position error. The
