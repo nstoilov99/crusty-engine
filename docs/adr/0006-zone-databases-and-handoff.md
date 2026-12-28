@@ -19,18 +19,20 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
 
 ## Decision
 
-1. **A handoff is one call, and its result ends it.** In one transaction the old zone writes
-   a `transit` row with the transfer id and queues `admit_player` with everything the player
-   is. While that row exists the player cannot be moved, hit or logged in there, nor act, nor
-   come back on the list by a restart. The new zone inserts the player. The result deletes
-   the old rows (committed), or only the `transit` row (rolled back): the player goes on, or is
-   offline if the client left. Rejected: a timer in the old zone that rolls back. The call may
-   still arrive after it, and then there are two players.
+1. **A handoff is one call, and its result ends it.** In one transaction the old zone writes a
+   `transit` row with the transfer id and queues `admit_player` with everything the player is.
+   While that row exists the player cannot be moved, hit or logged in there, nor act, nor come
+   back on the list by a restart. The new zone inserts the player. The result deletes the old rows
+   (committed), or only the `transit` row (rolled back): the player goes on, or is offline if the
+   client left. Rejected: a timer in the old zone that rolls back. The call may still arrive after
+   it, and then there are two players.
 2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
    call is gone, and asks the other zone by transfer id. Only the answer that the id is unknown
-   rolls back; after any other error it asks again. So the new zone keeps the ids it admitted, and
-   refuses anybody whose player or `transit` row it still has. A
-   result or an answer acts on its own transfer only.
+   rolls back; after any other error it asks again. So the new zone keeps the ids it admitted in a
+   table `admitted`. The message of decision 3 names the oldest transfer that is still open, and
+   only ids from before it are deleted, however long that takes. The new zone refuses anybody
+   whose player or `transit` row it still has. A result or an answer acts on its own transfer
+   only.
 3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
    than 2 s, so a player is never moved long after the fact. Each second a zone tells its
    neighbours how many players it has, unless its last such call still waits. If the last one that
@@ -56,11 +58,10 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    the world's spawn point makes new accounts, in `enter_world` and no longer when somebody
    connects. Rejected: a database that lists all players. It would be one more write for each
    handoff, and nobody could play without it.
-7. **The client is connected to its neighbours before it crosses,** and reads the players
-   of each zone from that zone. Rejected: copying players at the border into the neighbour. At
-   20 Hz that is far more than calls between databases carry.
-   The price: somebody beyond a border appears at about 120 m, where on this side it is
-   about 190 m.
+7. **The client is connected to its neighbours before it crosses,** and reads the players of each
+   zone from that zone. Rejected: copying players at the border into the neighbour. At 20 Hz that
+   is far more than calls between databases carry. The price: somebody beyond a border appears at
+   about 120 m, where on this side it is about 190 m.
 8. **Players respawn in the zone they died in,** which has a spawn point of its own, and the
    world's moves away from the corner. So respawning is no handoff.
 9. **Only the zone that has a player decides whether that player is hit.** The caster's zone
@@ -69,9 +70,9 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    for 1 s. The price: whoever is just in transit is missed, a hit that the other zone refuses
    costs mana and cooldown, and a bolt can hit two people of different zones who stand about a
    metre apart.
-10. **SpacetimeDB is upgraded first,** to a release with several calls under way. If 50 handoffs
-    in one tick still take too long there, one call carries all who leave in a tick. If it is
-    refused, all of them are rolled back and go again one by one.
+10. **SpacetimeDB is upgraded first,** to a release with several calls under way. M17.1 measures
+    there whether 50 handoffs in one tick are fast enough with a call for each. A call for several
+    players would need one result for each of them, and so another decision than 1 and 2.
 
 ## Consequences
 
