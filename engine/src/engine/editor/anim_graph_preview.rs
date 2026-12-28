@@ -96,8 +96,9 @@ pub struct AnimGraphPreview {
     /// skeleton puts the names of that skeleton in `clips`, and with those a
     /// mesh that fits the file would not be found.
     clip_bones: HashMap<String, Vec<String>>,
-    /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton).
-    mesh_bones: HashMap<String, Vec<String>>,
+    /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton, `None` =
+    /// not readable yet).
+    mesh_bones: HashMap<String, Option<Vec<String>>>,
     plan: Arc<AnimGraphPlan>,
     /// The compiler's refusal for the current revision, if any.
     compile_error: Option<String>,
@@ -180,7 +181,7 @@ impl AnimGraphPreview {
     /// next tick, as the lists of bones do (`GraphLists`).
     pub fn look_again(&mut self) {
         self.clips.retain(|_, set| set.is_some());
-        self.mesh_bones.retain(|_, bones| !bones.is_empty());
+        self.mesh_bones.retain(|_, bones| bones.is_some());
         self.compiled_revision = None;
     }
 
@@ -396,14 +397,12 @@ impl AnimGraphPreview {
             .iter()
             .find(|m| {
                 let bones = self.mesh_bones.entry((*m).clone()).or_insert_with(|| {
-                    assets
-                        .load_skeleton(m)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|b| b.name)
-                        .collect()
+                    let bones = assets.load_skeleton(m)?;
+                    Some(bones.into_iter().map(|b| b.name).collect())
                 });
-                bones_cover(bones, &clip_bones)
+                bones
+                    .as_deref()
+                    .is_some_and(|bones| bones_cover(bones, &clip_bones))
             })
             .cloned()
     }
@@ -1083,6 +1082,40 @@ mod tests {
         let picked = tick(&mut p, &["b.mesh", "d.mesh"], true);
         assert_eq!(picked.as_deref(), Some("d.mesh"));
         assert_eq!(p.status, None, "the clip is there now");
+    }
+
+    /// Bones come from the whole model file. After a change in the project
+    /// only a mesh that could not be read is read again, not every prop.
+    #[test]
+    fn a_mesh_without_bones_is_read_once() {
+        #[derive(Default)]
+        struct Counted(std::cell::RefCell<Vec<String>>);
+        impl AnimAssetLoader for Counted {
+            fn load_graph(&self, _: &str) -> Option<GraphDoc> {
+                None
+            }
+            fn load_clips(&self, rel: &str) -> Option<ClipSet> {
+                Mem.load_clips(rel)
+            }
+            fn load_skeleton(&self, rel: &str) -> Option<Vec<BoneData>> {
+                self.0.borrow_mut().push(rel.to_string());
+                match rel {
+                    "prop.mesh" => Some(Vec::new()),
+                    "broken.mesh" => None,
+                    _ => Mem.load_skeleton(rel),
+                }
+            }
+        }
+        let (doc, assets) = (two_state_doc(), Counted::default());
+        let meshes = ["prop.mesh", "broken.mesh", "b.mesh"].map(str::to_string);
+        let mut p = AnimGraphPreview::default();
+        for _ in 0..2 {
+            p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
+            p.look_again();
+        }
+        let read = assets.0.borrow();
+        let times = |mesh: &str| read.iter().filter(|m| *m == mesh).count();
+        assert_eq!((times("prop.mesh"), times("broken.mesh")), (1, 2));
     }
 
     #[test]
