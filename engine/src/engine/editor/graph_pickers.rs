@@ -25,7 +25,7 @@ use crate::engine::animation::graph::plan::{
 use crate::engine::animation::graph::{AnimAssetLoader, DiskAnimAssets, ANIM_PIPE_LAYER_TYPE_ID};
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
-use crate::engine::node_graph::{PropValue, CURVE_PROP};
+use crate::engine::node_graph::{PropValue, CURVE_PROP, TIMELINE_TYPE_ID};
 
 /// The open list, at UI scale 1.
 const LIST_W: f32 = 240.0;
@@ -42,8 +42,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 pub struct GraphLibrary {
     /// The editor's icons, by file stem.
     pub icons: HashMap<String, TextureId>,
-    /// Content-relative paths a node may name, sorted.
-    pub files: Vec<String>,
+    /// Content-relative paths a node may name, sorted, by their ending.
+    pub files: HashMap<String, Vec<String>>,
 }
 
 impl GraphLibrary {
@@ -54,11 +54,8 @@ impl GraphLibrary {
         self.icons.get(stem).copied()
     }
 
-    fn of_kind<'a>(&'a self, ending: &'a str) -> impl Iterator<Item = &'a str> {
-        self.files
-            .iter()
-            .map(String::as_str)
-            .filter(move |f| f.rsplit_once('.').is_some_and(|(_, e)| e == ending))
+    fn of_kind(&self, ending: &str) -> &[String] {
+        self.files.get(ending).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -144,16 +141,19 @@ impl GraphLists {
     }
 
     fn list(&mut self, icons: &HashMap<String, TextureId>, registry: &AssetRegistry) {
-        let (mut files, mut meshes) = (Vec::new(), Vec::new());
+        let mut files: HashMap<String, Vec<String>> = HashMap::new();
+        let mut meshes = Vec::new();
         for asset in registry.query(&AssetFilter::default()) {
             let path = asset.path.to_string_lossy().replace('\\', "/");
             match path.rsplit_once('.').map(|(_, ending)| ending) {
                 Some("mesh") => meshes.push(path),
-                Some(ending) if GraphLibrary::FILE_KINDS.contains(&ending) => files.push(path),
+                Some(ending) if GraphLibrary::FILE_KINDS.contains(&ending) => {
+                    files.entry(ending.to_string()).or_default().push(path);
+                }
                 _ => {}
             }
         }
-        files.sort();
+        files.values_mut().for_each(|of_kind| of_kind.sort());
         meshes.sort();
         self.library = Arc::new(GraphLibrary {
             icons: icons.clone(),
@@ -298,11 +298,13 @@ impl Pick {
     /// The list for the text property `slug` of a node of type `type_id`.
     /// `look_at` is an IK that turns one bone instead of bending a limb.
     pub fn of(type_id: &str, slug: &str, look_at: bool) -> Option<Self> {
+        // An input of a script node can have any name, also one of these.
+        let is_anim = type_id.starts_with("anim_");
         Some(match (type_id, slug) {
-            (_, CLIP_PROP) => Self::File("anim"),
-            (_, SPACE_PROP) => Self::File("blendspace"),
-            (_, GRAPH_PROP) => Self::File("animgraph"),
-            (_, CURVE_PROP) => Self::File("curve"),
+            (_, CLIP_PROP) if is_anim => Self::File("anim"),
+            (_, SPACE_PROP) if is_anim => Self::File("blendspace"),
+            (_, GRAPH_PROP) if is_anim => Self::File("animgraph"),
+            (TIMELINE_TYPE_ID, CURVE_PROP) => Self::File("curve"),
             (SPAWN_PREFAB, "path") => Self::File("prefab"),
             (ANIM_IK_CHAIN_TYPE_ID, IK_BONES_PROP) if look_at => Self::Bone,
             (ANIM_IK_CHAIN_TYPE_ID, IK_BONES_PROP) => Self::Limb,
@@ -483,7 +485,7 @@ impl PickField<'_> {
     /// plain text field.
     pub fn has_options(&self) -> bool {
         match self.pick {
-            Pick::File(ending) => self.library.of_kind(ending).next().is_some(),
+            Pick::File(ending) => !self.library.of_kind(ending).is_empty(),
             Pick::Bone | Pick::Bones | Pick::Limb => !self.bones.is_empty(),
             part => !limb_parts(self.bones, self.value, part).is_empty(),
         }
@@ -555,17 +557,17 @@ impl PickField<'_> {
     }
 
     fn files(&self, ui: &mut Ui, ending: &str, wanted: &str) -> Option<String> {
-        let files = || self.library.of_kind(ending);
+        let files = self.library.of_kind(ending);
         let mut of_name: HashMap<&str, usize> = HashMap::new();
-        for path in files() {
+        for path in files {
             *of_name.entry(stem(path)).or_default() += 1;
         }
         let mut picked = None;
-        for path in files().filter(|f| f.to_lowercase().contains(wanted)) {
+        for path in files.iter().filter(|f| f.to_lowercase().contains(wanted)) {
             // Two files of one name are told apart by their folder.
             let twin = of_name[stem(path)] > 1;
-            let label = if twin { path } else { stem(path) };
-            let mut chosen = path == self.value;
+            let label = if twin { path.as_str() } else { stem(path) };
+            let mut chosen = path.as_str() == self.value;
             if SelectableValue::new(&mut chosen, true, label)
                 .show(ui)
                 .clicked
@@ -579,6 +581,8 @@ impl PickField<'_> {
     /// One bone, or the end of a limb: a click chooses it and closes the list.
     fn bone_rows(&self, ui: &mut Ui, wanted: &str, s: f32) -> Option<String> {
         let current = names(self.value).last().unwrap_or("");
+        // The end of a limb chosen again leaves the start and the bend alone.
+        let is_whole = self.pick != Pick::Limb || names(self.value).count() == 3;
         let mut picked = None;
         for i in tree_order(self.bones) {
             let bone = &self.bones[i];
@@ -590,10 +594,12 @@ impl PickField<'_> {
                 continue;
             };
             self.indented(ui, i, wanted, s, |ui| {
-                let mut chosen = bone.name == current;
+                let is_current = bone.name == current;
+                let mut chosen = is_current;
                 if SelectableValue::new(&mut chosen, true, bone_label(&bone.name))
                     .show(ui)
                     .clicked
+                    && !(is_current && is_whole)
                 {
                     picked = Some(value);
                 }
@@ -914,5 +920,16 @@ mod tests {
         assert_eq!(Pick::Limb.shown("rig:Arm, rig:ForeArm, rig:Hand"), "Hand");
         assert_eq!(Pick::Bones.shown("rig:Chest, rig:Leg"), "Chest +1");
         assert_eq!(Pick::Bone.shown("rig:Head"), "Head");
+    }
+
+    #[test]
+    fn an_input_of_a_script_node_is_text_whatever_its_name() {
+        for slug in [CLIP_PROP, SPACE_PROP, GRAPH_PROP, CURVE_PROP] {
+            assert_eq!(Pick::of("subgraph", slug, false), None, "{slug}");
+        }
+        let clip = Pick::of("anim_state", CLIP_PROP, false);
+        assert_eq!(clip, Some(Pick::File("anim")));
+        let curve = Pick::of(TIMELINE_TYPE_ID, CURVE_PROP, false);
+        assert_eq!(curve, Some(Pick::File("curve")));
     }
 }

@@ -92,6 +92,10 @@ pub struct AnimGraphPreview {
     pub shown: bool,
     /// Clip containers by normalized path; `None` = failed to load.
     clips: HashMap<String, Option<ClipSet>>,
+    /// The bones each clip container names in its file. Arming a clip to a
+    /// skeleton puts the names of that skeleton in `clips`, and with those a
+    /// mesh that fits the file would not be found.
+    clip_bones: HashMap<String, Vec<String>>,
     /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton).
     mesh_bones: HashMap<String, Vec<String>>,
     plan: Arc<AnimGraphPlan>,
@@ -130,6 +134,7 @@ impl Default for AnimGraphPreview {
             mirror: None,
             shown: false,
             clips: HashMap::new(),
+            clip_bones: HashMap::new(),
             mesh_bones: HashMap::new(),
             machine: AnimMachine::new(&plan),
             extra_machines: Vec::new(),
@@ -350,6 +355,9 @@ impl AnimGraphPreview {
         for path in plan.clip_refs() {
             if !self.clips.contains_key(path) {
                 let set = assets.load_clips(path);
+                let bones = set.as_ref().map(|s| s.bone_names.clone());
+                self.clip_bones
+                    .insert(path.to_string(), bones.unwrap_or_default());
                 self.clips.insert(path.to_string(), set);
             }
         }
@@ -366,8 +374,9 @@ impl AnimGraphPreview {
         let mut clip_bones: Vec<String> = plan
             .clip_refs()
             .into_iter()
-            .filter_map(|p| self.clips.get(p)?.as_ref())
-            .flat_map(|c| c.bone_names.iter().cloned())
+            .filter_map(|p| self.clip_bones.get(p))
+            .flatten()
+            .cloned()
             .collect();
         clip_bones.sort();
         clip_bones.dedup();
@@ -698,6 +707,7 @@ mod tests {
                 "a.mesh" => Some(bones(&["other"])),
                 "b.mesh" => Some(bones(&["root", "child"])),
                 "c.mesh" => Some(vec![]),
+                "d.mesh" => Some(bones(&["root", "child", "extra"])),
                 _ => None,
             }
         }
@@ -1004,6 +1014,30 @@ mod tests {
         tick(&mut p, &doc, 3, 0.1);
         assert_eq!(p.status, None, "fixed: the masks arm again");
         assert!(near(bone_x(&p, 1), 7.0));
+    }
+
+    #[test]
+    fn the_mesh_found_does_not_depend_on_the_one_chosen_before() {
+        let mut doc = two_state_doc();
+        let mut p = AnimGraphPreview::default();
+        tick(&mut p, &doc, 1, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
+        let entry = |n: &&mut NodeInst| n.type_id == ANIM_ENTRY_TYPE_ID;
+        let entry = doc.nodes.iter_mut().find(entry).expect("an entry").id;
+        let set = |doc: &mut GraphDoc, mesh: &str| {
+            let node = doc.node_mut(entry).expect("the entry");
+            let mesh = PropValue::Asset(mesh.into());
+            node.properties.insert(
+                crate::engine::animation::graph::plan::PREVIEW_MESH_PROP.into(),
+                mesh,
+            );
+        };
+        set(&mut doc, "d.mesh");
+        tick(&mut p, &doc, 2, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("d.mesh"));
+        set(&mut doc, "");
+        tick(&mut p, &doc, 3, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
     }
 
     #[test]

@@ -239,10 +239,14 @@ impl Memory {
         }
     }
 
-    /// The widget with the keyboard, if it is one drawn under `scope` so far.
-    pub(crate) fn focus_in_scope(&self, scope: Id) -> Option<Id> {
-        let here = |id: &Id| self.focusable.contains(&(*id, Some(scope)));
-        self.focused_widget.filter(here)
+    /// The widgets drawn under `scope` so far that can have the keyboard.
+    pub(crate) fn focusable_in(&self, scope: Id) -> Vec<Id> {
+        let inside = self.focusable.iter().filter(|(_, s)| *s == Some(scope));
+        inside.map(|(id, _)| *id).collect()
+    }
+
+    pub(crate) fn is_area(&self, id: Id) -> bool {
+        self.areas.contains_key(&id)
     }
 
     /// See [`Context::drop_absent_focus`](super::Context::drop_absent_focus).

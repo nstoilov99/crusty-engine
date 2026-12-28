@@ -377,7 +377,20 @@ fn subgraph_descriptor(path: &str, sub: &GraphDoc) -> NodeDescriptor {
             .map(|p| PinDescriptor::new(&p.slug, &p.label, p.ty.clone()))
             .collect::<Vec<_>>()
     };
-    let inputs = pins(&sub.inputs);
+    // An input nobody set is the zero of its type when it runs; said here, a
+    // node has a field to set it in.
+    let mut inputs = pins(&sub.inputs);
+    for pin in &mut inputs {
+        pin.default = match pin.ty {
+            PinType::Float
+            | PinType::Int
+            | PinType::Bool
+            | PinType::String
+            | PinType::Vec2
+            | PinType::Vec3 => PropValue::zero_of(&pin.ty),
+            _ => None,
+        };
+    }
     let outputs = pins(&sub.outputs);
     let has_exec = inputs
         .iter()
@@ -575,6 +588,20 @@ mod tests {
             }],
             ..GraphDoc::default()
         }
+    }
+
+    #[test]
+    fn an_unset_input_of_a_subgraph_starts_at_zero() {
+        let mut sub = calc_subgraph();
+        sub.inputs.push(IfacePin {
+            slug: "who".into(),
+            label: "Who".into(),
+            ty: PinType::Entity,
+        });
+        let d = subgraph_descriptor("lib/calc.subgraph", &sub);
+        let default = |slug: &str| d.input(slug).and_then(|p| p.default.clone());
+        assert_eq!(default("amount"), Some(PropValue::Float(0.0)));
+        assert_eq!(default("who"), None);
     }
 
     /// **The parity test** (written against the pre-migration

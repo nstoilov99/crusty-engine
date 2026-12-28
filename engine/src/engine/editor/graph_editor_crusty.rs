@@ -772,10 +772,10 @@ pub(super) enum InlineKind {
     /// (the author has to see the name that broke).
     Choice {
         value: String,
-        variants: Vec<String>,
-        /// What each of `variants` is called on screen.
-        labels: Vec<String>,
+        /// What the variable `value` is called on screen.
+        label: String,
         ok: bool,
+        of: VarKind,
     },
     /// Painted mono chip (asset path, free-string enum).
     Chip(String),
@@ -785,7 +785,49 @@ pub(super) enum InlineKind {
     Raw(String),
 }
 
+/// Which variables a dropdown offers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum VarKind {
+    Any,
+    Float,
+    Trigger,
+}
+
+impl VarKind {
+    fn fits(self, v: &VarDecl) -> bool {
+        match self {
+            VarKind::Any => true,
+            VarKind::Float => v.ty == PinType::Float,
+            VarKind::Trigger => v.ty == crate::engine::animation::graph::trigger_pin_type(),
+        }
+    }
+}
+
+/// The name of a variable in the Variables list; two of the same name are told
+/// apart by the slug.
+fn variable_label(v: &VarDecl, twin: bool) -> String {
+    if twin {
+        format!("{} ({})", v.label, v.slug)
+    } else {
+        v.label.clone()
+    }
+}
+
 impl InlineKind {
+    /// The value `v` of the property `slug` of `n`. A path to a file can be
+    /// saved as an asset or as a text; both are picked from the same list.
+    pub(super) fn of_property(
+        n: &NodeInst,
+        slug: &str,
+        v: &PropValue,
+        variants: &[String],
+    ) -> Self {
+        match v {
+            PropValue::Asset(path) if pick_of(n, slug).is_some() => InlineKind::Str(path.clone()),
+            v => Self::of(v, variants),
+        }
+    }
+
     /// `variants` comes from the pin's descriptor; empty means "free string",
     /// which stays a plain chip rather than a dropdown over nothing.
     pub(super) fn of(v: &PropValue, variants: &[String]) -> Self {
@@ -830,51 +872,50 @@ impl InlineKind {
         )
     }
 
-    /// A dropdown over the variables of `doc` that `fits` lets through.
-    fn variable(doc: &GraphDoc, value: String, fits: impl Fn(&VarDecl) -> bool) -> Self {
-        let (variants, labels): (Vec<_>, Vec<_>) = doc
-            .variables
-            .iter()
-            .filter(|v| fits(v))
-            .map(|v| {
-                // The name in the Variables list; two of the same name are
-                // told apart by the slug.
-                let twin = doc.variables.iter().filter(|o| o.label == v.label).count() > 1;
-                let label = if twin {
-                    format!("{} ({})", v.label, v.slug)
-                } else {
-                    v.label.clone()
-                };
-                (v.slug.clone(), label)
-            })
-            .unzip();
+    /// A dropdown over the variables of `doc` that are `of` a kind. Every node
+    /// has its rows made in every frame, so the list itself waits until it is
+    /// shown ([`Self::options`]).
+    fn variable(doc: &GraphDoc, value: String, of: VarKind) -> Self {
+        let decl = doc.variables.iter().find(|v| v.slug == value);
+        let decl = decl.filter(|v| of.fits(v));
+        let twins = |v: &VarDecl| doc.variables.iter().filter(|o| o.label == v.label).count();
         InlineKind::Choice {
-            ok: variants.contains(&value),
+            label: decl.map_or_else(|| value.clone(), |v| variable_label(v, twins(v) > 1)),
+            ok: decl.is_some(),
             value,
-            variants,
-            labels,
+            of,
         }
     }
 
-    /// What a dropdown shows for `option`. An enum's slugs are ours, so they
-    /// read as words ("less_equal" as "Less equal"); a variable has the name
-    /// its author gave it.
-    fn option_label(&self, option: &str) -> String {
-        if let InlineKind::Choice {
-            variants, labels, ..
-        } = self
-        {
-            let at = variants.iter().position(|v| v == option);
-            return at
-                .and_then(|i| labels.get(i))
-                .map_or(option, |l| l)
-                .to_string();
+    /// What a dropdown offers: `(value, what it is called)`.
+    fn options(&self, doc: &GraphDoc) -> Vec<(String, String)> {
+        match self {
+            InlineKind::Enum { variants, .. } => {
+                let row = |v: &String| (v.clone(), enum_words(v));
+                variants.iter().map(row).collect()
+            }
+            InlineKind::Choice { of, .. } => {
+                let mut of_label: HashMap<&str, usize> = HashMap::new();
+                for v in &doc.variables {
+                    *of_label.entry(&v.label).or_default() += 1;
+                }
+                let row = |v: &VarDecl| {
+                    let twin = of_label[v.label.as_str()] > 1;
+                    (v.slug.clone(), variable_label(v, twin))
+                };
+                let all = doc.variables.iter();
+                all.filter(|v| of.fits(v)).map(row).collect()
+            }
+            _ => Vec::new(),
         }
-        let words = option.replace('_', " ");
-        let mut letters = words.chars();
-        match (self, letters.next()) {
-            (InlineKind::Enum { .. }, Some(first)) => first.to_uppercase().chain(letters).collect(),
-            _ => option.to_string(),
+    }
+
+    /// What a closed dropdown shows.
+    fn chosen(&self) -> String {
+        match self {
+            InlineKind::Enum { value, ok, .. } => flagged_value(&enum_words(value), *ok),
+            InlineKind::Choice { label, ok, .. } => flagged_value(label, *ok),
+            _ => String::new(),
         }
     }
 
@@ -886,6 +927,15 @@ impl InlineKind {
             InlineKind::Color(_) | InlineKind::Chip(_) | InlineKind::Note(_) | InlineKind::Raw(_)
         )
     }
+}
+
+/// The values of an enum are ours, so they read as words: "less_equal" as
+/// "Less equal".
+fn enum_words(value: &str) -> String {
+    let words = value.replace('_', " ");
+    let mut letters = words.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 /// The box of each component of a vector value inside `cell`.
@@ -1041,6 +1091,13 @@ pub(super) fn is_changed(
             .is_none_or(|(_, _, k)| k != kind)
 }
 
+/// Whether the input `slug` has another value than on a new node. One without
+/// a value there has none to go back to: its field would be gone.
+pub(super) fn is_input_changed(n: &NodeInst, slug: &str, start: Option<&PropValue>) -> bool {
+    let own = n.properties.get(slug);
+    own.is_some() && start.is_some() && own != start
+}
+
 /// Whether "back to the start" means something for this property. A node needs
 /// its variable and its event, and a field of an event has a type or is gone.
 fn can_reset(key: &str) -> bool {
@@ -1106,7 +1163,7 @@ pub(super) fn config_rows(
             out.push((
                 VAR_PROP.to_string(),
                 "Variable".to_string(),
-                InlineKind::variable(docd.doc(), value, |_| true),
+                InlineKind::variable(docd.doc(), value, VarKind::Any),
             ));
         }
         NodeKind::EventCustom => {
@@ -1272,9 +1329,7 @@ pub(super) fn config_rows(
             out.push((
                 SLOT_TRIGGER_PROP.to_string(),
                 "Trigger".to_string(),
-                InlineKind::variable(docd.doc(), value, |v| {
-                    v.ty == crate::engine::animation::graph::trigger_pin_type()
-                }),
+                InlineKind::variable(docd.doc(), value, VarKind::Trigger),
             ));
             out.push((
                 SPEED_PROP.to_string(),
@@ -1311,7 +1366,7 @@ pub(super) fn config_rows(
             out.push((
                 LAYER_WEIGHT_PARAM_PROP.to_string(),
                 "Weight".to_string(),
-                InlineKind::variable(docd.doc(), value, |v| v.ty == PinType::Float),
+                InlineKind::variable(docd.doc(), value, VarKind::Float),
             ));
             let include_root = !matches!(
                 n.properties.get(LAYER_INCLUDE_ROOT_PROP),
@@ -1390,7 +1445,7 @@ pub(super) fn config_rows(
             out.push((
                 IK_WEIGHT_PARAM_PROP.to_string(),
                 "Weight".to_string(),
-                InlineKind::variable(docd.doc(), value, |v| v.ty == PinType::Float),
+                InlineKind::variable(docd.doc(), value, VarKind::Float),
             ));
             if solver == IK_SOLVER_LOOK_AT {
                 for (key, label, default) in [
@@ -2034,7 +2089,7 @@ fn build_geoms(
                 n.properties
                     .get(slug)
                     .or_else(|| pin?.default.as_ref())
-                    .map(|v| InlineKind::of(v, variants))
+                    .map(|v| InlineKind::of_property(n, slug, v, variants))
                     .or_else(|| pin.and_then(|p| InlineKind::unset(&p.ty)))
             };
 
@@ -2249,7 +2304,7 @@ fn build_geoms(
                     .and_then(|d| d.input(&slug))
                     .and_then(|q| q.default.as_ref());
                 pins.push(PinGeom {
-                    changed: n.properties.get(&slug).is_some_and(|v| Some(v) != start),
+                    changed: is_input_changed(n, &slug, start),
                     connected: incoming.contains(slug.as_str()),
                     wire_anchor: Pos2::new(min.x, y),
                     dot_center: Pos2::new(min.x + m.pin_inset, y),
@@ -3529,6 +3584,8 @@ fn draw_and_interact(
             Some(id) => ui.ctx().modal_contains_above(id, p),
             None => ui.ctx().modal_contains(p),
         });
+    let under_popup = (ui.ctx().input.pointer_pos)
+        .is_some_and(|p| ui.ctx().modal_without_area_contains(own_modal, p));
     let pointer = ui.ctx().input.pointer_pos.filter(|_| !covered);
     let hovered_wire = wire_under(&wires, pointer);
     // Set when Alt+click removed a wire this frame, so nothing downstream
@@ -3646,7 +3703,11 @@ fn draw_and_interact(
         &mut watch_rects,
         &mut badge_rects,
         &names,
-        covered,
+        match (under_popup, covered) {
+            (true, _) => Cover::Drawn,
+            (_, true) => Cover::Area,
+            _ => Cover::No,
+        },
     );
     ui.text_mut().set_heavier(weight);
 
@@ -7644,6 +7705,8 @@ fn palette_body(
         return;
     };
     state.palette = None;
+    // The search is gone, and the keys are the canvas's again.
+    ui.ctx_mut().clear_focus();
     if i >= entries.len() {
         match &extras[i - entries.len()].1 {
             PaletteExtra::Comment => state.add_comment(p.world, registry),
@@ -12632,6 +12695,17 @@ fn shown_kind<'a>(
     std::borrow::Cow::Borrowed(kind)
 }
 
+/// What lies over the canvas at the pointer.
+#[derive(Clone, Copy, PartialEq)]
+enum Cover {
+    No,
+    /// A dialog or an open list. A control below it sees that by itself.
+    Area,
+    /// A popup the canvas draws itself, as the small view of a rule: a control
+    /// below it does not see it.
+    Drawn,
+}
+
 fn draw_nodes(
     ui: &mut Ui,
     scope: &CanvasScope,
@@ -12661,7 +12735,7 @@ fn draw_nodes(
     // the caller names the nodes and their pins by.
     names: &HashMap<u64, String>,
     // A dialog or a popup lies over the canvas at the pointer.
-    covered: bool,
+    cover: Cover,
 ) {
     let status = Palette::invariant_status();
     // One node's controls, collected while its rows are painted and run right
@@ -12671,7 +12745,7 @@ fn draw_nodes(
     let wire = WireInHand::of(state, geoms);
     // Where the in-flight payload name entry draws, once we reach its node.
     let mut draft_cell: Option<Rect> = None;
-    let pointer_world = scope.pointer_world(ui).filter(|_| !covered);
+    let pointer_world = scope.pointer_world(ui).filter(|_| cover == Cover::No);
 
     // The topmost node under the pointer: what lies below it does not react.
     let top = pointer_world.and_then(|pw| top_node(geoms, pw, lod, m));
@@ -13450,7 +13524,8 @@ fn draw_nodes(
         // a node that lies under another must not show through it, nor take
         // the pointer from it. A control in use keeps the pointer, wherever
         // the drag goes.
-        let shielded = top.is_some_and(|t| t > index) && ui.ctx().memory.active_widget.is_none();
+        let under = cover == Cover::Drawn || top.is_some_and(|t| t > index);
+        let shielded = under && ui.ctx().memory.active_widget.is_none();
         let pointer = ui.ctx().input.pointer_pos;
         if shielded {
             ui.ctx_mut().input.pointer_pos = None;
@@ -13819,12 +13894,7 @@ fn draw_inline_readonly(
             p.rect_filled(cell, round, st.palette.input);
             value(p, &text, ink);
         }
-        InlineKind::Enum {
-            value: name, ok, ..
-        }
-        | InlineKind::Choice {
-            value: name, ok, ..
-        } => {
+        InlineKind::Enum { .. } | InlineKind::Choice { .. } => {
             // Out-of-list values read as a warning, not an error.
             let col = if kind.is_dangling() {
                 status.warning
@@ -13835,7 +13905,7 @@ fn draw_inline_readonly(
             if kind.is_dangling() {
                 p.rect_stroke(cell, round, m.border, status.warning);
             }
-            value(p, &flagged_value(&kind.option_label(name), *ok), col);
+            value(p, &kind.chosen(), col);
         }
         other => {
             let text = match other {
@@ -13859,9 +13929,11 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
     match (type_id, slug) {
         (ANIM_PIPE_MACHINE_TYPE_ID, GRAPH_PROP) => "This graph",
         (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
+        (_, EVENT_NAME_PROP) => "Event name",
+        // An input of a script node can have any name.
+        _ if Pick::of(type_id, slug, false).is_none() => "Empty",
         (_, SPACE_PROP | GRAPH_PROP | IK_PELVIS_PROP) => "None",
         (_, CLIP_PROP | CURVE_PROP | MASK_BONES_PROP) | (SPAWN_PREFAB, "path") => "Choose\u{2026}",
-        (_, EVENT_NAME_PROP) => "Event name",
         _ => "Empty",
     }
 }
@@ -13942,7 +14014,10 @@ fn config_cell_w(
     match (kind, pick_of(n, key)) {
         // The picture in front, and the arrow.
         (_, Some(_)) => (own + m.icon_w * 2.0).max(m.config_value_w()),
-        (InlineKind::Choice { .. }, _) => (own + m.icon_w).max(m.config_value_w()),
+        (InlineKind::Choice { .. }, _) => {
+            let own = dropdown_w(p, kind, &state.doc, m, st);
+            (own + m.icon_w).max(m.config_value_w())
+        }
         (InlineKind::Bool(_), _) => m.icon_w,
         _ => own,
     }
@@ -13978,32 +14053,28 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
                 .clamp(BASE_VEC_FIELD_W * m.scale, BASE_VEC_FIELD_W_MAX * m.scale);
             field * *len as f32 + BASE_VEC_GAP * m.scale * (*len as f32 - 1.0)
         }
-        // A dropdown sizes its closed box to the longest option. The chrome
-        // mirrors the `ComboBox` trigger: 16 of text insets, 4 text→arrow
-        // gap, the arrow itself, a little slack. The usual cap applies, but
-        // yields whenever even the *current* value would not fit whole —
-        // the selected value never truncates.
-        InlineKind::Enum {
-            value,
-            variants,
-            ok,
-        }
-        | InlineKind::Choice {
-            value,
-            variants,
-            ok,
-            ..
-        } => {
-            let arrow = p.measure_text("\u{25BC}", st.fonts.body, None).x;
-            let chrome = 20.0 + arrow + 2.0;
-            let cur = text_w(p, st, &flagged_value(&kind.option_label(value), *ok));
-            let longest = variants
-                .iter()
-                .fold(cur, |w, v| w.max(text_w(p, st, &kind.option_label(v))));
-            (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(cur + chrome))
-        }
+        InlineKind::Enum { .. } => dropdown_w(p, kind, &GraphDoc::default(), m, st),
         _ => m.value_w,
     }
+}
+
+/// A dropdown sizes its closed box to the longest option. The chrome mirrors
+/// the `ComboBox` trigger: 16 of text insets, 4 text→arrow gap, the arrow
+/// itself, a little slack. The usual cap applies, but yields whenever even the
+/// *current* value would not fit whole — the selected value never truncates.
+fn dropdown_w(
+    p: &mut Painter,
+    kind: &InlineKind,
+    doc: &GraphDoc,
+    m: &GraphMetrics,
+    st: &Style,
+) -> f32 {
+    let mut text_w = |s: &str| p.measure_text(s, st.fonts.body * NODE_TEXT, None).x;
+    let own = text_w(&kind.chosen());
+    let options = kind.options(doc);
+    let longest = options.iter().fold(own, |w, (_, l)| w.max(text_w(l)));
+    let chrome = 22.0 + p.measure_text("\u{25BC}", st.fonts.body, None).x;
+    (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(own + chrome))
 }
 
 /// `text` cut to what fits in `lines` lines of `max_w`, with an ellipsis.
@@ -14210,18 +14281,12 @@ pub(super) fn inline_widget(
                     changed = Some(PropValue::Str(t));
                 }
             }
-            InlineKind::Enum {
-                value, variants, ..
-            }
-            | InlineKind::Choice {
-                value, variants, ..
-            } => {
+            InlineKind::Enum { value, .. } | InlineKind::Choice { value, .. } => {
                 // `SelectableValue` wants a `Copy` value, so the selection is
                 // carried as an index and mapped back to the string.
-                let now = variants.iter().position(|v| v == value);
+                let options = kind.options(&state.doc);
+                let now = options.iter().position(|(v, _)| v == value);
                 let mut picked = now.unwrap_or(usize::MAX);
-                let shown = flagged_value(&kind.option_label(value), now.is_some());
-                let labels: Vec<_> = variants.iter().map(|v| kind.option_label(v)).collect();
                 // The open list renders every item fully: each row paints 8px
                 // insets plus the right-aligned ✓, so the popup grows to its
                 // widest row instead of clipping it (fonts here are already
@@ -14230,9 +14295,9 @@ pub(super) fn inline_widget(
                     let font = saved.fonts.body;
                     let mut p = ui.painter();
                     let check = p.measure_text("\u{2713}", font, None).x;
-                    let longest = labels
+                    let longest = options
                         .iter()
-                        .fold(0.0f32, |w, v| w.max(p.measure_text(v, font, None).x));
+                        .fold(0.0f32, |w, (_, l)| w.max(p.measure_text(l, font, None).x));
                     (longest + check + 28.0).max(cell.width())
                 };
                 let field_style = ui.style();
@@ -14249,19 +14314,19 @@ pub(super) fn inline_widget(
                 }
                 combo
                     .inert_end(inert_end)
-                    .selected_text(shown.as_str())
+                    .selected_text(kind.chosen())
                     .width(cell.width())
                     .height(cell.height())
                     .popup_width(popup_w)
                     .show_ui(ui, |ui| {
                         ui.ctx_mut().style = saved;
-                        for (i, v) in labels.iter().enumerate() {
-                            SelectableValue::new(&mut picked, i, v.as_str()).show(ui);
+                        for (i, (_, label)) in options.iter().enumerate() {
+                            SelectableValue::new(&mut picked, i, label.as_str()).show(ui);
                         }
                         ui.ctx_mut().style = field_style;
                     });
                 if picked != now.unwrap_or(usize::MAX) {
-                    if let Some(v) = variants.get(picked) {
+                    if let Some((v, _)) = options.get(picked) {
                         // The write-back shape follows the *variant*, not the
                         // widget: `var` is a `Str` on disk and must stay one,
                         // or `DocDescriptors` stops resolving the node.
@@ -14343,6 +14408,11 @@ pub(super) fn inline_widget(
         };
         state.begin_prop_edit(node, &key, registry);
         if let Some(n) = state.doc.node_mut(node) {
+            // What was saved as an asset stays one.
+            let v = match (n.properties.get(&key), v) {
+                (Some(PropValue::Asset(_)), PropValue::Str(path)) => PropValue::Asset(path),
+                (_, v) => v,
+            };
             n.properties.insert(key, v);
         }
     }
@@ -15519,21 +15589,39 @@ mod tests {
 
     #[test]
     fn a_dropdown_reads_an_enum_as_words_and_leaves_a_variable_alone() {
-        let (value, variants, ok) = ("less_equal".to_string(), Vec::new(), true);
-        let choice = InlineKind::Choice {
-            value: value.clone(),
-            variants: variants.clone(),
-            labels: vec![],
-            ok,
-        };
-        assert_eq!(choice.option_label("foot_ik"), "foot_ik");
-        let of_enum = InlineKind::Enum {
-            value,
-            variants,
-            ok,
-        };
-        assert_eq!(of_enum.option_label("less_equal"), "Less equal");
-        assert_eq!(of_enum.option_label(""), "");
+        let mut doc = GraphDoc::default();
+        for (slug, label) in [("foot_ik", "foot_ik"), ("a", "Aim"), ("b", "Aim")] {
+            doc.variables.push(VarDecl {
+                slug: slug.into(),
+                label: label.into(),
+                ty: PinType::Float,
+                default: None,
+                group: None,
+            });
+        }
+        let choice = |slug: &str, of| InlineKind::variable(&doc, slug.into(), of);
+        assert_eq!(choice("foot_ik", VarKind::Any).chosen(), "foot_ik");
+        // Two of one name are told apart, closed and in the list.
+        let twin = choice("b", VarKind::Float);
+        assert_eq!(twin.chosen(), "Aim (b)");
+        let labels: Vec<_> = twin.options(&doc).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(labels, ["foot_ik", "Aim (a)", "Aim (b)"]);
+        // One of another type is not offered, and is marked where it is used.
+        let wrong = choice("a", VarKind::Trigger);
+        assert!(wrong.options(&doc).is_empty() && wrong.is_dangling());
+        assert_eq!(enum_words("less_equal"), "Less equal");
+        assert_eq!(enum_words(""), "");
+    }
+
+    #[test]
+    fn a_path_saved_as_an_asset_is_picked_too() {
+        use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
+        let path = PropValue::Asset("prefabs/cube.prefab".into());
+        let spawn = test_node(1, SPAWN_PREFAB);
+        let kind = InlineKind::of_property(&spawn, "path", &path, &[]);
+        assert_eq!(kind, InlineKind::Str("prefabs/cube.prefab".into()));
+        let other = InlineKind::of_property(&spawn, "sound", &path, &[]);
+        assert!(matches!(other, InlineKind::Chip(_)));
     }
 
     #[test]
@@ -16226,15 +16314,10 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, VAR_PROP);
         match &rows[0].2 {
-            InlineKind::Choice {
-                value,
-                variants,
-                labels,
-                ok,
-            } => {
-                assert_eq!(labels, &vec!["Score".to_string()]);
+            kind @ InlineKind::Choice { value, ok, .. } => {
+                let score = ("score".to_string(), "Score".to_string());
+                assert_eq!(kind.options(&doc), [score]);
                 assert_eq!(value, "score");
-                assert_eq!(variants, &vec!["score".to_string()]);
                 assert!(ok);
             }
             other => panic!("expected a Choice, got {other:?}"),

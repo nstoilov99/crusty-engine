@@ -313,7 +313,7 @@ impl ComboBox {
             };
 
             // Remembered for the frame in which the list is gone.
-            let inside = ui.ctx().memory.focus_in_scope(popup_area_id);
+            let inside = ui.ctx().memory.focusable_in(popup_area_id);
             ui.ctx_mut().memory.data_insert(focus_id, inside);
 
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
@@ -367,9 +367,8 @@ impl ComboBox {
             // What had the keyboard in the list is not drawn again: it must
             // not keep the keys from the host.
             let memory = &mut ui.ctx_mut().memory;
-            let held = memory.data_remove::<Option<Id>>(focus_id).flatten();
-            if held.is_some() && held == memory.focused_widget {
-                memory.focused_widget = None;
+            if let Some(gone) = memory.data_remove::<Vec<Id>>(focus_id) {
+                memory.focused_widget = memory.focused_widget.filter(|id| !gone.contains(id));
             }
         }
 

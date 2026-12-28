@@ -92,12 +92,17 @@ fn a_list_that_closes_gives_the_keyboard_back() {
     };
     let (field, button) = frame(&mut h, Vec::new());
     let left = Pos2::new(field.min.x + 8.0, field.center().y);
-    for by_escape in [true, false] {
+    let mut tab = false;
+    for by_escape in [true, true, false] {
         frame(&mut h, common::click(left));
         frame(&mut h, common::release(left));
         frame(&mut h, Vec::new());
         assert!(is_open(&h) && h.ctx.memory.focused_widget.is_some());
         if by_escape {
+            // The second time, Tab takes the keyboard to the row before.
+            if std::mem::replace(&mut tab, true) {
+                frame(&mut h, key(Key::Tab));
+            }
             frame(&mut h, key(Key::Escape));
         } else {
             let tree = h.ctx.ui_tree().expect("on");
@@ -124,4 +129,31 @@ fn a_list_that_closes_gives_the_keyboard_back() {
     let beside = Pos2::new(button.min.x - 1.0, button.center().y);
     frame(&mut h, common::click(beside));
     assert!(is_open(&h));
+}
+
+#[test]
+fn a_surface_that_is_no_area_is_told_from_one_that_is() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (own, drawn) = (Id::new("own"), Id::new("drawn"));
+    let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(50.0, 50.0));
+    let inside = rect.center();
+    let mut picked = 0u8;
+    let mut field = rect;
+    h.frame(Vec::new(), |ui| {
+        field = combo(ui, &mut picked, &mut false).0
+    });
+    let left = Pos2::new(field.min.x + 8.0, field.center().y);
+    h.frame(common::click(left), |ui| {
+        let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0));
+        ui.ctx_mut().modal_push(own, all);
+        ui.ctx_mut().modal_push(drawn, rect);
+        combo(ui, &mut picked, &mut true);
+        let ctx = ui.ctx();
+        // The list of the combo box is an area; it hides nothing here.
+        assert!(ctx.modal_contains(left) && ctx.modal_any_open_above(drawn));
+        assert!(!ctx.modal_without_area_contains(Some(own), left));
+        assert!(ctx.modal_without_area_contains(Some(own), inside));
+        assert!(!ctx.modal_without_area_contains(Some(drawn), inside));
+        assert!(ctx.modal_without_area_contains(None, left));
+    });
 }

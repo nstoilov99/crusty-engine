@@ -28,8 +28,8 @@ use super::graph_editor::{
     GraphEditorState,
 };
 use super::graph_editor_crusty::{
-    anim_state_name, config_rows, inline_widget, is_changed, node_doc, pick_of, shown_label,
-    start_values, variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
+    anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
+    shown_label, start_values, variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
@@ -718,8 +718,8 @@ fn input_rows(
             let own = n.properties.get(&p.slug);
             let row = match own.or(p.default.as_ref()) {
                 Some(v) => InputRow::Value(
-                    InlineKind::of(v, &p.variants),
-                    own.is_some() && own != p.default.as_ref(),
+                    InlineKind::of_property(n, &p.slug, v, &p.variants),
+                    is_input_changed(n, &p.slug, p.default.as_ref()),
                 ),
                 None => InputRow::Fixed(match InlineKind::unset(&p.ty) {
                     Some(InlineKind::Note(text)) => text.to_string(),
@@ -802,13 +802,11 @@ fn preview_mesh_row(
     }
     if !current.is_empty() && !mesh_assets.contains(&current) {
         let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
-        ui.painter().text(
-            Pos2::new(row.min.x, row.center().y - st.fonts.small * TEXT_MID),
-            &format!("\u{26A0} {current} not found in project"),
-            st.fonts.small,
-            Palette::invariant_status().warning,
-            Some(row.width()),
-        );
+        let px = st.fonts.small;
+        let at = Pos2::new(row.min.x, row.center().y - px * TEXT_MID);
+        let text = format!("\u{26A0} Not in the project: {current}");
+        let color = Palette::invariant_status().warning;
+        line(ui, at, &text, px, color, row.width());
     }
 }
 
