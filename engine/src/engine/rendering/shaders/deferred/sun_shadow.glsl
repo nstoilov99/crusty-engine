@@ -4,22 +4,48 @@
 
 layout(set = SHADOW_SET, binding = 0) uniform sampler2DArrayShadow shadow_map;
 
-// 5x5 taps (`SHADOW_TAPS`). The sampler compares and blends 2x2 texels at each,
-// so the edge of a shadow is about 8 texels wide.
+// The filter along one axis: the mean of 5 taps, 1.5 texels apart, that each blend
+// the 2 texels beside them. That is 8 texels, from 3 before the one at or before the
+// point to 4 after it. They are read as 4 pairs, and one tap between the two of a
+// pair blends them as the 5 taps would.
+//
+// `along` is how far the point is on the way to the next texel. Gives what each pair
+// counts, and how far its tap is from its first texel.
+void filter_pairs(float along, out vec4 weights, out vec4 between) {
+    // Three of the 5 taps lie as the point does, two lie half a texel off.
+    float here = 1.0 - along;
+    float before_half = max(0.5 - along, 0.0);
+    float after_half = max(along - 0.5, 0.0);
+    float at_half = 1.0 - before_half - after_half;
+    vec4 first = vec4(here, at_half, along + before_half, here + after_half);
+    vec4 second = vec4(along + before_half, here + after_half, at_half, along);
+    weights = first + second;
+    between = second / weights;
+}
+
+// The mean of 5x5 taps, so the edge of a shadow is about 8 texels wide, read with 16.
+// The sampler compares and blends 2x2 texels at each.
 float filtered_shadow(int cascade, vec3 clip) {
-    vec2 uv = clip.xy * 0.5 + 0.5;
-    vec2 step = SHADOW_TAP_STEP / vec2(textureSize(shadow_map, 0).xy);
+    vec2 size = vec2(textureSize(shadow_map, 0).xy);
+    vec2 texel = (clip.xy * 0.5 + 0.5) * size - 0.5;
+    vec2 base = floor(texel);
+    vec4 columns, rows, across, down;
+    filter_pairs(texel.x - base.x, columns, across);
+    filter_pairs(texel.y - base.y, rows, down);
+    const vec4 PAIRS = vec4(-3.0, -1.0, 1.0, 3.0) + 0.5;  // to the middle of a texel
+    across = (base.x + PAIRS + across) / size.x;
+    down = (base.y + PAIRS + down) / size.y;
     float lit = 0.0;
-    for (int x = -SHADOW_TAPS; x <= SHADOW_TAPS; ++x) {
-        for (int y = -SHADOW_TAPS; y <= SHADOW_TAPS; ++y) {
-            vec2 offset = vec2(x, y) * step;
-            // No implicit derivatives: neighbours may be in other cascades.
-            lit += textureGrad(
-                shadow_map, vec4(uv + offset, cascade, clip.z), vec2(0.0), vec2(0.0));
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            // Neighbours may be in other cascades, so the derivatives mean nothing.
+            // They would only choose a mip level, and the map has one. `textureGrad`
+            // is slow.
+            lit += columns[x] * rows[y]
+                * texture(shadow_map, vec4(across[x], down[y], cascade, clip.z));
         }
     }
-    int across = 2 * SHADOW_TAPS + 1;
-    return lit / float(across * across);
+    return lit / 25.0;
 }
 
 // How much of the sun reaches a point: 0 to 1. The point is relative to the
