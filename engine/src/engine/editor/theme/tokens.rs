@@ -327,35 +327,28 @@ pub fn asset_deep_color(kind: &str) -> Color {
 
 #[inline]
 fn category_hue(name: &str) -> Hue {
-    // Only `Dev` is neutral (DESIGN.md ▸ palette architecture): every other
-    // unreserved name hashes, and the hash never lands on neutral, so gray
-    // always means fixture-or-unknown.
+    category_slot(name).map_or_else(neutral, |slot| ramp()[slot])
+}
+
+/// The slot of a category; `None` is neutral. Only `Dev` is (DESIGN.md ▸
+/// palette architecture): every other unreserved name hashes, and the hash
+/// never lands on neutral, so gray always means fixture-or-unknown.
+fn category_slot(name: &str) -> Option<usize> {
     if name == "Dev" {
-        return neutral();
+        return None;
     }
-    PALETTES
-        .categories
-        .iter()
-        .find(|(k, _)| *k == name)
-        .map(|(_, i)| ramp()[*i as usize])
-        .unwrap_or_else(|| ramp()[hash_index(name) as usize])
+    let reserved = PALETTES.categories.iter().find(|(k, _)| *k == name);
+    Some(reserved.map_or_else(|| hash_index(name), |(_, slot)| *slot) as usize)
 }
 
 /// The colors of the title of a node of this category; `tint` is the slot the
 /// author gave the node instead.
 pub fn node_tone(category: &str, tint: Option<u8>) -> NodeTone {
-    if let Some(slot) = tint {
-        return node_tones()[(slot % 12) as usize];
-    }
-    if category == "Dev" {
-        return neutral_tone();
-    }
-    let slot = PALETTES
-        .categories
-        .iter()
-        .find(|(name, _)| *name == category)
-        .map_or_else(|| hash_index(category), |(_, slot)| *slot);
-    node_tones()[slot as usize]
+    let slot = match tint {
+        Some(slot) => Some((slot % 12) as usize),
+        None => category_slot(category),
+    };
+    slot.map_or_else(neutral_tone, |slot| node_tones()[slot])
 }
 
 /// Category tag text (the 9px mono tag) uses the BRIGHT tone of the same slot
