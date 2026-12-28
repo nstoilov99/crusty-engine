@@ -318,7 +318,9 @@ mod material_tests {
     fn a_missing_texture_is_the_fallback_and_is_waited_for() {
         let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
             Ok(renderer) => renderer,
-            Err(e) => return eprintln!("skipping: {e}"),
+            Err(e) => {
+                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
+            }
         };
         let asset_manager = AssetManager::new(&renderer.gpu);
         let view = || {

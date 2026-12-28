@@ -85,7 +85,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
-| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan) |
+| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | in Linear | |
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
@@ -466,7 +466,6 @@ scene with 1,024 lights.
 - The shadow box is 100 m wide with texels of 4.9 cm, and is already centred on
   the camera and moved in whole texels. Its depth is not.
 - `shadow_bias` counts in the depth of that box, 200 m: 0.005 is up to one metre.
-  SSAO's bias has the same fault: it counts in stored depth.
 - `GpuCull` takes a list of views, and the lists it writes have a part for each.
   Skinned meshes always count as seen in the shadow view.
 - Neither the geometry pass nor the shadow pass culls back faces, and the shadow
@@ -491,37 +490,6 @@ the lighting shader, and `bench_lights` is measured with the final shadows.
 `game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
-
-### M15.1 Debug views and ambient occlusion
-
-**Goal:** a pass can be looked at by itself, and SSAO works at any distance.
-
-**Scope:**
-- `DebugView` travels in the packet and the composite pass shows it: normal,
-  albedo, material, depth, velocity, ambient occlusion. Keys, command palette
-  and a new flag for headless runs all set the same value (CRU-130). Later tasks
-  add cascades and lights per cluster.
-- SSAO compares distances along the view in metres: bias and range check
-  (CRU-129). The presets get a new value in metres; the old one has no equivalent.
-- A sample beyond the edge of the screen occludes nothing. The blur reads the edge
-  pixel there, not the opposite side. The noise still repeats.
-- The engine's tests that need a device fail in the local gate and in CI when there
-  is none, as `game_client`'s do. Today they skip, and the tasks below rest on them.
-
-**Out of scope:** another occlusion method; SSAO on at the floor preset.
-
-**Depends on:** M14.
-
-**Acceptance:**
-- Test on a device: each view shows the known values of a small scene, with
-  something that moves for velocity and a corner for occlusion.
-- With the view off, images are unchanged, byte for byte, but for
-  `reference_ssao`, which is explained.
-- Test: with one bias, a box darkens the floor beside it at 2 m, 20 m and 100 m. A
-  floor alone stays within 2 of 255 of white there, seen at 45° and at 10°, and at
-  the screen's edge.
-
-**Verify:** `cargo xtask verify`; the keys once in the editor's viewport.
 
 ### M15.2 Cascaded shadows
 
@@ -1083,7 +1051,6 @@ project. The full ledgers are in COMPLETED.md.
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
-| Only `game_client`'s tests fail without a Vulkan device (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip quietly. On the Windows job the install script guarantees the device; on Linux nothing does | The next change to those tests' helpers (they are in the Render/World and Editor/Data tracks) |
 | `scripts/export_windows.ps1` rewrites tracked files (`build/export/`, a collision manifest), so an export leaves the checkout changed | The next change to the export |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
 | The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |

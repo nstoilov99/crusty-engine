@@ -55,7 +55,6 @@ mod tests {
         };
         let mut expected = read("floor.ron");
         expected.post_processing.ssao_enabled = true;
-        expected.post_processing.ssao_bias = 0.0005;
         assert_eq!(read("floor_ssao.ron"), expected);
     }
 }

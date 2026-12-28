@@ -52,7 +52,7 @@ layout(location = 1) out vec2 frag_uv;
 layout(location = 2) out vec4 frag_world_tangent;
 layout(location = 3) flat out uint frag_material;
 // Where this point is on screen, and where it was in the last frame: pixels from
-// the middle, times `z`.
+// the middle, times `z`. A last `z` of 0: it was nowhere.
 layout(location = 4) out vec3 frag_on_screen;
 layout(location = 5) out vec3 frag_last_on_screen;
 
@@ -90,7 +90,7 @@ void main() {
         relative_from_model(model, skinned_pos, frame.camera_position);
 
     frag_on_screen = on_screen(gl_Position);
-    frag_last_on_screen = frag_on_screen;
+    frag_last_on_screen = vec3(0.0);
     uint last = instances.data[instance].last;
     if (frame.has_last != 0 && last != NO_LAST) {
         uint last_base = last_instances.data[last].palette_base;
