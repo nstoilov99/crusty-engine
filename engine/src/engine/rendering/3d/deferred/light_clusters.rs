@@ -3,6 +3,8 @@
 //! The view is cut into 16×9 tiles, and each of these along the depth into 24 slices.
 //! `light_clusters.comp` sets a bit for each light that reaches such a cluster, and the
 //! lighting pass goes through the bits of its pixel's cluster (`local_lights.glsl`).
+//! The buffer of clusters is one of `FrameUniformRing`'s, one per slot, bound with the
+//! lights to every pass on the frame set.
 
 use super::frame_uniforms::FrameUniforms;
 use crate::engine::camera::CameraView;
@@ -132,7 +134,7 @@ impl DrawnClusters {
                 if !near || behind || cluster.lights[i / 32] >> (i % 32) & 1 == 1 {
                     continue;
                 }
-                if let Some(point) = points.iter().find(|point| light.reaches(**point)) {
+                if let Some(point) = points.iter().find(|point| reaches(light, **point)) {
                     return Err(format!(
                         "light {i} reaches the point {point}, and its cluster does not have it"
                     )
@@ -166,6 +168,9 @@ impl DrawnClusters {
     }
 }
 
+// The CPU's copies of the shader's math, for the check. The test below holds only the
+// constants to the shader: a change to a formula goes in both places.
+
 /// Whether `words` says which of the others have a bit, and none has one that stands for
 /// no light.
 fn is_whole(cluster: &LightCluster, lights: usize) -> bool {
@@ -180,7 +185,7 @@ fn is_whole(cluster: &LightCluster, lights: usize) -> bool {
     words == cluster.words
 }
 
-/// `light_cluster` of the shader; both sides of a border that a pixel is on.
+/// `light_cluster` of `local_lights.glsl`; both sides of a border that a pixel is on.
 fn clusters_of(uv: Vec2, depth: f32) -> impl Iterator<Item = usize> {
     /// In clusters. The GPU may round otherwise.
     const BORDER: f32 = 2e-5;
@@ -199,6 +204,15 @@ fn clusters_of(uv: Vec2, depth: f32) -> impl Iterator<Item = usize> {
             columns_of.clone().map(move |column| first + column)
         })
     })
+}
+
+/// If a point, relative to the camera as the light is, gets any of it: the cutoff of
+/// `from_local_light` in `lighting.frag`.
+fn reaches(light: &GpuLight, point: Vec3) -> bool {
+    let away = point - Vec3::from(light.position);
+    let distance = away.length();
+    let cos = away.dot(light.direction.into()) / distance.max(1e-4);
+    distance < light.radius && cos > light.outer_cos
 }
 
 #[cfg(test)]
