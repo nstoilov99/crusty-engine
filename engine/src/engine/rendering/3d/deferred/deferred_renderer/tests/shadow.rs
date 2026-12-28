@@ -95,7 +95,7 @@ impl Probe {
             DescriptorSet::new(allocator, layouts[index].clone(), writes, []).expect("a set")
         };
         let (map, sampler) = (shadow_pass.shadow_map(), shadow_pass.shadow_sampler());
-        let uniforms = stage.renderer.frame_uniforms.buffer(stage.slot).clone();
+        let uniforms = stage.renderer.frame_set.buffer(stage.slot).clone();
         let sets = [
             set(
                 0,

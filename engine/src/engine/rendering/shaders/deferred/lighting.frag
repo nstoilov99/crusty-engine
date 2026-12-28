@@ -25,7 +25,7 @@ layout(push_constant) uniform LightData {
 #define FALLOFF_QUADRATIC 1u
 #define FALLOFF_INVERSE_SQUARE 2u
 
-// The frame's set: the uniforms, the lights and their clusters (`FrameBufferRing`).
+// The frame's set: the uniforms, the lights and their clusters (`FrameSetRing`).
 #define FRAME_SET 3
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
