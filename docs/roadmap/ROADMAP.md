@@ -619,11 +619,12 @@ the middle of a fight, among bots, and nothing is lost.
 - **Held at 250:** at least 250 at every sample. Bots that leave the full zone are
   replaced by others that enter.
 - **Crossing:** a committed handoff on foot. Teleports do not count.
-- **Active** in a zone is a player whom that zone simulates or lets act. Each second the gate reads
-  who is online in every zone: nobody may be online in two of them in two samples running, and at
-  the end every identity has its rows in exactly one zone. A player who was
-  let go has a `transit` row in the old zone (decision 1). **In transit** lasts from that
-  row until the client has the player again or the player is offline, on the wall clock.
+- **Active** in a zone is a player whom that zone simulates or lets act. The zones log every
+  login, logout and handoff with its time, and the audit computes from that how long somebody was
+  active in two. At the end, before the bots leave, every identity is active in exactly one zone
+  and has its rows only there. A player who was let go has a `transit` row in the old zone
+  (decision 1). **In transit** lasts from that row until the client has the player again or the
+  player is offline, on the wall clock.
 - **Handoff time** runs from the tick in which the old zone lets go to the first input that the
   new zone applies, or to its `take_over` if the player stands still, both from the servers' rows.
   A handoff that is rolled back is timed in the same way in the old zone. One that is not over
@@ -632,9 +633,9 @@ the middle of a fight, among bots, and nothing is lost.
   from the moment a zone lets go until a second has passed and every input from before is
   answered, committed or rolled back, for every handoff and not at a percentile. The bots run
   the same prediction.
-- **Near radius** is the ring of 3 × 3 cells that the client subscribes to. A player
-  whom a server has there and the client does not show counts as stale since they came there, and
-  nobody may be shown twice.
+- **Near radius** is the ring of 3 × 3 cells that the client subscribes to. A player whom a server
+  has there and the client does not show counts as stale since they came there. Nobody may be
+  missing for longer than 1 s, or be shown twice.
 - **Three runs, every bar in each,** as in M13 and void by its rule for a busy machine.
 - **A restart of one zone** is a publish of its module with one more column. SpacetimeDB then
   disconnects everybody in that database, and in no other (tried, see below). The whole
@@ -687,17 +688,18 @@ from its documentation):
    call is gone, and asks the other zone by transfer id. Only the answer that the id is unknown
    rolls back; after any other error it asks again. So the new zone keeps the ids it admitted. A
    result or an answer acts on its own transfer only.
-3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff
-   older than 2 s, so a player is never moved long after the fact. Each second a zone tells
-   its neighbours how many players it has, unless its last such call still waits. If the last one
-   that was answered was sent more than 2 s ago, the border is closed. A closed border is a wall
-   4 m outside: the `zone` table shows it, and the shared movement code stops the player there
-   on both sides. After a rollback it is a wall for that player for 1 s.
+3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
+   than 2 s, so a player is never moved long after the fact. Each second a zone tells its
+   neighbours how many players it has, unless its last such call still waits. If the last one that
+   was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 4 m
+   outside: the `zone` table shows it, and the shared movement code stops the player there on both
+   sides. It pulls back nobody who is already beyond it. After a rollback the player walks on and
+   is not offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
-   `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them are
-   applied, past the usual limit of 8. The new zone does not step the player before that. A player
-   whose client does not come within 2 s is offline. After a rollback the old zone takes the player
-   back in the same way.
+   `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them
+   are applied, past the usual limit of 8. What is lost beyond 40 counts as position error. The
+   new zone does not step the player before that. A player whose client does not come within 2 s
+   is offline. After a rollback the old zone takes the player back in the same way.
 5. **A border has 4 m of play:** a player is handed over that far outside, so walking along it
    does not bounce. A zone therefore has the collision of its own cells and of one ring around
    them, whose outer edge is always a wall. People of two zones stand in the same strip, so the
@@ -848,14 +850,15 @@ two sides, by script.
   over. It travels as one value with a version, so that a later field (an inventory) does not
   change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into another zone is a handoff too. That is how bots get to their zones.
-- `take_over` needs the transfer id and works once. Whoever logged in since then keeps the player.
+- `take_over` needs the transfer id and the `epoch`, and works once. Whoever logged in since then
+  keeps the player.
 - The wall of decision 3 in the shared movement code, on the server.
 - The limit of players in a zone is a setting, 250 by default. A login or a handoff to a full zone
   is refused; a rollback never is. Whoever lost the connection less than a minute ago keeps their
   place.
-- A private log in both zones: id, player, both zones, what happened, and when. Rows are removed
-  an hour after a transfer ended, counted in ticks so that a server that is down does not age
-  them, and the audit joins the logs of all zones.
+- A private log in both zones: id, player, both zones, what happened, and when; logins and logouts
+  too. Rows are removed an hour after a transfer ended, counted in ticks so that a server that is
+  down does not age them, and the audit joins the logs of all zones.
 - Test clients that cross, without the game client.
 
 **Out of scope:** the game client; what others see.
@@ -901,8 +904,8 @@ two sides, by script.
   jump, while stopping, and with 400 to 500 ms of delay.
 - An observer's proxy of a crossing player is neither removed nor made anew, whichever zone's
   change arrives first, and when the player stops within the strip.
-- A player walks against a full zone's border for 10 s without corrections after the first, and
-  is let in when there is room.
+- A player walks against a full zone's border for 10 s without corrections over 0.5 m, and is let
+  in when there is room.
 
 **Verify:** live tests; the `seams` scenario; a recording of two clients.
 
@@ -927,13 +930,14 @@ two sides, by script.
 
 **Acceptance:**
 - Live tests: each ability across a seam hits, and is refused out of range and on a dead target,
-  Strike and Firebolt also behind a wall. A Firebolt at a player who crosses during the cast or the
-  flight, or whose caster does, hits or misses as in one zone, at the corner too.
+  Strike and Firebolt also behind a wall. A Firebolt at a player who crosses during the cast or
+  the flight, or whose caster crosses during the flight, hits or misses as in one zone, at the
+  corner too. A caster who crosses during the cast loses it.
 - Nobody is hit twice by one attack, tested with players who cross while a Nova is under way.
 - Killing across a seam: the victim respawns, and both sides see one death. An attack that arrives
   after the respawn does nothing.
-- 100 bots who fight over a seam: at most one such call per tick and neighbour, and both zones hold
-  the uniform bars.
+- 100 bots who fight over a seam: hits land in both directions, with at most one such call per
+  tick and neighbour, and both zones hold the uniform bars.
 
 **Verify:** live tests; `cargo xtask server-gate` with the new scenario.
 
