@@ -354,12 +354,12 @@ fn clusters_lose_no_light_at_extreme_sizes() {
         };
         LocalLight::point(&light, at)
     };
-    // One of them reaches the pixel there, wherever within 1 or 2 mm a GPU's rounding
-    // puts it: they are so close together that they leave no gap.
-    let block = |at: Vec3, radius: f32| -> Vec<LocalLight> {
-        let place = |i: i32| (i - 5) as f32 * radius * 1.15;
-        let offset = |i: i32| Vec3::new(place(i % 10), place(i / 10 % 10), place(i / 100));
-        (0..1000).map(|i| point(at + offset(i), radius)).collect()
+    // At the edge of so wide a view, 1 m ahead is 200 m away, and what a GPU rounds in a
+    // pixel's depth or place on the screen moves it along its ray. So the lights are in
+    // a row along the ray, without a gap: some of them reach the pixel on every GPU.
+    let row = |at: Vec3, radius: f32| -> Vec<LocalLight> {
+        let along = |i: i32| at + at.normalize() * (i - 500) as f32 * radius;
+        (0..1000).map(|i| point(along(i), radius)).collect()
     };
     let axis = Vec3::new(4.0, 1.0, 1.0).normalize();
     let long_cone = |radius: f32| {
@@ -403,14 +403,14 @@ fn clusters_lose_no_light_at_extreme_sizes() {
             "a border of a wide view",
             &wide_a,
             across(&wide_a, 1.0),
-            block(at_a, 0.0004),
+            row(at_a, 0.0004),
             wide,
         ),
         (
             "another border",
             &wide_b,
             across(&wide_b, 1.00001),
-            block(at_b, 0.0002),
+            row(at_b, 0.0002),
             wide,
         ),
         ("a cone of 5 km", &near, tip, vec![long_cone(5002.0)], size),
