@@ -6,7 +6,7 @@
 //! takes no upload with it.
 
 use super::geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
-use super::shadow_mesh::{self, LEVELS};
+use super::shadow_mesh::LEVELS;
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
@@ -204,13 +204,24 @@ impl GeometryStore {
         vertices: &[Vertex3D],
         indices: &[u32],
     ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        self.add_with_levels(vertices, indices, &Default::default())
+    }
+
+    /// With the triangles of its coarse levels, over the same vertices. One without
+    /// any does not exist.
+    pub(super) fn add_with_levels(
+        &self,
+        vertices: &[Vertex3D],
+        indices: &[u32],
+        coarse: &[Vec<u32>; LEVELS - 1],
+    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
-        if indices.iter().any(|&i| i as usize >= vertices.len()) {
+        let mut all = indices.iter().chain(coarse.iter().flatten());
+        if all.any(|&i| i as usize >= vertices.len()) {
             return Err("a mesh whose triangles name vertices that it does not have".into());
         }
-        let coarse = shadow_mesh::coarse_levels(vertices, indices);
         let mut level_ends = [u32::try_from(indices.len())?; LEVELS];
         for (i, level) in coarse.iter().enumerate() {
             level_ends[i + 1] = level_ends[i] + u32::try_from(level.len())?;
@@ -334,7 +345,7 @@ fn submit(
                     .block
                     .indices
                     .clone()
-                    .slice(part(range.first_index, range.index_count)),
+                    .slice(part(range.first_index, range.allocated_indices)),
             ))?;
     }
     let commands = commands.build()?;
@@ -407,7 +418,7 @@ mod tests {
         }
         let range = &mesh.range;
         let vertices = target::<Vertex3D>(gpu, range.vertex_count);
-        let indices = target::<u32>(gpu, range.index_count);
+        let indices = target::<u32>(gpu, range.allocated_indices);
         let mut commands = AutoCommandBufferBuilder::primary(
             gpu.command_buffer_allocator.clone(),
             gpu.queue.queue_family_index(),
@@ -426,7 +437,7 @@ mod tests {
             .copy_buffer(CopyBufferInfoTyped::buffers(
                 from.indices
                     .clone()
-                    .slice(part(range.first_index, range.index_count)),
+                    .slice(part(range.first_index, range.allocated_indices)),
                 indices.clone(),
             ))
             .expect("copy");
@@ -447,7 +458,7 @@ mod tests {
     }
 
     fn assert_holds(gpu: &GpuContext, mesh: &MeshGeometry, id: u32) {
-        let (vertices, indices) = data(id, mesh.range.vertex_count, mesh.range.index_count);
+        let (vertices, indices) = data(id, mesh.range.vertex_count, mesh.range.allocated_indices);
         let positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
         assert!(read_back(gpu, mesh) == (positions, indices), "mesh {id}");
     }

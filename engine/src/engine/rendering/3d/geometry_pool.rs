@@ -96,7 +96,8 @@ pub struct PoolRange<S: BlockSource> {
     pub(super) first_vertex: u32,
     pub(super) vertex_count: u32,
     pub(super) first_index: u32,
-    pub(super) index_count: u32,
+    /// All that are its own: more than the mesh draws at once, if it has coarse levels.
+    pub(super) allocated_indices: u32,
 }
 
 impl<S: BlockSource> GeometryPool<S> {
@@ -158,7 +159,7 @@ impl<S: BlockSource> GeometryPool<S> {
             first_vertex,
             vertex_count,
             first_index,
-            index_count,
+            allocated_indices: index_count,
         })
     }
 
@@ -182,7 +183,9 @@ impl<S: BlockSource> Drop for PoolRange<S> {
         entry
             .vertices
             .give_back(self.first_vertex, self.vertex_count);
-        entry.indices.give_back(self.first_index, self.index_count);
+        entry
+            .indices
+            .give_back(self.first_index, self.allocated_indices);
         if entry.vertices.is_unused() && entry.indices.is_unused() {
             blocks.remove(&self.block_number);
         }
@@ -298,13 +301,13 @@ mod tests {
                 ));
                 assert!(apart(
                     new.first_index,
-                    new.index_count,
+                    new.allocated_indices,
                     old.first_index,
-                    old.index_count
+                    old.allocated_indices
                 ));
             }
             assert!(new.first_vertex + new.vertex_count <= new.block.vertices);
-            assert!(new.first_index + new.index_count <= new.block.indices);
+            assert!(new.first_index + new.allocated_indices <= new.block.indices);
             live.push(new);
         }
         assert!(live.len() > 100, "the run reached many meshes at once");

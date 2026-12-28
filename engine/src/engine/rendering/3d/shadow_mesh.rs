@@ -7,18 +7,27 @@
 //! indices, and it bends with the bones as the mesh does. Bones that enlarge the mesh
 //! enlarge the cells too, and nothing takes that into account.
 
+use super::shadow::{CASCADES, DEFAULT_CASCADE_SIZES, SHADOW_MAP_SIZE};
 use super::Vertex3D;
 use std::collections::{HashMap, HashSet};
 
-/// How wide the cells of each coarse level are, from fine to coarse, in the mesh's own
-/// units, which are metres.
-/// A third of a texel ([`CELL_IN_TEXELS`]) of the outer cascades of
-/// `ShadowSettings::default`.
-const CELLS: [f32; 3] = [0.019, 0.058, 0.175];
 /// How wide a cell may be in a shadow map.
 pub(super) const CELL_IN_TEXELS: f32 = 1.0 / 3.0;
-/// The whole mesh, and the coarse levels.
-pub(super) const LEVELS: usize = 1 + CELLS.len();
+/// The whole mesh, and a coarse level for each outer cascade.
+pub(super) const LEVELS: usize = CASCADES;
+/// How wide the cells of each coarse level are, from fine to coarse, in the mesh's own
+/// units, which are metres. They fit the cascades of `ShadowSettings::default`, with
+/// a little room for rounding; other cascades get the level that fits them.
+const CELLS: [f32; LEVELS - 1] = {
+    let mut cells = [0.0; LEVELS - 1];
+    let mut i = 0;
+    while i < cells.len() {
+        let texel = DEFAULT_CASCADE_SIZES[i + 1] / SHADOW_MAP_SIZE as f32;
+        cells[i] = 0.99 * CELL_IN_TEXELS * texel;
+        i += 1;
+    }
+    cells
+};
 
 /// The cells of a mesh's levels when it is drawn `scale` times as large.
 pub(super) fn cells(scale: f32) -> [f32; LEVELS] {
@@ -31,7 +40,9 @@ pub(super) fn cells(scale: f32) -> [f32; LEVELS] {
 pub(super) fn coarse_levels(vertices: &[Vertex3D], indices: &[u32]) -> [Vec<u32>; CELLS.len()] {
     crate::profile_function!();
     let rigid = |vertex: &Vertex3D| vertex.joint_indices[0] == 0 && vertex.joint_weights[0] == 1.0;
-    if vertices.iter().all(rigid) {
+    let broken = |&i: &u32| i as usize >= vertices.len();
+    // `GeometryStore` refuses a broken mesh.
+    if vertices.iter().all(rigid) || indices.iter().any(broken) {
         return Default::default();
     }
     let mut finer = indices.len();
@@ -47,20 +58,26 @@ pub(super) fn coarse_levels(vertices: &[Vertex3D], indices: &[u32]) -> [Vec<u32>
     })
 }
 
-/// The bone that moves a vertex most, or `None` without any.
-fn bone(vertex: &Vertex3D) -> Option<u32> {
-    let mut most = 0;
-    for i in 1..4 {
-        if vertex.joint_weights[i] > vertex.joint_weights[most] {
-            most = i;
-        }
-    }
-    (vertex.joint_weights[most] > 0.0).then_some(vertex.joint_indices[most])
+/// The bones that move a vertex, and how much each does, in quarters. Vertices with the
+/// same stay close together when the bones move apart.
+fn bones(vertex: &Vertex3D) -> [(u32, u32); 4] {
+    let mut bones = [0, 1, 2, 3].map(|i| {
+        let quarters = (vertex.joint_weights[i] * 4.0).round() as u32;
+        (
+            if quarters == 0 {
+                0
+            } else {
+                vertex.joint_indices[i]
+            },
+            quarters,
+        )
+    });
+    bones.sort_unstable();
+    bones
 }
 
 /// The triangles with each vertex moved to the one that stands for its cell. Those
-/// that become a line or a point are gone. Bones do not share a cell: they move
-/// apart.
+/// that become a line or a point are gone.
 fn merged(vertices: &[Vertex3D], indices: &[u32], cell: f32) -> Vec<u32> {
     struct Cell {
         sum: glam::Vec3,
@@ -77,7 +94,7 @@ fn merged(vertices: &[Vertex3D], indices: &[u32], cell: f32) -> Vec<u32> {
             continue;
         }
         let key = vertex.position.map(|x| (x / cell).floor() as i32);
-        let number = *numbers.entry((key, bone(vertex))).or_insert(cells.len());
+        let number = *numbers.entry((key, bones(vertex))).or_insert(cells.len());
         if number == cells.len() {
             cells.push(Cell {
                 sum: glam::Vec3::ZERO,
@@ -148,10 +165,10 @@ pub(super) mod tests {
         (vertices.collect(), indices.collect())
     }
 
-    /// Three corners far apart, and beside each another one: of another bone, that no
+    /// Three corners far apart, and beside each another one: of other bones, that no
     /// triangle has, and one that the corner merges with.
     #[test]
-    fn only_vertices_of_one_bone_and_with_triangles_merge() {
+    fn only_vertices_with_the_same_bones_and_with_triangles_merge() {
         let at = |x: f32, y: f32, bone| Vertex3D {
             position: [x, y, 0.0],
             joint_indices: [bone, 0, 0, 0],
@@ -159,7 +176,12 @@ pub(super) mod tests {
         };
         let vertices = [
             at(0.01, 0.01, 1),
-            at(0.012, 0.01, 2),
+            // The same bone moves it most, but another one nearly as much.
+            Vertex3D {
+                joint_indices: [2, 1, 0, 0],
+                joint_weights: [0.49, 0.51, 0.0, 0.0],
+                ..at(0.012, 0.01, 1)
+            },
             at(5.01, 0.01, 1),
             // Nearer to the middle of the cell than what the triangles have.
             at(5.012, 0.01, 1),
@@ -171,7 +193,7 @@ pub(super) mod tests {
         let [first, second] = triangles.as_chunks::<3>().0 else {
             panic!("the third is the first again: {triangles:?}");
         };
-        assert_eq!((first[0], second[0]), (0, 1), "a vertex for each bone");
+        assert_eq!((first[0], second[0]), (0, 1), "different bones");
         assert_eq!(first[1..], second[1..], "the rest merged");
         assert_ne!(first[1], 3, "no triangle has it");
     }
@@ -184,7 +206,7 @@ pub(super) mod tests {
                 let vertex = &vertices[*i as usize];
                 (
                     vertex.position.map(|x| (x / cell).floor() as i32),
-                    bone(vertex),
+                    bones(vertex),
                 )
             };
             let kept: HashSet<_> = merged(&vertices, &indices, cell).into_iter().collect();
@@ -226,6 +248,13 @@ pub(super) mod tests {
         for vertex in &mut vertices {
             vertex.joint_indices = [0; 4];
         }
+        assert!(coarse_levels(&vertices, &indices).iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn a_mesh_with_an_index_too_many_has_none_either() {
+        let (vertices, mut indices) = skinned_ball();
+        indices[7] = vertices.len() as u32;
         assert!(coarse_levels(&vertices, &indices).iter().all(Vec::is_empty));
     }
 }

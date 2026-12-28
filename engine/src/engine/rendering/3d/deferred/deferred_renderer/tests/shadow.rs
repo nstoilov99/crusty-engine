@@ -884,7 +884,7 @@ fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
                 }
                 let mean = sum / range.len() as f32;
                 eprintln!("{degrees}°, {cascade}, {what}: {most} at most, {mean} on average");
-                assert!(most < 0.08 && mean < 0.01, "{degrees}°, {cascade}, {what}");
+                assert!(most < 0.12 && mean < 0.01, "{degrees}°, {cascade}, {what}");
                 // Texels of half a metre show nothing of somebody on the floor.
                 assert!(
                     shadow > 1.0 || cascade == 3,

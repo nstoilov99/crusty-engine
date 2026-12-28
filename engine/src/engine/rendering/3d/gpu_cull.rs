@@ -253,22 +253,23 @@ pub struct CullView {
     /// a view sees no instance that casts no shadow, and every skinned one that
     /// does, since their boxes are those of the bind pose. Of a skinned mesh it draws
     /// a coarse level (`shadow_mesh`).
-    pub cascade: Option<f32>,
+    pub cascade_texel: Option<f32>,
 }
 
 impl CullView {
     /// Of the levels it may draw. The camera draws whole meshes: less than any.
     fn widest_cell(&self) -> f32 {
-        self.cascade.map_or(-1.0, |texel| texel * CELL_IN_TEXELS)
+        self.cascade_texel
+            .map_or(-1.0, |texel| texel * CELL_IN_TEXELS)
     }
 
     /// The CPU's test, which the GPU's is held against: how far the instance is
     /// from being seen (negative) or not (positive).
     fn margin(&self, instance: &InstanceData, mesh: &DrawnMesh) -> f32 {
-        if self.cascade.is_some() && instance.shadows & CASTS_SHADOWS == 0 {
+        if self.cascade_texel.is_some() && instance.shadows & CASTS_SHADOWS == 0 {
             return f32::NEG_INFINITY;
         }
-        if self.cascade.is_some() && instance.palette_base != 0 {
+        if self.cascade_texel.is_some() && instance.palette_base != 0 {
             return f32::INFINITY;
         }
         let model = Mat4::from_cols_array_2d(&instance.model);
@@ -639,7 +640,7 @@ impl GpuCull {
                     let [x, y, z] = plane.normal.into();
                     [x, y, z, plane.distance]
                 }),
-                cascade: view.cascade.is_some().into(),
+                cascade: view.cascade_texel.is_some().into(),
                 widest_cell: view.widest_cell(),
                 _pad: [0; 2],
             };
@@ -842,7 +843,7 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
 mod tests {
     use super::*;
     use crate::engine::rendering::rendering_3d::shadow::{ShadowSettings, SHADOW_MAP_SIZE};
-    use crate::engine::rendering::rendering_3d::shadow_mesh::tests::skinned_ball;
+    use crate::engine::rendering::rendering_3d::shadow_mesh::{coarse_levels, tests::skinned_ball};
     use crate::engine::rendering::rendering_3d::Vertex3D;
     use glam::{Quat, Vec3};
 
@@ -884,7 +885,8 @@ mod tests {
                     // Every fourth of the small ones has coarse levels.
                     geometry: if i < small && i % 4 == 1 {
                         let (vertices, indices) = skinned_ball();
-                        gpu.geometry.add(&vertices, &indices)
+                        let coarse = coarse_levels(&vertices, &indices);
+                        gpu.geometry.add_with_levels(&vertices, &indices, &coarse)
                     } else {
                         let count = 3 * (i + 1) + if i < small { 0 } else { 3 << 19 };
                         gpu.geometry.add(&[Vertex3D::default(); 3], &vec![0; count])
@@ -1028,12 +1030,12 @@ mod tests {
         }
     }
 
-    fn view(far: f32, cascade: Option<f32>) -> CullView {
+    fn view(far: f32, cascade_texel: Option<f32>) -> CullView {
         let projection = Mat4::perspective_rh(1.0, 1.5, 0.1, far);
         let view = Mat4::look_at_rh(Vec3::new(3.0, 5.0, 40.0), Vec3::ZERO, Vec3::Y);
         CullView {
             frustum: Frustum::from_view_projection(projection * view),
-            cascade,
+            cascade_texel,
         }
     }
 
@@ -1072,14 +1074,14 @@ mod tests {
         };
         let nothing = CullView {
             frustum: Frustum::from_view_projection(Mat4::from_translation(Vec3::X * 1e5)),
-            cascade: None,
+            cascade_texel: None,
         };
         let everything = CullView {
             // Depth from 0 to 1, with the scene around the middle.
             frustum: Frustum::from_view_projection(
                 Mat4::from_translation(Vec3::Z * 0.5) * Mat4::from_scale(Vec3::splat(1e-4)),
             ),
-            cascade: None,
+            cascade_texel: None,
         };
         let draws = scene.run(&[nothing, everything]);
         assert!(draws[0].is_empty(), "no command counts");

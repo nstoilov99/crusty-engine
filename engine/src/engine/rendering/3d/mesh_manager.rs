@@ -1,4 +1,5 @@
 use super::geometry_store::{GeometryStore, MeshGeometry};
+use super::shadow_mesh::coarse_levels;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::Vec3;
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ pub struct GpuMesh {
 }
 
 impl GpuMesh {
+    /// Makes the coarse levels of a skinned mesh, which takes some milliseconds for a
+    /// character.
     pub fn new(
         store: &GeometryStore,
         vertices: &[Vertex3D],
@@ -28,7 +31,11 @@ impl GpuMesh {
         aabb_max: Vec3,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            geometry: store.add(vertices, indices)?,
+            geometry: store.add_with_levels(
+                vertices,
+                indices,
+                &coarse_levels(vertices, indices),
+            )?,
             center,
             radius,
             aabb_min,
