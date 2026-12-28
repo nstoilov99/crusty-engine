@@ -3,7 +3,7 @@
 
 use super::*;
 use rust_engine::engine::assets::mesh_import::{import_model_to_mesh, MeshImportSettings};
-use rust_engine::engine::collision::output::{cook_scene_file, CookedFile};
+use rust_engine::engine::collision::output::{cook_is_current, cook_scene_file, CookedFile};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -191,6 +191,13 @@ impl App {
         work.start_next();
         match outcome {
             _ if outdated => {}
+            // The scene has another file now, whose own cook may be there.
+            Ok(Outcome::Cook(Ok(cooked))) if !cooked.is_current() => {
+                let scene = running.scene.unwrap_or_default();
+                if !cook_is_current(&scene) {
+                    self.start_job(Job::Cook { scene });
+                }
+            }
             Ok(Outcome::Cook(cooked)) => {
                 self.use_cooked(&running.scene.unwrap_or_default(), cooked);
             }

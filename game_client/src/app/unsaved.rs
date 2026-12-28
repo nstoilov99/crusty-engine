@@ -60,9 +60,8 @@ fn asset_document_of(tab: &str) -> Option<Document> {
         .filter(|(kind, _)| kind.document_name().is_some())
 }
 
-fn tab_of((kind, key): &Document) -> Option<String> {
-    let tab = EditorTab::from_window_kind(*kind, key.clone())?;
-    Some(dock_crusty::tab_id(&tab))
+fn tab_of((kind, key): &Document) -> Option<EditorTab> {
+    EditorTab::from_window_kind(*kind, key.clone())
 }
 
 impl App {
@@ -95,7 +94,9 @@ impl App {
 
     /// Dock tabs of the documents with unsaved edits.
     pub(super) fn dirty_document_tabs(&self) -> std::collections::HashSet<String> {
-        self.dirty_documents().iter().filter_map(tab_of).collect()
+        let documents = self.dirty_documents();
+        let tabs = documents.iter().filter_map(tab_of);
+        tabs.map(|tab| dock_crusty::tab_id(&tab)).collect()
     }
 
     pub(super) fn has_dirty_documents(&self) -> bool {
@@ -129,7 +130,7 @@ impl App {
             .into_iter()
             .map(|(id, name)| UnsavedItem {
                 text: format!("Scene: {name}"),
-                show: MenuAction::ShowTab(dock_crusty::tab_id(&EditorTab::Viewport(id))),
+                show: MenuAction::ShowTab(EditorTab::Viewport(id)),
             })
             .collect();
         unsaved.extend(self.documents_to_save(true).iter().map(|document| {
@@ -159,13 +160,14 @@ impl App {
     }
 
     /// Bring an open tab to the front, in the window it is in.
-    pub(super) fn show_tab(&mut self, tab: &str) {
+    pub(super) fn show_tab(&mut self, tab: EditorTab) {
+        let id = dock_crusty::tab_id(&tab);
         let mut windows = self.crusty_floats.values_mut();
-        if let Some(float) = windows.find(|window| window.tree.contains_tab(tab)) {
-            float.tree.activate_tab(tab);
+        if let Some(float) = windows.find(|window| window.tree.contains_tab(&id)) {
+            float.tree.activate_tab(&id);
             float.window.set_minimized(false);
             float.window.focus_window();
-        } else if let Some(tab) = dock_crusty::parse_tab(tab) {
+        } else {
             self.editor.ui.crusty_dock.open_tab(tab);
         }
     }
@@ -464,6 +466,7 @@ impl App {
         let Some(tab) = tab_of(&(kind, key.to_string())) else {
             return;
         };
+        let tab = dock_crusty::tab_id(&tab);
         self.editor.ui.crusty_dock.close_tab(&tab);
         for window in self.crusty_floats.values_mut() {
             window.tree.close_tab(&tab);
@@ -573,7 +576,7 @@ mod tests {
             let tab = format!("{kind}:folder/name.ext");
             let document = asset_document_of(&tab).expect("a document");
             assert_eq!(document.1, "folder/name.ext");
-            assert_eq!(tab_of(&document).as_deref(), Some(tab.as_str()));
+            assert_eq!(tab_of(&document), dock_crusty::parse_tab(&tab));
         }
         for tab in ["viewport:0", "hierarchy", "console", "plugin:x"] {
             assert_eq!(asset_document_of(tab), None, "{tab}");

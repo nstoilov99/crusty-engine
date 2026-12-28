@@ -2979,7 +2979,7 @@ impl App {
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
             MenuAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
-            MenuAction::ShowTab(tab) => self.show_tab(&tab),
+            MenuAction::ShowTab(tab) => self.show_tab(tab),
             MenuAction::AddEntity(what) => self.add_entity(&what),
             MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
             MenuAction::CookCollision => self.cook_scene_collision(),

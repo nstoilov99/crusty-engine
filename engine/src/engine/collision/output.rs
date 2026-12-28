@@ -15,8 +15,6 @@ use game_shared::hash::fnv1a_64;
 use super::cook::{CookedScene, COOKER_VERSION_HASH};
 use crate::engine::assets::asset_source;
 use crate::engine::assets::model_loader::{self, Model};
-use crate::engine::ecs::components::MeshRenderer;
-use crate::engine::physics::StaticCollision;
 
 /// Directory name for a scene's cooked collision, derived from the scene's
 /// content-relative path stem (e.g. `"scenes/main.scene"` → `"main"`).
@@ -190,14 +188,23 @@ pub fn cook_scene_headless(scene_relative: &str) -> Result<(usize, Vec<String>),
 
 /// A scene file's collision that is cooked and not on disk yet.
 pub struct CookedFile {
+    scene: String,
     dir: PathBuf,
     cooked: CookedScene,
 }
 
 impl CookedFile {
+    /// Whether the scene's file is still the one that was cooked.
+    pub fn is_current(&self) -> bool {
+        scene_content_hash(&self.scene) == Some(self.cooked.manifest.scene_hash)
+    }
+
     /// Replace the scene's cook on disk. Returns (chunk count, cook warnings).
     pub fn write(self) -> Result<(usize, Vec<String>), String> {
-        let Self { dir, cooked } = self;
+        if !self.is_current() {
+            return Err(format!("'{}' changed while it was cooked", self.scene));
+        }
+        let Self { dir, cooked, .. } = self;
         write_cooked_scene(&dir, &cooked).map_err(|e| format!("write '{}': {e}", dir.display()))?;
         Ok((cooked.chunks.len(), cooked.warnings))
     }
@@ -206,34 +213,20 @@ impl CookedFile {
 /// Cook a scene from its file. `progress` is told how much is done, from 0 to
 /// 1: loading the meshes takes most of the time.
 pub fn cook_scene_file(scene_relative: &str, progress: &dyn Fn(f32)) -> Result<CookedFile, String> {
-    let hash = scene_content_hash(scene_relative);
+    let hash =
+        scene_content_hash(scene_relative).ok_or_else(|| format!("read '{scene_relative}'"))?;
     let mut world = crate::engine::ecs::World::new();
     crate::engine::scene::scene_serializer::load_scene(&mut world, scene_relative)
         .map_err(|e| format!("load '{scene_relative}': {e}"))?;
     let stem = scene_stem(scene_relative);
     let cells = manifest_cell_sources(scene_relative);
-    // The rest of the cook counts as one more mesh.
-    let steps = cells.len()
-        + world
-            .query::<(&MeshRenderer, &StaticCollision)>()
-            .iter()
-            .count()
-        + 1;
-    let mut loaded = 0;
-    let mut loader = |mesh_path: &str| {
-        let model = load_model_from_content(mesh_path);
-        loaded += 1;
-        progress(loaded as f32 / steps as f32);
-        model
-    };
-    let mut cooked = super::cook::cook_scene(&world, &stem, &cells, &mut loader);
-    if scene_content_hash(scene_relative) != hash {
-        return Err(format!("'{scene_relative}' changed while it was cooked"));
-    }
-    cooked.manifest.scene_hash = hash.unwrap_or(0);
+    let mut loader = load_model_from_content;
+    let mut cooked = super::cook::cook_scene(&world, &stem, &cells, &mut loader, progress);
+    cooked.manifest.scene_hash = hash;
     let dir = collision_dir_for_scene(scene_relative)
         .ok_or_else(|| "no content root, or a scene with no name".to_string())?;
-    Ok(CookedFile { dir, cooked })
+    let scene = scene_relative.to_string();
+    Ok(CookedFile { scene, dir, cooked })
 }
 
 /// Write chunks + manifest to `dir`, replacing any previous cook output
