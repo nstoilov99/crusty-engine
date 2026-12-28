@@ -7427,14 +7427,14 @@ impl App {
     /// reporting the outcome to the editor console. The scene may be behind
     /// another tab; one that streams loads its own when it comes to the front.
     fn reload_collision_world(&mut self, scene_relative: &str) {
-        use rust_engine::engine::collision::output::world_manifest_rel;
+        use rust_engine::engine::world::streamer::load_world;
         let scene = &mut self.editor.scene;
         let world = if scene.current_scene_relative == scene_relative {
             &mut self.core.game_world
         } else {
             let mut parked = scene.registry.dormant.iter_mut();
             match parked.find(|parked| parked.relative_path == scene_relative) {
-                Some(_) if asset_source::exists(&world_manifest_rel(scene_relative)) => return,
+                Some(_) if load_world(scene_relative).0.is_some() => return,
                 Some(parked) => &mut parked.world,
                 None => return,
             }
