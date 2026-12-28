@@ -1016,6 +1016,74 @@ mod editor {
         dump("walk-dialogs", "112", Some(&steps));
     }
 
+    /// What is behind the start screen gets no key and no click, and the
+    /// screen itself is used without the mouse.
+    #[test]
+    fn the_start_screen_keeps_the_keys() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const GRAPH: &str = "graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            {open}
+            // Behind it: a graph, and an asset that is selected.
+            (frame: 26, do: Click(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
+            (frame: 30, do: Click(widget: \"menu/Help\")),
+            (frame: 35, do: Click(widget: \"menu/Help/Start Screen\")),
+            (frame: 40, do: Tap(key: Delete)),
+            (frame: 44, do: AssertWidget(widget: \"dock/assets/Delete Asset/Cancel\", exists: false)),
+            (frame: 44, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\", checked: true)),
+            // A new comment in the graph would take the keys that follow.
+            (frame: 44, do: MoveTo(At(640, 300))),
+            (frame: 46, do: Tap(key: KeyC, with: [ShiftLeft])),
+            (frame: 50, do: Tap(key: F5)),
+            (frame: 54, do: AssertWidget(widget: \"toolbar/stop\", enabled: false)),
+            // New Scene, Open Scene, Project Settings, the first sample. It
+            // is open, so its tab comes to the front.
+            (frame: 55, do: Tap(key: Tab)),
+            (frame: 57, do: Tap(key: Tab)),
+            (frame: 59, do: Tap(key: Tab)),
+            (frame: 61, do: Tap(key: Tab)),
+            (frame: 63, do: Tap(key: Enter)),
+            (frame: 67, do: AssertWidget(widget: \"Start/New Scene\", exists: false)),
+            (frame: 67, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
+            (frame: 67, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("start-screen-keys", "70", Some(&steps));
+    }
+
+    /// The two palettes are never open together, and one that closed leaves
+    /// the keyboard to the editor.
+    #[test]
+    fn one_palette_at_a_time() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let steps = "(steps: [
+            (frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
+            (frame: 8, do: Click(widget: \"menu/File\")),
+            (frame: 13, do: Click(widget: \"menu/File/Open Scene…\")),
+            (frame: 18, do: AssertWidget(widget: \"open scene/search\")),
+            (frame: 19, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+            (frame: 23, do: AssertWidget(widget: \"open scene/search\", exists: false)),
+            (frame: 23, do: AssertWidget(widget: \"command palette/search\")),
+            (frame: 24, do: Type(\"Open Scene\")),
+            (frame: 26, do: Tap(key: Enter)),
+            (frame: 30, do: AssertWidget(widget: \"command palette/search\", exists: false)),
+            // Open already, with the selection it had.
+            (frame: 30, do: Type(\"locomotion_demo\")),
+            (frame: 33, do: Tap(key: Enter)),
+            (frame: 37, do: AssertWidget(widget: \"open scene/search\", exists: false)),
+            (frame: 37, do: AssertWidget(widget: \"dock/hierarchy/entities/Floor\", checked: true)),
+            (frame: 38, do: Tap(key: Delete)),
+            (frame: 43, do: AssertWidget(widget: \"dock/hierarchy/entities/Floor\", exists: false)),
+        ])";
+        dump("one-palette", "45", Some(steps));
+    }
+
     /// The popups of the default layout: a tab's menu, the play settings,
     /// the Hierarchy's rename field, the Inspector's Add Component menu and
     /// a colour picker.

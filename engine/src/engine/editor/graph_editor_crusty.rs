@@ -2965,7 +2965,9 @@ fn overlay_has_focus(ui: &Ui, state: &GraphEditorState) -> bool {
 /// shield the machine underneath, but must not count as "an open modal" for
 /// its own body — only things stacked above it do.
 fn overlay_has_focus_excl(ui: &Ui, state: &GraphEditorState, own_modal: Option<Id>) -> bool {
-    state.palette.is_some()
+    // A dialog of the editor over the whole window.
+    ui.ctx().modal_window_open()
+        || state.palette.is_some()
         || state.find.is_some()
         || state.editing.is_some()
         // The variables strip's two transient surfaces: the Get/Set choice and
@@ -3213,7 +3215,10 @@ fn draw_and_interact(
         exec,
         anim_flow.as_ref().map(|l| &l.segs),
     );
-    let hovered_wire = wire_under(&wires, ui.ctx().input.pointer_pos);
+    // A dialog over the editor takes the pointer from the whole canvas.
+    let behind_dialog = ui.ctx().modal_window_open();
+    let pointer = ui.ctx().input.pointer_pos.filter(|_| !behind_dialog);
+    let hovered_wire = wire_under(&wires, pointer);
     // Set when Alt+click removed a wire this frame, so nothing downstream
     // treats the same press as a reroute grab or a selection change.
     let mut alt_broke_wire = false;
@@ -3331,12 +3336,12 @@ fn draw_and_interact(
     );
 
     // Interactions.
-    let pointer_world = scope.pointer_world(ui);
+    let pointer_world = scope.pointer_world(ui).filter(|_| !behind_dialog);
     let pointer_screen = ui.ctx().input.pointer_pos;
     let pointer_down = ui.ctx().input.pointer_down;
-    let pointer_pressed = ui.ctx().input.pointer_pressed;
+    let pointer_pressed = ui.ctx().input.pointer_pressed && !behind_dialog;
     let released = ui.ctx().input.pointer_released;
-    let right_pressed = ui.ctx().input.right_pressed;
+    let right_pressed = ui.ctx().input.right_pressed && !behind_dialog;
     let mods = ui.ctx().input.modifiers;
     let shift = mods.contains(Modifiers::SHIFT);
     let alt = mods.contains(Modifiers::ALT);

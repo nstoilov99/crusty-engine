@@ -36,10 +36,9 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
+use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
-use rust_engine::engine::editor::start_screen_crusty::{
-    remember_scene, start_screen_panel, StartScreen,
-};
+use rust_engine::engine::editor::start_screen_crusty::{start_screen_panel, StartScreen};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -2117,9 +2116,11 @@ impl App {
     }
 
     /// The project's scenes, as what opens each.
-    fn scene_commands(&self) -> Vec<Command> {
-        let registry = &self.editor.scene.asset_browser.registry;
-        let paths = registry_paths(registry, AssetType::Scene, "scene");
+    fn scene_commands(&mut self) -> Vec<Command> {
+        let registry = &mut self.editor.scene.asset_browser.registry;
+        // One that was just saved is not in it yet.
+        let _ = registry.scan_directory();
+        let paths = registry_paths(registry, AssetType::Scene, None);
         let command = |path: String| {
             let action = EditorAction::OpenSceneFile(path.clone());
             Command::new(path.clone(), path, action)
@@ -2393,7 +2394,7 @@ impl App {
             HostInput::Key {
                 physical, pressed, ..
             } => {
-                let keycode = *physical;
+                let mut keycode = *physical;
 
                 if *pressed {
                     if keycode == Some(KeyCode::F12) {
@@ -2406,6 +2407,11 @@ impl App {
                                 "OFF"
                             }
                         );
+                    }
+
+                    // Not from behind a dialog or a palette.
+                    if self.dialog_has_keys() {
+                        keycode = None;
                     }
 
                     if keycode == Some(KeyCode::F5) {
@@ -3036,7 +3042,7 @@ impl App {
             }
             MenuAction::OpenScene => self.handle_editor_action(EditorAction::OpenScene),
             MenuAction::OpenSceneFile(path) => {
-                self.open_scene(&path);
+                self.handle_editor_action(EditorAction::OpenSceneFile(path));
             }
             MenuAction::OpenSample(sample) => {
                 let opened = self.open_scene(sample.scene);
@@ -3044,7 +3050,9 @@ impl App {
                     self.open_graph_document(graph.to_string());
                 }
             }
-            MenuAction::OpenStartScreen => self.open_start_screen(),
+            MenuAction::OpenStartScreen => {
+                self.handle_editor_action(EditorAction::OpenStartScreen);
+            }
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
             MenuAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
@@ -4317,13 +4325,19 @@ impl App {
                         palette_open: command_palette.open || scene_palette.open,
                     },
                 );
-                // Global palette hotkey — Ctrl+Shift+P opens the command palette.
+                // Panels read some keys by themselves.
+                let behind_dialog =
+                    ui.ctx().modal_window_open() || command_palette.open || scene_palette.open;
+                // Global palette hotkey — Ctrl+Shift+P opens the command palette,
+                // in place of the start screen or the list of scenes.
                 {
                     let input = &ui.ctx().input;
                     if input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
                         && input.key_pressed(CKey::Char('P'))
                     {
                         command_palette.open();
+                        scene_palette.close();
+                        *start_screen = None;
                     }
                 }
                 let toggled = keys_are_free
@@ -4444,7 +4458,7 @@ impl App {
                                         play_mode: current_play_mode,
                                         icons,
                                         world_object: world_object_info.as_ref(),
-                                        has_keys: key_owner == KeyOwner::Scene,
+                                        has_keys: !behind_dialog && key_owner == KeyOwner::Scene,
                                     },
                                 ),
                                 Some(EditorTab::Inspector) => inspector_panel(
@@ -4470,7 +4484,7 @@ impl App {
                                     AssetBrowserPanelCtx {
                                         panel: &mut *asset_browser,
                                         icons,
-                                        has_keys: key_owner == KeyOwner::Assets,
+                                        has_keys: !behind_dialog && key_owner == KeyOwner::Assets,
                                     },
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -5487,6 +5501,16 @@ impl App {
         if scene.inspector_panel.take_edited_scene() || hierarchy_edit {
             scene.command_history.mark_dirty();
         }
+    }
+
+    /// Whether a dialog, or a palette, is over the main window: a key is for
+    /// it, and not for what is behind it.
+    #[cfg(feature = "editor")]
+    fn dialog_has_keys(&self) -> bool {
+        let services = &self.editor.services;
+        services.command_palette.open
+            || services.scene_palette.open
+            || self.crusty_gui.context().modal_window_open()
     }
 
     /// Who gets the keys of the main window.
@@ -8513,8 +8537,8 @@ impl App {
 
         // Editor shortcuts — suppressed while a crusty text field owns the
         // keyboard (Ctrl+C in a text edit must not copy entities).
-        let start_screen = self.editor.ui.start_screen.is_some();
-        if self.play_mode() == PlayMode::Edit && !gui_result.wants_keyboard && !start_screen {
+        let editors = !gui_result.wants_keyboard && !self.dialog_has_keys();
+        if self.play_mode() == PlayMode::Edit && editors {
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
             if input_manager.is_winit_key_pressed(KeyCode::ControlLeft) {
@@ -9030,21 +9054,22 @@ fn drive_blend_space_previews(
 /// editor's Clip dropdown rows.
 #[cfg(feature = "editor")]
 fn anim_asset_paths(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
-    registry_paths(registry, AssetType::Animation, "anim")
+    registry_paths(registry, AssetType::Animation, Some("anim"))
 }
 
 /// Every `.mesh` in the registry: the Preview Mesh dropdown rows and the
 /// auto-pick candidates (ticket 08).
 #[cfg(feature = "editor")]
 fn mesh_asset_paths(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
-    registry_paths(registry, AssetType::Mesh, "mesh")
+    registry_paths(registry, AssetType::Mesh, Some("mesh"))
 }
 
+/// Content-relative paths of the assets of a type, of one extension if given.
 #[cfg(feature = "editor")]
 fn registry_paths(
     registry: &rust_engine::engine::editor::AssetRegistry,
     ty: AssetType,
-    ext: &str,
+    ext: Option<&str>,
 ) -> Vec<String> {
     let filter = rust_engine::engine::editor::AssetFilter {
         asset_types: Some(vec![ty]),
@@ -9054,8 +9079,8 @@ fn registry_paths(
     let mut paths: Vec<String> = registry
         .query(&filter)
         .into_iter()
-        .filter(|m| m.path.extension().and_then(|e| e.to_str()) == Some(ext))
-        .map(|m| asset_source::to_content_relative(&m.path.to_string_lossy()))
+        .filter(|m| ext.is_none() || m.path.extension().and_then(|e| e.to_str()) == ext)
+        .map(|m| m.path.to_string_lossy().replace('\\', "/"))
         .collect();
     paths.sort();
     paths

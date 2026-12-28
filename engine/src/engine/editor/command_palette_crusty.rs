@@ -59,6 +59,7 @@ pub fn command_palette_panel(
             |inner| {
                 inner.set_area(Some(area_id));
 
+                let query = palette.query.clone();
                 inner.name_next("search");
                 let out = TextEdit::new(&mut palette.query)
                     .hint(words.hint)
@@ -90,25 +91,29 @@ pub fn command_palette_panel(
 
                 inner.separator();
                 let list_h = ((matches.len() as f32) * ROW_H).clamp(ROW_H, MAX_LIST_H);
-                ScrollArea::new(list_h)
+                let mut list = ScrollArea::new(list_h)
                     .auto_shrink(false)
                     .inset(0.0)
-                    .spacing(0.0)
-                    .show(inner, |ui| {
-                        if matches.is_empty() {
-                            let dim = ui.style().palette.text_secondary;
-                            crusty_gui::widgets::Label::new(words.none)
-                                .color(dim)
-                                .show(ui);
+                    .spacing(0.0);
+                if palette.query != query || out.nav_down || out.nav_up {
+                    let top = palette.selected as f32 * ROW_H;
+                    list = list.reveal(top, top + ROW_H);
+                }
+                list.show(inner, |ui| {
+                    if matches.is_empty() {
+                        let dim = ui.style().palette.text_secondary;
+                        crusty_gui::widgets::Label::new(words.none)
+                            .color(dim)
+                            .show(ui);
+                    }
+                    for (index, command) in matches.iter().enumerate() {
+                        if command_row(ui, index == palette.selected, command.label.as_str()) {
+                            palette.selected = index;
+                            selected_action = Some(command.action.clone());
+                            should_close = true;
                         }
-                        for (index, command) in matches.iter().enumerate() {
-                            if command_row(ui, index == palette.selected, command.label.as_str()) {
-                                palette.selected = index;
-                                selected_action = Some(command.action.clone());
-                                should_close = true;
-                            }
-                        }
-                    });
+                    }
+                });
 
                 inner.separator();
                 let hint = format!(
@@ -162,6 +167,10 @@ pub fn command_palette_panel(
 
     if should_close {
         palette.close();
+    }
+    if selected_action.is_some() {
+        // The search field is gone, so the keys are the editor's again.
+        ui.ctx_mut().clear_focus();
     }
     selected_action
 }

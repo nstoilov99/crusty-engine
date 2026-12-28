@@ -1,21 +1,17 @@
 //! The start screen: a new scene, the scenes used last, and the samples. It
 //! opens over the editor at start-up and from Help.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
 use crusty_gui::context::{Direction, Ui, UiOptions};
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::Painter;
 use crusty_gui::response::Response;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, Checkbox, Label, Window};
-use serde::{Deserialize, Serialize};
 
 use super::menu_bar::MenuAction;
+use super::recent_scenes::{now, RecentScene};
 
-/// Scenes remembered, and shown: as many as fit beside the samples.
-const RECENT: usize = 6;
 const WIDTH: f32 = 680.0;
 const LEFT_W: f32 = 210.0;
 const GAP: f32 = 24.0;
@@ -25,28 +21,6 @@ const RECENT_H: f32 = 44.0;
 const TITLE_H: f32 = 26.0;
 /// Font size of a section's title.
 const SECTION: f32 = 14.0;
-
-/// A scene the user opened or saved.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RecentScene {
-    /// Content-relative.
-    pub path: String,
-    /// Seconds since 1970.
-    pub used: u64,
-}
-
-/// Put the scene at `path` first in `recent`.
-pub fn remember_scene(recent: &mut Vec<RecentScene>, path: &str) {
-    recent.retain(|scene| scene.path != path);
-    let path = path.to_string();
-    recent.insert(0, RecentScene { path, used: now() });
-    recent.truncate(RECENT);
-}
-
-fn now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.unwrap_or(Duration::ZERO).as_secs()
-}
 
 /// Something that comes with the engine to look at.
 #[derive(Debug, PartialEq)]
@@ -90,7 +64,9 @@ impl StartScreen {
     /// Lists only what `exists` says is there.
     pub fn new(project: &str, recent: &[RecentScene], exists: impl Fn(&str) -> bool) -> Self {
         let recent = recent.iter().filter(|scene| exists(&scene.path));
-        let samples = SAMPLES.iter().filter(|sample| exists(sample.scene));
+        let samples = SAMPLES
+            .iter()
+            .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
             project: project.to_string(),
             recent: recent.cloned().collect(),
@@ -133,6 +109,8 @@ pub fn start_screen_panel(
         });
     if !open || action != MenuAction::None {
         *screen = None;
+        // What had the keyboard here is gone.
+        ui.ctx_mut().clear_focus();
     }
     action
 }
@@ -170,24 +148,19 @@ fn start_column(ui: &mut Ui, screen: &StartScreen, action: &mut MenuAction) {
     }
     ui.add_space(12.0);
     title(ui, "Samples", SECTION);
-    let size = ui.style().fonts.body;
+    let style = ui.style();
+    let (size, link) = (style.fonts.body, style.palette.accent_active);
     for sample in &screen.samples {
-        let row = row(
-            ui,
-            "samples",
-            sample.name,
-            SAMPLE_H,
-            |painter, rect, text| {
-                let y = rect.center().y - size * 0.625;
-                painter.text(
-                    Pos2::new(rect.min.x + 8.0, y),
-                    sample.name,
-                    size,
-                    text,
-                    None,
-                );
-            },
-        );
+        let row = row(ui, "samples", sample.name, SAMPLE_H, |painter, rect| {
+            let y = rect.center().y - size * 0.625;
+            painter.text(
+                Pos2::new(rect.min.x + 8.0, y),
+                sample.name,
+                size,
+                link,
+                None,
+            );
+        });
         if row.hovered {
             show_tooltip_for(ui, row.rect, sample.about);
         }
@@ -200,7 +173,7 @@ fn start_column(ui: &mut Ui, screen: &StartScreen, action: &mut MenuAction) {
 fn recent_column(ui: &mut Ui, recent: &[RecentScene], action: &mut MenuAction) {
     title(ui, "Recent scenes", SECTION);
     let style = ui.style();
-    let dim = style.palette.text_secondary;
+    let (text, dim) = (style.palette.text, style.palette.text_secondary);
     if recent.is_empty() {
         Label::new("Scenes you open or save are listed here.")
             .color(dim)
@@ -210,27 +183,21 @@ fn recent_column(ui: &mut Ui, recent: &[RecentScene], action: &mut MenuAction) {
     let now = now();
     for scene in recent {
         let when = ago(now.saturating_sub(scene.used));
-        let row = row(
-            ui,
-            "recent",
-            &scene.path,
-            RECENT_H,
-            |painter, rect, text| {
-                let [x, right] = [rect.min.x + 8.0, rect.max.x - 8.0];
-                let when_w = painter.measure_text(&when, small, None).x;
-                let y = rect.min.y + 6.0;
-                painter.text(Pos2::new(right - when_w, y + 1.0), &when, small, dim, None);
-                let name = painter.elide(
-                    scene_name(&scene.path),
-                    body,
-                    right - when_w - 8.0 - x,
-                    Elide::End,
-                );
-                painter.text(Pos2::new(x, y), &name, body, text, None);
-                let path = painter.elide(&scene.path, small, right - x, Elide::Start);
-                painter.text(Pos2::new(x, y + 18.0), &path, small, dim, None);
-            },
-        );
+        let row = row(ui, "recent", &scene.path, RECENT_H, |painter, rect| {
+            let [x, right] = [rect.min.x + 8.0, rect.max.x - 8.0];
+            let when_w = painter.measure_text(&when, small, None).x;
+            let y = rect.min.y + 6.0;
+            painter.text(Pos2::new(right - when_w, y + 1.0), &when, small, dim, None);
+            let name = painter.elide(
+                scene_name(&scene.path),
+                body,
+                right - when_w - 8.0 - x,
+                Elide::End,
+            );
+            painter.text(Pos2::new(x, y), &name, body, text, None);
+            let path = painter.elide(&scene.path, small, right - x, Elide::Start);
+            painter.text(Pos2::new(x, y + 18.0), &path, small, dim, None);
+        });
         if row.clicked {
             *action = MenuAction::OpenSceneFile(scene.path.clone());
         }
@@ -247,25 +214,29 @@ fn title(ui: &mut Ui, text: &str, size: f32) {
     painter.text(at, &text, size, style.palette.text, None);
 }
 
-/// A row to click, as `list/name`. `paint` gets its rectangle and text colour.
+/// A row to click or to reach with Tab, as `list/name`.
 fn row(
     ui: &mut Ui,
     list: &str,
     name: &str,
     height: f32,
-    paint: impl FnOnce(&mut Painter<'_>, Rect, Color),
+    paint: impl FnOnce(&mut Painter<'_>, Rect),
 ) -> Response {
     let style = ui.style();
     let rect = ui.allocate(Vec2::new(ui.available().width(), height));
     ui.named(list, |ui| {
         let id = ui.alloc_id(name);
-        let row = ui.interact(id, rect);
+        let (row, focused) = ui.interact_focusable(id, rect);
         ui.record(id, WidgetKind::Button, name, rect);
         let mut painter = ui.painter();
         if row.hovered {
             painter.rect_filled(rect, style.rounding.small, style.palette.hover);
         }
-        paint(&mut painter, rect, style.palette.text);
+        if focused {
+            let (rounding, width) = (style.rounding.small, style.metrics.border);
+            painter.rect_stroke(rect, rounding, width, style.palette.focus_ring);
+        }
+        paint(&mut painter, rect);
         row
     })
 }
@@ -290,24 +261,8 @@ fn ago(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::recent_scenes::remember_scene;
     use super::*;
-
-    #[test]
-    fn the_scene_used_last_comes_first_and_only_once() {
-        let mut recent = Vec::new();
-        for path in ["a", "b", "c", "a"] {
-            remember_scene(&mut recent, path);
-        }
-        let paths = |recent: &[RecentScene]| -> Vec<String> {
-            recent.iter().map(|scene| scene.path.clone()).collect()
-        };
-        assert_eq!(paths(&recent), ["a", "c", "b"]);
-        for n in 0..RECENT {
-            remember_scene(&mut recent, &n.to_string());
-        }
-        assert_eq!(recent.len(), RECENT);
-        assert!(!paths(&recent).contains(&"a".to_string()));
-    }
 
     #[test]
     fn it_lists_what_is_there() {
@@ -315,11 +270,14 @@ mod tests {
         let mut recent = Vec::new();
         remember_scene(&mut recent, "scenes/demo.scene");
         remember_scene(&mut recent, "scenes/no_such.scene");
+        remember_scene(&mut recent, r"scenes\demo.scene");
         let screen = StartScreen::new("p", &recent, exists);
-        assert_eq!(screen.recent, recent[1..]);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(screen.recent, recent[..1]);
         assert_eq!(screen.samples.len(), SAMPLES.len());
-        let mut graphs = SAMPLES.iter().filter_map(|sample| sample.graph);
-        assert!(graphs.all(exists));
+        let without_graphs = StartScreen::new("p", &[], |path| path.ends_with(".scene"));
+        assert!(without_graphs.samples.iter().all(|s| s.graph.is_none()));
+        assert!(without_graphs.samples.len() < SAMPLES.len());
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub struct ScrollArea {
     stick_to_bottom: bool,
     inset: f32,
     spacing: Option<f32>,
+    reveal: Option<(f32, f32)>,
 }
 
 impl ScrollArea {
@@ -22,6 +23,7 @@ impl ScrollArea {
             stick_to_bottom: false,
             inset: 8.0,
             spacing: None,
+            reveal: None,
         }
     }
 
@@ -29,6 +31,14 @@ impl ScrollArea {
     /// `spacing.item`). Set to 0 for contiguous rows (tree views, lists).
     pub fn spacing(mut self, v: f32) -> Self {
         self.spacing = Some(v);
+        self
+    }
+
+    /// Scroll as little as needed to show the content from `top` to `bottom`.
+    /// For the frame in which a key moved the selection there; on every frame
+    /// it would hold the wheel back.
+    pub fn reveal(mut self, top: f32, bottom: f32) -> Self {
+        self.reveal = Some((top, bottom));
         self
     }
 
@@ -142,6 +152,13 @@ impl ScrollArea {
             if wheel != 0.0 {
                 new_offset = (new_offset - wheel * 30.0).clamp(0.0, max_offset);
             }
+        }
+
+        if let Some((top, bottom)) = self.reveal {
+            new_offset = new_offset
+                .max(bottom - outer_rect.height())
+                .min(top)
+                .clamp(0.0, max_offset);
         }
 
         // Render scrollbar if there's overflow.

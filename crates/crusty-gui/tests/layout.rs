@@ -11,7 +11,8 @@ mod common;
 use std::cell::Cell;
 
 use crusty_gui::context::Ui;
-use crusty_gui::math::Rect;
+use crusty_gui::math::{Rect, Vec2};
+use crusty_gui::widgets::ScrollArea;
 
 #[test]
 fn vertical_stacking_with_uniform_spacing() {
@@ -117,4 +118,44 @@ fn layout_is_stable_across_frames() {
     }
     let last = rects.get();
     assert_eq!(first, last, "rects must not drift across identical frames");
+}
+
+/// A list whose selection is moved with the keys scrolls just enough to show
+/// it, and leaves the wheel alone afterwards.
+#[test]
+fn a_scroll_area_reveals_a_row() {
+    const ROW: f32 = 20.0;
+    let mut h = harness_or_skip!([300, 200]);
+    let top = Cell::new(0.0f32);
+    let show = |h: &mut common::Harness, reveal: Option<usize>| {
+        // The offset it changes is drawn a frame later.
+        for reveal in [reveal, None] {
+            h.frame(Vec::new(), |ui| {
+                let mut area = ScrollArea::new(100.0).spacing(0.0).auto_shrink(false);
+                if let Some(row) = reveal {
+                    area = area.reveal(row as f32 * ROW, (row + 1) as f32 * ROW);
+                }
+                let start = ui.cursor().y;
+                area.show(ui, |ui| {
+                    top.set(start - ui.cursor().y);
+                    for _ in 0..20 {
+                        ui.allocate(Vec2::new(50.0, ROW));
+                    }
+                });
+            });
+        }
+        top.get()
+    };
+    let steps = [
+        (None, 0.0),
+        (Some(4), 0.0),
+        (Some(5), 20.0),
+        (Some(3), 20.0),
+        (Some(0), 0.0),
+        (Some(19), 300.0),
+        (None, 300.0),
+    ];
+    for (reveal, offset) in steps {
+        assert_eq!(show(&mut h, reveal), offset, "{reveal:?}");
+    }
 }
