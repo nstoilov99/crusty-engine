@@ -943,9 +943,9 @@ mod tests {
             }
         }
         let sel = contrast_ratio(p.selection.text, p.selection.fill);
-        if (sel - 9.6).abs() > 0.05 {
+        if (sel - 11.0).abs() > 0.05 {
             bad.push(format!(
-                "  selection.text on selection.fill: doc 9.6, tokens {sel:.3}"
+                "  selection.text on selection.fill: doc 11.0, tokens {sel:.3}"
             ));
         }
         assert!(

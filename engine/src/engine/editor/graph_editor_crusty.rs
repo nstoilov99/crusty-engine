@@ -7743,7 +7743,7 @@ fn instance_picker(
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
         if is_bound {
-            p.selected_row(row, Rounding::ZERO, &st);
+            p.selected_row(row, Rounding::ZERO, st);
         } else if resp.hovered {
             p.rect_filled(row, Rounding::ZERO, st.palette.hover);
         }
@@ -8344,7 +8344,7 @@ fn anim_preview_picker(
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
         if is_bound {
-            p.selected_row(row, Rounding::ZERO, &st);
+            p.selected_row(row, Rounding::ZERO, st);
         } else if resp.hovered {
             p.rect_filled(row, Rounding::ZERO, st.palette.hover);
         }
@@ -9435,7 +9435,7 @@ fn var_row(
         Pos2::new(rect.max.x, rect.min.y + st.metrics.row_height),
     );
     if selected {
-        p.selected_row(rect, st.rounding.small, &st);
+        p.selected_row(rect, st.rounding.small, st);
     } else if mismatch.is_some() {
         // A problem state is visible at rest: the faintest possible wash, so
         // the row reads as flagged without competing with selection.

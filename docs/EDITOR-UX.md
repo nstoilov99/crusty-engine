@@ -63,7 +63,7 @@ when you start work on a surface.
 | Content browser | Folder tree, thumbnails and a type filter exist | M18 |
 | Outliner | Not checked | M18 |
 | Viewport and gizmos | Tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18 |
-| Start screen | Two templates, Open Scene, project settings, the last six scenes and three samples; also under Help. A scene's picture is the viewport when it was last saved, in `.thumbnails/` | none |
+| Start screen | Two templates, Open Scene, project settings, the last eight scenes and three samples; also under Help. A scene's picture is the viewport when it was last saved, in `.thumbnails/` | none |
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
 | Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | M18 |
 | Prefab composition | Basic prefabs; an instance keeps no link to its source | M18 |

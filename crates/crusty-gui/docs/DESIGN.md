@@ -23,7 +23,7 @@ elements should be countable on one hand — typically: the active tool, the ena
 toggle(s), the active tab underline. If a screen feels like it needs more accent, it needs
 better layout instead.
 
-- DO: 2px active-tab top edge; the mark of a selected row, segment or tool (see Selection); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill; live profiler chips; the fill of the
+- DO: 2px active-tab top edge, of the open document and of the panel with the focus (`stroke_strong` in the others); the mark of a selected row, segment or tool (see Selection); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill (a `quiet` slider, for how something is shown, has none); live profiler chips; the fill of the
   one primary button of a view (Save in a dialog).
 - DON'T: the fill of a selected thing, menu hover, panel headers, filter chips at rest, window frame, scrollbars.
 
@@ -34,8 +34,11 @@ better layout instead.
   - a row (list, tree, sidebar, palette): a 2px line down its left edge — `Painter::selected_row`
   - one of several labels, or a labelled button that is on: a 2px line under the label —
     `Painter::selected_segment`
-  - an icon button that is on: the icon itself, no line
-  - an asset card: a 1px border, since the thumbnail hides the fill
+  - an icon button that is on: the icon itself, no line; the line if the icon has colours of
+    its own
+  - an asset card: the fill of its caption, and the line at its bottom —
+    `Painter::selection_line`
+  - a status bar chip whose panel can be seen: the fill alone, the tab above it has the line
 - Applies to: hierarchy rows, asset tiles, dropdown current value, mode-selector current mode,
   command-palette highlighted row.
 - Pointer hover is always the *neutral* `hover` surface. Selected ≠ hovered — different colors,
@@ -93,7 +96,7 @@ R-reset buttons are standard buttons, one per row.
 
 ## Asset tiles
 
-- Thumbnail area never tints — selection wraps it (`selection.fill` card + `focus_ring` border).
+- Thumbnail area never tints — selection wraps it (`selection.fill` caption + accent line at the bottom).
 - 2px bottom type edge in the asset's `type_colors` entry + small mono type label.
 - One tooltip, single instance, structured: name / type · size / mono path. Tooltips never stack.
 

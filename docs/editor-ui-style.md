@@ -48,7 +48,7 @@ it is without a label. It has to read at **16 px**; judge it there first.
 | Folder, light, warning | `#FFC546` `#E89727` |
 | Mesh, sound | `#57DDCA` |
 | Material, particle stars | `#B99AFF` `#845ADF` |
-| Animation, particles | `#F486BC` |
+| Animation, particles, characters | `#F486BC` |
 | X axis, stop, error | `#FF646F` |
 
 The tests in `engine/src/engine/editor/icons.rs` read this table. They fail on another canvas, a

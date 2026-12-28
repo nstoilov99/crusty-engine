@@ -32,7 +32,11 @@ pub fn command_palette_panel(
 
     let style = ui.style();
     let screen = ui.ctx().screen_rect();
-    let origin = Pos2::new(screen.center().x - WIDTH * 0.5, screen.height() * 0.18);
+    // Whole points keep its lines sharp.
+    let origin = Pos2::new(
+        (screen.center().x - WIDTH * 0.5).round(),
+        (screen.height() * 0.18).round(),
+    );
 
     let mut selected_action = None;
     let mut should_close = false;
