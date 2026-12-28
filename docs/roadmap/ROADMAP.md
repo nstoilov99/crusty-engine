@@ -789,8 +789,8 @@ two sides, by script.
 **Goal:** no crash and no publish loses a player or doubles one.
 
 **Scope:**
-- `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`, by decisions 1
-  to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp, mana, global
+- `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`,
+  by decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp, mana, global
   and other cooldowns, `epoch`, the last applied input, and how many times the player was handed
   over. It travels as one value with a version, so that a later field (an inventory) does not
   change the outbox table. A cast ends with the handoff. The dead are not handed over.

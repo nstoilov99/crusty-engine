@@ -27,21 +27,21 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    client left. Rejected: a timer in the old zone that rolls back. The call may still arrive after
    it, and then there are two players.
 2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
-   call is gone, and asks the other zone by transfer id. Only the answer that the id is unknown
-   rolls back; after any other error it asks again. So the new zone keeps the ids it admitted in a
-   table `admitted`. The message of decision 3 names the oldest transfer that is still open, and
-   only ids from before it are deleted, however long that takes. The new zone refuses anybody
-   whose player or `transit` row it still has. A result or an answer acts on its own transfer
-   only.
+   call is gone, and asks the other zone by transfer id, unless its last question about it still
+   waits. Only the answer that the id is unknown rolls back; after any other error it asks again.
+   So the new zone keeps the ids it admitted in a table `admitted`. The message of decision 3
+   names the oldest transfer that is still open, and only ids from before it are deleted, however
+   long that takes. The new zone refuses anybody whose player or `transit` row it still has. A
+   result or an answer acts on its own transfer only.
 3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
    than 2 s, so a player is never moved long after the fact. Each second a zone tells its
-   neighbours how many players it has, unless its last such call still waits. If the last one that
-   was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 3 m
-   outside, a metre before the line where players are handed over: the `border` table shows it,
-   and the shared movement code stops the player there on both sides. No handoff starts across a
-   closed border. Whoever is already beyond the wall is not pulled back, but gets no further than
-   the line of the handoff. After a rollback at an open border the player walks on and is not
-   offered again for 1 s.
+   neighbours how many players it has, through an outbox of its own so that handoffs do not hold
+   it up, and unless its last such call still waits. If the last one that was answered was sent
+   more than 2 s ago, the border is closed. A closed border is a wall 3 m outside, a metre before
+   the line where players are handed over: the `border` table shows it, and the shared movement
+   code stops the player there on both sides. No handoff starts across a closed border. Whoever is
+   already beyond the wall is not pulled back, but gets no further than the line of the handoff.
+   After a rollback at an open border the player walks on and is not offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
    `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them
    are applied, past the usual limit of 8. What is lost beyond 40 counts as position error. The
