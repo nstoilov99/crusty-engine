@@ -86,11 +86,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let args = [format!("\"0x{receiver}\""), BURST.to_string()];
     server.call("idc-sender", "send_burst", &args)?;
     wait_for(CALLS.len() + BURST)?;
-    // The refused call left no row at the receiver.
     let arrived = server.rows("idc-receiver", "SELECT id, text, at_micros FROM received")?;
-    let arrived = burst(arrived, CALLS.len() - 1);
+    let arrived = burst(arrived, received.len());
     let answered = server.rows("idc-sender", "SELECT id, text, error FROM result_log")?;
-    let answered = burst(answered, CALLS.len());
+    let answered = burst(answered, results.len());
     server.stop()?;
 
     let mut passed = true;

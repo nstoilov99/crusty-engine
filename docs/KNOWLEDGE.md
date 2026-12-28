@@ -1783,8 +1783,8 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
 - **After a start of the server a database sleeps until somebody contacts it,** and its
   calls wait with it.
 - **Publishing a changed module:** with a reducer added the connections stayed, and calls were
-  held up for about 0.1 s at most. With a column added it took 0.6 s, disconnected the clients of that
-  database only and kept the rows. The database itself stays open; only a start of the server
+  held up for 32 ms at most on 2.16.3; on 2.19.0 once 35 ms and once 112 ms. With a column added
+  it took 0.6 s, disconnected the clients of that database only and kept the rows. The database itself stays open; only a start of the server
   reads it from disk.
 - Databases can call each other only on one server or cluster.
 - A module can call a copy of itself: tried with one module in two databases.
