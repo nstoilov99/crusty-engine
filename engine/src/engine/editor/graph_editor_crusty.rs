@@ -9221,8 +9221,11 @@ pub(super) fn variables_panel(
     let mut drop_target: Option<VarDropTarget> = None;
 
     // ── Header ───────────────────────────────────────────────────────────
-    let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), head_h));
-    {
+    // Docked, the tab above says "Variables" already: the filter is the first
+    // row, with the `+` beside it.
+    let header_h = if docked { 0.0 } else { head_h };
+    let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
+    if !docked {
         let mut p = ui.painter();
         p.rect_filled(header, Rounding::ZERO, st.palette.header);
         p.line_segment(
@@ -9267,7 +9270,10 @@ pub(super) fn variables_panel(
     // The `+` is a menu: a variable is one thing to add, a group is the other,
     // and a group is only ever a label on a declaration — so it needs one.
     let plus = Rect::from_min_size(
-        Pos2::new(header.max.x - head_h - pad * 0.25, header.min.y),
+        Pos2::new(
+            header.max.x - head_h - pad * 0.25,
+            header.min.y + if docked { pad * 0.5 } else { 0.0 },
+        ),
         Vec2::splat(head_h),
     );
     let mut want_group = false;
@@ -9321,7 +9327,10 @@ pub(super) fn variables_panel(
     }
     let field = Rect::from_min_size(
         Pos2::new(filter_row.min.x + pad * 0.5, filter_row.min.y + pad * 0.5),
-        Vec2::new(rect.width() - pad, head_h),
+        Vec2::new(
+            rect.width() - pad - if docked { head_h } else { 0.0 },
+            head_h,
+        ),
     );
     let mut filter_cleared = false;
     ui.run_at(
@@ -12820,7 +12829,7 @@ fn draw_nodes(
                 ));
                 r * 2.0 + m.label_gap * zoom
             } else if errored || g.missing || g.warned {
-                let r = m.pin_r * zoom * 0.8;
+                let r = m.pin_r * zoom * 1.15;
                 let c = Pos2::new(
                     srect.min.x + m.pad_x * zoom + r,
                     srect.min.y + m.header_h * zoom * 0.5,
@@ -12834,13 +12843,17 @@ fn draw_nodes(
                     status.warning.with_alpha(WARN_DIM)
                 };
                 p.circle_filled(c, r, col);
-                p.text(
-                    Pos2::new(c.x - title_px * 0.16, c.y - title_px * 0.52),
-                    "!",
-                    title_px * 0.9,
-                    st.palette.elevated,
-                    None,
-                );
+                // Drawn, not typed: a letter this small is a smudge, and it is
+                // never quite in the middle.
+                let (w, h) = (r * 0.3, r * 1.1);
+                let mark = |y0: f32, y1: f32| {
+                    Rect::from_min_max(
+                        Pos2::new(c.x - w * 0.5, c.y + y0 * h),
+                        Pos2::new(c.x + w * 0.5, c.y + y1 * h),
+                    )
+                };
+                p.rect_filled(mark(-0.5, 0.15), Rounding::ZERO, Color::WHITE);
+                p.rect_filled(mark(0.3, 0.55), Rounding::ZERO, Color::WHITE);
                 r * 2.0 + m.label_gap * zoom
             } else {
                 0.0
