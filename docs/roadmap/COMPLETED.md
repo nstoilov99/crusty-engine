@@ -4957,7 +4957,7 @@ bytes more: the buffers for the lights.
 ---
 
 ### M15.4 Clusters
-**Status:** ✅ **Complete** (2026-12-28), in [#@@PR@@](https://github.com/nstoilov99/crusty-engine/pull/@@PR@@).
+**Status:** ✅ **Complete** (2026-12-28), in [#86](https://github.com/nstoilov99/crusty-engine/pull/86).
 
 **Goal:** the cost of a pixel depends on the lights that reach it, not on those in the scene.
 
@@ -4987,7 +4987,7 @@ bytes more: the buffers for the lights.
 | At most 64 lights in any cluster | ✅ 61, as a limit in the scenario |
 | Every light that a pixel of `bench_lights` gets is in its cluster | ✅ Checked in the scenario itself, on every captured frame |
 | Equal to the loop: no light, camera inside a light, a light across the near plane, 65 lights in a cluster, a jitter, a size that the tiles do not divide | ✅ Test, equal to the last bit; also with 1,024 lights |
-| Tier 2 on the RTX 5080, at most 1.5 ms | In #@@PR@@ |
+| Tier 2 on the RTX 5080, at most 1.5 ms | In #86 |
 
 On lavapipe the lighting pass of `bench_lights` takes 8.7 ms instead of 88 ms.
 
