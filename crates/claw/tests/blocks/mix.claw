@@ -32,6 +32,9 @@ component Mix {
     }
 
     void Update(float dt) {
+        // Which of two zeros it was shows here.
+        if (n == 5) Position.X = 1.0 / Max(Position.X, v.X);
+        if (n == 6) Position.X = 1.0 / Min(Position.X, v.X);
         if (left == 7) { left = 2; return; }
         if (left < -2) Fail($"empty at {left}");
         if (left == -2) Print($"{a} {on}");
