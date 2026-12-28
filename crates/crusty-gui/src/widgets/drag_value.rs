@@ -213,7 +213,7 @@ impl<'a> DragValue<'a> {
         let pointer_down = ui.ctx().input.pointer_down;
 
         // Spinbox caps claim the field's ends; scrub/edit own the middle.
-        let cap_w = if self.caps_step.is_some() {
+        let cap_w = if self.caps_step.is_some() && !style.slot_fields {
             22.0f32.min(rect.width() * 0.3)
         } else {
             0.0
