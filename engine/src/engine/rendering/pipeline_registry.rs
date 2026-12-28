@@ -47,9 +47,8 @@ impl ShaderSources {
 
     fn check_fixed(&self) -> Result<(), super::shader_compiler::ShaderError> {
         for (path, built) in &self.fixed {
-            // One that is not there is the compiler's to report.
             let now = std::fs::read_to_string(path);
-            if now.is_ok_and(|now| !now.lines().eq(built.lines())) {
+            if !now.is_ok_and(|now| now.lines().eq(built.lines())) {
                 return Err(super::shader_compiler::ShaderError {
                     path: path.clone(),
                     line: None,
