@@ -335,8 +335,12 @@ impl ComboBox {
             };
 
             // Remembered for the frame in which the list is gone.
-            let inside = ui.ctx().memory.focusable_in(popup_area_id);
-            ui.ctx_mut().memory.data_insert(focus_id, inside);
+            let memory = &mut ui.ctx_mut().memory;
+            let before = memory.data_remove::<Vec<Id>>(focus_id).unwrap_or_default();
+            let mut inside = memory.focusable_in(popup_area_id);
+            // A row that a click took away still has the keyboard.
+            inside.extend(memory.focused_widget.filter(|id| before.contains(id)));
+            memory.data_insert(focus_id, inside);
 
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
 

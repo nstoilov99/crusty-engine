@@ -82,6 +82,7 @@ pub struct GraphLists {
     /// The bones of every `.mesh` and `.anim` read so far; none for a file
     /// without, or one that could not be read.
     read: HashMap<String, FileBones>,
+    rewritten: Vec<String>,
     looked: Option<Instant>,
 }
 
@@ -99,17 +100,16 @@ struct Source<'a> {
 }
 
 impl GraphLists {
-    /// Put the lists on the open graphs. Called once a frame. `true` when a
-    /// file they are made of was written again.
+    /// Put the lists on the open graphs. Called once a frame.
     pub fn give(
         &mut self,
         graphs: &mut HashMap<String, GraphEditorState>,
         icons: &HashMap<String, TextureId>,
         registry: &AssetRegistry,
-    ) -> bool {
+    ) {
         if graphs.is_empty() {
             *self = Self::default();
-            return false;
+            return;
         }
         let assets_changed = self.listed != Some(registry.revision());
         if assets_changed || self.library.icons.len() != icons.len() {
@@ -125,16 +125,20 @@ impl GraphLists {
             written: &|file| root.join(file).metadata().ok()?.modified().ok(),
         };
         // A file that is written again tells nobody.
-        let mut rewritten = false;
         if self.looked.is_none_or(|at| at.elapsed() > LOOK_AGAIN) {
             self.looked = Some(Instant::now());
-            rewritten = self.forget_rewritten(&source);
+            self.forget_rewritten(&source);
         }
         self.graphs.retain(|path, _| graphs.contains_key(path));
         for state in graphs.values_mut() {
             self.give_to(state, &source);
         }
-        rewritten
+    }
+
+    /// The files the lists are made of that were written again since the last
+    /// call. For the host, which has the same files on the GPU and on screen.
+    pub fn take_rewritten(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.rewritten)
     }
 
     /// Find the skeletons again: a graph or a blend space, which another graph
@@ -167,15 +171,14 @@ impl GraphLists {
         self.graphs.clear();
     }
 
-    fn forget_rewritten(&mut self, source: &Source) -> bool {
-        let before = self.read.len();
-        self.read
-            .retain(|file, seen| (source.written)(file) == seen.written);
-        let rewritten = self.read.len() != before;
-        if rewritten {
+    fn forget_rewritten(&mut self, source: &Source) {
+        let is_old = |file: &String, seen: &mut FileBones| (source.written)(file) != seen.written;
+        let old = self.read.extract_if(is_old).map(|(file, _)| file);
+        let before = self.rewritten.len();
+        self.rewritten.extend(old);
+        if self.rewritten.len() != before {
             self.graphs.clear();
         }
-        rewritten
     }
 
     fn give_to(&mut self, state: &mut GraphEditorState, source: &Source) {
@@ -987,10 +990,9 @@ mod tests {
         assert_eq!(files.give(&mut lists, &mut state), ["wheel"]);
         files.put("run.anim", 1, &["leg"]);
         assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg"]);
-        assert!(!lists.forget_rewritten(&files.source(&|f| files.written(f))));
+        // The host is told, which shows the files too.
+        assert_eq!(lists.take_rewritten(), ["run.anim"]);
         files.put("c.mesh", 2, &["hips", "leg", "foot"]);
-        // The Preview is told, which reads the files for itself.
-        assert!(lists.forget_rewritten(&files.source(&|f| files.written(f))));
         assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg", "foot"]);
     }
 

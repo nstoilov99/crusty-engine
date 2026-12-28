@@ -642,6 +642,14 @@ impl Keymap {
         out
     }
 
+    /// Take the presses that [`dispatch`](Self::dispatch) gave `action` for in
+    /// `ctx` out of `input`, so that nothing drawn later acts on them too.
+    pub fn consume(&self, input: &mut InputState, ctx: Context, action: Action) {
+        input
+            .key_presses
+            .retain(|kp| self.resolve(Chord::new(kp.key, kp.modifiers), ctx) != Some(action));
+    }
+
     /// True when `action` was pressed this frame. Its presses are taken out of
     /// `input`, so that no widget acts on the same key, and holding the key
     /// down counts once.
@@ -1731,6 +1739,25 @@ mod tests {
             );
             assert!(input.key_presses.is_empty());
         }
+    }
+
+    /// A window dispatches for the tab first and for the canvas in it later.
+    #[test]
+    fn a_consumed_press_is_not_dispatched_again() {
+        use crusty_gui::context::KeyPress;
+        let km = Keymap::default();
+        let press = |action| {
+            let chord = km.chords_for(action)[0];
+            KeyPress {
+                key: chord.key,
+                modifiers: chord.mods,
+                repeat: false,
+            }
+        };
+        let mut input = InputState::default();
+        input.key_presses = vec![press(Action::TOGGLE_VARIABLES), press(Action::FIND)];
+        km.consume(&mut input, Context::GraphTab, Action::TOGGLE_VARIABLES);
+        assert_eq!(km.dispatch(&input, Context::Canvas), [Action::FIND]);
     }
 
     /// `take_press` keeps to `dispatch`'s rules: an `Unimplemented` action and

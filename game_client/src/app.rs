@@ -2263,7 +2263,76 @@ impl App {
         self.material_errors = errors;
     }
 
+    /// The model at `path` was loaded again: whatever shows it takes its new
+    /// place on the GPU, and its skeleton, which may be another one.
+    fn model_replaced(&mut self, path: &str, new_indices: &[usize]) {
+        use rust_engine::engine::animation::graph::AnimGraphRuntime;
+        use rust_engine::engine::animation::SkeletonInstance;
+        use rust_engine::engine::ecs::components::MeshRenderer;
+        let world = self.core.game_world.hecs_mut();
+        let mut shown = Vec::new();
+        for (entity, mesh_renderer) in world.query_mut::<&mut MeshRenderer>() {
+            if mesh_renderer.mesh_path == path {
+                if let Some(&first) = new_indices.first() {
+                    mesh_renderer.mesh_index = first;
+                }
+                shown.push(entity);
+            }
+        }
+        for entity in shown {
+            // The animation system makes both again, from the new file. An
+            // entity that is not animated has neither.
+            let _ = world.remove_one::<SkeletonInstance>(entity);
+            let _ = world.remove_one::<AnimGraphRuntime>(entity);
+        }
+        #[cfg(feature = "editor")]
+        {
+            let scene = &mut self.editor.scene;
+            for preview in scene.anim_previews.values_mut() {
+                preview.forget_files();
+                preview.gpu_mesh = None;
+            }
+            for editor in scene.blend_space_editors.values_mut() {
+                editor.forget_preview_files();
+                editor.preview.gpu_mesh = None;
+            }
+            for editor in scene.mesh_editors.values_mut() {
+                if editor.mesh_path == path {
+                    editor.preview = None;
+                }
+            }
+        }
+    }
+
+    /// Load the meshes again that an open graph saw change on disk. The file
+    /// watcher reports the source files of models only.
+    #[cfg(feature = "editor")]
+    fn reload_rewritten(&mut self) {
+        let rewritten = self.editor.scene.graph_lists.take_rewritten();
+        for file in &rewritten {
+            let assets = &self.core.asset_manager;
+            if !file.ends_with(".mesh") || assets.meshes.read().indices_for_path(file).is_none() {
+                continue;
+            }
+            let on_disk = asset_source::resolve(file);
+            match assets.reload_model_gpu(&on_disk.to_string_lossy()) {
+                Ok((indices, _)) => {
+                    self.editor.scene.cooked_collision.invalidate();
+                    self.model_replaced(file, &indices);
+                }
+                // Half a file: it is looked at again when the rest is there.
+                Err(e) => eprintln!("Auto-reload failed for {file}: {e}"),
+            }
+        }
+        if !rewritten.is_empty() {
+            let previews = self.editor.scene.anim_previews.values_mut();
+            previews.for_each(|preview| preview.forget_files());
+        }
+    }
+
     fn process_hot_reload(&mut self) {
+        #[cfg(feature = "editor")]
+        self.reload_rewritten();
         let mut changed_shaders = std::collections::BTreeSet::new();
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut failed = std::collections::BTreeMap::new();
@@ -2275,25 +2344,7 @@ impl App {
                     mesh_indices: new_indices,
                     model: _,
                 } => {
-                    if !new_indices.is_empty() {
-                        for (_entity, mesh_renderer) in
-                            self.core
-                                .game_world
-                                .hecs_mut()
-                                .query_mut::<&mut rust_engine::engine::ecs::components::MeshRenderer>()
-                        {
-                            if mesh_renderer.mesh_path == path {
-                                mesh_renderer.mesh_index = new_indices[0];
-                            }
-                        }
-                    }
-                    // The model is in new places on the GPU, and its skeleton
-                    // may be another one.
-                    #[cfg(feature = "editor")]
-                    for preview in self.editor.scene.anim_previews.values_mut() {
-                        preview.forget_files();
-                        preview.gpu_mesh = None;
-                    }
+                    self.model_replaced(&path, &new_indices);
                     println!("Auto-reload complete: {}", path);
                 }
                 ReloadEvent::AudioChanged { path } => {
@@ -4112,12 +4163,7 @@ impl App {
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
             let graph_lists = &mut self.editor.scene.graph_lists;
-            let rewritten =
-                graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry);
-            if rewritten {
-                let previews = self.editor.scene.anim_previews.values_mut();
-                previews.for_each(|preview| preview.forget_files());
-            }
+            graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry);
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;

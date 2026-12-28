@@ -166,6 +166,14 @@ impl BlendSpacePreview {
         self.clips.clear();
     }
 
+    /// Forget everything read from files: a mesh was written again too.
+    pub fn forget_files(&mut self) {
+        self.forget_clips();
+        self.mesh_bones.clear();
+        self.mesh = None;
+        self.skeleton = None;
+    }
+
     /// Re-resolve the mesh, the skeleton and the plan against the current
     /// document. Called whenever the document (or its compiled space)
     /// changed; the machine's clock and smoothing memory survive.

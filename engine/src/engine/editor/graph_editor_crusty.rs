@@ -3267,7 +3267,11 @@ fn question_modal_id(state: &GraphEditorState) -> Id {
 /// Give the pointer over `rect` to the popup `id` and to what `ui` draws from
 /// here on, and to nothing under it. The caller puts `ui`'s area back.
 fn own_pointer(ui: &mut Ui, id: Id, rect: Rect) {
-    let area = ui.ctx_mut().memory.area_entry(id, rect.min, Order::Tooltip);
+    own_pointer_at(ui, id, rect, Order::Tooltip);
+}
+
+fn own_pointer_at(ui: &mut Ui, id: Id, rect: Rect, order: Order) {
+    let area = ui.ctx_mut().memory.area_entry(id, rect.min, order);
     area.pos = rect.min;
     area.size = rect.size();
     ui.set_area(Some(id));
@@ -3312,7 +3316,7 @@ fn overlay_has_focus_excl(ui: &Ui, state: &GraphEditorState, own_modal: Option<I
 /// an open modal surface or a focused text field swallows everything, so `Del`
 /// deletes a character rather than the selection while you are renaming.
 fn handle_panel_keys(
-    ui: &Ui,
+    ui: &mut Ui,
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
     clipboard: &mut Option<GraphFragment>,
@@ -3352,7 +3356,12 @@ fn handle_panel_keys(
                 state.paste_clipboard(clipboard, at, registry);
             }
             Action::DUPLICATE => state.duplicate_selection(registry),
-            Action::TOGGLE_VARIABLES => state.toggle_variables(),
+            Action::TOGGLE_VARIABLES => {
+                state.toggle_variables();
+                // The canvas under the pointer would turn it back.
+                let input = &mut ui.ctx_mut().input;
+                keymap.consume(input, Context::GraphTab, action);
+            }
             // The debugger transport again, for the tab that has focus with
             // the pointer somewhere else — the canvas dispatch below only runs
             // while the pointer is over the graph.
@@ -6664,6 +6673,24 @@ fn find_overlay(
     let Some(find) = state.find.clone() else {
         return;
     };
+    let under = ui.area();
+    find_body(ui, rect, state, find, geoms, registry);
+    ui.set_area(under);
+    if state.find.is_none() {
+        ui.ctx_mut().modal_dismiss(find_modal_id(state));
+        // The field is gone, and the keys are the canvas's again.
+        ui.ctx_mut().clear_focus();
+    }
+}
+
+fn find_body(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut GraphEditorState,
+    mut find: FindState,
+    geoms: &[NodeGeom],
+    registry: &NodeRegistry,
+) {
     let st = ui.style();
     let pad = st.spacing.padding;
     let w = (rect.width() * 0.32).clamp(180.0, 360.0);
@@ -6677,7 +6704,6 @@ fn find_overlay(
     // could only approximate, with no consumption at all.
     let modal = find_modal_id(state);
     ui.ctx_mut().modal_push(modal, panel);
-    let under = ui.area();
     own_pointer(ui, modal, panel);
     {
         let mut p = ui.painter();
@@ -6715,14 +6741,17 @@ fn find_overlay(
             cancelled = out.cancelled;
         },
     );
-    ui.set_area(under);
     if cancelled
         || ui.ctx().input.key_pressed(Key::Escape)
         || ui.ctx().modal_dismissed(modal).is_some()
     {
         state.find = None;
-        ui.ctx_mut().modal_dismiss(modal);
         return;
+    }
+    // The last letters and Enter can arrive in one frame.
+    if find.query != query {
+        find.query = query;
+        find.cursor = 0;
     }
 
     let matches = find_matches(&state.doc, geoms, &find);
@@ -6771,7 +6800,7 @@ fn find_overlay(
         }
     }
     if let Some(fs) = state.find.as_mut() {
-        fs.query = query;
+        fs.query = find.query;
         fs.cursor = cursor;
         fs.first_frame = false;
     }
@@ -6799,6 +6828,9 @@ fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry
     };
     state.purge_confirm = None;
     if purge {
+        // The graph may have changed since the question was put.
+        let unused = state.unused_nodes(registry);
+        let ids: Vec<u64> = ids.into_iter().filter(|id| unused.contains(id)).collect();
         state.purge_nodes(&ids, registry);
         println!("graph: purged {n} unused {nodes}");
     }
@@ -6838,7 +6870,8 @@ fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> 
     );
     ui.ctx_mut().modal_push(modal, rect);
     let under = ui.area();
-    own_pointer(ui, modal, rect);
+    // A dialog, to the host too: no shortcut of the editor acts behind it.
+    own_pointer_at(ui, modal, rect, Order::Modal);
     {
         let mut p = ui.painter();
         // A scrim dims what is behind it and still shows it. Glass mode would
