@@ -29,6 +29,7 @@ struct InstanceData {
     uint mesh;
     uint rank;
     uint last;
+    uint shadows;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];

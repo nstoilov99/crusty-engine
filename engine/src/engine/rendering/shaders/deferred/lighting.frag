@@ -106,7 +106,8 @@ void main() {
     vec3 Lo = (kD * albedo / PI + specular) * radiance * NdotL;
 
     // The filter is most of this shader's work: not for what the sun does not light.
-    float shadow = (lights.shadow_enabled > 0.5 && Lo != vec3(0.0))
+    bool shadowed = lights.shadow_enabled > 0.5 && material.b > 0.5 && Lo != vec3(0.0);
+    float shadow = shadowed
         ? sun_shadow(relative_pos, N, L, lights.shadow_normal_offset)
         : 1.0;
 

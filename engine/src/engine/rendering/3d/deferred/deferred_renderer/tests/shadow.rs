@@ -637,6 +637,58 @@ fn a_low_sun_shades_400_m_away() {
     }
 }
 
+/// `MeshRenderer::cast_shadows` and `receive_shadows`.
+#[test]
+fn an_instance_can_cast_no_shadow_and_receive_none() {
+    let Some((mut stage, probe, cube)) = sunny() else {
+        return;
+    };
+    let entities: [_; 2] = some_entities();
+    let [floor, a_box] = entities;
+    let slope = Slope::new(30.0, false);
+    let foot = Vec3::new(30.0, 20.0, 5.0);
+    let things = [
+        thing(floor, &cube, slope.floor(foot)),
+        thing(a_box, &cube, slope.standing(foot, Vec3::ONE)),
+    ];
+    let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    (camera.position, camera.target) = (foot + slope.normal * 8.0, foot);
+    let camera = camera.view();
+    let behind = Point {
+        position: foot - slope.ahead,
+        normal: slope.normal,
+    };
+    // The picture, how many instances each view sees, and the sun behind the box.
+    let mut look = |shadow: bool, not_casting: &[hecs::Entity], not_receiving: &[hecs::Entity]| {
+        stage.light.shadow_enabled = f32::from(u8::from(shadow));
+        stage.not_casting = not_casting.to_vec();
+        stage.not_receiving = not_receiving.to_vec();
+        stage.draw(&camera, &things);
+        let seen: Vec<u32> = stage.seen().iter().map(|view| view.instances).collect();
+        let sun = shadow.then(|| probe.shades(&stage, &[behind])[0].sun);
+        (stage.picture(), seen, sun)
+    };
+    let (lit, ..) = look(false, &[], &[]);
+    let (shaded, seen, sun) = look(true, &[], &[]);
+    assert!(shaded != lit && sun < Some(0.01), "{sun:?}");
+    assert_eq!(seen, [2; 5]);
+
+    let (picture, seen, sun) = look(true, &[a_box], &[]);
+    assert_eq!((seen, sun), (vec![2, 1, 1, 1, 1], Some(1.0)));
+    assert!(picture == lit, "nothing casts a shadow on the floor");
+
+    let (picture, seen, _) = look(true, &[floor], &[]);
+    assert_eq!(seen, [2, 1, 1, 1, 1]);
+    assert!(picture == shaded, "what casts none can receive one");
+
+    let (picture, seen, sun) = look(true, &[], &[floor]);
+    assert!(sun < Some(0.01), "the shadow is there: {sun:?}");
+    assert_eq!(seen, [2; 5]);
+    assert!(picture == lit, "but the floor does not receive it");
+    let (picture, ..) = look(true, &[], &[a_box]);
+    assert!(picture == shaded, "the floor does");
+}
+
 /// From the foot of the picture to the sky.
 #[test]
 fn the_debug_view_colours_the_cascades() {

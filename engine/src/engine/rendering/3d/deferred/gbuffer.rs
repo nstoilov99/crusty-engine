@@ -23,7 +23,7 @@ const COLOR_FORMATS: [Format; 5] = [
 pub struct GBuffer {
     pub normal: Arc<ImageView>,   // world normal
     pub albedo: Arc<ImageView>,   // albedo + roughness
-    pub material: Arc<ImageView>, // metallic, AO, etc.
+    pub material: Arc<ImageView>, // metallic, AO, whether it receives shadows
     pub emissive: Arc<ImageView>,
     /// How far what the pixel shows has moved on screen since the last frame,
     /// in render pixels: right and down are positive. It leaves jitter out.

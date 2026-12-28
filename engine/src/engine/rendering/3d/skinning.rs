@@ -77,8 +77,8 @@ const IDENTITY_MAT: [f32; 16] = [
 ///
 /// std430 layout — must match the shader-side `InstanceData` struct exactly:
 /// `mat4 model` (64 B, offset 0) + `uint palette_base` (4 B, offset 64) +
-/// `uint material`, `uint mesh`, `uint rank`, `uint last` = 84 B, which the
-/// matrix's alignment makes a **96 B stride**.
+/// `uint material`, `uint mesh`, `uint rank`, `uint last`, `uint shadows` = 88 B,
+/// which the matrix's alignment makes a **96 B stride**.
 #[derive(Clone, Copy, vulkano::buffer::BufferContents)]
 #[repr(C, align(16))]
 pub struct InstanceData {
@@ -95,7 +95,13 @@ pub struct InstanceData {
     pub rank: u32,
     /// Its place in the last frame's region, or [`NO_LAST`].
     pub last: u32,
+    /// [`CASTS_SHADOWS`] and [`RECEIVES_SHADOWS`].
+    pub shadows: u32,
 }
+
+/// Bits of [`InstanceData::shadows`], as in `cull.glsl` and `gbuffer.vert`.
+pub const CASTS_SHADOWS: u32 = 1;
+pub const RECEIVES_SHADOWS: u32 = 2;
 
 /// The instance was not in the last frame: it has no velocity.
 pub const NO_LAST: u32 = u32::MAX;
@@ -677,6 +683,7 @@ mod tests {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: 0,
             };
             rings.begin_frame(seq).expect("a region");
             let base = rings.write_palette(1, seq, &vec![model; count]);

@@ -16,8 +16,8 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    CullCheck, DrawList, DrawnMesh, MaterialStore, Owner, SceneLight, SkinnedPaletteFrame,
-    SkinningBackend,
+    CullCheck, DrawList, DrawnMesh, Instance, MaterialStore, Owner, SceneLight,
+    SkinnedPaletteFrame, SkinningBackend,
 };
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
@@ -127,7 +127,7 @@ pub fn prepare_mesh_data(
                 continue;
             };
 
-        let model = transform_cache.get_world(entity).to_cols_array_2d();
+        let model = transform_cache.get_world(entity);
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
@@ -183,7 +183,14 @@ pub fn prepare_mesh_data(
                     entity,
                     palette_len,
                 });
-                draw_list.add(owner, mesh_idx, gpu_mesh, model, palette_base, material);
+                let instance = Instance {
+                    model,
+                    palette_base,
+                    material,
+                    casts_shadows: mesh_renderer.cast_shadows,
+                    receives_shadows: mesh_renderer.receive_shadows,
+                };
+                draw_list.add(owner, mesh_idx, gpu_mesh, instance);
             }
         }
     }
@@ -229,7 +236,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
         ambient_intensity: 0.3,
     };
 
-    if let Some((_entity, dir_light)) = world.query::<&EcsDirectionalLight>().iter().next() {
+    if let Some(dir_light) = rust_engine::engine::ecs::lights::sun(world) {
         // Not `normalize`, which rounds differently: the goldens are exact.
         let direction = dir_light.direction / dir_light.direction.length();
         light_data.directional_light_dir = [direction.x, direction.y, direction.z];
@@ -427,6 +434,69 @@ mod tests {
             [(1, "b.mesh", 0), (2, "a.mesh", 0)],
         ] {
             assert_ne!(seen, print(&other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_shadow_switches_reach_the_instances() {
+        use glam::Vec3;
+        use rust_engine::engine::rendering::rendering_3d::skinning::{
+            CASTS_SHADOWS, RECEIVES_SHADOWS,
+        };
+        use rust_engine::engine::rendering::rendering_3d::{
+            create_cube, DeferredRenderer, GpuMesh,
+        };
+
+        let gpu = match rust_engine::Renderer::new_headless([64, 48], false) {
+            Ok(renderer) => renderer.gpu,
+            Err(e) => {
+                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
+            }
+        };
+        let deferred = DeferredRenderer::new(
+            gpu.device.clone(),
+            gpu.queue.clone(),
+            gpu.memory_allocator.clone(),
+            gpu.command_buffer_allocator.clone(),
+            gpu.descriptor_set_allocator.clone(),
+            64,
+            48,
+        )
+        .expect("a renderer");
+        let materials =
+            MaterialStore::new(gpu.clone(), deferred.material_layout()).expect("the materials");
+        let assets = AssetManager::new(&gpu);
+        let (vertices, indices) = create_cube();
+        let (zero, half) = (Vec3::ZERO, Vec3::splat(0.5));
+        let cube = GpuMesh::new(&gpu.geometry, &vertices, &indices, zero, 1.0, -half, half);
+        let cube = vec![cube.expect("a mesh")];
+        assets.meshes.write().insert_streamed("cube.mesh", cube);
+
+        for (cast_shadows, receive_shadows, shadows) in [
+            (true, false, CASTS_SHADOWS),
+            (false, true, RECEIVES_SHADOWS),
+        ] {
+            let mut world = World::new();
+            let renderer = MeshRenderer {
+                mesh_path: "cube.mesh".into(),
+                cast_shadows,
+                receive_shadows,
+                ..Default::default()
+            };
+            world.spawn((Transform::default(), renderer));
+            let prepared = prepare_mesh_data(
+                &world,
+                &assets,
+                &TransformCache::default(),
+                &mut SkinningBackend::new(gpu.memory_allocator.clone()).expect("the rings"),
+                0,
+                &materials,
+                &mut DrawList::default(),
+                true,
+            );
+            let check = prepared.expect("prepared").cull_check.expect("wanted");
+            let found: Vec<_> = check.instances.iter().map(|i| i.shadows).collect();
+            assert_eq!(found, [shadows]);
         }
     }
 }

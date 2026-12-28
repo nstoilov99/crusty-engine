@@ -78,10 +78,10 @@ pub struct MeshRenderer {
     /// Whether this mesh is rendered
     #[serde(default = "default_true")]
     pub visible: bool,
-    /// Whether this mesh casts shadows (when shadow mapping is active)
+    /// Whether this mesh casts a shadow, when the sun does (`DirectionalLight::shadow_enabled`)
     #[serde(default = "default_true")]
     pub cast_shadows: bool,
-    /// Whether this mesh receives shadows from other objects
+    /// Whether shadows show on this mesh, its own among them
     #[serde(default = "default_true")]
     pub receive_shadows: bool,
     /// Per-instance base color factor override (RGBA).

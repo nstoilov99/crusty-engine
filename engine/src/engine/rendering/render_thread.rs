@@ -1613,6 +1613,7 @@ mod tests {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: 0,
             }];
             skinning.write_instances(&instances).expect("an instance");
             let mut packet = empty_packet(&store, frame_number);
@@ -1650,7 +1651,7 @@ mod tests {
     fn a_caster_behind_the_camera_still_casts_its_shadow() {
         use crate::engine::camera::Camera3D;
         use crate::engine::rendering::rendering_3d::{
-            CullCheck, DrawList, GpuMesh, SkinningBackend, Vertex3D,
+            CullCheck, DrawList, GpuMesh, Instance, SkinningBackend, Vertex3D,
         };
         use glam::{Mat4, Vec3};
         let Some(gpu) = GpuContext::for_tests() else {
@@ -1693,9 +1694,9 @@ mod tests {
         let mut middles = Vec::new();
         for frame_number in 0..2 {
             let mut list = DrawList::default();
-            list.add(None, 0, &square, ground.to_cols_array_2d(), 0, 0);
+            list.add(None, 0, &square, Instance::new(ground));
             if frame_number == 1 {
-                list.add(None, 0, &square, caster.to_cols_array_2d(), 0, 0);
+                list.add(None, 0, &square, Instance::new(caster));
             }
             let mut frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");

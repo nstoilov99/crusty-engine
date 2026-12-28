@@ -32,7 +32,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
     cascades, Cascade, ShadowSettings, CASCADES, SHADOW_MAP_SIZE,
 };
 use crate::engine::rendering::rendering_3d::skinning::{
-    FrameRegions, InstanceData, SkinnedPaletteFrame, NO_LAST,
+    FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
 use crate::engine::rendering::rendering_3d::MaterialTable;
 use glam::{Mat4, Vec2, Vec3, Vec4};
@@ -227,6 +227,7 @@ impl MeshSetCache {
                 mesh: 0,
                 rank: 0,
                 last: NO_LAST,
+                shadows: CASTS_SHADOWS | RECEIVES_SHADOWS,
             }],
         )?;
         Ok(Self {
@@ -255,14 +256,14 @@ fn cull_views(
 ) -> Vec<CullView> {
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(view_proj),
-        every_skinned: false,
+        cascade: false,
     }];
     let relative_from_world = Mat4::from_translation(-camera_position);
     for cascade in cascades.into_iter().flatten() {
         let clip_from_world = cascade.clip_from_relative * relative_from_world;
         views.push(CullView {
             frustum: Frustum::from_view_projection(clip_from_world),
-            every_skinned: true,
+            cascade: true,
         });
     }
     views
@@ -2348,7 +2349,7 @@ mod tests {
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::GpuContext;
     use crate::engine::rendering::render_thread::read_back;
-    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, SeenByView};
+    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, Instance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
         create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
@@ -2379,7 +2380,8 @@ mod tests {
         same_offsets!(MaterialParams, gbuffer_fs::Material, 16: base_color_factor
             emissive_factor metallic_factor roughness_factor
             albedo normal metallic_roughness ao);
-        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material mesh rank last);
+        same_offsets!(InstanceData, gbuffer_vs::InstanceData, 16: model palette_base material
+            mesh rank last shadows);
     }
 
     /// A renderer with what it needs to draw a scene to a picture.
@@ -2396,6 +2398,9 @@ mod tests {
         light: SceneLight,
         /// What everything is made of.
         material: u32,
+        /// Those with a switch off (`MeshRenderer`).
+        not_casting: Vec<hecs::Entity>,
+        not_receiving: Vec<hecs::Entity>,
         frame: u64,
         /// Of the last frame, in the rings.
         slot: usize,
@@ -2446,6 +2451,8 @@ mod tests {
                     shadow_enabled: 0.0,
                 },
                 material: 0,
+                not_casting: Vec::new(),
+                not_receiving: Vec::new(),
                 frame: 0,
                 slot: 0,
                 last: None,
@@ -2526,9 +2533,13 @@ mod tests {
                     Some(owner),
                     mesh_index,
                     thing.mesh,
-                    thing.model.to_cols_array_2d(),
-                    palette_base,
-                    self.material,
+                    Instance {
+                        palette_base,
+                        material: self.material,
+                        casts_shadows: !self.not_casting.contains(&thing.entity),
+                        receives_shadows: !self.not_receiving.contains(&thing.entity),
+                        ..Instance::new(thing.model)
+                    },
                 );
             }
             let drawn = self.list.finish();
