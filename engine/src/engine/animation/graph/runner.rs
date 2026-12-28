@@ -1743,7 +1743,8 @@ impl System for AnimGraphSystem {
             rt.throttle.was_visible = visible;
             let distance = pos.distance(view.camera_pos);
             rt.throttle.bucket = significance_bucket(distance, rt.throttle.bucket);
-            let casts_shadow = sun_casts_shadows && mesh.is_some_and(|mesh| mesh.cast_shadows);
+            let casts_shadow =
+                sun_casts_shadows && mesh.is_some_and(|mesh| mesh.visible && mesh.cast_shadows);
             let interval = if visible || casts_shadow {
                 BUCKET_INTERVALS[rt.throttle.bucket as usize]
             } else {

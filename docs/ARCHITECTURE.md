@@ -789,7 +789,8 @@ element 0 of every palette region).
   vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
-  always drawn into every cascade. What casts no shadow is drawn into none.
+  always drawn into every cascade.
+- **A cascade sees only what casts a shadow** (`InstanceData::shadows`), skinned or not.
 - **The CPU's test is the reference.** In a frame that is captured, the render
   thread reads the GPU's commands back, compares them with
   `Frustum::aabb_margin` for each instance, and takes the counters of instances
