@@ -71,4 +71,21 @@
         replay: "tests/visual/replays/editor_play.replay.ron",
         size: (1280, 720),
     ),
+    // A debug view, by its flag in the game and by its keys in the editor.
+    (
+        name: "debug_view",
+        scene: "scenes/locomotion_demo.scene",
+        frames: 1,
+        capture: [0],
+        size: (640, 360),
+        args: ["--debug-view", "normal"],
+    ),
+    (
+        name: "editor_debug_view",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 12,
+        replay: "tests/visual/replays/editor_debug_view.replay.ron",
+        size: (1280, 720),
+    ),
 ]

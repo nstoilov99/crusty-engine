@@ -215,31 +215,6 @@ impl CommandRegistry {
                 EditorAction::RestartFromEditState,
             ),
             Command::new(
-                "render.debug_none",
-                "Render: Debug View None",
-                EditorAction::SwitchDebugView(DebugView::None),
-            ),
-            Command::new(
-                "render.debug_normal",
-                "Render: Debug View Normal",
-                EditorAction::SwitchDebugView(DebugView::Normal),
-            ),
-            Command::new(
-                "render.debug_albedo",
-                "Render: Debug View Albedo",
-                EditorAction::SwitchDebugView(DebugView::Albedo),
-            ),
-            Command::new(
-                "render.debug_material",
-                "Render: Debug View Material",
-                EditorAction::SwitchDebugView(DebugView::Material),
-            ),
-            Command::new(
-                "render.debug_depth",
-                "Render: Debug View Depth",
-                EditorAction::SwitchDebugView(DebugView::Depth),
-            ),
-            Command::new(
                 "render.toggle_wireframe",
                 "Render: Toggle Wireframe",
                 EditorAction::ToggleWireframe,
@@ -292,7 +267,15 @@ impl CommandRegistry {
             .with_keywords(["node"]),
         ];
 
-        for command in defaults {
+        let debug_views = DebugView::ALL.map(|(view, name, label)| {
+            Command::new(
+                format!("render.debug_{name}"),
+                format!("Render: Debug View {label}"),
+                EditorAction::SwitchDebugView(view),
+            )
+        });
+
+        for command in defaults.into_iter().chain(debug_views) {
             self.register(command);
         }
     }

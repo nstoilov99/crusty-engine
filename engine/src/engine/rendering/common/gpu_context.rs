@@ -153,13 +153,32 @@ impl GpuContext {
     }
 }
 
+/// Whether a test that needs a device must run: the local gate and CI set
+/// `CRUSTY_REQUIRE_GPU_TESTS`. For the tests of this workspace.
+#[doc(hidden)]
+pub fn device_tests_required() -> bool {
+    std::env::var_os("CRUSTY_REQUIRE_GPU_TESTS").is_some()
+}
+
+/// Says why a test that needs a device does not run. Where device tests are
+/// required (`device_tests_required`) it fails instead. For the tests of this
+/// workspace: `crusty-gui` cannot depend on the engine and has its own copy.
+#[doc(hidden)]
+pub fn skip_device_test(why: impl std::fmt::Display) {
+    assert!(
+        !device_tests_required(),
+        "CRUSTY_REQUIRE_GPU_TESTS is set, but: {why}"
+    );
+    eprintln!("skipping: {why}");
+}
+
 #[cfg(test)]
 impl GpuContext {
     /// A device with no surface and no swapchain, as a headless run has.
-    /// `None`, with the reason printed, on a host that cannot make one.
+    /// `None` on a host that cannot make one (`skip_device_test`).
     pub(crate) fn for_tests() -> Option<Arc<Self>> {
         Self::try_for_tests()
-            .inspect_err(|e| eprintln!("skipping: {e}"))
+            .inspect_err(|e| skip_device_test(e))
             .ok()
     }
 

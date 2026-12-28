@@ -1,5 +1,7 @@
 use super::bloom_pass::{BloomPass, BloomSamplePush, BloomThresholdPush};
 use super::composite_pass::{CompositePass, CompositePushConstants};
+pub use super::debug_view_pass::DebugView;
+use super::debug_view_pass::{debug_view_fs, DebugViewPass};
 use super::frame_uniforms::{FrameUniformRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
@@ -64,6 +66,7 @@ pub struct DeferredRenderer {
     bloom_pass: BloomPass,
     luminance_pass: LuminancePass,
     composite_pass: CompositePass,
+    debug_view_pass: DebugViewPass,
     grid_pass: GridPass,
     debug_draw_pass: DebugDrawPass,
     device: Arc<Device>,
@@ -278,15 +281,6 @@ pub struct RecordedFrame {
 
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DebugView {
-    None,
-    Normal,
-    Albedo,
-    Material,
-    Depth,
-}
-
 fn create_hdr_target(
     allocator: Arc<GpuAllocator>,
     width: u32,
@@ -446,6 +440,7 @@ impl DeferredRenderer {
         };
 
         let composite_pass = CompositePass::new(device.clone(), composite_render_pass.clone())?;
+        let debug_view_pass = DebugViewPass::new(device.clone(), composite_render_pass.clone())?;
 
         let bloom_pass = BloomPass::new(device.clone(), allocator.clone(), width, height)?;
 
@@ -647,6 +642,7 @@ impl DeferredRenderer {
             bloom_pass,
             luminance_pass,
             composite_pass,
+            debug_view_pass,
             grid_pass,
             debug_draw_pass,
             device,
@@ -687,8 +683,9 @@ impl DeferredRenderer {
     ///
     /// Execution order for reference (resize correctness does not depend on
     /// it — see `pass.rs`): shadow → geometry → ssao (+blur) → lighting →
-    /// plankton → bloom → luminance → composite → grid → debug_draw.
-    fn passes_mut(&mut self) -> [&mut dyn DeferredPass; 10] {
+    /// plankton → bloom → luminance → composite or debug_view → grid →
+    /// debug_draw.
+    fn passes_mut(&mut self) -> [&mut dyn DeferredPass; 11] {
         [
             &mut self.shadow_pass,
             &mut self.geometry_pass,
@@ -698,6 +695,7 @@ impl DeferredRenderer {
             &mut self.bloom_pass,
             &mut self.luminance_pass,
             &mut self.composite_pass,
+            &mut self.debug_view_pass,
             &mut self.grid_pass,
             &mut self.debug_draw_pass,
         ]
@@ -712,6 +710,7 @@ impl DeferredRenderer {
             gbuffer_albedo: self.gbuffer.albedo.clone(),
             gbuffer_material: self.gbuffer.material.clone(),
             gbuffer_emissive: self.gbuffer.emissive.clone(),
+            gbuffer_velocity: self.gbuffer.velocity.clone(),
             gbuffer_depth: self.gbuffer.depth.clone(),
             hdr_target: self.hdr_target.clone(),
             shadow_map: self.shadow_pass.shadow_map(),
@@ -963,6 +962,7 @@ impl DeferredRenderer {
         camera: &CameraView,
         debug_draw: &DebugDrawData,
         settings: &PostProcessingSettings,
+        debug_view: DebugView,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
         mut timer: Option<&mut GpuTimer>,
@@ -1097,7 +1097,8 @@ impl DeferredRenderer {
                 gbuffer_material,
                 gbuffer_emissive,
             ];
-            let ssao_enabled = settings.ssao_enabled;
+            let shows_occlusion = debug_view == DebugView::Occlusion;
+            let ssao_enabled = settings.ssao_enabled || shows_occlusion;
 
             // Each pass is registered with its declaration AND its executor in
             // one place — the graph owns dispatch (no name-based match), and
@@ -1256,22 +1257,56 @@ impl DeferredRenderer {
                 );
             }
 
-            graph.add_pass_with(
-                "composite",
-                |b| {
-                    b.read(hdr_res);
-                    b.read(bloom_res);
-                    b.read(lum_res);
-                    b.write(target_res);
-                },
-                move |ctx| {
-                    ctx.mark_read(hdr_res);
-                    ctx.mark_read(bloom_res);
-                    ctx.mark_read(lum_res);
-                    ctx.mark_write(target_res);
-                    this.record_composite_pass(ctx.builder, target_fb_ref, settings)
-                },
-            );
+            if debug_view == DebugView::None {
+                graph.add_pass_with(
+                    "composite",
+                    |b| {
+                        b.read(hdr_res);
+                        b.read(bloom_res);
+                        b.read(lum_res);
+                        b.write(target_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_read(hdr_res);
+                        ctx.mark_read(bloom_res);
+                        ctx.mark_read(lum_res);
+                        ctx.mark_write(target_res);
+                        this.record_composite_pass(ctx.builder, target_fb_ref, settings)
+                    },
+                );
+            } else {
+                // Nothing reads the lit picture then: the culler drops the
+                // passes that make it.
+                let shown = [
+                    gbuffer_normal,
+                    gbuffer_albedo,
+                    gbuffer_material,
+                    gbuffer_velocity,
+                    gbuffer_depth,
+                ];
+                graph.add_pass_with(
+                    "debug_view",
+                    |b| {
+                        for id in shown {
+                            b.read(id);
+                        }
+                        if shows_occlusion {
+                            b.read(ssao_blurred_res);
+                        }
+                        b.write(target_res);
+                    },
+                    move |ctx| {
+                        for id in shown {
+                            ctx.mark_read(id);
+                        }
+                        if shows_occlusion {
+                            ctx.mark_read(ssao_blurred_res);
+                        }
+                        ctx.mark_write(target_res);
+                        this.record_debug_view_pass(ctx.builder, target_fb_ref, debug_view, camera)
+                    },
+                );
+            }
 
             if grid_visible {
                 graph.add_pass_with(
@@ -1638,6 +1673,59 @@ impl DeferredRenderer {
                 composite_set,
             )?
             .push_constants(self.composite_pass.layout(), 0, composite_push)?;
+        unsafe {
+            builder.draw(3, 1, 0, 0)?;
+        }
+        builder.end_render_pass(SubpassEndInfo::default())?;
+        Ok(())
+    }
+
+    fn record_debug_view_pass(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        target_framebuffer: &Arc<Framebuffer>,
+        view: DebugView,
+        camera: &CameraView,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::profile_scope!("debug_view_pass");
+
+        let pass = &self.debug_view_pass;
+        let set = pass.descriptor_set().ok_or("debug view set not prepared")?;
+        let extent = target_framebuffer.extent();
+        builder
+            .begin_render_pass(
+                RenderPassBeginInfo {
+                    clear_values: vec![Some([0.0, 0.0, 0.0, 1.0].into())],
+                    ..RenderPassBeginInfo::framebuffer(target_framebuffer.clone())
+                },
+                SubpassBeginInfo::default(),
+            )?
+            .bind_pipeline_graphics(pass.pipeline())?
+            .set_viewport(
+                0,
+                smallvec![vulkano::pipeline::graphics::viewport::Viewport {
+                    offset: [0.0, 0.0],
+                    extent: [extent[0] as f32, extent[1] as f32],
+                    depth_range: 0.0..=1.0,
+                }],
+            )?
+            .set_scissor(
+                0,
+                smallvec![vulkano::pipeline::graphics::viewport::Scissor {
+                    offset: [0, 0],
+                    extent: [extent[0], extent[1]],
+                }],
+            )?
+            .bind_descriptor_sets(PipelineBindPoint::Graphics, pass.layout(), 0, set.clone())?
+            .push_constants(
+                pass.layout(),
+                0,
+                debug_view_fs::DebugViewParams {
+                    view: view as u32,
+                    near: camera.near,
+                    far: camera.far,
+                },
+            )?;
         unsafe {
             builder.draw(3, 1, 0, 0)?;
         }
@@ -2184,8 +2272,10 @@ pub struct PostProcessingSettings {
     /// chain depth, currently 6). Fewer mips = tighter, cheaper bloom.
     pub bloom_mip_count: u32,
     pub ssao_enabled: bool,
+    /// Where occluders are looked for around a point, in metres. Something further
+    /// from it along the view counts less.
     pub ssao_radius: f32,
-    /// Depth-compare bias that suppresses self-occlusion acne.
+    /// How far something must rise out of a surface to occlude it, in metres.
     pub ssao_bias: f32,
     pub ssao_intensity: f32,
     pub exposure_mode: ExposureMode,
@@ -2223,6 +2313,7 @@ mod tests {
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::GpuContext;
     use crate::engine::rendering::render_thread::read_back;
+    use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
         create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
         PALETTE_RING_SLOTS,
@@ -2264,7 +2355,10 @@ mod tests {
         skinning: SkinningBackend,
         list: DrawList,
         settings: PostProcessingSettings,
+        debug_view: DebugView,
         light: SceneLight,
+        /// What everything is made of.
+        material: u32,
         frame: u64,
     }
 
@@ -2299,6 +2393,7 @@ mod tests {
                 skinning: SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings"),
                 list: DrawList::default(),
                 settings: PostProcessingSettings::default(),
+                debug_view: DebugView::None,
                 light: SceneLight {
                     directional_light_dir: [0.0, 0.0, -1.0],
                     shadow_bias: 0.0,
@@ -2308,6 +2403,7 @@ mod tests {
                     ambient_intensity: 0.0,
                     shadow_enabled: 0.0,
                 },
+                material: 0,
                 frame: 0,
                 gpu,
                 renderer,
@@ -2388,7 +2484,7 @@ mod tests {
                     thing.mesh,
                     thing.model.to_cols_array_2d(),
                     palette_base,
-                    0,
+                    self.material,
                 );
             }
             let drawn = self.list.finish();
@@ -2409,6 +2505,7 @@ mod tests {
                     camera,
                     &DebugDrawData::empty(),
                     &self.settings,
+                    self.debug_view,
                     &[],
                     Some(&self.skinning.end_frame()),
                     None,
@@ -2600,6 +2697,12 @@ mod tests {
         }
     }
 
+    /// The most pixels that anything moved, right or down.
+    fn longest(velocity: &[Vec2]) -> f32 {
+        let along = velocity.iter().map(|v| v.abs().max_element());
+        along.fold(0.0, f32::max)
+    }
+
     #[test]
     fn a_point_behind_or_at_the_last_camera_has_a_velocity_that_can_be_used() {
         let Some(mut stage) = Stage::new() else {
@@ -2624,7 +2727,7 @@ mod tests {
 
         let mut away = front();
         away.target = away.position - Vec3::X;
-        assert!(velocity_after(away).iter().all(|v| *v == Vec2::ZERO));
+        assert_eq!(longest(&velocity_after(away)), 0.0);
 
         // The front of the cube was half a millimetre before the camera and 5 m
         // to its side: millions of pixels, more than a half float holds.
@@ -2632,8 +2735,7 @@ mod tests {
         close.position = PLACE + Vec3::new(-0.5005, 5.0, 0.0);
         close.target = close.position + Vec3::X;
         let velocity = velocity_after(close);
-        let longest = velocity.iter().map(|v| v.abs().max_element());
-        assert_eq!(longest.fold(0.0, f32::max), 65504.0);
+        assert_eq!(longest(&velocity), 65504.0);
     }
 
     /// Each time something moves, so a velocity would show.
@@ -2659,9 +2761,12 @@ mod tests {
             assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
             // By pixel: which moved, and that the frame says so.
             let velocity = stage.velocity();
-            let any = velocity.iter().any(|v| *v != Vec2::ZERO);
             let has_last = stage.renderer.render_counters().has_last_frame;
-            assert!(has_last == 1 || !any);
+            assert!(
+                has_last == 1 || longest(&velocity) == 0.0,
+                "{}",
+                longest(&velocity)
+            );
             // Of the rows of the picture, the ones in which something moves.
             let rows = velocity.chunks(SIZE[0] as usize);
             let moving = rows.map(|row| row.iter().any(|v| *v != Vec2::ZERO));
@@ -2744,7 +2849,7 @@ mod tests {
             camera.jitter = Vec2::new(x as f32, y as f32);
             stage.draw(&camera, &things);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
-            assert!(stage.velocity().iter().all(|v| *v == Vec2::ZERO));
+            assert_eq!(longest(&stage.velocity()), 0.0);
             let picture = stage.picture();
             // All but the border.
             let shown = (y..height).flat_map(|row| (x..width).map(move |column| (row, column)));
@@ -2842,5 +2947,223 @@ mod tests {
             eprintln!("{normal}: {seen} pixels, at most {worst} m off, {grid_bits} bits of grid");
             assert!(worst < bound, "{normal}: {worst} m off, {bound} m allowed");
         }
+    }
+
+    /// Each view shows the value of a small scene, as the byte it is: a floor
+    /// with a box on it, seen from above at an angle. The box moves.
+    #[test]
+    fn a_debug_view_shows_the_values_of_the_scene() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let texture =
+            |texel| solid_texture(&stage.gpu, texel, Format::R8G8B8A8_UNORM).expect("a texture");
+        let material = Material {
+            albedo: texture([255; 4]),
+            metallic_roughness: texture([255; 4]),
+            ao: texture([51; 4]),
+            base_color_factor: [0.5, 0.25, 1.0, 1.0],
+            metallic_factor: 0.25,
+            roughness_factor: 0.75,
+            ..stage.materials.fallback().clone()
+        };
+        stage.materials.insert("a", Some(material), Vec::new());
+        stage.materials.update().expect("a table");
+        stage.material = stage.materials.index("a").expect("in the table");
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [floor, a_box] = some_entities();
+        let mut eye = front();
+        eye.position = PLACE + Vec3::new(-6.0, 0.0, 6.0);
+        let camera = eye.view();
+        let box_at = |y: f32| Mat4::from_translation(PLACE + Vec3::new(0.0, y, 0.5));
+        let things = |y: f32| {
+            let thing = |entity, model| Thing {
+                entity,
+                mesh: &cube,
+                model,
+                palette: &[],
+            };
+            let wide = Mat4::from_translation(PLACE - Vec3::Z * 0.5)
+                * Mat4::from_scale(Vec3::new(8.0, 8.0, 1.0));
+            [thing(floor, wide), thing(a_box, box_at(y))]
+        };
+        stage.settings.exposure_mode = ExposureMode::Auto;
+        let views = DebugView::ALL.map(|(view, _, _)| view);
+        let pictures = views.map(|view| {
+            stage.debug_view = view;
+            stage.renderer.forget_last_frame();
+            stage.draw(&camera, &things(0.0));
+            stage.draw(&camera, &things(0.2));
+            stage.picture()
+        });
+        // The first frame after a view has all of the picture again.
+        stage.debug_view = DebugView::None;
+        stage.draw(&camera, &things(0.2));
+        assert!(stage.picture() == pictures[DebugView::None as usize]);
+
+        let shown = |view: DebugView, pixel: Vec2| {
+            let at = pixel.as_uvec2();
+            let [b, g, r, _] = pictures[view as usize][(at.y * SIZE[0] + at.x) as usize];
+            [r, g, b]
+        };
+        let near = |what: &str, view, pixel, expected: [f32; 3]| {
+            let shown = shown(view, pixel);
+            let off = (0..3).map(|i| (f32::from(shown[i]) - expected[i]).abs());
+            assert!(
+                off.fold(0.0, f32::max) <= 1.5,
+                "{what} in {view:?}: {shown:?}, not {expected:?}"
+            );
+        };
+
+        let on_floor = PLACE + Vec3::new(-1.5, -2.0, 0.0);
+        let on_top = PLACE + Vec3::new(0.2, 0.3, 1.0);
+        let floor_pixel = on_screen(&eye, Mat4::IDENTITY, on_floor);
+        let top_pixel = on_screen(&eye, Mat4::IDENTITY, on_top);
+        let front_pixel = on_screen(&eye, box_at(0.2), Vec3::X * -0.5);
+        let sky = Vec2::new(4.0, 4.0);
+
+        near(
+            "the floor",
+            DebugView::Normal,
+            floor_pixel,
+            [127.5, 127.5, 255.0],
+        );
+        near(
+            "the box's front",
+            DebugView::Normal,
+            front_pixel,
+            [0.0, 127.5, 127.5],
+        );
+        near("the sky", DebugView::Normal, sky, [0.0; 3]);
+        near("the sky", DebugView::Material, sky, [0.0; 3]);
+        // 0.5, 0.25 and 1 as sRGB.
+        near(
+            "the floor",
+            DebugView::Albedo,
+            floor_pixel,
+            [187.5, 137.0, 255.0],
+        );
+        near(
+            "the floor",
+            DebugView::Material,
+            floor_pixel,
+            [63.75, 51.0, 191.25],
+        );
+
+        let forward = (PLACE - eye.position).normalize();
+        for (what, point, pixel) in [
+            ("the floor", on_floor, floor_pixel),
+            ("the box's top", on_top, top_pixel),
+        ] {
+            let distance = (point - eye.position).dot(forward);
+            let share = (distance / camera.near).ln() / (camera.far / camera.near).ln();
+            near(what, DebugView::Depth, pixel, [share * 255.0; 3]);
+        }
+        near("the sky", DebugView::Depth, sky, [255.0; 3]);
+
+        let middle = |y: f32| on_screen(&eye, box_at(y), Vec3::X * -0.5);
+        let moved = (middle(0.2) - middle(0.0)) / 64.0 + 0.5;
+        assert!(moved.x > 0.52, "the box moves to the right: {moved}");
+        near(
+            "the box's front",
+            DebugView::Velocity,
+            front_pixel,
+            [moved.x * 255.0, moved.y * 255.0, 127.5],
+        );
+        near("the floor", DebugView::Velocity, floor_pixel, [127.5; 3]);
+
+        // The settings have occlusion off: the view makes it all the same.
+        assert!(!stage.settings.ssao_enabled);
+        let corner = on_screen(&eye, box_at(0.2), Vec3::new(-0.55, 0.0, -0.5));
+        let [corner, open] = [corner, floor_pixel].map(|at| shown(DebugView::Occlusion, at)[0]);
+        assert!(corner < 220, "the corner is darker: {corner}");
+        assert!(open > 250, "the open floor is not: {open}");
+    }
+
+    /// The same scene and settings from near and far, at the size of the floor
+    /// preset: at 100 m the radius is 5 pixels of that.
+    #[test]
+    fn occlusion_is_the_same_at_any_distance() {
+        const LARGE: u32 = 6;
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let size = SIZE.map(|n| n * LARGE);
+        stage.renderer.resize(size[0], size[1]).expect("resized");
+        stage.target = Stage::target(&stage.gpu, size);
+        stage.debug_view = DebugView::Occlusion;
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [floor, a_box] = some_entities();
+        let thing = |entity, at: Vec3, size: Vec3| Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(size),
+            palette: &[],
+        };
+        let floor = thing(floor, Vec3::Z * -0.5, Vec3::new(2000.0, 2000.0, 1.0));
+        let a_box = thing(a_box, Vec3::Z * 0.5, Vec3::ONE);
+        let camera = |distance: f32, degrees: f32| {
+            let (up, back) = degrees.to_radians().sin_cos();
+            let mut camera = front();
+            camera.position = PLACE + Vec3::new(-back, 0.0, up) * distance;
+            camera
+        };
+        let mut occlusion = |camera: &Camera3D, things: &[Thing]| {
+            stage.draw(&camera.view(), things);
+            let picture = stage.picture();
+            picture.iter().map(|p| p[0]).collect::<Vec<u8>>()
+        };
+
+        for distance in [2.0, 20.0, 100.0] {
+            for degrees in [45.0, 10.0] {
+                let picture = occlusion(&camera(distance, degrees), &[floor]);
+                let darkest = picture.iter().min().copied();
+                assert!(
+                    darkest >= Some(253),
+                    "{distance} m, {degrees}°: {darkest:?}"
+                );
+            }
+            let camera = camera(distance, 45.0);
+            let picture = occlusion(&camera, &[floor, a_box]);
+            let beside = PLACE + Vec3::new(-0.6, 0.0, 0.0);
+            let pixel = (on_screen(&camera, Mat4::IDENTITY, beside) * LARGE as f32).as_uvec2();
+            let there = picture[(pixel.y * size[0] + pixel.x) as usize];
+            assert!((195..=215).contains(&there), "{distance} m: {there}");
+        }
+
+        // With the lower corner of the box this far right of the left edge.
+        let middle = camera(5.0, 45.0);
+        let corner = PLACE + Vec3::new(-0.5, 0.5, 0.0);
+        let moved = |pixels: f32| {
+            let x = |point| on_screen(&middle, Mat4::IDENTITY, point).x * LARGE as f32;
+            let aside = Vec3::Y * ((x(corner) - pixels) / (x(corner + Vec3::Y) - x(corner)));
+            let mut camera = camera(5.0, 45.0);
+            camera.position += aside;
+            camera.target += aside;
+            camera
+        };
+        // The floor beside it. With only a strip of the box in the picture, most
+        // samples that it hides are beyond the edge, and occlude nothing.
+        let beside = PLACE + Vec3::new(-0.4, 0.55, 0.0);
+        let mut there = |pixels: f32| {
+            let camera = moved(pixels);
+            let picture = occlusion(&camera, &[floor, a_box]);
+            let at = (on_screen(&camera, Mat4::IDENTITY, beside) * LARGE as f32).as_uvec2();
+            picture[(at.y * size[0] + at.x) as usize]
+        };
+        let [whole, strip] = [900.0, 8.0].map(&mut there);
+        assert!(
+            strip > whole + 15,
+            "{strip} beside a strip, {whole} beside the box"
+        );
+
+        // A box over the left edge darkens nothing at the right one.
+        let picture = occlusion(&moved(100.0), &[floor, a_box]);
+        let column = |x: u32| picture.iter().skip(x as usize).step_by(size[0] as usize);
+        let [left, right] = [0, size[0] - 1].map(|x| column(x).min().copied());
+        assert!(
+            left < Some(200) && right >= Some(253),
+            "{left:?}, {right:?}"
+        );
     }
 }

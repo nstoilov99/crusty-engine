@@ -218,6 +218,13 @@ let sun = DirectionalLight {
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
 - **Depth 0 means that nothing was drawn.** Ask for it before using the position,
   which is at the far plane or at infinity there.
+- **Compare distances in metres, not stored depth.** A step of stored depth is a
+  millimetre near the camera and metres far away, so no single bias fits.
+  `dot(ahead, relative_position(…))` in `ssao.frag` is the distance along the view.
+- **A floor seen at a low angle is metres nearer in the next pixel.** A bias along
+  the view cannot tell that from a step, so SSAO asks how far something rises out of
+  the plane through the pixel. That plane has the normal map's direction: a map that
+  tilts it by 20° or more darkens a flat surface as much as a contact does.
 - **The shadow box moves in whole texels** of a grid anchored at the world's
   origin (`shadow_from_relative`), so the shadows of still things do not swim
   when the camera moves. Two images compare only when their offset is a whole
@@ -895,7 +902,8 @@ pub struct EntityRef {
 - **Run it.** `cargo run -p game_client -- --headless --scene
   scenes/locomotion_demo.scene --frames 120 --capture out --capture-frames
   0,60,119 --validate`; add `--features editor` for the editor. Other flags:
-  `--size WxH` (1280x720), `--dt` (1/60), `--seed` (0). The binary is called
+  `--size WxH` (1280x720), `--dt` (1/60), `--seed` (0), `--debug-view normal`
+  (one target instead of the picture, see *Debug Views*). The binary is called
   `game`. Run it from the repository root: `content/` is found from the
   working directory.
 - **The machine needs two packages** on Ubuntu: `mesa-vulkan-drivers`
@@ -904,9 +912,11 @@ pub struct EntityRef {
 - **A test that skips without a GPU can skip forever.** The two render-thread
   tests asked for `khr_swapchain` on an instance with no surface extension,
   so device creation failed and both printed "skipping" and passed on every
-  machine from the day they were written. `game_client/tests/headless.rs`
-  fails instead of skipping when `CRUSTY_REQUIRE_GPU_TESTS` is set, and the
-  Linux CI job sets it.
+  machine from the day they were written. Every test that needs a device
+  fails instead of skipping when `CRUSTY_REQUIRE_GPU_TESTS` is set, as in the
+  local gate and in CI. `gpu_context::skip_device_test` does that: call it
+  instead of printing "skipping" (`GpuContext::for_tests` does). `crusty-gui`
+  cannot depend on the engine, so `harness_or_skip!` has its own copy.
 - **New wall-clock reads break captures.** Use `utils::clock::now()` and
   `clock::elapsed(t)` for anything a user can see (toasts, fades, hover
   delays); they follow frame time in a headless run. Keep `Instant::now()`
@@ -1301,9 +1311,8 @@ pub struct EntityRef {
   elevated. `HKLM\SOFTWARE\Khronos\Vulkan\Drivers` is what it reads there.
 - **The script ends by checking what the engine will find:** lavapipe as
   the only device, the validation layer, and `vulkan-1.dll` in `System32`.
-  It has to. Only `game_client`'s tests fail without a device
-  (`CRUSTY_REQUIRE_GPU_TESTS`); the engine's and `crusty-gui`'s skip
-  quietly, and `verify`'s counters match on any device.
+  Otherwise a run on another device could pass: `verify`'s counters match on
+  any.
 - **Do not pass `VULKAN_SDK` to the build.** With it set, `shaderc-sys`
   links the SDK's shader compiler instead of building its own. The script
   exports nothing, and what the installer writes to the machine's
@@ -1380,15 +1389,26 @@ pub struct EntityRef {
   pins the world's hash. Bless `verify` and `bench` again after a change.
 - **The renderer before M14 is the tag `pre-m14`.** Its images and counters were
   in `tests/visual/pre-m14/` until M14 was closed and are in the history.
-- **The default SSAO bias occludes nothing** beyond about 1.5 m: the shader
-  compares it with stored depth, where 0.025 is a long way.
-  `presets/floor_ssao.ron` has 0.0005 instead, so that the reference scene
-  holds SSAO to something: without it 0.4% of the pixels are off by more than
-  2, eight times the tolerance.
 - **Compare record time in one session.** Build the old commit and measure it
   twice beside the new one; the committed baseline is for `bench --check`.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
   lavapipe, most of it shadows. Keep the captured frames few.
+
+## Debug Views (M15.1)
+
+- **Keys 2 to 7** with the pointer over the editor's viewport (0 goes back), the command palette's
+  "Render: Debug View …", and `--debug-view <name>` in a headless run show one
+  target instead of the picture. The names are in `DebugView::ALL`.
+- **A byte in the picture is the value times 255,** except in the albedo view, which
+  shows colours. So a capture can be measured (in the editor without the grid, which
+  is drawn over the view). `debug_view.frag` says what each
+  channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
+- **The occlusion view computes occlusion** even when the settings have it off. The
+  lit picture is then not computed at all, so do not take timings with a view on.
+- **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
+  palette commands come from the list), a case in the shader and a key in
+  `input_handler::handle_debug_views`. One of a new target also needs that target in
+  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph.
 
 ## Build Directory Gotchas (M12.2)
 

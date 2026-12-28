@@ -11,6 +11,9 @@
 //! device the run used. Two runs with the same arguments on one machine
 //! write the same bytes.
 //!
+//! `--debug-view normal` shows one target of the renderer instead of the
+//! picture (`DebugView::ALL` has the names).
+//!
 //! `--timings out.json` writes what every frame cost: main thread, render
 //! thread, and the GPU time of each pass. `--preset floor` takes the size
 //! and the post-processing from `presets/floor.ron`, and `--camera-path`
@@ -26,6 +29,7 @@ use rust_engine::engine::rendering::frame_packet::FrameOutput;
 use rust_engine::engine::rendering::gpu_timer::FrameTimings;
 use rust_engine::engine::rendering::quality::QualityPreset;
 use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::RenderCounters;
 use rust_engine::Renderer;
 use serde::Serialize;
@@ -46,6 +50,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--capture-frames",
     "--replay",
     "--dump-ui",
+    "--debug-view",
     "--timings",
     "--preset",
     "--camera-path",
@@ -80,6 +85,8 @@ pub struct HeadlessOptions {
     pub replay: Option<PathBuf>,
     /// `--dump-ui`: where to write the last frame's UI tree as JSON.
     pub dump_ui: Option<PathBuf>,
+    /// `--debug-view`: what the frames show.
+    pub debug_view: DebugView,
     /// Names for captured frames, from the replay's `Capture` steps:
     /// frame 40 named `undone` is written as `frame_00040_undone.png`.
     pub capture_names: BTreeMap<u64, String>,
@@ -191,6 +198,10 @@ impl HeadlessOptions {
                 .ok_or(format!("--offset: expected x,y in metres, got '{v}'"))?,
             None => Vec2::ZERO,
         };
+        let debug_view = match arg_value(args, "--debug-view") {
+            Some(name) => name.parse().map_err(|e| format!("--debug-view: {e}"))?,
+            None => DebugView::None,
+        };
         let camera_path = arg_value(args, "--camera-path").map(PathBuf::from);
         if offset != Vec2::ZERO && camera_path.is_some() {
             return Err("--offset does not move a --camera-path".into());
@@ -205,6 +216,7 @@ impl HeadlessOptions {
             scene: arg_value(args, "--scene"),
             replay: arg_value(args, "--replay").map(PathBuf::from),
             dump_ui: arg_value(args, "--dump-ui").map(PathBuf::from),
+            debug_view,
             capture_names: BTreeMap::new(),
             timings,
             preset,
@@ -658,6 +670,7 @@ mod tests {
         assert!(defaults.capture_dir.is_none() && defaults.capture_frames.is_empty());
         assert!(defaults.scene.is_none());
         assert!(defaults.replay.is_none() && defaults.dump_ui.is_none());
+        assert_eq!(defaults.debug_view, DebugView::None);
 
         let explicit = HeadlessOptions::from_args(&args(&[
             "game",
@@ -675,6 +688,8 @@ mod tests {
             "out",
             "--capture-frames",
             "0,60,119",
+            "--debug-view",
+            "velocity",
         ]))
         .expect("parses")
         .expect("headless");
@@ -685,6 +700,7 @@ mod tests {
         assert_eq!(explicit.capture_dir, Some(PathBuf::from("out")));
         assert_eq!(explicit.capture_frames, [0, 60, 119]);
         assert_eq!(explicit.scene.as_deref(), Some("scenes/a.scene"));
+        assert_eq!(explicit.debug_view, DebugView::Velocity);
     }
 
     #[test]
@@ -735,6 +751,7 @@ mod tests {
             (vec!["--size", "0x10"], "--size"),
             (vec!["--frames", "ten"], "--frames"),
             (vec!["--dt", "0"], "--dt"),
+            (vec!["--debug-view", "lighting"], "velocity, occlusion"),
             (vec!["--capture-frames", "0"], "--capture"),
             (
                 vec!["--capture", "out", "--capture-frames", "1,x"],
