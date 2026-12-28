@@ -65,7 +65,7 @@ pub struct DrawnMesh {
     pub instance_count: u32,
     /// The scale of its largest instance, if it has coarse levels: how much they
     /// are stretched.
-    pub scale: f32,
+    pub largest_scale: f32,
 }
 
 impl DrawnMesh {
@@ -74,7 +74,7 @@ impl DrawnMesh {
     fn indices(&self, view: &CullView) -> Range<u32> {
         let first = self.geometry.range().first_index;
         let ends = self.geometry.level_ends();
-        let cells = shadow_mesh::cells(self.scale);
+        let cells = shadow_mesh::cells(self.largest_scale);
         let level = (1..LEVELS)
             .rev()
             .find(|&level| cells[level] <= view.widest_cell() && ends[level] > ends[level - 1]);
@@ -189,7 +189,7 @@ impl DrawList {
                 mesh_index,
                 bounds: Aabb::new(mesh.aabb_min, mesh.aabb_max),
                 instance_count: 0,
-                scale: 0.0,
+                largest_scale: 0.0,
             });
             *place = self.meshes.len() as u32;
         }
@@ -213,7 +213,7 @@ impl DrawList {
         drawn.instance_count += 1;
         if mesh.geometry.has_coarse_levels() {
             let [x, y, z] = [0, 1, 2].map(|axis| instance.model.col(axis).length());
-            drawn.scale = drawn.scale.max(x).max(y).max(z);
+            drawn.largest_scale = drawn.largest_scale.max(x).max(y).max(z);
         }
     }
 
@@ -296,14 +296,16 @@ struct MeshInfo {
     _pad: [u32; 3],
 }
 
+// `Mesh` in `cull.glsl` has them in vectors of 4, and `cull_commands.comp` counts from 3.
+const _: () = assert!(LEVELS == 4);
+
 /// `View` in `cull.glsl` (std430).
 #[derive(Clone, Copy, BufferContents)]
 #[repr(C)]
 struct ViewInfo {
     planes: [[f32; 4]; 6],
-    cascade: u32,
     widest_cell: f32,
-    _pad: [u32; 2],
+    _pad: [u32; 3],
 }
 
 /// Passes and the buffers they need, one set for each ring slot.
@@ -640,9 +642,8 @@ impl GpuCull {
                     let [x, y, z] = plane.normal.into();
                     [x, y, z, plane.distance]
                 }),
-                cascade: view.cascade_texel.is_some().into(),
                 widest_cell: view.widest_cell(),
-                _pad: [0; 2],
+                _pad: [0; 3],
             };
         }
 
@@ -802,7 +803,7 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
                 half_size: mesh.bounds.half_extents().into(),
                 first_slot,
                 level_ends: mesh.geometry.level_ends(),
-                cells: shadow_mesh::cells(mesh.scale),
+                cells: shadow_mesh::cells(mesh.largest_scale),
                 vertex_offset: range.first_vertex as i32,
                 instance_count: mesh.instance_count,
                 command: 0,
@@ -892,7 +893,7 @@ mod tests {
                         gpu.geometry.add(&[Vertex3D::default(); 3], &vec![0; count])
                     }
                     .expect("a mesh"),
-                    scale: [1.0, 3.0, 0.0][i % 3],
+                    largest_scale: [1.0, 3.0, 0.2][i % 3],
                     mesh_index: i,
                     bounds: Aabb::new(
                         Vec3::new(-0.5, random.between(-2.0, 0.0), -1.0),

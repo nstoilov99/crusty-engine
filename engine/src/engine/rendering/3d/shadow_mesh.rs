@@ -31,8 +31,10 @@ const CELLS: [f32; LEVELS - 1] = {
 
 /// The cells of a mesh's levels when it is drawn `scale` times as large.
 pub(super) fn cells(scale: f32) -> [f32; LEVELS] {
-    let [a, b, c] = CELLS;
-    [0.0, a, b, c].map(|cell| cell * scale)
+    std::array::from_fn(|level| match level {
+        0 => 0.0,
+        _ => CELLS[level - 1] * scale,
+    })
 }
 
 /// The indices of each level, or none for a level that would not save anything,

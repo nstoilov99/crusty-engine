@@ -29,11 +29,13 @@ struct Mesh {
 };
 struct View {
     vec4 planes[6];     // a point is inside if dot(xyz, p) + w >= 0
-    uint cascade;       // a shadow's: it sees what casts one; every skinned one of
-                        // those, since their boxes do not follow the animation
-    float widest_cell;  // of the levels it may draw
+    float widest_cell;  // of the levels it may draw; negative for the camera, which draws
+                        // whole meshes. The others are shadow cascades: they see what
+                        // casts one, and every skinned one of those, since their boxes
+                        // do not follow the animation.
     uint _pad0;
     uint _pad1;
+    uint _pad2;
 };
 struct Command {
     uint index_count;
