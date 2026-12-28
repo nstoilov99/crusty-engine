@@ -37,7 +37,7 @@ fn run() -> Result<(), String> {
     let cells = world.cells.len();
     match sent {
         true => println!("'{database}' has new collision, {cells} cells."),
-        false => println!("'{database}' has this collision already, {cells} cells."),
+        false => println!("'{database}' has this collision, {cells} cells; none had to be sent."),
     }
     Ok(())
 }
