@@ -61,15 +61,20 @@ pub struct StartScreen {
 }
 
 impl StartScreen {
-    /// Lists only what `exists` says is there.
-    pub fn new(project: &str, recent: &[RecentScene], exists: impl Fn(&str) -> bool) -> Self {
-        let recent = recent.iter().filter(|scene| exists(&scene.path));
+    /// Lists only what `exists` says is there, and drops the rest from
+    /// `recent`, where it would take the place of another scene.
+    pub fn new(
+        project: &str,
+        recent: &mut Vec<RecentScene>,
+        exists: impl Fn(&str) -> bool,
+    ) -> Self {
+        recent.retain(|scene| exists(&scene.path));
         let samples = SAMPLES
             .iter()
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
             project: project.to_string(),
-            recent: recent.cloned().collect(),
+            recent: recent.clone(),
             samples: samples.collect(),
         }
     }
@@ -271,11 +276,13 @@ mod tests {
         remember_scene(&mut recent, "scenes/demo.scene");
         remember_scene(&mut recent, "scenes/no_such.scene");
         remember_scene(&mut recent, r"scenes\demo.scene");
-        let screen = StartScreen::new("p", &recent, exists);
         assert_eq!(recent.len(), 2);
-        assert_eq!(screen.recent, recent[..1]);
+        let screen = StartScreen::new("p", &mut recent, exists);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(screen.recent, recent);
         assert_eq!(screen.samples.len(), SAMPLES.len());
-        let without_graphs = StartScreen::new("p", &[], |path| path.ends_with(".scene"));
+        let without_graphs =
+            StartScreen::new("p", &mut Vec::new(), |path| path.ends_with(".scene"));
         assert!(without_graphs.samples.iter().all(|s| s.graph.is_none()));
         assert!(without_graphs.samples.len() < SAMPLES.len());
     }

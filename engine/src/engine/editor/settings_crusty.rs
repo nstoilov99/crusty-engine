@@ -210,7 +210,7 @@ pub struct SettingsState {
 
     pub project: ProjectConfig,
     pub project_saved: ProjectConfig,
-    project_open: bool,
+    pub project_open: bool,
     project_search: String,
     /// Selected Project Settings category.
     project_cat: usize,
