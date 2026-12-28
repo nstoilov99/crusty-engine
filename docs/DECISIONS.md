@@ -229,7 +229,7 @@ Use **egui** for all editor UI.
 
 **Date**: 2024
 
-**Status**: Accepted
+**Status**: Accepted (narrowed 2026-12) — RON is the format the editor saves and Git keeps. A packaged game loads a cooked binary form of the same assets, never the RON; the cook and its format are M16 in `docs/roadmap/ROADMAP.md`.
 
 ### Context
 
