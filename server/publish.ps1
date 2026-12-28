@@ -15,8 +15,30 @@ if (-not (Get-Command spacetime -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    Write-Error "cargo is not found (install Rust: https://rustup.rs)"
+    exit 1
+}
+
 if ($Module -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') {
     Write-Error "invalid module name '$Module' (must match ^[a-z0-9]+(-[a-z0-9]+)*$)"
+    exit 1
+}
+
+# In this checkout, whatever folder the caller is in. `-LiteralPath`, because a
+# folder's name may have brackets.
+function Invoke-InRepo([scriptblock]$Command) {
+    Push-Location -LiteralPath (Split-Path $PSScriptRoot -Parent) -ErrorAction Stop
+    try { & $Command } finally { Pop-Location }
+}
+
+# Builds the program that sends the world's collision and looks at the cooked
+# files. Before the publish: afterwards the server has none and lets nobody in.
+Invoke-InRepo {
+    cargo xtask fill-collision --check
+}
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "nothing was published: the world's collision cannot be sent (exit $LASTEXITCODE)"
     exit 1
 }
 
@@ -38,11 +60,13 @@ if ($LASTEXITCODE -ne 0) {
     Write-Warning "set_build_id call failed (exit $LASTEXITCODE) - Config.build_id may be stale"
 }
 
-# M6 D1: the module embeds ~4.3 MB of collision data; keep an eye on size.
-$wasm = Get-ChildItem "$PSScriptRoot/game_module/target/wasm32-unknown-unknown/release/*.wasm" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime | Select-Object -Last 1
-if ($wasm) {
-    "module size: {0:N0} bytes ({1})" -f $wasm.Length, $wasm.Name
+# Until this has succeeded once, the server lets nobody in.
+Invoke-InRepo {
+    cargo xtask fill-collision --server $Server --module $Module
+}
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "sending the collision failed (exit $LASTEXITCODE) - run this script again"
+    exit 1
 }
 
 # Explicit success: a warn-only set_build_id failure must not leak its exit

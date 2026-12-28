@@ -7,15 +7,14 @@
 //! many at once: they have to arrive, and be answered, once each and in order.
 
 use std::fs;
-use std::net::{Ipv4Addr, TcpListener};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::at;
-use crate::project::{root, target_dir};
-use crate::spacetime::{Server, check_cli, identity};
+use crate::project::root;
+use crate::spacetime::{Throwaway, check_cli, identity};
 
 /// The receiver refuses the last one.
 const CALLS: [&str; 4] = ["one", "two", "three", "fail"];
@@ -26,34 +25,12 @@ const BURST: usize = 50;
 /// Delivery takes milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// A folder of this run's own, so that two runs do not meet.
-struct Run {
-    dir: PathBuf,
-    server: Server,
-}
-
-/// However the check ends. A run that passes has stopped the server itself.
-impl Drop for Run {
-    fn drop(&mut self) {
-        if let Err(e) = self.server.stop() {
-            eprintln!("{e}");
-        }
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
 pub fn run(args: &[String]) -> Result<bool, String> {
     if let Some(unknown) = args.first() {
         return Err(format!("idc-check takes no argument, got '{unknown}'"));
     }
     let version = check_cli(root())?;
-    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-        .map_err(|e| format!("no free port: {e}"))?
-        .port();
-    let dir = target_dir(root())?.join(format!("idc-check-{}", std::process::id()));
-    let server = Server::new(dir.join("server"), port);
-    let run = Run { dir, server };
+    let run = Throwaway::new("idc-check")?;
     let (dir, server) = (&run.dir, &run.server);
     copy_dir(&root().join("server/idc_check"), dir)?;
     server.start(true)?;
