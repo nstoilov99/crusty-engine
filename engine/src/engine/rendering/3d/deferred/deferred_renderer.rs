@@ -598,11 +598,16 @@ impl DeferredRenderer {
                 PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                // `light_clusters.comp` writes what this reads.
+                // `light_clusters.comp` writes what this reads, and has to find the same place
+                // for a pixel.
                 ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag")
                     .with_fixed(
                         "deferred/local_lights.glsl",
                         include_str!("../../shaders/deferred/local_lights.glsl"),
+                    )
+                    .with_fixed(
+                        "deferred/frame_uniforms.glsl",
+                        include_str!("../../shaders/deferred/frame_uniforms.glsl"),
                     )
                     // And `sky_view.comp` this.
                     .with_fixed(
