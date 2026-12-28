@@ -676,58 +676,8 @@ from its documentation):
   Nova and bolts ask that list.
 - The spawn point is where the four zones meet.
 
-**Decisions**
-1. **A handoff is one call, and its result ends it.** In one transaction the old zone writes
-   a `transit` row with the transfer id and queues `admit_player` with everything the player
-   is. While that row exists the player cannot be moved, hit or logged in there, nor act, nor
-   come back on the list by a restart. The new zone inserts the player. The result deletes
-   the old rows (committed), or only the `transit` row (rolled back): the player goes on, or is
-   offline if the client left. Rejected: a timer in the old zone that rolls back. The call may
-   still arrive after it, and then there are two players.
-2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
-   call is gone, and asks the other zone by transfer id. Only the answer that the id is unknown
-   rolls back; after any other error it asks again. So the new zone keeps the ids it admitted, and
-   refuses anybody whose player or `transit` row it still has. A
-   result or an answer acts on its own transfer only.
-3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
-   than 2 s, so a player is never moved long after the fact. Each second a zone tells its
-   neighbours how many players it has, unless its last such call still waits. If the last one that
-   was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 3 m
-   outside, a metre before the line where players are handed over: the `border` table shows it,
-   and the shared movement code stops the player there on both sides. It pulls back nobody who is
-   already beyond it. After a rollback the player walks on and is not offered again for 1 s.
-4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
-   `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them
-   are applied, past the usual limit of 8. What is lost beyond 40 counts as position error. The
-   new zone does not step the player before that. A player whose client does not come within 2 s
-   is offline. After a rollback the old zone takes the player back in the same way.
-5. **A border has 4 m of play:** a player is handed over that far outside, so walking along it
-   does not bounce. A zone therefore has the collision of its own cells and of one ring around
-   them, whose outer edge is always a wall. People of two zones stand in the same strip, so the
-   client asks each zone for **all cells of its ring that the zone has collision for**, not only
-   for those it owns.
-6. **The zone that a player left remembers where they went** (`moved_to`), written with the
-   committed result and deleted only when the player comes back. A client that starts asks the
-   zone it was in last, or the one with the world's spawn point, and follows. Only the zone with
-   the world's spawn point makes new accounts, in `enter_world` and no longer when somebody
-   connects. Rejected: a database that lists all players. It would be one more write for each
-   handoff, and nobody could play without it.
-7. **The client is connected to its neighbours before it crosses,** and reads the players
-   of each zone from that zone. Rejected: copying players at the border into the neighbour. At
-   20 Hz that is far more than calls between databases carry.
-   The price: somebody beyond a border appears at about 120 m, where on this side it is
-   about 190 m.
-8. **Players respawn in the zone they died in,** which has a spawn point of its own, and the
-   world's moves away from the corner. So respawning is no handoff.
-9. **Only the zone that has a player decides whether that player is hit.** The caster's zone
-   checks the caster, takes the cost and sends the attack to the neighbour. An attack has an id
-   that travels with the players it hit, so none is hit twice, and is dropped if it was under way
-   for 1 s. The price: whoever is just in transit is missed, a hit that the other zone refuses
-   costs mana and cooldown, and a bolt can hit two people of different zones who stand about a
-   metre apart.
-10. **SpacetimeDB is upgraded first,** to a release with several calls under way. If 50 handoffs
-    in one tick still take too long there, one call carries all who leave in a tick. If it is
-    refused, all of them are rolled back and go again one by one.
+**Decisions:** [ADR 0006](../adr/0006-zone-databases-and-handoff.md). A "decision" by
+number below is one of its ten.
 
 **Order:** by number. **Hot paths:** `game_client/` (M17.2, M17.3, M17.5, M17.6), the root
 `Cargo.lock` (M17.1) and `tools/xtask`, where `server-gate` and `host` are this track's.
@@ -779,8 +729,9 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
   `character_id` (§ 1.3), `realm_id` in every key (§ 2.1), who makes an account (§ 4.2) and
   `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a handoff gives the
   player a new `entity_id` under the new zone's `realm_id`, while `generation` and `epoch` go on
-  and count for the character. The "zone change" of M5 there means cells within one database and
-  is renamed.
+  and count for the character. What M5 calls "zone change" becomes "cell change", because it
+  stays within one database, and "zone subscription" in § 3 becomes "near-ring subscription".
+  `CONTEXT.md` gets **Zone**, and says that **Realm** there has nothing to do with `realm_id`.
 - A public table `zone`, written only by the owner and the same in every database: number,
   database and its identity, cells, spawn point and neighbours. `realm_id` is the zone's number. A
   row of its own says which one this database is. A reducer meant for a neighbour accepts
