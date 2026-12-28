@@ -233,6 +233,11 @@ impl StandaloneApp {
             EnhancedInputSystem::descriptor(),
         );
         schedule.add_system_described(
+            SkyClockSystem,
+            SkyClockSystem::stage(),
+            SkyClockSystem::descriptor(),
+        );
+        schedule.add_system_described(
             AnimationUpdateSystem,
             AnimationUpdateSystem::stage(),
             AnimationUpdateSystem::descriptor(),
@@ -316,11 +321,6 @@ impl StandaloneApp {
             TransformPropagationSystem,
             TransformPropagationSystem::stage(),
             TransformPropagationSystem::descriptor(),
-        );
-        schedule.add_system_described(
-            SkyClockSystem,
-            SkyClockSystem::stage(),
-            SkyClockSystem::descriptor(),
         );
 
         let validation_errors = schedule.validate();

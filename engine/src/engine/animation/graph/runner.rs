@@ -19,7 +19,7 @@ use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
+use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Sky, Transform};
 use crate::engine::ecs::hierarchy::TransformCache;
 use crate::engine::ecs::lights;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
@@ -907,9 +907,11 @@ impl AnimGraphSystem {
             .reads::<MeshRenderer>()
             .reads::<Transform>()
             .reads::<DirectionalLight>()
+            .reads::<Sky>()
             .writes::<AnimGraphRuntime>()
             .writes::<SkeletonInstance>()
-            .after(system_names::ANIMATION_UPDATE);
+            .after(system_names::ANIMATION_UPDATE)
+            .after(system_names::SKY_CLOCK);
         #[cfg(feature = "graph-scripting")]
         let d = d
             .reads::<crate::engine::ecs::components::Name>()
