@@ -9,9 +9,12 @@ One SpacetimeDB database is proven for 250 players in one area at 20 Hz (M13). T
 thousands in one world without a border that a player notices. So the world is split into zones,
 each with a database of its own, all from the same module.
 
-Databases commit independently, and can only send each other calls. What is known about those calls,
-tried and measured, is in the roadmap at M17, *What was found*. The three facts that decide most:
-a call runs exactly once but cannot be taken back; its result is delivered once and never
+It builds on ADR-014 in [`DECISIONS.md`](../DECISIONS.md), which chose SpacetimeDB and left the
+zones open.
+
+Databases commit independently, and can only send each other calls. How those behave is in
+[`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas (M17). The three facts that decide
+most: a call runs exactly once but cannot be taken back; its result is delivered once and never
 again if the reducer for it fails; and 80 calls a second is far too few to copy movement.
 
 ## Decision

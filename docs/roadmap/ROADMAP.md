@@ -649,30 +649,9 @@ the middle of a fight, among bots, and nothing is lost.
   server is also killed (`kill -9`). Both have a run of their own with the same bots; the
   three runs that are measured have no faults in them.
 
-**What was found** and shapes the tasks (tried on 2026-12-28 with SpacetimeDB 2.16.3, or
-from its documentation):
-- **A call between databases runs exactly once,** also over a crash. In trials with
-  `kill -9` none was lost or doubled. Calls through one outbox to one database stay in
-  order, with one under way at a time.
-  Alone, a call arrives after 5 ms and its result is back after 11 ms. But only one at
-  a time makes about 80 a second: the last of 50 queued at once arrives after 0.6 s.
-  From 2.17.0 up to 16 are under way, by its release notes.
-- **The reducer that gets the result runs once,** and hears only success or an error. If it
-  fails, its changes are lost, the call is deleted all the same, and nothing runs it again.
-- **A call cannot be taken back.** While its target does not answer it waits, for ever if
-  need be, and those behind it as well.
-- **After a start of the server a database sleeps until somebody contacts it,** and its
-  calls wait with it.
-- **Publishing a changed module:** with a reducer added the connections stayed, and calls were
-  held up for 29 ms at most. With a column added it took 0.6 s, disconnected the clients of that
-  database only and kept the rows. The database itself stays open; only a start of the server
-  reads it from disk.
-- Databases can call each other only on one server or cluster.
-- A module can call a copy of itself: tried with one module in two databases.
-- One login is the same identity in every database of a server. The receiver of a call
-  sees the calling database's identity as the sender. Anybody may call the same reducer.
-- `client_connected` also runs for a database that calls. Ours would make it an account.
-  If it refuses, the call is tried again for ever.
+**What was found** and shapes the tasks. How calls between databases behave, tried on 2026-12-28
+with SpacetimeDB 2.16.3, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas
+(M17). In our own code:
 - The client keeps a login for each module name, so it would be somebody else in every
   zone.
 - `NetIndex` and the buffers in `game_client/src/replication.rs` use `(entity_id,
