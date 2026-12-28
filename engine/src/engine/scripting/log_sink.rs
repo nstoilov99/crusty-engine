@@ -60,25 +60,33 @@ pub struct GraphLogEntry {
 }
 
 impl GraphLogEntry {
-    pub fn graph(level: LogLevel, graph: &str, entity: &str, text: impl Into<String>) -> Self {
+    fn new(
+        source: LogSource,
+        level: LogLevel,
+        asset: &str,
+        entity: &str,
+        text: impl Into<String>,
+    ) -> Self {
         Self {
             level,
-            source: LogSource::Graph,
-            asset: graph.to_string(),
+            source,
+            asset: asset.to_string(),
             entity: entity.to_string(),
             text: text.into(),
         }
     }
 
+    /// From a graph.
+    pub fn graph(level: LogLevel, graph: &str, entity: &str, text: impl Into<String>) -> Self {
+        Self::new(LogSource::Graph, level, graph, entity, text)
+    }
+
+    /// From a Claw script.
     pub fn script(level: LogLevel, script: &str, entity: &str, text: impl Into<String>) -> Self {
-        Self {
-            source: LogSource::Script,
-            ..Self::graph(level, script, entity, text)
-        }
+        Self::new(LogSource::Script, level, script, entity, text)
     }
 
     /// Says it on the terminal now and in the console with the others.
-    #[cfg(feature = "claw")]
     pub(super) fn emit(self, logs: &mut Vec<Self>) {
         println!("{}", self.line());
         logs.push(self);
@@ -99,7 +107,7 @@ impl GraphLogEntry {
 }
 
 /// The entity's `Name`, or its debug id.
-pub(super) fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
+pub(crate) fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
     match world.get::<&Name>(entity) {
         Ok(n) => n.0.clone(),
         Err(_) => format!("{entity:?}"),
