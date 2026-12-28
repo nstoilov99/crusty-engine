@@ -89,7 +89,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     // The refused call left no row at the receiver.
     let arrived = server.rows("idc-receiver", "SELECT id, text, at_micros FROM received")?;
     let arrived = burst(arrived, CALLS.len() - 1);
-    let answered = server.rows("idc-sender", "SELECT id, text FROM result_log")?;
+    let answered = server.rows("idc-sender", "SELECT id, text, error FROM result_log")?;
     let answered = burst(answered, CALLS.len());
     server.stop()?;
 
@@ -117,6 +117,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         if !as_expected {
             println!("  FAILED  expected {}", Value::from(expected));
         }
+    }
+    let refused = answered.iter().find(|row| row[2] != json!(""));
+    if let Some(row) = refused {
+        passed = false;
+        println!("FAILED  a call queued with {BURST} others was refused: {row}");
     }
     for (what, rows) in [("arrived", &arrived), ("were answered", &answered)] {
         let in_order = rows.len() == BURST
