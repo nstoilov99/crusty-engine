@@ -71,6 +71,8 @@ pub struct DeviceCaps {
     pub acceleration_structure: bool,
     pub mesh_shader: bool,
     pub sparse_binding: bool,
+    /// For the editor's wireframe view.
+    pub fill_mode_non_solid: bool,
     /// Upper bound for the sampled images of one set. The other sets of the pipeline layout count too, so ask
     /// `Device::descriptor_set_layout_support` about the real layout.
     pub max_bindless_textures: u32,
@@ -102,6 +104,7 @@ impl DeviceCaps {
             // vulkano sets the feature for NVIDIA's older extension too.
             mesh_shader: features.mesh_shader && device.supported_extensions().ext_mesh_shader,
             sparse_binding: features.sparse_binding,
+            fill_mode_non_solid: features.fill_mode_non_solid,
             max_bindless_textures,
             max_samplers: properties.max_sampler_allocation_count,
             max_draw_indirect_count: properties.max_draw_indirect_count,

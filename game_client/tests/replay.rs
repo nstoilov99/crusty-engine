@@ -184,6 +184,72 @@ mod editor {
         assert_eq!((menu, closed), run("second"), "a replay is the same twice");
     }
 
+    /// The camera reads the mouse by itself: what a menu used up, or what went
+    /// down on a tool, must not reach it.
+    #[test]
+    fn input_for_the_tools_on_the_picture_leaves_the_camera_alone() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let dir = scratch("replay-viewport-input");
+        // Flies the camera to the right when it starts on the picture.
+        let drag = |frame: u64, from: &str| {
+            let step = |after: u64, does: &str| format!("(frame: {}, do: {does}),", frame + after);
+            [
+                step(0, &format!("MoveTo({from})")),
+                step(1, "MouseDown(Right)"),
+                step(3, "MoveTo(At(600.0, 300.0))"),
+                step(4, "KeyDown(KeyD)"),
+                step(8, "KeyUp(KeyD)"),
+                step(9, "MouseUp(Right)"),
+            ]
+            .concat()
+        };
+        let menu = |frame: u64| {
+            format!("(frame: {frame}, do: Click(widget: \"dock/viewport:0/view menu\")),")
+        };
+        let picture = "At(500.0, 300.0)";
+        let run = |name: &str, steps: &str| {
+            let text = format!("(steps: [{steps} (frame: 40, do: MoveTo(At(500.0, 400.0))),])");
+            let replay = write(&dir, &format!("{name}.replay.ron"), &text);
+            let out = dir.join(name);
+            let output = client()
+                .args(SCENE)
+                .args(["--frames", "46", "--capture-frames", "45", "--replay"])
+                .arg(&replay)
+                .arg("--capture")
+                .arg(&out)
+                .output()
+                .expect("the client starts");
+            assert!(output.status.success(), "{}", stderr(&output));
+            std::fs::read(out.join("frame_00045.png")).expect("the capture")
+        };
+        let wheel = format!(
+            "{} (frame: 10, do: MoveTo({picture})), (frame: 11, do: Scroll(3)),",
+            menu(5)
+        );
+        let runs = [
+            ("still", String::new()),
+            ("flown", drag(5, picture)),
+            ("wheel closes the menu", wheel),
+            ("press closes the menu", menu(5) + &drag(10, picture)),
+            (
+                "press on a tool",
+                drag(5, "Widget(\"dock/viewport:0/translate\")"),
+            ),
+        ];
+        let [still, flown, used_up @ ..] = std::thread::scope(|scope| {
+            let run = &run;
+            runs.each_ref()
+                .map(|(name, steps)| scope.spawn(move || run(name, steps)))
+                .map(|run| run.join().expect("the run"))
+        });
+        assert!(still != flown, "a press on the picture flies the camera");
+        for (picture, (name, _)) in used_up.iter().zip(&runs[2..]) {
+            assert!(*picture == still, "{name}");
+        }
+    }
+
     /// The last line names the step, and the tree it was looked up in is
     /// left beside the captures.
     #[test]
@@ -356,9 +422,9 @@ mod editor {
         let paths = paths(&tree);
         for known in [
             "menu/File",
-            "menu/play",
+            "toolbar/play",
             "status/Console",
-            "status/command",
+            "toolbar/search",
             "dock/tabs/hierarchy",
             "dock/tabs/inspector/close",
             "dock/split/hierarchy+viewport:0",
@@ -404,10 +470,12 @@ mod editor {
         let tree = dump(
             "dump-selected",
             "14",
-            // Without the bottom panel every row of the Hierarchy is in view.
+            // Hide the bottom panel, and scroll to the end of the Hierarchy.
             Some(
                 "(steps: [
                 (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+                (frame: 2, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
+                (frame: 3, do: Scroll(-20)),
                 (frame: 5, do: Click(widget: \"dock/hierarchy/entities/Player\")),
             ])",
             ),
@@ -906,7 +974,7 @@ mod editor {
             (frame: 13, do: Tap(key: Escape)),
             (frame: 15, do: Tap(key: Escape)),
 
-            (frame: 18, do: Click(widget: \"status/command\")),
+            (frame: 18, do: Click(widget: \"toolbar/search\")),
             (frame: 23, do: AssertNamed),
             (frame: 24, do: Type(\"Save Scene As\")),
             (frame: 27, do: AssertWidget(widget: \"command palette/File: Save Scene As\", checked: true)),
@@ -964,9 +1032,9 @@ mod editor {
                 (frame: 9, do: Tap(key: Escape)),
                 // Without the bottom panel every row of the Hierarchy is in view.
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
-                (frame: 21, do: Click(widget: \"menu/play settings\")),
+                (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 26, do: AssertWidget(widget: \"menu/play settings/Mode\")),
+                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode\")),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 30, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
                 (frame: 34, do: Tap(key: F2)),
@@ -1043,10 +1111,12 @@ mod editor {
              (frame: 19, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
              (frame: 24, do: AssertNamed),
              (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
-             (frame: 25, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
-             (frame: 30, do: AssertNamed),",
+             (frame: 24, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
+             (frame: 25, do: Scroll(-20)),
+             (frame: 27, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
+             (frame: 32, do: AssertNamed),",
         );
-        let mut frame = 31;
+        let mut frame = 33;
         add_all(
             &mut steps,
             &mut frame,

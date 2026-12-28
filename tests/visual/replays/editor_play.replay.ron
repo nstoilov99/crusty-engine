@@ -1,6 +1,18 @@
 // Click Play: the picture jumps from the editor's camera to the game's.
 (steps: [
-    (frame: 5, do: Click(widget: "menu/play")),
+    (frame: 5, do: Click(widget: "toolbar/play")),
     (frame: 8, do: Capture("jump")),
     (frame: 10, do: Capture("after")),
+
+    // A paused game gives the mouse back, and takes it again when it goes on:
+    // then the hidden pointer clicks nothing.
+    (frame: 11, do: Tap(key: F1)),
+    (frame: 13, do: Click(widget: "toolbar/pause")),
+    (frame: 18, do: AssertWidget(widget: "toolbar/play", enabled: true)),
+    (frame: 19, do: Tap(key: F6)),
+    (frame: 21, do: Click(widget: "toolbar/pause")),
+    (frame: 26, do: AssertWidget(widget: "toolbar/pause", enabled: true)),
+    (frame: 27, do: Tap(key: F6)),
+    (frame: 29, do: Click(widget: "toolbar/stop")),
+    (frame: 34, do: AssertWidget(widget: "toolbar/stop", enabled: false)),
 ])

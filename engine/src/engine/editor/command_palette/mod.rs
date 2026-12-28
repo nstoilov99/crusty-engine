@@ -149,6 +149,12 @@ impl CommandRegistry {
             )
             .with_keywords(["drawer", "assets", "console", "profiler"]),
             Command::new(
+                "view.toggle_full_size",
+                "View: Toggle Full Size",
+                EditorAction::ToggleFullSize,
+            )
+            .with_keywords(["maximize", "fullscreen", "viewport"]),
+            Command::new(
                 "view.reset_layout",
                 "View: Reset Layout",
                 EditorAction::ResetLayoutToDefault,
@@ -247,6 +253,11 @@ impl CommandRegistry {
                 "render.toggle_gizmos",
                 "Render: Toggle Gizmos",
                 EditorAction::ToggleGizmos,
+            ),
+            Command::new(
+                "render.toggle_collision",
+                "Render: Toggle Collision",
+                EditorAction::ToggleCollision,
             ),
             Command::new(
                 "asset.reimport_selected",

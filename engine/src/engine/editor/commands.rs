@@ -369,31 +369,38 @@ impl Command for DeleteSubtreeCommand {
     }
 }
 
-/// Undoable paste of the entity clipboard as siblings of the paste target.
+/// Undoable spawn of serialized entities under a parent: a paste of the entity
+/// clipboard, or an entry of the Add menu.
 ///
 /// The first execute spawns with fresh GUIDs and re-serializes the result so
-/// redo restores the *same* pasted entities (GUIDs stay stable across
-/// undo/redo). The target parent is tracked by GUID; if it no longer exists
-/// the entities paste as scene roots.
-pub struct PasteCommand {
+/// redo restores the *same* entities (GUIDs stay stable across undo/redo). The
+/// target parent is tracked by GUID; if it no longer exists the entities
+/// become scene roots.
+pub struct SpawnSubtreeCommand {
     data: Vec<EntityData>,
     target_parent_guid: Option<String>,
     root_guids: Vec<String>,
     description: String,
 }
 
-impl PasteCommand {
-    pub fn new(world: &World, clipboard: Vec<EntityData>, target_parent: Option<Entity>) -> Self {
+impl SpawnSubtreeCommand {
+    /// `verb` starts the label on the undo history: "Paste", "Add".
+    pub fn new(
+        world: &World,
+        data: Vec<EntityData>,
+        target_parent: Option<Entity>,
+        verb: &str,
+    ) -> Self {
         Self {
-            data: clipboard,
+            data,
             target_parent_guid: target_parent
                 .and_then(|p| world.get::<&EntityGuid>(p).ok().map(|g| g.0.to_string())),
             root_guids: Vec::new(),
-            description: "Paste".to_string(),
+            description: verb.to_string(),
         }
     }
 
-    /// The pasted subtree roots (valid after execute).
+    /// The spawned subtree roots (valid after execute).
     pub fn roots(&self, world: &World) -> Vec<Entity> {
         self.root_guids
             .iter()
@@ -402,7 +409,7 @@ impl PasteCommand {
     }
 }
 
-impl Command for PasteCommand {
+impl Command for SpawnSubtreeCommand {
     fn execute(&mut self, world: &mut World) {
         if self.root_guids.is_empty() {
             // First execute: fresh GUIDs, then reparent + snapshot the result.
@@ -424,9 +431,9 @@ impl Command for PasteCommand {
                 .iter()
                 .flat_map(|&r| serialize_subtree(world, r))
                 .collect();
-            self.description = verb_object_label("Paste", world, &roots);
+            self.description = verb_object_label(&self.description, world, &roots);
         } else {
-            // Redo: restore the exact entities the first paste created.
+            // Redo: restore the exact entities the first run created.
             spawn_subtree(world, &self.data, false);
         }
     }

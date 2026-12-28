@@ -28,6 +28,11 @@ pub struct DockState {
     /// scene is active. Cleared automatically if the tab leaves the tree.
     #[cfg_attr(feature = "serde", serde(default))]
     pub focused_tab: Option<TabId>,
+    /// The leaf with this tab has the whole dock to itself; the others keep
+    /// their places for when this is `None` again. Cleared automatically if
+    /// the tab leaves the tree, and not persisted.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub maximized: Option<TabId>,
 }
 
 impl DockState {
@@ -150,9 +155,20 @@ struct LayoutOpts<'t> {
     dirty_tabs: Option<&'t std::collections::HashSet<TabId>>,
     dirty_color: Color,
     min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
+    /// [`DockState::maximized`].
+    maximized: Option<TabId>,
 }
 
 impl LayoutOpts<'_> {
+    /// Whether `node` takes no space: folded away, or beside the maximized
+    /// leaf.
+    fn folded(&self, node: &DockNode) -> bool {
+        match &self.maximized {
+            Some(tab) => !node.contains_tab(tab),
+            None => node.is_collapsed(),
+        }
+    }
+
     fn title<'a>(&'a self, tab: &'a str) -> &'a str {
         self.titles
             .and_then(|m| m.get(tab))
@@ -166,7 +182,7 @@ impl LayoutOpts<'_> {
             return 0.0;
         };
         match node {
-            _ if node.is_collapsed() => 0.0,
+            _ if self.folded(node) => 0.0,
             DockNode::Leaf(leaf) => {
                 let widths = leaf.tabs.iter().map(|t| min_of(t));
                 widths.fold(MIN_STRIP_WIDTH, f32::max)
@@ -318,6 +334,10 @@ impl<'a> DockArea<'a> {
         if self.root.is_collapsed() {
             self.root.expand_all();
         }
+        let gone = |tab: &TabId| !self.root.contains_tab(tab);
+        if self.state.maximized.as_ref().is_some_and(gone) {
+            self.state.maximized = None;
+        }
 
         let opts = LayoutOpts {
             titles: self.titles,
@@ -327,6 +347,7 @@ impl<'a> DockArea<'a> {
             dirty_tabs: self.dirty_tabs,
             dirty_color: self.dirty_color,
             min_panel_width: self.min_panel_width,
+            maximized: self.state.maximized.clone(),
         };
 
         // A tab drag lives in `DockState`, not `Memory`, so the context
@@ -472,6 +493,11 @@ impl<'a> DockArea<'a> {
                     if !self.root.activate_tab(&ext.tab_id) {
                         let anchor = &candidate.target_anchor;
                         insert_at(self.root, anchor, &ext.tab_id, zone, index);
+                        // Dropped beside the maximized leaf, it would be gone.
+                        let full = self.state.maximized.as_deref();
+                        if full.is_some_and(|full| !self.root.share_leaf(full, &ext.tab_id)) {
+                            self.state.maximized = None;
+                        }
                     }
                     response.docked = true;
                 }
@@ -775,11 +801,15 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::PopClip);
 }
 
+/// Edge of the square in the top left of a panel's content that takes the
+/// pointer while the tab strip is hidden.
+pub const SHOW_TABS_CORNER: f32 = 16.0;
+
 /// Corner triangle drawn over the content while the tab strip is hidden —
 /// 12px accent at rest, 14px focus-ring + tooltip on hover; click restores
 /// the strip in place (mockup "Editor tabs" § C).
 fn show_tabs_triangle(ui: &mut Ui, node_id: Id, rect: Rect, hidden: &mut bool) {
-    let hit = Rect::from_min_size(rect.min, Vec2::splat(16.0));
+    let hit = Rect::from_min_size(rect.min, Vec2::splat(SHOW_TABS_CORNER));
     ui.name_next("show tabs");
     let resp = ui.interact(node_id.with("show_tabs"), hit);
     let style = ui.style();
@@ -813,7 +843,7 @@ struct SplitPlaces {
 }
 
 fn place_split(split: &Split, rect: Rect, opts: &LayoutOpts) -> SplitPlaces {
-    match (split.first.is_collapsed(), split.second.is_collapsed()) {
+    match (opts.folded(&split.first), opts.folded(&split.second)) {
         (false, false) => {
             let ratio = fitted_ratio(split, rect, opts);
             let (first, second, splitter) = compute_split(rect, split.direction, ratio);
@@ -920,7 +950,10 @@ fn draw_splitter(ctx: &mut Context, splitter_rect: Rect, splitter_id: Id) {
     } else {
         0.0
     };
-    let color = lerp_color(style.palette.stroke, style.palette.accent_active, highlight);
+    let color = style
+        .palette
+        .stroke
+        .lerp(style.palette.accent_active, highlight);
     let shape = RectShape::fill(splitter_rect, Rounding::ZERO, color);
     ctx.paint.push(PaintCmd::Rrect(shape));
 }
@@ -1614,19 +1647,6 @@ fn tab_drop_index(
     (leaf.tabs.len(), cx - 2.0)
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1657,6 +1677,7 @@ mod tests {
             dirty_tabs: None,
             dirty_color: Color::TRANSPARENT,
             min_panel_width: Some(min_of),
+            maximized: None,
         }
     }
 
@@ -1685,6 +1706,33 @@ mod tests {
         assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
         // Too narrow for it: the others keep a strip.
         assert!(inspector_w(0.5, 200.0) < 200.0);
+    }
+
+    #[test]
+    fn a_maximized_leaf_has_the_dock_to_itself() {
+        let min_of = |tab: &str| if tab == "inspector" { 280.0 } else { 0.0 };
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(800.0, 600.0));
+        let scene = DockNode::split_h(
+            0.7,
+            DockNode::tabs(["scene".to_string(), "graph".to_string()]),
+            DockNode::leaf("inspector"),
+        );
+        let tree = split(DockNode::split_v(0.7, scene, DockNode::leaf("console")));
+        let mut opts = opts(&min_of);
+        // Named by any tab of the leaf, in front or not.
+        opts.maximized = Some("graph".to_string());
+        let at = place_split(&tree, rect, &opts);
+        assert_eq!(at.first, Some(rect));
+        assert!(at.second.is_none() && at.splitter.is_none());
+        let DockNode::Split(scene) = &*tree.first else {
+            unreachable!("built as a split")
+        };
+        assert_eq!(place_split(scene, rect, &opts).first, Some(rect));
+        assert!(place_split(scene, rect, &opts).second.is_none());
+
+        opts.maximized = None;
+        let at = place_split(&tree, rect, &opts);
+        assert!(at.first.is_some() && at.second.is_some());
     }
 
     /// The outer splitter at its limit leaves the inner split exactly what it

@@ -24,7 +24,8 @@ toggle(s), the active tab underline. If a screen feels like it needs more accent
 better layout instead.
 
 - DO: 2px active-tab top edge; toggled tool button (`accent_soft` fill + accent border + accent
-  icon); checked checkbox/toggle; slider & progress fill; live profiler chips.
+  icon); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill; live profiler chips; the fill of the
+  one primary button of a view (Play in the main toolbar, Save in a dialog).
 - DON'T: menu hover, selected rows, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection
@@ -60,6 +61,10 @@ One step = adjacent surface in the stack (panel → hover → active).
 | E2    | `header`       | `stroke` 1px    | section headers, toolbars-in-panels    |
 | E3    | `elevated` × `popover_alpha` | `stroke_strong` 1px | menus, dropdowns, tooltips, palette |
 | E4    | `elevated` opaque | `stroke_strong` 1px + scrim 45% | modals — always opaque      |
+
+**On the viewport** (tools, View menu button, compass) things float on a picture that can be any
+colour. Each group is an opaque E0 surface with a `stroke` border, so that it reads the same on a
+bright scene and on a dark one.
 
 Translucency is allowed ONLY at E3, is simple alpha (no blur), and is globally tunable /
 disableable via `popover_alpha`.
@@ -107,7 +112,7 @@ the list; footer = mono count + key hints.
 
 Edit menu: History (undo/redo label the verb + object, Undo History…) · Edit (clipboard) ·
 Configuration (Editor Preferences… ⌘, / Keyboard Shortcuts… / Project Settings… ⇧⌘, / Plugins…).
-No in-menu search — the command palette (status-bar `>` field) is the searchable command surface.
+No in-menu search — the command palette (the main toolbar's search field) is the searchable command surface.
 Unavailable items disable, never hide.
 
 One settings-window shell, two documents, told apart only by the title-bar scope chip:

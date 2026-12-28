@@ -1,8 +1,7 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: panel toggle chips + command field on the left, mono status
-//! clusters (unsaved count, FPS, ready state) separated by hairlines on the
-//! right.
+//! 28px strip: panel toggle chips on the left, mono status clusters (unsaved
+//! count, ready state) separated by hairlines on the right.
 
 use std::collections::HashMap;
 
@@ -30,12 +29,11 @@ pub struct StatusBarCtx<'a> {
 const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
 
-/// Returns true when the command field was clicked (host opens the palette).
-pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> bool {
-    ui.named("status", |ui| status_bar_body(ui, bar_rect, ctx))
+pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) {
+    ui.named("status", |ui| status_bar_body(ui, bar_rect, ctx));
 }
 
-fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
+fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
     let style = ui.style();
     let rect = bar_rect;
 
@@ -69,34 +67,6 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
         };
         x = panel_chip(ui, &mut ctx, x, chip_y, chip);
     }
-
-    // ── command field: `> cmd…`, 170×22, opens the command palette
-    x += 8.0;
-    let field = Rect::from_min_size(Pos2::new(x, chip_y), Vec2::new(170.0, CHIP_H));
-    let field_id = ui.alloc_id("status_cmd_field");
-    ui.name_next("command");
-    let field_resp = ui.interact(field_id, field);
-    ui.record(
-        field_id,
-        crusty_gui::ui_tree::WidgetKind::Button,
-        "Command palette",
-        field,
-    );
-    let field_stroke = if field_resp.hovered {
-        style.palette.stroke_strong
-    } else {
-        style.palette.stroke
-    };
-    ui.painter()
-        .rect_filled(field, style.rounding.small, style.palette.input);
-    ui.painter()
-        .rect_stroke(field, style.rounding.small, 1.0, field_stroke);
-    mono_text(
-        ui,
-        Pos2::new(field.min.x + 8.0, field.center().y - MONO_SIZE * 1.25 * 0.5),
-        "> cmd\u{2026}",
-        style.palette.text_secondary,
-    );
 
     // ── right clusters (right-to-left): Ready · FPS · unsaved
     let cy = rect.center().y;
@@ -137,8 +107,6 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> bool {
         &unsaved_text,
         unsaved_col,
     );
-
-    field_resp.clicked
 }
 
 /// Label and icon of a bottom panel's chip. The flag says whether the icon has

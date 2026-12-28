@@ -64,6 +64,77 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     );
 }
 
+/// Add puts its entity in the scene, also from a curve's tab, and then the
+/// scene has the keys: Ctrl+Z takes the entity back.
+#[test]
+fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-add", &["curves/duck_hop.curve"]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("duck_hop")"#,
+            r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
+            r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Point Light")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
+        ],
+    );
+}
+
+/// A toolbar button does not keep the keys after a click on it.
+#[test]
+fn ctrl_z_still_undoes_after_a_click_on_save() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-toolbar", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Cube")"#,
+            r#"Click(widget: "toolbar/save")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+        ],
+    );
+}
+
+/// A project with more prefabs than fit under the Add menu: the last one is
+/// reached by scrolling.
+#[test]
+fn a_long_prefab_list_scrolls() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("add-many-prefabs", &["prefabs/graph_cube.prefab"]);
+    let prefabs = dir.join("content/prefabs");
+    for n in 10..50 {
+        let copy = prefabs.join(format!("crate_{n}.prefab"));
+        std::fs::copy(prefabs.join("graph_cube.prefab"), copy).expect("writable");
+    }
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "toolbar/add")"#,
+            r#"Click(widget: "toolbar/add/Prefab")"#,
+            r#"MoveTo(Widget("toolbar/add/Prefab/prefabs|crate_12.prefab"))"#,
+            "Scroll(-60)",
+            r#"Click(widget: "toolbar/add/Prefab/prefabs|graph_cube.prefab")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
+        ],
+    );
+}
+
 const HIDE_THE_PANEL: &str = r#"Tap(key: Space, with: [ControlLeft])"#;
 
 /// Docked somewhere else, and with the Console moved to the scene's tabs,
@@ -377,4 +448,65 @@ fn a_scene_name_cannot_end_in_a_dot() {
         assert!(dir.join("content/scenes/demo.scene").exists());
         assert!(!dir.join("content/collision").exists());
     }
+}
+
+/// F11 is Full Size and, in a graph that is paused on a breakpoint, Resume.
+/// The graph has it only while the graph has the focus or the pointer.
+#[test]
+fn f11_resumes_the_graph_it_is_pressed_on_and_is_full_size_elsewhere() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const GRAPH: &str = "graph:graphs|runner_demo.graph";
+    let dir = project(
+        "keys-f11",
+        &["graphs/runner_demo.graph", "curves/duck_hop.curve"],
+    );
+    // The one scene with an entity that runs a graph from its start.
+    let scene = common::repo_root().join("content/scenes/main.scene");
+    std::fs::copy(scene, dir.join("content/scenes/demo.scene")).expect("writable");
+    // Its second Print runs once, after a delay: the breakpoint is set by then.
+    let graph = dir.join("content/graphs/runner_demo.graph");
+    let text = std::fs::read_to_string(&graph).expect("readable");
+    let quick = text.replace(r#""duration": Float(1.0)"#, r#""duration": Float(0.3)"#);
+    assert_ne!(text, quick, "the delay of the graph");
+    std::fs::write(&graph, quick).expect("writable");
+    let on_graph = |step: &str| step.replace("GRAPH", GRAPH);
+    let steps = [
+        // The graph with a breakpoint.
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("runner")"#,
+        r#"DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")"#,
+        r##"Click(widget: "dock/GRAPH/nodes/Print#2")"##,
+        "Tap(key: F9)",
+        // The graph beside the scene, in the layout that the scene has.
+        r#"Click(widget: "dock/tabs/viewport:0")"#,
+        r#"MoveTo(Widget("dock/tabs/GRAPH"))"#,
+        "MouseDown(Left)",
+        r#"MoveTo(Widget("dock/viewport:0/view"))"#,
+        r#"MoveTo(Widget("dock/drop/viewport:0/east"))"#,
+        "MouseUp(Left)",
+        r#"Click(widget: "dock/viewport:0/view")"#,
+        // Breakpoints are for the selected entity.
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        "Tap(key: F5)",
+        "Tap(key: F1)",
+        r#"Click(widget: "dock/viewport:0/view")"#,
+        r#"MoveTo(Widget("dock/viewport:0/view"))"#,
+        r#"AssertWidget(widget: "dock/GRAPH/Resume")"#,
+        // On the scene.
+        "Tap(key: F11)",
+        r#"AssertWidget(widget: "dock/GRAPH/Resume", exists: false)"#,
+        r#"AssertWidget(widget: "dock/viewport:0/full size", checked: true)"#,
+        "Tap(key: F11)",
+        r#"AssertWidget(widget: "dock/viewport:0/full size", checked: false)"#,
+        r#"AssertWidget(widget: "dock/GRAPH/Resume")"#,
+        // With the pointer on the graph.
+        r#"MoveTo(Widget("dock/GRAPH/background"))"#,
+        "Tap(key: F11)",
+        r#"AssertWidget(widget: "dock/GRAPH/Resume", exists: false)"#,
+        r#"AssertWidget(widget: "dock/viewport:0/full size", checked: false)"#,
+    ]
+    .map(on_graph);
+    run(&dir, &steps.each_ref().map(String::as_str));
 }

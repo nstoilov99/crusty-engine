@@ -14,13 +14,15 @@
     // The panel along the bottom covers the end of the list: hide it for the
     // click, and bring it back.
     (frame: 30, do: Click(widget: "dock/hide bottom panel")),
+    (frame: 33, do: MoveTo(Widget("dock/hierarchy/entities/Block 11"))),
+    (frame: 34, do: Scroll(-20)),
     (frame: 36, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 42, do: Click(widget: "status/Assets")),
     (frame: 47, do: AssertWidget(widget: "dock/tabs/assets", checked: true)),
     (frame: 48, do: Click(widget: "dock/viewport:0/translate")),
     (frame: 53, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "0.0")),
     // The gizmo's Y arrow.
-    (frame: 54, do: Drag(from: At(985.0, 396.0), to: At(1085.0, 396.0))),
-    (frame: 64, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "1.436")),
+    (frame: 54, do: Drag(from: At(985.0, 401.0), to: At(1085.0, 401.0))),
+    (frame: 64, do: AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "1.402")),
     (frame: 64, do: Capture("large")),
 ])

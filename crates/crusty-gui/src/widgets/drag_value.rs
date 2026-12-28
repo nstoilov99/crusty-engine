@@ -321,11 +321,10 @@ impl<'a> DragValue<'a> {
         let stroke = if focused {
             style.palette.focus_ring
         } else {
-            lerp_color(
-                style.palette.stroke,
-                style.palette.stroke_strong,
-                hover_anim,
-            )
+            style
+                .palette
+                .stroke
+                .lerp(style.palette.stroke_strong, hover_anim)
         };
         let shape = RectShape::fill(rect, style.rounding.widget, fill)
             .with_stroke(style.metrics.border, stroke);
@@ -471,14 +470,4 @@ fn format_value(v: f32, min_decimals: usize, max_decimals: usize, suffix: &str) 
     }
     s.push_str(suffix);
     s
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    Color::rgba(
-        a.r + (b.r - a.r) * t,
-        a.g + (b.g - a.g) * t,
-        a.b + (b.b - a.b) * t,
-        a.a + (b.a - a.a) * t,
-    )
 }
