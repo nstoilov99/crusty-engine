@@ -35,10 +35,6 @@ const BOOM_PADDING: f32 = 0.2;
 const ZOOM_PER_LINE: f32 = 0.5;
 /// Enhanced Input action used when the target carries no `PlayerInput`.
 const DEFAULT_LOOK_ACTION: &str = "look";
-/// The graph runner writes `Transform` in the same stage; a graph should see
-/// this frame's movement and the camera should follow the graph's result.
-#[cfg(feature = "graph-scripting")]
-const GRAPH_SCRIPT_RUNNER: &str = "GraphScriptRunnerSystem";
 
 /// What the camera needs from the entity it follows.
 struct Target {
@@ -133,8 +129,11 @@ impl OrbitCameraSystem {
             .reads::<PlayerInput>()
             .after(system_names::PHYSICS_STEP)
             .before(system_names::TRANSFORM_PROPAGATION);
+        // The graph runner writes `Transform` in the same stage; a graph should
+        // see this frame's movement and the camera should follow the graph's
+        // result.
         #[cfg(feature = "graph-scripting")]
-        let d = d.after(GRAPH_SCRIPT_RUNNER);
+        let d = d.after(system_names::GRAPH_SCRIPT_RUNNER);
         d
     }
 }

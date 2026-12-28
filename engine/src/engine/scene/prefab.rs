@@ -315,6 +315,9 @@ impl Prefab {
                         enabled: *enabled,
                     });
                 }
+                ComponentData::ClawScript { script, enabled } => {
+                    builder.add(crate::engine::scripting::ClawScript::new(script, *enabled));
+                }
                 ComponentData::AnimGraphRunner { graph, enabled } => {
                     builder.add(crate::engine::animation::graph::AnimGraphRunner {
                         graph: crate::engine::scripting::normalize_graph_path(graph),
