@@ -82,7 +82,6 @@ static SAMPLES: [Sample; 3] = [
 
 /// What the open start screen lists. Read once, when it opens.
 pub struct StartScreen {
-    project: String,
     recent: Vec<RecentScene>,
     samples: Vec<&'static Sample>,
     /// What had the keyboard in the last frame.
@@ -99,13 +98,12 @@ impl StartScreen {
     }
 
     /// Lists only what `exists` says is there.
-    pub fn new(project: &str, recent: &[RecentScene], exists: impl Fn(&str) -> bool) -> Self {
+    pub fn new(recent: &[RecentScene], exists: impl Fn(&str) -> bool) -> Self {
         let recent = recent.iter().filter(|scene| exists(&scene.path));
         let samples = SAMPLES
             .iter()
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
-            project: project.to_string(),
             recent: recent.cloned().collect(),
             samples: samples.collect(),
             focused: None,
@@ -236,7 +234,6 @@ fn rail_side(
     ui.painter()
         .rect_filled(fill, rounding, style.palette.window);
 
-    // Whose editor this is.
     let logo = Rect::from_min_size(
         rail.min + Vec2::new(RAIL_PAD - 4.0, 20.0),
         Vec2::splat(LOGO),
@@ -245,14 +242,10 @@ fn rail_side(
         image(ui, logo, texture, style.palette.accent_active);
     }
     let x = logo.max.x + 14.0;
-    let mut painter = ui.painter();
-    let room = rail.max.x - RAIL_PAD - x;
-    let name = painter.elide(&screen.project, NAME, room, Elide::End);
-    let y = logo.min.y;
-    painter.text(Pos2::new(x, y), &name, NAME, style.palette.text, None);
-    let small = style.fonts.small;
-    let dim = style.palette.text_secondary;
-    painter.text(Pos2::new(x, y + 18.0), "Crusty Engine", small, dim, None);
+    let at = Pos2::new(x, logo.center().y - HEADING * 0.625);
+    let (color, medium) = (style.palette.text, FontFamily::Medium);
+    ui.painter()
+        .text_family(at, "Crusty Engine", HEADING, color, None, medium);
 
     let rows = Rect::from_min_max(
         Pos2::new(rail.min.x + 8.0, rail.min.y + HEAD_H),
@@ -658,11 +651,11 @@ mod tests {
         remember_scene(&mut recent, "scenes/demo.scene", "Demo");
         remember_scene(&mut recent, "scenes/no_such.scene", "");
         remember_scene(&mut recent, r"scenes\demo.scene", "Demo");
-        let screen = StartScreen::new("p", &recent, exists);
+        let screen = StartScreen::new(&recent, exists);
         assert_eq!(recent.len(), 2);
         assert_eq!(screen.recent, recent[..1]);
         assert_eq!(screen.samples.len(), SAMPLES.len());
-        let without_graphs = StartScreen::new("p", &[], |path| path.ends_with(".scene"));
+        let without_graphs = StartScreen::new(&[], |path| path.ends_with(".scene"));
         assert!(without_graphs.samples.iter().all(|s| s.graph.is_none()));
         assert!(without_graphs.samples.len() < SAMPLES.len());
     }

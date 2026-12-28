@@ -2144,8 +2144,7 @@ impl App {
 
     fn open_start_screen(&mut self) {
         let settings = &self.editor.ui.settings;
-        let project = &settings.project_saved.name;
-        let screen = StartScreen::new(project, &settings.prefs.recent_scenes, asset_source::exists);
+        let screen = StartScreen::new(&settings.prefs.recent_scenes, asset_source::exists);
         self.editor.ui.start_screen = Some(screen);
     }
 
