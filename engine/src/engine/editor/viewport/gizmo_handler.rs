@@ -160,13 +160,13 @@ impl GizmoHandler {
     ) -> GizmoInteractionResult {
         // No entity selected - nothing to do
         let Some(entity) = selected_entity else {
-            self.reset_drag_state();
+            self.cancel_drag();
             return GizmoInteractionResult::None;
         };
 
         // Get transform component
         let Ok(transform_ref) = world.get::<&Transform>(entity) else {
-            self.reset_drag_state();
+            self.cancel_drag();
             return GizmoInteractionResult::None;
         };
 
@@ -263,18 +263,16 @@ impl GizmoHandler {
         GizmoInteractionResult::None
     }
 
-    /// Goes on with a drag on `entity`, which a reload of the world put in the
-    /// place of the dragged one. Without one, the drag is over.
-    pub fn move_drag_to(&mut self, entity: Option<Entity>) {
-        if entity.is_none() {
-            self.reset_drag_state();
-        } else if self.is_dragging {
-            self.drag_entity = entity;
+    /// Goes on with a drag, if there is one, on `entity`: a reload of the world
+    /// put it in the place of the dragged one.
+    pub fn retarget_drag(&mut self, entity: Entity) {
+        if self.is_dragging {
+            self.drag_entity = Some(entity);
         }
     }
 
-    /// Reset drag state
-    fn reset_drag_state(&mut self) {
+    /// Forgets the drag, without a result to undo.
+    pub fn cancel_drag(&mut self) {
         self.is_dragging = false;
         self.drag_start_transform = None;
         self.drag_entity = None;

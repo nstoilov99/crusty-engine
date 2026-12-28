@@ -636,7 +636,9 @@ pub struct EntityRef {
   before any keymap context is consulted and without looking at modifiers —
   so `Keymap::conflicts()` cannot see them and no `GraphTab` binding on F5 (or
   Shift+F5, or Ctrl+F5) would survive. Resume ships on F11; the banner labels
-  its buttons from `Keymap::chord_label`, so a rebind re-labels them.
+  its buttons from `Keymap::chord_label`, so a rebind re-labels them. F8 (Eject)
+  is taken the same way, but only while the game runs: Next Error keeps it in
+  edit mode.
 - **A suspension captures the whole continuation**, loop frames included.
   That is why `Delay` inside `ForLoop` works, and also why an activation holds
   **at most one** suspension — a second latent on the same activation is a

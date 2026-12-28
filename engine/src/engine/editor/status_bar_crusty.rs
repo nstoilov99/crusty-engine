@@ -16,8 +16,9 @@ use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
 use super::theme::EditorTheme;
-use super::widgets::bar_button;
+use super::widgets::{bar_button, play_color};
 use super::EditorTab;
+use crate::engine::ecs::resources::PlayMode;
 
 pub struct StatusBarCtx<'a> {
     pub dock_state: &'a mut CrustyDockLayout,
@@ -89,10 +90,10 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let cy = rect.center().y;
     let mut rx = rect.max.x - 10.0;
 
-    let state = ctx.play.label();
-    let state_col = ctx.play.color();
+    let state = state_label(ctx.play);
+    let state_col = play_color(ctx.play.mode);
     // As wide as the widest, so that Save does not move.
-    let widths = PlayView::LABELS.map(|label| mono_width(ui, label));
+    let widths = STATE_LABELS.map(|label| mono_width(ui, label));
     rx -= widths.into_iter().fold(0.0, f32::max);
     let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
     mono_text(ui, at, state, state_col);
@@ -313,6 +314,19 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
     ui.painter()
         .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
         .x
+}
+
+/// Everything `state_label` can say, to leave room for the widest.
+const STATE_LABELS: [&str; 4] = ["Ready", "Playing", "Ejected", "Paused"];
+
+fn state_label(play: PlayView) -> &'static str {
+    let [ready, playing, ejected, paused] = STATE_LABELS;
+    match (play.mode, play.ejected) {
+        (PlayMode::Edit, _) => ready,
+        (PlayMode::Playing, false) => playing,
+        (PlayMode::Playing, true) => ejected,
+        (PlayMode::Paused, _) => paused,
+    }
 }
 
 #[cfg(test)]

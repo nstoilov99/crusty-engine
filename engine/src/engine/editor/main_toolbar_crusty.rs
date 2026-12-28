@@ -19,7 +19,7 @@ use super::new_entity::NewEntity;
 use super::play_mode::PlayView;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
-use super::widgets::bar_button;
+use super::widgets::{bar_button, play_color};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -184,7 +184,7 @@ fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) {
     let round = style.rounding.widget;
     ui.painter().rect_filled(rect, round, palette.header);
     if state.mode != PlayMode::Edit {
-        let fill = palette.header.lerp(state.color(), 0.15);
+        let fill = palette.header.lerp(play_color(state.mode), 0.15);
         ui.painter().rect_filled(*play, round, fill);
     }
     for slot in others {

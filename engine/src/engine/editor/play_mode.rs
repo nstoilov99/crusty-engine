@@ -25,28 +25,6 @@ impl PlayView {
     pub fn camera_is_the_editors(self) -> bool {
         self.mode == PlayMode::Edit || self.ejected
     }
-
-    /// Everything `label` can say, to leave room for the widest.
-    pub(super) const LABELS: [&'static str; 4] = ["Ready", "Playing", "Ejected", "Paused"];
-
-    pub(super) fn label(self) -> &'static str {
-        let [ready, playing, ejected, paused] = Self::LABELS;
-        match (self.mode, self.ejected) {
-            (PlayMode::Edit, _) => ready,
-            (PlayMode::Playing, false) => playing,
-            (PlayMode::Playing, true) => ejected,
-            (PlayMode::Paused, _) => paused,
-        }
-    }
-
-    /// Yellow while the game is paused, else green.
-    pub(super) fn color(self) -> crusty_gui::math::Color {
-        let status = super::theme::Palette::invariant_status();
-        match self.mode {
-            PlayMode::Edit | PlayMode::Playing => status.success,
-            PlayMode::Paused => status.warning,
-        }
-    }
 }
 
 /// Snapshot of the scene state taken when entering play mode.

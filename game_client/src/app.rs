@@ -8231,8 +8231,11 @@ impl App {
                 Ok(()) => {
                     self.editor.play.snapshot = None;
                     // A drag that Play cut short was on the entity selected then.
-                    let selected = self.editor.scene.selection.primary();
-                    self.editor.viewport.gizmo_handler.move_drag_to(selected);
+                    let gizmo = &mut self.editor.viewport.gizmo_handler;
+                    match self.editor.scene.selection.primary() {
+                        Some(entity) => gizmo.retarget_drag(entity),
+                        None => gizmo.cancel_drag(),
+                    }
                     // Content moment: the restored world's physics handles are
                     // stale and plugins need their world-loaded hooks.
                     self.run_world_population_hooks();
