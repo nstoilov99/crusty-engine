@@ -985,10 +985,9 @@ mod editor {
             (frame: 34, do: AssertWidget(widget: \"Save Scene As/name\", value: \"locomotion_demo\")),
             (frame: 35, do: Click(widget: \"Save Scene As/Cancel\")),
 
-            // A command the editor does not have yet answers with a toast
-            // (and this one opens the Assets tab, which Anim Events needs).
+            // A command the editor does not have yet answers with a toast.
             (frame: 40, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
-            (frame: 45, do: Type(\"Open Scene\")),
+            (frame: 45, do: Type(\"Find Entity\")),
             (frame: 48, do: Tap(key: Enter)),
             (frame: 54, do: AssertNamed),
             (frame: 54, do: AssertWidget(widget: \"toasts/1\")),
@@ -1001,7 +1000,9 @@ mod editor {
             (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
             (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
 
-            (frame: 75, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
+            // Anim Events is opened from the Assets tab.
+            (frame: 75, do: Click(widget: \"dock/tabs/assets\")),
+            (frame: 79, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
             {open}
             (frame: 98, do: AssertNamed),
             (frame: 99, do: Click(widget: \"Anim Events/Add Marker\")),
