@@ -37,7 +37,7 @@
         frames: 1,
         capture: [0],
         preset: "floor_ssao",
-        args: ["--offset", "3999.98312,3999.99845"],
+        args: ["--offset", "3998.9169,4002.02223"],
         golden_of: "reference_ssao",
         tolerance: (channel: 2, fraction: 0.0005),
     ),

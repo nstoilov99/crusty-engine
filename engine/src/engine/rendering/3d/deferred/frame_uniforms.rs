@@ -3,8 +3,9 @@
 
 use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use glam::{Mat4, Vec2, Vec4};
+use glam::{Vec2, Vec4};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -17,14 +18,12 @@ use vulkano::pipeline::PipelineLayout;
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
 
 impl FrameUniforms {
-    /// `shadow_from_relative` is the shadow map's clip space from camera-relative
-    /// space (`shadow::shadow_from_relative`), `None` when the light casts no
-    /// shadow. `last` is the last frame's camera, `None` when nothing is known of
-    /// it. Both cameras get this frame's jitter (`camera.jitter`) in their
-    /// projection.
+    /// `cascades` are those of the sun's shadow, `None` when the light casts none.
+    /// `last` is the last frame's camera, `None` when nothing is known of it. Both
+    /// cameras get this frame's jitter (`camera.jitter`) in their projection.
     pub fn new(
         camera: &CameraView,
-        shadow_from_relative: Option<Mat4>,
+        cascades: Option<&[Cascade; CASCADES]>,
         last: Option<&CameraView>,
         render_size: Vec2,
     ) -> Self {
@@ -40,9 +39,13 @@ impl FrameUniforms {
         Self {
             clip_from_relative: clip_from_relative.to_cols_array_2d(),
             relative_from_clip: clip_from_relative.inverse().to_cols_array_2d(),
-            shadow_from_relative: shadow_from_relative
-                .unwrap_or(Mat4::IDENTITY)
-                .to_cols_array_2d(),
+            shadow_from_relative: cascades.map_or([[[0.0; 4]; 4]; CASCADES], |cascades| {
+                cascades.map(|cascade| cascade.clip_from_relative.to_cols_array_2d())
+            }),
+            shadow_texels: cascades.map_or([0.0; CASCADES], |all| all.map(|c| c.texel)),
+            shadow_box_from_clip: cascades.map_or([[0.0; 4]; CASCADES], |all| {
+                all.map(|cascade| cascade.box_from_clip.to_array())
+            }),
             last_clip_from_relative: last_clip_from_relative.to_cols_array_2d(),
             camera_position: camera.position.into(),
             has_last: has_last.into(),

@@ -1,0 +1,41 @@
+#version 460
+
+// For the tests: what `sun_shadow` says of a list of points.
+
+layout(local_size_x = 64) in;
+
+struct Point {
+    vec4 position;  // world space
+    vec4 normal;
+};
+layout(set = 0, binding = 0) readonly buffer Points {
+    Point points[];
+};
+struct Shade {
+    vec4 cascades;  // `cascade_weights`
+    vec4 sun;       // in x: how much of it the point gets
+};
+layout(set = 0, binding = 1) writeonly buffer Shades {
+    Shade shades[];
+};
+
+#define SHADOW_SET 1
+#define FRAME_SET 2
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+#include "sun_shadow.glsl"
+
+layout(push_constant) uniform Sun {
+    vec3 to_sun;
+    float shadow_normal_offset;
+} sun;
+
+void main() {
+    if (gl_GlobalInvocationID.x >= points.length()) {
+        return;
+    }
+    Point point = points[gl_GlobalInvocationID.x];
+    vec3 relative_pos = point.position.xyz - frame.camera_position;
+    float lit = sun_shadow(relative_pos, point.normal.xyz, sun.to_sun, sun.shadow_normal_offset);
+    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), vec4(lit));
+}

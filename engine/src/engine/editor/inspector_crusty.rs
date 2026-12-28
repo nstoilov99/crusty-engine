@@ -1953,16 +1953,16 @@ fn edit_directional_light(
 
         Checkbox::new(&mut light.shadow_enabled, "Cast Shadows").show(ui);
         if light.shadow_enabled {
-            if !light.shadow_bias.is_finite() {
-                light.shadow_bias = 0.005;
+            if !light.shadow_normal_offset.is_finite() {
+                light.shadow_normal_offset = DirectionalLight::default().shadow_normal_offset;
             }
             drag_row(
                 ui,
-                "Shadow Bias",
-                &mut light.shadow_bias,
-                0.001,
-                0.0..=0.1,
-                "",
+                "Normal Offset",
+                &mut light.shadow_normal_offset,
+                0.05,
+                0.0..=10.0,
+                " texels",
             );
         }
     })

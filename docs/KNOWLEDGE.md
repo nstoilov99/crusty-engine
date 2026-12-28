@@ -225,10 +225,33 @@ let sun = DirectionalLight {
   the view cannot tell that from a step, so SSAO asks how far something rises out of
   the plane through the pixel. That plane has the normal map's direction: a map that
   tilts it by 20° or more darkens a flat surface as much as a contact does.
-- **The shadow box moves in whole texels** of a grid anchored at the world's
-  origin (`shadow_from_relative`), so the shadows of still things do not swim
-  when the camera moves. Two images compare only when their offset is a whole
-  number of texels along the light's axes, as in `reference_ssao_4km`.
+- **The sun's shadow has four cascades** (`shadow::cascades`): cubes around the
+  camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
+  takes the smallest cube that holds it and fades into the next over 128 texels
+  (`shadow_cascades.glsl`). The sizes are in the quality preset. The debug view
+  `cascades` colours them.
+- **No `textureGrad` in a pass over the whole picture.** 25 of them for each pixel
+  took 1.4 ms on the RTX 5080, and 16 plain `texture` reads take 0.013 ms for the
+  same shadow. Lavapipe does not show it: measure on a real GPU.
+- **A cube moves in whole texels** of a grid anchored at the world's origin, across
+  the light and along it, so the shadows of still things do not swim when the
+  camera moves. Two images compare only when their offset is a whole number of texels
+  along all three axes of the light. By default a texel is three of the cascade
+  before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
+  1 mm along the light, a twentieth of the smallest texel, and closer across it.
+- **A caster more than 1,000 m past a cube towards the sun casts no shadow**
+  (`shadow::CASTER_REACH`).
+- **`shadow_normal_offset` counts in texels.** The shadow is looked up that far off
+  the surface, times the sine of the angle between its normal and the sun; the
+  rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
+  shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
+  where the sun is low.
+- **Two known faults of that offset.** At the foot of a lit wall the filter reaches
+  into the wall, so the floor gets about a quarter less sun within 4 texels. And the
+  normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
+  high sun, a flat floor loses about a tenth of it.
+- **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
+  shader's own function about a list of points, without pixels.
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy.
@@ -1396,7 +1419,7 @@ pub struct EntityRef {
 
 ## Debug Views (M15.1)
 
-- **Keys 2 to 7** with the pointer over the editor's viewport (0 goes back), the command palette's
+- **Keys 2 to 8** with the pointer over the editor's viewport (0 goes back), the command palette's
   "Render: Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which

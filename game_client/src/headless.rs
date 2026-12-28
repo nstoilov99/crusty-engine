@@ -16,7 +16,7 @@
 //!
 //! `--timings out.json` writes what every frame cost: main thread, render
 //! thread, and the GPU time of each pass. `--preset floor` takes the size
-//! and the post-processing from `presets/floor.ron`, and `--camera-path`
+//! and the renderer's settings from `presets/floor.ron`, and `--camera-path`
 //! flies the camera (`crate::camera_path`). These three are for
 //! `cargo xtask bench` and work in the standalone build only.
 
@@ -92,7 +92,7 @@ pub struct HeadlessOptions {
     pub capture_names: BTreeMap<u64, String>,
     /// `--timings`: where to write what each frame cost.
     pub timings: Option<PathBuf>,
-    /// `--preset`: the size and post-processing, by the preset's name.
+    /// `--preset`: the size and the renderer's settings, by the preset's name.
     pub preset: Option<(String, QualityPreset)>,
     /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
@@ -790,6 +790,7 @@ mod tests {
         let preset = QualityPreset {
             size: [1920, 1080],
             post_processing: Default::default(),
+            shadows: Default::default(),
         };
         assert_eq!(frame_size(None, Some(&preset)), Ok([1920, 1080]));
         let both = frame_size(Some("320x200".into()), Some(&preset));
@@ -859,9 +860,9 @@ mod tests {
             material_changes: 3,
             visible_entities: 4,
             geometry_indirect_draws: 6,
-            shadow_indirect_draws: 8,
-            shadow_instances: 9,
-            shadow_triangles: 10,
+            shadow_indirect_draws: [8, 1, 0, 0],
+            shadow_instances: [9, 0, 2, 0],
+            shadow_triangles: [10, 0, 0, 3],
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
             has_last_frame: 11,
@@ -870,7 +871,11 @@ mod tests {
         let fields = serialized.as_object().expect("an object");
         assert_eq!(fields.len(), 11);
         for (name, value) in fields {
-            assert_eq!(counters.get(name), value.as_u64(), "{name}");
+            let value = match value.as_array() {
+                Some(cascades) => cascades.iter().map(|n| n.as_u64()).sum(),
+                None => value.as_u64(),
+            };
+            assert_eq!(counters.get(name), value, "{name}");
         }
         assert_eq!(counters.get("lights"), None);
     }
@@ -897,7 +902,7 @@ mod tests {
                         triangles: 100,
                         material_changes: 3,
                         visible_entities: 16,
-                        shadow_instances: 20,
+                        shadow_instances: [20, 21, 22, 23],
                         visible_fingerprint: u64::MAX,
                         gpu_memory_bytes: 5_000_000_000,
                         ..Default::default()
@@ -923,16 +928,18 @@ mod tests {
             "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
             "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
             "        \"geometry_indirect_draws\": 0,\n",
-            "        \"shadow_indirect_draws\": 0,\n",
-            "        \"shadow_instances\": 20,\n        \"shadow_triangles\": 0,\n",
+            "        \"shadow_indirect_draws\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
+            "        \"shadow_instances\": [\n          20,\n          21,\n          22,\n          23\n        ],\n",
+            "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 18446744073709551615,\n",
             "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
             "        \"geometry_indirect_draws\": 0,\n",
-            "        \"shadow_indirect_draws\": 0,\n",
-            "        \"shadow_instances\": 0,\n        \"shadow_triangles\": 0,\n",
+            "        \"shadow_indirect_draws\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
+            "        \"shadow_instances\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
+            "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 0,\n",
             "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0\n      }\n    }\n",
             "  ]\n",

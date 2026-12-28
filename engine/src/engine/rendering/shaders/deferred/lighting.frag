@@ -8,13 +8,11 @@ layout(set = 0, binding = 2) uniform sampler2D g_albedo;
 layout(set = 0, binding = 3) uniform sampler2D g_material;
 layout(set = 0, binding = 4) uniform sampler2D g_emissive;
 
-layout(set = 1, binding = 0) uniform sampler2DShadow shadow_map;
-
 layout(set = 2, binding = 0) uniform sampler2D ssao_map;
 
 layout(push_constant) uniform LightData {
     vec3 directional_light_dir;
-    float shadow_bias;
+    float shadow_normal_offset;
     vec3 directional_light_color;
     float directional_light_intensity;
     vec3 ambient_color;
@@ -25,6 +23,8 @@ layout(push_constant) uniform LightData {
 #define FRAME_SET 3
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
+#define SHADOW_SET 1
+#include "sun_shadow.glsl"
 
 layout(location = 0) out vec4 out_color;
 
@@ -66,36 +66,6 @@ vec3 fresnel_schlick(float cos_theta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
-float calculate_shadow(vec4 frag_pos_light_space, vec3 normal, vec3 light_dir) {
-    vec3 proj_coords = frag_pos_light_space.xyz / frag_pos_light_space.w;
-    // glam's orthographic_rh produces NDC.z in [0, 1] (Vulkan convention),
-    // so only XY need the [-1,1] -> [0,1] remap. Z is already a depth value.
-    proj_coords.xy = proj_coords.xy * 0.5 + 0.5;
-
-    if (proj_coords.z > 1.0 || proj_coords.z < 0.0 ||
-        proj_coords.x < 0.0 || proj_coords.x > 1.0 ||
-        proj_coords.y < 0.0 || proj_coords.y > 1.0) {
-        return 1.0;
-    }
-
-    float bias = max(lights.shadow_bias * (1.0 - dot(normal, light_dir)), lights.shadow_bias * 0.1);
-    float current_depth = proj_coords.z - bias;
-
-    // 5x5 PCF with a 1.5-texel stride. The hardware shadow sampler already
-    // does a 2x2 bilinear compare per tap, so effective filter footprint is
-    // ~8 texels — soft enough to read as a real shadow without looking blurry.
-    float shadow = 0.0;
-    vec2 texel_size = 1.0 / textureSize(shadow_map, 0);
-    for(int x = -2; x <= 2; ++x) {
-        for(int y = -2; y <= 2; ++y) {
-            vec2 offset = vec2(x, y) * texel_size * 1.5;
-            shadow += texture(shadow_map, vec3(proj_coords.xy + offset, current_depth));
-        }
-    }
-    shadow /= 25.0;
-    return shadow;
-}
-
 void main() {
     // Reversed depth: 0 is where nothing was drawn.
     float depth = texture(g_depth, frag_uv).r;
@@ -135,9 +105,9 @@ void main() {
 
     vec3 Lo = (kD * albedo / PI + specular) * radiance * NdotL;
 
-    vec4 frag_pos_light_space = frame.shadow_from_relative * vec4(relative_pos, 1.0);
-    float shadow = (lights.shadow_enabled > 0.5)
-        ? calculate_shadow(frag_pos_light_space, N, L)
+    // The filter is most of this shader's work: not for what the sun does not light.
+    float shadow = (lights.shadow_enabled > 0.5 && Lo != vec3(0.0))
+        ? sun_shadow(relative_pos, N, L, lights.shadow_normal_offset)
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;

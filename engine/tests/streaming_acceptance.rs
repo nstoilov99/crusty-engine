@@ -514,7 +514,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             materials.table().clone(),
             SceneLight {
                 directional_light_dir: [0.0, 0.0, -1.0],
-                shadow_bias: 0.005,
+                shadow_normal_offset: 4.0,
                 directional_light_color: [1.0; 3],
                 directional_light_intensity: 1.0,
                 ambient_color: [0.1; 3],

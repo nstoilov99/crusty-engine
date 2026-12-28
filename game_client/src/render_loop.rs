@@ -220,7 +220,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
     rust_engine::profile_scope!("prepare_light_data");
 
     let mut light_data = SceneLight {
-        shadow_bias: 0.005,
+        shadow_normal_offset: EcsDirectionalLight::default().shadow_normal_offset,
         directional_light_dir: [1.0, 0.0, -1.0],
         shadow_enabled: 0.0,
         directional_light_color: [1.0, 1.0, 1.0],
@@ -236,7 +236,7 @@ pub fn prepare_light_data(world: &World) -> SceneLight {
         light_data.directional_light_color =
             [dir_light.color.x, dir_light.color.y, dir_light.color.z];
         light_data.directional_light_intensity = dir_light.intensity;
-        light_data.shadow_bias = dir_light.shadow_bias;
+        light_data.shadow_normal_offset = dir_light.shadow_normal_offset;
         light_data.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
     }
 

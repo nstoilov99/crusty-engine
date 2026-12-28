@@ -9,6 +9,7 @@ use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
+use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DebugView, DrawnMesh, MaterialTable, PostProcessingSettings, SceneLight,
     SkinnedPaletteFrame,
@@ -98,6 +99,7 @@ pub struct FramePacket {
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
     pub post_processing: PostProcessingSettings,
+    pub shadows: ShadowSettings,
     pub debug_view: DebugView,
     pub plankton_emitters: Vec<PlanktonEmitterFrameData>,
 
@@ -250,6 +252,7 @@ impl FramePacket {
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
+            shadows: ShadowSettings::default(),
             debug_view: DebugView::None,
             plankton_emitters,
             palette: None,
@@ -298,6 +301,7 @@ impl FramePacket {
             grid_visible,
             debug_draw,
             post_processing: PostProcessingSettings::default(),
+            shadows: ShadowSettings::default(),
             debug_view: DebugView::None,
             plankton_emitters,
             palette: None,

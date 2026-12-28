@@ -8,6 +8,7 @@
 //! stable GUIDs for spawn/despawn and replication).
 
 use game_shared::world_manifest::{CellEntry, ControllerRef, SpawnPoint, WorldManifest, ZoneEntry};
+use rust_engine::engine::ecs::components::DirectionalLight;
 use rust_engine::engine::scene::scene_format::{ComponentData, EntityData, SceneFile};
 
 use crate::params::{CELL_SIZE, JUMP_GAP, MAX_CELL, MIN_CELL, SEED, SLOPE_LIMIT_DEG, STEP_HEIGHT};
@@ -94,7 +95,7 @@ pub fn build_scene() -> SceneFile {
             color: [1.0, 1.0, 1.0],
             intensity: 1.0,
             shadow_enabled: false,
-            shadow_bias: 0.005,
+            shadow_normal_offset: DirectionalLight::default().shadow_normal_offset,
         }],
     });
     entities.push(EntityData {

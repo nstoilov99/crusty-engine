@@ -39,6 +39,7 @@ pub struct StandaloneApp {
     output: crate::headless::Output,
     /// `--preset`'s settings, or the defaults.
     post_processing: rust_engine::engine::rendering::rendering_3d::PostProcessingSettings,
+    shadows: rust_engine::engine::rendering::rendering_3d::shadow::ShadowSettings,
     /// `--camera-path`, and the seconds one frame advances it by.
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
     /// `--bench-world`.
@@ -378,8 +379,8 @@ impl StandaloneApp {
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
         let preset = headless.and_then(|options| options.preset.as_ref());
-        let post_processing = preset
-            .map(|(_, preset)| preset.post_processing.clone())
+        let (post_processing, shadows) = preset
+            .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
             .unwrap_or_default();
         let camera_path = match headless.and_then(|o| Some((o.camera_path.as_ref()?, o.dt))) {
             Some((file, dt)) => Some((crate::camera_path::CameraPath::load(file)?, dt)),
@@ -389,6 +390,7 @@ impl StandaloneApp {
         let mut app = Self {
             output: start.into_output(&renderer),
             post_processing,
+            shadows,
             camera_path,
             bench_world: headless.map_or(0, |o| o.bench_world),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
@@ -875,6 +877,7 @@ impl StandaloneApp {
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.post_processing = self.post_processing.clone();
+        packet.shadows = self.shadows.clone();
         packet.debug_view = self.debug_view;
         self.frame_number += 1;
 
