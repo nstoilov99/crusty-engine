@@ -2697,6 +2697,12 @@ mod tests {
         }
     }
 
+    /// The most pixels that anything moved, right or down.
+    fn longest(velocity: &[Vec2]) -> f32 {
+        let along = velocity.iter().map(|v| v.abs().max_element());
+        along.fold(0.0, f32::max)
+    }
+
     #[test]
     fn a_point_behind_or_at_the_last_camera_has_a_velocity_that_can_be_used() {
         let Some(mut stage) = Stage::new() else {
@@ -2721,7 +2727,7 @@ mod tests {
 
         let mut away = front();
         away.target = away.position - Vec3::X;
-        assert!(velocity_after(away).iter().all(|v| *v == Vec2::ZERO));
+        assert_eq!(longest(&velocity_after(away)), 0.0);
 
         // The front of the cube was half a millimetre before the camera and 5 m
         // to its side: millions of pixels, more than a half float holds.
@@ -2729,8 +2735,7 @@ mod tests {
         close.position = PLACE + Vec3::new(-0.5005, 5.0, 0.0);
         close.target = close.position + Vec3::X;
         let velocity = velocity_after(close);
-        let longest = velocity.iter().map(|v| v.abs().max_element());
-        assert_eq!(longest.fold(0.0, f32::max), 65504.0);
+        assert_eq!(longest(&velocity), 65504.0);
     }
 
     /// Each time something moves, so a velocity would show.
@@ -2756,9 +2761,12 @@ mod tests {
             assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
             // By pixel: which moved, and that the frame says so.
             let velocity = stage.velocity();
-            let any = velocity.iter().any(|v| *v != Vec2::ZERO);
             let has_last = stage.renderer.render_counters().has_last_frame;
-            assert!(has_last == 1 || !any);
+            assert!(
+                has_last == 1 || longest(&velocity) == 0.0,
+                "{}",
+                longest(&velocity)
+            );
             // Of the rows of the picture, the ones in which something moves.
             let rows = velocity.chunks(SIZE[0] as usize);
             let moving = rows.map(|row| row.iter().any(|v| *v != Vec2::ZERO));
@@ -2841,7 +2849,7 @@ mod tests {
             camera.jitter = Vec2::new(x as f32, y as f32);
             stage.draw(&camera, &things);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
-            assert!(stage.velocity().iter().all(|v| *v == Vec2::ZERO));
+            assert_eq!(longest(&stage.velocity()), 0.0);
             let picture = stage.picture();
             // All but the border.
             let shown = (y..height).flat_map(|row| (x..width).map(move |column| (row, column)));
