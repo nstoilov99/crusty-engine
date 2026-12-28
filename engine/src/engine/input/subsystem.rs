@@ -296,10 +296,17 @@ impl InputSubsystem {
         }
     }
 
-    /// Rebuild the action_set (e.g., after editor changes) and re-init states.
+    /// Use another set, for example after an edit, and start over with it: the
+    /// state of an action has its modifiers and triggers.
     pub fn set_action_set(&mut self, action_set: InputActionSet) {
+        if action_set == self.action_set {
+            return;
+        }
+        let actions = action_set.actions.iter();
+        self.action_states = actions
+            .map(|(name, action)| (name.clone(), PerActionState::new(action)))
+            .collect();
         self.action_set = action_set;
-        self.rebuild_action_states();
         self.rebuild_binding_states();
         self.contexts_dirty = true;
     }
@@ -393,18 +400,6 @@ impl InputSubsystem {
             let pb = action_set.context(b).map(|c| c.priority).unwrap_or(0);
             pb.cmp(&pa) // descending (highest first)
         });
-    }
-
-    fn rebuild_action_states(&mut self) {
-        let mut new_states = HashMap::new();
-        for (name, action) in &self.action_set.actions {
-            if let Some(existing) = self.action_states.get(name) {
-                new_states.insert(name.clone(), existing.clone());
-            } else {
-                new_states.insert(name.clone(), PerActionState::new(action));
-            }
-        }
-        self.action_states = new_states;
     }
 
     fn rebuild_binding_states(&mut self) {
@@ -679,6 +674,24 @@ mod tests {
         let (x, y) = sub.axis_2d("move");
         assert!(x > 0.0, "expected positive x, got {x}");
         assert!(y > 0.0, "expected positive y, got {y}");
+    }
+
+    /// Also when the action was there before.
+    #[test]
+    fn another_set_brings_its_own_modifiers() {
+        let mut set = make_test_set();
+        let mut sub = InputSubsystem::new(set.clone());
+        sub.add_context("gameplay");
+        let action = set.actions.get_mut("move").expect("in the set");
+        action.modifiers.push(InputModifier::Negate {
+            x: true,
+            y: true,
+            z: true,
+        });
+        sub.set_action_set(set);
+        let pressed_keys = vec![KeyCode::KeyW];
+        sub.tick(&MockReader { pressed_keys }, 0.016, &mut Events::new());
+        assert_eq!(sub.axis_2d("move").1, -1.0);
     }
 
     #[test]

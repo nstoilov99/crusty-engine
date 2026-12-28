@@ -4219,6 +4219,7 @@ impl App {
                 // build rather than silently ship.
                 let dirty = self.editor.ui.settings.project_dirty();
                 let bd = &mut self.editor.play.build_dialog;
+                bd.wait_for = self.editor.background.running_label();
                 bd.settings.features = features;
                 bd.settings.exported_plugins = listed;
                 bd.settings.project_dirty = dirty;
@@ -5178,6 +5179,7 @@ impl App {
 
     /// Headless: write `counters.json` and stop the render thread.
     pub fn finish_headless(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.finish_background();
         self.core.render_thread = None;
         self.core.output.finish()
     }
@@ -7329,10 +7331,23 @@ impl App {
         )));
     }
 
-    /// Reload the `CollisionWorld` from cooked chunks for `scene_relative`,
-    /// reporting the outcome to the editor console.
+    /// Reload the `CollisionWorld` of an open scene from its cooked chunks,
+    /// reporting the outcome to the editor console. The scene may be behind
+    /// another tab; one that streams loads its own when it comes to the front.
     fn reload_collision_world(&mut self, scene_relative: &str) {
-        let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() else {
+        use rust_engine::engine::collision::output::world_manifest_rel;
+        let scene = &mut self.editor.scene;
+        let world = if scene.current_scene_relative == scene_relative {
+            &mut self.core.game_world
+        } else {
+            let mut parked = scene.registry.dormant.iter_mut();
+            match parked.find(|parked| parked.relative_path == scene_relative) {
+                Some(_) if asset_source::exists(&world_manifest_rel(scene_relative)) => return,
+                Some(parked) => &mut parked.world,
+                None => return,
+            }
+        };
+        let Some(collision) = world.resource_mut::<CollisionWorld>() else {
             return;
         };
         let report = collision.load_for_scene(scene_relative);

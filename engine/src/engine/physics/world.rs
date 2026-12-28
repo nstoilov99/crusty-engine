@@ -115,7 +115,15 @@ impl PhysicsWorld {
 
     /// Set gravity vector (Z-up)
     pub fn set_gravity(&mut self, gravity: Vec3) {
-        self.gravity = to_na(gravity);
+        let gravity = to_na(gravity);
+        if gravity == self.gravity {
+            return;
+        }
+        self.gravity = gravity;
+        // A body at rest is asleep and would not notice.
+        for (_, body) in self.rigid_body_set.iter_mut() {
+            body.wake_up(true);
+        }
     }
 
     /// Gravity vector, Z-up (default `(0, 0, -9.81)`).
@@ -736,6 +744,21 @@ mod tests {
         let reported = world.get::<&EcsVelocity>(entity).unwrap().angular;
         assert!((reported - spin).length() < 1e-3, "{reported:?}");
         assert!((turned - reported).length() < 1e-2, "{turned:?}");
+    }
+
+    #[test]
+    fn other_gravity_moves_a_body_that_sleeps() {
+        let mut world = World::new();
+        let mut physics = PhysicsWorld::new();
+        let (body, ball) = (EcsRigidBody::dynamic(), EcsCollider::ball(0.5));
+        let entity = spawn_and_register(&mut world, &mut physics, Vec3::Z, body, ball);
+        let handle = world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
+        physics.rigid_body_set[handle].sleep();
+        physics.set_gravity(physics.gravity());
+        assert!(physics.rigid_body_set[handle].is_sleeping());
+        physics.set_gravity(Vec3::Z);
+        physics.step(physics.fixed_dt(), &world);
+        assert!(physics.rigid_body_set[handle].linvel().z > 0.0);
     }
 
     #[test]

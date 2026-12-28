@@ -79,6 +79,10 @@ impl BackgroundWork {
         running == Some(scene) || self.waits_to_cook(scene)
     }
 
+    pub(super) fn running_label(&self) -> Option<String> {
+        self.running.as_ref().map(|run| run.label.clone())
+    }
+
     /// For the status bar. A headless run shows no progress: how far the
     /// thread came is not the same twice.
     pub(super) fn describe(&self, headless: bool) -> Option<String> {
@@ -220,11 +224,8 @@ impl App {
         messages.push(LogMessage::info(format!(
             "Cooked collision: {chunks} chunk(s) for {scene}"
         )));
-        // The others load theirs when they come to the front.
-        if self.editor.scene.current_scene_relative != scene {
-            return;
-        }
-        if self.core.world_streamer.is_active() {
+        let in_front = self.editor.scene.current_scene_relative == scene;
+        if in_front && self.core.world_streamer.is_active() {
             // Chunk hashes changed: restart streaming on the new cook.
             self.flush_streaming();
             self.init_streaming_for_scene(scene);

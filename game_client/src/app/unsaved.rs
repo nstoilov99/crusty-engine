@@ -268,6 +268,8 @@ impl App {
             }
             let relative = self.editor.scene.current_scene_relative.clone();
             if let Err(error) = self.write_active_scene(relative, name.clone()) {
+                // The active scene is the one whose tab is in front.
+                self.editor.ui.crusty_dock.open_viewport_tab(id);
                 self.report_save_failure(&name, &error.to_string());
                 return;
             }
