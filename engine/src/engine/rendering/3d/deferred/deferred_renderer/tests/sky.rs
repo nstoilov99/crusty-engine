@@ -3,14 +3,12 @@
 use super::{some_entities, Stage, Thing, FRAME_SLOTS, SIZE};
 use crate::engine::camera::Camera3D;
 use crate::engine::ecs::components::Sky;
-use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky};
+use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
 
 fn drawn(sky: Sky, sun: Vec3) -> DrawnSky {
-    let air = Arc::new(Atmosphere::new(&sky));
-    let light = air.light(&sky, sun);
-    DrawnSky { air, light }
+    DrawnSky::new(Arc::new(Atmosphere::new(&sky)), &sky, sun)
 }
 
 fn looking(towards: Vec3) -> Camera3D {
@@ -170,4 +168,100 @@ fn a_sun_that_is_too_bright_is_white() {
     assert!(stage.hdr().iter().all(|color| color.is_finite()));
     let [b, g, r, _] = stage.picture()[(SIZE[0] * (SIZE[1] + 1) / 2) as usize];
     assert_eq!([r, g, b], [255; 3]);
+}
+
+/// A black wall across the view, `away` metres along an axis.
+fn wall<'a>(mesh: &'a GpuMesh, camera: &Camera3D, axis: Vec3, away: f32) -> Thing<'a> {
+    let [entity] = some_entities();
+    let size = Vec3::splat(2000.0) * (Vec3::ONE - axis.abs()) + axis.abs();
+    Thing {
+        entity,
+        mesh,
+        model: Mat4::from_translation(camera.position + axis * (away + 0.5))
+            * Mat4::from_scale(size),
+        palette: &[],
+    }
+}
+
+/// The formula of the shader against a sum of small steps, over and under the base.
+#[test]
+fn the_fog_is_what_many_small_steps_add_up_to() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    stage.light.directional_light_intensity = 0.0;
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [mut least, mut most] = [1.0f32, 0.0];
+    for (axis, away) in [(Vec3::X, 300.0), (Vec3::Z, 100.0), (Vec3::NEG_Z, 100.0)] {
+        let camera = looking(axis);
+        // The camera is over the base, under it, and a little of each.
+        for base in [60.0, 149.0, 170.0, 400.0] {
+            for height in [1.0, 40.0, 1e5] {
+                let sky = Sky {
+                    hour: 7.0,
+                    fog: 5.0,
+                    fog_base: camera.position.z + base - 150.0,
+                    fog_height: height,
+                    ..Sky::default()
+                };
+                stage.sky = Some(drawn(sky, Vec3::ONE));
+                stage.draw(&camera.view(), &[]);
+                let clear = stage.hdr();
+                stage.draw(&camera.view(), &[wall(&cube, &camera, axis, away)]);
+                let pixels = stage.hdr().into_iter().zip(clear).zip(directions(&camera));
+                for ((color, clear), towards) in pixels.step_by(61) {
+                    let ray = towards.as_dvec3() * f64::from(away / towards.dot(axis));
+                    let steps = 10_000;
+                    let sum: f64 = (0..steps)
+                        .map(|i| {
+                            let up = 150.0 + ray.z * (f64::from(i) + 0.5) / f64::from(steps);
+                            (-(up - f64::from(base)).max(0.0) / f64::from(height)).exp()
+                        })
+                        .sum();
+                    let light = 0.005 * ray.length() * sum / f64::from(steps);
+                    let expected = (1.0 - (-light).exp()) as f32;
+                    let hides = color.z / clear.z;
+                    [least, most] = [least.min(expected), most.max(expected)];
+                    assert!(
+                        (hides - expected).abs() < 0.01,
+                        "{towards}, base {base}, height {height}: {hides}, not {expected}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(least < 0.01 && most > 0.7, "{least} to {most}");
+}
+
+/// What is hidden has the colour that is there without it, so nothing has an outline.
+#[test]
+fn full_fog_hides_a_wall_and_the_sun() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let foggy = Sky {
+        hour: 17.0,
+        fog: 1000.0,
+        fog_base: 1000.0,
+        ..Sky::default()
+    };
+    let sky = drawn(foggy, Vec3::ONE);
+    let (air, light) = (sky.air.clone(), sky.light);
+    stage.sky = Some(sky);
+    for axis in [Vec3::X, Vec3::NEG_Z] {
+        let camera = looking(axis);
+        stage.draw(&camera.view(), &[]);
+        let clear = stage.hdr();
+        stage.draw(&camera.view(), &[wall(&cube, &camera, axis, 50.0)]);
+        for (color, clear) in stage.hdr().into_iter().zip(clear) {
+            assert!(color.abs_diff_eq(clear, clear.max_element() * 2.0 / 255.0));
+        }
+    }
+    let camera = looking(light.path.to_sun);
+    stage.draw(&camera.view(), &[]);
+    for (color, towards) in stage.hdr().into_iter().zip(directions(&camera)) {
+        let expected = air.color(&light, towards);
+        assert!(color.abs_diff_eq(expected, expected.max_element() * 0.03));
+    }
 }

@@ -16,8 +16,11 @@ layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
     vec3 disc;            // the colour of the sun itself
     float haze_lost;
     vec3 night;           // what is always there
+    float fog;            // how much of the light a metre of it takes, up to the base
     vec3 air_scatters;
+    float fog_base;       // a height in the world
     vec3 ozone_absorbs;
+    float fog_height;     // the metres over which it thins to 1/e, from the base up
 } sky_frame;
 
 // The sky by direction: across, how far around from the sun, half the way; up, from the
@@ -62,4 +65,21 @@ vec3 sun_disc(vec3 towards) {
     float away = distance(towards, sky_frame.to_sun);
     float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(0.0044, 0.0050, away);
     return sky_frame.disc * share;
+}
+
+// How much of what is at the end of `ray` the fog hides, 0 to 1. `start` is the height the
+// ray starts at. The sum along the ray, as a formula: up to the base the fog is even, over
+// it `exp(-height)`.
+float fog(float start, vec3 ray) {
+    // Heights over the base from here on, in `fog_height`s.
+    float low = (start - sky_frame.fog_base + min(ray.z, 0.0)) / sky_frame.fog_height;
+    float rise = abs(ray.z) / sky_frame.fog_height;
+    float even = clamp(-low, 0.0, rise);
+    float thinning = rise - even;
+    // The mean of exp(-h) for h from 0 to `thinning`: near 0 its digits cancel out.
+    float mean = thinning < 0.01 ? 1.0 - thinning * (0.5 - thinning / 6.0)
+                                 : (1.0 - exp(-thinning)) / thinning;
+    float over = exp(-max(low, 0.0)) * mean;
+    float share = rise > 1e-9 ? (even + thinning * over) / rise : over;
+    return 1.0 - exp(-sky_frame.fog * length(ray) * share);
 }

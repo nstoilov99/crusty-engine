@@ -312,6 +312,13 @@ pub struct Sky {
     pub air: f32,
     /// How much haze, 1 on a clear day: more makes the horizon and the sun's side whiter.
     pub haze: f32,
+    /// How thick the fog is, by the kilometre: at 1, a third of what is a kilometre away
+    /// is left to see. 0 is none.
+    pub fog: f32,
+    /// Up to this height (Z) it is that thick.
+    pub fog_base: f32,
+    /// Over this many metres above the base only a third of it is left.
+    pub fog_height: f32,
 }
 
 impl Default for Sky {
@@ -322,6 +329,9 @@ impl Default for Sky {
             tilt: 30.0,
             air: 1.0,
             haze: 1.0,
+            fog: 0.0,
+            fog_base: 0.0,
+            fog_height: 100.0,
         }
     }
 }

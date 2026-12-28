@@ -866,6 +866,10 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   of the `Atmosphere`; the lighting pass reads that where nothing is drawn. Fog and
   reflections are to read the same function. The shader has the formula of
   `Atmosphere::sky` once more, and a test on a device holds the two against each other.
+- **Fog** (`fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
+  it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
+  height; the sum along the ray is a formula, which a test holds against small steps. The
+  lighting pass puts it on what it lights, not on what is drawn later (particles, grid).
 - **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
   `Sky::hour` is as good: a clock that all players share can come later.
 
@@ -1837,7 +1841,7 @@ cargo xtask bench ──► one release build of the standalone client
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
 `--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
-`--hour` and `--offset` work in the standalone build and with `--headless` only.
+`--hour`, `--day-minutes` and `--offset` work in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 

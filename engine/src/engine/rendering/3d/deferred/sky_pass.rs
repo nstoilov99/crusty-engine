@@ -1,7 +1,10 @@
 //! Works out the sky of a frame by direction, for whoever reads it (`sky.glsl`).
 
 use super::frame_uniforms::FrameUniformRing;
+use crate::engine::ecs::components::Sky;
+use crate::engine::ecs::sky::checked_sky;
 use crate::engine::rendering::rendering_3d::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
+use glam::Vec3;
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
@@ -32,9 +35,39 @@ const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16)
 pub struct DrawnSky {
     pub air: Arc<Atmosphere>,
     pub light: SkyLight,
+    pub fog: Fog,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Fog {
+    /// How much of the light a metre of it takes, up to `base`.
+    pub thickness: f32,
+    pub base: f32,
+    /// The metres over which it thins to 1/e, from the base up.
+    pub height: f32,
+}
+
+impl Fog {
+    pub fn new(sky: &Sky) -> Self {
+        let sky = checked_sky(sky);
+        Self {
+            thickness: sky.fog / 1000.0,
+            base: sky.fog_base,
+            height: sky.fog_height,
+        }
+    }
 }
 
 impl DrawnSky {
+    /// `air` is the one of `sky`, `sun` as [`Atmosphere::light`] has it.
+    pub fn new(air: Arc<Atmosphere>, sky: &Sky, sun: Vec3) -> Self {
+        Self {
+            light: air.light(sky, sun),
+            fog: Fog::new(sky),
+            air,
+        }
+    }
+
     pub fn uniforms(&self) -> SkyUniforms {
         let (light, air) = (&self.light, self.air.at_the_ground());
         SkyUniforms {
@@ -44,9 +77,12 @@ impl DrawnSky {
             haze_scatters: air.haze_scatters,
             disc: light.disc.into(),
             haze_lost: air.haze_lost,
-            night: light.night.to_array().into(),
-            air_scatters: air.scatters.to_array().into(),
-            ozone_absorbs: air.ozone_absorbs.to_array(),
+            night: light.night.into(),
+            fog: self.fog.thickness,
+            air_scatters: air.scatters.into(),
+            fog_base: self.fog.base,
+            ozone_absorbs: air.ozone_absorbs.into(),
+            fog_height: self.fog.height,
         }
     }
 }

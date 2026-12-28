@@ -40,6 +40,8 @@ layout(location = 0) out vec4 out_color;
 const float PI = 3.14159265359;
 // Smoother than this, a highlight is too bright and too small to calculate with.
 const float MIN_ROUGHNESS = 0.045;
+// How far fog reaches in front of the sky, in metres.
+const float FOG_END = 1e5;
 // The largest number the target holds. An infinite pixel would spread with the bloom.
 const float MAX_COLOR = 65504.0;
 
@@ -149,7 +151,9 @@ void main() {
         vec3 background = vec3(0.0);
         if (sky_frame.exists != 0) {
             vec3 towards = normalize(relative_position(frag_uv, depth));
-            background = min(sky(towards) + sun_disc(towards), vec3(MAX_COLOR));
+            // Fog has the sky's colour, so it hides only the sun.
+            float seen = 1.0 - fog(frame.camera_position.z, towards * FOG_END);
+            background = min(sky(towards) + sun_disc(towards) * seen, vec3(MAX_COLOR));
         }
         out_color = vec4(background, 1.0);
         return;
@@ -203,6 +207,10 @@ void main() {
                 color += from_local_light(i, relative_pos, N, V, albedo, roughness, metallic);
             }
         }
+    }
+
+    if (sky_frame.exists != 0 && sky_frame.fog > 0.0) {
+        color = mix(color, sky(-V), fog(frame.camera_position.z, relative_pos));
     }
 
     out_color = vec4(min(color, vec3(MAX_COLOR)), 1.0);

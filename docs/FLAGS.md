@@ -59,5 +59,8 @@ It runs the standalone client with these flags, which need `--headless`:
 `--hour <h>`
 - Starts the scene's `Sky` at this hour, 0 to 24; the scene must have one
 
+`--day-minutes <n>`
+- With `--hour`: how many minutes a day of that sky lasts
+
 `--offset <x>,<y>`
 - Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`

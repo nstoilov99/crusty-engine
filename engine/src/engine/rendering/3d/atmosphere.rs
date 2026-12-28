@@ -427,7 +427,7 @@ fn share_scattered(air: &Air, passes: Vec3, length: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::sky::SKY_MAX_AMOUNT;
+    use crate::engine::ecs::sky::{SKY_MAX_AMOUNT, SKY_MAX_FOG};
 
     fn at(hour: f32) -> Sky {
         Sky {
@@ -559,7 +559,13 @@ mod tests {
                 tilt: value,
                 air: value,
                 haze: value,
+                fog: value,
+                fog_base: value,
+                fog_height: value,
             };
+            let fog = checked_sky(&sky);
+            assert!((0.0..=SKY_MAX_FOG).contains(&fog.fog) && fog.fog_base.is_finite());
+            assert!(fog.fog_height >= 1.0 && fog.fog_height.is_finite());
             let light = Atmosphere::new(&sky).light(&sky, Vec3::new(1.0, sun, 1.0));
             assert!(light.path.to_sun.is_normalized() && light.path.axis.is_normalized());
             for part in [light.sun, light.above, light.below] {
