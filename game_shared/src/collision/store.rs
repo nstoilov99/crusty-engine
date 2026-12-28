@@ -170,7 +170,7 @@ impl ChunkStore {
     }
 
     /// Every `.ccol` file of a cooked scene, for tools and tests. The client
-    /// goes by the manifest, and the server has the files built in.
+    /// goes by the manifest, and the server has them in its database.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_dir(dir: &std::path::Path) -> Result<Self, String> {
         let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
@@ -199,8 +199,7 @@ impl ChunkStore {
             .iter()
             .map(|v| Point::new(v[0], v[1], v[2]))
             .collect();
-        let trimesh =
-            TriMesh::new(vertices, data.trimesh.indices.clone()).map_err(ChunkLoadError::Mesh)?;
+        let trimesh = TriMesh::new(vertices, data.trimesh.indices).map_err(ChunkLoadError::Mesh)?;
         self.chunks.insert(
             data.coord,
             LoadedChunk {

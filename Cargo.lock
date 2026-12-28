@@ -1755,6 +1755,7 @@ dependencies = [
  "game_shared",
  "glam 0.29.3",
  "log",
+ "ron",
  "spacetimedb-sdk",
 ]
 

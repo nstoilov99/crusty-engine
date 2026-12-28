@@ -26,6 +26,8 @@ pub enum DisconnectReason {
     /// Collision manifest hash mismatch (M6 D1) — client and server would
     /// simulate against different geometry. Clean refusal, no retry.
     CollisionMismatch { server: u64, client: u64 },
+    /// The server did not let the player in, and says why.
+    EntryRefused(String),
     /// Another connection of the same identity took the session (§4.3).
     SessionReplaced,
     /// Transport-level loss (socket death, server gone).
