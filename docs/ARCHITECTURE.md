@@ -843,12 +843,15 @@ leaves out the passes that make it. With no view on, nothing is added to the fra
 `render_loop::LocalLightGather` puts them in `FramePacket::local_lights`: no hidden
 ones, no test against the view, in the order of their entities. The packet holds at most
 1,024 (`MAX_LOCAL_LIGHTS`), the nearest to the camera; the Console says so when a scene
-starts to have more. Their positions are in the world, because the editor's interface can
-still move the packet's camera. The renderer writes them, relative to that camera, to a
+starts to have more. Lights whose place or colour is not a number are left out. Their
+positions are in the world, because the editor's interface can still move the packet's
+camera. Which lights are the nearest was decided before that, so when the editor's camera
+jumps in a scene with more than 1,024, the choice is one frame old. The renderer writes them, relative to that camera, to a
 storage buffer beside the frame uniforms, one for each ring slot (`FrameUniformRing`),
 and `lighting.frag` goes through all of them for each pixel, with the surface model of
 the sun. They cast no shadows. In captured frames the counters `lights` and
-`lights_in_view` say how many there are and how many spheres touch the view.
+`lights_in_view` say how many there are and how many spheres are not wholly outside one
+plane of the view, which near its corners is a few more than touch it.
 
 ### Material table
 

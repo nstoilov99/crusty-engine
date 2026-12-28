@@ -41,9 +41,11 @@ impl LocalLight {
 
     /// `direction` has unit length.
     pub fn spot(light: &SpotLight, position: Vec3, direction: Vec3) -> Self {
-        let outer = light.outer_angle.clamp(0.0, 90.0);
-        let inner = light.inner_angle.clamp(0.0, outer);
-        let [inner_cos, outer_cos] = [inner, outer].map(|angle| angle.to_radians().cos());
+        // `max` and `min`, because `clamp` panics when a file has NaN for the angle.
+        let outer = light.outer_angle.max(0.0).min(90.0);
+        let inner = light.inner_angle.max(0.0).min(outer);
+        // The cosine of 90 degrees comes out below 0, which would light what is behind.
+        let [inner_cos, outer_cos] = [inner, outer].map(|angle| angle.to_radians().cos().max(0.0));
         Self {
             position,
             radius: light.radius,
@@ -72,8 +74,51 @@ impl LocalLight {
             falloff: self.falloff as u32,
             direction: cone.direction.into(),
             outer_cos: cone.outer_cos,
-            // Two equal angles are a hard edge.
-            cone_scale: 1.0 / (cone.inner_cos - cone.outer_cos).max(1e-5),
+            // Two equal angles are a hard edge. The limit is as small as the step of a
+            // cosine near 1, or it would take the light of narrow cones.
+            cone_scale: 1.0 / (cone.inner_cos - cone.outer_cos).max(1e-7),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cone_share` of the shader, for a direction at an angle to the axis.
+    fn cone_share([inner_angle, outer_angle]: [f32; 2], angle: f32) -> f32 {
+        let light = SpotLight {
+            inner_angle,
+            outer_angle,
+            ..SpotLight::default()
+        };
+        let light = LocalLight::spot(&light, Vec3::ZERO, Vec3::X).relative_to(Vec3::ZERO);
+        let cos = angle.to_radians().cos();
+        let x = ((cos - light.outer_cos) * light.cone_scale).clamp(0.0, 1.0);
+        x * x
+    }
+
+    #[test]
+    fn a_cone_is_full_on_its_axis_and_ends_at_its_edge() {
+        for [inner, outer] in [
+            [0.05, 0.1],
+            [0.1, 0.1],
+            [20.0, 35.0],
+            [25.0, 25.0],
+            [0.0, 90.0],
+        ] {
+            assert_eq!(cone_share([inner, outer], 0.0), 1.0, "{inner} {outer}");
+            assert_eq!(cone_share([inner, outer], outer), 0.0, "{inner} {outer}");
+        }
+        assert_eq!(cone_share([90.0, 90.0], 89.99), 1.0);
+        assert_eq!(cone_share([90.0, 90.0], 90.0), 0.0);
+    }
+
+    #[test]
+    fn a_cone_of_nonsense_is_no_cone() {
+        for angles in [[f32::NAN; 2], [10.0, f32::NAN], [-5.0, -5.0]] {
+            assert_eq!(cone_share(angles, 1.0), 0.0, "{angles:?}");
+        }
+        assert_eq!(cone_share([f32::NAN, 500.0], 90.0), 0.0);
     }
 }

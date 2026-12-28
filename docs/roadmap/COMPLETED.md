@@ -4939,8 +4939,8 @@ reference for M15.4.
 
 | Acceptance | |
 |---|---|
-| A point and a spot light on a plane equal the formula on the CPU | ✅ Within 1% at every pixel, three falloffs, soft and hard cones; exactly zero outside |
-| A light at 4 km looks as at the origin | ✅ The same test, at the origin and in two places far away |
+| A point and a spot light on a plane equal the formula on the CPU | ✅ Within 1% at every pixel but those on a hard edge, three falloffs, soft and hard cones; exactly zero outside |
+| A light at 4 km looks as at the origin | ✅ The same test, at the origin and in two places far away: no pixel differs from the origin by more than 2 of 255 |
 | Scenes round-trip with spot lights, and old files load | ✅ Test, in #84 |
 | Images without point or spot lights unchanged | ✅ Byte for byte, all of them |
 | `bench_lights` with golden and counters | ✅ 1,024 lights, 772 in view |

@@ -52,6 +52,10 @@ layout(std430, set = FRAME_SET, binding = LOCAL_LIGHTS_BINDING) readonly buffer 
 layout(location = 0) out vec4 out_color;
 
 const float PI = 3.14159265359;
+// Smoother than this, a highlight is too bright and too small to calculate with.
+const float MIN_ROUGHNESS = 0.045;
+// The largest number the target holds. An infinite pixel would spread with the bloom.
+const float MAX_COLOR = 65504.0;
 
 float distribution_GGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
@@ -91,6 +95,10 @@ vec3 fresnel_schlick(float cos_theta, vec3 F0) {
 
 // What a surface sends to the eye of the light that comes from L.
 vec3 reflected(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness, float metallic) {
+    if (dot(N, L) <= 0.0) {
+        return vec3(0.0);
+    }
+    roughness = max(roughness, MIN_ROUGHNESS);
     vec3 H = normalize(V + L);
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
@@ -180,5 +188,5 @@ void main() {
         }
     }
 
-    out_color = vec4(color, 1.0);
+    out_color = vec4(min(color, vec3(MAX_COLOR)), 1.0);
 }

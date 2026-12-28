@@ -75,6 +75,9 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
     ];
     // Shines down at an angle. The last cone has a hard edge.
     let axis = Vec3::new(0.6, 0.0, -0.8);
+    // As an 8-bit screen shows it, to compare the far places with the origin.
+    let shown = |color: Vec3| color.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0;
+    let mut at_origin = Vec::new();
     let cones = [None, Some((20.0f32, 35.0f32)), Some((25.0, 25.0))];
     for (place, falloff) in [Vec3::ZERO, PLACE, Vec3::X * 4000.0]
         .into_iter()
@@ -91,7 +94,7 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
         };
         let position = place + Vec3::new(-0.5, 0.25, 2.0);
         let relative = position - camera.position;
-        for cone in cones {
+        for (nth, cone) in cones.into_iter().enumerate() {
             let light = match cone {
                 None => LocalLight::point(
                     &PointLight {
@@ -120,7 +123,14 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
             stage.draw(&camera.view(), &[ground]);
 
             let (mut lit, mut faint, mut dark, mut worst) = (0, 0, 0, 0.0f32);
-            for (pixel, seen) in stage.hdr().into_iter().enumerate() {
+            let image = stage.hdr();
+            if place == Vec3::ZERO {
+                at_origin.push(image.clone());
+            }
+            let there = &at_origin[falloff as usize * cones.len() + nth];
+            let moved = |(a, b): (&Vec3, &Vec3)| (shown(*a) - shown(*b)).abs().max_element() > 2.0;
+            let moved = image.iter().zip(there).filter(|pair| moved(*pair)).count();
+            for (pixel, seen) in image.into_iter().enumerate() {
                 let point = on_floor(&camera, place.z, pixel);
                 let distance = relative.distance(point);
                 let to_light = (relative - point) / distance;
@@ -133,7 +143,7 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
                 let of_cone = cone.map_or(1.0, |(inner, outer)| {
                     let [angle, inner, outer] =
                         [angle, inner, outer].map(|angle| angle.to_radians().cos());
-                    let share = (angle - outer) / (inner - outer).max(1e-5);
+                    let share = (angle - outer) / (inner - outer);
                     share.clamp(0.0, 1.0).powi(2)
                 });
                 let share = distance_share(falloff, distance) * of_cone;
@@ -151,8 +161,10 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
             }
             eprintln!(
                 "{place} {falloff:?} {cone:?}: {lit} lit, {faint} faint, {dark} dark pixels, \
-                 samples off by {worst} at most"
+                 samples off by {worst} at most, {moved} unlike at the origin"
             );
+            // The tolerance of the goldens.
+            assert!(moved * 2000 <= there.len(), "{falloff:?} {cone:?}: {moved}");
             assert!(worst < 0.01, "{falloff:?} {cone:?}: {worst}");
             assert!(lit > 1000 && dark > 1000, "{lit} lit, {dark} dark");
         }

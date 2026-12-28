@@ -296,7 +296,9 @@ fn local_lights(
     let mut lights = Vec::new();
     let mut add = |entity, light: LocalLight| {
         // Without a size it lights nothing, and would take the place of one that does.
-        if light.radius > 0.0 && is_editor_visible(world, entity) {
+        // A number that is none would spoil the whole picture.
+        let sound = light.radius > 0.0 && light.color.is_finite() && light.position.is_finite();
+        if sound && is_editor_visible(world, entity) {
             lights.push((entity, light));
         }
     };
@@ -545,6 +547,10 @@ mod tests {
             ..point
         };
         world.spawn((at(4006.0), no_size));
+        for intensity in [f32::NAN, f32::INFINITY] {
+            world.spawn((at(4007.0), PointLight { intensity, ..point }));
+        }
+        world.spawn((at(f32::NAN), point));
 
         let (world, cache) = propagated(world);
         let (lights, all) = local_lights(&world, &cache, Vec3::ZERO);
