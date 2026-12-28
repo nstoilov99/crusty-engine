@@ -23,6 +23,14 @@ pub fn project(name: &str, files: &[&str]) -> PathBuf {
 
 /// The editor on `project`'s scene, driven by `steps`.
 pub fn editor(project: &Path, steps: &[&str]) -> Command {
+    let mut command = editor_on("scenes/demo.scene", project, steps);
+    command.current_dir(project);
+    command
+}
+
+/// The editor in the repository on one of its scenes, driven by `steps`. The
+/// script goes into `project`.
+pub fn editor_on(scene: &str, project: &Path, steps: &[&str]) -> Command {
     let script: Vec<String> = (1..)
         .zip(steps)
         .map(|(n, step)| format!("(frame: {}, do: {step}),", n * GAP))
@@ -31,8 +39,7 @@ pub fn editor(project: &Path, steps: &[&str]) -> Command {
     std::fs::write(&replay, format!("(steps: [{}])", script.join("\n"))).expect("writable");
     let mut command = client();
     command
-        .current_dir(project)
-        .args(["--scene", "scenes/demo.scene", "--size", "1280x720"])
+        .args(["--scene", scene, "--size", "1280x720"])
         .args(["--frames", &((steps.len() as u64 + 2) * GAP).to_string()])
         .arg("--replay")
         .arg(replay)

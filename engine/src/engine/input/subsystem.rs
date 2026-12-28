@@ -304,6 +304,17 @@ impl InputSubsystem {
         self.contexts_dirty = true;
     }
 
+    /// Forget what the smoothing remembers, so that an action ends with its
+    /// input and does not fade out.
+    pub fn reset_modifiers(&mut self) {
+        let actions = self.action_states.values_mut();
+        let bindings = self.binding_states.values_mut();
+        actions
+            .flat_map(|state| &mut state.action_modifiers)
+            .chain(bindings.flat_map(|state| &mut state.modifiers))
+            .for_each(InputModifier::reset);
+    }
+
     // --- Query methods (backward compat with ActionState API) ---
 
     /// Whether an action transitioned to active this frame.
@@ -668,6 +679,32 @@ mod tests {
         let (x, y) = sub.axis_2d("move");
         assert!(x > 0.0, "expected positive x, got {x}");
         assert!(y > 0.0, "expected positive y, got {y}");
+    }
+
+    #[test]
+    fn a_smoothed_action_ends_at_once_after_a_reset() {
+        let mut set = make_test_set();
+        let smooth = InputModifier::Smooth {
+            speed: 1.0,
+            previous: None,
+        };
+        let action = set.actions.get_mut("move").expect("in the set");
+        action.modifiers.push(smooth);
+        let mut sub = InputSubsystem::new(set);
+        sub.add_context("gameplay");
+        let mut events = Events::<InputEvent>::new();
+        let (held, idle) = (vec![KeyCode::KeyW], vec![]);
+        let mut tick = |sub: &mut InputSubsystem, pressed_keys: &Vec<KeyCode>| {
+            let pressed_keys = pressed_keys.clone();
+            sub.tick(&MockReader { pressed_keys }, 0.5, &mut events);
+            sub.axis_2d("move").1
+        };
+
+        tick(&mut sub, &held);
+        assert!(tick(&mut sub, &idle) > 0.0, "it fades out by itself");
+        tick(&mut sub, &held);
+        sub.reset_modifiers();
+        assert_eq!(tick(&mut sub, &idle), 0.0);
     }
 
     #[test]

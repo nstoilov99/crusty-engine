@@ -144,6 +144,15 @@
         replay: "tests/visual/replays/main_toolbar.replay.ron",
         size: (1280, 720),
     ),
+    // Play mode in the toolbar and the status bar, and Eject.
+    (
+        name: "play_mode",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 78,
+        replay: "tests/visual/replays/play_mode.replay.ron",
+        size: (1280, 720),
+    ),
     // Two graphs in the row of document tabs, then side by side.
     (
         name: "document_tabs",
@@ -151,6 +160,15 @@
         features: ["editor"],
         frames: 89,
         replay: "tests/visual/replays/document_tabs.replay.ron",
+        size: (1280, 720),
+    ),
+    // The layout menu, the name dialog and a layout the user saved.
+    (
+        name: "layout_menu",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 75,
+        replay: "tests/visual/replays/layout_menu.replay.ron",
         size: (1280, 720),
     ),
     // The View menu, wireframe, collision, the compass and full size.

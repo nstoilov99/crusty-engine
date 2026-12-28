@@ -122,7 +122,8 @@ impl CommandBuffer {
     /// [`Self::mark_transform_dirty`] for each, given as [`Entity::to_bits`].
     /// Bits that are no entity are dropped. Faster if the iterator knows its
     /// length, as one over a slice does.
-    pub fn mark_transforms_dirty(&mut self, entities: impl Iterator<Item = u64>) {
+    #[cfg(any(test, feature = "claw"))]
+    pub(crate) fn mark_transforms_dirty_bits(&mut self, entities: impl Iterator<Item = u64>) {
         self.moved.extend(entities);
     }
 
@@ -320,7 +321,7 @@ mod tests {
         look(&mut buf);
         buf.mark_transform_dirty(a);
         // The second is no entity.
-        buf.mark_transforms_dirty([b.to_bits().get(), 0].into_iter());
+        buf.mark_transforms_dirty_bits([b.to_bits().get(), 0].into_iter());
         look(&mut buf);
         look(&mut buf);
         buf.remove::<TransformDirty>(a);

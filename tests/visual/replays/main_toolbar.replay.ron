@@ -29,7 +29,7 @@
     (frame: 52, do: Click(widget: "toolbar/pause")),
     (frame: 56, do: Tap(key: F1)),
     (frame: 57, do: AssertWidget(widget: "toolbar/add", enabled: false)),
-    (frame: 57, do: AssertWidget(widget: "toolbar/save", enabled: false)),
+    (frame: 57, do: AssertWidget(widget: "status/save", enabled: false)),
     (frame: 57, do: AssertWidget(widget: "toolbar/play", enabled: false)),
     (frame: 57, do: AssertWidget(widget: "toolbar/pause", enabled: true)),
     (frame: 58, do: Click(widget: "toolbar/pause")),

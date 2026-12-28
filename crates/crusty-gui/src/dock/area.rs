@@ -40,6 +40,19 @@ impl DockState {
     pub fn is_dragging_tab(&self) -> bool {
         self.drag.is_some()
     }
+
+    /// The height to give [`DockArea::strip`] for bars of `tab_bar_h`: none
+    /// while the tabs of the [`Leaf::strip`] are hidden, or another leaf has
+    /// the whole dock ([`DockState::maximized`]).
+    pub fn strip_height(&self, root: &DockNode, tab_bar_h: f32) -> f32 {
+        let full = self.maximized.as_ref();
+        let full = full.filter(|tab| root.contains_tab(tab));
+        match root.strip_leaf() {
+            Some(leaf) if leaf.tabs_hidden => 0.0,
+            Some(leaf) if full.is_some_and(|full| !leaf.tabs.contains(full)) => 0.0,
+            _ => tab_bar_h,
+        }
+    }
 }
 
 struct DragState {
@@ -380,7 +393,7 @@ impl<'a> DockArea<'a> {
     {
         let mut response = DockResponse::default();
         // The host skips empty windows, so this only guards stray callers.
-        if self.root.is_empty_leaf() {
+        if self.root.is_disposable_leaf() {
             return response;
         }
         // With every leaf folded away there would be nothing left to click.
@@ -1577,7 +1590,7 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
                     false
                 }
             };
-            if removed_first && node_first(node).is_empty_leaf() {
+            if removed_first && node_first(node).is_disposable_leaf() {
                 collapse_to(node, true);
                 return true;
             }
@@ -1591,7 +1604,7 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
                     false
                 }
             };
-            if removed_second && node_second(node).is_empty_leaf() {
+            if removed_second && node_second(node).is_disposable_leaf() {
                 collapse_to(node, false);
             }
             removed_second
@@ -1783,6 +1796,28 @@ mod tests {
         assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
         // Too narrow for it: the others keep a sliver.
         assert!(inspector_w(0.5, 200.0) < 200.0);
+    }
+
+    #[test]
+    fn the_strip_has_no_height_when_its_bar_does_not_show() {
+        let tree = |hidden| {
+            let mut strip = Leaf::new(vec!["scene".into()], 0);
+            strip.strip = true;
+            strip.tabs_hidden = hidden;
+            DockNode::split_h(0.5, DockNode::leaf("graph"), DockNode::Leaf(strip))
+        };
+        let height = |maximized: Option<&str>, hidden| {
+            let state = DockState {
+                maximized: maximized.map(str::to_string),
+                ..DockState::default()
+            };
+            state.strip_height(&tree(hidden), 30.0)
+        };
+        assert_eq!(height(None, false), 30.0);
+        assert_eq!(height(None, true), 0.0);
+        assert_eq!(height(Some("scene"), false), 30.0);
+        assert_eq!(height(Some("graph"), false), 0.0);
+        assert_eq!(height(Some("closed"), false), 30.0);
     }
 
     #[test]

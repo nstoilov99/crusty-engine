@@ -8,6 +8,7 @@ use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
+use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::widgets::{
     Button, Checkbox, ComboBox, DragValue, Grid, Label, SelectableValue, TextEdit, Window,
@@ -95,66 +96,113 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
     actions
 }
 
-/// Save Scene As: filename entry. Sets `dlg.commit` on Save/Enter; returns
-/// true when the dialog should close without saving (Cancel/Escape). A name
-/// that belongs to another scene needs a click on Replace: Enter, which the
-/// user may still be pressing from the first try, does not give it.
-pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
-    let mut cancel = false;
-    dialog_window("Save Scene As", 360.0).show(ui, |ui| {
-        Label::new("Filename (saved to content/scenes/<name>.scene):").show(ui);
+/// What the name in a [`name_dialog`] is good for.
+pub(super) enum NameState {
+    Free,
+    /// Not a name yet; nothing to say about it.
+    Incomplete,
+    /// It cannot be had, for the reason to show.
+    Blocked(String),
+    /// Something else has it, and the question to show asks to replace that.
+    Taken(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NameAnswer {
+    Save,
+    Replace,
+    Cancel,
+}
+
+/// Ask for the name to save something under. One that is taken needs a click
+/// on Replace: Enter, which the user may still be pressing from the first try,
+/// does not give it. `field` is the name in `dialog` and whether the dialog
+/// has just opened. The name keeps the keyboard, since the dialog can stay open
+/// after an answer: who closes it calls [`Context::clear_focus`].
+///
+/// [`Context::clear_focus`]: crusty_gui::context::Context::clear_focus
+pub(super) fn name_dialog<D>(
+    ui: &mut Ui,
+    [title, prompt]: [&str; 2],
+    dialog: &mut D,
+    field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
+    state: impl FnOnce(&D) -> NameState,
+) -> Option<NameAnswer> {
+    let mut answer = None;
+    dialog_window(title, 360.0).show(ui, |ui| {
+        Label::new(prompt).show(ui);
         ui.name_next("name");
-        let out = TextEdit::new(&mut dlg.filename)
+        let (name, just_opened) = field(dialog);
+        let out = TextEdit::new(name)
             .width(300.0)
             .keep_focus_on_submit(true)
-            .request_focus(std::mem::take(&mut dlg.just_opened))
+            .request_focus(std::mem::take(just_opened))
             .show_full(ui);
-        if out.cancelled {
-            cancel = true;
+        // Also when the name does not have the focus.
+        if out.cancelled || ui.ctx().input.key_pressed(Key::Escape) {
+            answer = Some(NameAnswer::Cancel);
         }
-        let path = dlg.relative_path();
-        let conflict = dlg.conflict();
-        if out.submitted && path.is_some() && conflict.is_none() {
-            dlg.commit = Some(SaveAsCommit::Save);
+        let state = state(dialog);
+        let free = matches!(state, NameState::Free);
+        if out.submitted && free {
+            answer = Some(NameAnswer::Save);
         }
-        if let (Some(conflict), Some(path)) = (conflict, &path) {
+        if let NameState::Blocked(text) | NameState::Taken(text) = &state {
             let warning = super::theme::Palette::invariant_status().warning;
-            let text = match conflict {
-                SaveAsConflict::Exists => format!("content/{path} already exists. Replace it?"),
-                SaveAsConflict::OpenInAnotherTab => {
-                    format!("content/{path} is open in another tab. Choose another name.")
-                }
-            };
             ui.add_space(4.0);
             Label::new(text).color(warning).show(ui);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let save = match conflict {
-                Some(SaveAsConflict::Exists) => Button::new("Replace").danger(),
-                Some(SaveAsConflict::OpenInAnotherTab) => {
-                    Button::new("Save").primary().enabled(false)
+            let (button, does) = match state {
+                NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
+                _ => {
+                    let save = Button::new("Save").primary().enabled(free);
+                    (save, NameAnswer::Save)
                 }
-                None => Button::new("Save").primary().enabled(path.is_some()),
             };
-            if save.min_size(BUTTON_SIZE).show(ui).clicked {
-                dlg.commit = Some(match conflict {
-                    Some(SaveAsConflict::Exists) => SaveAsCommit::Replace,
-                    _ => SaveAsCommit::Save,
-                });
+            if button.min_size(BUTTON_SIZE).show(ui).clicked {
+                answer = Some(does);
             }
             ui.add_space(8.0);
-            if Button::new("Cancel")
-                .ghost()
-                .min_size(BUTTON_SIZE)
-                .show(ui)
-                .clicked
-            {
-                cancel = true;
+            let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE);
+            if cancel.show(ui).clicked {
+                answer = Some(NameAnswer::Cancel);
             }
         });
     });
-    cancel
+    answer
+}
+
+/// Save Scene As: filename entry. Sets `dlg.commit` on Save, Replace or Enter;
+/// returns true when the dialog should close without saving (Cancel/Escape).
+pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
+    let answer = name_dialog(
+        ui,
+        [
+            "Save Scene As",
+            "Filename (saved to content/scenes/<name>.scene):",
+        ],
+        dlg,
+        |dlg| (&mut dlg.filename, &mut dlg.just_opened),
+        |dlg| match (dlg.relative_path(), dlg.conflict()) {
+            (None, _) => NameState::Incomplete,
+            (Some(_), None) => NameState::Free,
+            (Some(path), Some(SaveAsConflict::Exists)) => {
+                NameState::Taken(format!("content/{path} already exists. Replace it?"))
+            }
+            (Some(path), Some(SaveAsConflict::OpenInAnotherTab)) => NameState::Blocked(format!(
+                "content/{path} is open in another tab. Choose another name."
+            )),
+        },
+    );
+    match answer {
+        Some(NameAnswer::Save) => dlg.commit = Some(SaveAsCommit::Save),
+        Some(NameAnswer::Replace) => dlg.commit = Some(SaveAsCommit::Replace),
+        Some(NameAnswer::Cancel) => return true,
+        None => {}
+    }
+    false
 }
 
 /// Model import dialog: source stats, import settings, output preview.

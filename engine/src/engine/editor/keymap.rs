@@ -968,6 +968,9 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         (Action::BOOKMARK_RECALL_4, c("Shift+4")),
         (Action::BOOKMARK_RECALL_5, c("Shift+5")),
         (Action::FIND, c("Ctrl+F")),
+        // In edit mode only. While the game runs, F8 is Eject: `App` takes it
+        // in `handle_input` before any context, as it does F5 below, and with
+        // any modifier, because Shift is held to sprint.
         (Action::NEXT_ERROR, c("F8")),
         (Action::PREV_ERROR, c("Shift+F8")),
         (Action::COMPILE, c("F7")),

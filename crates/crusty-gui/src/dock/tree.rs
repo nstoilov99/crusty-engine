@@ -236,7 +236,7 @@ impl DockNode {
 
     /// True for a leaf with no tabs that is not the strip: the one node a
     /// tree does not keep.
-    pub fn is_empty_leaf(&self) -> bool {
+    pub fn is_disposable_leaf(&self) -> bool {
         matches!(self, DockNode::Leaf(leaf) if leaf.tabs.is_empty() && !leaf.strip)
     }
 
@@ -249,14 +249,37 @@ impl DockNode {
         };
         split.first.prune_empty_leaves();
         split.second.prune_empty_leaves();
-        let survivor = if split.first.is_empty_leaf() {
+        let survivor = if split.first.is_disposable_leaf() {
             &mut split.second
-        } else if split.second.is_empty_leaf() {
+        } else if split.second.is_disposable_leaf() {
             &mut split.first
         } else {
             return;
         };
         *self = std::mem::replace(survivor, DockNode::tabs([]));
+    }
+
+    /// The leaf marked [`Leaf::strip`], the first in traversal order.
+    pub fn strip_leaf(&self) -> Option<&Leaf> {
+        match self {
+            DockNode::Leaf(leaf) => leaf.strip.then_some(leaf),
+            DockNode::Split(split) => split
+                .first
+                .strip_leaf()
+                .or_else(|| split.second.strip_leaf()),
+        }
+    }
+
+    /// [`strip_leaf`](Self::strip_leaf), to change it.
+    pub fn strip_leaf_mut(&mut self) -> Option<&mut Leaf> {
+        match self {
+            DockNode::Leaf(leaf) => leaf.strip.then_some(leaf),
+            DockNode::Split(split) => {
+                let second = &mut split.second;
+                let first = split.first.strip_leaf_mut();
+                first.or_else(|| second.strip_leaf_mut())
+            }
+        }
     }
 
     /// Keep the rule on [`Leaf::strip`]: the first marked leaf in traversal
@@ -363,7 +386,7 @@ mod prune_tests {
     fn a_tree_of_empty_leaves_is_one_empty_leaf() {
         let mut tree = DockNode::split_h(0.5, DockNode::tabs([]), DockNode::tabs([]));
         tree.prune_empty_leaves();
-        assert!(tree.is_empty_leaf());
+        assert!(tree.is_disposable_leaf());
     }
 
     #[test]

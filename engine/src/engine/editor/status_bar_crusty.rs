@@ -1,18 +1,24 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: panel toggle chips on the left, mono status clusters (unsaved
-//! count, ready state) separated by hairlines on the right.
+//! 28px strip: panel toggle chips on the left; on the right, separated by
+//! hairlines, the unsaved count with Save beside it, and whether the game runs.
 
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
+use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
+use crusty_gui::ui_tree::WidgetKind;
 
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
+use super::menu_bar::MenuAction;
+use super::play_mode::PlayView;
 use super::theme::EditorTheme;
+use super::widgets::{bar_button, play_color};
 use super::EditorTab;
+use crate::engine::ecs::resources::PlayMode;
 
 pub struct StatusBarCtx<'a> {
     pub dock_state: &'a mut CrustyDockLayout,
@@ -21,19 +27,31 @@ pub struct StatusBarCtx<'a> {
     pub error_count: usize,
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
+    pub save: SaveTarget<'a>,
+    pub play: PlayView,
     pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
 }
 
+/// What Ctrl+S and the Save button write now.
+pub struct SaveTarget<'a> {
+    pub name: &'a str,
+    pub unsaved: bool,
+    /// Why it can not be saved now.
+    pub blocked: Option<&'a str>,
+}
+
 const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
 
-pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) {
-    ui.named("status", |ui| status_bar_body(ui, bar_rect, ctx));
+pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> MenuAction {
+    let mut action = MenuAction::None;
+    ui.named("status", |ui| action = status_bar_body(ui, bar_rect, ctx));
+    action
 }
 
-fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
+fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAction {
     let style = ui.style();
     let rect = bar_rect;
 
@@ -68,30 +86,38 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
         x = panel_chip(ui, &mut ctx, x, chip_y, chip);
     }
 
-    // ── right clusters (right-to-left): Ready · FPS · unsaved
+    // ── right clusters (right-to-left): state · Save · unsaved
     let cy = rect.center().y;
     let mut rx = rect.max.x - 10.0;
 
-    let ready_text = "Ready";
-    let ready_col = ctx.theme.palette.status.success;
-    let tw = mono_width(ui, ready_text);
-    rx -= tw;
-    mono_text(
-        ui,
-        Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5),
-        ready_text,
-        ready_col,
+    let state = state_label(ctx.play);
+    let state_col = play_color(ctx.play.mode);
+    // As wide as the widest, so that Save does not move.
+    let widths = STATE_LABELS.map(|label| mono_width(ui, label));
+    rx -= widths.into_iter().fold(0.0, f32::max);
+    let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
+    mono_text(ui, at, state, state_col);
+    let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + MONO_SIZE));
+    ui.name_next("state");
+    ui.record(
+        Id::new("status_state"),
+        WidgetKind::Label,
+        state,
+        state_rect,
     );
     let dot_r = 3.0;
     rx -= 6.0 + dot_r * 2.0;
     ui.painter().rect_filled(
         Rect::from_center_size(Pos2::new(rx + dot_r, cy), Vec2::splat(dot_r * 2.0)),
         dot_r,
-        ready_col,
+        state_col,
     );
 
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
     rx = hairline(ui, rx, cy);
+
+    let (left, action) = save_button(ui, rx + 4.0, chip_y, &ctx);
+    rx = left - 4.0;
 
     let unsaved_text = format!("{} unsaved", ctx.unsaved_count);
     let unsaved_col = if ctx.unsaved_count > 0 {
@@ -107,6 +133,30 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) {
         &unsaved_text,
         unsaved_col,
     );
+    action
+}
+
+/// Save, with its right edge at `right`. Returns its left edge and what a
+/// click asks for.
+fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
+    let save = &ctx.save;
+    let tooltip = match save.blocked {
+        Some(reason) => format!("Save {}: {reason}", save.name),
+        None => format!("Save {} (Ctrl+S)", save.name),
+    };
+    let icon = if save.unsaved { "save-changes" } else { "save" };
+    let button = bar_button(ctx.icons.get(icon), "Save")
+        .ghost()
+        .enabled(save.blocked.is_none())
+        .tooltip(tooltip);
+    let width = button.desired_size(ui).x;
+    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
+    ui.name_next("save");
+    let action = match button.at(rect).show(ui).clicked {
+        true => MenuAction::Save,
+        false => MenuAction::None,
+    };
+    (rect.min.x, action)
 }
 
 /// Label and icon of a bottom panel's chip. The flag says whether the icon has
@@ -264,6 +314,19 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
     ui.painter()
         .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
         .x
+}
+
+/// Everything `state_label` can say, to leave room for the widest.
+const STATE_LABELS: [&str; 4] = ["Ready", "Playing", "Ejected", "Paused"];
+
+fn state_label(play: PlayView) -> &'static str {
+    let [ready, playing, ejected, paused] = STATE_LABELS;
+    match (play.mode, play.ejected) {
+        (PlayMode::Edit, _) => ready,
+        (PlayMode::Playing, false) => playing,
+        (PlayMode::Playing, true) => ejected,
+        (PlayMode::Paused, _) => paused,
+    }
 }
 
 #[cfg(test)]

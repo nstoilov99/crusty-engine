@@ -883,7 +883,7 @@ fn sink_line(resources: &mut Resources, graph: &str, entity: &str, text: String,
         } else {
             node_graph_exec::LogLevel::Warning
         };
-        sink.push(GraphLogEntry::new(level, graph, entity, text));
+        sink.push(GraphLogEntry::graph(level, graph, entity, text));
     }
 }
 
@@ -1675,10 +1675,7 @@ impl System for AnimGraphSystem {
                 println!("[animgraph] {entity:?} will not animate — {why}");
                 #[cfg(feature = "graph-scripting")]
                 {
-                    let who = world
-                        .get::<&crate::engine::ecs::components::Name>(entity)
-                        .map(|n| n.0.clone())
-                        .unwrap_or_else(|_| format!("{entity:?}"));
+                    let who = crate::engine::ecs::components::name_of(world, entity);
                     sink_line(
                         resources,
                         graph,

@@ -353,6 +353,14 @@ picking and the gizmo see the pointer there too. `Overlay::covers` in `viewport_
 them it is not on the scene: a new thing on the picture goes into `Overlay`, not only into the
 drawing.
 
+### Input while ejected
+
+Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
+editor reads the real one to fly. `App::update` runs the network update and the schedule inside
+`input::with_input_hidden`: a new call there that runs game code goes inside it too. On the way
+back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
+press for the game.
+
 ### Closing and unsaved work
 
 - **Every close goes through `game_client/src/app/unsaved.rs`:** the window's ×, File ▸ Exit,
@@ -409,6 +417,14 @@ Gotchas:
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
+- **A layout is chosen for a kind of document.** `chosen` has the `LayoutName` of a profile, and none
+  means its default (`ReadyLayout::of`). `choose_layout` puts the live tree in `shelved` under the
+  layout it leaves, so each layout is found as it was left; Reset Layout goes back to how it came or
+  was saved (`own`). Every change of the live tree, of profile or of layout, goes through
+  `exchange_tree`, which moves the documents over. `chosen`, `own` and `shelved` are optional in the
+  file, so it is still v2. The host passes `focused_document`, or a click in a side panel before the
+  choice would bring another document to the front, and with it another scene. A panel in a float
+  window is taken out of the new tree (`App::layout_changed`).
 - **The bottom panel is a heuristic.** `bottom_leaf` picks the leaf with the most of
   Assets, Console and Profiler. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
@@ -436,9 +452,11 @@ Gotchas:
   the tree without tabs, so a scene can be carried off and brought back to its place. The search for
   the leaf with the most documents is in `settle_strip` alone: a strip left without tabs beside a
   document, or a tree from before there was a mark, gets the mark where the documents are. So close
-  a tab with `CrustyDockLayout::close_tab`, which settles, not on the tree; and `app.rs` does not
-  settle while a tab is carried, or the place it came from would be gone. The row's height is `strip_height()`: 0 while its tabs are hidden, and then the
-  leaf has the corner triangle, as any leaf.
+  a tab with `CrustyDockLayout::close_tab`, not on the tree: `app.rs` settles every frame, but
+  `close_scene` reads the front document right after the close. `app.rs` does not settle while a tab
+  is carried, or the place it came from would be gone. The row's height is `DockState::strip_height`:
+  0 beside a document with full size, and while its tabs are hidden; then the leaf has the corner
+  triangle, as any leaf.
 - **Profile gate vs preview gate.** `profile_of` uses `GraphDomain::is_animation_family` (machine
   *and* embedded rule graphs get the AnimGraph layout); `anim_preview_body` needs `is_animation`
   (the machine), so a focused rule graph shows the Preview panel with "Not an animation graph".
@@ -622,7 +640,9 @@ pub struct EntityRef {
   before any keymap context is consulted and without looking at modifiers —
   so `Keymap::conflicts()` cannot see them and no `GraphTab` binding on F5 (or
   Shift+F5, or Ctrl+F5) would survive. Resume ships on F11; the banner labels
-  its buttons from `Keymap::chord_label`, so a rebind re-labels them.
+  its buttons from `Keymap::chord_label`, so a rebind re-labels them. F8 (Eject)
+  is taken the same way, but only while the game runs: Next Error keeps it in
+  edit mode.
 - **A suspension captures the whole continuation**, loop frames included.
   That is why `Delay` inside `ForLoop` works, and also why an activation holds
   **at most one** suspension — a second latent on the same activation is a
@@ -1322,6 +1342,12 @@ pub struct EntityRef {
   failed there with `VUID-VkPresentInfoKHR-pImageIndices-01430`. The helper
   flushes the present before it attaches the fence. No CI job can show
   this: lavapipe does not reject that present.
+- **Load Vulkan through `vulkan_loader::load_vulkan_library`, not
+  `VulkanLibrary::new`.** On the Windows PC with the RTX 5080, 75 of 1,600
+  processes (16 threads each) got `VK_INCOMPLETE` from it, and vulkano 0.35
+  returns that as an error. One more try worked every time, after at most
+  86 ms. Turning the overlay layers off did not help, and why the loader
+  says it is not known (CRU-165).
 - **Under Xvfb the window gets exactly what it asks for.** No window manager
   runs there. `xtask` sets `WINIT_X11_SCALE_FACTOR=1` (the virtual screen
   reports no physical size) and removes `WAYLAND_DISPLAY`, so that a run
