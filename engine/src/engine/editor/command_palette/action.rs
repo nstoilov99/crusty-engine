@@ -19,6 +19,7 @@ pub enum EditorAction {
     NewScene,
     OpenScene,
     SaveScene,
+    SaveAll,
     SaveSceneAs(Option<std::path::PathBuf>),
     Quit,
 
@@ -69,7 +70,7 @@ pub enum EditorAction {
 
     // --- Engine ---
     ReloadAllShaders,
-    OpenSettings,
+    OpenProjectSettings,
 
     // --- Graph editor (Task 40) — act on the focused graph tab ---
     GraphSaveGraph,
@@ -82,6 +83,8 @@ pub enum EditorAction {
 /// What a "save changes?" dialog is about to close.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseTarget {
+    /// Nothing: everything is saved and stays open.
+    Nothing,
     /// The whole application.
     App,
     Scene(SceneId),

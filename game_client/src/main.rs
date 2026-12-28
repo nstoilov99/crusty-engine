@@ -197,7 +197,7 @@ impl ApplicationHandler for GameApp {
                 if !app.request_exit() {
                     return;
                 }
-                app.save_layout_on_exit();
+                app.prepare_exit();
                 println!("Closing...");
                 self.should_exit = true;
                 event_loop.exit();
@@ -261,7 +261,7 @@ impl ApplicationHandler for GameApp {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(app) = &mut self.app {
-            app.save_layout_on_exit();
+            app.prepare_exit();
         }
         println!("Application exiting");
     }

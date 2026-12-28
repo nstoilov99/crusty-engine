@@ -146,6 +146,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item("Save Scene (Ctrl+S)") {
                     action = MenuAction::SaveScene;
                 }
+                if ui.menu_item("Save All") {
+                    action = MenuAction::SaveAll;
+                }
                 if ui.menu_item("Cook Collision") {
                     action = MenuAction::CookCollision;
                 }

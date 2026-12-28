@@ -215,9 +215,10 @@ pub struct SettingsState {
     /// Selected Project Settings category.
     project_cat: usize,
     /// The Input page, saved with the others but in its own file.
-    pub input: InputPage,
+    input: InputPage,
     /// Why the last save of the project did not work.
     save_error: Option<String>,
+    to_apply: bool,
 
     /// Mirror of `WindowConfig.vsync`; the app persists changes + flags restart.
     pub vsync: VSyncMode,
@@ -278,6 +279,7 @@ impl SettingsState {
         Self {
             input: InputPage::new(input),
             save_error: None,
+            to_apply: false,
             prefs_applied: prefs.clone(),
             prefs,
             prefs_dirty_at: None,
@@ -298,6 +300,16 @@ impl SettingsState {
             restart_pending: false,
             plugins: super::plugin_manager::PluginManagerState::default(),
         }
+    }
+
+    /// True once after a save: the open scenes do not have the saved values
+    /// yet.
+    pub fn take_project_saved(&mut self) -> bool {
+        std::mem::take(&mut self.to_apply)
+    }
+
+    pub fn saved_input(&self) -> &InputActionSet {
+        self.input.saved()
     }
 
     pub fn project_dirty(&self) -> bool {
@@ -364,13 +376,15 @@ impl SettingsState {
     }
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        // First: when it fails, `project.ron` must stay unsaved too, since
-        // callers apply its values only after a save that worked.
-        self.input.save()?;
+        if self.input.dirty() {
+            self.input.save()?;
+            self.to_apply = true;
+        }
         if self.project != self.project_saved {
             let saved = self.project.save();
             saved.map_err(|error| format!("{PROJECT_FILE}: {error}"))?;
             self.project_saved = self.project.clone();
+            self.to_apply = true;
         }
         Ok(())
     }

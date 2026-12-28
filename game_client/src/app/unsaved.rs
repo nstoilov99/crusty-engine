@@ -6,6 +6,7 @@
 //! comes back as an [`EditorAction`].
 
 use super::*;
+use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
 use rust_engine::engine::editor::{dock_crusty, SaveAsConflict};
 use std::collections::HashMap;
 
@@ -121,32 +122,59 @@ impl App {
             .collect()
     }
 
-    /// Everything an exit would lose, one line each.
-    fn unsaved_work(&self) -> Vec<String> {
-        let mut unsaved: Vec<String> = self
+    /// Everything an exit would lose.
+    pub(super) fn unsaved_work(&self) -> Vec<UnsavedItem> {
+        let mut unsaved: Vec<UnsavedItem> = self
             .dirty_scenes()
             .into_iter()
-            .map(|(_, name)| format!("Scene: {name}"))
+            .map(|(id, name)| UnsavedItem {
+                text: format!("Scene: {name}"),
+                show: MenuAction::ShowTab(dock_crusty::tab_id(&EditorTab::Viewport(id))),
+            })
             .collect();
-        unsaved.extend(self.documents_to_save(true).into_iter().map(|(kind, key)| {
+        unsaved.extend(self.documents_to_save(true).iter().map(|document| {
+            let (kind, key) = document;
             let name = kind.document_name().unwrap_or("Document");
-            format!("{name}: {key}")
+            UnsavedItem {
+                text: format!("{name}: {key}"),
+                show: tab_of(document).map_or(MenuAction::None, MenuAction::ShowTab),
+            }
         }));
         if self.editor.ui.settings.project_dirty() {
-            unsaved.push("Project settings".to_string());
+            unsaved.push(UnsavedItem {
+                text: "Project settings".to_string(),
+                show: MenuAction::OpenProjectSettings,
+            });
         }
         if let Some(dialog) = &self.editor.scene.anim_events_dialog {
             if dialog.is_dirty() {
-                unsaved.push(format!("Anim Events: {}", dialog.relative));
+                unsaved.push(UnsavedItem {
+                    text: format!("Anim Events: {}", dialog.relative),
+                    // Its dialog is in front already.
+                    show: MenuAction::None,
+                });
             }
         }
         unsaved
     }
 
+    /// Bring an open tab to the front, in the window it is in.
+    pub(super) fn show_tab(&mut self, tab: &str) {
+        let mut windows = self.crusty_floats.values_mut();
+        if let Some(float) = windows.find(|window| window.tree.contains_tab(tab)) {
+            float.tree.activate_tab(tab);
+            float.window.set_minimized(false);
+            float.window.focus_window();
+        } else if let Some(tab) = dock_crusty::parse_tab(tab) {
+            self.editor.ui.crusty_dock.open_tab(tab);
+        }
+    }
+
     /// Whether the editor may exit now. With unsaved work it asks first and
     /// returns `false`.
     pub fn request_exit(&mut self) -> bool {
-        let unsaved = self.unsaved_work();
+        let unsaved = self.unsaved_work().into_iter().map(|item| item.text);
+        let unsaved: Vec<String> = unsaved.collect();
         if unsaved.is_empty() {
             return true;
         }
@@ -178,13 +206,14 @@ impl App {
     }
 
     fn exit_now(&mut self) {
-        self.save_layout_on_exit();
+        self.prepare_exit();
         println!("Closing...");
         std::process::exit(0);
     }
 
     /// The dialog's Save: write what `target` would lose, then close it.
     /// Stops at the first thing that cannot be saved, with everything open.
+    /// [`CloseTarget::Nothing`] is Save All.
     pub(super) fn save_and_close(&mut self, target: CloseTarget) {
         if let CloseTarget::Document { kind, key } = &target {
             match self.save_secondary_editor(*kind, key) {
@@ -194,13 +223,19 @@ impl App {
             return;
         }
         // The running world is not the scene; stopping brings the scene back.
-        if self.play_mode() != PlayMode::Edit {
+        let playing = self.play_mode() != PlayMode::Edit;
+        let keep_playing = playing && target == CloseTarget::Nothing;
+        if playing && !keep_playing {
             self.stop_play_mode();
         }
         let previous = self.editor.scene.registry.active_id;
         let mut scenes = self.dirty_scenes();
+        if keep_playing && !scenes.is_empty() {
+            scenes.clear();
+            self.push_action_unavailable("Save All", "scenes are saved after you stop play mode");
+        }
         match &target {
-            CloseTarget::App => {
+            CloseTarget::App | CloseTarget::Nothing => {
                 for (kind, key) in self.documents_to_save(true) {
                     if let Err(error) = self.save_secondary_editor(kind, &key) {
                         self.report_save_failure(&key, &error.to_string());
@@ -244,6 +279,7 @@ impl App {
     /// The dialog's Discard, and the last step of its Save.
     pub(super) fn discard_and_close(&mut self, target: CloseTarget) {
         match target {
+            CloseTarget::Nothing => {}
             CloseTarget::App => self.exit_now(),
             CloseTarget::Scene(id) => self.close_scene(id),
             CloseTarget::Document { kind, key } => self.close_document(kind, &key),
@@ -508,7 +544,6 @@ impl App {
     fn save_project_settings(&mut self) -> SaveResult {
         if self.editor.ui.settings.project_dirty() {
             self.editor.ui.settings.save_project()?;
-            self.apply_project_settings();
         }
         Ok(())
     }

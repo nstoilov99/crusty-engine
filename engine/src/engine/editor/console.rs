@@ -167,6 +167,15 @@ impl Default for LogFilter {
 }
 
 impl LogFilter {
+    /// Only the messages of `level`.
+    pub fn only(level: LogLevel) -> Self {
+        Self {
+            show_info: level == LogLevel::Info,
+            show_warning: level == LogLevel::Warning,
+            show_error: level == LogLevel::Error,
+        }
+    }
+
     /// Check if a message should be shown based on filter settings
     pub fn should_show(&self, message: &LogMessage) -> bool {
         match message.level {

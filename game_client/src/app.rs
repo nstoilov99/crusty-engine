@@ -3,9 +3,11 @@
 //! Split into CoreApp (engine core) and EditorApp (editor UI).
 //! The App struct composes both, with EditorApp only present in editor builds.
 
+mod background;
 mod unsaved;
 
 use super::{game_setup, input_handler, render_loop};
+use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source;
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
@@ -354,6 +356,7 @@ pub struct EditorApp {
     pub scene: SceneEditorState,
     pub ui: EditorUIState,
     pub play: PlayModeState,
+    background: BackgroundWork,
     pub mesh_preview_renderer:
         Option<rust_engine::engine::editor::mesh_editor::MeshPreviewRenderer>,
 }
@@ -500,18 +503,6 @@ fn insert_anim_caches(world: &mut GameWorld) {
     world.resources_mut().insert(AnimGraphPlanCache::new());
     world.resources_mut().insert(AnimClipCache::new());
     world.resources_mut().insert(BlendSpaceCache::new());
-}
-
-/// `<dir>/<stem>.<ext>`, or `<stem> (n).<ext>` when that already exists.
-#[cfg(feature = "editor")]
-fn unique_output_path(dir: &std::path::Path, stem: &str, ext: &str) -> std::path::PathBuf {
-    let mut path = dir.join(format!("{stem}.{ext}"));
-    let mut counter = 1;
-    while path.exists() && counter <= 100 {
-        path = dir.join(format!("{stem} ({counter}).{ext}"));
-        counter += 1;
-    }
-    path
 }
 
 /// Record one skinned preview pass: (re)create the target for a new mesh,
@@ -1090,6 +1081,7 @@ impl App {
                 ejected: false,
                 net_scene_warned: false,
             },
+            background: BackgroundWork::default(),
             mesh_preview_renderer:
                 match rust_engine::engine::editor::mesh_editor::MeshPreviewRenderer::new(
                     core.renderer.gpu.device.clone(),
@@ -1200,7 +1192,9 @@ impl App {
         game_setup::print_controls();
     }
 
-    pub fn save_layout_on_exit(&mut self) {
+    /// Finish what runs in the background and write the layout.
+    pub fn prepare_exit(&mut self) {
+        self.finish_background();
         // Nothing to remember without a window (headless).
         let Some(window) = self.core.output.window().cloned() else {
             return;
@@ -1653,6 +1647,7 @@ impl App {
                 );
             }
             EditorAction::SaveScene => self.save_active_scene(),
+            EditorAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
             EditorAction::SaveSceneAs(path) => {
                 self.open_save_as_dialog();
                 let name = path.as_deref().and_then(|p| p.file_stem()?.to_str());
@@ -1900,7 +1895,7 @@ impl App {
                 self.editor.ui.crusty_dock.open_tab(EditorTab::AssetBrowser);
             }
             EditorAction::ReloadAllShaders => self.rebuild_all_shaders(),
-            EditorAction::OpenSettings => self.editor.ui.settings.open_project_window(),
+            EditorAction::OpenProjectSettings => self.editor.ui.settings.open_project_window(),
             EditorAction::SaveAndClose(target) => self.save_and_close(target),
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
@@ -2958,18 +2953,11 @@ impl App {
 
         let is_hovering_files = self.crusty_gui.is_hovering_external_files();
 
-        // Saved input actions go to the running game.
-        if let Some(new_set) = self.editor.ui.settings.input.take_saved() {
-            // Each scene that is open has its own.
-            let others = self.editor.scene.registry.dormant.iter_mut();
-            let worlds = others.map(|scene| &mut scene.world);
-            for world in worlds.chain([&mut self.core.game_world]) {
-                if let Some(subsystem) = world.resource_mut::<InputSubsystem>() {
-                    subsystem.set_action_set(new_set.clone());
-                }
-            }
+        if self.editor.ui.settings.take_project_saved() {
+            self.apply_project_settings();
         }
 
+        self.poll_background();
         self.poll_save_as_dialog();
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
@@ -2990,6 +2978,8 @@ impl App {
             }
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
+            MenuAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
+            MenuAction::ShowTab(tab) => self.show_tab(&tab),
             MenuAction::AddEntity(what) => self.add_entity(&what),
             MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
             MenuAction::CookCollision => self.cook_scene_collision(),
@@ -3973,6 +3963,8 @@ impl App {
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
             let cooked_collision = self.cooked_collision();
+            let unsaved = self.unsaved_work();
+            let running_task = self.running_task();
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
             let delta_ms = self.core.game_loop.delta_ms();
@@ -4239,11 +4231,6 @@ impl App {
             let script_error = &mut self.script_error;
             let headless = self.core.output.is_headless();
             let build_dialog = &mut self.editor.play.build_dialog;
-            let status_error_count = console.messages.counts().2;
-            let project_dirty = self.editor.ui.settings.project_dirty();
-            let unsaved_count = dirty_tabs.len()
-                + self.editor.services.dirty.dirty_asset_count()
-                + usize::from(project_dirty);
             let settings = &mut self.editor.ui.settings;
             let settings_keymap = &mut self.editor.services.keymap;
             let toasts = &mut self.editor.services.toasts;
@@ -4333,8 +4320,10 @@ impl App {
                     StatusBarCtx {
                         dock_state: crusty_dock,
                         theme: &theme,
-                        error_count: status_error_count,
-                        unsaved_count,
+                        messages: &console.messages,
+                        log_filter: &mut console.log_filter,
+                        task: running_task.as_deref(),
+                        unsaved: &unsaved,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
                         play: play_view,
@@ -7129,7 +7118,6 @@ impl App {
         if self.editor.ui.settings.project_dirty() {
             match self.editor.ui.settings.save_project() {
                 Ok(()) => {
-                    self.apply_project_settings();
                     self.editor
                         .console
                         .messages
@@ -7204,9 +7192,8 @@ impl App {
                 )));
                 return false;
             }
-            self.apply_project_settings();
         }
-        self.save_layout_on_exit();
+        self.prepare_exit();
 
         match rust_engine::engine::editor::relaunch::spawn_replacement() {
             Ok(pid) => {
@@ -7223,13 +7210,22 @@ impl App {
         }
     }
 
-    /// Push saved project settings into live engine state (physics constants
-    /// and streaming budgets; scene/build fields apply on next launch).
+    /// Push saved project settings into live engine state: physics constants
+    /// and input actions of all open scenes, and streaming budgets.
+    /// Scene/build fields apply on next launch.
     fn apply_project_settings(&mut self) {
-        let pc = self.editor.ui.settings.project.clone();
-        if let Some(physics) = self.core.game_world.resource_mut::<PhysicsWorld>() {
-            physics.set_gravity(glam::Vec3::new(0.0, 0.0, pc.gravity_z));
-            physics.set_timestep(1.0 / pc.fixed_timestep_hz.max(1.0));
+        let settings = &self.editor.ui.settings;
+        let pc = settings.project_saved.clone();
+        let others = self.editor.scene.registry.dormant.iter_mut();
+        let worlds = others.map(|scene| &mut scene.world);
+        for world in worlds.chain([&mut self.core.game_world]) {
+            if let Some(physics) = world.resource_mut::<PhysicsWorld>() {
+                physics.set_gravity(glam::Vec3::new(0.0, 0.0, pc.gravity_z));
+                physics.set_timestep(1.0 / pc.fixed_timestep_hz.max(1.0));
+            }
+            if let Some(subsystem) = world.resource_mut::<InputSubsystem>() {
+                subsystem.set_action_set(settings.saved_input().clone());
+            }
         }
         let cfg = &mut self.core.world_streamer.config;
         cfg.r_load = pc.stream_r_load;
@@ -7378,6 +7374,10 @@ impl App {
             self.editor.scene.cooked_collision.invalidate();
             return CookedCollision::Unsaved;
         }
+        let file = &self.editor.scene.current_scene_relative;
+        if self.editor.background.is_cooking(file) {
+            return CookedCollision::Cooking;
+        }
         let building = matches!(
             self.editor.play.build_dialog.state,
             BuildState::Building | BuildState::CopyingContent
@@ -7390,8 +7390,6 @@ impl App {
 
     /// Cook the active scene's static collision to `content/collision/<scene>/`.
     fn cook_scene_collision(&mut self) {
-        use rust_engine::engine::collision::output;
-
         if self.play_mode() != PlayMode::Edit {
             self.editor.console.messages.push(LogMessage::warning(
                 "Cook Collision: exit play mode first".to_string(),
@@ -7409,32 +7407,9 @@ impl App {
 
         // From the file and not from this world: another program may have
         // changed the file since it was opened.
-        let scene_relative = self.editor.scene.current_scene_relative.clone();
-        let cooked = output::cook_scene_headless(&scene_relative);
+        let scene = self.editor.scene.current_scene_relative.clone();
         self.editor.scene.cooked_collision.invalidate();
-        match cooked {
-            Ok((chunks, warnings)) => {
-                let messages = &mut self.editor.console.messages;
-                for warning in warnings {
-                    messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
-                }
-                messages.push(LogMessage::info(format!(
-                    "Cooked collision: {chunks} chunk(s) for {scene_relative}"
-                )));
-                if self.core.world_streamer.is_active() {
-                    // Chunk hashes changed: restart streaming on the new cook.
-                    self.flush_streaming();
-                    self.init_streaming_for_scene(&scene_relative);
-                } else {
-                    self.reload_collision_world(&scene_relative);
-                }
-            }
-            Err(error) => self
-                .editor
-                .console
-                .messages
-                .push(LogMessage::error(format!("Cook Collision failed: {error}"))),
-        }
+        self.start_job(Job::Cook { scene });
     }
 
     /// After another layout: a panel that is in a window of its own stays there
@@ -7830,161 +7805,6 @@ impl App {
         Ok(())
     }
 
-    /// Execute model import: convert source files to .mesh using the dialog's settings.
-    fn execute_model_import(&mut self, dialog: ImportDialogState) {
-        let assets_root = self
-            .editor
-            .scene
-            .asset_browser
-            .registry
-            .root_path()
-            .to_path_buf();
-        let target_dir = assets_root.join(&dialog.target_folder);
-
-        if let Err(e) = std::fs::create_dir_all(&target_dir) {
-            self.editor.console.messages.push(LogMessage::error(format!(
-                "Cannot create target directory: {}",
-                e
-            )));
-            return;
-        }
-
-        let mut imported_count = 0;
-
-        for source_path in &dialog.source_files {
-            let stem = source_path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("model");
-
-            // Determine the output path (`.anim` for an animation-only
-            // import, Task 41.6 D6) with duplicate handling
-            let animation_only = dialog.settings.animation_only;
-            let ext = if animation_only { "anim" } else { "mesh" };
-            let mesh_path = unique_output_path(&target_dir, stem, ext);
-
-            // Copy the source file alongside the .mesh when asked (the
-            // sidecar records the original path either way); never for an
-            // animation-only import.
-            if dialog.settings.copy_source && !animation_only {
-                let source_dest = target_dir.join(source_path.file_name().unwrap_or_default());
-                if !source_dest.exists() {
-                    if let Err(e) = std::fs::copy(source_path, &source_dest) {
-                        self.editor
-                            .console
-                            .messages
-                            .push(LogMessage::warning(format!(
-                                "Could not copy source file: {}",
-                                e
-                            )));
-                    }
-                }
-            }
-
-            // Run the import pipeline. "Animation only" was offered for the
-            // previewed file; a batch can mix in sources with no clips, and
-            // those import as meshes instead of failing.
-            let mut settings = dialog.settings.clone();
-            let mut mesh_path = mesh_path;
-            let mut outcome = rust_engine::assets::mesh_import::import_model_to_mesh(
-                source_path,
-                &mesh_path,
-                &settings,
-            );
-            if animation_only
-                && outcome
-                    .as_ref()
-                    .is_err_and(|e| e.to_string().contains("has no animation clips"))
-            {
-                settings.animation_only = false;
-                mesh_path = unique_output_path(&target_dir, stem, "mesh");
-                self.editor.console.messages.push(LogMessage::info(format!(
-                    "'{}' has no animation clips; importing it as a mesh",
-                    source_path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                )));
-                outcome = rust_engine::assets::mesh_import::import_model_to_mesh(
-                    source_path,
-                    &mesh_path,
-                    &settings,
-                );
-            }
-            match outcome {
-                Ok(result) => {
-                    let mesh_size = std::fs::metadata(&mesh_path)
-                        .map(|m| m.len() as f64 / 1024.0)
-                        .unwrap_or(0.0);
-                    let display_name = mesh_path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let source_name = source_path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy();
-
-                    let mut msg = format!(
-                        "Imported '{}' -> '{}' ({:.1} KB)",
-                        source_name, display_name, mesh_size
-                    );
-
-                    if result.bone_count > 0 {
-                        msg.push_str(&format!(", {} bones", result.bone_count));
-                    }
-
-                    if result.material_count > 0 {
-                        msg.push_str(&format!(", {} material(s)", result.material_count));
-                    }
-
-                    if result.anim_written && result.mesh_written {
-                        let anim_path = mesh_path.with_extension("anim");
-                        let anim_size = std::fs::metadata(&anim_path)
-                            .map(|m| m.len() as f64 / 1024.0)
-                            .unwrap_or(0.0);
-                        msg.push_str(&format!(
-                            " + {} animation(s) ({:.1} KB)",
-                            result.anim_clip_count, anim_size
-                        ));
-                    }
-
-                    if !result.mesh_written {
-                        msg.push_str(&format!(
-                            ", {} animation(s), animation only",
-                            result.anim_clip_count
-                        ));
-                    }
-                    self.editor.console.messages.push(LogMessage::info(msg));
-                    imported_count += 1;
-                }
-                Err(e) => {
-                    self.editor.console.messages.push(LogMessage::error(format!(
-                        "Failed to import '{}': {}",
-                        source_path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy(),
-                        e
-                    )));
-                }
-            }
-        }
-
-        if imported_count > 0 {
-            self.editor.scene.asset_browser.request_rescan();
-            println!(
-                "Imported {} model(s) as .mesh into '{}'",
-                imported_count,
-                if dialog.target_folder.as_os_str().is_empty() {
-                    "content/".to_string()
-                } else {
-                    dialog.target_folder.display().to_string()
-                }
-            );
-        }
-    }
-
     fn rebuild_all_shaders(&mut self) {
         self.rebuild_shaders(PipelineRegistry::rebuild_all);
     }
@@ -8053,6 +7873,7 @@ impl App {
             }
         }
 
+        self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
         match play_mode::create_snapshot(

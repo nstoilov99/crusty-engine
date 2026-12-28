@@ -9,7 +9,6 @@ use crate::engine::input::enhanced_serialization::{default_action_set_path, save
 pub struct InputPage {
     edited: InputActionSet,
     saved: InputActionSet,
-    to_apply: bool,
 }
 
 impl InputPage {
@@ -18,7 +17,6 @@ impl InputPage {
         Self {
             edited: saved.clone(),
             saved,
-            to_apply: false,
         }
     }
 
@@ -51,13 +49,12 @@ impl InputPage {
             save_action_set(&self.edited, &path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             self.saved = self.edited.clone();
-            self.to_apply = true;
         }
         Ok(())
     }
 
-    /// The set after a save, once: the caller gives it to the running game.
-    pub fn take_saved(&mut self) -> Option<InputActionSet> {
-        std::mem::take(&mut self.to_apply).then(|| self.saved.clone())
+    /// What the file says.
+    pub(crate) fn saved(&self) -> &InputActionSet {
+        &self.saved
     }
 }
