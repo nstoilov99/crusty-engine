@@ -109,6 +109,8 @@ impl CommandRegistry {
                 "File: Save Scene As",
                 EditorAction::SaveSceneAs(None),
             ),
+            Command::new("file.save_all", "File: Save All", EditorAction::SaveAll)
+                .with_keywords(["unsaved", "everything"]),
             Command::new("file.quit", "File: Quit", EditorAction::Quit),
             Command::new("edit.undo", "Edit: Undo", EditorAction::Undo).with_keywords(["history"]),
             Command::new("edit.redo", "Edit: Redo", EditorAction::Redo).with_keywords(["history"]),
@@ -260,9 +262,9 @@ impl CommandRegistry {
                 EditorAction::ReloadAllShaders,
             ),
             Command::new(
-                "engine.open_settings",
+                "engine.open_project_settings",
                 "Engine: Open Project Settings",
-                EditorAction::OpenSettings,
+                EditorAction::OpenProjectSettings,
             )
             .with_keywords(["open settings", "input settings"]),
             Command::new(

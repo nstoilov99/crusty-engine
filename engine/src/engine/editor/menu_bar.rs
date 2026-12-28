@@ -19,6 +19,10 @@ pub enum MenuAction {
     SaveScene,
     /// Save what Ctrl+S saves: the focused document, else the scene
     Save,
+    /// Save everything that is unsaved
+    SaveAll,
+    /// Bring the open tab with this id to the front
+    ShowTab(String),
     /// Add an entity to the scene, in front of the camera
     AddEntity(NewEntity),
     /// Open the command palette

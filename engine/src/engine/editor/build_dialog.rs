@@ -318,6 +318,21 @@ impl BuildDialog {
         messages
     }
 
+    /// What the running build does and since when, for the status bar.
+    pub fn running(&self) -> Option<String> {
+        let what = match self.state {
+            BuildState::Building if self.settings.target == BuildTarget::MpServer => {
+                "Publishing the server module"
+            }
+            BuildState::Building => "Building the game",
+            BuildState::CopyingContent => "Copying the game's files",
+            _ => return None,
+        };
+        let since = self.start_time.map(crate::engine::utils::clock::elapsed);
+        let seconds = since.unwrap_or_default().as_secs();
+        Some(format!("{what} {}:{:02}", seconds / 60, seconds % 60))
+    }
+
     pub fn start_build(&mut self) {
         if self.state == BuildState::Building || self.state == BuildState::CopyingContent {
             return;

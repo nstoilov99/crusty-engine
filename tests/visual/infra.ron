@@ -180,6 +180,15 @@
         replay: "tests/visual/replays/input_page.replay.ron",
         size: (1280, 720),
     ),
+    // The status bar: a warning, and the list of what is unsaved.
+    (
+        name: "status_bar",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 80,
+        replay: "tests/visual/replays/status_bar.replay.ron",
+        size: (1280, 720),
+    ),
     // The View menu, wireframe, collision, the compass and full size.
     (
         name: "viewport_view",
