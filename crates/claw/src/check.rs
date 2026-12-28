@@ -1174,15 +1174,17 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
 /// The loop of a script that also runs in blocks: a block if one can start
 /// here, the row on its own otherwise.
 ///
-/// Entities that never go together should not pay for trying it. After a block
-/// that gave up the next is some rows away, and further each time. After a call
-/// in which none worked, the next calls do not try.
+/// Entities that seldom go together should not pay for trying it. After a block
+/// that gave up the next is some rows away, and further each time, until four
+/// have worked one after the other. After a call in which none worked, the next
+/// calls do not try.
 const BLOCKS: &str = "\
 use rt_blocks::{Bools, Floats, Lanes, LANES};
         use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
         static PAUSE: AtomicU32 = AtomicU32::new(0);
         let pause = PAUSE.load(Relaxed);
-        let (mut i, mut try_at, mut wait, mut works) = (0, 0, LANES, false);
+        let (mut i, mut try_at, mut wait) = (0, 0, LANES);
+        let (mut works, mut in_line) = (false, 0);
         if pause > 0 {
             PAUSE.store(pause - 1, Relaxed);
             try_at = b.len;
@@ -1196,7 +1198,10 @@ use rt_blocks::{Bools, Floats, Lanes, LANES};
                     next = next.wrapping_add(LANES as u64 * Row::NEXT_SLOT);
                     s = s.wrapping_add(LANES);
                     i += LANES;
-                    wait = LANES;
+                    in_line += 1;
+                    if in_line == 4 {
+                        wait = LANES;
+                    }
                     if !works {
                         works = true;
                         PAUSE.store(0, Relaxed);
@@ -1206,6 +1211,7 @@ use rt_blocks::{Bools, Floats, Lanes, LANES};
                 if !works {
                     PAUSE.store(15, Relaxed);
                 }
+                in_line = 0;
                 try_at = i + wait;
                 wait *= 4;
             }";

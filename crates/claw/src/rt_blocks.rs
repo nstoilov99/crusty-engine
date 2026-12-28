@@ -146,14 +146,15 @@ impl Floats {
     pub fn abs(self) -> Self {
         Self(both!(_mm_andnot_ps, Self::of(-0.0).0, self.0))
     }
-    /// As `min` for one: the instruction gives the second of two equals.
+    // Not `_mm_min_ps`: `rustc` 1.100.1 may swap its sides, and then it gives
+    // the other one of two zeros. This is as fast.
     #[inline(always)]
     pub fn min(self, o: Self) -> Self {
-        Self::pick(o.ne(o), self, Self(both!(_mm_min_ps, self.0, o.0)))
+        self.with(o, min)
     }
     #[inline(always)]
     pub fn max(self, o: Self) -> Self {
-        Self::pick(o.ne(o), self, Self(both!(_mm_max_ps, self.0, o.0)))
+        self.with(o, max)
     }
     #[inline(always)]
     pub fn to_ints(self) -> Ints {
@@ -446,6 +447,12 @@ pub unsafe fn position(b: &Batch, i: usize) -> *mut Vec3 {
 pub unsafe fn block_moved(b: &Batch, i: usize, mut movers: usize, moved: Bools) -> usize {
     if movers == i && moved.all() {
         return movers + LANES;
+    }
+    if !moved.any() {
+        if movers == i {
+            everybody(b, i);
+        }
+        return movers;
     }
     for j in 0..LANES {
         if movers != i + j {

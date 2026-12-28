@@ -23,7 +23,11 @@ const MOVING: u32 = 2;
 
 /// Masks within masks, at most. `if (…) return;` opens one for all that comes
 /// after it, so a long list of those would nest without end.
-const DEEPEST: u32 = 30;
+const MASKS: u32 = 30;
+
+/// Statements, expressions and functions within one another, at most. Following
+/// a call goes on from where the call is, so this has no end of its own either.
+const DEEPEST: u32 = 200;
 
 type Typed = (String, Ty);
 
@@ -64,6 +68,7 @@ struct Gen<'a> {
     methods: String,
     free: String,
     labels: u32,
+    deep: u32,
     frame: Frame,
 }
 
@@ -74,6 +79,8 @@ pub fn generate(file: &File) -> Option<String> {
         return None;
     }
     let c = file.component.as_ref()?;
+    // A function outside the component can have that name, too.
+    c.methods.iter().find(|f| f.name == "Update")?;
     let fields = c.fields.iter();
     let methods = c.methods.iter().map(|f| (f.name.as_str(), (f, true)));
     let functions = file.functions.iter().map(|f| (f.name.as_str(), (f, false)));
@@ -87,6 +94,7 @@ pub fn generate(file: &File) -> Option<String> {
         methods: String::new(),
         free: String::new(),
         labels: 0,
+        deep: 0,
         frame: Frame::default(),
     };
     let work = g.function("Update")?;
@@ -167,6 +175,19 @@ fn convert((code, from): Typed, to: Ty) -> String {
     }
 }
 
+/// How often a loop goes round, for the cost: `i < 3` is taken at its word, and
+/// everything else for many.
+fn turns(cond: &Expr) -> u32 {
+    let ExprKind::Binary(op, _, most) = &cond.kind else {
+        return 8;
+    };
+    match (*op, &most.kind) {
+        ("<", ExprKind::Int(n)) => n.clamp(&1, &8).unsigned_abs(),
+        ("<=", ExprKind::Int(n)) => n.clamp(&0, &7).unsigned_abs() + 1,
+        _ => 8,
+    }
+}
+
 /// Whether nobody gets past it.
 fn ends(s: &Stmt) -> bool {
     match &s.kind {
@@ -236,7 +257,22 @@ impl<'a> Gen<'a> {
         self.line(format!("if ({mask} & !m).any() {{ return None; }}"));
     }
 
+    /// `None` when that is too deep, see [`DEEPEST`].
+    fn deeper<T>(&mut self, inside: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if self.deep == DEEPEST {
+            return None;
+        }
+        self.deep += 1;
+        let out = inside(self);
+        self.deep -= 1;
+        out
+    }
+
     fn block(&mut self, body: &[Stmt], tail: Tail) -> Option<()> {
+        self.deeper(|g| g.statements(body, tail))
+    }
+
+    fn statements(&mut self, body: &[Stmt], tail: Tail) -> Option<()> {
         self.frame.scopes.push(HashMap::new());
         for (i, s) in body.iter().enumerate() {
             let rest = &body[i + 1..];
@@ -273,7 +309,7 @@ impl<'a> Gen<'a> {
         f.depth += 1;
         let (out, scopes, loops) = (f.out.len(), f.scopes.len(), f.loops.len());
         let cost = std::mem::take(&mut f.cost);
-        let works = f.depth <= DEEPEST && body(self).is_some();
+        let works = f.depth <= MASKS && body(self).is_some();
         let f = &mut self.frame;
         f.depth -= 1;
         // A block does both sides, an entity on its own only one.
@@ -373,9 +409,9 @@ impl<'a> Gen<'a> {
                 let turn = self.labels;
                 let outside = std::mem::take(&mut self.frame.cost);
                 self.line(format!("let turn{turn} = m;\n'l{turn}: loop {{"));
-                let (cond, _) = self.expr(cond)?;
+                let (code, _) = self.expr(cond)?;
                 self.line(format!(
-                    "let c = m & {cond};\nif !c.any() {{ break 'l{turn}; }}"
+                    "let c = m & {code};\nif !c.any() {{ break 'l{turn}; }}"
                 ));
                 self.line("if (m & !c).any() { return None; }");
                 self.line(format!("'b{turn}: {{"));
@@ -387,7 +423,8 @@ impl<'a> Gen<'a> {
                     self.nested(s, Tail::No)?;
                 }
                 self.line("}");
-                self.frame.cost = outside.saturating_add(self.frame.cost.saturating_mul(8));
+                let turns = turns(cond);
+                self.frame.cost = outside.saturating_add(self.frame.cost.saturating_mul(turns));
             }
             StmtKind::Return(value) => {
                 let value = match value {
@@ -456,6 +493,10 @@ impl<'a> Gen<'a> {
     }
 
     fn expr(&mut self, e: &Expr) -> Option<Typed> {
+        self.deeper(|g| g.value(e))
+    }
+
+    fn value(&mut self, e: &Expr) -> Option<Typed> {
         Some(match &e.kind {
             ExprKind::Int(v) => (format!("Ints::of({v})"), Ty::Int),
             ExprKind::Float(v) => (format!("Floats::of({v:?})"), Ty::Float),
@@ -503,7 +544,8 @@ impl<'a> Gen<'a> {
                 // The right side is only for those the left did not decide.
                 let (who, join) = if *op == "&&" { ("a", '&') } else { ("!a", '|') };
                 let code = format!(
-                    "({{ let a = {a}; let b = {{ let m = m & {who}; {b} }}; a {join} b }})"
+                    "({{ let a = {a}; let m = m & {who}; \
+                     let b = if m.any() {{ {b} }} else {{ Bools::of(false) }}; a {join} b }})"
                 );
                 (code, Ty::Bool)
             }
@@ -519,10 +561,12 @@ impl<'a> Gen<'a> {
         use Ty::*;
         let number = if (a.1, b.1) == (Int, Int) { Int } else { Float };
         let wide = if Vec3 == a.1 || Vec3 == b.1 { 3 } else { 1 };
-        self.work(if matches!(op, "/" | "%") {
-            4 * wide
-        } else {
-            wide
+        self.work(match op {
+            // One entity after another, so nothing is gained.
+            "%" => 0,
+            "/" if number == Int => 0,
+            "/" => 4 * wide,
+            _ => wide,
         });
         let compared = match op {
             "==" => "eq",

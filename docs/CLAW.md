@@ -196,6 +196,9 @@ module with `--features claw`, publish it to a local database and call
   `is Entity` says no, because there is no position to give.
 - `Sin` and `Cos` may differ in the last bit between game and server. The rest
   of the maths is the same on both.
+- The number 0.0 divided by an `int` that is 0 should be NaN. If the result is
+  multiplied by another fixed number, `rustc` 1.100.1 makes it 0.0, in plain
+  Rust as well. A block gives NaN, so this one case can differ between the two.
 - `.claw-cache` grows by about 0.4 MB with every saved version.
 - CI does not build the `claw` features. The tests are
   `cargo test -p claw` (part of the workspace run) and

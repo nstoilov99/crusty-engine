@@ -292,8 +292,19 @@ fn only_scripts_that_gain_from_it_run_in_blocks() {
     assert!(!with("Print(\"always\");"), "never works");
     assert!(with("if (a > 5) Print(\"rarely\");"));
     assert!(!with("if (e is Entity x) a = 1;"));
+    let once = "for (int i = 0; i < 1; i++) a += dt;";
+    assert!(!blocks(&in_update(once)), "one turn is not many");
+    let outside = "component T {}\nfloat Update(float x) { return x / x / x / x; }";
+    assert!(!blocks(outside), "not the component's");
+
     // Each of them holds the rest, which must not nest without end.
     let guards = "if (a > 5) return;\n".repeat(5000);
     let s = compile(&in_update(&format!("{heavy} {guards}"))).unwrap();
     assert!(s.client.contains("mod blocks {"));
+    // Neither must functions that call one another.
+    let mut chain = in_update(&format!("{heavy} F0();"));
+    for i in 0..5000 {
+        chain += &format!("void F{i}() {{ F{}(); }}\n", i + 1);
+    }
+    assert!(!blocks(&(chain + "void F5000() {}")));
 }
