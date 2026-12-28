@@ -32,7 +32,9 @@ float filtered_shadow(int cascade, vec3 clip) {
     vec4 columns, rows, across, down;
     filter_pairs(texel.x - base.x, columns, across);
     filter_pairs(texel.y - base.y, rows, down);
-    const vec4 PAIRS = vec4(-3.0, -1.0, 1.0, 3.0) + 0.5;  // to the middle of a texel
+    // To the middle of each pair's first texel. No texel that is read may be farther
+    // than `SHADOW_FILTER`: a cascade fades out by where the filter ends.
+    const vec4 PAIRS = vec4(-3.0, -1.0, 1.0, 3.0) + 0.5;
     across = (base.x + PAIRS + across) / size.x;
     down = (base.y + PAIRS + down) / size.y;
     float lit = 0.0;
