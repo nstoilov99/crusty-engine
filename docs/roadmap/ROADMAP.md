@@ -543,6 +543,10 @@ distance, and has terrain; then the image is stabilised and upscaled.
   shaders, dependency tracking with incremental re-cook, and paks that are
   read by range instead of loaded whole. `tools/collision_cooker` and
   `WorldStreamer` are the precedents to generalise.
+- What a packaged game contains: it loads `.mesh` files, never the `.fbx` or
+  `.glb` they were imported from; scenes, materials and graphs are converted to
+  binary by the cook; and the pak holds only files the game uses. RON stays the
+  format that the editor saves and Git keeps.
 - Instanced foliage and props through the GPU-driven path, with instances that stay
   on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then
@@ -569,6 +573,8 @@ the harness.
 - Terrain collision passes the client and server parity suite.
 - Touching one texture re-cooks only what depends on it; the world streams
   from a pak with no pak fully in memory.
+- A packaged game starts and shows its scene, with its materials, from a pak
+  that holds no model source file and no RON scene, material or graph.
 - Anti-aliasing: with a static camera, the converged image has a structural
   similarity of at least 0.95 with a 16× supersampled reference. One second
   after a moving object has passed, the pixels it covered are within the
