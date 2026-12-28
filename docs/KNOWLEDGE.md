@@ -1671,6 +1671,8 @@ pub struct EntityRef {
   `-p spacetimedb-sdk` in the root. Install that CLI, regenerate the bindings,
   and run `cargo xtask idc-check` and the live tests in
   `game_client_net/tests/acceptance.rs`. An xtask test finds a missed version.
+  A database on disk goes along (tried from 2.16.3 to 2.19.0, players kept), but not back: the older
+  server refuses it from then on. Copy `.spacetime/<port>` first if you may want to return.
 - **The client library's automatic reconnect stays off** (`with_automatic_reconnect`, since 2.18).
   After a lost connection our client starts from nothing, with a new `enter_world`.
 - **`spacetime start --in-memory` still writes database names to disk.** A
