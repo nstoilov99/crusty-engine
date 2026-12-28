@@ -814,7 +814,7 @@ two sides, by script.
 
 **Acceptance:**
 - Live tests: cross and come back with every field compared; A to B to A, also while A has not yet
-  got its result; a login with an old memory of where the player was; the corner; a full zone; a
+  got its result; a login with an old memory of where the player was, and one in the zone they were handed to; the corner; a full zone; a
   client that leaves in transit; two logins at once, through two zones, make one player; a second
   login during a handoff.
 - Live test of a result reducer that fails, after an admission and after a refusal: decision 2

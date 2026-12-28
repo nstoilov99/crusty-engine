@@ -29,10 +29,12 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
 2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
    call is gone, and asks the other zone by transfer id, unless its last question about it still
    waits. Only the answer that the id is unknown rolls back; after any other error it asks again.
-   So the new zone keeps the ids it admitted in a table `admitted`. The message of decision 3
-   names the oldest transfer that is still open, and only ids from before it are deleted, however
-   long that takes. The new zone refuses anybody whose player or `transit` row it still has. A
-   result or an answer acts on its own transfer only.
+   So the new zone keeps the ids it admitted in a table `admitted`. An id is a number that the old
+   zone counts up in a table, so that no restart uses one twice, together with that zone's own
+   number. The message of decision 3 names the oldest transfer that is still open, or the next id
+   if none is, and only ids of that zone from before it are deleted, however long that takes. The
+   new zone refuses anybody whose player or `transit` row it still has. A result or an answer acts
+   on its own transfer only.
 3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
    than 2 s, so a player is never moved long after the fact. Each second a zone tells each
    neighbour how many players it has and which of its transfers to that neighbour is the oldest
@@ -45,9 +47,10 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    After a rollback at an open border the player walks on and is not offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
    `take_over` brings every input without an answer, up to the 40 that it keeps, and all of them
-   are applied, past the usual limit of 8. What is lost beyond 40 counts as position error. The
-   new zone does not step the player before that. A player whose client does not come within 2 s
-   is offline. After a rollback the old zone takes the player back in the same way.
+   are queued and applied in order, past the queue's usual limit of 8. What is lost beyond 40
+   counts as position error. The new zone does not step the player before that. A player whose
+   client does not come within 2 s is offline. After a rollback the old zone takes the player back
+   in the same way.
 5. **A border has 4 m of play:** a player is handed over that far outside, so walking along it
    does not bounce. A zone therefore has the collision of its own cells and of a **margin** of one
    cell around them, whose outer edge is always a wall. People of two zones stand in the same
@@ -56,9 +59,10 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
 6. **The zone that a player left remembers where they went** (`moved_to`), written with the
    committed result and deleted only when the player comes back. A client that starts asks the
    zone it was in last, or the one with the world's spawn point, and follows. Only the zone with
-   the world's spawn point makes new accounts, in `enter_world` and no longer when somebody
-   connects. Rejected: a database that lists all players. It would be one more write for each
-   handoff, and nobody could play without it.
+   the world's spawn point makes new accounts and gives out `character_id`, in `enter_world` and
+   no longer when somebody connects. The account travels with the player, so that they can log in
+   again in the zone they are in. Rejected: a database that lists all players. It would be one
+   more write for each handoff, and nobody could play without it.
 7. **The client is connected to its neighbours before it crosses,** and reads the players of each
    zone from that zone. Rejected: copying players at the border into the neighbour. At 20 Hz that
    is far more than calls between databases carry. The price: somebody beyond a border appears at
@@ -78,7 +82,7 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
 ## Consequences
 
 - All zones have to run on one SpacetimeDB server or cluster.
-- `realm_id` in the identity contract becomes `zone_id`, the zone's number. A player keeps `character_id`,
-  `generation` and `epoch` in every zone and gets a new `entity_id` in each.
+- `realm_id` in the identity contract becomes `zone_id`, the zone's number. A player keeps
+  `character_id`, `generation` and `epoch` in every zone and gets a new `entity_id` in each.
 - A world of one zone works as before, without a neighbour and without handoffs.
 - What a player can notice is listed as *the price* in decisions 7 and 9.
