@@ -650,7 +650,7 @@ the middle of a fight, among bots, and nothing is lost.
   three runs that are measured have no faults in them.
 
 **What was found** and shapes the tasks. How calls between databases behave, tried on 2026-12-28
-with SpacetimeDB 2.16.3, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas
+with SpacetimeDB 2.16.3 and 2.19.0, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas
 (M17). In our own code:
 - The client keeps a login for each module name, so it would be somebody else in every
   zone.
@@ -680,8 +680,8 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 **Goal:** one module that runs any part of the world.
 
 **Scope:**
-- SpacetimeDB 2.17 or later (2.19.0 is the newest today), by the steps in `KNOWLEDGE.md`, in a
-  PR of its own. The 50 calls at once, and their order, are checked before and after.
+- SpacetimeDB 2.19.0, by the steps in `KNOWLEDGE.md`, in a PR of its own. Done, with the 50 calls
+  at once and their order checked before and after.
 - A private table with the collision of a cell in each row, filled by an owner-only
   reducer, one cell per call. `build.rs` embeds no collision any more.
 - The last call names the hash of the whole world's collision, which clients compare as today, and

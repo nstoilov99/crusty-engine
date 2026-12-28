@@ -537,11 +537,11 @@ impl SpacetimeNetClient {
                 }
                 on_connect.connected.store(true, Ordering::Release);
             })
-            .on_connect_error(move |_ctx, err| {
+            .on_connect_error(move |_ctx, err, _next| {
                 on_conn_err.set_error(format!("connect failed: {err}"));
                 on_conn_err.disconnected.store(true, Ordering::Release);
             })
-            .on_disconnect(move |_ctx, err| {
+            .on_disconnect(move |_ctx, err, _next| {
                 if let Some(err) = err {
                     on_disc.set_error(err.to_string());
                 }

@@ -1671,6 +1671,8 @@ pub struct EntityRef {
   `-p spacetimedb-sdk` in the root. Install that CLI, regenerate the bindings,
   and run `cargo xtask idc-check` and the live tests in
   `game_client_net/tests/acceptance.rs`. An xtask test finds a missed version.
+- **The client library's automatic reconnect stays off** (`with_automatic_reconnect`, since 2.18).
+  After a lost connection our client starts from nothing, with a new `enter_world`.
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
   refuses the same names with a 403.
@@ -1758,15 +1760,17 @@ pub struct EntityRef {
 ## Inter-database Call Gotchas (M17)
 
 A module can call a reducer of another database (`spacetimedb::outbox!`, `#[reducer(on_result(..))]`).
-Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent server, or taken from
+Tried on 2026-12-28 with SpacetimeDB 2.16.3 and 2.19.0 and two small databases on the agent server, their data
+on disk, or taken from
 [its documentation](https://spacetimedb.com/docs/databases/inter-database-communication):
 
 - **A call between databases runs exactly once,** also over a crash. In trials with
   `kill -9` none was lost or doubled. Calls through one outbox to one database stay in
-  order, with one under way at a time.
-  Alone, a call arrives after 5 ms and its result is back after 11 ms. But only one at
-  a time makes about 80 a second: the last of 50 queued at once arrives after 0.6 s.
-  From 2.17.0 up to 16 are under way, by its release notes.
+  order, and so do their results.
+  Alone, a call arrives after 5 ms and its result is back after 11 ms, on both versions; three
+  times that while the disk is busy, because a call waits until it is on disk.
+  2.19.0 has up to 16 under way at once: the last of 50 queued together arrives after 0.06 s,
+  and about 870 arrive a second. On 2.16.3, with one at a time, it was 0.6 s and 80.
 - **The reducer that gets the result runs once,** and hears only success or an error. If it
   fails, its changes are lost, the call is deleted all the same, and nothing runs it again.
 - **A call cannot be taken back.** While its target does not answer it waits, for ever if
@@ -1774,7 +1778,7 @@ Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent
 - **After a start of the server a database sleeps until somebody contacts it,** and its
   calls wait with it.
 - **Publishing a changed module:** with a reducer added the connections stayed, and calls were
-  held up for 29 ms at most. With a column added it took 0.6 s, disconnected the clients of that
+  held up for about 0.1 s at most. With a column added it took 0.6 s, disconnected the clients of that
   database only and kept the rows. The database itself stays open; only a start of the server
   reads it from disk.
 - Databases can call each other only on one server or cluster.
