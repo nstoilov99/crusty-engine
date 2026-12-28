@@ -639,7 +639,7 @@ impl System for ClawScriptSystem {
                             continue;
                         };
                         let here = world.get::<&ClawInstance>(entity);
-                        if !here.is_ok_and(|i| (i.0.script, i.0.slot) == (at as u32, slot as u32)) {
+                        if !here.is_ok_and(|i| (i.0.script, i.0.slot) == (at as u16, slot as u32)) {
                             *owner = None;
                             s.free.push(slot);
                         }
@@ -662,13 +662,12 @@ impl System for ClawScriptSystem {
             let Some(library) = rt.scripts[at].library else {
                 continue;
             };
-            let row = Row {
-                entity: entity.to_bits().get(),
-                script: at as u32,
-                slot: rt.scripts[at].take_slot(library, entity),
-                flags: 0,
-                pad: 0,
+            // A row has 16 bits for it, so the 65,537th script does not run.
+            let Ok(number) = u16::try_from(at) else {
+                continue;
             };
+            let slot = rt.scripts[at].take_slot(library, entity);
+            let row = Row::new(entity.to_bits().get(), number, 0, slot);
             commands.insert(entity, ClawInstance(row));
         }
         flush(resources, logs);
@@ -827,14 +826,11 @@ impl System for ClawScriptSystem {
 /// # Safety
 /// `rows` leads to `ran` rows that nothing else uses.
 unsafe fn mark_moved(rows: *const Row, ran: usize, moved: &[u64], commands: &mut CommandBuffer) {
-    // Bits that are no entity become one that is in no world, whose mark is
-    // dropped. Skipping them here would be slower.
-    let entity = |bits| hecs::Entity::from_bits(bits).unwrap_or(hecs::Entity::DANGLING);
     if moved.len() == ran {
         let rows = std::slice::from_raw_parts(rows, ran);
-        commands.mark_transforms_dirty(rows.iter().map(|r| entity(r.entity)));
+        commands.mark_transforms_dirty(rows.iter().map(|r| r.entity));
     } else {
-        commands.mark_transforms_dirty(moved.iter().map(|bits| entity(*bits)));
+        commands.mark_transforms_dirty(moved.iter().copied());
     }
 }
 

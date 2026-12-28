@@ -535,26 +535,31 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
     let at = core::cell::Cell::new((0, 0));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        // `script` and `flags` of a row that runs this script and has started.
-        let plain = b.script as u64 | (STARTED as u64) << 32;
+        // What a started row of this script reads as, if its fields come right
+        // after those of the row before it. Most do.
+        let started = |slot| {{ let r = Row::new(0, b.script, STARTED, slot); unsafe {{ Row::word(&r) }} }};
+        let (mut next, mut s) = (started(0), b.states as *mut State);
         let mut last = NOBODY;
         let mut movers = 0;
         for i in 0..b.len {{
             let mut moved = false;
             let cx = Cx::of(b, i, &mut moved, &mut last);
             let row = cx.row;
-            // Not a reference yet: the row may be another script's.
-            let s = (b.states as *mut State).wrapping_add((*row).slot as usize);
             let here = OnUnwind((i, movers), &at);
-            let word = (*row).script as u64 | ((*row).flags as u64) << 32;
-            if word != plain {{
+            if Row::word(row) != next {{
                 cold();
-                // Only a row that has yet to start goes on.
-                if word != b.script as u64 {{ return (i, movers); }}
-                (*row).flags = STARTED;
-                {start}
+                let Row {{ script, flags, slot, .. }} = *row;
+                if script != b.script || flags & !STARTED != 0 {{ return (i, movers); }}
+                next = started(slot);
+                s = (b.states as *mut State).add(slot as usize);
+                if flags != STARTED {{
+                    (*row).flags = STARTED;
+                    {start}
+                }}
             }}
             {update}
+            next = next.wrapping_add(Row::NEXT_SLOT);
+            s = s.wrapping_add(1);
             core::mem::forget(here);
             // While everybody moves nobody is written down, see `Batch::moved`.
             if movers != i {{

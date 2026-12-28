@@ -6,12 +6,12 @@ use super::rt_core::Vec3;
 use core::ffi::c_void;
 
 /// Raised with every change to this file, checked when a library is loaded.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 /// `Row::flags`: `Start` has run.
-pub const STARTED: u32 = 1;
+pub const STARTED: u16 = 1;
 /// `Row::flags`: the script failed and does not run until it is reloaded.
-pub const STOPPED: u32 = 2;
+pub const STOPPED: u16 = 2;
 
 /// One running script, as a component on its entity.
 #[repr(C)]
@@ -19,12 +19,40 @@ pub const STOPPED: u32 = 2;
 pub struct Row {
     pub entity: u64,
     /// Which script this row runs; the engine numbers them.
-    /// Next to `flags`, so that a script tests both at once.
-    pub script: u32,
-    pub flags: u32,
+    /// It and the two below are read as one, see [`Row::word`].
+    pub script: u16,
+    pub flags: u16,
     /// Where its fields are, counted in states of that script.
     pub slot: u32,
-    pub pad: u32,
+}
+
+// `Row::word` reads the second half.
+const _: () = assert!(core::mem::size_of::<Row>() == 16);
+
+impl Row {
+    /// What to add to [`Row::word`] for the slot after it.
+    pub const NEXT_SLOT: u64 = if cfg!(target_endian = "little") {
+        1 << 32
+    } else {
+        1
+    };
+
+    pub const fn new(entity: u64, script: u16, flags: u16, slot: u32) -> Self {
+        Self {
+            entity,
+            script,
+            flags,
+            slot,
+        }
+    }
+
+    /// `script`, `flags` and `slot` in one, so that one test covers them all.
+    /// # Safety
+    /// `row` leads to one.
+    #[inline(always)]
+    pub unsafe fn word(row: *const Row) -> u64 {
+        row.cast::<u64>().add(1).read()
+    }
 }
 
 /// What a script may ask of the engine.
@@ -70,7 +98,7 @@ pub struct Batch {
     pub stride: usize,
     /// The fields of every instance of this script.
     pub states: *mut u8,
-    pub script: u32,
+    pub script: u16,
     pub dt: f32,
     /// Filled by the script: who moved, and how many. Has room for `len`. If
     /// every row it ran moved, it counts them and writes nobody down.
