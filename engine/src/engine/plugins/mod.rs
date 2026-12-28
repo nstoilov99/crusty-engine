@@ -32,10 +32,12 @@ pub mod export;
 
 /// Graph execution (Task 45-A P5) — the first plugin with a real Cargo
 /// feature gate, so disabling it strips the interpreter from an export.
-#[cfg(feature = "claw")]
-pub mod claw_scripting;
 #[cfg(feature = "graph-scripting")]
 pub mod graph_scripting;
+
+/// Claw scripts (M21.1, prototype).
+#[cfg(feature = "claw")]
+pub mod claw_scripting;
 
 #[cfg(test)]
 mod tests;

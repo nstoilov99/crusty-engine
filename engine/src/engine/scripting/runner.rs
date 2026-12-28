@@ -43,12 +43,12 @@ use node_graph_types::{
 };
 
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{EntityGuid, Name, Transform};
+use crate::engine::ecs::components::{EntityGuid, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::input::subsystem::InputSubsystem;
 
-use super::log_sink::{GraphLogEntry, GraphLogSink};
+use super::log_sink::{flush_logs, name_of, GraphLogEntry};
 use super::GraphRunner;
 
 /// The runtime half of a running graph. **Never serialized**: it holds a
@@ -926,15 +926,13 @@ fn call_scripts(
             (_, None) => "scripts do not run here",
         };
         let graph = world.get::<&GraphRunner>(owner).map(|r| r.graph.clone());
-        let who = world.get::<&Name>(owner).map(|n| n.0.clone());
-        let entry = GraphLogEntry::new(
+        let entry = GraphLogEntry::graph(
             node_graph_exec::LogLevel::Warning,
             &graph.unwrap_or_default(),
-            &who.unwrap_or_else(|_| format!("{owner:?}")),
+            &name_of(world, owner),
             format!("`{component}.{signature}` was not called: {why}"),
         );
-        println!("{}", entry.line());
-        logs.push(entry);
+        entry.emit(&mut logs);
     }
     flush_logs(resources, logs);
 }
@@ -952,10 +950,7 @@ fn apply(
     let resolve = |world: &hecs::World, e: EntityRef| resolve(world, owner, e);
     match effect {
         Effect::Log { level, text } => {
-            let who = world
-                .get::<&Name>(owner)
-                .map(|n| n.0.clone())
-                .unwrap_or_else(|_| format!("{owner:?}"));
+            let who = name_of(world, owner);
             let graph = world
                 .get::<&GraphRunner>(owner)
                 .map(|r| r.graph.clone())
@@ -968,7 +963,7 @@ fn apply(
             // no terminal, and the line should be readable in whichever
             // one the person is looking at.
             println!("[graph {graph} on {who}] {level:?}: {text}");
-            logs.push(GraphLogEntry::new(*level, &graph, &who, text.clone()));
+            logs.push(GraphLogEntry::graph(*level, &graph, &who, text.clone()));
         }
         Effect::SetPosition { entity, position } => {
             if let Some(e) = resolve(world, *entity) {
@@ -1106,19 +1101,6 @@ fn collect_subtree(world: &hecs::World, entity: hecs::Entity, out: &mut Vec<hecs
     }
 }
 
-/// Hand a tick's console lines to the editor. Absent sink = a shipped game,
-/// where the `println!`s are the whole story.
-fn flush_logs(resources: &mut Resources, logs: Vec<GraphLogEntry>) {
-    if logs.is_empty() {
-        return;
-    }
-    if let Some(sink) = resources.get_mut::<GraphLogSink>() {
-        for entry in logs {
-            sink.push(entry);
-        }
-    }
-}
-
 /// Say why an instance will not run, on the console the author is watching.
 /// Not "once" like [`report_once`]: this fires at arm time, and arming only
 /// happens when there is no runtime — so it cannot repeat per frame.
@@ -1133,10 +1115,7 @@ fn report_disabled(
     why: &str,
     logs: &mut Vec<GraphLogEntry>,
 ) {
-    let who = world
-        .get::<&Name>(entity)
-        .map(|n| n.0.clone())
-        .unwrap_or_else(|_| format!("{entity:?}"));
+    let who = name_of(world, entity);
     println!("[graph] {who} will not run — {why}");
     // `why` is already prefixed with the asset path; the sink entry carries it
     // in its own field, so the console line does not say it twice.
@@ -1144,7 +1123,7 @@ fn report_disabled(
         .strip_prefix(graph)
         .map(|r| r.trim_start_matches(':').trim_start())
         .unwrap_or(why);
-    logs.push(GraphLogEntry::new(
+    logs.push(GraphLogEntry::graph(
         node_graph_exec::LogLevel::Error,
         graph,
         &who,
@@ -1163,13 +1142,10 @@ fn report_once(
     if rt.disabled.is_some() {
         return;
     }
-    let who = world
-        .get::<&Name>(entity)
-        .map(|n| n.0.clone())
-        .unwrap_or_else(|_| format!("{entity:?}"));
+    let who = name_of(world, entity);
     let msg = format!("{}: {err}", rt.graph);
     println!("[graph] {who} stopped — {msg}");
-    logs.push(GraphLogEntry::new(
+    logs.push(GraphLogEntry::graph(
         node_graph_exec::LogLevel::Error,
         &rt.graph,
         &who,

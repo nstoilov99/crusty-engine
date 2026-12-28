@@ -885,7 +885,7 @@ fn sink_line(resources: &mut Resources, graph: &str, entity: &str, text: String,
         } else {
             node_graph_exec::LogLevel::Warning
         };
-        sink.push(GraphLogEntry::new(level, graph, entity, text));
+        sink.push(GraphLogEntry::graph(level, graph, entity, text));
     }
 }
 
