@@ -1,0 +1,10 @@
+[package]
+name = "claw"
+version = "0.1.0"
+edition = "2021"
+
+# The Claw compiler: `.claw` source in, Rust source out. It knows nothing of
+# the engine and has no dependencies, so the server module's build script can
+# use it too. Running `rustc` on the result is the caller's job.
+
+[dependencies]

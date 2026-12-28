@@ -19,6 +19,9 @@ pub const ANIM_GRAPH: &str = "AnimGraphSystem";
 /// Physics step system — steps the Rapier physics simulation.
 pub const PHYSICS_STEP: &str = "PhysicsStepSystem";
 
+/// Graph runner system — ticks the `.graph` assets on entities (Update).
+pub const GRAPH_SCRIPT_RUNNER: &str = "GraphScriptRunnerSystem";
+
 /// Transform propagation system — propagates hierarchy transforms.
 pub const TRANSFORM_PROPAGATION: &str = "TransformPropagationSystem";
 
