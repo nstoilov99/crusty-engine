@@ -18,8 +18,9 @@ pub fn sky(world: &hecs::World) -> Option<Sky> {
     world.get::<&Sky>(entity).ok().map(|sky| *sky)
 }
 
-/// Of more than one always the same, also after the scene was saved and loaded: the order
-/// of the entities is another one then.
+/// The entity of the scene's sky: of several the one with the smallest [`EntityGuid`], any
+/// without one first. So a scene has the same one after it was saved and loaded, which
+/// changes the order of the entities.
 pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
     let mut skies = world.query::<(Option<&EntityGuid>, &Sky)>();
     let first = skies.iter().min_by_key(|(_, (guid, _))| *guid);

@@ -201,15 +201,16 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
         let camera = looking(axis);
         let start = f64::from(camera.position.z);
         // The camera is over the base, under it, and a little of each.
-        for base in [60.0, 149.0, 170.0, 400.0] {
-            for height in [1.0, 40.0, 1e5] {
+        for over in [-90.0, -1.0, 20.0, 250.0] {
+            for falloff in [1.0, 40.0, 1e5] {
                 let sky = Sky {
                     hour: 7.0,
                     fog: 5.0,
-                    fog_base: base,
-                    fog_falloff: height,
+                    fog_base: camera.position.z + over,
+                    fog_falloff: falloff,
                     ..Sky::default()
                 };
+                let base = f64::from(sky.fog_base);
                 stage.sky = Some(DrawnSky::new(air.clone(), &sky, Vec3::ONE));
                 stage.draw(&camera.view(), &[]);
                 let clear = stage.hdr();
@@ -227,7 +228,7 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
                     let sum: f64 = (0..steps)
                         .map(|i| {
                             let up = start + ray.z * (f64::from(i) + 0.5) / f64::from(steps);
-                            (-(up - f64::from(base)).max(0.0) / f64::from(height)).exp()
+                            (-(up - base).max(0.0) / f64::from(falloff)).exp()
                         })
                         .sum();
                     let light = f64::from(sky.fog) / 1000.0 * ray.length() * sum / f64::from(steps);
@@ -236,7 +237,7 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
                     [least, most] = [least.min(expected), most.max(expected)];
                     assert!(
                         (hides - expected).abs() < 0.01,
-                        "{towards}, base {base}, height {height}: {hides}, not {expected}"
+                        "{towards}, base {base}, falloff {falloff}: {hides}, not {expected}"
                     );
                 }
             }
