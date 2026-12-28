@@ -425,7 +425,10 @@ fn input_rows(
                         .unwrap_or_else(|| "a missing node".to_string())
                 )),
                 (None, Some(v)) => InputRow::Value(InlineKind::of(v, &p.variants)),
-                (None, None) => InputRow::Wired("not connected".to_string()),
+                (None, None) => match InlineKind::unset(&p.ty) {
+                    Some(InlineKind::Note(text)) => InputRow::Wired(text.to_string()),
+                    _ => InputRow::Wired("not connected".to_string()),
+                },
             };
             (p.slug.clone(), p.label.clone(), row)
         })

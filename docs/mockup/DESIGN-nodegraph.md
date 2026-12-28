@@ -30,8 +30,9 @@ implementation — the next real information comes from there, not from another 
   **Dev=neutral** · anything unreserved hashes `% 12` (`category_color()` — keep the hash, spend
   its output on the 2px edge). The hash never lands on neutral, so gray always means
   unknown/fixture. The header color says the category, so no tag repeats it. The tags left are
-  derived, never stored: SUB from `node.subgraph.is_some()`, and the role of a node of an
-  animation graph (MACHINE, CLIP, `LAYER · 2 ROOTS`, `IK #1`). A state card has none.
+  derived, never stored: SUB from `node.subgraph.is_some()`, and in an animation graph the role of
+  a node that has a name of its own (`IK #1` on "foot_l"); without one the title already says it.
+  A state card has none.
   `Dev` is the `dev_nodes.rs` fixture category — test scaffolding, not a shipping taxonomy entry,
   and it must never be offered as a category for new work; on neutral, fixture nodes visually
   announce themselves as not-a-real-category. A fixture node MAY appear in a demo or doc graph,
@@ -263,7 +264,7 @@ implementation — the next real information comes from there, not from another 
   with their type tag, never hidden); release on a node body auto-connects with no palette. New node
   lands with its wired pin at the drop point, nudging 8px until clear. It stays inside the canvas,
   shows a color per category and, at the bottom, what the highlighted node does.
-- **Opening view**: a graph that fits at 70% or more opens in full. A bigger one opens at 100% on the
+- **Opening view**: a graph that fits at 70% or more (a state machine: 52%) opens in full. A bigger one opens at 100% on the
   node it starts with (`opening_view`); `Home` shows all of it.
 - **Variables**: the strip in the canvas is there only while the Variables tab is not docked.
 - **Debugging** follows Unreal: octagon breakpoint in the header gutter (hollow grey = disabled,

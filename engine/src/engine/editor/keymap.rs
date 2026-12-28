@@ -274,9 +274,9 @@ fn parse_key(s: &str) -> Result<Key, ChordError> {
         _ => {
             let mut it = s.chars();
             match (it.next(), it.next()) {
-                // Stored lowercase: crusty delivers `Char` lowercased, and a
-                // chord's Shift lives in `mods`, never in the character.
-                (Some(c), None) => Key::Char(c.to_ascii_lowercase()),
+                // Lowercase, as crusty delivers it: a chord's Shift lives in
+                // `mods`, never in the character.
+                (Some(c), None) => Key::of_char(c),
                 _ => return Err(ChordError::UnknownKey(s.to_string())),
             }
         }
@@ -1087,6 +1087,11 @@ mod tests {
         // Function keys never read as the letter F.
         assert_eq!(Chord::parse("F5").unwrap().key, Key::F(5));
         assert_eq!(Chord::parse("F").unwrap().key, Key::Char('f'));
+        // The key the input layer delivers, in any script.
+        assert_eq!(
+            Chord::parse("Shift+\u{d6}").unwrap().key,
+            Key::of_char('\u{f6}')
+        );
         // Case and aliases are forgiving on input.
         assert_eq!(
             Chord::parse("ctrl+delete").unwrap(),

@@ -778,3 +778,37 @@ fn the_world_stays_with_the_game_while_the_editor_flies() {
         assert!(output.status.success(), "{}", stderr(&output));
     }
 }
+
+/// The node search with a word that no node has: the arrow keys and Enter do
+/// nothing to it, the field keeps the focus, and the wheel over the list does
+/// not reach the canvas. Then the word is one, and Enter comes right after it.
+#[test]
+fn the_node_search_survives_a_word_that_finds_nothing() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-node-search", &["graphs/demo.graph"]);
+    let on_graph = |step: &str| step.replace("GRAPH", "dock/graph:graphs|demo.graph");
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("demo")"#,
+        r#"DoubleClick(widget: "dock/assets/items/graphs|demo.graph")"#,
+        r#"MoveTo(Widget("GRAPH/background"))"#,
+        "Tap(key: Tab)",
+        r#"Type("qqqq")"#,
+        "Tap(key: ArrowDown)",
+        "Tap(key: ArrowUp)",
+        "Tap(key: Enter)",
+        r#"AssertWidget(widget: "GRAPH/palette search", value: "qqqq")"#,
+        "Tap(key: Backspace)",
+        "Tap(key: Backspace)",
+        "Tap(key: Backspace)",
+        "Tap(key: Backspace)",
+        r#"Type("sequence")"#,
+        "Tap(key: Enter)",
+        r#"AssertWidget(widget: "GRAPH/palette search", exists: false)"#,
+        r#"AssertWidget(widget: "GRAPH/nodes/Sequence")"#,
+    ]
+    .map(on_graph);
+    run(&dir, &steps.each_ref().map(String::as_str));
+}

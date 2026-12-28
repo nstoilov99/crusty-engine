@@ -80,7 +80,9 @@ pub(super) fn explain(error: &GraphError, docd: &DocDescriptors) -> String {
     let side = |output: bool| if output { "output" } else { "input" };
     match error {
         GraphError::DuplicateNodeId(_) => {
-            "Two nodes share one id. Delete this node and add it again.".to_string()
+            "Two nodes in the file have the same id. Give one of them another id in a text editor, \
+             and correct the wires that lead to it. Deleting here would remove both."
+                .to_string()
         }
         GraphError::UnknownNodeType { type_id, .. } => format!(
             "This version of the editor has no node of the type '{type_id}'. Delete the node, \

@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::layer::Order;
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::Painter;
 use crusty_gui::style::Style;
@@ -41,7 +42,7 @@ use super::graph_editor::{
     GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
     PayloadConfirm, PayloadDraft, PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop,
     VarListRow, Watch, ANNOTATION_MIN_H, ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE,
-    TOAST_MS, WATCH_STALE_SECS,
+    READABLE_ZOOM, TOAST_MS, WATCH_STALE_SECS,
 };
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
 use super::graph_palette::{self, PaletteEntry, PinFilter};
@@ -213,6 +214,8 @@ const NUDGE_FINE: f32 = 1.0;
 
 const REROUTE_PIN_OFF: f32 = 0.30;
 const REROUTE_PIN_HIT: f32 = 0.40;
+/// Width of the selection outline, in category edges.
+const SELECTION_W: f32 = 0.75;
 /// Non-primary members of a multi-selection draw their outline at 55%.
 const SELECTION_REST_ALPHA: f32 = 0.55;
 /// Alpha of the warning tone on a node carrying only a compiler warning
@@ -540,7 +543,7 @@ impl GraphMetrics {
     ///
     /// [`value_w`]: Self::value_w
     fn text_value_w(&self, text_w: f32) -> f32 {
-        (text_w + self.label_gap * 2.0).clamp(self.value_w, BASE_VALUE_W_MAX * self.scale)
+        (text_w + self.label_gap * 3.0).clamp(self.value_w, BASE_VALUE_W_MAX * self.scale)
     }
 
     /// Width of a payload row's ✕ column, world units.
@@ -729,6 +732,8 @@ pub(super) enum InlineKind {
     },
     /// Painted mono chip (asset path, free-string enum).
     Chip(String),
+    /// Said, not set: what an input without a wire and without a field does.
+    Note(&'static str),
     /// Forward-compat data: warning-dashed `preserved` chip, never a blank.
     Raw(String),
 }
@@ -762,6 +767,22 @@ impl InlineKind {
         }
     }
 
+    /// What an input of this type does without a wire and a value: an entity
+    /// is the one the graph runs on (`Value::zero_of`).
+    pub(super) fn unset(ty: &PinType) -> Option<Self> {
+        (*ty == PinType::Entity).then_some(InlineKind::Note("Self"))
+    }
+
+    /// A dropdown whose value is not one of its options any more. One that
+    /// was never set is only empty.
+    fn is_dangling(&self) -> bool {
+        matches!(
+            self,
+            InlineKind::Choice { value, ok: false, .. } | InlineKind::Enum { value, ok: false, .. }
+                if !value.is_empty()
+        )
+    }
+
     /// What a dropdown shows for `option`. An enum's slugs are ours, so they
     /// read as words ("less_equal" as "Less equal"); a variable's name is the
     /// author's and stays as it is.
@@ -779,7 +800,7 @@ impl InlineKind {
     pub(super) fn editable(&self) -> bool {
         !matches!(
             self,
-            InlineKind::Color(_) | InlineKind::Chip(_) | InlineKind::Raw(_)
+            InlineKind::Color(_) | InlineKind::Chip(_) | InlineKind::Note(_) | InlineKind::Raw(_)
         )
     }
 }
@@ -864,13 +885,14 @@ fn config_write_back(n: &NodeInst, slug: &str, v: PropValue) -> (String, PropVal
 /// `SLOT #2` / `IK #1` is the node's 1-based place in the plan's applied
 /// `slot_order` / `ik_order` from the last successful compile — absent
 /// while the walk from Output Pose does not reach it — and `LAYER · 2 ROOTS`
-/// is the mask's root count. Every other node keeps its plain tag.
+/// is the mask's root count. Every other node keeps its plain tag. Without a
+/// role word (`tag` is empty) only the number is left.
 fn pipeline_chip(state: &GraphEditorState, n: &NodeInst, tag: String) -> String {
     use crate::engine::animation::graph::plan::{ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID};
     use crate::engine::animation::graph::{ANIM_PIPE_LAYER_TYPE_ID, MASK_BONES_PROP};
     match n.type_id.as_str() {
         ANIM_PLAY_ONCE_TYPE_ID | ANIM_IK_CHAIN_TYPE_ID => match state.applied_order.get(&n.id) {
-            Some(k) => format!("{tag} #{k}"),
+            Some(k) => format!("{tag} #{k}").trim_start().to_string(),
             None => tag,
         },
         ANIM_PIPE_LAYER_TYPE_ID => {
@@ -878,10 +900,9 @@ fn pipeline_chip(state: &GraphEditorState, n: &NodeInst, tag: String) -> String 
                 Some(PropValue::Str(s)) => s.split(',').filter(|b| !b.trim().is_empty()).count(),
                 _ => 0,
             };
-            format!(
-                "{tag} \u{b7} {roots} ROOT{}",
-                if roots == 1 { "" } else { "S" }
-            )
+            let gap = if tag.is_empty() { "" } else { " \u{b7} " };
+            let plural = if roots == 1 { "" } else { "S" };
+            format!("{tag}{gap}{roots} ROOT{plural}")
         }
         _ => tag,
     }
@@ -1504,10 +1525,6 @@ impl NodeGeom {
         }
         category_color(self.category.as_deref().unwrap_or("Dev"))
     }
-
-    fn tag_color(&self) -> Color {
-        category_tag_color(self.category.as_deref().unwrap_or("Dev"))
-    }
 }
 
 /// Shorten `s` from the middle until it fits `max_w`, keeping ~60% of the
@@ -1816,11 +1833,12 @@ fn build_geoms(
                 )
             };
 
-            // Animation nodes wear the mockup's role words (STATE / ENTRY /
-            // ANY / SLOT). A script node has no tag: its header color says
-            // the category, and its exec pins say whether it runs.
+            // An animation node with a name of its own says what it is ("foot_l"
+            // is an IK); without one the title already does. A script node has
+            // no tag: its header color says the category, and its exec pins
+            // say whether it runs.
             let tag = crate::engine::animation::graph::anim_node_tag(&n.type_id)
-                .map(str::to_string)
+                .map(|role| if n.title.is_some() { role } else { "" }.to_string())
                 .unwrap_or_else(|| if is_sub { "SUB" } else { "" }.to_string());
             // Task 41.7 D6 header chips ride the tag slot — the applied
             // order of a reachable Play Once / IK Chain, a Layer's root
@@ -1892,6 +1910,7 @@ fn build_geoms(
                     .get(slug)
                     .or_else(|| pin?.default.as_ref())
                     .map(|v| InlineKind::of(v, variants))
+                    .or_else(|| pin.and_then(|p| InlineKind::unset(&p.ty)))
             };
 
             // Ghost rows for pins an edge names but the descriptor no longer
@@ -1924,7 +1943,12 @@ fn build_geoms(
                 .max(outputs.len() + ghost_out)
                 .max(usize::from(config_n == 0));
             let mut content_w: f32 = header_w;
-            for (key, label, kind) in &config {
+            // One width for all of them, so the fields form a column.
+            let config_w = config
+                .iter()
+                .map(|(_, _, kind)| inline_cell_w(p, kind, m, st))
+                .fold(m.config_value_w(), f32::max);
+            for (key, label, _) in &config {
                 let remove_w = if key.starts_with(EVENT_PAYLOAD_PREFIX) {
                     m.config_remove_w() + m.label_gap
                 } else {
@@ -1943,7 +1967,7 @@ fn build_geoms(
                         // Same content-aware floor the cell itself uses: a
                         // config dropdown or long value widens its node
                         // rather than eliding (readable-at-rest bar).
-                        + m.config_value_w().max(inline_cell_w(p, kind, m, st))
+                        + config_w
                         + remove_w
                         + m.pad_x,
                 );
@@ -2017,8 +2041,7 @@ fn build_geoms(
                         Some(r) => r.min.x - m.label_gap,
                         None => right,
                     };
-                    let cell_w = m.config_value_w().max(inline_cell_w(p, &kind, m, st));
-                    let cell = m.config_box(cell_right - cell_w, cell_right, y);
+                    let cell = m.config_box(cell_right - config_w, cell_right, y);
                     let label_box = m.config_box(min.x + m.pad_x, cell.min.x - m.label_gap, y);
                     ConfigGeom {
                         key,
@@ -2304,7 +2327,7 @@ fn anim_card_geom(
         _ => (m.pad_x * 2.0 + content).min(m.max_w),
     };
     let h = match (kind, &subtitle) {
-        (AnimCardKind::State | AnimCardKind::Alias, Some(_)) => m.header_h + m.row_h * 0.7,
+        (AnimCardKind::State | AnimCardKind::Alias, Some(_)) => m.header_h + m.row_h * 0.9,
         (AnimCardKind::State, None) => m.header_h + m.body_pad,
         _ => m.header_h,
     };
@@ -3046,6 +3069,15 @@ fn palette_modal_id() -> crusty_gui::id::Id {
     crusty_gui::id::Id::ROOT.with("graph_palette_overlay")
 }
 
+/// Give the pointer over `rect` to the popup `id` and to what `ui` draws from
+/// here on, and to nothing under it. The caller puts `ui`'s area back.
+fn own_pointer(ui: &mut Ui, id: Id, rect: Rect) {
+    let area = ui.ctx_mut().memory.area_entry(id, rect.min, Order::Tooltip);
+    area.pos = rect.min;
+    area.size = rect.size();
+    ui.set_area(Some(id));
+}
+
 fn overlay_has_focus(ui: &Ui, state: &GraphEditorState) -> bool {
     overlay_has_focus_excl(ui, state, None)
 }
@@ -3323,7 +3355,20 @@ fn draw_and_interact(
         if let Some((mn, mx)) = content_bbox(state, &geoms) {
             let size = scope.rect().size();
             let start = start_node(&geoms);
-            *frame_request = Some(opening_view((mn, mx), start, size, zoom_min, zoom_max));
+            // A state is a name and no fields: it can be smaller.
+            let readable = if state.is_machine_scope() {
+                READABLE_ZOOM * 0.75
+            } else {
+                READABLE_ZOOM
+            };
+            *frame_request = Some(opening_view(
+                (mn, mx),
+                start,
+                size,
+                readable,
+                zoom_min,
+                zoom_max,
+            ));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.rect).collect();
@@ -3339,8 +3384,13 @@ fn draw_and_interact(
         anim_flow.as_ref().map(|l| &l.segs),
     );
     // A dialog over the editor takes the pointer from the whole canvas.
-    let behind_dialog = ui.ctx().modal_window_open();
-    let pointer = ui.ctx().input.pointer_pos.filter(|_| !behind_dialog);
+    // So does a popup of its own, where it lies over the canvas.
+    let covered = ui.ctx().modal_window_open()
+        || ui.ctx().input.pointer_pos.is_some_and(|p| match own_modal {
+            Some(id) => ui.ctx().modal_contains_above(id, p),
+            None => ui.ctx().modal_contains(p),
+        });
+    let pointer = ui.ctx().input.pointer_pos.filter(|_| !covered);
     let hovered_wire = wire_under(&wires, pointer);
     // Set when Alt+click removed a wire this frame, so nothing downstream
     // treats the same press as a reroute grab or a selection change.
@@ -3456,15 +3506,16 @@ fn draw_and_interact(
         &mut watch_rects,
         &mut badge_rects,
         &names,
+        covered,
     );
 
     // Interactions.
-    let pointer_world = scope.pointer_world(ui).filter(|_| !behind_dialog);
+    let pointer_world = scope.pointer_world(ui).filter(|_| !covered);
     let pointer_screen = ui.ctx().input.pointer_pos;
     let pointer_down = ui.ctx().input.pointer_down;
-    let pointer_pressed = ui.ctx().input.pointer_pressed && !behind_dialog;
+    let pointer_pressed = ui.ctx().input.pointer_pressed && !covered;
     let released = ui.ctx().input.pointer_released;
-    let right_pressed = ui.ctx().input.right_pressed && !behind_dialog;
+    let right_pressed = ui.ctx().input.right_pressed && !covered;
     let mods = ui.ctx().input.modifiers;
     let shift = mods.contains(Modifiers::SHIFT);
     let alt = mods.contains(Modifiers::ALT);
@@ -6234,7 +6285,11 @@ fn rule_scope_full(
             .rule_scope
             .as_ref()
             .is_some_and(|sc| sc.child.vars.open);
-        let w = if open { VARS_W * s } else { VARS_RAIL_W * s };
+        let w = match (state.vars.docked, open) {
+            (true, _) => 0.0,
+            (false, true) => VARS_W * s,
+            (false, false) => VARS_RAIL_W * s,
+        };
         let c = ui.cursor();
         let r = Rect::from_min_max(c, Pos2::new(c.x + w, ui.available().max.y));
         ui.set_cursor(Pos2::new(c.x + w, c.y));
@@ -6268,17 +6323,20 @@ fn rule_scope_full(
     if let Some(mut scope) = state.rule_scope.take() {
         let mut locate = None;
         let vars_root = Id::new(("graph_vars_rule_strip", scope.child.path.as_str()));
-        ui.named("variables", |ui| {
-            variables_panel(
-                ui,
-                strip,
-                &mut scope.child,
-                rule_scope_registry(),
-                vars_root,
-                false,
-                &mut locate,
-            )
-        });
+        // The docked panel lists the same variables already.
+        if !state.vars.docked {
+            ui.named("variables", |ui| {
+                variables_panel(
+                    ui,
+                    strip,
+                    &mut scope.child,
+                    rule_scope_registry(),
+                    vars_root,
+                    false,
+                    &mut locate,
+                )
+            });
+        }
         if let (Some(id), Some(pass)) = (locate, &pass) {
             scope.child.select_only(id);
             scope.child.flash = Some((id, crate::engine::utils::clock::now()));
@@ -6395,6 +6453,8 @@ fn find_overlay(
     // click can't also select a node — which the old next-frame `overlay_rect`
     // could only approximate, with no consumption at all.
     ui.ctx_mut().modal_push(find_modal_id(), panel);
+    let under = ui.area();
+    own_pointer(ui, find_modal_id(), panel);
     {
         let mut p = ui.painter();
         p.rect_filled(panel, st.rounding.widget, st.palette.elevated);
@@ -6429,6 +6489,7 @@ fn find_overlay(
             cancelled = out.cancelled;
         },
     );
+    ui.set_area(under);
     if cancelled
         || ui.ctx().input.key_pressed(Key::Escape)
         || ui.ctx().modal_dismissed(find_modal_id()).is_some()
@@ -7042,7 +7103,7 @@ fn tint_menu_row(ui: &mut Ui, current: Option<u8>) -> Option<Option<u8>> {
 /// Palette popover metrics, base units.
 const PALETTE_W: f32 = 300.0;
 const PALETTE_ROWS: usize = 12;
-/// Rows the palette keeps however short the canvas is.
+/// With room for fewer rows than this the palette drops its footer.
 const PALETTE_ROWS_MIN: usize = 3;
 /// Incompatible rows stay listed at 45% — never hidden.
 const PALETTE_DIM: f32 = 0.45;
@@ -7067,6 +7128,23 @@ fn open_palette(
     });
 }
 
+/// Draw the open palette ([`palette_body`]), and take its hold on the pointer
+/// away with it, however it closed.
+fn palette_popover(
+    ui: &mut Ui,
+    canvas: Rect,
+    state: &mut GraphEditorState,
+    registry: &NodeRegistry,
+    subgraph_assets: &[String],
+) {
+    let under = ui.area();
+    palette_body(ui, canvas, state, registry, subgraph_assets);
+    ui.set_area(under);
+    if state.palette.is_none() {
+        ui.ctx_mut().modal_dismiss(palette_modal_id());
+    }
+}
+
 /// The add-node palette — the asset-picker shell at E3: translucent
 /// `elevated` fill, `stroke_strong` border, auto-focused search, and what the
 /// highlighted node does in the footer. It opens at the pointer, moved as far
@@ -7077,7 +7155,7 @@ fn open_palette(
 /// switches to a flat ranked list. A pin drag filters by
 /// type but **never hides** a row: incompatible nodes stay at 45% carrying the
 /// type they do take, because "where did my node go" teaches nothing.
-fn palette_popover(
+fn palette_body(
     ui: &mut Ui,
     canvas: Rect,
     state: &mut GraphEditorState,
@@ -7085,7 +7163,6 @@ fn palette_popover(
     subgraph_assets: &[String],
 ) {
     let Some(p) = state.palette.clone() else {
-        ui.ctx_mut().modal_dismiss(palette_modal_id());
         return;
     };
     if ui.ctx().modal_dismissed(palette_modal_id()).is_some() {
@@ -7094,9 +7171,11 @@ fn palette_popover(
     }
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-    let w = PALETTE_W * s;
     let row_h = st.metrics.row_height;
     let pad = st.spacing.padding;
+    let w = (PALETTE_W * s)
+        .min(canvas.width() - pad * 2.0)
+        .max(pad * 4.0);
 
     let filter = p.from.as_ref().map(|f| PinFilter {
         ty: f.ty.clone(),
@@ -7127,11 +7206,18 @@ fn palette_popover(
 
     let total = entries.len() + extras.len();
     let head_h = st.metrics.control_height + pad;
-    let foot_h = st.fonts.small * 1.35 * 2.0 + pad;
+    // As many rows as the canvas has room for. A low canvas gives up the
+    // footer before it gives up rows.
+    let rows_with = |foot_h: f32| {
+        let room = canvas.height() - pad * 4.0 - head_h - foot_h;
+        (room / row_h).max(0.0) as usize
+    };
+    let mut foot_h = st.fonts.small * 1.35 * 2.0 + pad;
+    if rows_with(foot_h) < PALETTE_ROWS_MIN {
+        foot_h = 0.0;
+    }
     let around = head_h + foot_h + pad * 2.0;
-    // As many rows as the canvas has room for.
-    let room = ((canvas.height() - pad * 2.0 - around) / row_h).max(0.0) as usize;
-    let max_rows = room.clamp(PALETTE_ROWS_MIN, PALETTE_ROWS);
+    let max_rows = rows_with(foot_h).clamp(1, PALETTE_ROWS);
     let shown = total.min(max_rows);
     let list_h = row_h * shown.max(1) as f32;
     // Placed as if the list were full, so it stays put while the search
@@ -7147,6 +7233,7 @@ fn palette_popover(
     );
 
     ui.ctx_mut().modal_push(palette_modal_id(), rect);
+    own_pointer(ui, palette_modal_id(), rect);
 
     // E3 surface: `popover_alpha` (0.96) is the design system's standard for a
     // floating panel — near-opaque by design, composited through the glass path
@@ -7221,7 +7308,7 @@ fn palette_popover(
 
     // The window of rows: the wheel moves it, the arrow keys move it only as
     // far as the highlight needs.
-    if up || down {
+    if (up || down) && shown > 0 {
         scroll = scroll.clamp((cursor + 1).saturating_sub(shown), cursor);
     }
     let over = ui.contains_pointer(rect);
@@ -7236,6 +7323,10 @@ fn palette_popover(
     }
     let first = scroll.min(total - shown);
     let scroll = first;
+    if over && wheel != 0.0 && shown > 0 {
+        // The footer is about the highlighted row: keep it in sight.
+        cursor = cursor.clamp(first, first + shown - 1);
+    }
     let mut picked: Option<usize> = None;
     let mut y = rect.min.y + head_h + pad;
     {
@@ -7309,7 +7400,10 @@ fn palette_popover(
                 st.palette.stroke_strong,
             );
         }
+    }
+    if foot_h > 0.0 {
         // Footer: what the highlighted node does, else what to do now.
+        let mut pt = ui.painter();
         let line = y + pad * 0.5;
         pt.line_segment(
             Pos2::new(rect.min.x + pad, line),
@@ -7363,7 +7457,16 @@ fn palette_popover(
         }
         yy += row_h;
     }
-    if submitted && total > 0 {
+    // The last letters and Enter can arrive in one frame: what counts is the
+    // list for the text as it is now, not the one that was drawn.
+    let late = (submitted && search != p.search && !search.trim().is_empty())
+        .then(|| graph_palette::build_entries(listing, &search, filter.as_ref()));
+    if let Some(entry) = late.as_ref().and_then(|now| now.first()) {
+        state.palette = None;
+        place_palette_pick(state, registry, entry, &p);
+        return;
+    }
+    if submitted && late.is_none() && total > 0 {
         picked = Some(cursor);
     }
 
@@ -7378,7 +7481,8 @@ fn palette_popover(
         ps.search = search;
         ps.cursor = cursor;
         ps.pointer = pointer.or(ps.pointer);
-        ps.first_frame = false;
+        // Enter gives the field up; with nothing to take, typing goes on.
+        ps.first_frame = submitted;
     }
 
     let Some(i) = picked else {
@@ -8800,14 +8904,6 @@ fn anim_live_highlight(
             st.rounding.widget,
             (st.metrics.border * 2.0).max(2.0),
             accent.with_alpha(alpha),
-        );
-        // A soft outer breath, so "live" reads at a glance without a second
-        // color: the same accent, wider and quieter.
-        p.rect_stroke(
-            r.expand(3.0 * s),
-            st.rounding.widget,
-            st.metrics.border,
-            accent.with_alpha(alpha * 0.35),
         );
     }
 }
@@ -12243,6 +12339,8 @@ fn draw_nodes(
     // What each node is called in the UI tree (`node_names`): the one map
     // the caller names the nodes and their pins by.
     names: &HashMap<u64, String>,
+    // A dialog or a popup lies over the canvas at the pointer.
+    covered: bool,
 ) {
     let status = Palette::invariant_status();
     // One node's controls, collected while its rows are painted and run right
@@ -12250,7 +12348,7 @@ fn draw_nodes(
     let mut pending_widgets: Vec<(String, Rect, InlineKind)> = Vec::new();
     // Where the in-flight payload name entry draws, once we reach its node.
     let mut draft_cell: Option<Rect> = None;
-    let pointer_world = scope.pointer_world(ui);
+    let pointer_world = scope.pointer_world(ui).filter(|_| !covered);
 
     // The topmost node under the pointer: what lies below it does not react.
     let top = pointer_world.and_then(|pw| top_node(geoms, pw, lod, m));
@@ -12322,7 +12420,7 @@ fn draw_nodes(
                 p.circle_stroke(
                     c,
                     r + m.edge,
-                    m.edge,
+                    m.edge * SELECTION_W,
                     selection_outline.with_alpha(if state.primary == Some(g.id) {
                         1.0
                     } else {
@@ -12342,7 +12440,7 @@ fn draw_nodes(
             let bg = st.palette.input;
             let c = srect.center();
             let r = srect.width().min(srect.height()) * 0.5;
-            p.circle_filled(c, r, fade(st.palette.stroke_strong, dim, bg));
+            p.circle_filled(c, r, fade(st.palette.text_disabled, dim, bg));
             p.circle_stroke(
                 c,
                 r,
@@ -12421,7 +12519,7 @@ fn draw_nodes(
                 p.rect_stroke(
                     outer,
                     Rounding::same(round.nw + off),
-                    m.edge,
+                    m.edge * SELECTION_W,
                     selection_outline.with_alpha(alpha),
                 );
             }
@@ -12465,15 +12563,14 @@ fn draw_nodes(
                         Pos2::new(srect.max.x - m.pad_x * zoom - tw, header_c - tag_px * 0.62),
                         &g.tag,
                         tag_px,
-                        fade(g.tag_color(), dim, bg),
+                        fade(st.palette.text_secondary, dim, bg),
                         None,
                         FontFamily::Mono,
                     );
                 }
                 if let Some(sub) = &card.subtitle {
                     let spx = st.fonts.small * zoom;
-                    let sub_c =
-                        srect.min.y + (m.header_h + (g.rect.height() - m.header_h) * 0.5) * zoom;
+                    let sub_c = srect.min.y + (m.header_h + m.row_h * 0.35) * zoom;
                     p.text_family(
                         Pos2::new(srect.min.x + m.pad_x * zoom, sub_c - spx * 0.62),
                         sub,
@@ -12621,7 +12718,7 @@ fn draw_nodes(
             p.rect_stroke(
                 outer,
                 Rounding::same(round.nw + off),
-                m.edge,
+                m.edge * SELECTION_W,
                 selection_outline.with_alpha(alpha),
             );
         }
@@ -12692,16 +12789,16 @@ fn draw_nodes(
             } else {
                 0.0
             };
-            // 9px mono category tag, bright tone, right side of the header —
-            // or, while this is the node execution is parked on, the mono
-            // PAUSED chip in its place (GS-4). One slot, one occupant: the
-            // category is a permanent fact and can wait a moment, and squeezing
+            // 9px mono tag, right side of the header — or, while this is the
+            // node execution is parked on, the mono PAUSED chip in its place
+            // (GS-4). One slot, one occupant: the tag is a permanent fact and
+            // can wait a moment, and squeezing
             // both in overflows the header on any node with a short title.
             let tag_px = m.tag_px * zoom;
             let (tag, tag_col) = if paused_here {
                 ("PAUSED", status.warning)
             } else {
-                (g.tag.as_str(), fade(g.tag_color(), dim, bg))
+                (g.tag.as_str(), fade(st.palette.text_secondary, dim, bg))
             };
             let tag_w = p.measure_text_family(tag, tag_px, None, FontFamily::Mono).x;
             // The title is truncated *here*, against what the badge gutter and
@@ -12882,12 +12979,7 @@ fn draw_nodes(
                 // still shown (the author has to see the name that broke) with
                 // a warning outline the live L0 control does not draw for
                 // itself. `draw_inline_readonly` already does this below L0.
-                if lod.inline_widgets()
-                    && matches!(
-                        &cfg.kind,
-                        InlineKind::Choice { ok: false, .. } | InlineKind::Enum { ok: false, .. }
-                    )
-                {
+                if lod.inline_widgets() && cfg.kind.is_dangling() {
                     p.rect_stroke(
                         cell.expand(m.border),
                         Rounding::same((m.radius * 0.5 * zoom).max(1.0)),
@@ -13107,7 +13199,8 @@ fn draw_nodes(
             if !shielded {
                 widget_rects.push(cell);
             }
-            let id = Id::new(("graph_inline", g.id, slug.as_str()));
+            // With the document: two graphs side by side share node ids.
+            let id = Id::new(("graph_inline", state.path.as_str(), g.id, slug.as_str()));
             ui.named_in(&values_scope(name), |ui| {
                 ui.named_field(&slug, |ui| {
                     inline_widget(ui, state, registry, g.id, &slug, cell, &kind, zoom, id)
@@ -13365,7 +13458,12 @@ fn draw_inline_readonly(
         InlineKind::Vector { v, len } => {
             for (part, x) in vector_cells(cell, *len, BASE_VEC_GAP * m.scale * zoom).zip(v) {
                 p.rect_filled(part, round, st.palette.input);
-                let text = clip_text(p, &format!("{x}"), px, part.width());
+                let shown = if x.fract() == 0.0 {
+                    format!("{x:.1}")
+                } else {
+                    format!("{x}")
+                };
+                let text = clip_text(p, &shown, px, part.width());
                 let w = p.measure_text_family(&text, px, None, FontFamily::Mono).x;
                 p.text_family(
                     Pos2::new(part.center().x - w * 0.5, part.center().y - px * TEXT_MID),
@@ -13410,15 +13508,51 @@ fn draw_inline_readonly(
                 FontFamily::Mono,
             );
         }
-        InlineKind::Enum { value, ok, .. } | InlineKind::Choice { value, ok, .. } => {
-            // Out-of-list values read as a warning, not an error.
-            let col = if *ok {
-                st.palette.text_mono
+        InlineKind::Note(text) => {
+            let at = Pos2::new(cell.min.x, cell.center().y - px * TEXT_MID);
+            p.text(at, text, px, st.palette.text_disabled, None);
+        }
+        // As the real controls look, so nothing seems to change on a zoom.
+        InlineKind::Bool(on) => {
+            let side = cell.height() * 0.8;
+            let at = Pos2::new(cell.min.x, cell.center().y - side * 0.5);
+            let fill = if *on {
+                st.palette.accent_active
             } else {
-                status.warning
+                st.palette.input
+            };
+            let square = Rect::from_min_size(at, Vec2::splat(side));
+            p.rect_filled(square, round, fill);
+            p.rect_stroke(square, round, m.border, st.palette.stroke_strong);
+        }
+        InlineKind::Float(_) | InlineKind::Int(_) => {
+            let text = match kind {
+                InlineKind::Int(i) => i.to_string(),
+                InlineKind::Float(x) if x.fract() == 0.0 => format!("{x:.1}"),
+                InlineKind::Float(x) => format!("{x}"),
+                _ => String::new(),
             };
             p.rect_filled(cell, round, st.palette.input);
-            if !*ok {
+            let text = clip_text(p, &text, px, cell.width());
+            let w = p.measure_text_family(&text, px, None, FontFamily::Mono).x;
+            p.text_family(
+                Pos2::new(cell.center().x - w * 0.5, cell.center().y - px * TEXT_MID),
+                &text,
+                px,
+                st.palette.text_mono,
+                None,
+                FontFamily::Mono,
+            );
+        }
+        InlineKind::Enum { value, ok, .. } | InlineKind::Choice { value, ok, .. } => {
+            // Out-of-list values read as a warning, not an error.
+            let col = if kind.is_dangling() {
+                status.warning
+            } else {
+                st.palette.text_mono
+            };
+            p.rect_filled(cell, round, st.palette.input);
+            if kind.is_dangling() {
                 p.rect_stroke(cell, round, m.border, status.warning);
             }
             let w = cell.width() - m.label_gap * 2.0 * zoom;
@@ -13438,9 +13572,6 @@ fn draw_inline_readonly(
         }
         other => {
             let text = match other {
-                InlineKind::Float(x) => format!("{x}"),
-                InlineKind::Int(i) => i.to_string(),
-                InlineKind::Bool(b) => b.to_string(),
                 InlineKind::Str(s) | InlineKind::Chip(s) => s.clone(),
                 _ => String::new(),
             };
@@ -13462,13 +13593,37 @@ fn draw_inline_readonly(
     }
 }
 
+/// What an empty text field `slug` of a node of type `type_id` waits for, or
+/// what being empty means.
+fn empty_hint(type_id: &str, slug: &str) -> &'static str {
+    use crate::engine::animation::graph::plan::{
+        ANIM_PLAY_ONCE_TYPE_ID, CLIP_PROP, GRAPH_PROP, SPACE_PROP,
+    };
+    use crate::engine::animation::graph::{ANIM_PIPE_MACHINE_TYPE_ID, MASK_BONES_PROP};
+    use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
+    match (type_id, slug) {
+        (_, CLIP_PROP) => ".anim file",
+        (_, CURVE_PROP) => ".curve file",
+        (_, SPACE_PROP) => ".blendspace file",
+        (ANIM_PIPE_MACHINE_TYPE_ID, GRAPH_PROP) => "This graph",
+        (_, GRAPH_PROP) => ".animgraph file",
+        (SPAWN_PREFAB, "path") => ".prefab file",
+        (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
+        (_, MASK_BONES_PROP) => "Bone names",
+        (_, EVENT_NAME_PROP) => "Event name",
+        _ => "",
+    }
+}
+
 /// What a dropdown shows for a value that is not one of its variants — a
 /// deleted variable, a stale enum: **the name that broke, marked**. The name
 /// has to stay (it is the only clue to what the author meant) and the mark has
 /// to be readable without colour, which is why the `?` is in the text rather
 /// than only in the tint (DESIGN-graphscripting ▸ S2, dangling reference).
 fn flagged_value(value: &str, ok: bool) -> String {
-    if ok || value.is_empty() {
+    if value.is_empty() {
+        "Choose\u{2026}".to_string()
+    } else if ok {
         value.to_string()
     } else {
         format!("{value} ?")
@@ -13537,7 +13692,8 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
         body.max(mono)
     }
     match kind {
-        InlineKind::Str(s) => m.text_value_w(both(p, st, s)),
+        // Room to type in, also while it is empty.
+        InlineKind::Str(s) => m.text_value_w(both(p, st, s)).max(m.value_w * 1.6),
         // Numbers get air around the digits, not a tight sleeve.
         InlineKind::Float(x) => {
             let t = format!("{x}");
@@ -13682,7 +13838,7 @@ pub(super) fn inline_widget(
                     .width(cell.width())
                     .height(cell.height())
                     .show(ui);
-                if x != *v {
+                if x.to_bits() != v.to_bits() {
                     changed = Some(PropValue::Float(x));
                 }
             }
@@ -13691,7 +13847,10 @@ pub(super) fn inline_widget(
                 // decimals on display, rounded on the way back, and a slower
                 // scrub than Float because every pixel of travel is a whole
                 // unit of meaning.
-                let mut x = *v as f32;
+                // Compared as the f32 it was shown as: a large Int loses digits
+                // on the way, and showing it must not write that back.
+                let shown = *v as f32;
+                let mut x = shown;
                 DragValue::new(&mut x)
                     .speed(0.05)
                     .decimals(0)
@@ -13700,7 +13859,7 @@ pub(super) fn inline_widget(
                     .height(cell.height())
                     .show(ui);
                 let n = x.round() as i32;
-                if n != *v {
+                if x != shown && n != *v {
                     changed = Some(PropValue::Int(n));
                 }
             }
@@ -13714,7 +13873,9 @@ pub(super) fn inline_widget(
             InlineKind::Str(v) => {
                 let mut t = v.clone();
                 let field_bg = ui.style().palette.input;
+                let type_id = state.doc.node(node).map_or("", |n| n.type_id.as_str());
                 TextEdit::new(&mut t)
+                    .hint(empty_hint(type_id, slug))
                     .width(cell.width())
                     .height(cell.height())
                     .tight()
@@ -13802,7 +13963,8 @@ pub(super) fn inline_widget(
                         },
                     );
                 }
-                if now != *v {
+                // By bits: a NaN never equals itself.
+                if now.map(f32::to_bits) != v.map(f32::to_bits) {
                     changed = Some(match len {
                         2 => PropValue::Vec2([now[0], now[1]]),
                         3 => PropValue::Vec3([now[0], now[1], now[2]]),
@@ -14239,8 +14401,8 @@ fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2,
     Some((Vec2::new(r[0], r[1]), Vec2::new(r[0] + r[2], r[1] + r[3])))
 }
 
-/// The box of the node a graph starts at: the leftmost event that runs
-/// something, else the leftmost node.
+/// The box of the node a graph starts at: the ENTRY of a state machine, the
+/// leftmost event that runs something, else the leftmost node.
 fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
     let is_start = |g: &NodeGeom| {
         let exec = |p: &&PinGeom| p.ty == PinType::Exec;
@@ -14251,9 +14413,10 @@ fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
         (a.rect.min.x.total_cmp(&b.rect.min.x)).then(a.rect.min.y.total_cmp(&b.rect.min.y))
     };
     let nodes = || geoms.iter().filter(|g| !g.reroute);
+    let is_entry = |g: &&NodeGeom| matches!(&g.anim, Some(a) if a.kind == AnimCardKind::Entry);
     let start = nodes()
-        .filter(|g| is_start(g))
-        .min_by(left)
+        .find(is_entry)
+        .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
         .or_else(|| nodes().min_by(left));
     geoms_bbox(start.into_iter())
 }
@@ -14640,6 +14803,8 @@ fn error_chip(
         );
     }
     let mut chosen: Option<usize> = None;
+    let under = ui.area();
+    own_pointer(ui, modal, panel);
     ui.run_at(
         panel.shrink(pad),
         Direction::TopDown,
@@ -14688,6 +14853,7 @@ fn error_chip(
             });
         },
     );
+    ui.set_area(under);
     let Some(i) = chosen else { return };
     state.error_popover = false;
     ui.ctx_mut().modal_dismiss(modal);
@@ -15130,6 +15296,27 @@ mod tests {
         }
     }
 
+    /// A state left of the ENTRY of a machine is not where the machine starts.
+    #[test]
+    fn a_machine_starts_at_its_entry() {
+        let m = GraphMetrics::new(&Style::steel());
+        let card = |x: f32, kind| NodeGeom {
+            reroute: false,
+            pins: Vec::new(),
+            anim: Some(AnimCard {
+                kind,
+                subtitle: None,
+            }),
+            ..reroute_geom(&m, Pos2::new(x, 0.0), false)
+        };
+        let far = card(-900.0, AnimCardKind::State);
+        let entry = card(0.0, AnimCardKind::Entry);
+        let start = |geoms: &[NodeGeom]| start_node(geoms).map(|(min, _)| min.x);
+        assert_eq!(start(&[far, entry]), Some(0.0));
+        let states = [-900.0, 50.0].map(|x| card(x, AnimCardKind::State));
+        assert_eq!(start(&states), Some(-900.0), "else the leftmost node");
+    }
+
     #[test]
     fn an_untyped_reroute_is_smaller_than_a_typed_one() {
         let m = GraphMetrics::new(&Style::steel());
@@ -15422,7 +15609,7 @@ mod tests {
     }
 
     #[test]
-    fn tint_overrides_the_category_edge_but_not_the_tag() {
+    fn tint_overrides_the_category_edge() {
         let mut g = NodeGeom {
             id: 0,
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(168.0, 120.0)),
@@ -15448,11 +15635,6 @@ mod tests {
         assert_eq!(g.edge_color(), category_color("Math"));
         g.tint = Some(9);
         assert_eq!(g.edge_color(), ramp()[9].deep);
-        assert_eq!(
-            g.tag_color(),
-            category_tag_color("Math"),
-            "tag keeps the category"
-        );
         // Out-of-range indices wrap instead of panicking on a hand-edited asset.
         g.tint = Some(200);
         assert_eq!(g.edge_color(), ramp()[(200 % 12) as usize].deep);
@@ -16212,7 +16394,7 @@ mod tests {
     fn a_dangling_reference_is_marked_in_the_value_not_only_in_the_tint() {
         assert_eq!(flagged_value("mana", false), "mana ?");
         assert_eq!(flagged_value("mana", true), "mana");
-        assert_eq!(flagged_value("", false), "", "an empty cell is not \"?\"");
+        assert_eq!(flagged_value("", false), "Choose\u{2026}");
     }
 
     /// **The band's rung of the LOD ladder.** No new thresholds: config

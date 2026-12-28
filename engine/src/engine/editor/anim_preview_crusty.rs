@@ -81,7 +81,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     // chrome suggesting controls that have nothing to act on.
     let Some(tex) = texture.filter(|_| ready) else {
         let (msg, color) = match (status, ready) {
-            (Some(why), _) => (why.to_string(), st.palette.text_secondary),
+            (Some(why), _) => (why.to_string(), st.palette.text),
             (None, true) => (
                 "Rendering preview\u{2026}".to_string(),
                 st.palette.text_disabled,

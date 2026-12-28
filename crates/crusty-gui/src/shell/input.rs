@@ -73,11 +73,7 @@ pub fn map_key(key: &winit::keyboard::Key) -> Key {
         // The key, not the character it types: `Shift+C` and `C` with caps
         // lock on are both the key `c`. The modifiers say the rest, and the
         // typed text arrives as its own event.
-        WKey::Character(s) => s
-            .chars()
-            .next()
-            .map(|c| Key::Char(c.to_lowercase().next().unwrap_or(c)))
-            .unwrap_or(Key::Unknown),
+        WKey::Character(s) => s.chars().next().map(Key::of_char).unwrap_or(Key::Unknown),
         _ => Key::Unknown,
     }
 }

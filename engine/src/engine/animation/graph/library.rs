@@ -64,7 +64,6 @@ pub const ANIM_CATEGORY: &str = "Animation";
 /// header.
 pub fn anim_node_tag(type_id: &str) -> Option<&'static str> {
     match type_id {
-        ANIM_STATE_TYPE_ID => Some("STATE"),
         ANIM_ENTRY_TYPE_ID => Some("ENTRY"),
         ANIM_STATE_ALIAS_TYPE_ID => Some("ALIAS"),
         ANIM_PLAY_ONCE_TYPE_ID => Some("SLOT"),
@@ -361,7 +360,8 @@ mod tests {
         for id in MACHINE.iter().chain(PIPELINE.iter()) {
             assert!(reg.get(id).is_some(), "{id}");
             assert_eq!(reg.get(id).unwrap().category, ANIM_CATEGORY);
-            assert!(anim_node_tag(id).is_some(), "{id} wears a header tag");
+            // Every kind has its word; a state is known by its card.
+            assert_eq!(anim_node_tag(id).is_some(), *id != ANIM_STATE_TYPE_ID);
         }
         // The palette is registry-driven: the legacy Any State is not in it.
         assert!(reg

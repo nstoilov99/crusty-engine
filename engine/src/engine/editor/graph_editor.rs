@@ -6284,22 +6284,24 @@ pub fn frame_view(
 }
 
 /// The smallest zoom at which a whole graph still counts as readable.
-const READABLE_ZOOM: f32 = 0.7;
+pub const READABLE_ZOOM: f32 = 0.7;
 
 /// The view a graph without a saved one opens on: all of it when that can be
-/// read, else at 100% where it starts. `start` is the node that runs first
-/// ([`frame_view`] still answers `Home`, which shows everything).
+/// read (at `readable` or larger), else at 100% where it starts. `start` is
+/// the node that runs first ([`frame_view`] still answers `Home`, which shows
+/// everything).
 pub fn opening_view(
     content: (Vec2, Vec2),
     start: Option<(Vec2, Vec2)>,
     viewport: Vec2,
+    readable: f32,
     zoom_min: f32,
     zoom_max: f32,
 ) -> CanvasView {
     /// Free space around the content, screen pixels.
     const MARGIN: f32 = 48.0;
     let all = frame_view(content.0, content.1, viewport, zoom_min, zoom_max);
-    let Some((start_min, start_max)) = start.filter(|_| all.zoom < READABLE_ZOOM) else {
+    let Some((start_min, start_max)) = start.filter(|_| all.zoom < readable) else {
         return all;
     };
     let zoom = 1.0f32.clamp(zoom_min, zoom_max);
@@ -8799,21 +8801,21 @@ mod tests {
         let vp = Vec2::new(800.0, 600.0);
         let start = Some((Vec2::new(100.0, 900.0), Vec2::new(260.0, 980.0)));
         let small = (Vec2::new(0.0, 0.0), Vec2::new(900.0, 400.0));
-        let whole = opening_view(small, start, vp, 0.25, 2.5);
+        let whole = opening_view(small, start, vp, READABLE_ZOOM, 0.25, 2.5);
         assert!(whole.zoom >= READABLE_ZOOM && whole.zoom < 1.0);
 
         let big = (Vec2::new(0.0, 0.0), Vec2::new(4000.0, 2000.0));
-        let v = opening_view(big, start, vp, 0.25, 2.5);
+        let v = opening_view(big, start, vp, READABLE_ZOOM, 0.25, 2.5);
         assert_eq!(v.zoom, 1.0);
         let (x, y) = (100.0 - v.pan.x, 940.0 - v.pan.y);
         assert!((0.0..200.0).contains(&x) && (100.0..500.0).contains(&y));
 
         // A start in the last corner: the view stops at the end of the content.
         let corner = Some((Vec2::new(3900.0, 1950.0), Vec2::new(4000.0, 2000.0)));
-        let v = opening_view(big, corner, vp, 0.25, 2.5);
+        let v = opening_view(big, corner, vp, READABLE_ZOOM, 0.25, 2.5);
         assert!(v.pan.x + vp.x <= 4000.0 + 49.0 && v.pan.y + vp.y <= 2000.0 + 49.0);
         // Nothing to start at: the whole graph, as before.
-        assert!(opening_view(big, None, vp, 0.25, 2.5).zoom < READABLE_ZOOM);
+        assert!(opening_view(big, None, vp, READABLE_ZOOM, 0.25, 2.5).zoom < READABLE_ZOOM);
     }
 
     /// The panel's count and the delete dialog see every use, not only Get and
