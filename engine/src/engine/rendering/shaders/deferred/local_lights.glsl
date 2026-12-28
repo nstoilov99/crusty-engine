@@ -51,7 +51,8 @@ float slice_start(uint slice) {
     return exp2(float(slice - 1) / SLICES_PER_DOUBLING);
 }
 
-// The cluster of a pixel. `depth` is its distance along the view.
+// The cluster of a pixel. `depth` is its distance along the view. `clusters_of` in
+// `light_clusters.rs` is the same for the check of a captured frame: change both.
 uint light_cluster(vec2 uv, float depth) {
     uvec2 tile = min(uvec2(uv * vec2(CLUSTERS.xy)), CLUSTERS.xy - 1);
     float after_first = max(log2(max(depth, 1e-4)) * SLICES_PER_DOUBLING, -1.0);
