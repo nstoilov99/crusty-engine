@@ -5,6 +5,7 @@ use crate::engine::input::action::{
     GamepadAxisType, GamepadButton, InputSource, KeyCode, MouseAxisType, MouseButton,
 };
 use crate::engine::input::enhanced_action::InputActionSet;
+use crate::engine::input::enhanced_defaults::default_action_set;
 use crate::engine::input::enhanced_serialization::{default_action_set_path, save_action_set};
 use crate::engine::input::modifier::{CurveType, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
@@ -13,7 +14,7 @@ use crate::engine::input::value::InputValueType;
 /// The project's input actions and mapping contexts. Like the rest of Project
 /// Settings, they are used once they are saved.
 pub struct InputPage {
-    pub(crate) edited: InputActionSet,
+    edited: InputActionSet,
     saved: InputActionSet,
     to_apply: bool,
 }
@@ -32,8 +33,18 @@ impl InputPage {
         self.edited != self.saved
     }
 
+    /// The set the rows edit.
+    pub(crate) fn edited_mut(&mut self) -> &mut InputActionSet {
+        &mut self.edited
+    }
+
     pub(crate) fn revert(&mut self) {
         self.edited = self.saved.clone();
+    }
+
+    /// The bindings the engine comes with, unsaved.
+    pub(crate) fn reset_to_defaults(&mut self) {
+        self.edited = default_action_set();
     }
 
     pub(crate) fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {

@@ -24,7 +24,7 @@ use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::input_editors_crusty::input_page;
-use super::input_settings_panel::InputPage;
+use super::input_page::InputPage;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
@@ -168,10 +168,23 @@ pub const fn plugins_category() -> usize {
 /// Index of the Input category. Its rows are not a [`ProjectConfig`]'s.
 const INPUT_CAT: usize = PLUGINS_CAT - 1;
 
-/// Category index of the page of Project Settings called `name`.
-fn project_category(name: &str) -> usize {
-    let found = PROJECT_CATS.iter().position(|(cat, _)| *cat == name);
-    found.unwrap_or(0)
+const PHYSICS_CAT: usize = 2;
+
+// The indices above name pages of `PROJECT_CATS`. A page inserted before one
+// of them fails here, instead of sending the callers to the wrong page.
+const _: () = {
+    assert!(matches!(PROJECT_CATS[INPUT_CAT].0.as_bytes(), b"Input"));
+    assert!(matches!(PROJECT_CATS[PHYSICS_CAT].0.as_bytes(), b"Physics"));
+};
+
+/// Category index of Project Settings ▸ Input, which the input editors link to.
+pub const fn input_category() -> usize {
+    INPUT_CAT
+}
+
+/// Category index of Project Settings ▸ Physics, which the Inspector links to.
+pub const fn physics_category() -> usize {
+    PHYSICS_CAT
 }
 
 /// Category index of Editor Preferences ▸ Keyboard Shortcuts — what the Edit
@@ -208,9 +221,8 @@ pub struct SettingsState {
     pub project_saved: ProjectConfig,
     pub project_open: bool,
     project_search: String,
-    /// Selected Project Settings category. Public so the app can deep-link
-    /// (Edit ▸ Plugins opens straight to the manager).
-    pub project_cat: usize,
+    /// Selected Project Settings category; `open_project` deep-links.
+    project_cat: usize,
     /// The Input page, saved with the others but in its own file.
     pub input: InputPage,
     /// Why the last save of the project did not work.
@@ -248,12 +260,18 @@ impl SettingsState {
         self.prefs_search.clear();
     }
 
-    /// Open Project Settings at the page `name`, whatever was searched for
-    /// before.
-    pub fn open_project(&mut self, name: &str) {
+    /// Open Project Settings at the page it was on, whatever was searched
+    /// for before: a leftover search would hide the page.
+    pub fn open_project_window(&mut self) {
         self.project_open = true;
-        self.project_cat = project_category(name);
         self.project_search.clear();
+    }
+
+    /// Open Project Settings at the page `category`: `input_category()`,
+    /// `physics_category()` or `plugins_category()`.
+    pub fn open_project(&mut self, category: usize) {
+        self.project_cat = category;
+        self.open_project_window();
     }
 
     /// `input` is the project's saved set of input actions.
@@ -2687,11 +2705,15 @@ mod tests {
             VSyncMode::default(),
         );
         state.project_search = "Name".into();
-        state.open_project("Physics");
+        state.open_project(physics_category());
         assert!(state.project_open && state.project_search.is_empty());
         assert_eq!(PROJECT_CATS[state.project_cat].0, "Physics");
-        state.open_project("Input");
-        assert_eq!(state.project_cat, INPUT_CAT);
+        // Opened without a page, it stays on the one it was on.
+        state.project_open = false;
+        state.project_search = "Name".into();
+        state.open_project_window();
+        assert!(state.project_open && state.project_search.is_empty());
+        assert_eq!(state.project_cat, PHYSICS_CAT);
     }
 
     fn route_sample(i: usize, style: WireStyle) -> Vec<Pos2> {

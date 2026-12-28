@@ -32,6 +32,7 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
+use rust_engine::engine::editor::settings_crusty;
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -1899,7 +1900,7 @@ impl App {
                 self.editor.ui.crusty_dock.open_tab(EditorTab::AssetBrowser);
             }
             EditorAction::ReloadAllShaders => self.rebuild_all_shaders(),
-            EditorAction::OpenSettings => self.editor.ui.settings.project_open = true,
+            EditorAction::OpenSettings => self.editor.ui.settings.open_project_window(),
             EditorAction::SaveAndClose(target) => self.save_and_close(target),
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
@@ -2999,18 +3000,16 @@ impl App {
                 self.editor.ui.settings.prefs_open = true;
             }
             MenuAction::OpenProjectSettings => {
-                self.editor.ui.settings.project_open = true;
+                self.editor.ui.settings.open_project_window();
             }
             MenuAction::OpenKeyboardShortcuts => {
                 self.editor.ui.settings.prefs_open = true;
                 self.editor.ui.settings.select_prefs_category(
-                    rust_engine::engine::editor::settings_crusty::shortcuts_category(),
+                    settings_crusty::shortcuts_category(),
                 );
             }
             MenuAction::OpenPlugins => {
-                self.editor.ui.settings.project_open = true;
-                self.editor.ui.settings.project_cat =
-                    rust_engine::engine::editor::settings_crusty::plugins_category();
+                self.editor.ui.settings.open_project(settings_crusty::plugins_category());
             }
             MenuAction::SaveLayout => {
                 match self.editor.ui.crusty_dock.save_to_default() {
@@ -4809,7 +4808,6 @@ impl App {
                 // editor is not hidden behind the one that is open.
                 crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
-                    use rust_engine::engine::editor::settings_crusty;
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap);
                     settings_crusty::project_settings_window(
                         ui,
@@ -4946,7 +4944,10 @@ impl App {
 
         self.handle_import_dialog_action(crusty_import_action);
         if open_project_input {
-            self.editor.ui.settings.open_project("Input");
+            self.editor
+                .ui
+                .settings
+                .open_project(settings_crusty::input_category());
         }
         self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
@@ -4962,9 +4963,11 @@ impl App {
             None => {}
             Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
             Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
-            Some(InspectorRequest::OpenPhysicsSettings) => {
-                self.editor.ui.settings.open_project("Physics")
-            }
+            Some(InspectorRequest::OpenPhysicsSettings) => self
+                .editor
+                .ui
+                .settings
+                .open_project(settings_crusty::physics_category()),
         }
         self.handle_frame_input(&crusty_result);
 
@@ -7068,7 +7071,10 @@ impl App {
             self.open_blend_space_document(relative);
         }
         if open_project_input {
-            self.editor.ui.settings.open_project("Input");
+            self.editor
+                .ui
+                .settings
+                .open_project(settings_crusty::input_category());
             self.show_main_window();
         }
         for key in float_curve_saves {

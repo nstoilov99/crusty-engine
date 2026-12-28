@@ -1,8 +1,8 @@
 //! Project Settings ▸ Input and the input action and mapping context editors,
 //! drawn with crusty-gui.
 //!
-//! Their state is in `input_settings_panel` (with the labels and tables they
-//! share), `input_action_editor` and `input_context_editor`.
+//! Their state is in `input_page` (with the labels and tables they share),
+//! `input_action_editor` and `input_context_editor`.
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -15,13 +15,16 @@ use crusty_gui::widgets::{
 
 use super::input_action_editor::{InputActionEditor, InputActionEditorState};
 use super::input_context_editor::{InputContextEditor, InputContextEditorState};
-use super::input_settings_panel::{self as isp, InputPage};
+use super::input_page::{
+    curve_label, format_value_type, modifier_label, source_type_label, trigger_label, InputPage,
+    GAMEPAD_AXES, GAMEPAD_BUTTONS, KEY_DIGITS, KEY_FUNCTION, KEY_LETTERS, KEY_MODIFIERS, KEY_NAV,
+    KEY_PUNCTUATION, MOUSE_AXES, MOUSE_BUTTONS, SWIZZLE_ORDERS, VALUE_TYPES,
+};
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
 };
-use crate::engine::input::enhanced_defaults::default_action_set;
 use crate::engine::input::modifier::{CurveType, DeadZoneKind, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -113,11 +116,11 @@ fn enum_combo<T: Copy + PartialEq + std::fmt::Debug>(
 
 fn value_type_combo(ui: &mut Ui, id: String, vt: &mut InputValueType, width: f32) {
     ComboBox::new(id)
-        .selected_text(isp::format_value_type(*vt))
+        .selected_text(format_value_type(*vt))
         .width(width)
         .show_ui(ui, |ui| {
-            for v in isp::VALUE_TYPES {
-                SelectableValue::new(vt, *v, isp::format_value_type(*v)).show(ui);
+            for v in VALUE_TYPES {
+                SelectableValue::new(vt, *v, format_value_type(*v)).show(ui);
             }
         });
 }
@@ -160,17 +163,17 @@ fn key_combo(ui: &mut Ui, id: String, current: &mut KeyCode) {
         .selected_text(format!("{:?}", current))
         .width(110.0)
         .show_ui(ui, |ui| {
-            key_group(ui, "Letters", isp::KEY_LETTERS, current);
+            key_group(ui, "Letters", KEY_LETTERS, current);
             ui.separator();
-            key_group(ui, "Digits", isp::KEY_DIGITS, current);
+            key_group(ui, "Digits", KEY_DIGITS, current);
             ui.separator();
-            key_group(ui, "Function", isp::KEY_FUNCTION, current);
+            key_group(ui, "Function", KEY_FUNCTION, current);
             ui.separator();
-            key_group(ui, "Navigation", isp::KEY_NAV, current);
+            key_group(ui, "Navigation", KEY_NAV, current);
             ui.separator();
-            key_group(ui, "Modifiers", isp::KEY_MODIFIERS, current);
+            key_group(ui, "Modifiers", KEY_MODIFIERS, current);
             ui.separator();
-            key_group(ui, "Punctuation", isp::KEY_PUNCTUATION, current);
+            key_group(ui, "Punctuation", KEY_PUNCTUATION, current);
         });
 }
 
@@ -220,7 +223,7 @@ pub(super) fn input_page(ui: &mut Ui, page: &mut InputPage) {
         let reset = Button::new("Reset to Defaults")
             .tooltip("The bindings the engine comes with. Nothing is saved yet");
         if reset.show(ui).clicked {
-            page.edited = default_action_set();
+            page.reset_to_defaults();
         }
     });
     ui.add_space(spacing);
@@ -228,12 +231,12 @@ pub(super) fn input_page(ui: &mut Ui, page: &mut InputPage) {
     CollapsingHeader::new("Actions")
         .default_open(true)
         .text_size(title)
-        .show(ui, |ui| actions_section(ui, &mut page.edited));
+        .show(ui, |ui| actions_section(ui, page.edited_mut()));
     ui.add_space(spacing);
     CollapsingHeader::new("Mapping Contexts")
         .default_open(true)
         .text_size(title)
-        .show(ui, |ui| contexts_section(ui, &mut page.edited));
+        .show(ui, |ui| contexts_section(ui, page.edited_mut()));
 }
 
 fn actions_section(ui: &mut Ui, set: &mut InputActionSet) {
@@ -420,7 +423,7 @@ fn binding_editor(
     value_type: InputValueType,
 ) {
     // Source type selector
-    let src_label = isp::source_type_label(&binding.source);
+    let src_label = source_type_label(&binding.source);
     ui.name_next("source");
     ComboBox::new(format!("{id}_type"))
         .selected_text(src_label)
@@ -464,10 +467,10 @@ fn binding_editor(
     ui.name_next("input");
     match &mut binding.source {
         InputSource::Key(key) => key_combo(ui, val_id, key),
-        InputSource::MouseButton(btn) => enum_combo(ui, val_id, btn, isp::MOUSE_BUTTONS, 110.0),
-        InputSource::MouseAxis(axis) => enum_combo(ui, val_id, axis, isp::MOUSE_AXES, 110.0),
-        InputSource::GamepadButton(btn) => enum_combo(ui, val_id, btn, isp::GAMEPAD_BUTTONS, 110.0),
-        InputSource::GamepadAxis(axis) => enum_combo(ui, val_id, axis, isp::GAMEPAD_AXES, 110.0),
+        InputSource::MouseButton(btn) => enum_combo(ui, val_id, btn, MOUSE_BUTTONS, 110.0),
+        InputSource::MouseAxis(axis) => enum_combo(ui, val_id, axis, MOUSE_AXES, 110.0),
+        InputSource::GamepadButton(btn) => enum_combo(ui, val_id, btn, GAMEPAD_BUTTONS, 110.0),
+        InputSource::GamepadAxis(axis) => enum_combo(ui, val_id, axis, GAMEPAD_AXES, 110.0),
     }
 
     // Axis contribution
@@ -515,7 +518,7 @@ fn modifier_rows(ui: &mut Ui, modifiers: &mut Vec<InputModifier>, id: &str) {
             ui.horizontal(|ui| {
                 row_label(
                     ui,
-                    isp::modifier_label(modifier),
+                    modifier_label(modifier),
                     style.fonts.small,
                     style.palette.text,
                 );
@@ -637,7 +640,7 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
         InputModifier::ResponseCurve { curve } => {
             ui.name_next("curve");
             ComboBox::new(format!("{id}_curve"))
-                .selected_text(isp::curve_label(curve))
+                .selected_text(curve_label(curve))
                 .width(80.0)
                 .show_ui(ui, |ui| {
                     if combo_item(ui, matches!(curve, CurveType::Linear), "Linear") {
@@ -665,7 +668,7 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
         }
         InputModifier::Swizzle { order } => {
             ui.name_next("order");
-            enum_combo(ui, format!("{id}_sw"), order, isp::SWIZZLE_ORDERS, 60.0);
+            enum_combo(ui, format!("{id}_sw"), order, SWIZZLE_ORDERS, 60.0);
         }
     }
 }
@@ -686,7 +689,7 @@ fn trigger_rows(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
             ui.horizontal(|ui| {
                 row_label(
                     ui,
-                    isp::trigger_label(trigger),
+                    trigger_label(trigger),
                     style.fonts.small,
                     style.palette.text,
                 );
@@ -1460,7 +1463,7 @@ fn detect_modifier_press(ui: &Ui, start: &CModifiers) -> Option<InputSource> {
 fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
     match key {
         CKey::Char(c) => char_to_keycode(c),
-        CKey::F(n @ 1..=12) => Some(isp::KEY_FUNCTION[(n - 1) as usize]),
+        CKey::F(n @ 1..=12) => Some(KEY_FUNCTION[(n - 1) as usize]),
         CKey::Escape => Some(KeyCode::Escape),
         CKey::Tab => Some(KeyCode::Tab),
         CKey::Backspace => Some(KeyCode::Backspace),
@@ -1483,8 +1486,8 @@ fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
 fn char_to_keycode(c: char) -> Option<KeyCode> {
     let c = c.to_ascii_lowercase();
     match c {
-        'a'..='z' => Some(isp::KEY_LETTERS[(c as u8 - b'a') as usize]),
-        '0'..='9' => Some(isp::KEY_DIGITS[(c as u8 - b'0') as usize]),
+        'a'..='z' => Some(KEY_LETTERS[(c as u8 - b'a') as usize]),
+        '0'..='9' => Some(KEY_DIGITS[(c as u8 - b'0') as usize]),
         ',' => Some(KeyCode::Comma),
         '.' => Some(KeyCode::Period),
         ';' => Some(KeyCode::Semicolon),

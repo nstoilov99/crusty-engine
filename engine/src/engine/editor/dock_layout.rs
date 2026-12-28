@@ -26,7 +26,6 @@ pub enum EditorTab {
     Console,
     /// Performance profiler
     Profiler,
-    /// Input settings / action map editor
     /// Per-file mesh editor (keyed by content-relative mesh path)
     MeshEditor(String),
     /// Per-file node graph editor (keyed by content-relative graph path)
