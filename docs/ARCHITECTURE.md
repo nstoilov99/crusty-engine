@@ -846,7 +846,7 @@ it. With no view on, nothing is added to the frame.
 `render_loop::LocalLightGather` puts them in `FramePacket::local_lights`: no hidden
 ones, no test against the view, in the order of their entities. The packet holds at most
 1,024 (`MAX_LOCAL_LIGHTS`), the nearest to the camera; the Console says so when a scene
-starts to have more. Lights whose place or colour is not a number are left out. Their
+starts to have more. Lights with a number that is none or infinite are left out. Their
 positions are in the world, because the editor's interface can still move the packet's
 camera. Which lights are the nearest was decided before that, so when the editor's camera
 jumps in a scene with more than 1,024, the choice is one frame old. The renderer writes
