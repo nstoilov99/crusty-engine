@@ -147,7 +147,8 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Register passes with dependencies:
    │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
    │   ├── light_clusters (with point or spot lights): writes which lights reach what
-   │   ├── lighting: reads gbuffer and light clusters, writes the HDR picture
+   │   ├── sky (with a `Sky`): writes the sky's colour by direction
+   │   ├── lighting: reads gbuffer, light clusters and sky, writes the HDR picture
    │   ├── composite: reads the HDR picture, writes target
    │   │   (or debug_view: reads gbuffer, writes target)
    │   ├── grid (optional): reads depth, modifies target
@@ -858,6 +859,12 @@ A scene with a `Sky` gets its light outdoors from the hour. Without one nothing 
 - **The sun goes around one axis,** `SkyLight::axis`. The shadow maps have it as their up,
   so they do not flip when the sun passes overhead (`shadow::cascades`). It fades to
   nothing at the horizon, and then casts no shadow.
+- **The picture gets it from `sky.glsl`:** `sky(towards)` is the colour in linear light,
+  `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
+  (`deferred/sky_pass.rs`) works it out for 128×64 directions each frame, from the tables
+  of the `Atmosphere`; the lighting pass reads that where nothing is drawn. Fog and
+  reflections are to read the same function. The shader has the formula of
+  `Atmosphere::sky` once more, and a test on a device holds the two against each other.
 - **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
   `Sky::hour` is as good: a clock that all players share can come later.
 

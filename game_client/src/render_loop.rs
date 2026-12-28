@@ -18,10 +18,11 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    Atmosphere, CullCheck, DrawList, DrawnMesh, Instance, LocalLight, MaterialStore, Owner,
-    SceneLight, SkinnedPaletteFrame, SkinningBackend, SkyLight, MAX_LOCAL_LIGHTS,
+    Atmosphere, CullCheck, DrawList, DrawnMesh, DrawnSky, Instance, LocalLight, MaterialStore,
+    Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
 use rust_engine::Renderer;
+use std::sync::Arc;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
 /// runs every frame — without the seen-set a single broken path would spam
@@ -227,13 +228,12 @@ fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
 /// to work out, until that changes.
 #[derive(Default)]
 pub struct OutdoorLight {
-    air: Option<Atmosphere>,
-    last: Option<(Sky, Vec3, SkyLight)>,
+    last: Option<(Sky, Vec3, DrawnSky)>,
 }
 
 impl OutdoorLight {
     /// The scene's light from the ECS world.
-    pub fn prepare(&mut self, world: &World) -> (SceneLight, Option<SkyLight>) {
+    pub fn prepare(&mut self, world: &World) -> (SceneLight, Option<DrawnSky>) {
         rust_engine::profile_scope!("OutdoorLight::prepare");
 
         let ambient = [0.1 * 0.3, 0.1 * 0.3, 0.15 * 0.3];
@@ -262,7 +262,7 @@ impl OutdoorLight {
             let sun = Vec3::from(scene.directional_light_color) * scene.directional_light_intensity;
             self.of_sky(&sky, sun)
         });
-        if let Some(light) = &sky {
+        if let Some(DrawnSky { light, .. }) = &sky {
             scene.directional_light_dir = (-light.to_sun).into();
             scene.directional_light_color = light.sun.into();
             scene.directional_light_intensity = 1.0;
@@ -275,15 +275,18 @@ impl OutdoorLight {
         (scene, sky)
     }
 
-    fn of_sky(&mut self, sky: &Sky, sun: Vec3) -> SkyLight {
-        if let Some((_, _, light)) = self.last.filter(|last| last.0 == *sky && last.1 == sun) {
-            return light;
-        }
-        let air = self.air.take().filter(|air| air.is_of(sky));
-        let air = self.air.insert(air.unwrap_or_else(|| Atmosphere::new(sky)));
+    fn of_sky(&mut self, sky: &Sky, sun: Vec3) -> DrawnSky {
+        let air = match self.last.take() {
+            Some(last) if last.0 == *sky && last.1 == sun => {
+                return self.last.insert(last).2.clone();
+            }
+            Some((_, _, last)) if last.air.is_of(sky) => last.air,
+            _ => Arc::new(Atmosphere::new(sky)),
+        };
         let light = air.light(sky, sun);
-        self.last = Some((*sky, sun, light));
-        light
+        let drawn = DrawnSky { air, light };
+        self.last = Some((*sky, sun, drawn.clone()));
+        drawn
     }
 }
 
@@ -581,7 +584,7 @@ mod tests {
         assert_eq!(night.directional_light_color, [0.0; 3]);
         assert_eq!(night.shadow_enabled, 0.0);
         assert!(night.ambient_above[2] > 0.0);
-        assert!(light.to_sun.z < 0.0);
+        assert!(light.light.to_sun.z < 0.0);
         assert_eq!(
             world
                 .query_mut::<&EcsDirectionalLight>()

@@ -12,6 +12,7 @@ use super::luminance_pass::{LuminancePass, LuminancePush};
 use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::plankton::PlanktonSystem;
 use super::shadow_pass::{shadow_vs, ShadowPass};
+use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
@@ -35,7 +36,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{LocalLightSet, MaterialTable, SkyLight};
+use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLightSet, MaterialTable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -62,6 +63,7 @@ pub struct DeferredRenderer {
     gbuffer: GBuffer,
     geometry_pass: GeometryPass,
     light_cluster_pass: LightClusterPass,
+    sky_pass: SkyPass,
     lighting_pass: LightingPass,
     pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
@@ -597,10 +599,16 @@ impl DeferredRenderer {
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
                 // `light_clusters.comp` writes what this reads.
-                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag").with_fixed(
-                    "deferred/local_lights.glsl",
-                    include_str!("../../shaders/deferred/local_lights.glsl"),
-                ),
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag")
+                    .with_fixed(
+                        "deferred/local_lights.glsl",
+                        include_str!("../../shaders/deferred/local_lights.glsl"),
+                    )
+                    // And `sky_view.comp` this.
+                    .with_fixed(
+                        "deferred/sky.glsl",
+                        include_str!("../../shaders/deferred/sky.glsl"),
+                    ),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(
@@ -625,6 +633,7 @@ impl DeferredRenderer {
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
+        let sky_pass = SkyPass::new(device.clone(), &frame_uniforms, &descriptor_set_allocator)?;
         let light_cluster_pass = LightClusterPass::new(device.clone())?;
         let light_cluster_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, light_cluster_pass.layout(), 0)?;
@@ -637,6 +646,7 @@ impl DeferredRenderer {
             gbuffer,
             geometry_pass,
             light_cluster_pass,
+            sky_pass,
             lighting_pass,
             pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
@@ -865,6 +875,7 @@ impl DeferredRenderer {
         palette: Option<&SkinnedPaletteFrame>,
         uniforms: FrameUniforms,
         camera_position: Vec3,
+        sky: Option<&DrawnSky>,
         local_lights: LocalLightSet,
         meshes: &[DrawnMesh],
         views: &[CullView],
@@ -904,6 +915,7 @@ impl DeferredRenderer {
             instances: instances.clone(),
         });
         self.frame_uniforms.write(slot, uniforms)?;
+        self.frame_uniforms.write_sky(slot, sky)?;
         self.render_counters.lights =
             self.frame_uniforms
                 .write_local_lights(slot, camera_position, local_lights)? as u32;
@@ -966,7 +978,7 @@ impl DeferredRenderer {
         meshes: &[DrawnMesh],
         materials: &MaterialTable,
         light: &SceneLight,
-        sky: Option<&SkyLight>,
+        sky: Option<&DrawnSky>,
         local_lights: LocalLightSet,
         target: RenderTarget,
         grid_visible: bool,
@@ -997,7 +1009,7 @@ impl DeferredRenderer {
         // Once, for the shadow passes and the cull alike.
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();
-            let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.axis);
+            let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.light.axis);
             cascades(direction, up, camera_pos, shadows)
         });
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
@@ -1048,6 +1060,7 @@ impl DeferredRenderer {
                 palette,
                 uniforms,
                 camera_pos,
+                sky,
                 local_lights,
                 meshes,
                 &views,
@@ -1108,6 +1121,8 @@ impl DeferredRenderer {
         let geometry_set_ref = &geometry_set;
         let shadow_sets_ref = &shadow_sets;
 
+        let has_sky = sky.is_some() && debug_view == DebugView::None;
+
         let mut graph = RenderGraph::new();
         {
             crate::profile_scope!("graph_setup");
@@ -1125,6 +1140,7 @@ impl DeferredRenderer {
             let lum_res = graph.declare_virtual("luminance_result");
 
             let light_clusters_res = graph.declare_virtual("light_clusters");
+            let sky_res = graph.declare_virtual("sky");
             let shadow_map_res = graph.import_image("shadow_map", self.shadow_pass.shadow_map());
             let hdr_res = graph.import_image("hdr_target", self.hdr_target.clone());
 
@@ -1227,6 +1243,19 @@ impl DeferredRenderer {
                 );
             }
 
+            if has_sky {
+                graph.add_pass_with(
+                    "sky",
+                    |b| {
+                        b.write(sky_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_write(sky_res);
+                        this.sky_pass.record(ctx.builder, slot)
+                    },
+                );
+            }
+
             graph.add_pass_with(
                 "lighting",
                 |b| {
@@ -1246,6 +1275,9 @@ impl DeferredRenderer {
                     if has_clusters {
                         b.read(light_clusters_res);
                     }
+                    if has_sky {
+                        b.read(sky_res);
+                    }
                     b.write(hdr_res);
                 },
                 move |ctx| {
@@ -1259,6 +1291,9 @@ impl DeferredRenderer {
                     }
                     if has_clusters {
                         ctx.mark_read(light_clusters_res);
+                    }
+                    if has_sky {
+                        ctx.mark_read(sky_res);
                     }
                     ctx.mark_write(hdr_res);
                     this.record_lighting_pass(ctx.builder, light, slot, ssao_enabled)
@@ -2394,6 +2429,7 @@ mod tests {
     /// renderer's passes and `Stage` as this module does.
     mod local_lights;
     mod shadow;
+    mod sky;
 
     use super::*;
     use crate::engine::camera::Camera3D;
@@ -2447,7 +2483,7 @@ mod tests {
         shadows: ShadowSettings,
         debug_view: DebugView,
         light: SceneLight,
-        sky: Option<SkyLight>,
+        sky: Option<DrawnSky>,
         local_lights: Vec<LocalLight>,
         every_light: bool,
         /// What everything is made of.

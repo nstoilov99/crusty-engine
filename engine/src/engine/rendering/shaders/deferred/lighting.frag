@@ -30,6 +30,7 @@ layout(push_constant) uniform LightData {
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
 #include "local_lights.glsl"
+#include "sky.glsl"
 
 #define SHADOW_SET 1
 #include "sun_shadow.glsl"
@@ -145,7 +146,12 @@ void main() {
     // Reversed depth: 0 is where nothing was drawn.
     float depth = texture(g_depth, frag_uv).r;
     if (depth == 0.0) {
-        out_color = vec4(0.0, 0.0, 0.0, 1.0);
+        vec3 background = vec3(0.0);
+        if (sky_frame.exists != 0) {
+            vec3 towards = normalize(relative_position(frag_uv, depth));
+            background = min(sky(towards) + sun_disc(towards), vec3(MAX_COLOR));
+        }
+        out_color = vec4(background, 1.0);
         return;
     }
     vec3 relative_pos = relative_position(frag_uv, depth);

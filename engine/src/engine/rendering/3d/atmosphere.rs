@@ -5,6 +5,7 @@
 //! Lengths are in kilometres, and `mu` is the cosine of the angle to straight up.
 //! Every result is a share of the light the sun has above the air.
 
+use super::deferred::sky_pass::{SkyTables, SkyUniforms};
 use crate::engine::ecs::components::Sky;
 use crate::engine::ecs::lights::{checked_sky, sun_place};
 use glam::Vec3;
@@ -41,8 +42,14 @@ const SUN_FADES: f32 = 0.12;
 /// The most of the sun's light that is calculated with.
 const MAX_SUN: f32 = 1e6;
 
-/// What surfaces get at night, as a share of the sun's light: enough to see something.
+/// What is left at night, as a share of the sun's light: the sky's own colour, and what
+/// surfaces get, which is more, so that something can be seen.
+const NIGHT_SKY: Vec3 = Vec3::new(0.7e-4, 1.4e-4, 3.2e-4);
 const NIGHT_AMBIENT: Vec3 = Vec3::new(1.6e-3, 2.4e-3, 4.4e-3);
+
+/// How bright the sun's disc is next to a white surface it shines on. Really it is 15,000
+/// times that; this is enough to glow.
+const DISC: f32 = 20.0;
 
 /// Steps along a ray through the air. They get longer away from its start.
 const STEPS: usize = 32;
@@ -162,6 +169,12 @@ pub struct SkyLight {
     /// The light from everywhere else, for what faces up and what faces down.
     pub above: Vec3,
     pub below: Vec3,
+    /// The sun's light before the air takes some: what [`Atmosphere::sky`] is a share of.
+    pub above_air: Vec3,
+    /// The colour of the sun itself.
+    pub disc: Vec3,
+    /// The sky's own colour, which it has at night too.
+    pub night: Vec3,
 }
 
 /// The air of a sky, worked out once for its `air` and `haze`.
@@ -298,7 +311,8 @@ impl Atmosphere {
         let sun = Vec3::from(sun.to_array().map(|part| within(part, MAX_SUN)));
         let above_air = sun / clear();
         let seen = smoothstep(0.0, SUN_FADES, to_sun.z);
-        let sunlight = above_air * self.sun_at(0.0, to_sun.z) * seen;
+        let arrives = above_air * self.sun_at(0.0, to_sun.z);
+        let sunlight = arrives * seen;
 
         // As much as a surface that faces up gets of each.
         let ahead = Vec3::new(to_sun.x, to_sun.y, 0.0).normalize_or(Vec3::X);
@@ -320,6 +334,33 @@ impl Atmosphere {
             sun: sunlight,
             above,
             below: (above + sunlight * to_sun.z.max(0.0) / PI) * GROUND_ALBEDO,
+            above_air,
+            disc: arrives * DISC,
+            night: sun * NIGHT_SKY,
+        }
+    }
+
+    /// The tables, for `sky_view.comp`.
+    pub fn tables(&self, to: &mut SkyTables) {
+        // Their sizes agree, or this panics.
+        let texels = |table: &Table| table.values.iter().map(|v| v.extend(0.0).into()).collect();
+        let [sun, rest]: [Vec<[f32; 4]>; 2] = [texels(&self.sun), texels(&self.rest)];
+        to.sun.copy_from_slice(&sun);
+        to.rest.copy_from_slice(&rest);
+    }
+
+    /// The rest of what the shaders get of this air and its light at an hour.
+    pub fn uniforms(&self, light: &SkyLight) -> SkyUniforms {
+        SkyUniforms {
+            to_sun: light.to_sun.into(),
+            exists: 1,
+            above_air: light.above_air.into(),
+            haze_scatters: HAZE_SCATTERS * self.haze,
+            disc: light.disc.into(),
+            haze_lost: (HAZE_SCATTERS + HAZE_ABSORBS) * self.haze,
+            night: light.night.to_array().into(),
+            air_scatters: (AIR_SCATTERS * self.air).to_array().into(),
+            ozone_absorbs: (OZONE_ABSORBS * self.air).to_array(),
         }
     }
 
@@ -413,7 +454,7 @@ mod tests {
         let east = color(17.75, towards(2.0, -1.0));
         assert!(west.x > east.x * 3.0, "{west}, {east}");
         for to in [Vec3::Z, towards(0.0, 1.0), towards(0.0, -1.0)] {
-            let night = color(0.0, to);
+            let night = color(0.0, to) + NIGHT_SKY;
             assert!(night.cmplt(color(12.0, to) * 0.01).all(), "{night} at {to}");
         }
     }

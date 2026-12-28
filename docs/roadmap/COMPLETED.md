@@ -5003,6 +5003,58 @@ clusters, for each of five ring slots.
 
 ---
 
+### M15.5 Sky and time of day
+**Status:** ✅ **Complete** (2026-12-28), in [#87](https://github.com/nstoilov99/crusty-engine/pull/87) (the light) and [#PR](https://github.com/nstoilov99/crusty-engine/pull/PR) (the picture).
+
+**Goal:** a scene has a sky, and the hour decides its light.
+
+**What changed**
+
+- **Component `Sky`,** one for a scene: the hour, how many real minutes a day takes, how
+  far the sun's path leans, air and haze. The scene's directional light stays the sun: its
+  colour and intensity are what it has high on a clear day, and the hour does the rest.
+- **The air is calculated,** after Hillaire 2020: what is left of the sunlight, what the
+  sky sends, and from that the light on what faces up and what faces down.
+- **The sky is drawn** where nothing else is, with the sun's disc, from one shader function
+  that fog and reflections can read too. Below the horizon it has the horizon's colour.
+- **The hour runs in Play,** and `--hour` sets it in headless and standalone runs.
+- **The greybox world has a sky,** and a sun with shadows.
+
+**Decisions**
+
+- **The CPU makes the small tables,** not a compute shader. It needs the light of the sun
+  and the sky anyway, so there is one version of that. They take about 11 ms, and only when
+  the air or the haze changes. The view of the sky is made on the GPU each frame.
+- **The sun fades over the last 7 degrees** above the horizon. With less, a minute of its
+  day changes the light by more than 6% where there is little air.
+- **The sun's disc is 20 times as bright** as a white surface in its light. Really it is
+  15,000 times that, which no picture here can show; this is enough to glow.
+- **The sky at night is nearly black,** as the limit of 1% of noon wants it. What stands
+  under it gets a little more light, so that it can be seen. Moon and stars are
+  *Unscheduled*.
+- **The clock's rounding is kept,** in a resource. Without it a day as long as a real one
+  would stand still at high frame rates.
+
+| Acceptance | |
+|---|---|
+| Overhead at noon blue > green > red, and the horizon brighter; near the setting sun red > green > blue; at midnight below 1% of noon | ✅ Test on the CPU's sky; the drawn one is held against it on a device and is off by at most 1.3% |
+| A minute of a day changes sunlight and ambient light by at most 6% of their most | ✅ Test, for 48 kinds of sky |
+| The floor test of M15.2 along the sun's path | ✅ Test, with a shadow where one belongs |
+| Scenes without a `Sky` are unchanged, byte for byte | ✅ No image of theirs changed |
+| Playing leaves the scene unmodified | ✅ Scenario `editor_sky` |
+| The greybox world at 12, 17, 19 and 21 o'clock | ✅ Scenarios `greybox`, `greybox_17h`, `greybox_19h`, `greybox_21h`, and `greybox_sunset` towards the sun |
+| Tier 2 on the RTX 5080: the sky's pass at most 0.3 ms | In #PR |
+
+**Blessed again:** `editor_sky`, for its sky; `greybox`, for its sky, its shadows and a sun as strong as in the other
+scenes (4 instead of 1). `main_toolbar`'s menu has the new row. The counters of every
+scenario have 1 MB more: the sky and its tables, for each of five ring slots.
+
+**Left over:** an icon of its own for a Sky (CRU-162). The committed terrain of the greybox
+world is in an older version of the mesh format, so `greybox_gen --check` fails; the
+engine reads it.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

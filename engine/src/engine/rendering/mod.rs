@@ -29,6 +29,7 @@ pub mod rendering_3d {
     pub mod vertex;
 
     pub use atmosphere::{Atmosphere, SkyLight};
+    pub use deferred::sky_pass::DrawnSky;
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
     pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws, Instance, Owner};

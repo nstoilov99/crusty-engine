@@ -1,0 +1,63 @@
+// The sky of a frame. The includer defines FRAME_SET, and SKY_ACCESS if it does more
+// than read the view. Rust uses the structs generated from these blocks (`sky_pass.rs`).
+#ifndef SKY_ACCESS
+#define SKY_ACCESS readonly
+#endif
+
+// `frame_uniforms::SKY_BINDING` and `SKY_VIEW_BINDING`.
+#define SKY_BINDING 3
+#define SKY_VIEW_BINDING 4
+
+layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
+    vec3 to_sun;
+    uint exists;          // 0: the scene has no sky, and nothing else here counts
+    vec3 above_air;       // the sun's light before the air takes some
+    float haze_scatters;  // by the kilometre at the ground, as the next ones
+    vec3 disc;            // the colour of the sun itself
+    float haze_lost;
+    vec3 night;           // what is always there
+    vec3 air_scatters;
+    vec3 ozone_absorbs;
+} sky_frame;
+
+// The sky by direction: across, how far around from the sun, half the way; up, from the
+// horizon to straight above. Both closer together at the start.
+const uvec2 SKY_VIEW = uvec2(128, 64);
+
+layout(std430, set = FRAME_SET, binding = SKY_VIEW_BINDING) SKY_ACCESS buffer SkyView {
+    vec4 colors[SKY_VIEW.x * SKY_VIEW.y];
+} sky_view;
+
+const float SKY_PI = 3.14159265359;
+
+// The horizontal part of a direction, with unit length. Any for one that has none.
+vec2 sky_side(vec3 towards) {
+    float side = length(towards.xy);
+    return side > 1e-6 ? towards.xy / side : vec2(1.0, 0.0);
+}
+
+#ifndef SKY_NO_READ
+vec3 sky_row(uvec2 at, float along) {
+    uint i = at.y * SKY_VIEW.x + at.x;
+    return mix(sky_view.colors[i].rgb, sky_view.colors[i + 1].rgb, along);
+}
+
+// The colour of the sky towards a direction of unit length, in linear light and without
+// the sun's disc. Below the horizon it is the horizon's on that side.
+vec3 sky(vec3 towards) {
+    float around = acos(clamp(dot(sky_side(towards), sky_side(sky_frame.to_sun)), -1.0, 1.0));
+    float up = asin(clamp(towards.z, 0.0, 1.0));
+    vec2 at = sqrt(vec2(around / SKY_PI, up / (SKY_PI / 2.0))) * vec2(SKY_VIEW - 1);
+    uvec2 corner = min(uvec2(at), SKY_VIEW - 2);
+    vec2 past = at - vec2(corner);
+    return mix(sky_row(corner, past.x), sky_row(corner + uvec2(0, 1), past.x), past.y);
+}
+#endif
+
+// The sun itself, to add to the sky.
+vec3 sun_disc(vec3 towards) {
+    // As good as the angle for one this small, where a cosine has few digits left.
+    float away = distance(towards, sky_frame.to_sun);
+    float share = towards.z < 0.0 ? 0.0 : smoothstep(0.0050, 0.0044, away);
+    return sky_frame.disc * share;
+}
