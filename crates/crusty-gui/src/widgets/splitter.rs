@@ -1,5 +1,5 @@
 use crate::context::{CursorIcon, Direction, Ui, UiOptions};
-use crate::math::{Color, Pos2, Rect, Vec2};
+use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 const THICKNESS: f32 = 5.0;
@@ -130,7 +130,10 @@ impl Splitter {
         } else {
             0.0
         };
-        let color = lerp_color(style.palette.stroke, style.palette.accent_active, highlight);
+        let color = style
+            .palette
+            .stroke
+            .lerp(style.palette.accent_active, highlight);
         // Idle: subtle 1px divider; hover/drag: the full grab bar lights up.
         let visual = if highlight > 0.0 {
             bar
@@ -205,9 +208,4 @@ fn pane_rects(rect: Rect, side_by_side: bool, bar: Rect) -> (Rect, Rect) {
             Rect::from_min_max(Pos2::new(rect.min.x, bar.max.y), rect.max),
         )
     }
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let l = |x: f32, y: f32| x + (y - x) * t.clamp(0.0, 1.0);
-    Color::rgba(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
 }

@@ -341,6 +341,11 @@ if let Some(selected) = editor_state.selected_entity {
 3. Entity selection
 4. Panel interaction (lowest when cursor in viewport)
 
+What floats on the picture (tools, View menu, compass) lies inside the image rect, so the camera,
+picking and the gizmo see the pointer there too. `Overlay::covers` in `viewport_crusty.rs` tells
+them it is not on the scene: a new thing on the picture goes into `Overlay`, not only into the
+drawing.
+
 ### Closing and unsaved work
 
 - **Every close goes through `game_client/src/app/unsaved.rs`:** the window's ×, File ▸ Exit,
@@ -374,6 +379,9 @@ Gotchas:
   `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one elsewhere works until the next
   swap, which gathers every document back into the incoming profile's strip (strip order, then
   strays in traversal order). Side panels stay in whichever profile tree they were docked in.
+- **Full size hides the other panels, it does not close them.** `DockState::maximized` leaves the
+  tree as it is and draws one leaf over all of it, so "is it in the tree" is not "is it on screen":
+  ask `is_tab_showing`. Opening a panel that is hidden brings the layout back. It is not saved.
 - **`focused_document` is not the dock focus.** `DockState::focused_tab` is whatever was clicked
   last, side panels included. `App::focused_document` remembers the last focused *document* and
   only changes when another document takes focus or the current one closes. Profile swaps and the
@@ -1415,7 +1423,7 @@ pub struct EntityRef {
 
 ## Debug Views (M15.1)
 
-- **Keys 2 to 9** in the editor's viewport (0 goes back), the command palette's
+- **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
   "Render: Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which

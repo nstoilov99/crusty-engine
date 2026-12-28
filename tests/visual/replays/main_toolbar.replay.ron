@@ -25,10 +25,13 @@
 
     // In play mode nothing is added or saved, and Pause and Stop work.
     (frame: 49, do: Click(widget: "toolbar/play")),
-    (frame: 54, do: Tap(key: F1)),
+    // The game has the mouse until F1: its hidden pointer clicks nothing.
+    (frame: 52, do: Click(widget: "toolbar/pause")),
+    (frame: 56, do: Tap(key: F1)),
     (frame: 57, do: AssertWidget(widget: "toolbar/add", enabled: false)),
     (frame: 57, do: AssertWidget(widget: "toolbar/save", enabled: false)),
     (frame: 57, do: AssertWidget(widget: "toolbar/play", enabled: false)),
+    (frame: 57, do: AssertWidget(widget: "toolbar/pause", enabled: true)),
     (frame: 58, do: Click(widget: "toolbar/pause")),
     (frame: 63, do: AssertWidget(widget: "toolbar/pause", enabled: false)),
     (frame: 63, do: AssertWidget(widget: "toolbar/play", enabled: true)),

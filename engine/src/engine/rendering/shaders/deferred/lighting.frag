@@ -173,7 +173,8 @@ void main() {
     vec3 radiance = lights.directional_light_color * lights.directional_light_intensity;
     vec3 Lo = reflected(N, V, L, radiance, albedo, roughness, metallic);
 
-    bool shadowed = lights.shadow_enabled > 0.5 && material.b > 0.5;
+    // The filter is most of this shader's work: not for what the sun does not light.
+    bool shadowed = lights.shadow_enabled > 0.5 && material.b > 0.5 && Lo != vec3(0.0);
     float shadow = shadowed
         ? sun_shadow(relative_pos, N, L, lights.shadow_normal_offset)
         : 1.0;

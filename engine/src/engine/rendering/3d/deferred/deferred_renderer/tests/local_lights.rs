@@ -354,6 +354,13 @@ fn clusters_lose_no_light_at_extreme_sizes() {
         };
         LocalLight::point(&light, at)
     };
+    // One of them reaches the pixel there, wherever within 1 or 2 mm a GPU's rounding
+    // puts it: they are so close together that they leave no gap.
+    let block = |at: Vec3, radius: f32| -> Vec<LocalLight> {
+        let place = |i: i32| (i - 5) as f32 * radius * 1.15;
+        let offset = |i: i32| Vec3::new(place(i % 10), place(i / 10 % 10), place(i / 100));
+        (0..1000).map(|i| point(at + offset(i), radius)).collect()
+    };
     let axis = Vec3::new(4.0, 1.0, 1.0).normalize();
     let long_cone = |radius: f32| {
         let light = SpotLight {
@@ -384,34 +391,40 @@ fn clusters_lose_no_light_at_extreme_sizes() {
         Vec3::new(50.932545, -199.72403, 0.2356547),
         Vec3::new(24.53987, -204.64848, 0.8875983),
     );
-    for (what, eye, wall, light, size) in [
+    for (what, eye, wall, lights, size) in [
         (
             "120 km away",
             &far,
             facing_x(120_000.0, 200_000.0),
-            point(Vec3::X * 119_000.0, 5000.0),
+            vec![point(Vec3::X * 119_000.0, 5000.0)],
             size,
         ),
         (
             "a border of a wide view",
             &wide_a,
             across(&wide_a, 1.0),
-            point(at_a, 0.0004),
+            block(at_a, 0.0004),
             wide,
         ),
         (
             "another border",
             &wide_b,
             across(&wide_b, 1.00001),
-            point(at_b, 0.0002),
+            block(at_b, 0.0002),
             wide,
         ),
-        ("a cone of 5 km", &near, tip, long_cone(5002.0), size),
-        ("a cone of 100 km", &near, tip, long_cone(100_000.0), size),
+        ("a cone of 5 km", &near, tip, vec![long_cone(5002.0)], size),
+        (
+            "a cone of 100 km",
+            &near,
+            tip,
+            vec![long_cone(100_000.0)],
+            size,
+        ),
     ] {
         stage.renderer.resize(size[0], size[1]).expect("resized");
         stage.target = Stage::target(&stage.gpu, size);
-        stage.local_lights = vec![light];
+        stage.local_lights = lights;
         let thing = Thing {
             entity,
             mesh: &cube,
@@ -420,14 +433,17 @@ fn clusters_lose_no_light_at_extreme_sizes() {
         };
         stage.every_light = false;
         stage.draw(&eye.view(), &[thing]);
-        let lights = [light.relative_to(eye.position)];
+        let lights = stage.local_lights.iter();
+        let lights: Vec<_> = lights
+            .map(|light| light.relative_to(eye.position))
+            .collect();
         let clusters = stage
             .last
             .as_ref()
             .and_then(|last| last.0.clusters.as_ref());
         let checked = clusters.expect("drawn").check(&stage.gpu, &lights);
         let checked = checked.expect(what);
-        assert_eq!(checked.most_lights, 1, "{what}");
+        assert!(checked.most_lights > 0, "{what}: no light in any cluster");
         assert!(checked.pixels > 0, "{what}: nothing drawn");
         let clustered = stage.hdr();
         stage.every_light = true;

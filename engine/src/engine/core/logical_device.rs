@@ -4,7 +4,7 @@ use super::device_caps::{DeviceCaps, REQUIRED};
 use std::sync::Arc;
 use vulkano::device::physical::PhysicalDevice;
 use vulkano::device::{
-    Device, DeviceCreateInfo, DeviceExtensions, Queue, QueueCreateInfo, QueueFlags,
+    Device, DeviceCreateInfo, DeviceExtensions, DeviceFeatures, Queue, QueueCreateInfo, QueueFlags,
 };
 use vulkano::swapchain::Surface;
 
@@ -60,7 +60,10 @@ pub fn create_logical_device(
                 khr_swapchain: surface.is_some(), // Required for presenting to screen
                 ..DeviceExtensions::empty()
             },
-            enabled_features: REQUIRED,
+            enabled_features: DeviceFeatures {
+                fill_mode_non_solid: cfg!(feature = "editor") && caps.fill_mode_non_solid,
+                ..REQUIRED
+            },
             ..Default::default()
         },
     )?;
