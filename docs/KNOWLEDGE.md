@@ -373,8 +373,9 @@ press for the game.
   the exit. The status bar's "N unsaved" shows that list.
 - **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread
   (cooking collision, importing models), the main thread takes over what it made, and the status
-  bar shows it. An exit waits for all jobs, and Play for the cooks. A headless run waits for a
-  job in the frame after it starts, so that it stays the same twice.
+  bar shows it. An exit waits for all jobs, and Play for the cooks. A job waits while a build
+  copies the project's files, and a build does not copy them while a job runs. A headless run
+  waits for a job in the frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
