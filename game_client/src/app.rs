@@ -229,6 +229,8 @@ pub struct SceneEditorState {
         String,
         rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState,
     >,
+    /// What the project has for a graph node to name.
+    pub graph_lists: rust_engine::engine::editor::graph_pickers::GraphLists,
     /// The Anim Preview panel's machines, keyed by `.animgraph` path
     /// (per-document layouts ticket 03). An entry lives while the panel
     /// draws it — the focused graph's — and goes when it stops.
@@ -1057,6 +1059,7 @@ impl App {
                 graph_editors: std::collections::HashMap::new(),
                 curve_editors: std::collections::HashMap::new(),
                 blend_space_editors: std::collections::HashMap::new(),
+                graph_lists: Default::default(),
                 anim_previews: std::collections::HashMap::new(),
                 node_registry,
                 anim_node_registry: std::sync::Arc::new(
@@ -4101,6 +4104,11 @@ impl App {
             let sel = &mut self.editor.scene.selection;
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
+            let graph_lists = &mut self.editor.scene.graph_lists;
+            graph_lists.refresh(&self.crusty_icons, graph_files(&asset_browser.registry));
+            for state in graph_editors.values_mut() {
+                graph_lists.give(state, &mesh_assets);
+            }
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;
@@ -4755,6 +4763,10 @@ impl App {
                                                 auto_mesh: anim_panel
                                                     .get(key)
                                                     .and_then(|p| p.mesh.as_deref()),
+                                                anim: anim_previews
+                                                    .iter()
+                                                    .find(|(k, _)| k == key)
+                                                    .map(|(_, v)| v),
                                             },
                                         ),
                                         None => {
@@ -7078,6 +7090,10 @@ impl App {
                                         auto_mesh: anim_panel
                                             .get(key)
                                             .and_then(|p| p.mesh.as_deref()),
+                                        anim: anim_previews
+                                            .iter()
+                                            .find(|(k, _)| k == key)
+                                            .map(|(_, v)| v),
                                     },
                                 ),
                                 None => dock_crusty::placeholder_panel(ui, "No graph focused"),
@@ -9126,6 +9142,27 @@ fn drive_blend_space_previews(
 #[cfg(feature = "editor")]
 fn anim_asset_paths(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
     registry_paths(registry, AssetType::Animation, Some("anim"))
+}
+
+/// Every file a graph node can name.
+#[cfg(feature = "editor")]
+fn graph_files(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
+    use rust_engine::engine::editor::graph_pickers::GraphLibrary;
+    let kinds = [
+        AssetType::Animation,
+        AssetType::AnimGraph,
+        AssetType::BlendSpace,
+        AssetType::Curve,
+        AssetType::Prefab,
+    ];
+    kinds
+        .into_iter()
+        .flat_map(|kind| registry_paths(registry, kind, None))
+        .filter(|path| {
+            path.rsplit_once('.')
+                .is_some_and(|(_, ending)| GraphLibrary::FILE_KINDS.contains(&ending))
+        })
+        .collect()
 }
 
 /// Every `.mesh` in the registry: the Preview Mesh dropdown rows and the

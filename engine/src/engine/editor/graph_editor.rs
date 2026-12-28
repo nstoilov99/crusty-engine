@@ -1661,6 +1661,13 @@ pub struct GraphEditorState {
     /// walk did not reach is absent. Kept across a refusal, so the chips do
     /// not flicker while an edit is mid-way.
     pub applied_order: BTreeMap<u64, usize>,
+    /// What the project has for a node to name, set by the host every frame.
+    #[cfg(feature = "editor")]
+    pub library: std::sync::Arc<crate::engine::editor::graph_pickers::GraphLibrary>,
+    /// The bones of the skeleton an animation graph is previewed on, set by
+    /// the host every frame. Empty until one is found.
+    #[cfg(feature = "editor")]
+    pub bones: std::sync::Arc<Vec<crate::engine::editor::graph_pickers::GraphBone>>,
 }
 
 /// A live drag on the rule peek panel (Task 41 polish): moving it by its
@@ -3335,6 +3342,10 @@ impl GraphEditorState {
             domain,
             domain_errors: report.errors,
             applied_order: report.applied_order.unwrap_or_default(),
+            #[cfg(feature = "editor")]
+            library: Default::default(),
+            #[cfg(feature = "editor")]
+            bones: Default::default(),
             ref_errors: Vec::new(),
             dirty: false,
             migrated: false,

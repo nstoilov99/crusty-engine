@@ -29,7 +29,7 @@
     (frame: 56, do: AssertNamed),
     (frame: 57, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Idle")),
     (frame: 61, do: Tap(key: KeyF)),
-    (frame: 68, do: AssertWidget(widget: "dock/graph_details/Clip", value: "anims/Idle.anim")),
+    (frame: 68, do: AssertWidget(widget: "dock/graph_details/Clip", value: "Idle")),
     (frame: 69, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/breadcrumb/locomotion_demo.animgraph"))),
     (frame: 72, do: Capture("state")),
 ])

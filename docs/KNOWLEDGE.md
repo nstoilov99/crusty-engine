@@ -670,6 +670,14 @@ pub struct EntityRef {
   pins of all nodes are at one height and a chain in one line has straight
   wires. Everything measured off a node goes through `band_y`/`node_h`.
   Zoomed out (L2) the band is not drawn and the node ends above it.
+- **A list to pick from needs the host**: `GraphLists` (`graph_pickers.rs`)
+  puts the project's files, the editor's icons and the bones of the graph's
+  skeleton on every open graph once a frame. A new text property that names a
+  file or a bone gets one arm in `Pick::of`; without a list to show (no such
+  file, no skeleton) the field is a plain text field.
+- **A canvas text measured outside `set_heavier` is too narrow**: nodes and
+  Details are drawn in the medium weight. Measure with the same setting, or the
+  text runs over its box.
 - **Cubic curve tangents are time-scaled Catmull-Rom, deliberately**:
   keyframes are not uniformly spaced in time, and the uniform form overshoots
   badly when they are not. The finite-difference form scaled by each segment's

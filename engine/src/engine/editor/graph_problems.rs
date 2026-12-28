@@ -130,10 +130,10 @@ pub(super) fn explain(error: &GraphError, docd: &DocDescriptors) -> String {
              or open the graph in a build that has it."
         ),
         GraphError::MissingCurve { path, .. } if path.is_empty() => {
-            "No curve is chosen. Type the path of a .curve file in the Curve row.".to_string()
+            "No curve is chosen. Choose one in the Curve row.".to_string()
         }
         GraphError::MissingCurve { path, .. } => {
-            format!("The curve '{path}' was not found. Check the path in the Curve row.")
+            format!("The curve '{path}' was not found. Choose another in the Curve row.")
         }
         GraphError::DanglingEdgeNode { .. } => {
             "A wire leads to a node that does not exist any more.".to_string()

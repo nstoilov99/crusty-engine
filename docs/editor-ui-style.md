@@ -67,4 +67,8 @@ rows and toolbars. There are two kinds of tint:
 Asset types map to icons in `asset_browser_crusty::type_icon_stem`, entities in
 `HierarchyPanel::entity_icon_stem`.
 
+The `node-*` icons are for the titles of graph nodes. They are drawn in white
+and grey-blue and take the tint of the node's category;
+`graph_node_look::node_icon` says which node wears which.
+
 `logo.png` is the engine's logo and not part of the set.

@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 
 use crate::animation::approach_half_life;
 use crate::context::{CursorIcon, Ui};
-use crate::math::{Color, Pos2, Vec2};
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 use crate::widgets::TextEdit;
@@ -51,6 +51,7 @@ pub struct DragValue<'a> {
     fill: Option<Color>,
     caps_step: Option<f32>,
     axis: Option<(String, Color)>,
+    inert_end: f32,
 }
 
 impl<'a> DragValue<'a> {
@@ -68,7 +69,15 @@ impl<'a> DragValue<'a> {
             fill: None,
             caps_step: None,
             axis: None,
+            inert_end: 0.0,
         }
+    }
+
+    /// Room at the right end that belongs to a button of the caller, drawn
+    /// over the field: a press there is not a press on the field.
+    pub fn inert_end(mut self, w: f32) -> Self {
+        self.inert_end = w;
+        self
     }
 
     /// Transform-style axis marking: a 3px color inset edge plus a tinted
@@ -173,7 +182,11 @@ impl<'a> DragValue<'a> {
             let out = TextEdit::new(&mut edit.text)
                 .width(width)
                 .height(height)
-                .fill(self.fill.unwrap_or(style.palette.active))
+                .fill(self.fill.unwrap_or(if style.slot_fields {
+                    style.palette.input
+                } else {
+                    style.palette.active
+                }))
                 .request_focus(edit.just_opened)
                 .show_full(ui);
             edit.just_opened = false;
@@ -222,7 +235,9 @@ impl<'a> DragValue<'a> {
             }
         }
 
-        let hovered = ui.contains_pointer(rect) && !over_minus && !over_plus;
+        let mut live = rect;
+        live.max.x -= self.inert_end;
+        let hovered = ui.contains_pointer(live) && !over_minus && !over_plus;
 
         if pointer_pressed && hovered {
             ui.ctx_mut().memory.active_widget = Some(id);
@@ -316,6 +331,35 @@ impl<'a> DragValue<'a> {
         );
         let hover_anim = mem.hover_anim;
         let press_anim = mem.press_anim;
+
+        if style.slot_fields {
+            super::paint_slot(ui, rect, self.fill, hover_anim, focused || pressed);
+            let number = format!(
+                "{}{}",
+                self.prefix,
+                format_value(*self.value, min_dec, max_dec, "")
+            );
+            paint_slot_value(
+                ui,
+                rect,
+                &number,
+                self.suffix.trim(),
+                self.axis.as_ref().map(|(_, color)| *color),
+                self.inert_end,
+            );
+            if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
+                node.value = Some(format!("{number}{}", self.suffix));
+            }
+            return Response {
+                id,
+                rect,
+                hovered,
+                pressed,
+                clicked,
+                hover_anim,
+                press_anim,
+            };
+        }
 
         let fill = self.fill.unwrap_or(style.palette.input);
         let stroke = if focused {
@@ -450,6 +494,67 @@ impl<'a> DragValue<'a> {
             press_anim,
         }
     }
+}
+
+/// The value of a number drawn as a slot: at the left with its unit in grey
+/// behind it, and "‹ ›" at the right end, which says that it can be dragged. A
+/// field of a vector has the color of its axis at the left instead, and the
+/// number in the middle.
+fn paint_slot_value(
+    ui: &mut Ui,
+    rect: Rect,
+    number: &str,
+    unit: &str,
+    axis: Option<Color>,
+    inert_end: f32,
+) {
+    let style = ui.style();
+    let font = style.fonts.body;
+    let p = &style.palette;
+    let size = ui.text_mut().measure(number, font, None);
+    let mid = rect.center().y;
+    let mut x = rect.min.x + font * 0.5;
+    if let Some(color) = axis {
+        let r = style.rounding.widget;
+        let strip = Rect::from_min_size(rect.min, Vec2::new(font * 0.25, rect.height()));
+        let rounding = crate::math::Rounding {
+            ne: 0.0,
+            se: 0.0,
+            ..r
+        };
+        ui.painter().rect_filled(strip, rounding, color);
+        x = strip.max.x + (rect.max.x - inert_end - strip.max.x - size.x).max(0.0) * 0.5;
+    }
+    ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
+    ui.painter()
+        .text(Pos2::new(x, mid - size.y * 0.5), number, font, p.text, None);
+    let mut end = x + size.x;
+    if !unit.is_empty() {
+        let small = font * 0.92;
+        let unit_size = ui.text_mut().measure(unit, small, None);
+        let pos = Pos2::new(end + font * 0.25, mid - unit_size.y * 0.5);
+        ui.painter().text(pos, unit, small, p.text_secondary, None);
+        end = pos.x + unit_size.x;
+    }
+    // The sign gives way to a long value.
+    let half = font * 0.22;
+    let sign = rect.max.x - inert_end - font * 0.45;
+    if axis.is_none() && sign - half * 5.0 > end {
+        for (x, toward) in [
+            (sign - half * 3.6, super::ChevronDirection::Left),
+            (sign - half * 0.5, super::ChevronDirection::Right),
+        ] {
+            super::paint_chevron(
+                &mut ui.ctx_mut().paint,
+                Pos2::new(x, mid),
+                half,
+                font * 0.1,
+                toward,
+                p.text_disabled,
+            );
+        }
+    }
+    ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
 // Fewest decimals in [min, max] that round-trips the value, else max

@@ -14,32 +14,48 @@
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
-use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 
+use super::anim_preview::AnimPreview;
 use super::blend_space_preview::stem;
+use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
-    alias_name, pin_type_label, prop_display, DetailsRename, GraphDomain, GraphEditorState,
+    alias_name, pin_type_label, prop_display, variable_use_nodes, DetailsRename, GraphDomain,
+    GraphEditorState,
 };
 use super::graph_editor_crusty::{
-    anim_state_name, config_rows, inline_widget, node_doc, variables_panel, DocResolvers,
-    InlineKind,
+    anim_state_name, config_rows, inline_widget, is_changed, node_doc, shown_label, start_values,
+    variables_panel, DocResolvers, InlineKind, PendingField,
 };
-use super::graph_problems::problems;
+use super::graph_node_look::node_icon;
+use super::graph_problems::{problems, Problem};
+use super::icons::paint_icon;
+use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
+use crate::engine::animation::graph::machine::ParamValue;
 use crate::engine::animation::graph::plan::{
     ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
 };
+use crate::engine::animation::graph::{ANIM_CATEGORY, ANIM_FLOW_DOMAIN};
 use crate::engine::node_graph::{
-    CurveResolver, DocDescriptors, GraphResolver, NodeInst, NodeRegistry, PinType,
+    CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry, PinType,
+    REROUTE_TYPE_ID,
 };
 
 /// Label column of a Details row, at UI scale 1.
-const DETAILS_LABEL_W: f32 = 84.0;
+const DETAILS_LABEL_W: f32 = 92.0;
 /// The row pitch the label column is scaled against.
 const BASE_ROW_H: f32 = 22.0;
+/// The icon at the top of the panel, on its tile, at UI scale 1.
+const TILE: f32 = 32.0;
+const TILE_ICON: f32 = 18.0;
+/// The icon in front of a row, at UI scale 1.
+const ROW_ICON: f32 = 14.0;
+/// The bone figure, at UI scale 1.
+const FIGURE_H: f32 = 168.0;
 
 pub struct GraphDetailsPanelCtx<'a> {
     pub state: &'a mut GraphEditorState,
@@ -54,6 +70,8 @@ pub struct GraphDetailsPanelCtx<'a> {
     /// The mesh the Preview panel auto-picked for this graph, when the
     /// document names none — spelled in the dropdown as "(auto) name".
     pub auto_mesh: Option<&'a str>,
+    /// The graph as it plays now, for the values its parameters have.
+    pub anim: Option<&'a AnimPreview>,
 }
 
 pub struct GraphVariablesPanelCtx<'a> {
@@ -94,6 +112,7 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
         curves,
         mesh_assets,
         auto_mesh,
+        anim,
     } = ctx;
     if !ui.ctx().input.pointer_down {
         state.flush_prop_edit(registry);
@@ -103,6 +122,21 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     // Salted by document: a field focused here must not carry its focus to
     // the same-numbered node of the next graph that takes the document focus.
     let root = Id::new(("graph_details_dock", state.path.as_str()));
+    let ctx = BodyCtx {
+        registry,
+        resolvers: DocResolvers {
+            graphs: resolver,
+            curves,
+        },
+        mesh_assets,
+        auto_mesh,
+        anim,
+        root,
+    };
+    // The node to show on the canvas, when a row that names one is clicked.
+    let mut locate = None;
+    let weight = ui.text_mut().set_heavier(true);
+    ui.ctx_mut().style.slot_fields = true;
     ui.run_at(
         rect,
         Direction::TopDown,
@@ -114,209 +148,212 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
         |ui| {
             let h = ui.available().height();
             ScrollArea::new(h).inset(0.0).show(ui, |ui| {
-                let selected: Vec<u64> = state.selection.iter().copied().collect();
+                let selected: Vec<u64> = state
+                    .selection
+                    .iter()
+                    .copied()
+                    // An id the document no longer has shows nothing.
+                    .filter(|id| state.doc.node(*id).is_some())
+                    .collect();
                 match selected.as_slice() {
                     // No node selected: the strip's selected variable is the
                     // next most specific thing the user has pointed at.
                     [] => match state.vars.selected.clone() {
                         Some(slug) if state.doc.variable(&slug).is_some() => {
-                            variable_body(ui, state, &slug, &st)
+                            variable_body(ui, state, &ctx, &slug, &st, &mut locate)
                         }
-                        _ => summary_body(ui, state, &st),
+                        _ => summary_body(ui, state, &ctx, &st, &mut locate),
                     },
-                    [id] => match state.doc.node(*id).cloned() {
-                        Some(n) => {
-                            let ctx = NodeBodyCtx {
-                                registry,
-                                resolver,
-                                curves,
-                                mesh_assets,
-                                auto_mesh,
-                            };
-                            node_body(ui, state, &ctx, &n, root, &st)
+                    [id] => {
+                        if let Some(n) = state.doc.node(*id).cloned() {
+                            node_body(ui, state, &ctx, &n, &st, &mut locate)
                         }
-                        // A selected id the document no longer has (an edge
-                        // selection, a stale id): the document is still the
-                        // honest thing to show.
-                        None => summary_body(ui, state, &st),
-                    },
+                    }
                     many => {
-                        header(ui, &format!("{} nodes selected", many.len()), None, &st);
-                        caption(ui, "Select one node to edit its properties.", &st);
+                        let title = format!("{} nodes", many.len());
+                        let icon = state.library.icon("select");
+                        header(ui, icon, &neutral_tone(), &title, Some("Selected"), &st);
+                        node_list(ui, state, &ctx, "Nodes", many, &st, &mut locate);
                     }
                 }
             });
         },
     );
+    ui.text_mut().set_heavier(weight);
+    ui.ctx_mut().style = st;
+    if locate.is_some() {
+        state.locate_request = locate;
+    }
 }
 
-/// Nothing selected: what the document is, in a glance.
-fn summary_body(ui: &mut Ui, state: &GraphEditorState, st: &Style) {
-    let name = state
-        .path
-        .rsplit('/')
-        .next()
-        .unwrap_or(state.path.as_str())
-        .to_string();
-    header(ui, &name, Some(domain_label(state.domain)), st);
-    read_row(ui, "File", &state.path, st, st.palette.text_mono);
-    read_row(
-        ui,
-        "Nodes",
-        &state.doc.nodes.len().to_string(),
-        st,
-        st.palette.text,
-    );
-    read_row(
-        ui,
-        "Variables",
-        &state.doc.variables.len().to_string(),
-        st,
-        st.palette.text,
-    );
-    let errors = state.errors.len()
-        + state.ref_errors.len()
-        + state.domain_errors.iter().filter(|e| !e.warning).count();
-    let err_col = if errors > 0 {
-        Palette::invariant_status().error
-    } else {
-        st.palette.text
+/// The read-only inputs the bodies draw against.
+struct BodyCtx<'a> {
+    registry: &'a NodeRegistry,
+    resolvers: DocResolvers<'a>,
+    mesh_assets: &'a [String],
+    auto_mesh: Option<&'a str>,
+    anim: Option<&'a AnimPreview>,
+    root: Id,
+}
+
+impl BodyCtx<'_> {
+    fn problems(&self, state: &GraphEditorState) -> Vec<Problem> {
+        problems(state, &self.resolvers.bind(&state.doc, self.registry))
+    }
+
+    fn link(&self, state: &GraphEditorState, node: u64) -> NodeLink {
+        let docd = self.resolvers.bind(&state.doc, self.registry);
+        NodeLink::to(state, self.registry, &docd, node)
+    }
+}
+
+/// A section that names nodes, each once.
+fn node_list(
+    ui: &mut Ui,
+    state: &GraphEditorState,
+    ctx: &BodyCtx,
+    title: &str,
+    nodes: &[u64],
+    st: &Style,
+    locate: &mut Option<u64>,
+) {
+    section(ui, title, st);
+    for &node in nodes {
+        let id = ctx.root.with(("graph_details_node", node));
+        ctx.link(state, node).show(ui, id, "", None, st, locate);
+    }
+}
+
+/// Nothing selected: what the document is, and what is wrong with it.
+fn summary_body(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    ctx: &BodyCtx,
+    st: &Style,
+    locate: &mut Option<u64>,
+) {
+    let (icon, tone) = match state.domain {
+        GraphDomain::Script => ("script", node_tone("Flow", None)),
+        _ => ("anim-graph", node_tone(ANIM_CATEGORY, None)),
     };
-    read_row(ui, "Errors", &errors.to_string(), st, err_col);
-    caption(ui, "Select a node to edit its properties.", st);
+    let icon = state.library.icon(icon);
+    let name = stem(&state.path);
+    header(ui, icon, &tone, &name, Some(domain_label(state.domain)), st);
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    let size = format!(
+        "{} \u{b7} {}",
+        count(state.doc.nodes.len(), "node"),
+        count(state.doc.variables.len(), "variable"),
+    );
+    paragraph(ui, &size, st.palette.text_secondary, st);
+
+    let found = ctx.problems(state);
+    section(ui, "Problems", st);
+    if found.is_empty() {
+        caption(ui, "None. This graph is ready to run.", st);
+    }
+    for (i, mut p) in found.into_iter().enumerate() {
+        if let Some(node) = p.node {
+            p.text = format!("{}: {}", ctx.link(state, node).name, p.text);
+        }
+        let id = ctx.root.with(("graph_details_problem", i));
+        let go = p.node.is_some().then_some((id, &mut *locate));
+        problem_row(ui, state, &p, go, st);
+    }
+    let entry = |n: &NodeInst| n.type_id == ANIM_ENTRY_TYPE_ID;
+    if state.doc.nodes.iter().any(entry) {
+        preview_section(ui, state, ctx, st);
+    }
 }
 
 /// The strip's selected variable, read back as a declaration. Read-only on
 /// purpose: its editor is the Variables panel's footer, and a third rename
 /// surface would be one more thing to keep from fighting.
-fn variable_body(ui: &mut Ui, state: &GraphEditorState, slug: &str, st: &Style) {
+fn variable_body(
+    ui: &mut Ui,
+    state: &GraphEditorState,
+    ctx: &BodyCtx,
+    slug: &str,
+    st: &Style,
+    locate: &mut Option<u64>,
+) {
     let Some(decl) = state.doc.variable(slug) else {
         return;
     };
-    header(ui, &decl.label, Some("Variable"), st);
-    read_row(ui, "Slug", &decl.slug, st, st.palette.text_mono);
-    read_row(
+    let icon = state.library.icon("node-variable");
+    let kind = format!("Variable \u{b7} {}", pin_type_label(&decl.ty));
+    header(
         ui,
-        "Type",
-        &pin_type_label(&decl.ty),
+        icon,
+        &node_tone("Data", None),
+        &decl.label,
+        Some(&kind),
         st,
-        st.palette.text_mono,
     );
+    section(ui, "Value", st);
     let default = decl
         .default
         .as_ref()
         .map(prop_display)
         .unwrap_or_else(|| "\u{2014}".to_string());
     read_row(ui, "Default", &default, st, st.palette.text_mono);
+    value_now(ui, ctx.anim, slug, st);
     if let Some(group) = &decl.group {
-        read_row(ui, "Group", group, st, st.palette.text_mono);
+        read_row(ui, "Group", group, st, st.palette.text);
     }
-    let uses = state.variable_usage_count(slug);
-    read_row(ui, "Uses", &uses.to_string(), st, st.palette.text);
-    caption(ui, "Edit the declaration in the Variables panel.", st);
+    if decl.slug != decl.label {
+        read_row(ui, "Saved as", &decl.slug, st, st.palette.text_mono);
+    }
+    let mut uses = variable_use_nodes(&state.doc, slug);
+    uses.dedup();
+    if uses.is_empty() {
+        section(ui, "Used by", st);
+        caption(ui, "No node uses it.", st);
+    } else {
+        node_list(ui, state, ctx, "Used by", &uses, st, locate);
+    }
 }
 
-/// The read-only inputs `node_body` draws against.
-struct NodeBodyCtx<'a> {
-    registry: &'a NodeRegistry,
-    resolver: &'a dyn GraphResolver,
-    curves: &'a dyn CurveResolver,
-    mesh_assets: &'a [String],
-    auto_mesh: Option<&'a str>,
-}
-
-/// One node: its identity, then its config rows — the same rows, in the
-/// same order, with the same widgets, as the band on the node itself.
+/// One node: what it is and what it does, its values in groups, and what it
+/// is connected to. The values are the same rows, with the same widgets, as
+/// on the node itself, plus those the node leaves out.
 fn node_body(
     ui: &mut Ui,
     state: &mut GraphEditorState,
-    ctx: &NodeBodyCtx,
+    ctx: &BodyCtx,
     n: &NodeInst,
-    root: Id,
     st: &Style,
+    locate: &mut Option<u64>,
 ) {
-    let NodeBodyCtx {
-        registry,
-        resolver,
-        curves,
-        mesh_assets,
-        auto_mesh,
-    } = *ctx;
-    let resolvers = DocResolvers {
-        graphs: resolver,
-        curves,
+    let registry = ctx.registry;
+    let (title, kind, (icon, tone)) = {
+        let docd = ctx.resolvers.bind(&state.doc, registry);
+        let (title, kind) = node_identity(state, registry, n, &docd);
+        (title, kind, look_of(state, &docd, n))
     };
-    let (title, tag) = {
-        let docd = resolvers.bind(&state.doc, registry);
-        node_identity(state, registry, n, &docd)
-    };
-    // The type only when the title is not already it.
-    header(ui, &title, Some(tag.as_str()).filter(|t| *t != title), st);
-    if let Some(doc) = node_doc(registry, &resolvers, state, n.id) {
+    // The kind only when the title is not already it.
+    let kind = Some(kind.as_str()).filter(|k| *k != title);
+    header(ui, icon, &tone, &title, kind, st);
+    if let Some(doc) = node_doc(registry, &ctx.resolvers, state, n.id) {
         paragraph(ui, &doc, st.palette.text_secondary, st);
     }
-    let found = problems(state, &resolvers.bind(&state.doc, registry));
-    let status = Palette::invariant_status();
-    for p in found.iter().filter(|p| p.node == Some(n.id)) {
-        let tone = if p.warning {
-            status.warning
-        } else {
-            status.error
-        };
-        paragraph(ui, &p.text, tone, st);
+    for p in ctx.problems(state).iter().filter(|p| p.node == Some(n.id)) {
+        problem_row(ui, state, p, None, st);
     }
-    let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-    let label_w = DETAILS_LABEL_W * s;
+    bone_figure(ui, state, n, &tone, st);
     // The ENTRY node carries the document's preview mesh (ticket 03): the
     // one row the Preview panel is configured from, so it lives where the
     // rest of the document's identity does rather than on the canvas band.
+    // The inline State Machine (Task 41.7 D6) shows the same row as a second
+    // access point. A nested State Machine previews with its own file's mesh.
     if n.type_id == ANIM_ENTRY_TYPE_ID {
-        let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
-        row_label(ui, row, "Preview Mesh", st);
-        let cell = Rect::from_min_max(Pos2::new(row.min.x + label_w, row.min.y), row.max);
-        preview_mesh_row(
-            ui,
-            state,
-            registry,
-            cell,
-            root,
-            s,
-            mesh_assets,
-            auto_mesh,
-            st,
-        );
-        caption(
-            ui,
-            "Empty picks a mesh whose bones cover the graph's clips.",
-            st,
-        );
-        return;
-    }
-    // The inline State Machine (Task 41.7 D6) is the machine canvas's front
-    // door, so it says so and mirrors the ENTRY node's preview mesh as a
-    // second access point — the same property, edited on ENTRY. A nested
-    // State Machine previews with its own file's mesh, so it shows neither.
-    if state.is_inline_machine(n.id) {
-        read_row(ui, "Machine", "inline", st, st.palette.text_mono);
-        let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
-        row_label(ui, row, "Preview Mesh", st);
-        let cell = Rect::from_min_max(Pos2::new(row.min.x + label_w, row.min.y), row.max);
-        preview_mesh_row(
-            ui,
-            state,
-            registry,
-            cell,
-            root,
-            s,
-            mesh_assets,
-            auto_mesh,
-            st,
-        );
-        caption(
-            ui,
-            "Double-click the node (or PageDown) to enter the machine.",
-            st,
-        );
+        preview_section(ui, state, ctx, st);
+    } else if state.is_inline_machine(n.id) {
+        caption(ui, "Double-click the node to see its states.", st);
+        preview_section(ui, state, ctx, st);
     }
     // A state's or alias's Name: the only title the animation library
     // spells back to the user, so it gets a row (spec: Name / Clip / …).
@@ -324,81 +361,310 @@ fn node_body(
         n.type_id.as_str(),
         ANIM_STATE_TYPE_ID | ANIM_STATE_ALIAS_TYPE_ID
     ) {
-        let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
-        row_label(ui, row, "Name", st);
-        let cell = Rect::from_min_max(Pos2::new(row.min.x + label_w, row.min.y), row.max);
-        name_row(ui, state, registry, n, cell, root);
+        let cell = labelled_row(ui, "Name", st);
+        name_row(ui, state, registry, n, cell, ctx.root);
     }
     if n.type_id == ANIM_TRANSITION_TYPE_ID {
-        let rule = state
-            .doc
-            .regions
-            .get(&n.id)
-            .map(|r| r.nodes.len())
-            .unwrap_or(0);
+        let rule = state.doc.regions.get(&n.id).map_or(0, |r| r.nodes.len());
         let text = match rule {
             0 => "empty \u{2014} always taken".to_string(),
             1 => "1 node".to_string(),
             k => format!("{k} nodes"),
         };
-        read_row(ui, "Rule", &text, st, st.palette.text_mono);
+        read_row(ui, "Rule", &text, st, st.palette.text);
     }
     // Rows are owned copies: the descriptor binding borrows the document,
     // and the widgets below need it mutably.
-    let (rows, inputs) = {
-        let docd = resolvers.bind(&state.doc, registry);
-        (config_rows(n, &docd), input_rows(state, &docd, n))
+    let groups = {
+        let docd = ctx.resolvers.bind(&state.doc, registry);
+        value_groups(state, &docd, n)
     };
-    if rows.is_empty() && inputs.is_empty() && n.type_id != ANIM_TRANSITION_TYPE_ID {
+    let links = connections(state, ctx, n);
+    if groups.is_empty() && links.is_empty() && n.type_id != ANIM_ENTRY_TYPE_ID {
         caption(ui, "This node has no values to set.", st);
+    }
+    for (title, rows) in groups {
+        section(ui, title, st);
+        for (key, label, row) in rows {
+            value_row(ui, state, ctx, n, &key, &label, &row, st);
+        }
+    }
+    if !links.is_empty() {
+        section(ui, "Connections", st);
+        for (i, (label, arrow, link)) in links.iter().enumerate() {
+            let id = ctx.root.with(("graph_details_link", n.id, i));
+            link.show(ui, id, label, Some(arrow), st, locate);
+        }
+    }
+}
+
+/// The skeleton with the bones this node moves in the color of its kind.
+fn bone_figure(ui: &mut Ui, state: &GraphEditorState, n: &NodeInst, tone: &NodeTone, st: &Style) {
+    let Some(moved) = moved_bones(n, &state.bones).filter(|m| !m.is_empty()) else {
         return;
+    };
+    let s = ui_scale(st);
+    let rect = ui.allocate(Vec2::new(ui.available().width(), FIGURE_H * s));
+    let small = st.fonts.small;
+    let mut p = ui.painter();
+    p.rect_filled(rect, 6.0 * s, st.palette.input);
+    let foot = 22.0 * s;
+    let room = Rect::from_min_max(
+        Pos2::new(rect.min.x + 10.0 * s, rect.min.y + 10.0 * s),
+        Pos2::new(rect.max.x - 10.0 * s, rect.max.y - foot),
+    );
+    paint_figure(
+        &mut p,
+        room,
+        &state.bones,
+        &moved,
+        tone.line,
+        st.palette.stroke,
+    );
+    let count = moved.iter().filter(|m| **m).count();
+    p.text(
+        Pos2::new(rect.min.x + 10.0 * s, rect.max.y - foot + 3.0 * s),
+        &format!("{count} of {} bones", moved.len()),
+        small,
+        st.palette.text_secondary,
+        None,
+    );
+}
+
+/// The mesh the Preview panel shows the graph on.
+fn preview_section(ui: &mut Ui, state: &mut GraphEditorState, ctx: &BodyCtx, st: &Style) {
+    section(ui, "Preview", st);
+    let cell = labelled_row(ui, "Preview Mesh", st);
+    preview_mesh_row(
+        ui,
+        state,
+        ctx.registry,
+        cell,
+        ctx.root,
+        ui_scale(st),
+        ctx.mesh_assets,
+        ctx.auto_mesh,
+        st,
+    );
+}
+
+/// The heading a property is under.
+fn group_of(key: &str) -> &'static str {
+    use crate::engine::animation::graph::plan::{
+        CLIP_NAME_PROP, CLIP_PROP, DURATION_PROP, GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_X_PROP,
+        IK_AXIS_Y_PROP, IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP,
+        IK_PELVIS_PROP, IK_SOLVER_PROP, IK_WEIGHT_PARAM_PROP, PRIORITY_PROP, SLOT_FADE_IN_PROP,
+        SLOT_FADE_OUT_PROP, SLOT_TRIGGER_PROP, SPACE_PROP, SPEED_PROP,
+    };
+    use crate::engine::animation::graph::{
+        ALIAS_GLOBAL_PROP, LAYER_INCLUDE_ROOT_PROP, LAYER_WEIGHT_PARAM_PROP, MASK_BONES_PROP,
+    };
+    use crate::engine::node_graph::EVENT_PAYLOAD_PREFIX;
+    #[allow(unreachable_patterns)] // Some of these are one name in two nodes.
+    match key {
+        IK_BONES_PROP | MASK_BONES_PROP | LAYER_INCLUDE_ROOT_PROP | IK_SOLVER_PROP => {
+            "Part of the body"
+        }
+        IK_WEIGHT_PARAM_PROP | LAYER_WEIGHT_PARAM_PROP => "Strength",
+        CLIP_PROP | CLIP_NAME_PROP | SPACE_PROP | GRAPH_PROP | SPEED_PROP => "Animation",
+        SLOT_TRIGGER_PROP | SLOT_FADE_IN_PROP | SLOT_FADE_OUT_PROP | DURATION_PROP
+        | PRIORITY_PROP => "Timing",
+        IK_AXIS_X_PROP | IK_AXIS_Y_PROP | IK_AXIS_Z_PROP | IK_MAX_ANGLE_PROP => "Direction",
+        IK_FOOT_PROP | IK_ANKLE_OFFSET_PROP | IK_PELVIS_PROP => "Foot",
+        ALIAS_GLOBAL_PROP => "States",
+        _ if key.starts_with(super::graph_editor_crusty::ALIAS_STATE_ROW_PREFIX) => "States",
+        _ if key.starts_with(EVENT_PAYLOAD_PREFIX) => "Fields",
+        _ => "Settings",
     }
-    let mut values = rows;
-    let mut wired = Vec::new();
-    for (key, label, input) in inputs {
-        match input {
-            InputRow::Value(kind) => values.push((key, label, kind)),
-            InputRow::Wired(from) => wired.push((label, from)),
+}
+
+/// A heading and its rows: `(key, label, row)`.
+type Group = (&'static str, Vec<(String, String, InputRow)>);
+
+/// The properties of a node under their headings, then its free inputs.
+fn value_groups(state: &GraphEditorState, docd: &DocDescriptors, n: &NodeInst) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    let mut add = |title, row| match groups.iter_mut().find(|(t, _)| *t == title) {
+        Some((_, rows)) => rows.push(row),
+        None => groups.push((title, vec![row])),
+    };
+    let start = start_values(n, docd);
+    for (key, label, kind) in config_rows(n, docd) {
+        let changed = is_changed(n, &start, &key, &kind);
+        add(group_of(&key), (key, label, InputRow::Value(kind, changed)));
+    }
+    for row in input_rows(state, docd, n) {
+        add("Inputs", row);
+    }
+    groups
+}
+
+#[allow(clippy::too_many_arguments)]
+fn value_row(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    ctx: &BodyCtx,
+    n: &NodeInst,
+    key: &str,
+    label: &str,
+    row: &InputRow,
+    st: &Style,
+) {
+    let (kind, changed) = match row {
+        InputRow::Value(kind, changed) => (kind, *changed),
+        InputRow::Fixed(text) => {
+            return read_row(ui, label, text, st, st.palette.text_disabled);
+        }
+    };
+    let cell = labelled_row(ui, label, st);
+    match kind {
+        _ if kind.editable() => {
+            let id = ctx.root.with(("graph_details_inline", n.id, key));
+            let field = PendingField {
+                slug: key.to_string(),
+                cell,
+                kind: kind.clone(),
+                changed,
+            };
+            // The row's label names its value: `dock/graph_details/Weight`.
+            ui.named_field(label, |ui| {
+                inline_widget(ui, state, ctx.registry, n.id, &field, 1.0, id)
+            });
+        }
+        InlineKind::Chip(text) => plain_value(ui, cell, text, st, st.palette.text_secondary),
+        InlineKind::Raw(text) => {
+            plain_value(ui, cell, text, st, Palette::invariant_status().warning)
+        }
+        InlineKind::Color(c) => {
+            let hex = format!("{:02X}{:02X}{:02X}", chan(c[0]), chan(c[1]), chan(c[2]));
+            plain_value(ui, cell, &hex, st, st.palette.text_mono);
+        }
+        _ => {}
+    }
+    if let InlineKind::Choice { value, .. } = kind {
+        value_now(ui, ctx.anim, value, st);
+    }
+}
+
+/// What the variable `slug` is at this moment, while the graph plays.
+fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
+    let Some(param) = anim.and_then(|a| a.params.iter().find(|p| p.slug == slug)) else {
+        return;
+    };
+    let v = match param.value {
+        ParamValue::Float(v) => v,
+        ParamValue::Bool(on) | ParamValue::Trigger(on) => {
+            let text = if on { "yes" } else { "no" };
+            return read_row(ui, "Value now", text, st, st.palette.text);
+        }
+    };
+    let s = ui_scale(st);
+    let cell = labelled_row(ui, "Value now", st);
+    let (lo, hi) = param.range;
+    let part = ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
+    let number_w = 44.0 * s;
+    let bar = Rect::from_min_size(
+        Pos2::new(cell.min.x, cell.center().y - 2.0 * s),
+        Vec2::new((cell.width() - number_w).max(0.0), 4.0 * s),
+    );
+    let mut p = ui.painter();
+    p.rect_filled(bar, 2.0 * s, st.palette.input);
+    if part > 0.0 {
+        let full = Rect::from_min_size(bar.min, Vec2::new(bar.width() * part, bar.height()));
+        p.rect_filled(full, 2.0 * s, st.palette.accent_active);
+    }
+    let text = format!("{v:.2}");
+    let px = st.fonts.body;
+    let w = p.measure_text(&text, px, None).x;
+    let at = Pos2::new(cell.max.x - w, cell.center().y - px * 0.62);
+    p.text(at, &text, px, st.palette.text, None);
+}
+
+/// Every wire of a node: `(label of the pin, arrow, the node at the other end)`.
+fn connections(
+    state: &GraphEditorState,
+    ctx: &BodyCtx,
+    n: &NodeInst,
+) -> Vec<(String, &'static str, NodeLink)> {
+    let docd = ctx.resolvers.bind(&state.doc, ctx.registry);
+    let Some(desc) = docd.descriptor(n.id) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (pins, output) in [(&desc.inputs, false), (&desc.outputs, true)] {
+        for pin in pins {
+            // A step in the order of things: what comes before, what after.
+            let step = matches!(&pin.ty, PinType::Domain(d) if d == ANIM_FLOW_DOMAIN);
+            let mut label = match shown_label(&pin.label, &pin.ty) {
+                "" if output => "Then",
+                "" => "After",
+                _ if step && output => "To",
+                _ if step => "From",
+                label => label,
+            }
+            .to_string();
+            for end in ends_of(&state.doc, n.id, &pin.slug, output) {
+                let link = NodeLink::to(state, ctx.registry, &docd, end);
+                let arrow = if output { "\u{2192}" } else { "\u{2190}" };
+                // Several wires of one pin are under one label.
+                out.push((std::mem::take(&mut label), arrow, link));
+            }
         }
     }
-    for (key, label, kind) in values {
-        let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
-        row_label(ui, row, &label, st);
-        let cell = Rect::from_min_max(Pos2::new(row.min.x + label_w, row.min.y), row.max);
-        match &kind {
-            _ if kind.editable() => {
-                let id = root.with(("graph_details_inline", n.id, key.as_str()));
-                // The row's label names its value: `dock/graph_details/Weight`.
-                ui.named_field(&label, |ui| {
-                    inline_widget(ui, state, registry, n.id, &key, cell, &kind, 1.0, id)
-                });
-            }
-            InlineKind::Chip(text) => mono_value(ui, cell, text, st, st.palette.text_secondary),
-            InlineKind::Raw(text) => {
-                mono_value(ui, cell, text, st, Palette::invariant_status().warning)
-            }
-            InlineKind::Color(c) => {
-                let hex = format!("{:02X}{:02X}{:02X}", chan(c[0]), chan(c[1]), chan(c[2]));
-                mono_value(ui, cell, &hex, st, st.palette.text_mono);
-            }
-            _ => {}
+    out
+}
+
+/// The nodes a pin is wired to. A reroute is only a bend in the wire: what
+/// lies behind it counts, unless nothing does.
+fn ends_of(doc: &GraphDoc, node: u64, pin: &str, output: bool) -> Vec<u64> {
+    let next = |node: u64, pin: Option<&str>| -> Vec<u64> {
+        let edges = doc.edges.iter();
+        edges
+            .filter_map(|e| {
+                let (near, near_pin, far) = match output {
+                    true => (e.from_node, &e.from_pin, e.to_node),
+                    false => (e.to_node, &e.to_pin, e.from_node),
+                };
+                (near == node && pin.is_none_or(|p| p == near_pin)).then_some(far)
+            })
+            .collect()
+    };
+    let mut ends = Vec::new();
+    let mut open = next(node, Some(pin));
+    open.reverse();
+    // A file could wire reroutes in a ring.
+    let mut left = doc.edges.len();
+    while let Some(at) = open.pop() {
+        let bend = doc.node(at).is_some_and(|n| n.type_id == REROUTE_TYPE_ID);
+        let behind = if bend { next(at, None) } else { Vec::new() };
+        if behind.is_empty() || left == 0 {
+            ends.push(at);
+            continue;
         }
+        left -= 1;
+        open.extend(behind.into_iter().rev());
     }
-    // An input with a wire has no value of its own: the row says who sets it.
-    for (label, from) in wired {
-        read_row(ui, &label, &from, st, st.palette.text_disabled);
-    }
+    ends
+}
+
+/// A row with its label drawn; the rest of it, for the value.
+fn labelled_row(ui: &mut Ui, label: &str, st: &Style) -> Rect {
+    let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
+    row_label(ui, row, label, st);
+    let x = row.min.x + DETAILS_LABEL_W * ui_scale(st);
+    Rect::from_min_max(Pos2::new(x, row.min.y), row.max)
 }
 
 /// What sets an input of a node.
 enum InputRow {
-    /// Its own constant.
-    Value(InlineKind),
-    /// A wire: `from <node>`; or nothing, for an input that takes only a wire.
-    Wired(String),
+    /// Its own constant, and whether it is another than on a new node.
+    Value(InlineKind, bool),
+    /// No value of its own: what stands in its place.
+    Fixed(String),
 }
 
-/// The node's data inputs as Details rows: `(slug, label, row)`.
+/// The node's data inputs without a wire, as Details rows:
+/// `(slug, label, row)`. One with a wire is under Connections.
 fn input_rows(
     state: &GraphEditorState,
     docd: &DocDescriptors,
@@ -411,28 +677,27 @@ fn input_rows(
     let is_value = |ty: &PinType| !matches!(ty, PinType::Exec | PinType::Domain(_));
     desc.inputs
         .iter()
-        .filter(|p| is_value(&p.ty))
+        .filter(|p| is_value(&p.ty) && !has_wire(state, n.id, &p.slug))
         .map(|p| {
-            let wire = state
-                .doc
-                .edges
-                .iter()
-                .find(|e| e.to_node == n.id && e.to_pin == p.slug);
-            let row = match (wire, n.properties.get(&p.slug).or(p.default.as_ref())) {
-                (Some(e), _) => InputRow::Wired(format!(
-                    "from {}",
-                    docd.display_name(e.from_node)
-                        .unwrap_or_else(|| "a missing node".to_string())
-                )),
-                (None, Some(v)) => InputRow::Value(InlineKind::of(v, &p.variants)),
-                (None, None) => match InlineKind::unset(&p.ty) {
-                    Some(InlineKind::Note(text)) => InputRow::Wired(text.to_string()),
-                    _ => InputRow::Wired("not connected".to_string()),
-                },
+            let own = n.properties.get(&p.slug);
+            let row = match own.or(p.default.as_ref()) {
+                Some(v) => InputRow::Value(
+                    InlineKind::of(v, &p.variants),
+                    own.is_some() && own != p.default.as_ref(),
+                ),
+                None => InputRow::Fixed(match InlineKind::unset(&p.ty) {
+                    Some(InlineKind::Note(text)) => text.to_string(),
+                    _ => "not connected".to_string(),
+                }),
             };
             (p.slug.clone(), p.label.clone(), row)
         })
         .collect()
+}
+
+fn has_wire(state: &GraphEditorState, node: u64, input: &str) -> bool {
+    let edges = &state.doc.edges;
+    edges.iter().any(|e| e.to_node == node && e.to_pin == input)
 }
 
 /// "(auto)" + every `.mesh` in the project; a pick is one undoable
@@ -654,35 +919,215 @@ fn domain_label(domain: GraphDomain) -> &'static str {
     }
 }
 
-fn header(ui: &mut Ui, title: &str, tag: Option<&str>, st: &Style) {
-    let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
+fn ui_scale(st: &Style) -> f32 {
+    (st.metrics.row_height / BASE_ROW_H).max(0.1)
+}
+
+/// What the panel is about: its icon on a tile in the colors of its kind, its
+/// name, and under it what kind of thing it is.
+fn header(
+    ui: &mut Ui,
+    icon: Option<TextureId>,
+    tone: &NodeTone,
+    title: &str,
+    kind: Option<&str>,
+    st: &Style,
+) {
+    let s = ui_scale(st);
+    let row = ui.allocate(Vec2::new(ui.available().width(), (TILE + 4.0) * s));
+    let tile = Rect::from_min_size(
+        Pos2::new(row.min.x, row.center().y - TILE * s * 0.5),
+        Vec2::splat(TILE * s),
+    );
+    ui.painter().rect_filled(tile, 7.0 * s, tone.deep);
+    if let Some(icon) = icon {
+        paint_icon(ui, icon, tile.center(), TILE_ICON * s, tone.icon);
+    }
+    let x = tile.max.x + 10.0 * s;
+    let room = Some((row.max.x - x).max(0.0));
+    let (big, small) = (st.fonts.title, st.fonts.small);
     let mut p = ui.painter();
-    let body = st.fonts.body;
-    let tw = p
-        .text(
-            Pos2::new(row.min.x, row.center().y - body * 0.62),
-            title,
-            body,
-            st.palette.text,
-            Some(row.width()),
-        )
-        .x;
-    if let Some(tag) = tag {
-        let small = st.fonts.small;
-        let x = row.min.x + tw + st.spacing.item;
-        p.text_family(
-            Pos2::new(x, row.center().y - small * 0.62),
-            tag,
+    let title_y = match kind {
+        Some(_) => tile.min.y - 1.0 * s,
+        None => tile.center().y - big * 0.62,
+    };
+    p.text(Pos2::new(x, title_y), title, big, st.palette.text, room);
+    if let Some(kind) = kind {
+        let y = tile.max.y - small * 1.3;
+        p.text(
+            Pos2::new(x, y),
+            kind,
             small,
             st.palette.text_secondary,
-            Some((row.max.x - x).max(0.0)),
-            FontFamily::Mono,
+            room,
         );
     }
 }
 
+/// The start of a group of rows: a hairline, and what they are about.
+fn section(ui: &mut Ui, title: &str, st: &Style) {
+    let s = ui_scale(st);
+    let row = ui.allocate(Vec2::new(ui.available().width(), 30.0 * s));
+    let line = Rect::from_min_size(
+        Pos2::new(row.min.x, row.min.y + 5.0 * s),
+        Vec2::new(row.width(), 1.0),
+    );
+    let mut p = ui.painter();
+    p.rect_filled(line, 0.0, st.palette.elevated);
+    p.text(
+        Pos2::new(row.min.x, row.max.y - st.fonts.body * 1.3),
+        title,
+        st.fonts.body,
+        st.palette.text,
+        Some(row.width()),
+    );
+}
+
+/// The icon and the colors a node has on the canvas.
+fn look_of(
+    state: &GraphEditorState,
+    docd: &DocDescriptors,
+    n: &NodeInst,
+) -> (Option<TextureId>, NodeTone) {
+    if n.type_id == ANIM_ENTRY_TYPE_ID {
+        return (state.library.icon("play"), node_tone("Logic", None));
+    }
+    let category = match docd.descriptor(n.id) {
+        Some(d) => d.category.clone(),
+        None if state.domain.is_animation() => ANIM_CATEGORY.to_string(),
+        None => "Dev".to_string(),
+    };
+    (
+        state.library.icon(node_icon(&n.type_id, &category)),
+        node_tone(&category, n.tint),
+    )
+}
+
+/// A row that names a node, with the icon it has on the canvas. A click shows
+/// the node there.
+struct NodeLink {
+    node: u64,
+    name: String,
+    icon: Option<TextureId>,
+    tone: NodeTone,
+}
+
+impl NodeLink {
+    fn to(
+        state: &GraphEditorState,
+        registry: &NodeRegistry,
+        docd: &DocDescriptors,
+        node: u64,
+    ) -> Self {
+        let (name, (icon, tone)) = match state.doc.node(node) {
+            Some(n) => (
+                node_identity(state, registry, n, docd).0,
+                look_of(state, docd, n),
+            ),
+            None => ("a missing node".to_string(), (None, neutral_tone())),
+        };
+        Self {
+            node,
+            name,
+            icon,
+            tone,
+        }
+    }
+
+    /// Draw it behind `label`, or over the whole width without one.
+    /// `arrow` says which way the wire goes.
+    fn show(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        label: &str,
+        arrow: Option<&str>,
+        st: &Style,
+        locate: &mut Option<u64>,
+    ) {
+        let s = ui_scale(st);
+        let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
+        if !label.is_empty() {
+            row_label(ui, row, label, st);
+        }
+        let start = match arrow {
+            Some(_) => row.min.x + DETAILS_LABEL_W * s,
+            None => row.min.x,
+        };
+        let cell = Rect::from_min_max(Pos2::new(start, row.min.y), row.max);
+        ui.name_next(&self.name);
+        let hit = ui.interact(id, cell);
+        if hit.hovered {
+            let round = st.rounding.small;
+            let mut p = ui.painter();
+            p.rect_filled(cell, round, st.palette.hover);
+        }
+        if hit.clicked {
+            *locate = Some(self.node);
+        }
+        let body = st.fonts.body;
+        let y = row.center().y - body * 0.62;
+        let mut x = cell.min.x + 4.0 * s;
+        if let Some(arrow) = arrow {
+            let mut p = ui.painter();
+            p.text(Pos2::new(x, y), arrow, body, st.palette.text_disabled, None);
+            x += 17.0 * s;
+        }
+        if let Some(icon) = self.icon {
+            let at = Pos2::new(x + ROW_ICON * s * 0.5, row.center().y);
+            paint_icon(ui, icon, at, ROW_ICON * s, self.tone.icon);
+        }
+        x += (ROW_ICON + 6.0) * s;
+        let room = Some((cell.max.x - x).max(0.0));
+        let mut p = ui.painter();
+        p.text(Pos2::new(x, y), &self.name, body, st.palette.text, room);
+    }
+}
+
+/// One problem: its sign, and what to do about it. With a `go`, a click shows
+/// the node it is about.
+fn problem_row(
+    ui: &mut Ui,
+    state: &GraphEditorState,
+    problem: &Problem,
+    go: Option<(Id, &mut Option<u64>)>,
+    st: &Style,
+) {
+    let s = ui_scale(st);
+    let status = Palette::invariant_status();
+    let (sign, color) = if problem.warning {
+        ("warning", status.warning)
+    } else {
+        ("error", status.error)
+    };
+    let inset = (ROW_ICON + 7.0) * s;
+    let (w, px) = (ui.available().width(), st.fonts.small);
+    let text_w = Some((w - inset).max(1.0));
+    let h = ui.painter().measure_text(&problem.text, px, text_w).y;
+    let pad = 4.0 * s;
+    let row = ui.allocate(Vec2::new(w, h + pad * 2.0));
+    if let Some((id, locate)) = go {
+        ui.name_next("problem");
+        let hit = ui.interact(id, row);
+        if hit.hovered {
+            let round = st.rounding.small;
+            ui.painter().rect_filled(row, round, st.palette.hover);
+        }
+        if hit.clicked {
+            *locate = problem.node;
+        }
+    }
+    let first_line = row.min.y + pad + px * 0.62;
+    if let Some(icon) = state.library.icon(sign) {
+        let at = Pos2::new(row.min.x + ROW_ICON * s * 0.5, first_line);
+        paint_icon(ui, icon, at, ROW_ICON * s, color);
+    }
+    let at = Pos2::new(row.min.x + inset, row.min.y + pad);
+    ui.painter().text(at, &problem.text, px, color, text_w);
+}
+
 /// Wrapped text over the whole width: what a node does, what is wrong with it.
-fn paragraph(ui: &mut Ui, text: &str, color: crusty_gui::math::Color, st: &Style) {
+fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
     let (w, px) = (ui.available().width(), st.fonts.small);
     let h = ui.painter().measure_text(text, px, Some(w)).y;
     let row = ui.allocate(Vec2::new(w, h + st.spacing.item));
@@ -701,7 +1146,7 @@ fn caption(ui: &mut Ui, text: &str, st: &Style) {
 }
 
 fn row_label(ui: &mut Ui, row: Rect, label: &str, st: &Style) {
-    let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
+    let s = ui_scale(st);
     ui.painter().text(
         Pos2::new(row.min.x, row.center().y - st.fonts.body * 0.62),
         label,
@@ -711,29 +1156,68 @@ fn row_label(ui: &mut Ui, row: Rect, label: &str, st: &Style) {
     );
 }
 
-/// A read-only row: label, then a mono value.
-fn read_row(ui: &mut Ui, label: &str, value: &str, st: &Style, color: crusty_gui::math::Color) {
-    let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
-    row_label(ui, row, label, st);
-    let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-    let cell = Rect::from_min_max(
-        Pos2::new(row.min.x + DETAILS_LABEL_W * s, row.min.y),
-        row.max,
-    );
-    mono_value(ui, cell, value, st, color);
+/// A read-only row: label, then the value.
+fn read_row(ui: &mut Ui, label: &str, value: &str, st: &Style, color: Color) {
+    let cell = labelled_row(ui, label, st);
+    plain_value(ui, cell, value, st, color);
 }
 
-fn mono_value(ui: &mut Ui, cell: Rect, text: &str, st: &Style, color: crusty_gui::math::Color) {
-    ui.painter().text_family(
-        Pos2::new(cell.min.x, cell.center().y - st.fonts.small * 0.62),
-        text,
-        st.fonts.small,
-        color,
-        Some(cell.width()),
-        FontFamily::Mono,
-    );
+fn plain_value(ui: &mut Ui, cell: Rect, text: &str, st: &Style, color: Color) {
+    let px = st.fonts.body;
+    let at = Pos2::new(cell.min.x, cell.center().y - px * 0.62);
+    ui.painter().text(at, text, px, color, Some(cell.width()));
 }
 
 fn chan(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::node_graph::Edge;
+
+    fn node(id: u64, type_id: &str) -> NodeInst {
+        NodeInst {
+            id,
+            type_id: type_id.to_string(),
+            type_version: 1,
+            position: [0.0, 0.0],
+            properties: Default::default(),
+            subgraph: None,
+            title: None,
+            tint: None,
+        }
+    }
+
+    fn wire(from_node: u64, to_node: u64) -> Edge {
+        Edge {
+            from_node,
+            from_pin: "out".into(),
+            to_node,
+            to_pin: "in".into(),
+        }
+    }
+
+    #[test]
+    fn a_connection_names_the_node_behind_a_bend_in_the_wire() {
+        let mut doc = GraphDoc {
+            nodes: vec![
+                node(1, "a"),
+                node(2, REROUTE_TYPE_ID),
+                node(3, REROUTE_TYPE_ID),
+                node(4, "b"),
+                node(5, "c"),
+            ],
+            edges: vec![wire(1, 2), wire(2, 3), wire(3, 4), wire(1, 5)],
+            ..Default::default()
+        };
+        assert_eq!(ends_of(&doc, 1, "out", true), [4, 5]);
+        assert_eq!(ends_of(&doc, 4, "in", false), [1]);
+        // A bend that leads nowhere is shown itself, and a ring has an end.
+        doc.edges[2] = wire(3, 2);
+        doc.edges.remove(0);
+        doc.edges.push(wire(1, 3));
+        assert_eq!(ends_of(&doc, 1, "out", true)[0], 5);
+    }
 }

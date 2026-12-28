@@ -56,29 +56,6 @@ pub const ANIM_POSE_DOMAIN: &str = "anim_pose";
 /// node edge, which takes the same rose slot the asset kind owns).
 pub const ANIM_CATEGORY: &str = "Animation";
 
-/// The 9px mono header tag for an animation node — the mockup's vocabulary
-/// (STATE / ENTRY / ALIAS / SLOT / TRANS, and the pipeline's MACHINE / CLIP
-/// / LAYER / OUTPUT), overriding the derived PURE/EVENT tags, which describe
-/// exec flow and mean nothing in a domain that has none. A transition's tag
-/// only shows on its unfolded (selected) card — the at-rest chip has no
-/// header.
-pub fn anim_node_tag(type_id: &str) -> Option<&'static str> {
-    match type_id {
-        ANIM_ENTRY_TYPE_ID => Some("ENTRY"),
-        ANIM_STATE_ALIAS_TYPE_ID => Some("ALIAS"),
-        ANIM_PLAY_ONCE_TYPE_ID => Some("SLOT"),
-        ANIM_IK_CHAIN_TYPE_ID => Some("IK"),
-        ANIM_TRANSITION_TYPE_ID => Some("TRANS"),
-        ANIM_PIPE_MACHINE_TYPE_ID => Some("MACHINE"),
-        ANIM_CLIP_TYPE_ID => Some("CLIP"),
-        ANIM_PIPE_LAYER_TYPE_ID => Some("LAYER"),
-        ANIM_PIPE_OUTPUT_TYPE_ID => Some("OUTPUT"),
-        // The rule canvas's one sink (mockup: "RESULT ◉ Bool").
-        ANIM_RULE_RESULT_TYPE_ID => Some("RESULT"),
-        _ => None,
-    }
-}
-
 fn flow_pin(slug: &str, label: &str) -> PinDescriptor {
     PinDescriptor::new(slug, label, PinType::Domain(ANIM_FLOW_DOMAIN.to_string()))
 }
@@ -102,8 +79,7 @@ fn desc(
         inputs,
         outputs,
         // The whole library is pin-pure: no exec pins exist in this domain
-        // (the registry invariant "impure requires exec" forces `true`), and
-        // the PURE header tag is suppressed by [`anim_node_tag`].
+        // (the registry invariant "impure requires exec" forces `true`).
         pure: true,
         realm: NodeRealm::Client,
         deterministic: true,
@@ -164,28 +140,28 @@ fn machine_descriptors() -> Vec<NodeDescriptor> {
         desc(
             ANIM_ENTRY_TYPE_ID,
             "Entry",
-            "Where the machine starts: exactly one per graph, wired to the starting state.",
+            "Where the machine starts. Connect it to the first state.",
             vec![],
             vec![flow_pin(STATE_OUT_PIN, "Start")],
         ),
         desc(
             ANIM_STATE_TYPE_ID,
             "State",
-            "A character mode (Idle, Locomotion). Plays the clip its Clip names.",
+            "What the character does, such as Idle or Run. Plays its Clip.",
             vec![flow_pin(STATE_IN_PIN, "In")],
             vec![flow_pin(STATE_OUT_PIN, "Out")],
         ),
         desc(
             ANIM_STATE_ALIAS_TYPE_ID,
             "State Alias",
-            "Stands for the states it lists (or all of them); its transitions apply from each.",
+            "Stands for the states it lists, or for all: its transitions leave from each of them.",
             vec![],
             vec![flow_pin(STATE_OUT_PIN, "Out")],
         ),
         desc(
             ANIM_TRANSITION_TYPE_ID,
             "Transition",
-            "A crossfade between two states; its rule decides when it fires.",
+            "Blends from one state to the next. Its rule says when.",
             vec![flow_pin(TRANSITION_FROM_PIN, "From")],
             vec![flow_pin(TRANSITION_TO_PIN, "To")],
         ),
@@ -197,23 +173,23 @@ fn pipeline_descriptors() -> Vec<NodeDescriptor> {
         desc(
             ANIM_PIPE_MACHINE_TYPE_ID,
             "State Machine",
-            "A pose source: this document's state machine (Graph empty), or a nested \
-             .animgraph's machine run as its own instance.",
+            "Plays one state at a time and blends when it changes. Without a Graph, the states \
+             are those of this file.",
             vec![],
             vec![pose_pin(POSE_PIN, "Pose")],
         ),
         desc(
             ANIM_CLIP_TYPE_ID,
             "Clip",
-            "A looping clip as a pose source, with its own clock and event track.",
+            "Plays one animation, over and over.",
             vec![],
             vec![pose_pin(POSE_PIN, "Pose")],
         ),
         desc(
             ANIM_PIPE_LAYER_TYPE_ID,
             "Layered Blend Per Bone",
-            "Blends Layer over Base on the bones under the mask roots, weighted by a \
-             Float parameter. Base is evaluated first.",
+            "Plays a second animation on part of the body, over the first one. Weight says how \
+             much of it shows.",
             vec![
                 pose_pin(LAYER_BASE_PIN, "Base"),
                 pose_pin(LAYER_LAYER_PIN, "Layer"),
@@ -223,23 +199,23 @@ fn pipeline_descriptors() -> Vec<NodeDescriptor> {
         desc(
             ANIM_PLAY_ONCE_TYPE_ID,
             "Play-Once Slot",
-            "Plays a clip over its input when its Trigger fires, then passes the input \
-             through again. Bones masks it; empty = whole body.",
+            "Plays an animation once when its Trigger fires, then goes back to what came in. \
+             With Bones, only that part of the body plays it.",
             vec![pose_pin(PIPE_IN_PIN, "In")],
             vec![pose_pin(POSE_PIN, "Pose")],
         ),
         desc(
             ANIM_IK_CHAIN_TYPE_ID,
             "IK Chain",
-            "A model-space IK pass — two-bone (foot, hand) or look-at — faded by a Float \
-             parameter. Foot mode adds ground raycasts, plant locking and pelvis drop.",
+            "Bends a limb or turns a bone so that it reaches a goal: a foot on the ground, a \
+             head that looks at something. Weight says how much.",
             vec![pose_pin(PIPE_IN_PIN, "In")],
             vec![pose_pin(POSE_PIN, "Pose")],
         ),
         desc(
             ANIM_PIPE_OUTPUT_TYPE_ID,
             "Output Pose",
-            "The pipeline's single sink: what the character shows.",
+            "What the character shows in the end.",
             vec![pose_pin(PIPE_IN_PIN, "In")],
             vec![],
         ),
@@ -278,7 +254,7 @@ pub fn anim_rule_registry() -> NodeRegistry {
     reg.register(desc(
         ANIM_RULE_RESULT_TYPE_ID,
         "Result",
-        "The rule's single Bool sink. Unwired means always-true (hollow dot).",
+        "The transition happens while this is true. With nothing connected, it always happens.",
         vec![PinDescriptor::new(RULE_RESULT_PIN, "Value", PinType::Bool)],
         vec![],
     ))
@@ -360,8 +336,6 @@ mod tests {
         for id in MACHINE.iter().chain(PIPELINE.iter()) {
             assert!(reg.get(id).is_some(), "{id}");
             assert_eq!(reg.get(id).unwrap().category, ANIM_CATEGORY);
-            // Every kind has its word; a state is known by its card.
-            assert_eq!(anim_node_tag(id).is_some(), *id != ANIM_STATE_TYPE_ID);
         }
         // The palette is registry-driven: the legacy Any State is not in it.
         assert!(reg

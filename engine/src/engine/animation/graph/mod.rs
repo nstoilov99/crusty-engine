@@ -36,8 +36,8 @@ pub mod runner;
 mod acceptance;
 
 pub use library::{
-    anim_machine_registry, anim_node_registry, anim_node_tag, anim_pipeline_registry,
-    anim_rule_registry, new_animgraph_doc, ANIM_CATEGORY, ANIM_FLOW_DOMAIN, ANIM_POSE_DOMAIN,
+    anim_machine_registry, anim_node_registry, anim_pipeline_registry, anim_rule_registry,
+    new_animgraph_doc, ANIM_CATEGORY, ANIM_FLOW_DOMAIN, ANIM_POSE_DOMAIN,
 };
 pub use machine::{
     any_transition_activity, collect_anim_events, evaluate_pose, extra_machine_index,

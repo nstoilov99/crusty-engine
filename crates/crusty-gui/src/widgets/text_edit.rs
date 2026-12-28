@@ -50,6 +50,7 @@ pub struct TextEdit<'a> {
     keep_focus_on_submit: bool,
     fill: Option<Color>,
     request_focus: bool,
+    inert_end: f32,
 }
 
 impl<'a> TextEdit<'a> {
@@ -63,7 +64,15 @@ impl<'a> TextEdit<'a> {
             keep_focus_on_submit: false,
             fill: None,
             request_focus: false,
+            inert_end: 0.0,
         }
+    }
+
+    /// Room at the right end that belongs to a button of the caller, drawn
+    /// over the field: a press there is not a press on the field.
+    pub fn inert_end(mut self, w: f32) -> Self {
+        self.inert_end = w;
+        self
     }
 
     /// Override the field background (default: `palette.active`).
@@ -135,7 +144,9 @@ impl<'a> TextEdit<'a> {
         }
 
         // ── Snapshot input up front to keep borrows simple.
-        let hovered = ui.contains_pointer(rect);
+        let mut live = rect;
+        live.max.x -= self.inert_end;
+        let hovered = ui.contains_pointer(live);
         if hovered {
             ui.ctx_mut().set_cursor_icon(CursorIcon::Text);
         }
@@ -345,10 +356,14 @@ impl<'a> TextEdit<'a> {
             .stroke
             .lerp(style.palette.stroke_strong, hover_anim)
             .lerp(style.palette.focus_ring, focus_anim);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(rect, style.rounding.widget, fill)
-                .with_stroke(style.metrics.border, stroke),
-        ));
+        if style.slot_fields {
+            super::paint_slot(ui, rect, self.fill, hover_anim, focused);
+        } else {
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(
+                RectShape::fill(rect, style.rounding.widget, fill)
+                    .with_stroke(style.metrics.border, stroke),
+            ));
+        }
 
         let text_y = rect.min.y + (rect.height() - font) * 0.5;
 
@@ -356,7 +371,7 @@ impl<'a> TextEdit<'a> {
         //    user is typing, elide at rest. Either way the glyphs are clipped
         //    to the field, so a long value can never paint over whatever the
         //    field sits on (a node body, a table cell, the row beside it).
-        let inner_w = (width - text_pad * 2.0).max(0.0);
+        let inner_w = (width - text_pad * 2.0 - self.inert_end).max(0.0);
         let full_w = measure_prefix(ui.text_mut(), self.value, font, self.value.len());
         let scroll = if focused {
             (caret_off - inner_w).max(0.0)
