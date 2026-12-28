@@ -575,6 +575,9 @@ fn a_move_that_play_cuts_short_can_be_undone() {
         format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
     };
     let steps = [
+        // Without the entity before it, the Duck has another handle after Stop.
+        r#"Click(widget: "dock/hierarchy/entities/Main Camera")"#,
+        r#"Tap(key: Delete)"#,
         r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
         r#"Click(widget: "dock/viewport:0/translate")"#,
         r#"MoveTo(At(640, 400))"#,

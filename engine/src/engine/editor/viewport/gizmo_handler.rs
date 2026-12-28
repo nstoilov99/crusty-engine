@@ -263,6 +263,16 @@ impl GizmoHandler {
         GizmoInteractionResult::None
     }
 
+    /// Goes on with a drag on `entity`, which a reload of the world put in the
+    /// place of the dragged one. Without one, the drag is over.
+    pub fn move_drag_to(&mut self, entity: Option<Entity>) {
+        if entity.is_none() {
+            self.reset_drag_state();
+        } else if self.is_dragging {
+            self.drag_entity = entity;
+        }
+    }
+
     /// Reset drag state
     fn reset_drag_state(&mut self) {
         self.is_dragging = false;
