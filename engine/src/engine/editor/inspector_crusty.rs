@@ -39,7 +39,7 @@ use crate::engine::ecs::{
     PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
-use crate::engine::rendering::rendering_3d::MAX_AMOUNT;
+use crate::engine::rendering::rendering_3d::{as_drawn, MAX_AMOUNT};
 use crate::engine::scene::serialize_entity_to_string;
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 
@@ -2046,37 +2046,37 @@ fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut 
 }
 
 fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
+    let is_used = lights::sky_entity(world) == Some(entity);
     let Ok(mut sky) = world.get::<&mut Sky>(entity) else {
         return false;
     };
     component_section(ui, "Sky", cat("lights"), true, |ui| {
-        let default = Sky::default();
-        let sky = &mut *sky;
-        for (value, default) in [
-            (&mut sky.hour, default.hour),
-            (&mut sky.day_minutes, default.day_minutes),
-            (&mut sky.tilt, default.tilt),
-            (&mut sky.air, default.air),
-            (&mut sky.haze, default.haze),
-        ] {
-            if !value.is_finite() {
-                *value = default;
-            }
+        if !is_used {
+            let warning = super::theme::Palette::invariant_status().warning;
+            Label::new("The scene has another Sky, which is the one that counts")
+                .color(warning)
+                .show(ui);
         }
+        // To look at a sky does not change it.
+        let shown = as_drawn(&sky);
+        let mut edited = shown;
 
-        slider_row(ui, "Hour", &mut sky.hour, 0.0..=24.0, " h");
+        slider_row(ui, "Hour", &mut edited.hour, 0.0..=24.0, " h");
         // How long a day is in Play; at 0 the hour stands still.
         drag_row(
             ui,
             "Day Length",
-            &mut sky.day_minutes,
+            &mut edited.day_minutes,
             0.1,
-            0.0..=1440.0,
+            0.0..=shown.day_minutes.max(1440.0),
             " min",
         );
-        slider_row(ui, "Sun Tilt", &mut sky.tilt, -90.0..=90.0, "°");
-        slider_row(ui, "Air", &mut sky.air, 0.0..=MAX_AMOUNT, "");
-        slider_row(ui, "Haze", &mut sky.haze, 0.0..=MAX_AMOUNT, "");
+        slider_row(ui, "Sun Tilt", &mut edited.tilt, -90.0..=90.0, "°");
+        slider_row(ui, "Air", &mut edited.air, 0.0..=MAX_AMOUNT, "");
+        slider_row(ui, "Haze", &mut edited.haze, 0.0..=MAX_AMOUNT, "");
+        if edited != shown {
+            *sky = edited;
+        }
     })
 }
 

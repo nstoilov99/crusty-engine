@@ -220,6 +220,7 @@ impl HeadlessOptions {
                     .filter(|hour| (0.0..=24.0).contains(hour))
                     .ok_or(format!("--hour: expected 0 to 24, got '{v}'"))?,
             ),
+            None if is_given(args, "--hour") => return Err("--hour: expected 0 to 24".into()),
             None => None,
         };
         let debug_view = match arg_value(args, "--debug-view") {
@@ -879,6 +880,7 @@ mod tests {
             (vec!["--bench-lights", "8"], "--bench-world"),
             (vec!["--hour", "25"], "--hour"),
             (vec!["--hour", "noon"], "--hour"),
+            (vec!["--hour"], "--hour"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
             // The path says where the camera is, and would stay behind.

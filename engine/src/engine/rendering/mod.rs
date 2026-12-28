@@ -28,7 +28,7 @@ pub mod rendering_3d {
     pub mod skinning;
     pub mod vertex;
 
-    pub use atmosphere::{Atmosphere, SkyLight, MAX_AMOUNT};
+    pub use atmosphere::{as_drawn, sun_is_up, Atmosphere, SkyLight, MAX_AMOUNT};
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
     pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws, Instance, Owner};

@@ -1716,7 +1716,7 @@ impl System for AnimGraphSystem {
         let frame = self.frame;
         let view = resources.get::<AnimViewInfo>();
         let cache = resources.get::<TransformCache>();
-        let sun_casts_shadows = lights::sun(world).is_some_and(|sun| sun.shadow_enabled);
+        let sun_casts_shadows = lights::sun_casts_shadows(world);
         for (e, (rt, transform, mesh)) in world
             .query::<(
                 &mut AnimGraphRuntime,

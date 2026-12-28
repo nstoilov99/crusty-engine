@@ -431,7 +431,7 @@ fn each_cascade_fades_into_the_next_at_its_border() {
 }
 
 /// The least that is left of the sun in each cascade, and past them, on a plane around
-/// a point.
+/// a point. Not a number where the plane has none of a cascade.
 fn least_sun(stage: &Stage, probe: &Probe, at: Vec3, plane: &Slope) -> [f32; 5] {
     let side = plane.normal.cross(plane.ahead);
     let mut points = Vec::new();
@@ -446,7 +446,7 @@ fn least_sun(stage: &Stage, probe: &Probe, at: Vec3, plane: &Slope) -> [f32; 5] 
             });
         }
     }
-    let mut least = [1.0f32; 5];
+    let mut least = [f32::NAN; 5];
     for shade in probe.shades(stage, &points) {
         let least = &mut least[shade.cascade() as usize];
         *least = least.min(shade.sun);
@@ -460,7 +460,7 @@ fn the_ground_is_fully_lit_all_day() {
     let Some((mut stage, probe, cube)) = sunny() else {
         return;
     };
-    let [floor] = some_entities();
+    let [floor, roof] = some_entities();
     let at = Vec3::new(30.0, 20.0, 5.0);
     let ground = Slope {
         normal: Vec3::Z,
@@ -482,6 +482,18 @@ fn the_ground_is_fully_lit_all_day() {
                 least.iter().all(|sun| *sun >= 0.999),
                 "{tilt} {hour}: {least:?}"
             );
+
+            // And there is a shadow where one belongs.
+            let model = Mat4::from_translation(at + light.to_sun * 30.0)
+                * Mat4::from_scale(Vec3::splat(3.0));
+            let roof = thing(roof, &cube, model);
+            stage.draw(&walker(at), &[thing(floor, &cube, ground.floor(at)), roof]);
+            let under = Point {
+                position: at,
+                normal: Vec3::Z,
+            };
+            let shade = &probe.shades(&stage, &[under])[0];
+            assert!(shade.sun < 0.01, "{tilt} {hour}: {shade:?}");
         }
     }
 }

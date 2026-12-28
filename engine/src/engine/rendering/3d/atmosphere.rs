@@ -34,8 +34,11 @@ const GROUND_ALBEDO: f32 = 0.2;
 const SUN_RADIUS: f32 = 0.0047;
 
 /// The sun fades to nothing while it goes down to the horizon from this sine of its
-/// height, about 5 degrees. The air alone leaves it a tenth there.
-const SUN_FADES: f32 = 0.09;
+/// height, about 7 degrees. In less, a minute of its day would be a step to see where
+/// there is little air.
+const SUN_FADES: f32 = 0.12;
+/// The most of the sun's light that is calculated with.
+const MAX_SUN: f32 = 1e6;
 
 /// What surfaces get at night, as a share of the sun's light: enough to see something.
 const NIGHT_AMBIENT: Vec3 = Vec3::new(1.6e-3, 2.4e-3, 4.4e-3);
@@ -164,13 +167,19 @@ pub struct SkyLight {
 /// right (+Y), is highest at 12, `tilt` degrees from straight up towards -X, and sets
 /// at 18.
 fn sun_place(sky: &Sky) -> (Vec3, Vec3) {
-    let known = |value: f32, or: f32| if value.is_finite() { value } else { or };
-    let hour = known(sky.hour, 12.0).rem_euclid(24.0);
-    let (west, high) = ((hour - 12.0) / 24.0 * TAU).sin_cos();
-    let (lean, up) = known(sky.tilt, 0.0).to_radians().sin_cos();
+    let sky = as_drawn(sky);
+    let (west, high) = ((sky.hour - 12.0) / 24.0 * TAU).sin_cos();
+    let (lean, up) = sky.tilt.to_radians().sin_cos();
+    // At 90 degrees it is a little less than nothing, and the sun would shine at night.
+    let up = up.max(0.0);
     let noon = Vec3::new(-lean, 0.0, up);
     let to_sun = noon * high + Vec3::NEG_Y * west;
     (to_sun.normalize(), Vec3::new(up, 0.0, lean))
+}
+
+/// If any of the sun's light arrives at a sky's hour.
+pub fn sun_is_up(sky: &Sky) -> bool {
+    sun_place(sky).0.z > 0.0
 }
 
 /// The air of a sky, worked out once for its `air` and `haze`.
@@ -185,20 +194,32 @@ pub struct Atmosphere {
 /// The most `Sky::air` and `Sky::haze` that is drawn.
 pub const MAX_AMOUNT: f32 = 5.0;
 
-/// What a scene file may say, as a number to calculate with.
-fn amount(value: f32) -> f32 {
-    if value > 0.0 {
-        value.min(MAX_AMOUNT)
-    } else {
-        0.0
+/// `value`, or the nearest to it from 0 to `most`; 0 for what is no number.
+fn within(value: f32, most: f32) -> f32 {
+    value.max(0.0).min(most)
+}
+
+/// A sky with the numbers that it is drawn with, whatever a scene file says.
+pub fn as_drawn(sky: &Sky) -> Sky {
+    let known = |value: f32, or: f32| if value.is_finite() { value } else { or };
+    Sky {
+        hour: match known(sky.hour, 12.0) {
+            hour if (0.0..=24.0).contains(&hour) => hour,
+            hour => hour.rem_euclid(24.0),
+        },
+        day_minutes: known(sky.day_minutes, 0.0).max(0.0),
+        tilt: known(sky.tilt, 0.0).clamp(-90.0, 90.0),
+        air: within(sky.air, MAX_AMOUNT),
+        haze: within(sky.haze, MAX_AMOUNT),
     }
 }
 
 impl Atmosphere {
     pub fn new(sky: &Sky) -> Self {
+        let Sky { air, haze, .. } = as_drawn(sky);
         let mut made = Self {
-            air: amount(sky.air),
-            haze: amount(sky.haze),
+            air,
+            haze,
             sun: Table::new([2, 2], |_, _| Vec3::ONE),
             rest: Table::new([2, 2], |_, _| Vec3::ZERO),
         };
@@ -213,7 +234,8 @@ impl Atmosphere {
 
     /// Whether this is the air of `sky`, or that has changed.
     pub fn is_of(&self, sky: &Sky) -> bool {
-        self.air == amount(sky.air) && self.haze == amount(sky.haze)
+        let Sky { air, haze, .. } = as_drawn(sky);
+        (self.air, self.haze) == (air, haze)
     }
 
     fn air_at(&self, height: f32) -> Air {
@@ -309,6 +331,7 @@ impl Atmosphere {
         const UP: usize = 6;
         const AROUND: usize = 6;
         let (to_sun, axis) = sun_place(sky);
+        let sun = Vec3::from(sun.to_array().map(|part| within(part, MAX_SUN)));
         let above_air = sun / clear();
         let seen = smoothstep(0.0, SUN_FADES, to_sun.z);
         let sunlight = above_air * self.sun_at(0.0, to_sun.z) * seen;
@@ -445,18 +468,15 @@ mod tests {
 
     #[test]
     fn a_day_has_no_jumps() {
-        for sky in [
-            Sky::default(),
-            Sky {
-                tilt: 0.0,
+        let some = [0.0, 0.1, 1.0, MAX_AMOUNT];
+        for (i, tilt) in (0..48).zip([0.0, 30.0, -70.0].into_iter().cycle()) {
+            let (air, haze) = (some[i / 3 % 4], some[i / 12]);
+            let sky = Sky {
+                tilt,
+                air,
+                haze,
                 ..Sky::default()
-            },
-            Sky {
-                tilt: -70.0,
-                haze: 3.0,
-                ..Sky::default()
-            },
-        ] {
+            };
             let air = Atmosphere::new(&sky);
             // The day and a minute more, over midnight.
             let day: Vec<_> = (0..=1441)
@@ -522,7 +542,8 @@ mod tests {
 
     #[test]
     fn any_numbers_in_a_scene_give_light_that_can_be_drawn() {
-        for value in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e30] {
+        let values = [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e30, -1e30];
+        for (value, sun) in values.iter().flat_map(|v| values.map(|sun| (*v, sun))) {
             let sky = Sky {
                 hour: value,
                 day_minutes: value,
@@ -530,16 +551,29 @@ mod tests {
                 air: value,
                 haze: value,
             };
-            let light = Atmosphere::new(&sky).light(&sky, Vec3::ONE);
-            for part in [
-                light.to_sun,
-                light.axis,
-                light.sun,
-                light.above,
-                light.below,
-            ] {
-                assert!(part.is_finite(), "{sky:?}: {light:?}");
+            let light = Atmosphere::new(&sky).light(&sky, Vec3::new(1.0, sun, 1.0));
+            assert!(light.to_sun.is_normalized() && light.axis.is_normalized());
+            for part in [light.sun, light.above, light.below] {
+                let good = part.is_finite() && part.min_element() >= 0.0;
+                assert!(good, "{sky:?} {sun}: {light:?}");
             }
+        }
+    }
+
+    /// Its sun is on the horizon all day.
+    #[test]
+    fn a_path_that_lies_down_has_no_sunlight() {
+        for (tilt, hour) in [-90.0, 90.0, 1e3]
+            .iter()
+            .flat_map(|t| (0..24).map(|h| (*t, h)))
+        {
+            let sky = Sky {
+                tilt,
+                hour: hour as f32,
+                ..Sky::default()
+            };
+            assert_eq!(Atmosphere::new(&sky).light(&sky, Vec3::ONE).sun, Vec3::ZERO);
+            assert!(!sun_is_up(&sky));
         }
     }
 }
