@@ -1,5 +1,6 @@
 // Vulkan instance - entry point to Vulkan API
 
+use ash::vk;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use vulkano::instance::debug::{
@@ -96,7 +97,6 @@ impl VulkanContext {
 }
 
 const LOAD_TRIES: u32 = 5;
-const VK_INCOMPLETE: i32 = 5;
 
 /// `VulkanLibrary::new`, but it tries again when the loader answers
 /// `VK_INCOMPLETE`. On Windows that happens at random at the start of a
@@ -111,8 +111,7 @@ fn retry_incomplete<T>(
 ) -> Result<T, LoadingError> {
     for _ in 1..LOAD_TRIES {
         match load() {
-            Err(LoadingError::VulkanError(VulkanError::Unnamed(e)))
-                if e.as_raw() == VK_INCOMPLETE => {}
+            Err(LoadingError::VulkanError(VulkanError::Unnamed(vk::Result::INCOMPLETE))) => {}
             done => return done,
         }
     }
@@ -156,7 +155,6 @@ mod tests {
     use crate::engine::core::device_caps::REQUIRED;
     use crate::engine::core::{create_logical_device, select_physical_device};
     use crate::engine::rendering::common::gpu_context::skip_device_test;
-    use ash::vk;
 
     /// What loading gives, and after how many tries, when it fails with
     /// `error` the first `failures` times.

@@ -16,7 +16,7 @@ required-features = ["demo"]
 
 [features]
 default = ["vulkano-renderer", "winit-window", "demo"]
-vulkano-renderer = ["dep:vulkano"]
+vulkano-renderer = ["dep:vulkano", "dep:ash"]
 winit-window = ["dep:winit", "dep:raw-window-handle"]
 serde = ["dep:serde", "dep:serde_json"]
 # Enables the bundled demo binary; pulls in env_logger. Also turns on
@@ -34,6 +34,7 @@ etagere = "0.2"
 arboard = "3"
 log = "0.4"
 
+ash = { version = "0.38", optional = true }
 vulkano = { version = "0.35", optional = true }
 winit = { version = "0.30", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
@@ -42,8 +43,6 @@ serde_json = { version = "1", optional = true }
 env_logger = { version = "0.11", optional = true }
 
 [dev-dependencies]
-# The raw Vulkan result codes, as vulkano has them.
-ash = "0.38"
 golden_image = { path = "../golden_image" }
 
 [build-dependencies]

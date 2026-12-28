@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use ash::vk;
 use vulkano::library::LoadingError;
 use vulkano::{VulkanError, VulkanLibrary};
 
 const LOAD_TRIES: u32 = 5;
-const VK_INCOMPLETE: i32 = 5;
 
 /// `VulkanLibrary::new`, but it tries again when the loader answers
 /// `VK_INCOMPLETE`. On Windows that happens at random at the start of a
@@ -21,8 +21,7 @@ fn retry_incomplete<T>(
 ) -> Result<T, LoadingError> {
     for _ in 1..LOAD_TRIES {
         match load() {
-            Err(LoadingError::VulkanError(VulkanError::Unnamed(e)))
-                if e.as_raw() == VK_INCOMPLETE => {}
+            Err(LoadingError::VulkanError(VulkanError::Unnamed(vk::Result::INCOMPLETE))) => {}
             done => return done,
         }
     }
@@ -32,7 +31,6 @@ fn retry_incomplete<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ash::vk;
 
     /// What loading gives, and after how many tries, when it fails with
     /// `error` the first `failures` times.
