@@ -668,7 +668,8 @@ fn the_input_page_is_saved_with_the_project_settings() {
     assert!(file.expect("saved").contains("new_action_"));
     assert!(!dir.join("project.ron").exists(), "only what changed");
 
-    // The folder cannot be made: the changes stay, and stay unsaved.
+    // The folder cannot be made: the changes stay, and stay unsaved, also on
+    // the pages of the other file.
     let dir = project("unsaved-input-fails", &[]);
     std::fs::write(dir.join("config"), "").expect("writable");
     let steps = [
@@ -677,11 +678,15 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/categories/Networking")"#,
+        r#"Click(widget: "Project Settings/Auto connect")"#,
+        r#"Click(widget: "Project Settings/categories/Input")"#,
         r#"Click(widget: "Project Settings/Save")"#,
         r#"AssertWidget(widget: "Project Settings/Save")"#,
         r#"AssertWidget(widget: "Project Settings/Revert", enabled: true)"#,
     ];
     run(&dir, &steps);
+    assert!(!dir.join("project.ron").exists());
 }
 
 /// Every open scene has its own copy of the input actions: a save reaches the

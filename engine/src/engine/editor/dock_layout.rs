@@ -143,25 +143,26 @@ impl EditorTab {
         }
     }
 
-    /// Convert this tab to a `SecondaryWindowKind` + editor key for undocking.
-    /// Returns `None` for Viewport (cannot be undocked).
+    /// The editor that this tab belongs to, and its key there. `None` for
+    /// scenes and the editor's own panels.
     pub fn to_window_kind(&self) -> Option<(super::SecondaryWindowKind, String)> {
         use super::SecondaryWindowKind as K;
         match self {
-            EditorTab::Viewport(_) => None,
-            EditorTab::Hierarchy => Some((K::Hierarchy, String::new())),
-            EditorTab::Inspector => Some((K::Inspector, String::new())),
-            EditorTab::AssetBrowser => Some((K::AssetBrowser, String::new())),
-            EditorTab::Console => Some((K::Console, String::new())),
-            EditorTab::Profiler => Some((K::Profiler, String::new())),
+            EditorTab::Viewport(_)
+            | EditorTab::Hierarchy
+            | EditorTab::Inspector
+            | EditorTab::AssetBrowser
+            | EditorTab::Console
+            | EditorTab::Profiler
+            | EditorTab::GraphDetails
+            | EditorTab::GraphVariables
+            | EditorTab::AnimPreview => None,
             EditorTab::MeshEditor(key) => Some((K::Mesh, key.clone())),
             EditorTab::GraphEditor(key) => Some((K::Graph, key.clone())),
             EditorTab::CurveEditor(key) => Some((K::Curve, key.clone())),
             EditorTab::BlendSpace(key) => Some((K::BlendSpace, key.clone())),
             EditorTab::InputActionEditor(key) => Some((K::InputAction, key.clone())),
             EditorTab::InputContextEditor(key) => Some((K::InputContext, key.clone())),
-            // Graph side panels have no secondary-window kind yet (tickets 02–03).
-            EditorTab::GraphDetails | EditorTab::GraphVariables | EditorTab::AnimPreview => None,
             EditorTab::Plugin(id) => Some((K::Plugin, id.clone())),
         }
     }
@@ -172,11 +173,6 @@ impl EditorTab {
     pub fn from_window_kind(kind: super::SecondaryWindowKind, key: String) -> Option<Self> {
         use super::SecondaryWindowKind as K;
         Some(match kind {
-            K::Hierarchy => EditorTab::Hierarchy,
-            K::Inspector => EditorTab::Inspector,
-            K::AssetBrowser => EditorTab::AssetBrowser,
-            K::Console => EditorTab::Console,
-            K::Profiler => EditorTab::Profiler,
             K::Mesh => EditorTab::MeshEditor(key),
             K::Graph => EditorTab::GraphEditor(key),
             K::Curve => EditorTab::CurveEditor(key),

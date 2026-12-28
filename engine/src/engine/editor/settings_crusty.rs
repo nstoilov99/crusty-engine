@@ -341,7 +341,12 @@ impl SettingsState {
     }
 
     /// Debounced autosave of `editor_prefs.ron` (~500ms after the last edit).
+    /// Also forgets why a save of the project did not work, once nothing of
+    /// it is unsaved.
     pub fn flush_prefs(&mut self) {
+        if self.save_error.is_some() && !self.project_dirty() {
+            self.save_error = None;
+        }
         if let Some(t) = self.prefs_dirty_at {
             if crate::engine::utils::clock::elapsed(t).as_millis() >= 500 {
                 let _ = self.prefs.save();
@@ -359,12 +364,15 @@ impl SettingsState {
     }
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        // First: when it fails, `project.ron` must stay unsaved too, since
+        // callers apply its values only after a save that worked.
+        self.input.save()?;
         if self.project != self.project_saved {
             let saved = self.project.save();
             saved.map_err(|error| format!("{PROJECT_FILE}: {error}"))?;
             self.project_saved = self.project.clone();
         }
-        self.input.save()
+        Ok(())
     }
 }
 
@@ -2692,7 +2700,6 @@ fn draw_project_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
         ui.painter()
             .text(Pos2::new(right - w, cy - 5.5), &text, 11.0, color, None);
     } else {
-        state.save_error = None;
         let text = "Saved";
         let w = ui.painter().measure_text(text, 11.0, None).x;
         ui.painter().text(
