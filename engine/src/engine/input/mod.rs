@@ -28,7 +28,7 @@ pub use action_map::ActionMap;
 pub use action_state::ActionState;
 pub use gamepad::GamepadState;
 pub use host_input::HostInput;
-pub use input_manager::InputManager;
+pub use input_manager::{with_input_hidden, InputManager};
 pub use system::InputActionSystem;
 
 // Enhanced re-exports

@@ -47,10 +47,10 @@ use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
-use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
+use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
@@ -2008,12 +2008,7 @@ impl App {
         self.process_hot_reload();
         // Ejected, the keys and the mouse move the editor's camera, and the
         // game must not move with it.
-        let ours = self.editor.play.ejected.then(|| {
-            let resources = self.core.game_world.resources_mut();
-            let input = resources.remove::<InputManager>();
-            resources.insert(InputManager::new());
-            (input, resources.remove::<GamepadState>())
-        });
+        let ejected = self.editor.play.ejected;
         // M9.6 P3: net runs while playing OR paused (freezing the pump
         // under pause would time the connection out), never in edit mode.
         let play_mode = self
@@ -2025,7 +2020,9 @@ impl App {
         if play_mode != PlayMode::Edit {
             self.poll_listen_server_launcher();
             if let Some(net) = &mut self.net {
-                net.update(&mut self.core.game_world);
+                with_input_hidden(ejected, &mut self.core.game_world, |world| {
+                    net.update(world)
+                });
             }
             self.warn_on_net_scene_mismatch();
         }
@@ -2051,17 +2048,9 @@ impl App {
             });
         }
 
-        self.core.game_world.run_schedule(&mut self.core.schedule);
-        if let Some((input, gamepad)) = ours {
-            let resources = self.core.game_world.resources_mut();
-            resources.remove::<InputManager>();
-            if let Some(input) = input {
-                resources.insert(input);
-            }
-            if let Some(gamepad) = gamepad {
-                resources.insert(gamepad);
-            }
-        }
+        with_input_hidden(ejected, &mut self.core.game_world, |world| {
+            world.run_schedule(&mut self.core.schedule)
+        });
 
         // Graph `Print` output, and the runner's own refusals, reach the
         // Console here. There is no logger in this binary, so the runner parks
@@ -2779,7 +2768,9 @@ impl App {
             gizmos: shows.gizmos_visible,
             collision: shows.collision_visible,
         };
-        self.core.plugin_set.run_debug_draw(world, options, lines);
+        if shows.gizmos_visible || shows.collision_visible {
+            self.core.plugin_set.run_debug_draw(world, options, lines);
+        }
         if shows.gizmos_visible {
             use rust_engine::engine::{animation, audio, ecs};
             let tc = self
