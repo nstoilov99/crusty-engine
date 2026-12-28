@@ -13,7 +13,7 @@ use rust_engine::engine::ecs::components::{
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::ecs::lights;
+use rust_engine::engine::ecs::{lights, sky};
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
@@ -255,10 +255,10 @@ impl OutdoorLight {
                 [dir_light.color.x, dir_light.color.y, dir_light.color.z];
             scene.directional_light_intensity = dir_light.intensity;
             scene.shadow_normal_offset = dir_light.shadow_normal_offset;
-            scene.shadow_enabled = if dir_light.shadow_enabled { 1.0 } else { 0.0 };
+            scene.shadow_enabled = f32::from(lights::sun_casts_shadows(world));
         }
 
-        let sky = lights::sky(world).map(|sky| {
+        let sky = sky::sky(world).map(|sky| {
             let sun = Vec3::from(scene.directional_light_color) * scene.directional_light_intensity;
             self.of_sky(&sky, sun)
         });
@@ -268,9 +268,6 @@ impl OutdoorLight {
             scene.directional_light_intensity = 1.0;
             scene.ambient_above = light.above.into();
             scene.ambient_below = light.below.into();
-            if light.sun == Vec3::ZERO {
-                scene.shadow_enabled = 0.0;
-            }
         }
         (scene, sky)
     }

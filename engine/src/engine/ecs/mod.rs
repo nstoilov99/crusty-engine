@@ -9,6 +9,7 @@ pub mod lights;
 pub mod plankton_debug_draw;
 pub mod resources;
 pub mod schedule;
+pub mod sky;
 pub mod system_names;
 pub mod systems;
 
