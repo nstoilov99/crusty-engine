@@ -148,3 +148,7 @@ windows-sys = { version = "0.52", optional = true, features = [
 [[example]]
 name = "claw_bench"
 required-features = ["claw"]
+
+[dev-dependencies]
+# The raw Vulkan result codes, as vulkano has them.
+ash = "0.38"

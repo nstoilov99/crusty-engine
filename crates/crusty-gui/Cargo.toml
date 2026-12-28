@@ -42,6 +42,8 @@ serde_json = { version = "1", optional = true }
 env_logger = { version = "0.11", optional = true }
 
 [dev-dependencies]
+# The raw Vulkan result codes, as vulkano has them.
+ash = "0.38"
 golden_image = { path = "../golden_image" }
 
 [build-dependencies]

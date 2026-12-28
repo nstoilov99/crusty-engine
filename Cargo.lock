@@ -937,6 +937,7 @@ version = "0.1.0"
 dependencies = [
  "ahash",
  "arboard",
+ "ash",
  "bitflags 2.13.2",
  "bytemuck",
  "cosmic-text",
@@ -4305,6 +4306,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "arc-swap",
+ "ash",
  "bytemuck",
  "claw",
  "crossbeam-channel",

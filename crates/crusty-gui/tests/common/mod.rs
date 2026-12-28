@@ -16,7 +16,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crusty_gui::backend::TargetRenderer;
+use crusty_gui::backend::{TargetRenderer, load_vulkan_library};
 use crusty_gui::context::{Context, Ui};
 use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
 use crusty_gui::math::{Pos2, Rect, Vec2};
@@ -24,7 +24,6 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::TextRenderer;
 use golden_image::{Tolerance, read_png, write_png};
 
-use vulkano::VulkanLibrary;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
 use vulkano::command_buffer::allocator::{
     StandardCommandBufferAllocator, StandardCommandBufferAllocatorCreateInfo,
@@ -94,7 +93,7 @@ impl Harness {
     /// physical device. Everything after device selection still panics, because
     /// those failures are bugs, not missing hardware.
     pub fn try_new(size: [u32; 2]) -> Option<Self> {
-        let library = VulkanLibrary::new()
+        let library = load_vulkan_library()
             .map_err(|e| eprintln!("no local vulkan library / loader: {e}"))
             .ok()?;
         let instance = Instance::new(

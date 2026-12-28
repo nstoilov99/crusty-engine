@@ -8,4 +8,6 @@ pub use device_caps::DeviceCaps;
 pub use logical_device::{create_logical_device, LogicalDeviceContext};
 pub use physical_device::select_physical_device;
 pub use swapchain::*;
-pub use vulkan_context::{validation_error_count, InstanceOptions, VulkanContext};
+pub use vulkan_context::{
+    load_vulkan_library, validation_error_count, InstanceOptions, VulkanContext,
+};
