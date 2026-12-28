@@ -32,6 +32,40 @@
         capture: [29],
         size: (960, 540),
     ),
+    // The same at other hours: a low sun, after sunset, and the night.
+    (
+        name: "greybox_17h",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+        args: ["--hour", "17"],
+    ),
+    (
+        name: "greybox_19h",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+        args: ["--hour", "19"],
+    ),
+    (
+        name: "greybox_21h",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+        args: ["--hour", "21"],
+    ),
+    // Towards the sun while it goes down.
+    (
+        name: "greybox_sunset",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+        args: ["--hour", "17.7", "--camera-path", "benchmarks/sunset.camera.ron"],
+    ),
     // The editor's built-in layout, in Edit mode.
     (
         name: "editor_default",

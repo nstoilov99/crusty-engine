@@ -490,52 +490,6 @@ scene with 1,024 lights.
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
 
-### M15.5 Sky and time of day
-
-**Goal:** a scene has a sky, and the hour decides its light.
-
-**Scope:**
-- A `Sky` component, one for a scene: hour, length of a day in real minutes (0
-  stands still), the sun's tilt, air and haze. Without one a scene looks as today.
-- The sky is computed from scattering in the air, after Hillaire 2020: small
-  tables by compute, the one for the view each frame. No pictures of skies. The
-  picture reads the sky by one shader function, in linear light, which fog and M20
-  use as well. The sun's disc is drawn on top.
-- The hour gives the sun's direction, and the air its colour. The light's own
-  `color` and `intensity` are what the sun has high in a clear sky. Towards the
-  horizon it fades to nothing, and then casts no shadow; at night a dim ambient
-  light stays.
-- That is worked out when the frame is prepared. The `DirectionalLight` component
-  is not written, so a scene does not change by looking at it.
-- The axes of the shadow boxes follow the sun's arc, so they do not flip when it
-  passes overhead.
-- The background below the horizon has the horizon's colour on that side.
-- Ambient light comes from the sky, one colour from above and one from below.
-- The hour runs in Play with the game's time, and anything may set it: a shared
-  clock for all players can come later without a change here. `--hour` sets it in
-  headless runs.
-- The greybox scene gets a sky and sun shadows, through `greybox_gen`.
-
-**Out of scope:** moon and stars (*Unscheduled*); clouds and weather; the server's
-clock (M17); shadow edges that stand still while the hour runs; light from the sky by
-direction and reflections (M20); what a new scene starts with (CRU-76).
-
-**Depends on:** M15.2, because the sun is low at dusk and shadows are long.
-
-**Acceptance:**
-- Tests, in linear light: overhead at noon blue > green > red, and the horizon
-  brighter; near the setting sun red > green > blue; at midnight below 1% of noon.
-- Test: over a day in steps of one minute of its clock, midnight included, sunlight
-  and both ambient colours change in each channel by at most 6% of its highest value
-  for each step. A sun that is cut off at the horizon fails that.
-- The floor test of M15.2 passes along the sun's arc.
-- Scenes without a `Sky` are unchanged, byte for byte.
-- Playing for a while leaves the scene unmodified in the editor.
-- A capture of the greybox world at 12, 17, 19 and 21 o'clock.
-- Tier 2: the sky's passes alone at most 0.3 ms.
-
-**Verify:** `cargo xtask verify`; a day at high speed in the editor.
-
 ### M15.6 Fog, and the whole gate
 
 **Goal:** distance looks like distance, and M15 is measured.

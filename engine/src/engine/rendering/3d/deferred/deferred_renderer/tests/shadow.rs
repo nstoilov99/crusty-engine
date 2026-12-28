@@ -7,7 +7,7 @@ use crate::engine::ecs::components::{DirectionalLight, Sky};
 use crate::engine::rendering::rendering_3d::shadow::{
     cascades, Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
 };
-use crate::engine::rendering::rendering_3d::{Atmosphere, GpuMesh};
+use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
@@ -474,8 +474,11 @@ fn the_ground_is_fully_lit_all_day() {
                 ..Sky::default()
             };
             let light = Atmosphere::new(&sky).light(&sky, Vec3::ONE);
-            stage.light.directional_light_dir = (-light.to_sun).into();
-            stage.sky = Some(light);
+            stage.light.directional_light_dir = (-light.path.to_sun).into();
+            stage.sky = Some(DrawnSky {
+                air: Arc::new(Atmosphere::new(&sky)),
+                light,
+            });
             stage.draw(&walker(at), &[thing(floor, &cube, ground.floor(at))]);
             let least = least_sun(&stage, &probe, at, &ground);
             assert!(
@@ -484,7 +487,7 @@ fn the_ground_is_fully_lit_all_day() {
             );
 
             // And there is a shadow where one belongs.
-            let model = Mat4::from_translation(at + light.to_sun * 30.0)
+            let model = Mat4::from_translation(at + light.path.to_sun * 30.0)
                 * Mat4::from_scale(Vec3::splat(3.0));
             let roof = thing(roof, &cube, model);
             stage.draw(&walker(at), &[thing(floor, &cube, ground.floor(at)), roof]);

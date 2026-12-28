@@ -41,16 +41,22 @@ const SUN_FADES: f32 = 0.12;
 /// The most of the sun's light that is calculated with.
 const MAX_SUN: f32 = 1e6;
 
-/// What surfaces get at night, as a share of the sun's light: enough to see something.
+/// What is left at night, as a share of the sun's light: the sky's own colour, and what
+/// surfaces get, which is more, so that something can be seen.
+const NIGHT_SKY: Vec3 = Vec3::new(0.7e-4, 1.4e-4, 3.2e-4);
 const NIGHT_AMBIENT: Vec3 = Vec3::new(1.6e-3, 2.4e-3, 4.4e-3);
+
+/// How bright the sun's disc is next to a white surface it shines on. Really it is 15,000
+/// times that; this is enough to glow.
+const DISC: f32 = 20.0;
 
 /// Steps along a ray through the air. They get longer away from its start.
 const STEPS: usize = 32;
 
 /// How much light is left from a point to the edge of the air.
-const SUN_TABLE: [usize; 2] = [128, 32];
+pub const SUN_TABLE: [usize; 2] = [128, 32];
 /// What light that was scattered more than once adds at a point.
-const REST_TABLE: [usize; 2] = [32, 12];
+pub const REST_TABLE: [usize; 2] = [32, 12];
 
 /// What the air scatters and takes away at one height, by the kilometre.
 struct Air {
@@ -153,15 +159,27 @@ impl Table {
 /// The light of a sky at one hour.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyLight {
-    /// Towards the sun, a unit vector.
-    pub to_sun: Vec3,
-    /// What the sun goes around: a unit vector across `to_sun`, the same all day.
-    pub axis: Vec3,
+    pub path: SunPath,
     /// The sun's light at the ground. Nothing from the horizon down.
     pub sun: Vec3,
     /// The light from everywhere else, for what faces up and what faces down.
     pub above: Vec3,
     pub below: Vec3,
+    /// The sun's light before the air takes some: what [`Atmosphere::sky`] is a share of.
+    pub above_air: Vec3,
+    /// The colour of the sun itself.
+    pub disc: Vec3,
+    /// The sky's own colour, which it has at night too.
+    pub night: Vec3,
+}
+
+/// What a kilometre of an air scatters and takes away at the ground (of ozone, where it
+/// is densest).
+pub struct AirAtTheGround {
+    pub scatters: Vec3,
+    pub ozone_absorbs: Vec3,
+    pub haze_scatters: f32,
+    pub haze_lost: f32,
 }
 
 /// The air of a sky, worked out once for its `air` and `haze`.
@@ -294,11 +312,13 @@ impl Atmosphere {
     pub fn light(&self, sky: &Sky, sun: Vec3) -> SkyLight {
         const UP: usize = 6;
         const AROUND: usize = 6;
-        let SunPath { to_sun, axis } = sun_path(sky);
+        let path = sun_path(sky);
+        let to_sun = path.to_sun;
         let sun = Vec3::from(sun.to_array().map(|part| within(part, MAX_SUN)));
         let above_air = sun / clear();
         let seen = smoothstep(0.0, SUN_FADES, to_sun.z);
-        let sunlight = above_air * self.sun_at(0.0, to_sun.z) * seen;
+        let arrives = above_air * self.sun_at(0.0, to_sun.z);
+        let sunlight = arrives * seen;
 
         // As much as a surface that faces up gets of each.
         let ahead = Vec3::new(to_sun.x, to_sun.y, 0.0).normalize_or(Vec3::X);
@@ -315,15 +335,39 @@ impl Atmosphere {
         }
         let above = above_air * sky / (UP * AROUND) as f32 + sun * NIGHT_AMBIENT;
         SkyLight {
-            to_sun,
-            axis,
+            path,
             sun: sunlight,
             above,
             below: (above + sunlight * to_sun.z.max(0.0) / PI) * GROUND_ALBEDO,
+            above_air,
+            disc: arrives * DISC,
+            night: sun * NIGHT_SKY,
         }
     }
 
-    /// The colour of the sky towards a direction, without the sun's disc. Below the
+    /// The values of its tables, for a shader: what is left of the sun's light, and what
+    /// light that was scattered more than once adds.
+    pub fn tables(&self) -> [&[Vec3]; 2] {
+        [&self.sun.values, &self.rest.values]
+    }
+
+    /// What it does to light at the ground.
+    pub fn at_the_ground(&self) -> AirAtTheGround {
+        AirAtTheGround {
+            scatters: AIR_SCATTERS * self.air,
+            ozone_absorbs: OZONE_ABSORBS * self.air,
+            haze_scatters: HAZE_SCATTERS * self.haze,
+            haze_lost: (HAZE_SCATTERS + HAZE_ABSORBS) * self.haze,
+        }
+    }
+
+    /// The colour that is drawn towards a direction, a unit vector, in linear light and
+    /// without the sun's disc: `sky` of `sky.glsl`.
+    pub fn color(&self, light: &SkyLight, towards: Vec3) -> Vec3 {
+        self.sky(towards, light.path.to_sun) * light.above_air + light.night
+    }
+
+    /// The share of the sun's light that the sky sends from a direction. Below the
     /// horizon it is the horizon's on that side. Both are unit vectors.
     pub fn sky(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {
         let ray = Vec3::new(towards.x, towards.y, 0.0).normalize_or(Vec3::X);
@@ -399,9 +443,33 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_has_the_same_numbers() {
+        let glsl = [
+            include_str!("../shaders/deferred/sky.glsl"),
+            include_str!("../shaders/deferred/sky_view.comp"),
+        ]
+        .concat();
+        for (name, value) in [
+            ("GROUND", GROUND),
+            ("TOP", TOP),
+            ("AIR_HEIGHT", AIR_HEIGHT),
+            ("HAZE_HEIGHT", HAZE_HEIGHT),
+            ("OZONE_MIDDLE", OZONE_MIDDLE),
+            ("OZONE_REACH", OZONE_REACH),
+            ("HAZE_AHEAD", HAZE_AHEAD),
+            ("SUN_RADIUS", SUN_RADIUS),
+        ] {
+            let line = format!("const float {name} = {value:?};");
+            assert!(glsl.contains(&line), "{line}");
+        }
+        let line = format!("const int STEPS = {STEPS};");
+        assert!(glsl.contains(&line), "{line}");
+    }
+
+    #[test]
     fn the_day_is_blue_the_evening_red_and_the_night_dark() {
         let air = Atmosphere::new(&Sky::default());
-        let color = |hour, to| air.sky(to, sun_path(&at(hour)).to_sun);
+        let color = |hour, to| air.color(&air.light(&at(hour), Vec3::ONE), to);
         let noon = color(12.0, Vec3::Z);
         assert!(noon.z > noon.y && noon.y > noon.x, "{noon}");
         for side in [1.0, -1.0] {
@@ -517,7 +585,7 @@ mod tests {
                 haze: value,
             };
             let light = Atmosphere::new(&sky).light(&sky, Vec3::new(1.0, sun, 1.0));
-            assert!(light.to_sun.is_normalized() && light.axis.is_normalized());
+            assert!(light.path.to_sun.is_normalized() && light.path.axis.is_normalized());
             for part in [light.sun, light.above, light.below] {
                 let good = part.is_finite() && part.min_element() >= 0.0;
                 assert!(good, "{sky:?} {sun}: {light:?}");
