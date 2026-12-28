@@ -165,7 +165,8 @@ pub struct SkyLight {
     /// The light from everywhere else, for what faces up and what faces down.
     pub above: Vec3,
     pub below: Vec3,
-    /// The sun's light before the air takes some: what [`Atmosphere::share`] is a share of.
+    /// The sun's light before the air takes some: what [`Atmosphere::share_of_sun`] is a
+    /// share of.
     pub above_air: Vec3,
     /// The colour of the sun itself.
     pub disc: Vec3,
@@ -323,17 +324,17 @@ impl Atmosphere {
         // As much as a surface that faces up gets of each.
         let ahead = Vec3::new(to_sun.x, to_sun.y, 0.0).normalize_or(Vec3::X);
         let aside = Vec3::Z.cross(ahead);
-        let mut sky = Vec3::ZERO;
+        let mut from_above = Vec3::ZERO;
         for up in 0..UP {
             let mu = ((up as f32 + 0.5) / UP as f32).sqrt();
             let side = (1.0 - mu * mu).sqrt();
             for around in 0..AROUND {
                 let (sin, cos) = ((around as f32 + 0.5) / AROUND as f32 * PI).sin_cos();
                 let towards = (ahead * cos + aside * sin) * side + Vec3::Z * mu;
-                sky += self.share(towards, to_sun);
+                from_above += self.share_of_sun(towards, to_sun);
             }
         }
-        let above = above_air * sky / (UP * AROUND) as f32 + sun * NIGHT_AMBIENT;
+        let above = above_air * from_above / (UP * AROUND) as f32 + sun * NIGHT_AMBIENT;
         SkyLight {
             path,
             sun: sunlight,
@@ -364,12 +365,12 @@ impl Atmosphere {
     /// The colour that is drawn towards a direction, a unit vector, in linear light and
     /// without the sun's disc: `sky` of `sky.glsl`.
     pub fn color(&self, light: &SkyLight, towards: Vec3) -> Vec3 {
-        self.share(towards, light.path.to_sun) * light.above_air + light.night
+        self.share_of_sun(towards, light.path.to_sun) * light.above_air + light.night
     }
 
     /// The share of the sun's light that the sky sends from a direction. Below the
     /// horizon it is the horizon's on that side. Both are unit vectors.
-    pub fn share(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {
+    pub fn share_of_sun(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {
         let ray = Vec3::new(towards.x, towards.y, 0.0).normalize_or(Vec3::X);
         let mu = towards.z.clamp(0.0, 1.0);
         let along = mu * to_sun.z + (1.0 - mu * mu).sqrt() * ray.dot(to_sun);
@@ -494,11 +495,11 @@ mod tests {
         let air = Atmosphere::new(&Sky::default());
         let to_sun = sun_path(&at(16.0)).to_sun;
         for side in [1.0, -1.0] {
-            let horizon = air.share(towards(0.0, side), to_sun);
-            let below = air.share(towards(-40.0, side), to_sun);
+            let horizon = air.share_of_sun(towards(0.0, side), to_sun);
+            let below = air.share_of_sun(towards(-40.0, side), to_sun);
             assert!(below.abs_diff_eq(horizon, 1e-6), "{below}, {horizon}");
         }
-        assert!(air.share(Vec3::NEG_Z, to_sun).is_finite());
+        assert!(air.share_of_sun(Vec3::NEG_Z, to_sun).is_finite());
     }
 
     #[test]
