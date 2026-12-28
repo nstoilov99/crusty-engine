@@ -343,7 +343,8 @@ impl FramePacket {
     pub fn show_wireframe(&mut self) {
         self.wireframe = true;
         self.light_data.directional_light_intensity = 0.0;
-        self.light_data.ambient_intensity = 0.0;
+        self.light_data.ambient_above = [0.0; 3];
+        self.light_data.ambient_below = [0.0; 3];
         self.light_data.shadow_enabled = 0.0;
         self.sky = None;
         self.local_lights.clear();
