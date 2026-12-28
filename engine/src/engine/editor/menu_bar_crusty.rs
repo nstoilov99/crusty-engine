@@ -143,6 +143,13 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 });
             }
             ui.menu_button("File", |ui| {
+                if ui.menu_item("New Scene") {
+                    action = MenuAction::NewScene;
+                }
+                if ui.menu_item("Open Scene\u{2026}") {
+                    action = MenuAction::OpenScene;
+                }
+                ui.separator();
                 if ui.menu_item("Save Scene (Ctrl+S)") {
                     action = MenuAction::SaveScene;
                 }
@@ -328,6 +335,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("Help", |ui| {
+                if ui.menu_item("Start Screen") {
+                    action = MenuAction::OpenStartScreen;
+                }
                 let _ = ui.menu_item("About");
                 ui.separator();
                 let dim = ui.style().palette.text_secondary;

@@ -4,12 +4,13 @@
 //! rows (selection_fill/selection_text), footer hint. Renders into
 //! `overlay_paint` on an E3 surface so it floats above every panel.
 
-use super::command_palette::{CommandPalette, CommandRegistry, EditorAction};
+use super::command_palette::{CommandPalette, CommandRegistry, EditorAction, PaletteWords};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::input::Key;
 use crusty_gui::layer::Order;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape};
+use crusty_gui::text::Elide;
 use crusty_gui::widgets::{ScrollArea, TextEdit};
 
 const WIDTH: f32 = 420.0;
@@ -23,6 +24,7 @@ pub fn command_palette_panel(
     ui: &mut Ui,
     palette: &mut CommandPalette,
     registry: &CommandRegistry,
+    words: &PaletteWords,
 ) -> Option<EditorAction> {
     if !palette.open {
         return None;
@@ -35,7 +37,7 @@ pub fn command_palette_panel(
     let mut selected_action = None;
     let mut should_close = false;
 
-    let palette_id = ui.alloc_id("command_palette");
+    let palette_id = ui.alloc_id(words.name);
     let area_id = palette_id.with("area");
     let scratch = Rect::from_min_size(origin, Vec2::new(WIDTH, 600.0));
 
@@ -48,7 +50,7 @@ pub fn command_palette_panel(
         spacing: 6.0,
     };
     // `command palette/search`, and a command by its label under it.
-    let (_, used) = ui.named("command palette", |ui| {
+    let (_, used) = ui.named(words.name, |ui| {
         ui.run_at(
             scratch,
             Direction::TopDown,
@@ -59,7 +61,7 @@ pub fn command_palette_panel(
 
                 inner.name_next("search");
                 let out = TextEdit::new(&mut palette.query)
-                    .hint("Search commands\u{2026}")
+                    .hint(words.hint)
                     .width(inner.available().width())
                     .request_focus(std::mem::take(&mut palette.just_opened))
                     .keep_focus_on_submit(true)
@@ -95,7 +97,7 @@ pub fn command_palette_panel(
                     .show(inner, |ui| {
                         if matches.is_empty() {
                             let dim = ui.style().palette.text_secondary;
-                            crusty_gui::widgets::Label::new("No matching commands")
+                            crusty_gui::widgets::Label::new(words.none)
                                 .color(dim)
                                 .show(ui);
                         }
@@ -109,7 +111,10 @@ pub fn command_palette_panel(
                     });
 
                 inner.separator();
-                let hint = "\u{2191}\u{2193} navigate \u{00B7} Enter run \u{00B7} Esc close";
+                let hint = format!(
+                    "\u{2191}\u{2193} navigate \u{00B7} Enter {} \u{00B7} Esc close",
+                    words.enter
+                );
                 crusty_gui::widgets::Label::new(hint)
                     .size(style.fonts.small)
                     .color(style.palette.text_secondary)
@@ -197,10 +202,11 @@ fn command_row(ui: &mut Ui, selected: bool, label: &str) -> bool {
         rect.min.y + (ROW_H - style.fonts.body * 1.25) * 0.5,
     );
     let mut painter = ui.painter();
+    let label = painter.elide(label, style.fonts.body, rect.width() - 16.0, Elide::Start);
     if fill.a > 0.0 {
         painter.rect_filled(rect, style.rounding.small, fill);
     }
-    painter.text(text_pos, label, style.fonts.body, text_color, None);
+    painter.text(text_pos, &label, style.fonts.body, text_color, None);
 
     clicked
 }

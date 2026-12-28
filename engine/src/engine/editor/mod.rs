@@ -129,6 +129,7 @@ mod selection;
 #[cfg(feature = "editor")]
 pub mod settings_crusty;
 #[cfg(feature = "editor")]
+pub mod start_screen_crusty;
 pub mod status_bar_crusty;
 #[cfg(feature = "editor")]
 pub mod toasts_crusty;

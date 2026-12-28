@@ -61,6 +61,11 @@ impl CommandRegistry {
         Self::default()
     }
 
+    /// Only `commands`, in this order.
+    pub fn of(commands: Vec<Command>) -> Self {
+        Self { commands }
+    }
+
     pub fn register(&mut self, command: Command) {
         if let Some(existing) = self
             .commands
@@ -99,6 +104,12 @@ impl CommandRegistry {
                 EditorAction::OpenScene,
             )
             .with_keywords(["load", "scene"]),
+            Command::new(
+                "file.start_screen",
+                "File: Start Screen",
+                EditorAction::OpenStartScreen,
+            )
+            .with_keywords(["recent", "samples", "welcome"]),
             Command::new(
                 "file.save_scene",
                 "File: Save Scene",
@@ -288,6 +299,31 @@ impl CommandRegistry {
         }
     }
 }
+
+/// The words of a palette, for what it is a list of.
+#[derive(Debug)]
+pub struct PaletteWords {
+    /// Its widgets are under this name.
+    pub name: &'static str,
+    pub hint: &'static str,
+    pub none: &'static str,
+    /// What Enter does.
+    pub enter: &'static str,
+}
+
+pub const COMMAND_WORDS: PaletteWords = PaletteWords {
+    name: "command palette",
+    hint: "Search commands\u{2026}",
+    none: "No matching commands",
+    enter: "run",
+};
+
+pub const SCENE_WORDS: PaletteWords = PaletteWords {
+    name: "open scene",
+    hint: "Open a scene\u{2026}",
+    none: "No matching scenes",
+    enter: "open",
+};
 
 #[derive(Debug, Default)]
 pub struct CommandPalette {

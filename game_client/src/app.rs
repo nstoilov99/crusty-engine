@@ -26,7 +26,9 @@ use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::editor::build_dialog::BuildState;
-use rust_engine::engine::editor::command_palette::CloseTarget;
+use rust_engine::engine::editor::command_palette::{
+    CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
+};
 use rust_engine::engine::editor::commands::Command as _;
 use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
@@ -35,6 +37,9 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
+use rust_engine::engine::editor::start_screen_crusty::{
+    remember_scene, start_screen_panel, StartScreen,
+};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -325,6 +330,8 @@ pub struct EditorUIState {
     /// Open while the user names a layout.
     pub save_layout_dialog:
         Option<rust_engine::engine::editor::layout_menu_crusty::SaveLayoutDialog>,
+    /// While it shows.
+    pub start_screen: Option<StartScreen>,
     pub show_stat_fps: bool,
     pub show_profiler: bool,
     pub profiler_panel: ProfilerPanel,
@@ -1058,6 +1065,7 @@ impl App {
             ui: EditorUIState {
                 crusty_dock,
                 save_layout_dialog: None,
+                start_screen: None,
                 show_stat_fps: false,
                 show_profiler: false,
                 profiler_panel,
@@ -1162,6 +1170,13 @@ impl App {
             ps.module = addr.module;
         }
         app.apply_editor_prefs(true);
+        // Not over what a script or another process started the editor for.
+        let by_hand = headless.is_none()
+            && app.smoke.is_none()
+            && rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
+        if by_hand && app.editor.ui.settings.prefs.show_start_screen {
+            app.open_start_screen();
+        }
         Ok(app)
     }
 
@@ -1199,6 +1214,9 @@ impl App {
         let Some(window) = self.core.output.window().cloned() else {
             return;
         };
+        // Also what changed in this frame.
+        self.apply_editor_prefs(false);
+        self.editor.ui.settings.save_prefs();
         // Fold torn-off float windows back into the tree so their panels
         // reappear docked on next launch (float positions aren't persisted).
         #[cfg(feature = "editor")]
@@ -1640,12 +1658,14 @@ impl App {
                 let _ = self.create_new_scene();
             }
             EditorAction::OpenScene => {
-                self.editor.ui.crusty_dock.open_tab(EditorTab::AssetBrowser);
-                self.push_action_unavailable(
-                    "Open Scene",
-                    "use the Asset Browser to open a .scene file",
-                );
+                let scenes = self.scene_commands();
+                self.editor.services.scenes = CommandRegistry::of(scenes);
+                self.editor.services.scene_palette.open();
             }
+            EditorAction::OpenSceneFile(path) => {
+                self.open_scene(&path);
+            }
+            EditorAction::OpenStartScreen => self.open_start_screen(),
             EditorAction::SaveScene => self.save_active_scene(),
             EditorAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
             EditorAction::SaveSceneAs(path) => {
@@ -2077,13 +2097,50 @@ impl App {
         self.core.debug_draw_buffer.update(delta_time);
     }
 
+    /// Open the scene file at `relative`, or bring its tab to the front.
+    /// `false` when it could not be opened, which the user was told.
+    fn open_scene(&mut self, relative: &str) -> bool {
+        if self.play_mode() != PlayMode::Edit {
+            self.push_action_unavailable("Open Scene", "stop play mode first");
+            return false;
+        }
+        // A scene that is already open gets no second tab, its own comes to
+        // the front.
+        if let Some(open) = self.open_scene_on_file(relative) {
+            self.editor.ui.crusty_dock.open_viewport_tab(open);
+            self.switch_to_scene(open);
+        } else if !self.open_scene_in_new_tab(relative) {
+            return false;
+        }
+        remember_scene(&mut self.editor.ui.settings.prefs.recent_scenes, relative);
+        true
+    }
+
+    /// The project's scenes, as what opens each.
+    fn scene_commands(&self) -> Vec<Command> {
+        let registry = &self.editor.scene.asset_browser.registry;
+        let paths = registry_paths(registry, AssetType::Scene, "scene");
+        let command = |path: String| {
+            let action = EditorAction::OpenSceneFile(path.clone());
+            Command::new(path.clone(), path, action)
+        };
+        paths.into_iter().map(command).collect()
+    }
+
+    fn open_start_screen(&mut self) {
+        let settings = &self.editor.ui.settings;
+        let project = &settings.project_saved.name;
+        let screen = StartScreen::new(project, &settings.prefs.recent_scenes, asset_source::exists);
+        self.editor.ui.start_screen = Some(screen);
+    }
+
     /// Park the active scene and open `relative` in a fresh tab. A scene that
     /// does not load opens no tab: an empty one with its path would write
     /// nothing over the file on the next save.
     ///
     /// Extracted from the asset-browser double-click arm in 39.8 P2 so the
     /// content moment it contains has a name and can be exercised directly.
-    fn open_scene_in_new_tab(&mut self, relative: &str, display_name: &str) {
+    fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
         let mut world = self.fresh_scene_world();
         let (scene_name, root_entities) = match load_scene(world.hecs_mut(), relative) {
             Ok(loaded) => loaded,
@@ -2096,7 +2153,7 @@ impl App {
                     .services
                     .dialogs
                     .info("Could Not Open", format!("{relative}\n\n{error}"));
-                return;
+                return false;
             }
         };
 
@@ -2138,7 +2195,8 @@ impl App {
             .console
             .messages
             .push(LogMessage::info(format!("Loaded scene: {}", scene_name)));
-        println!("Scene loaded: {}", display_name);
+        println!("Scene loaded: {scene_name}");
+        true
     }
 
     /// Post-population hooks for every editor content moment (39.8 ruling
@@ -2976,6 +3034,17 @@ impl App {
             MenuAction::NewScene => {
                 let _ = self.create_new_scene();
             }
+            MenuAction::OpenScene => self.handle_editor_action(EditorAction::OpenScene),
+            MenuAction::OpenSceneFile(path) => {
+                self.open_scene(&path);
+            }
+            MenuAction::OpenSample(sample) => {
+                let opened = self.open_scene(sample.scene);
+                if let (true, Some(graph)) = (opened, sample.graph) {
+                    self.open_graph_document(graph.to_string());
+                }
+            }
+            MenuAction::OpenStartScreen => self.open_start_screen(),
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
             MenuAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
@@ -3094,32 +3163,16 @@ impl App {
                         .asset_browser
                         .registry
                         .get(id)
-                        .map(|m| (m.asset_type, m.path.clone(), m.display_name.clone()));
-                    if let Some((asset_type, meta_path, display_name)) = meta_info {
+                        .map(|m| (m.asset_type, m.path.clone()));
+                    if let Some((asset_type, meta_path)) = meta_info {
                         if asset_type == AssetType::Scene {
-                            if self.play_mode() != PlayMode::Edit {
-                                self.editor.console.messages.push(LogMessage::warning(
-                                    "Stop play mode before loading a scene".to_string(),
-                                ));
-                                continue;
-                            }
-
                             // Registry paths are OS-native; scene-relative
                             // strings are forward-slash everywhere else
                             // (manifest scene field, MAIN_SCENE_RELATIVE,
                             // tab dedup).
                             let relative =
                                 asset_source::to_content_relative(&meta_path.to_string_lossy());
-
-                            // A scene that is already open gets no second tab, its own comes to
-                            // the front.
-                            if let Some(open) = self.open_scene_on_file(&relative) {
-                                self.editor.ui.crusty_dock.open_viewport_tab(open);
-                                self.switch_to_scene(open);
-                                continue;
-                            }
-
-                            self.open_scene_in_new_tab(&relative, &display_name);
+                            self.open_scene(&relative);
                         } else if asset_type == AssetType::Audio {
                             // Play audio preview on dedicated preview track
                             let relative = meta_path.to_string_lossy().to_string();
@@ -4242,6 +4295,9 @@ impl App {
             let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
             let save_layout_dialog = &mut self.editor.ui.save_layout_dialog;
+            let start_screen = &mut self.editor.ui.start_screen;
+            let scene_palette = &mut self.editor.services.scene_palette;
+            let scenes = &self.editor.services.scenes;
             let mut save_layout_answer = None;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
@@ -4258,7 +4314,7 @@ impl App {
                         game_has_keys: game_has_mouse,
                         dragging_tab: dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
                         capturing_shortcut: settings.is_capturing_shortcut(),
-                        palette_open: command_palette.open,
+                        palette_open: command_palette.open || scene_palette.open,
                     },
                 );
                 // Global palette hotkey — Ctrl+Shift+P opens the command palette.
@@ -4776,12 +4832,19 @@ impl App {
                 toasts_panel(ui, crusty_screen_rect, toasts, &theme);
 
                 use rust_engine::engine::editor::{command_palette_crusty, dialogs_crusty};
-                if let Some(action) = command_palette_crusty::command_palette_panel(
-                    ui,
-                    command_palette,
-                    command_registry,
-                ) {
-                    crusty_dialog_actions.push(action);
+                let palettes = [
+                    (command_palette, command_registry, &COMMAND_WORDS),
+                    (scene_palette, scenes, &SCENE_WORDS),
+                ];
+                for (palette, registry, words) in palettes {
+                    crusty_dialog_actions.extend(command_palette_crusty::command_palette_panel(
+                        ui, palette, registry, words,
+                    ));
+                }
+                let at_startup = &mut settings.prefs.show_start_screen;
+                match start_screen_panel(ui, start_screen, at_startup) {
+                    MenuAction::None => {}
+                    chosen => crusty_menu_action = chosen,
                 }
                 if let Some(state) = import_dialog.as_mut() {
                     crusty_import_action = dialogs_crusty::import_dialog_panel(ui, state);
@@ -7487,6 +7550,7 @@ impl App {
             .console
             .messages
             .push(LogMessage::info(format!("Saved scene: {relative}")));
+        remember_scene(&mut self.editor.ui.settings.prefs.recent_scenes, &relative);
         self.editor.scene.cooked_collision.invalidate();
         if !rust_engine::engine::collision::output::cook_is_current(&relative) {
             self.cook_scene_collision();
@@ -7871,6 +7935,7 @@ impl App {
             );
             return;
         }
+        self.editor.ui.start_screen = None;
 
         // M9.6 P4: a listen server is by definition local — refuse before
         // any play state changes (use Play As Client for remote servers).
@@ -8448,7 +8513,8 @@ impl App {
 
         // Editor shortcuts — suppressed while a crusty text field owns the
         // keyboard (Ctrl+C in a text edit must not copy entities).
-        if self.play_mode() == PlayMode::Edit && !gui_result.wants_keyboard {
+        let start_screen = self.editor.ui.start_screen.is_some();
+        if self.play_mode() == PlayMode::Edit && !gui_result.wants_keyboard && !start_screen {
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
             if input_manager.is_winit_key_pressed(KeyCode::ControlLeft) {

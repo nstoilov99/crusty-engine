@@ -45,8 +45,8 @@ pub struct StatusBarCtx<'a> {
 /// Something with changes that are not saved.
 pub struct UnsavedItem {
     pub text: String,
-    /// What brings it to the front.
-    pub show: MenuAction,
+    /// What brings it to the front, unless it is there already.
+    pub show: Option<MenuAction>,
 }
 
 /// What Ctrl+S and the Save button write now.
@@ -212,8 +212,8 @@ fn unsaved_button(
 fn unsaved_rows(ui: &mut Ui, unsaved: &[UnsavedItem], action: &mut MenuAction) {
     ui.named("items", |ui| {
         for item in unsaved.iter().take(LISTED) {
-            if ui.menu_item_enabled(&item.text, item.show != MenuAction::None) {
-                *action = item.show.clone();
+            if ui.menu_item_enabled(&item.text, item.show.is_some()) {
+                *action = item.show.clone().unwrap_or(MenuAction::None);
             }
         }
     });
