@@ -655,6 +655,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "claw"
+version = "0.1.0"
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4302,6 +4306,7 @@ dependencies = [
  "arboard",
  "arc-swap",
  "bytemuck",
+ "claw",
  "crossbeam-channel",
  "crusty-gui",
  "curve_asset",
@@ -4313,6 +4318,7 @@ dependencies = [
  "image",
  "inventory",
  "kira",
+ "libloading",
  "log",
  "mint",
  "node_graph_exec",
