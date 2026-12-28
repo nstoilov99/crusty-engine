@@ -51,6 +51,8 @@ pub struct StandaloneApp {
     every_light: bool,
     /// `--hour`.
     hour: Option<f32>,
+    /// `--day-minutes`.
+    day_minutes: Option<f32>,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -410,6 +412,7 @@ impl StandaloneApp {
             bench_lights: headless.map_or(0, |o| o.bench_lights),
             every_light: headless.is_some_and(|o| o.every_light),
             hour: headless.and_then(|o| o.hour),
+            day_minutes: headless.and_then(|o| o.day_minutes),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -517,8 +520,11 @@ impl StandaloneApp {
         if let Some(hour) = self.hour {
             let world = self.game_world.hecs();
             let sky = sky::sky_entity(world).and_then(|e| world.get::<&mut Sky>(e).ok());
-            sky.ok_or(format!("--hour: '{scene_relative}' has no Sky"))?
-                .hour = hour;
+            let mut sky = sky.ok_or(format!("--hour: '{scene_relative}' has no Sky"))?;
+            sky.hour = hour;
+            if let Some(day_minutes) = self.day_minutes {
+                sky.day_minutes = day_minutes;
+            }
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.

@@ -33,7 +33,9 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::sky::{self, checked_sky, SKY_MAX_AMOUNT};
+use crate::engine::ecs::sky::{
+    self, checked_sky, SKY_FOG_BASE_RANGE, SKY_FOG_HEIGHT_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
+};
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
     PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
@@ -2096,6 +2098,23 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
         slider_row(ui, "Sun Tilt", &mut edited.tilt, -90.0..=90.0, "°");
         slider_row(ui, "Air", &mut edited.air, 0.0..=SKY_MAX_AMOUNT, "");
         slider_row(ui, "Haze", &mut edited.haze, 0.0..=SKY_MAX_AMOUNT, "");
+        drag_row(ui, "Fog", &mut edited.fog, 0.02, 0.0..=SKY_MAX_FOG, " /km");
+        drag_row(
+            ui,
+            "Fog Base",
+            &mut edited.fog_base,
+            0.5,
+            SKY_FOG_BASE_RANGE,
+            " m",
+        );
+        drag_row(
+            ui,
+            "Fog Height",
+            &mut edited.fog_height,
+            0.5,
+            SKY_FOG_HEIGHT_RANGE,
+            " m",
+        );
         if edited != shown {
             *sky = edited;
         }

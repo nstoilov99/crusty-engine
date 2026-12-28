@@ -473,12 +473,10 @@ fn the_ground_is_fully_lit_all_day() {
                 tilt,
                 ..Sky::default()
             };
-            let light = Atmosphere::new(&sky).light(&sky, Vec3::ONE);
+            let drawn = DrawnSky::new(Arc::new(Atmosphere::new(&sky)), &sky, Vec3::ONE);
+            let light = drawn.light;
             stage.light.directional_light_dir = (-light.path.to_sun).into();
-            stage.sky = Some(DrawnSky {
-                air: Arc::new(Atmosphere::new(&sky)),
-                light,
-            });
+            stage.sky = Some(drawn);
             stage.draw(&walker(at), &[thing(floor, &cube, ground.floor(at))]);
             let least = least_sun(&stage, &probe, at, &ground);
             assert!(

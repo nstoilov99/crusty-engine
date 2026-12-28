@@ -10,6 +10,7 @@ use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 use glam::Vec3;
 use std::f32::consts::TAU;
+use std::ops::RangeInclusive;
 
 /// The sky the scene has: the first one, `None` without any.
 pub fn sky(world: &hecs::World) -> Option<Sky> {
@@ -27,14 +28,24 @@ pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
 
 /// The most air, and the most haze, that a sky has.
 pub const SKY_MAX_AMOUNT: f32 = 5.0;
+/// The thickest fog: nothing is left to see after a few metres.
+pub const SKY_MAX_FOG: f32 = 1000.0;
+/// Where the fog's base may be, in metres.
+pub const SKY_FOG_BASE_RANGE: RangeInclusive<f32> = -1e5..=1e5;
+/// How far above it the fog may thin, in metres: at least one, so that it does thin.
+pub const SKY_FOG_HEIGHT_RANGE: RangeInclusive<f32> = 1.0..=1e5;
 
 /// A sky with the numbers that it is drawn with, whatever a scene file says.
 pub fn checked_sky(sky: &Sky) -> Sky {
     let known = |value: f32, or: f32| if value.is_finite() { value } else { or };
-    let amount = |value: f32| match value.is_nan() {
-        true => 0.0,
-        false => value.clamp(0.0, SKY_MAX_AMOUNT),
+    let within = |value: f32, or: f32, range: RangeInclusive<f32>| {
+        known(value, or).clamp(*range.start(), *range.end())
     };
+    let up_to = |value: f32, most: f32| match value.is_nan() {
+        true => 0.0,
+        false => value.clamp(0.0, most),
+    };
+    let amount = |value: f32| up_to(value, SKY_MAX_AMOUNT);
     Sky {
         hour: match known(sky.hour, 12.0) {
             hour if (0.0..=24.0).contains(&hour) => hour,
@@ -44,6 +55,13 @@ pub fn checked_sky(sky: &Sky) -> Sky {
         tilt: known(sky.tilt, 0.0).clamp(-90.0, 90.0),
         air: amount(sky.air),
         haze: amount(sky.haze),
+        fog: up_to(sky.fog, SKY_MAX_FOG),
+        fog_base: within(sky.fog_base, 0.0, SKY_FOG_BASE_RANGE),
+        fog_height: within(
+            sky.fog_height,
+            Sky::default().fog_height,
+            SKY_FOG_HEIGHT_RANGE,
+        ),
     }
 }
 

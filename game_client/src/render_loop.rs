@@ -281,8 +281,7 @@ impl OutdoorLight {
             Some((_, _, last)) if last.air.is_of(sky) => last.air,
             _ => Arc::new(Atmosphere::new(sky)),
         };
-        let light = air.light(sky, sun);
-        let drawn = DrawnSky { air, light };
+        let drawn = DrawnSky::new(air, sky, sun);
         self.last = Some((*sky, sun, drawn.clone()));
         drawn
     }

@@ -102,7 +102,13 @@ pub fn build_scene() -> SceneFile {
     entities.push(EntityData {
         name: "Sky".into(),
         guid: Some(det_guid("sky", 0, 0)),
-        components: vec![ComponentData::Sky(Sky::default())],
+        // Thick and low, to show in a world that ends after a few hundred metres.
+        components: vec![ComponentData::Sky(Sky {
+            fog: 12.0,
+            fog_base: 6.0,
+            fog_height: 15.0,
+            ..Sky::default()
+        })],
     });
     entities.push(EntityData {
         name: "Main Camera".into(),
