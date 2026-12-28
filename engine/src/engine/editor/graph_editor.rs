@@ -846,8 +846,8 @@ pub fn variables_view(doc: &GraphDoc, filter: &str, collapsed: &BTreeSet<String>
     }
 }
 
-/// The `var_get`/`var_set` nodes that name `slug`, in document order — what
-/// the usage count counts and what "locate" cycles through.
+/// The `var_get`/`var_set` nodes that name `slug`, in document order: the ones
+/// with a pin of the variable's type.
 pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
     doc.nodes
         .iter()
@@ -860,6 +860,51 @@ pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
                 Some(PropValue::Str(s)) if s == slug)
         })
         .map(|n| n.id)
+        .collect()
+}
+
+/// Every use of a variable, as the node on the canvas that has it: a Get or a
+/// Set, an animation node that names it in a property (a layer's weight, a
+/// blend's parameter, a slot's trigger), and the owner of a region with such a
+/// node in it (a transition's rule, a state's blend tree). A node with two
+/// uses is listed twice.
+///
+/// A `.blendspace` file names parameters too; those are not uses *in* this
+/// document and are not counted.
+pub fn variable_use_nodes(doc: &GraphDoc, slug: &str) -> Vec<u64> {
+    use crate::engine::animation::graph::plan::{
+        BLEND_PARAM_PROP, IK_WEIGHT_PARAM_PROP, SLOT_TRIGGER_PROP,
+    };
+    use crate::engine::animation::graph::LAYER_WEIGHT_PARAM_PROP;
+    use crate::engine::node_graph::{VAR_GET_TYPE_ID, VAR_PROP, VAR_SET_TYPE_ID};
+    let mut keys = vec![
+        BLEND_PARAM_PROP,
+        IK_WEIGHT_PARAM_PROP,
+        LAYER_WEIGHT_PARAM_PROP,
+        SLOT_TRIGGER_PROP,
+    ];
+    keys.sort_unstable();
+    keys.dedup();
+    let uses = |n: &NodeInst| {
+        let names = |key: &str| {
+            matches!(n.properties.get(key),
+                Some(PropValue::Str(s) | PropValue::Enum(s)) if s == slug)
+        };
+        match n.type_id.as_str() {
+            VAR_GET_TYPE_ID | VAR_SET_TYPE_ID => usize::from(names(VAR_PROP)),
+            t if t.starts_with("anim_") => keys.iter().filter(|k| names(k)).count(),
+            _ => 0,
+        }
+    };
+    doc.nodes
+        .iter()
+        .flat_map(|n| {
+            let inside: usize = doc
+                .regions
+                .get(&n.id)
+                .map_or(0, |r| r.nodes.iter().map(uses).sum());
+            std::iter::repeat_n(n.id, uses(n) + inside)
+        })
         .collect()
 }
 
@@ -2704,6 +2749,12 @@ pub struct PaletteState {
     pub from: Option<PaletteDragSource>,
     /// Grab focus on the first frame only.
     pub first_frame: bool,
+    /// The first row shown.
+    pub scroll: usize,
+    /// Where the pointer was last frame. The highlight follows the pointer
+    /// only when it moves, so the arrow keys keep it while the pointer rests
+    /// on a row.
+    pub pointer: Option<[f32; 2]>,
 }
 
 /// The pin a type-filtered palette came off.
@@ -2972,6 +3023,8 @@ pub struct AnnotationDrag {
 pub struct VarPanel {
     /// The strip is expanded. Collapsed, it is a narrow rail with a caret.
     pub open: bool,
+    /// The Variables panel is in the dock, so there is no strip.
+    pub docked: bool,
     /// Slug whose detail block (rename / retype / default / delete) is open.
     /// At most one at a time — an accordion, not a grid of open forms.
     pub selected: Option<String>,
@@ -3771,23 +3824,10 @@ impl GraphEditorState {
         true
     }
 
-    /// How many `var_get`/`var_set` instances name this variable — what the
-    /// delete confirmation counts.
+    /// How many times the document uses this variable: what its row and the
+    /// delete confirmation count.
     pub fn variable_usage_count(&self, slug: &str) -> usize {
-        self.doc
-            .nodes
-            .iter()
-            .filter(|n| {
-                matches!(
-                    n.type_id.as_str(),
-                    crate::engine::node_graph::VAR_GET_TYPE_ID
-                        | crate::engine::node_graph::VAR_SET_TYPE_ID
-                ) && matches!(
-                    n.properties.get(crate::engine::node_graph::VAR_PROP),
-                    Some(PropValue::Str(s)) if s == slug
-                )
-            })
-            .count()
+        variable_use_nodes(&self.doc, slug).len()
     }
 
     /// Begin (or continue) a coalesced edit of a variable's default.
@@ -3831,12 +3871,13 @@ impl GraphEditorState {
         );
     }
 
-    /// The next `var_get`/`var_set` to frame for this slug, advancing the
+    /// The next node to frame for this slug, advancing the
     /// per-slug cursor so repeat clicks **cycle** the uses rather than
     /// re-framing the first one forever. Document order, so the cycle is the
     /// same one the count counted.
     pub fn next_locate(&mut self, slug: &str) -> Option<u64> {
-        let ids = variable_node_ids(&self.doc, slug);
+        let mut ids = variable_use_nodes(&self.doc, slug);
+        ids.dedup();
         if ids.is_empty() {
             return None;
         }
@@ -4783,6 +4824,16 @@ impl GraphEditorState {
     }
 
     /// Post a transient canvas message and drop any that have expired.
+    /// Fold or unfold the variables strip; with the panel in the dock there is
+    /// no strip, and the shortcut says where the list is.
+    pub fn toggle_variables(&mut self) {
+        if self.vars.docked {
+            self.toast("The variables are in the Variables panel");
+        } else {
+            self.vars.open = !self.vars.open;
+        }
+    }
+
     pub fn toast(&mut self, text: impl Into<String>) {
         self.toasts
             .retain(|t| crate::engine::utils::clock::elapsed(t.at).as_millis() < TOAST_MS);
@@ -6230,6 +6281,45 @@ pub fn frame_view(
         cy - viewport_size.y / (2.0 * zoom),
     );
     CanvasView { pan, zoom }
+}
+
+/// The smallest zoom at which a whole graph still counts as readable.
+const READABLE_ZOOM: f32 = 0.7;
+
+/// The view a graph without a saved one opens on: all of it when that can be
+/// read, else at 100% where it starts. `start` is the node that runs first
+/// ([`frame_view`] still answers `Home`, which shows everything).
+pub fn opening_view(
+    content: (Vec2, Vec2),
+    start: Option<(Vec2, Vec2)>,
+    viewport: Vec2,
+    zoom_min: f32,
+    zoom_max: f32,
+) -> CanvasView {
+    /// Free space around the content, screen pixels.
+    const MARGIN: f32 = 48.0;
+    let all = frame_view(content.0, content.1, viewport, zoom_min, zoom_max);
+    let Some((start_min, start_max)) = start.filter(|_| all.zoom < READABLE_ZOOM) else {
+        return all;
+    };
+    let zoom = 1.0f32.clamp(zoom_min, zoom_max);
+    let (view, margin) = (viewport * (1.0 / zoom), MARGIN / zoom);
+    // Never past the end of the content, and centered on an axis it fits in.
+    let axis = |want: f32, lo: f32, hi: f32, view: f32| {
+        if hi - lo + margin * 2.0 <= view {
+            (lo + hi - view) * 0.5
+        } else {
+            want.clamp(lo - margin, hi + margin - view)
+        }
+    };
+    let start_y = (start_min.y + start_max.y) * 0.5;
+    CanvasView {
+        pan: Vec2::new(
+            axis(start_min.x - margin, content.0.x, content.1.x, view.x),
+            axis(start_y - view.y * 0.4, content.0.y, content.1.y, view.y),
+        ),
+        zoom,
+    }
 }
 
 /// Read-only display string for a stored input constant.
@@ -8700,6 +8790,62 @@ mod tests {
         let sx = (200.0 - v.pan.x) * v.zoom;
         let sy = (150.0 - v.pan.y) * v.zoom;
         assert!((sx - 400.0).abs() < 1e-3 && (sy - 300.0).abs() < 1e-3);
+    }
+
+    /// A graph that fits is shown whole; a bigger one opens at 100% on the node
+    /// that runs first, never on empty canvas.
+    #[test]
+    fn a_big_graph_opens_readable_at_its_start() {
+        let vp = Vec2::new(800.0, 600.0);
+        let start = Some((Vec2::new(100.0, 900.0), Vec2::new(260.0, 980.0)));
+        let small = (Vec2::new(0.0, 0.0), Vec2::new(900.0, 400.0));
+        let whole = opening_view(small, start, vp, 0.25, 2.5);
+        assert!(whole.zoom >= READABLE_ZOOM && whole.zoom < 1.0);
+
+        let big = (Vec2::new(0.0, 0.0), Vec2::new(4000.0, 2000.0));
+        let v = opening_view(big, start, vp, 0.25, 2.5);
+        assert_eq!(v.zoom, 1.0);
+        let (x, y) = (100.0 - v.pan.x, 940.0 - v.pan.y);
+        assert!((0.0..200.0).contains(&x) && (100.0..500.0).contains(&y));
+
+        // A start in the last corner: the view stops at the end of the content.
+        let corner = Some((Vec2::new(3900.0, 1950.0), Vec2::new(4000.0, 2000.0)));
+        let v = opening_view(big, corner, vp, 0.25, 2.5);
+        assert!(v.pan.x + vp.x <= 4000.0 + 49.0 && v.pan.y + vp.y <= 2000.0 + 49.0);
+        // Nothing to start at: the whole graph, as before.
+        assert!(opening_view(big, None, vp, 0.25, 2.5).zoom < READABLE_ZOOM);
+    }
+
+    /// The panel's count and the delete dialog see every use, not only Get and
+    /// Set nodes on the canvas.
+    #[test]
+    fn animation_uses_of_a_variable_are_counted() {
+        use crate::engine::animation::graph::{ANIM_PIPE_LAYER_TYPE_ID, LAYER_WEIGHT_PARAM_PROP};
+        let mut layer = node(1, [0.0, 0.0]);
+        layer.type_id = ANIM_PIPE_LAYER_TYPE_ID.into();
+        layer.properties.insert(
+            LAYER_WEIGHT_PARAM_PROP.into(),
+            PropValue::Str("upper".into()),
+        );
+        let mut doc = GraphDoc {
+            nodes: vec![layer, node(2, [0.0, 0.0])],
+            ..Default::default()
+        };
+        // A rule on node 2 reads the variable twice.
+        doc.regions.insert(
+            2,
+            crate::engine::node_graph::GraphRegion {
+                nodes: vec![var_node(0, "upper", false), var_node(1, "upper", false)],
+                edges: Vec::new(),
+            },
+        );
+        assert_eq!(variable_use_nodes(&doc, "upper"), vec![1, 2, 2]);
+        assert!(variable_node_ids(&doc, "upper").is_empty());
+        let mut st = bare_state();
+        st.doc = doc;
+        assert_eq!(st.next_locate("upper"), Some(1));
+        assert_eq!(st.next_locate("upper"), Some(2));
+        assert_eq!(st.next_locate("upper"), Some(1), "one stop per node");
     }
 
     /// `frame_view` clamps: huge bbox → zoom_min; a single node → 1.0× (not max).

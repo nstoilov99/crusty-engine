@@ -19,18 +19,19 @@ implementation — the next real information comes from there, not from another 
 
 - **Canvas** is `input` (darkest — it *is* an editing surface). Grid: minor 16px @ 5% white, major
   128px @ 9%; minor grid drops below 40% zoom. Grid never uses accent.
-- **Node** = `header` fill, 1px `stroke`, radius 6, 26px header on `elevated`, 22px pin rows, 6px
-  bottom pad. Min width 128, max 320 (titles middle-truncate). Category identity is a **2px top
-  edge** in the category's ramp slot (deep tone) plus a 9px mono tag in the same slot's bright
-  tone — never a filled title bar (that's the one thing both Blender and Unreal do that does not
-  survive this system's density).
+- **Node** = `header` fill, 1px `stroke`, radius 6, 26px header, 22px pin rows, 6px bottom pad.
+  Min width 128, max 320 (titles middle-truncate). Category identity is a **2px top edge** in the
+  category's ramp slot (deep tone) over a header washed in the same tone (`HEADER_WASH`): enough to
+  tell the kinds apart from a distance, not a saturated title bar. The values of the inputs start
+  at one x, so they read as a column.
 - **Categories** = the `categories` map (deep tone for the edge and GroupBox tints, bright for
   the tag): Event=ember · Flow=gold · Math=lime · Logic=green · Data=teal · Audio=cyan ·
   Physics=azure · Spatial=blue · Render=violet · Gameplay=magenta · Interface=rose ·
   **Dev=neutral** · anything unreserved hashes `% 12` (`category_color()` — keep the hash, spend
   its output on the 2px edge). The hash never lands on neutral, so gray always means
-  unknown/fixture. Tags are derived, never stored: PURE from `descriptor.pure`, SUB from
-  `node.subgraph.is_some()`, EVENT from exec-out-and-no-exec-in.
+  unknown/fixture. The header color says the category, so no tag repeats it. The tags left are
+  derived, never stored: SUB from `node.subgraph.is_some()`, and the role of a node of an
+  animation graph (MACHINE, CLIP, `LAYER · 2 ROOTS`, `IK #1`). A state card has none.
   `Dev` is the `dev_nodes.rs` fixture category — test scaffolding, not a shipping taxonomy entry,
   and it must never be offered as a category for new work; on neutral, fixture nodes visually
   announce themselves as not-a-real-category. A fixture node MAY appear in a demo or doc graph,
@@ -49,8 +50,8 @@ implementation — the next real information comes from there, not from another 
   (never a guessed color). Mesh/magenta is shared with the geometry *asset* on purpose — same
   concept, same row in an asset reference field; they move together. There is no Int, String,
   Quat, Transform, Struct or Wildcard — the UI must not imply one.
-  Shape: circle (scalar/handle), triangle (Exec), diamond (Vec2/3/4, arity in the label
-  `Position ·3`), rounded square (Color). Filled = connected, hollow = open. **Shape is
+  Shape: circle (scalar/handle), triangle (Exec; one that is only called "Exec" has no label),
+  diamond (Vec2/3/4), rounded square (Color). Filled = connected, hollow = open. **Shape is
   deliberate redundancy for color-vision deficiency** — twelve ramp hues exceed comfortable
   deuteranopia separation (green/lime, ember/rose merge for some users), and shape + the label
   carry the difference. The diamond is reserved, in writing, for a future cardinality/container
@@ -64,7 +65,7 @@ implementation — the next real information comes from there, not from another 
 - **Typing is strict.** `validate_doc` compares `PinType` by equality; no implicit conversion exists.
   A refused drop names both types and offers a registry converter node if one exists — never a buzz.
 - **Inline widgets** — one per `PropValue` variant, all reusing existing system controls: Float mono
-  field · Vec2/3/4 axis-edge fields (the only row allowed to grow to two lines, L0 only) · Color
+  field · Vec2/3/4 axis-edge fields, one per component, in the row · Color
   swatch+hex · Bool checkbox · Enum dropdown · Asset = the asset reference field · `Raw` = a
   warning-dashed `preserved` chip, never an empty field (it is forward-compat data, not a blank).
   Entity pins are connection-only and show no widget.
@@ -224,7 +225,8 @@ implementation — the next real information comes from there, not from another 
 - **Validation errors** are a closed set of ten (`GraphError`), so the error UI is complete, not
   best-effort: anchor each one to the thing that is wrong (node border + gutter badge, pin ring,
   or the wire — `TypeMismatch` is the *only* error that colors a wire) and demote the corner overlay
-  to a count. `DanglingEdgeNode` and `SubgraphCycle` are document-level: compiler row only, the cycle
+  to a count. A click on the count lists the errors in plain words (`graph_problems.rs`); a click on
+  one goes to its node. The node's tooltip and the Details panel say the same. `DanglingEdgeNode` and `SubgraphCycle` are document-level: compiler row only, the cycle
   rendered as a clickable mono breadcrumb. `UnknownPin`/`SubgraphPinUnknown` add a dashed *ghost row*
   so the wire has somewhere to land. An unregistered `Domain` pin draws neutral — never a guessed
   color. Doc errors and reference errors stay visually separate; reference errors draw on the
@@ -259,7 +261,11 @@ implementation — the next real information comes from there, not from another 
 - **Add-node palette** is the asset-picker shell at E3: `Tab` or double-click for unfiltered; drag
   off a pin and release on empty canvas for a type-filtered list (incompatible results stay at 45%
   with their type tag, never hidden); release on a node body auto-connects with no palette. New node
-  lands with its wired pin at the drop point, nudging 8px until clear.
+  lands with its wired pin at the drop point, nudging 8px until clear. It stays inside the canvas,
+  shows a color per category and, at the bottom, what the highlighted node does.
+- **Opening view**: a graph that fits at 70% or more opens in full. A bigger one opens at 100% on the
+  node it starts with (`opening_view`); `Home` shows all of it.
+- **Variables**: the strip in the canvas is there only while the Variables tab is not docked.
 - **Debugging** follows Unreal: octagon breakpoint in the header gutter (hollow grey = disabled,
   warning + `!` = invalid), paused node in `status.warning` with a mono PAUSED chip and the taken
   path tinted, watch chips (`input` @94%, mono, 10px right of the pin, dashed when not yet executed),

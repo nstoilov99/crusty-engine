@@ -151,7 +151,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             Vec2::new(bh * 1.4, bh),
         );
         let mut toggle = false;
-        let glyph = if *playing { "\u{23F8}" } else { "\u{25B6}" };
+        let paused = !*playing;
         ui.run_at(
             brect,
             Direction::LeftToRight,
@@ -163,13 +163,22 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             |ui| {
                 // The glyph changes with the state; the name does not.
                 ui.name_next("play");
-                toggle = Button::new(glyph)
+                let play = Button::new(if paused { "\u{25B6}" } else { "" })
                     .exact_size(brect.size())
                     .ghost()
-                    .show(ui)
-                    .clicked;
+                    .show(ui);
+                toggle = play.clicked;
             },
         );
+        // The fonts have no pause sign: two bars are one.
+        if !paused {
+            let bar = Vec2::new(bh * 0.12, bh * 0.44);
+            for side in [-1.0, 1.0] {
+                let at = brect.center() + Vec2::new(side * bar.x * 1.1, 0.0);
+                ui.painter()
+                    .rect_filled(Rect::from_center_size(at, bar), 0.0, st.palette.text);
+            }
+        }
         if toggle {
             *playing = !*playing;
         }

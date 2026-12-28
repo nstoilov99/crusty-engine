@@ -279,7 +279,7 @@ impl AnimGraphPreview {
         let plan = match compile_anim_graph_with(doc, path, graphs) {
             Ok(c) => Arc::new(c.plan),
             Err(e) => {
-                self.compile_error = Some(e);
+                self.compile_error = Some(super::graph_problems::without_property(&e));
                 return;
             }
         };

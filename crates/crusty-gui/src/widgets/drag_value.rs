@@ -334,9 +334,11 @@ impl<'a> DragValue<'a> {
         let mut text_left = rect.min.x;
         if let Some((label, axis_color)) = &self.axis {
             let b = style.metrics.border;
+            // The letter is never larger than the value beside it.
+            let k = (font / 10.0).min(1.0);
             let strip = crate::math::Rect::from_min_size(
                 Pos2::new(rect.min.x + b, rect.min.y + b),
-                Vec2::new(3.0, rect.height() - 2.0 * b),
+                Vec2::new(3.0 * k, rect.height() - 2.0 * b),
             );
             let r = style.rounding.widget;
             let strip_rounding = crate::math::Rounding {
@@ -350,7 +352,7 @@ impl<'a> DragValue<'a> {
                 strip_rounding,
                 *axis_color,
             )));
-            let letter_font = 10.0;
+            let letter_font = 10.0 * k;
             let lsize = ui.text_mut().measure_family(
                 label,
                 letter_font,
@@ -358,7 +360,7 @@ impl<'a> DragValue<'a> {
                 crate::text::FontFamily::Mono,
             );
             let lpos = Pos2::new(
-                strip.max.x + 5.0,
+                strip.max.x + 5.0 * k,
                 rect.min.y + (rect.height() - lsize.y) * 0.5,
             );
             let Ui { ctx, text: tr, .. } = ui;
@@ -371,7 +373,7 @@ impl<'a> DragValue<'a> {
                 None,
                 crate::text::FontFamily::Mono,
             );
-            text_left = lpos.x + lsize.x + 2.0;
+            text_left = lpos.x + lsize.x + 2.0 * k;
         }
 
         if cap_w > 0.0 {

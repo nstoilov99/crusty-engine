@@ -45,6 +45,7 @@ pub struct TextEdit<'a> {
     value: &'a mut String,
     width: Option<f32>,
     height: Option<f32>,
+    tight: bool,
     hint: Option<String>,
     keep_focus_on_submit: bool,
     fill: Option<Color>,
@@ -57,6 +58,7 @@ impl<'a> TextEdit<'a> {
             value,
             width: None,
             height: None,
+            tight: false,
             hint: None,
             keep_focus_on_submit: false,
             fill: None,
@@ -72,6 +74,13 @@ impl<'a> TextEdit<'a> {
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// For a field hardly taller than its text, like the ones on a graph node:
+    /// the text sits in the exact middle, with less room beside it.
+    pub fn tight(mut self) -> Self {
+        self.tight = true;
         self
     }
 
@@ -117,7 +126,7 @@ impl<'a> TextEdit<'a> {
             .unwrap_or_else(|| ui.available().width().min(220.0));
         let height = self.height.unwrap_or(font + 10.0);
         let rect = ui.allocate(Vec2::new(width, height));
-        let text_pad = 6.0;
+        let text_pad = if self.tight { height * 0.3 } else { 6.0 };
         let text_x = rect.min.x + text_pad;
         let scope = ui.area();
         ui.ctx_mut().memory.register_focusable(id, scope);
@@ -358,7 +367,14 @@ impl<'a> TextEdit<'a> {
             s.scroll = scroll;
         }
         let text_x = text_x - scroll;
-        let text_pos = Pos2::new(text_x, text_y);
+        // The line box is taller than the font size. A field of the usual
+        // height has room for that; a tight one centers the line box.
+        let glyph_y = if self.tight {
+            rect.center().y - ui.text_mut().measure("X", font, None).y * 0.5
+        } else {
+            text_y
+        };
+        let text_pos = Pos2::new(text_x, glyph_y);
         ui.ctx_mut()
             .paint
             .push(PaintCmd::PushClip(Rect::from_min_max(

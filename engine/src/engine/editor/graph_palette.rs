@@ -22,6 +22,8 @@ pub enum MatchTier {
     NameSubstring,
     /// The id contains the query somewhere.
     IdSubstring,
+    /// Its category starts with the query: `math` lists the math nodes.
+    Category,
 }
 
 /// How a candidate relates to the pin a drag came off.
@@ -164,7 +166,10 @@ pub fn build_entries(
             let tier = if q.is_empty() {
                 None
             } else {
-                Some(tier_of(&d.name, &d.id, &q)?)
+                Some(tier_of(&d.name, &d.id, &q).or_else(|| {
+                    let category = d.category.to_lowercase();
+                    category.starts_with(&q).then_some(MatchTier::Category)
+                })?)
             };
             let fit = match filter {
                 None => PinFit::Unfiltered,

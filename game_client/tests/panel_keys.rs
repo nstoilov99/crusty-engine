@@ -705,6 +705,8 @@ fn f11_resumes_the_graph_it_is_pressed_on_and_is_full_size_elsewhere() {
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("runner")"#,
         r#"DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")"#,
+        r#"MoveTo(Widget("dock/GRAPH/background"))"#,
+        "Tap(key: Home)",
         r##"Click(widget: "dock/GRAPH/nodes/Print#2")"##,
         "Tap(key: F9)",
         // The graph beside the scene, in the layout that the scene has.

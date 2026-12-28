@@ -16,6 +16,7 @@ pub struct ComboBox {
     id_source: String,
     selected_text: String,
     width: Option<f32>,
+    height: Option<f32>,
     popup_width: Option<f32>,
     max_popup_height: f32,
 }
@@ -26,6 +27,7 @@ impl ComboBox {
             id_source: id_source.into(),
             selected_text: String::new(),
             width: None,
+            height: None,
             popup_width: None,
             max_popup_height: 200.0,
         }
@@ -38,6 +40,13 @@ impl ComboBox {
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// Height of the closed box (default: body font size + 12). The space
+    /// around its text shrinks with it.
+    pub fn height(mut self, h: f32) -> Self {
+        self.height = Some(h);
         self
     }
 
@@ -60,7 +69,8 @@ impl ComboBox {
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
-        let trigger_h = style.fonts.body + 12.0;
+        let trigger_h = self.height.unwrap_or(style.fonts.body + 12.0);
+        let inset = 8.0f32.min(trigger_h * 0.4);
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
         // The options are named under the combo box. Its id source is a
@@ -131,7 +141,7 @@ impl ComboBox {
         // Selected text + ▼ arrow
         let arrow_str = "\u{25BC}".to_string();
         let arrow_size = ui.text_mut().measure(&arrow_str, style.fonts.body, None);
-        let text_max_w = width - 16.0 - arrow_size.x - 4.0;
+        let text_max_w = width - inset * 2.0 - arrow_size.x - 4.0;
         let selected_text = ui.text_mut().elide(
             &self.selected_text,
             style.fonts.body,
@@ -139,11 +149,16 @@ impl ComboBox {
             Elide::End,
         );
         let selected_pos = Pos2::new(
-            trigger_rect.min.x + 8.0,
-            trigger_rect.min.y + (trigger_h - style.fonts.body) * 0.5,
+            trigger_rect.min.x + inset,
+            // The line box is taller than the font size; a box of the default
+            // height has room for that, a lower one centers it.
+            match self.height {
+                Some(_) => trigger_rect.center().y - arrow_size.y * 0.5,
+                None => trigger_rect.min.y + (trigger_h - style.fonts.body) * 0.5,
+            },
         );
         let arrow_pos = Pos2::new(
-            trigger_rect.max.x - 8.0 - arrow_size.x,
+            trigger_rect.max.x - inset - arrow_size.x,
             trigger_rect.min.y + (trigger_h - arrow_size.y) * 0.5,
         );
         {

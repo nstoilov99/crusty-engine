@@ -33,9 +33,9 @@ use crusty_gui::widgets::{
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, frame_view,
-    nodes_captured_by_rect, payload_reader_count, pin_type_label, prop_display,
+    nodes_captured_by_rect, opening_view, payload_reader_count, pin_type_label, prop_display,
     region_find_matches, retype_default_outcome, rule_scope_registry, variable_matches,
-    variable_mismatch, variable_node_ids, variable_slug, variables_view, watch_chip_text,
+    variable_mismatch, variable_slug, variable_use_nodes, variables_view, watch_chip_text,
     AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize, ConnectDrag,
     DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
     GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
@@ -46,6 +46,7 @@ use super::graph_editor::{
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
 use super::graph_palette::{self, PaletteEntry, PinFilter};
 use super::graph_prefs::{WirePrefs, WireStyle};
+use super::graph_problems::{anchor_node, explain, problems};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::theme::{
@@ -59,7 +60,7 @@ use crate::engine::node_graph::{
         EVENT_PAYLOAD_PREFIX, PAYLOAD_PIN_TYPES,
     },
     CurveResolver, DocDescriptors, Edge, ErrorAnchor, GraphDoc, GraphError, GraphResolver,
-    NodeDescriptor, NodeInst, NodeKind, NodeRegistry, PinType, PropValue, REROUTE_IN, REROUTE_OUT,
+    NodeInst, NodeKind, NodeRegistry, PinType, PropValue, CURVE_PROP, REROUTE_IN, REROUTE_OUT,
     REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID, VAR_PROP,
 };
 
@@ -103,6 +104,19 @@ const BASE_CONFIG_REMOVE_W: f32 = 12.0;
 /// survives colour-vision deficiency and low zoom, where "no dot + secondary
 /// label" does not.
 const CONFIG_BAND_WASH: f32 = 0.70;
+/// How much of the category color washes a node's header. Enough to tell a
+/// flow node from a math node across the canvas, quiet enough that the title
+/// keeps its contrast on every category.
+const HEADER_WASH: f32 = 0.20;
+/// Half a line of text as a share of its font size: a line drawn this far
+/// above a row's center sits in the middle of the row.
+const TEXT_MID: f32 = 0.62;
+/// One component field of a vector input, and the space between two.
+const BASE_VEC_FIELD_W: f32 = 46.0;
+const BASE_VEC_FIELD_W_MAX: f32 = 76.0;
+const BASE_VEC_GAP: f32 = 3.0;
+/// What a component field needs beside its digits: the axis letter.
+const BASE_VEC_LETTER_W: f32 = 24.0;
 const BASE_COMMENT_BAR: f32 = 18.0;
 const BASE_GROUP_BAR: f32 = 20.0;
 /// Pin hit target: never smaller than this in world units…
@@ -333,9 +347,9 @@ impl IndexedError {
         }
     }
 
-    fn text(&self) -> String {
+    fn text(&self, docd: &DocDescriptors) -> String {
         match self {
-            IndexedError::Graph(e) => format!("{e}"),
+            IndexedError::Graph(e) => explain(e, docd),
             IndexedError::Domain(e) => e.message.clone(),
         }
     }
@@ -661,6 +675,9 @@ pub struct GraphEditorPanelCtx<'a> {
     /// chip's picker. Net rigs whose parameters gameplay owns are already
     /// excluded by the host.
     pub anim_instances: &'a [ExecInstance],
+    /// The Variables panel is in the dock, so the canvas does not show a
+    /// second list beside it.
+    pub vars_docked: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +700,9 @@ pub(super) enum InlineKind {
     /// crusty text field holds focus, so `Del` deletes a character rather
     /// than the selected nodes.
     Str(String),
+    /// A vector's components, editable at L0: one `DragValue` per axis.
+    /// `len` is 2, 3 or 4; the rest of `v` is unused.
+    Vector { v: [f32; 4], len: usize },
     /// Painted swatch + hex; not yet editable.
     Color([f32; 4]),
     /// An `Enum` pin whose descriptor declares its legal values — a real
@@ -707,7 +727,7 @@ pub(super) enum InlineKind {
         variants: Vec<String>,
         ok: bool,
     },
-    /// Painted mono chip (asset path, free-string enum, vector tuple).
+    /// Painted mono chip (asset path, free-string enum).
     Chip(String),
     /// Forward-compat data: warning-dashed `preserved` chip, never a blank.
     Raw(String),
@@ -716,12 +736,21 @@ pub(super) enum InlineKind {
 impl InlineKind {
     /// `variants` comes from the pin's descriptor; empty means "free string",
     /// which stays a plain chip rather than a dropdown over nothing.
-    fn of(v: &PropValue, variants: &[String]) -> Self {
+    pub(super) fn of(v: &PropValue, variants: &[String]) -> Self {
         match v {
             PropValue::Float(x) => InlineKind::Float(*x),
             PropValue::Int(i) => InlineKind::Int(*i),
             PropValue::Bool(b) => InlineKind::Bool(*b),
             PropValue::Str(t) => InlineKind::Str(t.clone()),
+            PropValue::Vec2([x, y]) => InlineKind::Vector {
+                v: [*x, *y, 0.0, 0.0],
+                len: 2,
+            },
+            PropValue::Vec3([x, y, z]) => InlineKind::Vector {
+                v: [*x, *y, *z, 0.0],
+                len: 3,
+            },
+            PropValue::Vec4(v) => InlineKind::Vector { v: *v, len: 4 },
             PropValue::Color(c) => InlineKind::Color(*c),
             PropValue::Raw(s) => InlineKind::Raw(s.clone()),
             PropValue::Enum(e) if !variants.is_empty() => InlineKind::Enum {
@@ -732,6 +761,39 @@ impl InlineKind {
             other => InlineKind::Chip(prop_display(other)),
         }
     }
+
+    /// What a dropdown shows for `option`. An enum's slugs are ours, so they
+    /// read as words ("less_equal" as "Less equal"); a variable's name is the
+    /// author's and stays as it is.
+    fn option_label(&self, option: &str) -> String {
+        let words = option.replace('_', " ");
+        let mut letters = words.chars();
+        match (self, letters.next()) {
+            (InlineKind::Enum { .. }, Some(first)) => first.to_uppercase().chain(letters).collect(),
+            _ => option.to_string(),
+        }
+    }
+
+    /// Whether the cell is a live control at full detail; the other kinds are
+    /// painted.
+    pub(super) fn editable(&self) -> bool {
+        !matches!(
+            self,
+            InlineKind::Color(_) | InlineKind::Chip(_) | InlineKind::Raw(_)
+        )
+    }
+}
+
+/// The box of each component of a vector value inside `cell`.
+fn vector_cells(cell: Rect, len: usize, gap: f32) -> impl Iterator<Item = Rect> {
+    let n = len.max(1) as f32;
+    let w = ((cell.width() - gap * (n - 1.0)) / n).max(0.0);
+    (0..len).map(move |i| {
+        Rect::from_min_size(
+            Pos2::new(cell.min.x + (w + gap) * i as f32, cell.min.y),
+            Vec2::new(w, cell.height()),
+        )
+    })
 }
 
 /// A **config row**: one reserved property that *shapes* a node rather than
@@ -837,7 +899,7 @@ pub(super) fn config_rows(
     docd: &DocDescriptors,
 ) -> Vec<(String, String, InlineKind)> {
     use crate::engine::animation::graph::plan::{
-        ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID,
+        ANIM_CLIP_TYPE_ID, ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID,
         ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID, CLIP_NAME_PROP, CLIP_PROP, DURATION_PROP,
         GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_DEFAULT, IK_AXIS_X_PROP, IK_AXIS_Y_PROP,
         IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP, IK_PELVIS_PROP,
@@ -910,6 +972,13 @@ pub(super) fn config_rows(
                     },
                 ));
             }
+        }
+        NodeKind::Timeline => {
+            out.push((
+                CURVE_PROP.to_string(),
+                "Curve".to_string(),
+                InlineKind::Str(text_of(CURVE_PROP)),
+            ));
         }
         _ if n.type_id == EVENT_INPUT_ACTION_TYPE_ID => {
             out.push((
@@ -1114,6 +1183,26 @@ pub(super) fn config_rows(
                 InlineKind::Bool(include_root),
             ));
         }
+        // A Clip node is a pose source: which clip, and how fast.
+        _ if n.type_id == ANIM_CLIP_TYPE_ID => {
+            out.push((
+                CLIP_PROP.to_string(),
+                "Clip".to_string(),
+                InlineKind::Str(text_of(CLIP_PROP)),
+            ));
+            if !text_of(CLIP_NAME_PROP).is_empty() {
+                out.push((
+                    CLIP_NAME_PROP.to_string(),
+                    "Clip Name".to_string(),
+                    InlineKind::Str(text_of(CLIP_NAME_PROP)),
+                ));
+            }
+            out.push((
+                SPEED_PROP.to_string(),
+                "Speed".to_string(),
+                InlineKind::Float(float_of(SPEED_PROP, 1.0)),
+            ));
+        }
         // A State Machine node (Task 41.7 D6): the nested `.animgraph`, the
         // state's Graph row one family over. Empty = the inline machine —
         // the Details panel says so and offers the preview mesh there.
@@ -1287,7 +1376,7 @@ enum AnimCardKind {
 struct AnimCard {
     kind: AnimCardKind,
     /// The one mono line under the name: `▷ clip`, `❐ file.animgraph` or
-    /// `⧉ blend tree`. `None` — a state with nothing configured — draws
+    /// `Blend tree`. `None` — a state with nothing configured — draws
     /// name-only.
     subtitle: Option<String>,
 }
@@ -1300,7 +1389,7 @@ struct NodeGeom {
     title: String,
     /// The whole title: what the node is called in the UI tree.
     name: String,
-    /// Derived 9px mono tag (SUB / PURE / EVENT / first-5-of-category).
+    /// 9px mono tag: `SUB`, an animation node's role, or nothing.
     tag: String,
     category: Option<String>,
     /// Per-node ramp-index override for the 2px edge.
@@ -1333,6 +1422,9 @@ struct NodeGeom {
     /// The dashed "+ field" ghost row closing the band, world space. Custom
     /// events only — it is the only node whose pins the author declares.
     add_field: Option<Rect>,
+    /// Where the input value cells start, from the node's left edge: past the
+    /// widest label that has one, so the cells of a node line up.
+    value_x: f32,
     pins: Vec<PinGeom>,
 }
 
@@ -1416,30 +1508,6 @@ impl NodeGeom {
     fn tag_color(&self) -> Color {
         category_tag_color(self.category.as_deref().unwrap_or("Dev"))
     }
-}
-
-/// SUB > PURE > EVENT > category tag — the prototype's precedence. Tags are
-/// derived per node, never stored.
-fn derive_tag(is_subgraph: bool, desc: Option<&NodeDescriptor>, category: Option<&str>) -> String {
-    if is_subgraph {
-        return "SUB".to_string();
-    }
-    if let Some(d) = desc {
-        if d.pure {
-            return "PURE".to_string();
-        }
-        let exec_out = d.outputs.iter().any(|p| p.ty == PinType::Exec);
-        let exec_in = d.inputs.iter().any(|p| p.ty == PinType::Exec);
-        if exec_out && !exec_in {
-            return "EVENT".to_string();
-        }
-    }
-    category
-        .unwrap_or("")
-        .chars()
-        .take(5)
-        .collect::<String>()
-        .to_uppercase()
 }
 
 /// Shorten `s` from the middle until it fits `max_w`, keeping ~60% of the
@@ -1590,6 +1658,7 @@ fn build_geoms(
                     preview: None,
                     config: Vec::new(),
                     add_field: None,
+                    value_x: 0.0,
                     pins: vec![
                         pin(REROUTE_IN, false, min.x),
                         pin(REROUTE_OUT, true, min.x + d),
@@ -1634,7 +1703,9 @@ fn build_geoms(
                     inline: None,
                     value_w: m.value_w,
                     ghost: false,
-                    hit_w: None,
+                    // The badge is smaller than a pin's target: with one, a press
+                    // on it would always start a wire and never select it.
+                    hit_w: Some(0.0),
                     untyped: false,
                     hidden: true,
                 };
@@ -1662,6 +1733,7 @@ fn build_geoms(
                     preview: None,
                     config: Vec::new(),
                     add_field: None,
+                    value_x: 0.0,
                     pins: vec![
                         pin(TRANSITION_FROM_PIN, false, min.x, min.x + m.pin_inset),
                         pin(TRANSITION_TO_PIN, true, min.x + w, min.x + w - m.pin_inset),
@@ -1745,11 +1817,11 @@ fn build_geoms(
             };
 
             // Animation nodes wear the mockup's role words (STATE / ENTRY /
-            // ANY / SLOT) instead of the derived PURE/EVENT tags, which
-            // describe exec flow and mean nothing in a domain without any.
+            // ANY / SLOT). A script node has no tag: its header color says
+            // the category, and its exec pins say whether it runs.
             let tag = crate::engine::animation::graph::anim_node_tag(&n.type_id)
                 .map(str::to_string)
-                .unwrap_or_else(|| derive_tag(is_sub, desc, category.as_deref()));
+                .unwrap_or_else(|| if is_sub { "SUB" } else { "" }.to_string());
             // Task 41.7 D6 header chips ride the tag slot — the applied
             // order of a reachable Play Once / IK Chain, a Layer's root
             // count — so they are sized with the header and follow the
@@ -1812,11 +1884,14 @@ fn build_geoms(
                 if incoming.contains(slug) {
                     return None;
                 }
-                let variants = desc
-                    .and_then(|d| d.input(slug))
-                    .map(|p| p.variants.as_slice())
-                    .unwrap_or(&[]);
-                n.properties.get(slug).map(|v| InlineKind::of(v, variants))
+                let pin = desc.and_then(|d| d.input(slug));
+                let variants = pin.map(|p| p.variants.as_slice()).unwrap_or(&[]);
+                // A value the file does not name is the pin's default, which
+                // is also what runs.
+                n.properties
+                    .get(slug)
+                    .or_else(|| pin?.default.as_ref())
+                    .map(|v| InlineKind::of(v, variants))
             };
 
             // Ghost rows for pins an edge names but the descriptor no longer
@@ -1873,24 +1948,32 @@ fn build_geoms(
                         + m.pad_x,
                 );
             }
+            let label_col = inputs
+                .iter()
+                .filter(|(slug, _, _)| inline_of(slug).is_some())
+                .map(|(_, label, _)| p.measure_text(label, label_px, None).x)
+                .fold(0.0, f32::max);
+            let value_x = m.label_inset() + label_col;
             for i in 0..rows.min(inputs.len().max(outputs.len()).max(1)) {
                 let left = inputs
                     .get(i)
-                    .map(|(slug, label, _)| {
-                        let mut w = m.label_inset() + p.measure_text(label, label_px, None).x;
+                    .map(|(slug, label, ty)| match inline_of(slug) {
                         // The cell's own width, plus the right padding the
                         // drawing pass reserves for it. Budgeting `value_w`
                         // flat (and forgetting `pad_x`) is what let a String
                         // constant paint past the node's edge.
-                        if let Some(kind) = inline_of(slug) {
-                            w = inline_row_w(w, inline_cell_w(p, &kind, m, st), m);
+                        Some(kind) => inline_row_w(value_x, inline_cell_w(p, &kind, m, st), m),
+                        None => {
+                            m.label_inset()
+                                + p.measure_text(shown_label(label, ty), label_px, None).x
                         }
-                        w
                     })
                     .unwrap_or(0.0);
                 let right = outputs
                     .get(i)
-                    .map(|(_, label, _)| m.label_inset() + p.measure_text(label, label_px, None).x)
+                    .map(|(_, label, ty)| {
+                        m.label_inset() + p.measure_text(shown_label(label, ty), label_px, None).x
+                    })
                     .unwrap_or(0.0);
                 let gap = if left > 0.0 && right > 0.0 {
                     m.col_gap
@@ -2091,6 +2174,7 @@ fn build_geoms(
                 preview: desc.and_then(|d| d.preview),
                 config,
                 add_field,
+                value_x,
                 pins,
             }
         })
@@ -2098,7 +2182,7 @@ fn build_geoms(
 }
 
 /// Geometry for a compact machine card (Task 41 canvas rework, mockup 2b):
-/// a state is name + STATE tag + one mono subtitle; ENTRY is a small pill;
+/// a state is its name + one mono subtitle; ENTRY is a small pill;
 /// an alias is a pill with its title, ALIAS tag and the states it stands
 /// for. No pin rows exist — the flow anchors are hidden mid-border pins
 /// with a zero hit target, because a border press starts a wire and a flow
@@ -2137,8 +2221,8 @@ pub(super) fn anim_state_name(s: &NodeInst) -> String {
 }
 
 /// A state card's one mono subtitle: the compiler's precedence spoken back
-/// — tree > graph > blend space > clip — each source with its own glyph,
-/// files shown as their content-relative path (the `.animgraph` idiom).
+/// — tree > graph > blend space > clip — files shown as their
+/// content-relative path, whose extension says which kind it is.
 fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
     use crate::engine::animation::graph::plan::{CLIP_PROP, GRAPH_PROP, SPACE_PROP};
     let text_of = |key: &str| match n.properties.get(key) {
@@ -2154,13 +2238,13 @@ fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
         .is_some_and(|r| !r.nodes.is_empty());
     let (graph, space, clip) = (text_of(GRAPH_PROP), text_of(SPACE_PROP), text_of(CLIP_PROP));
     if has_tree {
-        Some("\u{29c9} blend tree".to_string())
+        Some("Blend tree".to_string())
     } else if !graph.is_empty() {
-        Some(format!("\u{2750} {graph}"))
+        Some(graph)
     } else if !space.is_empty() {
-        Some(format!("\u{25a6} {space}"))
+        Some(space)
     } else if !clip.is_empty() {
-        Some(format!("\u{25b7} {clip}"))
+        Some(clip)
     } else {
         None
     }
@@ -2191,7 +2275,7 @@ fn anim_card_geom(
         AnimCardKind::State => (
             docd.display_name(n.id)
                 .unwrap_or_else(|| "State".to_string()),
-            "STATE".to_string(),
+            String::new(),
             anim_state_subtitle(n, docd),
         ),
     };
@@ -2277,6 +2361,7 @@ fn anim_card_geom(
         preview: None,
         config: Vec::new(),
         add_field: None,
+        value_x: 0.0,
         pins,
     }
 }
@@ -2427,14 +2512,13 @@ fn dashed_rect(p: &mut Painter, r: Rect, w: f32, color: Color) {
     side(Pos2::new(a.x, b.y), a);
 }
 
-/// Vector pins carry their arity in the label (`Position ·3`) — the pin
-/// *shape* is shared across Vec2/3/4, so the label disambiguates.
-fn pin_label(pin: &PinGeom) -> String {
-    match pin.ty {
-        PinType::Vec2 => format!("{} \u{b7}2", pin.label),
-        PinType::Vec3 => format!("{} \u{b7}3", pin.label),
-        PinType::Vec4 => format!("{} \u{b7}4", pin.label),
-        _ => pin.label.clone(),
+/// The label a pin row shows. An exec pin that is only called "Exec" shows
+/// none: the arrow says it already, on every node that has one.
+fn shown_label<'a>(label: &'a str, ty: &PinType) -> &'a str {
+    if *ty == PinType::Exec && label == "Exec" {
+        ""
+    } else {
+        label
     }
 }
 
@@ -2536,7 +2620,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         exec_clear,
         anim,
         anim_instances,
+        vars_docked,
     } = ctx;
+    state.vars.docked = vars_docked;
     let resolver = &DocResolvers {
         graphs: resolver,
         curves,
@@ -2665,7 +2751,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     let strip = {
         let st = ui.style();
         let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-        let w = if state.vars.open {
+        let w = if vars_docked {
+            0.0
+        } else if state.vars.open {
             VARS_W * s
         } else {
             VARS_RAIL_W * s
@@ -2784,9 +2872,11 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // find-in-graph and error cycling already make.
     let mut locate: Option<u64> = None;
     let vars_root = Id::new(("graph_vars_strip", state.path.as_str()));
-    ui.named("variables", |ui| {
-        variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
-    });
+    if !vars_docked {
+        ui.named("variables", |ui| {
+            variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
+        });
+    }
     // The Variables dock panel has no canvas; it leaves its locate here for
     // the tab to frame on its next draw (per-document layouts ticket 02).
     let locate = locate.or_else(|| state.locate_request.take());
@@ -2846,7 +2936,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     var_confirm_dialog(ui, out.rect, state, registry);
     payload_confirm_dialog(ui, out.rect, state, registry);
 
-    palette_popover(ui, state, registry, subgraph_assets);
+    palette_popover(ui, out.rect, state, registry, subgraph_assets);
     find_overlay(
         ui, out.rect, state, &out.inner, zoom_min, zoom_max, registry,
     );
@@ -3035,7 +3125,7 @@ fn handle_panel_keys(
                 state.paste_clipboard(clipboard, at, registry);
             }
             Action::DUPLICATE => state.duplicate_selection(registry),
-            Action::TOGGLE_VARIABLES => state.vars.open = !state.vars.open,
+            Action::TOGGLE_VARIABLES => state.toggle_variables(),
             // The debugger transport again, for the tab that has focus with
             // the pointer somewhere else — the canvas dispatch below only runs
             // while the pointer is over the graph.
@@ -3113,6 +3203,34 @@ fn values_scope(name: &str) -> [&str; 3] {
     [NODES, name, "values"]
 }
 
+/// What to do on a canvas with no nodes.
+fn empty_canvas_hint(ui: &mut Ui, vis: Rect, scope: &CanvasScope, keymap: &Keymap, st: &Style) {
+    let c = scope.world_rect_to_screen(vis).center();
+    let how = match keymap.chord_label(Action::ADD_NODE_PALETTE) {
+        Some(chord) => format!("Right-click or press {chord} to add a node"),
+        None => "Right-click to add a node".to_string(),
+    };
+    let mut p = ui.painter();
+    for (text, px, color, dy) in [
+        (
+            "Nothing here yet",
+            st.fonts.body,
+            st.palette.text_secondary,
+            -1.3,
+        ),
+        (how.as_str(), st.fonts.small, st.palette.text_disabled, 0.4),
+    ] {
+        let w = p.measure_text(text, px, None).x;
+        p.text(
+            Pos2::new(c.x - w * 0.5, c.y + px * dy),
+            text,
+            px,
+            color,
+            None,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_and_interact(
     ui: &mut Ui,
@@ -3182,25 +3300,30 @@ fn draw_and_interact(
                 chip.dir = Vec2::new(d[0], d[1]);
             }
         }
-        // An unfolded (selected) card is the thing being edited: nothing may
-        // cross it. Selected nodes move to the end of the paint order — which
-        // is also the hit order, `node_under` taking the last hit — so open
-        // cards sit above every other chip and state. Stable, so unselected
-        // nodes keep their relative document order.
-        geoms.sort_by_key(|g| state.selection.contains(&g.id));
     }
+    // The selected node is the thing being edited: nothing may cross it.
+    // Selected nodes move to the end of the paint order — which is also the
+    // hit order, `top_node` taking the last hit. Stable, so unselected nodes
+    // keep their relative document order.
+    geoms.sort_by_key(|g| state.selection.contains(&g.id));
     let geoms = geoms;
     let names = node_names(ui, &geoms);
     let name_of = |id: u64| names.get(&id).map_or("", String::as_str);
 
+    if geoms.is_empty() && state.palette.is_none() {
+        empty_canvas_hint(ui, vis, scope, keymap, &st);
+    }
+
     state.frame = state.frame.wrapping_add(1);
     let frame = state.frame;
-    // A graph opened with no remembered view frames its content once, on the
-    // first draw — that is the only point the geometry is known.
+    // A graph opened with no remembered view picks one on the first draw —
+    // that is the only point the geometry is known.
     if state.frame_all_on_open {
         state.frame_all_on_open = false;
         if let Some((mn, mx)) = content_bbox(state, &geoms) {
-            *frame_request = Some(frame_view(mn, mx, scope.rect().size(), zoom_min, zoom_max));
+            let size = scope.rect().size();
+            let start = start_node(&geoms);
+            *frame_request = Some(opening_view((mn, mx), start, size, zoom_min, zoom_max));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.rect).collect();
@@ -3288,7 +3411,7 @@ fn draw_and_interact(
             .variables
             .iter()
             .filter(|v| variable_matches(v, &state.vars.filter))
-            .flat_map(|v| variable_node_ids(&state.doc, &v.slug))
+            .flat_map(|v| variable_use_nodes(&state.doc, &v.slug))
             .collect()
     });
 
@@ -3637,6 +3760,13 @@ fn draw_and_interact(
     }
 
     // Pins take precedence over the node body. Only where rows are drawn.
+    // The part of a node under the pointer that another node covers: it is
+    // not asked about, or a press would go to both.
+    let top = pointer_world.and_then(|pw| top_node(&geoms, pw, lod, &m));
+    let buried = |index: usize, rect: Rect| {
+        top.is_some_and(|t| t > index) && pointer_world.is_some_and(|pw| rect.contains(pw))
+    };
+
     let hit_w = m.pin_hit_w(zoom);
     let mut pin_claimed = false;
     let mut break_pin: Option<(u64, String, bool)> = None;
@@ -3645,7 +3775,11 @@ fn draw_and_interact(
         // Register interaction only for what is on screen: an off-canvas node
         // costs one rect intersection instead of a widget-memory entry and a
         // hit-test per pin, which is what keeps the stated budget reachable.
-        for g in geoms.iter().filter(|g| visible(g, lod, &m, vis)) {
+        for (index, g) in geoms
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| visible(g, lod, &m, vis))
+        {
             for pin in &g.pins {
                 // A zero hit target (a machine card's hidden border anchor,
                 // Task 41 rework) takes no interaction at all — the border
@@ -3656,6 +3790,13 @@ fn draw_and_interact(
                 let wr =
                     Rect::from_center_size(pin.dot_center, Vec2::splat(pin.hit_w.unwrap_or(hit_w)));
                 let id = ui.alloc_id(("graph_pin", g.id, &pin.slug, pin.output));
+                if buried(index, wr) {
+                    ui.named_in(&pin_scope(name_of(g.id), pin.output), |ui| {
+                        ui.name_next(&pin.slug);
+                        ui.record_hidden(id, WidgetKind::Pin, &pin.label);
+                    });
+                    continue;
+                }
                 let resp = ui.named_in(&pin_scope(name_of(g.id), pin.output), |ui| {
                     ui.name_next(&pin.slug);
                     let resp = scope.interact(ui, id, wr);
@@ -3857,7 +3998,11 @@ fn draw_and_interact(
     // among them: without it, clicking into the draft field to move the caret
     // would land on the ghost row underneath and restart the draft empty.
     if lod.config_band() && !alt && !widget_claimed {
-        for g in geoms.iter().filter(|g| visible(g, lod, &m, vis)) {
+        for (_, g) in geoms
+            .iter()
+            .enumerate()
+            .filter(|(index, g)| visible(g, lod, &m, vis) && !buried(*index, g.rect))
+        {
             for cfg in &g.config {
                 let Some(slug) = cfg.payload_slug() else {
                     continue;
@@ -4033,11 +4178,11 @@ fn draw_and_interact(
             node.checked = Some(selected);
         }
     };
-    for g in geoms.iter() {
+    for (index, g) in geoms.iter().enumerate() {
         let id = ui.alloc_id(("graph_node", g.id));
         let selected = state.selection.contains(&g.id);
         // Not asked about this frame, but in the UI tree (`record_node`).
-        if widget_claimed || !visible(g, lod, &m, vis) {
+        if widget_claimed || !visible(g, lod, &m, vis) || buried(index, g.body_rect(lod, &m)) {
             if ui.ctx().recording() {
                 ui.named(NODES, |ui| {
                     ui.name_next(name_of(g.id));
@@ -4065,8 +4210,11 @@ fn draw_and_interact(
             } else {
                 let header = Rect::from_min_size(g.rect.min, Vec2::new(g.rect.width(), m.header_h));
                 if pointer_world.is_some_and(|p| header.contains(p)) {
-                    if let Some(doc) = node_doc(registry, resolver, state, g.id) {
-                        ui.tooltip_for(scope.world_rect_to_screen(header), &doc);
+                    // What is wrong first, then what the node does.
+                    let mut lines = node_problems(registry, resolver, state, g.id);
+                    lines.extend(node_doc(registry, resolver, state, g.id));
+                    if !lines.is_empty() {
+                        ui.tooltip_for(scope.world_rect_to_screen(header), &lines.join("\n"));
                     }
                 }
             }
@@ -4593,6 +4741,7 @@ fn draw_and_interact(
         open_subgraph,
         keymap,
         registry,
+        resolver,
     );
 
     // Right-click: an annotation gets its own menu (tint / collapse / anchor
@@ -4814,6 +4963,9 @@ fn draw_and_interact(
                 // The discoverable route to the palette is right-click; this
                 // is the one you keep.
                 Action::ADD_NODE_PALETTE => {
+                    // Tab is also the key that moves the focus to the next
+                    // field, which would take it from the search field again.
+                    ui.ctx_mut().input.consume_key(Key::Tab);
                     if state.palette.is_none() {
                         if let (Some(pw), Some(sp)) = (pointer_world, ui.ctx().input.pointer_pos) {
                             open_palette(state, [pw.x, pw.y], [sp.x, sp.y], None);
@@ -4829,7 +4981,7 @@ fn draw_and_interact(
                 // `Canvas` walks out to `GraphTab`, so the strip toggles from
                 // the canvas too — which is where the pointer is when an
                 // author decides they want the list back.
-                Action::TOGGLE_VARIABLES => state.vars.open = !state.vars.open,
+                Action::TOGGLE_VARIABLES => state.toggle_variables(),
                 // Same cursor the count chip drives, so the two never disagree.
                 Action::NEXT_ERROR => *cycle_error_request = Some(true),
                 Action::PREV_ERROR => *cycle_error_request = Some(false),
@@ -5622,7 +5774,8 @@ fn rule_canvas_pass(
         }
     }
 
-    palette_popover(ui, child, rreg, &[]);
+    // The peek is small: its palette may use the whole tab.
+    palette_popover(ui, ui.clip_rect(), child, rreg, &[]);
     find_overlay(ui, out.rect, child, &out.inner, zoom_min, zoom_max, rreg);
     wire_menu(ui, child, rreg, wire_menu_at);
     node_menu(ui, child, rreg, keymap, &out.inner, node_menu_at);
@@ -5834,7 +5987,7 @@ fn rule_peek_overlay(
     // hover states land in the same frame.
     let font = st.fonts.small;
     let close_text = "\u{2715} esc";
-    let promote_text = "\u{2922} tab";
+    let promote_text = "\u{2197} tab";
     let (close_w, promote_w) = {
         let mut p = ui.painter();
         (
@@ -6024,7 +6177,7 @@ fn rule_peek_overlay(
             st.metrics.border,
             st.palette.accent_active,
         );
-        let label = "\u{2922} drop to open as full canvas";
+        let label = "\u{2197} drop to open as full canvas";
         let w = p.measure_text(label, st.fonts.small, None).x;
         p.text_family(
             Pos2::new(
@@ -6887,8 +7040,10 @@ fn tint_menu_row(ui: &mut Ui, current: Option<u8>) -> Option<Option<u8>> {
 // ---------------------------------------------------------------------------
 
 /// Palette popover metrics, base units.
-const PALETTE_W: f32 = 260.0;
-const PALETTE_ROWS: usize = 9;
+const PALETTE_W: f32 = 300.0;
+const PALETTE_ROWS: usize = 12;
+/// Rows the palette keeps however short the canvas is.
+const PALETTE_ROWS_MIN: usize = 3;
 /// Incompatible rows stay listed at 45% — never hidden.
 const PALETTE_DIM: f32 = 0.45;
 
@@ -6907,19 +7062,24 @@ fn open_palette(
         cursor: 0,
         from,
         first_frame: true,
+        scroll: 0,
+        pointer: None,
     });
 }
 
 /// The add-node palette — the asset-picker shell at E3: translucent
-/// `elevated` fill, `stroke_strong` border, auto-focused search, mono count in
-/// the footer.
+/// `elevated` fill, `stroke_strong` border, auto-focused search, and what the
+/// highlighted node does in the footer. It opens at the pointer, moved as far
+/// as it needs to stay inside `canvas`.
 ///
-/// With no query the rows are grouped by category (plus Annotate and Subgraph
-/// sections); typing switches to a flat ranked list. A pin drag filters by
+/// Every row carries its category, by color and by name. With no query the
+/// rows are in category order (plus Add Comment and the subgraphs); typing
+/// switches to a flat ranked list. A pin drag filters by
 /// type but **never hides** a row: incompatible nodes stay at 45% carrying the
 /// type they do take, because "where did my node go" teaches nothing.
 fn palette_popover(
     ui: &mut Ui,
+    canvas: Rect,
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
     subgraph_assets: &[String],
@@ -6966,13 +7126,24 @@ fn palette_popover(
     };
 
     let total = entries.len() + extras.len();
-    let shown = total.min(PALETTE_ROWS);
-    let list_h = row_h * shown.max(1) as f32;
     let head_h = st.metrics.control_height + pad;
-    let foot_h = st.fonts.small * 2.0;
+    let foot_h = st.fonts.small * 1.35 * 2.0 + pad;
+    let around = head_h + foot_h + pad * 2.0;
+    // As many rows as the canvas has room for.
+    let room = ((canvas.height() - pad * 2.0 - around) / row_h).max(0.0) as usize;
+    let max_rows = room.clamp(PALETTE_ROWS_MIN, PALETTE_ROWS);
+    let shown = total.min(max_rows);
+    let list_h = row_h * shown.max(1) as f32;
+    // Placed as if the list were full, so it stays put while the search
+    // shortens it.
+    let full = Vec2::new(w, around + row_h * max_rows as f32);
+    let place = |at: f32, lo: f32, hi: f32, size: f32| at.min(hi - pad - size).max(lo + pad);
     let rect = Rect::from_min_size(
-        Pos2::new(p.screen[0], p.screen[1]),
-        Vec2::new(w, head_h + list_h + foot_h + pad * 2.0),
+        Pos2::new(
+            place(p.screen[0], canvas.min.x, canvas.max.x, full.x),
+            place(p.screen[1], canvas.min.y, canvas.max.y, full.y),
+        ),
+        Vec2::new(w, around + list_h),
     );
 
     ui.ctx_mut().modal_push(palette_modal_id(), rect);
@@ -7034,7 +7205,9 @@ fn palette_popover(
             input.key_pressed(Key::Escape),
         )
     };
-    let mut cursor = p.cursor.min(total.saturating_sub(1));
+    let last = total.saturating_sub(1);
+    let mut cursor = p.cursor.min(last);
+    let mut scroll = p.scroll;
     if down && total > 0 {
         cursor = (cursor + 1) % total;
     }
@@ -7046,13 +7219,28 @@ fn palette_popover(
         return;
     }
 
-    // Rows: a window of PALETTE_ROWS around the cursor.
-    let first = cursor.saturating_sub(PALETTE_ROWS - 1);
+    // The window of rows: the wheel moves it, the arrow keys move it only as
+    // far as the highlight needs.
+    if up || down {
+        scroll = scroll.clamp((cursor + 1).saturating_sub(shown), cursor);
+    }
+    let over = ui.contains_pointer(rect);
+    let wheel = ui.ctx().input.scroll_delta.y;
+    if over && wheel != 0.0 {
+        let step = (wheel.abs().ceil() as usize).max(1) * 2;
+        scroll = if wheel > 0.0 {
+            scroll.saturating_sub(step)
+        } else {
+            scroll + step
+        };
+    }
+    let first = scroll.min(total - shown);
+    let scroll = first;
     let mut picked: Option<usize> = None;
     let mut y = rect.min.y + head_h + pad;
     {
         let mut pt = ui.painter();
-        for i in first..total.min(first + PALETTE_ROWS) {
+        for i in first..first + shown {
             let row = Rect::from_min_size(
                 Pos2::new(rect.min.x + pad, y),
                 Vec2::new(w - pad * 2.0, row_h),
@@ -7061,16 +7249,16 @@ fn palette_popover(
             if hot {
                 pt.selected_row(row, st.rounding.small, &st);
             }
-            let (label, tag, dim) = if i < entries.len() {
+            let (label, tag, category, dim) = if i < entries.len() {
                 let e = &entries[i];
                 let dim = !e.fit.is_compatible();
                 let tag = match &e.fit {
                     graph_palette::PinFit::Incompatible { type_tag } => type_tag.clone(),
-                    _ => searching.then(|| e.category.clone()),
+                    _ => Some(e.category.clone()),
                 };
-                (e.name.clone(), tag, dim)
+                (e.name.clone(), tag, Some(e.category.as_str()), dim)
             } else {
-                (extras[i - entries.len()].0.to_string(), None, false)
+                (extras[i - entries.len()].0.to_string(), None, None, false)
             };
             let alpha = if dim { PALETTE_DIM } else { 1.0 };
             let color = if hot {
@@ -7078,45 +7266,77 @@ fn palette_popover(
             } else {
                 st.palette.text
             };
+            // The color the node's title bar will have.
+            let dot = st.fonts.small * 0.3;
+            let text_x = row.min.x + pad * 0.5 + dot * 2.0 + pad;
+            pt.circle_filled(
+                Pos2::new(row.min.x + pad * 0.5 + dot, row.center().y),
+                dot,
+                category
+                    .map_or(st.palette.text_disabled, category_tag_color)
+                    .with_alpha(alpha),
+            );
             pt.text(
-                Pos2::new(row.min.x + pad * 0.5, row.center().y - st.fonts.body * 0.62),
+                Pos2::new(text_x, row.center().y - st.fonts.body * 0.62),
                 &label,
                 st.fonts.body,
                 color.with_alpha(alpha),
                 None,
             );
             if let Some(tag) = tag {
-                let tw = pt
-                    .measure_text_family(&tag, st.fonts.small, None, FontFamily::Mono)
-                    .x;
-                pt.text_family(
-                    Pos2::new(
-                        row.max.x - pad * 0.5 - tw,
-                        row.center().y - st.fonts.small * 0.62,
-                    ),
+                let tw = pt.measure_text(&tag, st.fonts.small, None).x;
+                pt.text(
+                    Pos2::new(row.max.x - pad - tw, row.center().y - st.fonts.small * 0.62),
                     &tag,
                     st.fonts.small,
                     st.palette.text_secondary.with_alpha(alpha),
                     None,
-                    FontFamily::Mono,
                 );
             }
             y += row_h;
         }
-        // Footer: mono count, the picker shell's convention.
-        pt.text_family(
-            Pos2::new(rect.min.x + pad, rect.max.y - pad - st.fonts.small),
-            &format!("{total} node{}", if total == 1 { "" } else { "s" }),
+        if shown < total {
+            // Where the window is in the whole list.
+            let list = rect.min.y + head_h + pad;
+            let part = |i: usize| list + list_h * i as f32 / total as f32;
+            let x = rect.max.x - pad * 0.5;
+            pt.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(x - st.metrics.edge_accent, part(first)),
+                    Pos2::new(x, part(first + shown)),
+                ),
+                st.rounding.small,
+                st.palette.stroke_strong,
+            );
+        }
+        // Footer: what the highlighted node does, else what to do now.
+        let line = y + pad * 0.5;
+        pt.line_segment(
+            Pos2::new(rect.min.x + pad, line),
+            Pos2::new(rect.max.x - pad, line),
+            st.metrics.border,
+            st.palette.stroke,
+        );
+        let about = match entries.get(cursor) {
+            _ if total == 0 => "No node has this name.",
+            Some(e) => e.doc.as_deref().unwrap_or(""),
+            None => "",
+        };
+        let about = clip_lines(&mut pt, about, st.fonts.small, w - pad * 2.0, 2);
+        pt.text(
+            Pos2::new(rect.min.x + pad, line + pad * 0.5),
+            &about,
             st.fonts.small,
-            st.palette.text_disabled,
-            None,
-            FontFamily::Mono,
+            st.palette.text_secondary,
+            Some(w - pad * 2.0),
         );
     }
 
     // Mouse picking over the same window.
+    let pointer = ui.ctx().input.pointer_pos.map(|p| [p.x, p.y]);
+    let pointer_moved = p.pointer.is_some() && p.pointer != pointer;
     let mut yy = rect.min.y + head_h + pad;
-    for i in first..total.min(first + PALETTE_ROWS) {
+    for i in first..first + shown {
         let row = Rect::from_min_size(
             Pos2::new(rect.min.x + pad, yy),
             Vec2::new(w - pad * 2.0, row_h),
@@ -7135,7 +7355,7 @@ fn palette_popover(
             }
             resp
         });
-        if resp.hovered {
+        if resp.hovered && (pointer_moved || wheel != 0.0) {
             cursor = i;
         }
         if resp.clicked {
@@ -7149,8 +7369,15 @@ fn palette_popover(
 
     // Write the (possibly moved) cursor and search back.
     if let Some(ps) = state.palette.as_mut() {
+        // A new search is a new list: start at its best match.
+        if ps.search != search {
+            (cursor, ps.scroll) = (0, 0);
+        } else {
+            ps.scroll = scroll;
+        }
         ps.search = search;
         ps.cursor = cursor;
+        ps.pointer = pointer.or(ps.pointer);
         ps.first_frame = false;
     }
 
@@ -7354,6 +7581,23 @@ fn graph_toolbar(
         None,
         FontFamily::Mono,
     );
+
+    let chip_id = ui.alloc_id("graph_realm_chip");
+    ui.name_next("realm");
+    let resp = ui.interact(chip_id, chip);
+    ui.record(chip_id, WidgetKind::Label, label, chip);
+    if resp.hovered {
+        use crate::engine::node_graph::GraphRealm;
+        ui.tooltip_for(
+            chip,
+            match state.doc.realm {
+                GraphRealm::Shared => "This graph runs on the server and on every player's game.",
+                GraphRealm::Server => "This graph runs on the server only.",
+                GraphRealm::Client => "This graph runs in the player's game only.",
+                GraphRealm::Editor => "This graph runs in the editor only.",
+            },
+        );
+    }
 
     // Live chip (45-A P7, extended in GS-3): which running instance the canvas
     // is showing, and the picker for choosing another. It answers "whose
@@ -8948,7 +9192,7 @@ pub(super) fn variables_panel(
         |ui| {
             ui.name_next("filter");
             let out = TextEdit::new(&mut filter)
-                .hint("\u{2315} Filter variables")
+                .hint("Filter variables")
                 .width(field.width())
                 .show_full(ui);
             filter_cleared = out.cancelled;
@@ -10487,17 +10731,16 @@ fn var_confirm_dialog(
         VarConfirm::Delete { slug, uses } if *uses > 0 => (
             format!("Delete \u{201c}{}\u{201d}?", label(slug)),
             format!(
-                "{} Get/Set {} stay on canvas as flagged placeholders (Get <missing> + error \
-                 badge). Your nodes are never deleted for you.",
-                uses,
-                plural(*uses)
+                "The graph uses it in {uses} {}. The nodes stay, marked with an error, until \
+                 you pick another variable or delete them.",
+                if *uses == 1 { "place" } else { "places" }
             ),
             "Delete Variable",
             true,
         ),
         VarConfirm::Delete { slug, .. } => (
             format!("Delete \u{201c}{}\u{201d}?", label(slug)),
-            "Nothing uses it.".to_string(),
+            "No node in this graph uses it.".to_string(),
             "Delete Variable",
             true,
         ),
@@ -11163,22 +11406,32 @@ fn caret_zone(bar: Rect, m: &GraphMetrics, zoom: f32) -> Rect {
     Rect::from_min_size(bar.min, Vec2::new(w, bar.height()))
 }
 
-/// The height a comment's wrapped body needs. A comment auto-grows to its
-/// text and never shrinks below it; the width stays author-set.
+/// The height a comment's wrapped body needs. A comment is drawn at least this
+/// tall ([`comment_rect`]), so its text is never cut; the width stays
+/// author-set.
 fn comment_min_h(c: &crate::engine::node_graph::CommentBox, m: &GraphMetrics) -> f32 {
     let fs = c.clamped_font_scale();
     let bar = m.comment_bar * fs;
-    // Cheap estimate rather than a text measurement: this is a *floor*, and
-    // the drawing pass clips to the box anyway. Roughly 1.9 chars per px of
-    // body font at the wrap width.
+    // Wrapped by an average character width rather than by measuring the text:
+    // the hit tests ask for this box where there is no painter.
     let px = BASE_TAG_PX * m.scale * fs * 1.2;
-    let cols = ((c.rect[2] - m.pad_x * 2.0) / (px * 0.52)).max(1.0);
-    let lines: f32 = c
+    let cols = ((c.rect[2] - m.pad_x * 2.0) / (px * 0.55)).max(1.0) as usize;
+    let lines: usize = c
         .text
         .split('\n')
-        .map(|l| (l.chars().count() as f32 / cols).ceil().max(1.0))
+        .map(|line| {
+            let (mut lines, mut used) = (1, 0);
+            for word in line.split_whitespace().map(|w| w.chars().count()) {
+                if used > 0 && used + word > cols {
+                    lines += 1;
+                    used = 0;
+                }
+                used += word + 1;
+            }
+            lines
+        })
         .sum();
-    bar + lines * px * 1.35 + m.body_pad * 2.0
+    bar + lines as f32 * px * 1.35 + m.body_pad * 2.0
 }
 
 /// The `#node` token under a world point, if the pointer is over a comment's
@@ -11251,7 +11504,7 @@ fn comment_rect(c: &crate::engine::node_graph::CommentBox, m: &GraphMetrics) -> 
     let h = if c.collapsed {
         m.comment_bar * c.clamped_font_scale()
     } else {
-        c.rect[3]
+        c.rect[3].max(comment_min_h(c, m))
     };
     Rect::from_min_size(Pos2::new(c.rect[0], c.rect[1]), Vec2::new(c.rect[2], h))
 }
@@ -11992,14 +12245,17 @@ fn draw_nodes(
     names: &HashMap<u64, String>,
 ) {
     let status = Palette::invariant_status();
-    // Collected during the paint pass, applied after (the widget pass needs
-    // `&mut Ui`, which the painter borrow would otherwise hold).
-    let mut pending_widgets: Vec<(u64, String, Rect, InlineKind)> = Vec::new();
+    // One node's controls, collected while its rows are painted and run right
+    // after (they need `&mut Ui`, which the painter borrow holds until then).
+    let mut pending_widgets: Vec<(String, Rect, InlineKind)> = Vec::new();
     // Where the in-flight payload name entry draws, once we reach its node.
     let mut draft_cell: Option<Rect> = None;
     let pointer_world = scope.pointer_world(ui);
 
-    for g in geoms {
+    // The topmost node under the pointer: what lies below it does not react.
+    let top = pointer_world.and_then(|pw| top_node(geoms, pw, lod, m));
+
+    for (index, g) in geoms.iter().enumerate() {
         let body = g.body_rect(lod, m);
         // Node-level, not row-level: the band's ✕ marks reveal together, so
         // moving down a list of fields does not strobe one glyph at a time.
@@ -12241,9 +12497,8 @@ fn draw_nodes(
             continue;
         }
 
-        // Body on `header`, header block on `elevated` — flat, no fill-tinted
-        // title bar (the one thing both Blender and Unreal do that does not
-        // survive this system's density).
+        // Body on `header`, header block on `elevated` washed in the category
+        // color, so a node's kind reads from its whole title bar.
         //
         // The category edge is an *underlay-reveal*, not a strip drawn on top:
         // a 2px-tall rrect cannot round itself (the tessellator clamps the
@@ -12281,7 +12536,7 @@ fn draw_nodes(
                 sw: 0.0,
                 se: 0.0,
             },
-            fade(st.palette.elevated, dim, bg),
+            fade(st.palette.elevated.lerp(edge_col, HEADER_WASH), dim, bg),
         );
         // 1px border — hairline, never scaled away. Status color reaches the
         // border on a node: there is no row to tint.
@@ -12464,7 +12719,7 @@ fn draw_nodes(
                 srect.min
                     + Vec2::new(
                         m.pad_x * zoom + gutter,
-                        (m.header_h * zoom - title_px) * 0.5,
+                        m.header_h * zoom * 0.5 - title_px * TEXT_MID,
                     ),
                 &title,
                 title_px,
@@ -12474,7 +12729,7 @@ fn draw_nodes(
             p.text_family(
                 Pos2::new(
                     srect.max.x - m.pad_x * zoom - tag_w,
-                    srect.min.y + (m.header_h * zoom - tag_px) * 0.5,
+                    srect.min.y + m.header_h * zoom * 0.5 - tag_px * TEXT_MID,
                 ),
                 tag,
                 tag_px,
@@ -12590,10 +12845,11 @@ fn draw_nodes(
         // and under colour-vision deficiency (DESIGN-graphscripting ▸ S2).
         // Labels are secondary text; payload slugs are identifiers and go mono.
         if let Some(bottom) = g.band_bottom(m).filter(|_| lod.config_band()) {
+            // Inside the border, which may be the red one of an error.
             let band = Rect::from_min_max(
-                Pos2::new(srect.min.x, srect.min.y + m.header_h * zoom),
+                Pos2::new(srect.min.x + m.border, srect.min.y + m.header_h * zoom),
                 Pos2::new(
-                    srect.max.x,
+                    srect.max.x - m.border,
                     scope.world_to_screen(Pos2::new(g.rect.min.x, bottom)).y,
                 ),
             );
@@ -12609,7 +12865,7 @@ fn draw_nodes(
                 // config row is label + value, and the mockup's own low-zoom
                 // node keeps "Variable  Score" in a body whose pin labels have
                 // already gone. It leaves with the band, one rung later.
-                let at = Pos2::new(srect.min.x + m.pad_x * zoom, cy - label_px * 0.5);
+                let at = Pos2::new(srect.min.x + m.pad_x * zoom, cy - label_px * TEXT_MID);
                 if cfg.mono_label() {
                     p.text_family(
                         at,
@@ -12640,7 +12896,7 @@ fn draw_nodes(
                     );
                 }
                 if lod.inline_widgets() {
-                    pending_widgets.push((g.id, cfg.key.clone(), cell, cfg.kind.clone()));
+                    pending_widgets.push((cfg.key.clone(), cell, cfg.kind.clone()));
                 } else {
                     // Down to the last rung the band has: a config *value* is
                     // the row's whole content, so it outlives the row label
@@ -12657,7 +12913,7 @@ fn draw_nodes(
                     p.text(
                         Pos2::new(
                             sr.center().x - label_px * 0.35,
-                            sr.center().y - label_px * 0.5,
+                            sr.center().y - label_px * TEXT_MID,
                         ),
                         "\u{2715}",
                         label_px,
@@ -12726,7 +12982,7 @@ fn draw_nodes(
                     let text = "+ field";
                     let w = p.measure_text(text, label_px, None).x;
                     p.text(
-                        Pos2::new(sr.center().x - w * 0.5, sr.center().y - label_px * 0.5),
+                        Pos2::new(sr.center().x - w * 0.5, sr.center().y - label_px * TEXT_MID),
                         text,
                         label_px,
                         if hot {
@@ -12789,61 +13045,86 @@ fn draw_nodes(
             if !lod.pin_labels() {
                 continue;
             }
-            let label = pin_label(pin);
+            let label = shown_label(&pin.label, &pin.ty);
             if pin.output {
-                let w = p.measure_text(&label, label_px, None).x;
+                let w = p.measure_text(label, label_px, None).x;
                 p.text(
                     Pos2::new(
                         srect.max.x - m.label_inset() * zoom - w,
-                        c.y - label_px * 0.5,
+                        c.y - label_px * TEXT_MID,
                     ),
-                    &label,
+                    label,
                     label_px,
                     fade(st.palette.text_secondary, dim, bg),
                     None,
                 );
             } else {
                 let x = srect.min.x + m.label_inset() * zoom;
-                let lw = p
-                    .text(
-                        Pos2::new(x, c.y - label_px * 0.5),
-                        &label,
-                        label_px,
-                        fade(
-                            if pin.ghost {
-                                st.palette.text_disabled
-                            } else {
-                                st.palette.text_secondary
-                            },
-                            dim,
-                            bg,
-                        ),
-                        None,
-                    )
-                    .x;
-                // Inline value cell, right-aligned inside the row.
+                p.text(
+                    Pos2::new(x, c.y - label_px * TEXT_MID),
+                    label,
+                    label_px,
+                    fade(
+                        if pin.ghost {
+                            st.palette.text_disabled
+                        } else {
+                            st.palette.text_secondary
+                        },
+                        dim,
+                        bg,
+                    ),
+                    None,
+                );
                 if let Some(kind) = &pin.inline {
-                    // Flows after the label, but never past the width the
-                    // auto-sizer reserved for it — `pin.value_w` is the very
+                    // In the node's value column, but never past the width
+                    // the auto-sizer reserved — `pin.value_w` is the very
                     // number the node was sized around, so the cell lands
                     // inside the node by construction.
-                    let cell = inline_cell_rect(srect, x + lw, pin.value_w, c.y, m, zoom);
-                    if lod.inline_widgets()
-                        && matches!(
-                            kind,
-                            InlineKind::Float(_)
-                                | InlineKind::Int(_)
-                                | InlineKind::Bool(_)
-                                | InlineKind::Str(_)
-                                | InlineKind::Enum { .. }
-                        )
-                    {
-                        pending_widgets.push((g.id, pin.slug.clone(), cell, kind.clone()));
+                    let value_x = srect.min.x + g.value_x * zoom;
+                    let cell = inline_cell_rect(srect, value_x, pin.value_w, c.y, m, zoom);
+                    if lod.inline_widgets() && kind.editable() {
+                        pending_widgets.push((pin.slug.clone(), cell, kind.clone()));
                     } else if lod.values() {
                         draw_inline_readonly(&mut p, cell, kind, label_px, st, zoom, m);
                     }
                 }
             }
+        }
+
+        // This node's controls, before the next node is drawn: a control of
+        // a node that lies under another must not show through it, nor take
+        // the pointer from it. A control in use keeps the pointer, wherever
+        // the drag goes.
+        let shielded = top.is_some_and(|t| t > index) && ui.ctx().memory.active_widget.is_none();
+        let pointer = ui.ctx().input.pointer_pos;
+        if shielded {
+            ui.ctx_mut().input.pointer_pos = None;
+        }
+        // `nodes/For Loop/values/first`: the constant of an input with no
+        // wire, or a property row.
+        let name = names.get(&g.id).map_or("", String::as_str);
+        for (slug, cell, kind) in pending_widgets.drain(..) {
+            if !shielded {
+                widget_rects.push(cell);
+            }
+            let id = Id::new(("graph_inline", g.id, slug.as_str()));
+            ui.named_in(&values_scope(name), |ui| {
+                ui.named_field(&slug, |ui| {
+                    inline_widget(ui, state, registry, g.id, &slug, cell, &kind, zoom, id)
+                })
+            });
+        }
+        // The payload name entry is a widget like any other — it just lives in
+        // a row that is not a property yet (add) or is about to change key
+        // (rename).
+        if let Some(cell) = draft_cell.take() {
+            if !shielded {
+                widget_rects.push(cell);
+            }
+            payload_draft_widget(ui, state, cell, zoom);
+        }
+        if shielded {
+            ui.ctx_mut().input.pointer_pos = pointer;
         }
     }
 
@@ -13008,26 +13289,6 @@ fn draw_nodes(
             );
         }
     }
-
-    // Editable widgets, after the painter borrow ends.
-    for (node, slug, cell, kind) in pending_widgets {
-        widget_rects.push(cell);
-        let id = Id::new(("graph_inline", node, slug.as_str()));
-        // `nodes/For Loop/values/first`: the constant of an input with no
-        // wire, or a property row.
-        let name = names.get(&node).map_or("", String::as_str);
-        ui.named_in(&values_scope(name), |ui| {
-            ui.named_field(&slug, |ui| {
-                inline_widget(ui, state, registry, node, &slug, cell, &kind, zoom, id)
-            })
-        });
-    }
-    // The payload name entry is a widget like any other — it just lives in a
-    // row that is not a property yet (add) or is about to change key (rename).
-    if let Some(cell) = draft_cell {
-        widget_rects.push(cell);
-        payload_draft_widget(ui, state, cell, zoom);
-    }
 }
 
 /// The in-flight payload-field name entry: one text field drawn in the band
@@ -13101,13 +13362,31 @@ fn draw_inline_readonly(
     let status = Palette::invariant_status();
     let round = Rounding::same((m.radius * 0.5 * zoom).max(1.0));
     match kind {
+        InlineKind::Vector { v, len } => {
+            for (part, x) in vector_cells(cell, *len, BASE_VEC_GAP * m.scale * zoom).zip(v) {
+                p.rect_filled(part, round, st.palette.input);
+                let text = clip_text(p, &format!("{x}"), px, part.width());
+                let w = p.measure_text_family(&text, px, None, FontFamily::Mono).x;
+                p.text_family(
+                    Pos2::new(part.center().x - w * 0.5, part.center().y - px * TEXT_MID),
+                    &text,
+                    px,
+                    st.palette.text_mono,
+                    None,
+                    FontFamily::Mono,
+                );
+            }
+        }
         InlineKind::Color(c) => {
             let sw = Rect::from_min_size(cell.min, Vec2::splat(cell.height()));
             let col = Color::rgba(c[0], c[1], c[2], c[3]);
             p.rect_filled(sw, round, col);
             p.rect_stroke(sw, round, m.border, st.palette.stroke_strong);
             p.text_family(
-                Pos2::new(sw.max.x + m.label_gap * zoom, cell.center().y - px * 0.5),
+                Pos2::new(
+                    sw.max.x + m.label_gap * zoom,
+                    cell.center().y - px * TEXT_MID,
+                ),
                 &format!("{:02X}{:02X}{:02X}", chan(c[0]), chan(c[1]), chan(c[2])),
                 px,
                 st.palette.text_mono,
@@ -13120,7 +13399,10 @@ fn draw_inline_readonly(
             p.rect_stroke(cell, round, m.border, status.warning);
             let text = clip_text(p, s, px, cell.width() - m.label_gap * 2.0 * zoom);
             p.text_family(
-                Pos2::new(cell.min.x + m.label_gap * zoom, cell.center().y - px * 0.5),
+                Pos2::new(
+                    cell.min.x + m.label_gap * zoom,
+                    cell.center().y - px * TEXT_MID,
+                ),
                 &text,
                 px,
                 status.warning,
@@ -13140,10 +13422,13 @@ fn draw_inline_readonly(
                 p.rect_stroke(cell, round, m.border, status.warning);
             }
             let w = cell.width() - m.label_gap * 2.0 * zoom;
-            let shown = flagged_value(value, *ok);
+            let shown = flagged_value(&kind.option_label(value), *ok);
             let text = clip_text(p, &shown, px, w);
             p.text_family(
-                Pos2::new(cell.min.x + m.label_gap * zoom, cell.center().y - px * 0.5),
+                Pos2::new(
+                    cell.min.x + m.label_gap * zoom,
+                    cell.center().y - px * TEXT_MID,
+                ),
                 &text,
                 px,
                 col,
@@ -13163,7 +13448,10 @@ fn draw_inline_readonly(
             let w = cell.width() - m.label_gap * 2.0 * zoom;
             let text = clip_text(p, &text, px, w);
             p.text_family(
-                Pos2::new(cell.min.x + m.label_gap * zoom, cell.center().y - px * 0.5),
+                Pos2::new(
+                    cell.min.x + m.label_gap * zoom,
+                    cell.center().y - px * TEXT_MID,
+                ),
                 &text,
                 px,
                 st.palette.text_mono,
@@ -13259,6 +13547,14 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
             let t = i.to_string();
             m.text_value_w(both(p, st, &t) + m.label_gap * 2.0)
         }
+        InlineKind::Vector { v, len } => {
+            let widest = v[..*len]
+                .iter()
+                .fold(0.0f32, |w, x| w.max(both(p, st, &format!("{x}"))));
+            let field = (widest + BASE_VEC_LETTER_W * m.scale)
+                .clamp(BASE_VEC_FIELD_W * m.scale, BASE_VEC_FIELD_W_MAX * m.scale);
+            field * *len as f32 + BASE_VEC_GAP * m.scale * (*len as f32 - 1.0)
+        }
         // A dropdown sizes its closed box to the longest option. The chrome
         // mirrors the `ComboBox` trigger: 16 of text insets, 4 text→arrow
         // gap, the arrow itself, a little slack. The usual cap applies, but
@@ -13276,12 +13572,33 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
         } => {
             let arrow = p.measure_text("\u{25BC}", st.fonts.body, None).x;
             let chrome = 20.0 + arrow + 2.0;
-            let cur = both(p, st, &flagged_value(value, *ok));
-            let longest = variants.iter().fold(cur, |w, v| w.max(both(p, st, v)));
+            let cur = both(p, st, &flagged_value(&kind.option_label(value), *ok));
+            let longest = variants
+                .iter()
+                .fold(cur, |w, v| w.max(both(p, st, &kind.option_label(v))));
             (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(cur + chrome))
         }
         _ => m.value_w,
     }
+}
+
+/// `text` cut to what fits in `lines` lines of `max_w`, with an ellipsis.
+fn clip_lines(p: &mut Painter, text: &str, px: f32, max_w: f32, lines: usize) -> String {
+    let line_h = p.measure_text("X", px, None).y;
+    let fits = |p: &mut Painter, s: &str| {
+        p.measure_text(s, px, Some(max_w)).y <= line_h * (lines as f32 + 0.5)
+    };
+    if fits(p, text) {
+        return text.to_string();
+    }
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    while words.pop().is_some() {
+        let short = format!("{}\u{2026}", words.join(" "));
+        if fits(p, &short) {
+            return short;
+        }
+    }
+    String::new()
 }
 
 /// Tail-trim `s` (with an ellipsis) until it fits `max_w` — value cells are
@@ -13339,6 +13656,17 @@ pub(super) fn inline_widget(
     }
 
     let mut changed: Option<PropValue> = None;
+    // A checkbox is smaller than its cell; every other control fills it.
+    let cell = match kind {
+        InlineKind::Bool(_) => {
+            let side = ui.style().sizes.checkbox;
+            Rect::from_min_size(
+                Pos2::new(cell.min.x, cell.center().y - side * 0.5),
+                Vec2::new(cell.width(), side),
+            )
+        }
+        _ => cell,
+    };
     ui.run_at(
         cell,
         Direction::TopDown,
@@ -13388,6 +13716,8 @@ pub(super) fn inline_widget(
                 let field_bg = ui.style().palette.input;
                 TextEdit::new(&mut t)
                     .width(cell.width())
+                    .height(cell.height())
+                    .tight()
                     .fill(field_bg)
                     .show_full(ui);
                 if t != *v {
@@ -13404,7 +13734,8 @@ pub(super) fn inline_widget(
                 // carried as an index and mapped back to the string.
                 let now = variants.iter().position(|v| v == value);
                 let mut picked = now.unwrap_or(usize::MAX);
-                let shown = flagged_value(value, now.is_some());
+                let shown = flagged_value(&kind.option_label(value), now.is_some());
+                let labels: Vec<_> = variants.iter().map(|v| kind.option_label(v)).collect();
                 // The open list renders every item fully: each row paints 8px
                 // insets plus the right-aligned ✓, so the popup grows to its
                 // widest row instead of clipping it (fonts here are already
@@ -13413,7 +13744,7 @@ pub(super) fn inline_widget(
                     let font = ui.style().fonts.body;
                     let mut p = ui.painter();
                     let check = p.measure_text("\u{2713}", font, None).x;
-                    let longest = variants
+                    let longest = labels
                         .iter()
                         .fold(0.0f32, |w, v| w.max(p.measure_text(v, font, None).x));
                     (longest + check + 28.0).max(cell.width())
@@ -13421,9 +13752,10 @@ pub(super) fn inline_widget(
                 ComboBox::new("graph_enum")
                     .selected_text(shown.as_str())
                     .width(cell.width())
+                    .height(cell.height())
                     .popup_width(popup_w)
                     .show_ui(ui, |ui| {
-                        for (i, v) in variants.iter().enumerate() {
+                        for (i, v) in labels.iter().enumerate() {
                             SelectableValue::new(&mut picked, i, v.as_str()).show(ui);
                         }
                     });
@@ -13437,6 +13769,45 @@ pub(super) fn inline_widget(
                             _ => PropValue::Enum(v.clone()),
                         });
                     }
+                }
+            }
+            InlineKind::Vector { v, len } => {
+                let axis = Palette::invariant_axis();
+                let axes = [
+                    ("X", "x", axis.x),
+                    ("Y", "y", axis.y),
+                    ("Z", "z", axis.z),
+                    ("W", "w", ui.style().palette.text_secondary),
+                ];
+                let scale = (saved.metrics.row_height / BASE_ROW_H).max(0.1);
+                let gap = BASE_VEC_GAP * scale * zoom;
+                let mut now = *v;
+                for (i, part) in vector_cells(cell, *len, gap).enumerate() {
+                    let (letter, name, color) = axes[i];
+                    ui.run_at(
+                        part,
+                        Direction::TopDown,
+                        id.with(name),
+                        UiOptions {
+                            padding: Vec2::ZERO,
+                            spacing: 0.0,
+                        },
+                        |ui| {
+                            ui.name_next(name);
+                            DragValue::new(&mut now[i])
+                                .axis(letter, color)
+                                .width(part.width())
+                                .height(part.height())
+                                .show(ui);
+                        },
+                    );
+                }
+                if now != *v {
+                    changed = Some(match len {
+                        2 => PropValue::Vec2([now[0], now[1]]),
+                        3 => PropValue::Vec3([now[0], now[1], now[2]]),
+                        _ => PropValue::Vec4(now),
+                    });
                 }
             }
             _ => {}
@@ -13480,8 +13851,23 @@ fn pin_doc(
     .clone()
 }
 
+/// What is wrong with one node, in plain words.
+fn node_problems(
+    registry: &NodeRegistry,
+    resolver: &DocResolvers<'_>,
+    state: &GraphEditorState,
+    node: u64,
+) -> Vec<String> {
+    let docd = resolver.bind(&state.doc, registry);
+    problems(state, &docd)
+        .into_iter()
+        .filter(|p| p.node == Some(node))
+        .map(|p| p.text)
+        .collect()
+}
+
 /// A node's doc line, if it declares one.
-fn node_doc(
+pub(super) fn node_doc(
     registry: &NodeRegistry,
     resolver: &DocResolvers<'_>,
     state: &GraphEditorState,
@@ -13513,12 +13899,17 @@ fn pin_ty(geoms: &[NodeGeom], node: u64, slug: &str, output: bool) -> Option<Pin
 }
 
 fn pin_under(geoms: &[NodeGeom], pw: Pos2, hit_w: f32) -> Option<(u64, String, PinType, bool)> {
-    for g in geoms {
+    // Topmost first, and no further than the node that covers the point: a pin
+    // under another node cannot be reached.
+    for g in geoms.iter().rev() {
         for pin in &g.pins {
             let w = pin.hit_w.unwrap_or(hit_w);
             if Rect::from_center_size(pin.dot_center, Vec2::splat(w)).contains(pw) {
                 return Some((g.id, pin.slug.clone(), pin.ty.clone(), pin.output));
             }
+        }
+        if g.rect.contains(pw) {
+            return None;
         }
     }
     None
@@ -13536,11 +13927,12 @@ fn pin_is_untyped(geoms: &[NodeGeom], node: u64, slug: &str, output: bool) -> bo
 }
 
 fn node_under(geoms: &[NodeGeom], pw: Pos2, lod: ZoomLod, m: &GraphMetrics) -> Option<u64> {
-    geoms
-        .iter()
-        .rev()
-        .find(|g| g.body_rect(lod, m).contains(pw))
-        .map(|g| g.id)
+    top_node(geoms, pw, lod, m).map(|i| geoms[i].id)
+}
+
+/// The index of the topmost node over a point: the last one drawn there.
+fn top_node(geoms: &[NodeGeom], pw: Pos2, lod: ZoomLod, m: &GraphMetrics) -> Option<usize> {
+    geoms.iter().rposition(|g| g.body_rect(lod, m).contains(pw))
 }
 
 /// Resolve a released pin drag onto another pin. Returns whether it landed —
@@ -13847,6 +14239,25 @@ fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2,
     Some((Vec2::new(r[0], r[1]), Vec2::new(r[0] + r[2], r[1] + r[3])))
 }
 
+/// The box of the node a graph starts at: the leftmost event that runs
+/// something, else the leftmost node.
+fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
+    let is_start = |g: &NodeGeom| {
+        let exec = |p: &&PinGeom| p.ty == PinType::Exec;
+        g.pins.iter().filter(exec).any(|p| p.output && p.connected)
+            && !g.pins.iter().filter(exec).any(|p| !p.output)
+    };
+    let left = |a: &&NodeGeom, b: &&NodeGeom| {
+        (a.rect.min.x.total_cmp(&b.rect.min.x)).then(a.rect.min.y.total_cmp(&b.rect.min.y))
+    };
+    let nodes = || geoms.iter().filter(|g| !g.reroute);
+    let start = nodes()
+        .filter(|g| is_start(g))
+        .min_by(left)
+        .or_else(|| nodes().min_by(left));
+    geoms_bbox(start.into_iter())
+}
+
 /// World bbox `(min, max)` of the whole graph — nodes + groups + comments.
 fn content_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
     let mut b = geoms_bbox(geoms.iter());
@@ -14093,16 +14504,18 @@ fn handle_marquee(
     }
 }
 
-/// The validation **count chip**, pinned to the canvas' top-left corner.
+/// Width of the open error list, base units.
+const ERROR_LIST_W: f32 = 360.0;
+/// How many errors the list shows at once; the rest scroll.
+const ERROR_LIST_ROWS: usize = 6;
+
+/// The validation **count chip**, pinned to the canvas' top-left corner, and
+/// the list it opens.
 ///
 /// Errors are anchored to the thing that is wrong — node border + badge, pin
-/// ring, or the wire — so the corner is demoted to a count, per the spec.
-/// Clicking the count cycles the anchored errors (framing and selecting each
-/// anchor, which is the mechanism `F8` will reuse); the `n docs` segment
-/// opens the compiler rows for the errors nothing on the canvas can own.
-///
-/// Returns a request to open another graph tab, if a cycle breadcrumb was
-/// clicked in the popover.
+/// ring, or the wire — so the corner is demoted to a count, per the spec. The
+/// list says in plain words what each one is about; a row goes to it, as `F8`
+/// does for the next one.
 #[allow(clippy::too_many_arguments)]
 fn error_chip(
     ui: &mut Ui,
@@ -14117,7 +14530,12 @@ fn error_chip(
     open_subgraph: &mut Option<GraphOpenRequest>,
     keymap: &Keymap,
     registry: &NodeRegistry,
+    resolver: &DocResolvers<'_>,
 ) {
+    let modal = Id::ROOT.with("graph_error_list");
+    if ui.ctx().modal_dismissed(modal).is_some() {
+        state.error_popover = false;
+    }
     if errors.is_empty() {
         state.error_popover = false;
         return;
@@ -14129,11 +14547,12 @@ fn error_chip(
     let h = st.metrics.control_height;
 
     let count = format!("{}", errors.total());
-    let mut cw = ui
+    let cw = ui
         .painter()
         .measure_text_family(&count, font, None, FontFamily::Mono)
-        .x;
-    cw += pad * 2.0 + font;
+        .x
+        + pad * 2.0
+        + font;
     let chip = Rect::from_min_size(rect.min + Vec2::splat(st.spacing.padding), Vec2::new(cw, h));
     let id = ui.alloc_id("graph_error_chip");
     ui.name_next("errors");
@@ -14142,7 +14561,7 @@ fn error_chip(
         node.value = Some(count.clone());
     }
     // Warnings alone (Task 41.7 D6) turn the chip to the warning tone: the
-    // count still cycles them, but nothing is refusing.
+    // count still lists them, but nothing is refusing.
     let tone = if errors.only_warnings() {
         status.warning
     } else {
@@ -14167,90 +14586,49 @@ fn error_chip(
             FontFamily::Mono,
         );
     }
-    if resp.hovered {
+    if resp.hovered && !state.error_popover {
         // Tooltips that describe a bound action name its chord, so the
         // keyboard route is learnable from the mouse route.
         let tip = match keymap.chord_label(Action::NEXT_ERROR) {
-            Some(c) => format!("Click to cycle validation errors  ({c})"),
-            None => "Click to cycle validation errors".to_string(),
+            Some(c) => format!("Show what is wrong  \u{b7}  {c} goes to the next one"),
+            None => "Show what is wrong".to_string(),
         };
         ui.tooltip_for(chip, &tip);
     }
     if resp.clicked {
-        cycle_error(
-            state,
-            errors,
-            geoms,
-            viewport,
-            zoom_min,
-            zoom_max,
-            frame_request,
-            registry,
-        );
-    }
-
-    // Doc-level errors have no canvas anchor, so they get compiler rows.
-    if errors.document.is_empty() {
-        state.error_popover = false;
-        return;
-    }
-    let label = format!("{} doc", errors.document.len());
-    let lw = ui
-        .painter()
-        .measure_text_family(&label, font, None, FontFamily::Mono)
-        .x
-        + pad * 2.0;
-    let more = Rect::from_min_size(
-        Pos2::new(chip.max.x + st.spacing.item, chip.min.y),
-        Vec2::new(lw, h),
-    );
-    let mid = ui.alloc_id("graph_error_docs");
-    ui.name_next("error help");
-    let mresp = ui.interact(mid, more);
-    {
-        let mut p = ui.painter();
-        p.rect_filled(more, st.rounding.small, st.palette.elevated);
-        p.rect_stroke(
-            more,
-            st.rounding.small,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        p.text_family(
-            Pos2::new(more.min.x + pad, more.center().y - font * 0.62),
-            &label,
-            font,
-            st.palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-    }
-    if mresp.clicked {
         state.error_popover = !state.error_popover;
     }
     if !state.error_popover {
+        ui.ctx_mut().modal_dismiss(modal);
         return;
     }
 
-    // Compiler rows. Document errors only — reference errors already drew on
-    // the node that pulled them in, and the two stay visually separate.
-    let mut rows: Vec<String> = Vec::new();
-    for e in &errors.document {
-        rows.push(e.text());
-    }
-    let mut w: f32 = 0.0;
-    for r in &rows {
-        w = w.max(
-            ui.painter()
-                .measure_text_family(r, font, None, FontFamily::Mono)
-                .x,
-        );
-    }
-    let line_h = font * 1.7;
+    // Per row: the node's name over the text, wrapped.
+    let docd = resolver.bind(&state.doc, registry);
+    let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
+    let w = (ERROR_LIST_W * s).min(rect.width() - st.spacing.padding * 2.0);
+    let text_w = w - pad * 4.0 - font;
+    let title_h = font * 1.5;
+    let rows: Vec<(String, String, f32)> = errors
+        .ordered
+        .iter()
+        .map(|e| {
+            let name = anchor_node(&e.anchor())
+                .and_then(|id| docd.display_name(id))
+                .unwrap_or_else(|| "This graph".to_string());
+            let text = e.text(&docd);
+            let text_h = ui.painter().measure_text(&text, font, Some(text_w)).y;
+            (name, text, title_h + text_h + pad * 1.5)
+        })
+        .collect();
+    let room = rect.max.y - chip.max.y - st.spacing.item - st.spacing.padding - pad * 2.0;
+    let list_h: f32 = rows.iter().take(ERROR_LIST_ROWS).map(|r| r.2).sum();
     let panel = Rect::from_min_size(
-        Pos2::new(chip.min.x, more.max.y + st.spacing.item),
-        Vec2::new(w + pad * 2.0, line_h * rows.len() as f32 + pad * 2.0),
+        Pos2::new(chip.min.x, chip.max.y + st.spacing.item),
+        Vec2::new(w, list_h.min(room.max(h)) + pad * 2.0),
     );
+    // The chip is inside, so that a press on it closes the list only once.
+    ui.ctx_mut().modal_push(modal, chip.union(panel));
     {
         let mut p = ui.painter();
         p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
@@ -14261,41 +14639,77 @@ fn error_chip(
             st.palette.stroke_strong,
         );
     }
-    let mut y = panel.min.y + pad;
-    for (i, e) in errors.document.iter().enumerate() {
-        let row = Rect::from_min_size(
-            Pos2::new(panel.min.x + pad, y),
-            Vec2::new(panel.width() - pad * 2.0, line_h),
-        );
-        // A cycle is a clickable mono breadcrumb: each hop opens that graph.
-        if let Some(chain) = e.cycle_chain() {
-            let rid = ui.alloc_id(("graph_cycle_row", i));
-            ui.name_next(&format!("cycle {}", i + 1));
-            let r = ui.interact(rid, row);
-            if r.hovered {
-                ui.painter()
-                    .rect_filled(row, st.rounding.small, st.palette.hover);
-            }
-            if r.clicked {
-                if let Some(first) = chain.first() {
-                    // A jump between peers, not a descent — no chain.
-                    *open_subgraph = Some(GraphOpenRequest::jump(first.clone()));
+    let mut chosen: Option<usize> = None;
+    ui.run_at(
+        panel.shrink(pad),
+        Direction::TopDown,
+        modal,
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| {
+            let h = ui.available().height();
+            ScrollArea::new(h).inset(0.0).show(ui, |ui| {
+                for (i, (name, text, row_h)) in rows.iter().enumerate() {
+                    let row = ui.allocate(Vec2::new(ui.available().width(), *row_h));
+                    let id = ui.alloc_id(("graph_error_row", i));
+                    ui.name_next(&format!("error {}", i + 1));
+                    let resp = ui.interact(id, row);
+                    ui.record(id, WidgetKind::MenuItem, name, row);
+                    if resp.clicked {
+                        chosen = Some(i);
+                    }
+                    let tone = if errors.ordered[i].is_warning() {
+                        status.warning
+                    } else {
+                        status.error
+                    };
+                    let mut p = ui.painter();
+                    if resp.hovered {
+                        p.rect_filled(row, st.rounding.small, st.palette.hover);
+                    }
+                    let top = row.min.y + pad * 0.75;
+                    let x = row.min.x + pad + font;
+                    p.circle_filled(
+                        Pos2::new(row.min.x + pad + font * 0.22, top + title_h * 0.42),
+                        font * 0.28,
+                        tone,
+                    );
+                    p.text(Pos2::new(x, top), name, font, st.palette.text, None);
+                    p.text(
+                        Pos2::new(x, top + title_h),
+                        text,
+                        font,
+                        st.palette.text_secondary,
+                        Some(text_w),
+                    );
                 }
-            }
-        }
-        ui.painter().text_family(
-            Pos2::new(row.min.x, row.center().y - font * 0.62),
-            &rows[i],
-            font,
-            if e.cycle_chain().is_some() {
-                st.palette.accent_active
-            } else {
-                st.palette.text_secondary
-            },
-            None,
-            FontFamily::Mono,
+            });
+        },
+    );
+    let Some(i) = chosen else { return };
+    state.error_popover = false;
+    ui.ctx_mut().modal_dismiss(modal);
+    if let Some(first) = errors.ordered[i].cycle_chain().and_then(<[String]>::first) {
+        // A jump between peers, not a descent — no chain.
+        *open_subgraph = Some(GraphOpenRequest::jump(first.clone()));
+        return;
+    }
+    // The list and F8 share one cursor, over the errors that have a place.
+    let anchored = |e: &&IndexedError| e.anchor() != ErrorAnchor::Document;
+    if anchored(&&errors.ordered[i]) {
+        state.error_cursor = errors.ordered[..i].iter().filter(anchored).count();
+        cycle_error(
+            state,
+            errors,
+            geoms,
+            viewport,
+            zoom_min,
+            zoom_max,
+            frame_request,
+            registry,
         );
-        y += line_h;
     }
 }
 
@@ -14569,67 +14983,38 @@ mod tests {
     }
 
     #[test]
-    fn tag_precedence_is_sub_pure_event_category() {
-        use crate::engine::node_graph::{NodeRealm, PinDescriptor};
-        let desc = |pure: bool, ins: Vec<PinType>, outs: Vec<PinType>| NodeDescriptor {
-            id: "t".into(),
-            name: "T".into(),
-            category: "Gameplay".into(),
-            version: 1,
-            inputs: ins
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| PinDescriptor::new(&format!("i{i}"), "", t))
-                .collect(),
-            outputs: outs
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| PinDescriptor::new(&format!("o{i}"), "", t))
-                .collect(),
-            pure,
-            realm: NodeRealm::Shared,
-            deterministic: true,
-            doc: None,
-            preview: None,
+    fn a_dropdown_reads_an_enum_as_words_and_leaves_a_variable_alone() {
+        let (value, variants, ok) = ("less_equal".to_string(), Vec::new(), true);
+        let choice = InlineKind::Choice {
+            value: value.clone(),
+            variants: variants.clone(),
+            ok,
         };
-
-        // SUB beats everything, even a pure descriptor.
-        let pure = desc(true, vec![PinType::Float], vec![PinType::Float]);
-        assert_eq!(derive_tag(true, Some(&pure), Some("Gameplay")), "SUB");
-        assert_eq!(derive_tag(false, Some(&pure), Some("Gameplay")), "PURE");
-        // Exec out and no exec in = an event entry point.
-        let event = desc(false, vec![], vec![PinType::Exec]);
-        assert_eq!(derive_tag(false, Some(&event), Some("Gameplay")), "EVENT");
-        // Exec on both sides is an ordinary impure node — category tag.
-        let flow = desc(false, vec![PinType::Exec], vec![PinType::Exec]);
-        assert_eq!(derive_tag(false, Some(&flow), Some("Gameplay")), "GAMEP");
-        // Unregistered type: no descriptor, still tagged by category.
-        assert_eq!(derive_tag(false, None, Some("Dev")), "DEV");
-        assert_eq!(derive_tag(false, None, None), "");
+        assert_eq!(choice.option_label("foot_ik"), "foot_ik");
+        let of_enum = InlineKind::Enum {
+            value,
+            variants,
+            ok,
+        };
+        assert_eq!(of_enum.option_label("less_equal"), "Less equal");
+        assert_eq!(of_enum.option_label(""), "");
     }
 
     #[test]
-    fn vector_pins_carry_their_arity_in_the_label() {
-        let pin = |ty: PinType| PinGeom {
-            slug: "p".into(),
-            label: "Position".into(),
-            ty,
-            output: false,
-            row: 0,
-            ghost: false,
-            wire_anchor: Pos2::ZERO,
-            dot_center: Pos2::ZERO,
-            connected: false,
-            inline: None,
-            value_w: 0.0,
-            hit_w: None,
-            untyped: false,
-            hidden: false,
-        };
-        assert_eq!(pin_label(&pin(PinType::Vec2)), "Position \u{b7}2");
-        assert_eq!(pin_label(&pin(PinType::Vec3)), "Position \u{b7}3");
-        assert_eq!(pin_label(&pin(PinType::Vec4)), "Position \u{b7}4");
-        assert_eq!(pin_label(&pin(PinType::Float)), "Position");
+    fn an_exec_pin_called_exec_shows_no_label() {
+        assert_eq!(shown_label("Exec", &PinType::Exec), "");
+        assert_eq!(shown_label("Completed", &PinType::Exec), "Completed");
+        assert_eq!(shown_label("Exec", &PinType::String), "Exec");
+    }
+
+    #[test]
+    fn a_vector_value_has_one_box_per_component_inside_its_cell() {
+        let cell = Rect::from_min_size(Pos2::new(10.0, 5.0), Vec2::new(100.0, 18.0));
+        let parts: Vec<Rect> = vector_cells(cell, 3, 2.0).collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].min, cell.min);
+        assert!((parts[2].max.x - cell.max.x).abs() < 1e-3);
+        assert!((parts[1].min.x - parts[0].max.x - 2.0).abs() < 1e-3);
     }
 
     #[test]
@@ -14740,6 +15125,7 @@ mod tests {
             preview: None,
             config: Vec::new(),
             add_field: None,
+            value_x: 0.0,
             pins: vec![pin(REROUTE_IN, false), pin(REROUTE_OUT, true)],
         }
     }
@@ -14990,6 +15376,7 @@ mod tests {
             preview: None,
             config: Vec::new(),
             add_field: None,
+            value_x: 0.0,
             pins: vec![],
         };
         assert_eq!(g.body_rect(ZoomLod::L2, &m).height(), 120.0);
@@ -15055,6 +15442,7 @@ mod tests {
             preview: None,
             config: Vec::new(),
             add_field: None,
+            value_x: 0.0,
             pins: vec![],
         };
         assert_eq!(g.edge_color(), category_color("Math"));
@@ -15158,13 +15546,22 @@ mod tests {
             InlineKind::Str(_)
         ));
 
+        // A vector has one box per component, and only as many as it has.
+        for (v, len) in [
+            (PropValue::Vec2([1.0, 2.0]), 2),
+            (PropValue::Vec3([1.0, 2.0, 3.0]), 3),
+            (PropValue::Vec4([1.0; 4]), 4),
+        ] {
+            assert!(
+                matches!(InlineKind::of(&v, none), InlineKind::Vector { len: l, .. } if l == len),
+                "{v:?}"
+            );
+        }
+
         // Everything else still falls back to a read-only chip. **Arrays stay
         // read-only on purpose**: array literal editing is a stated non-goal
         // (D9), and arrays reach a graph through wires and variables.
         for v in [
-            PropValue::Vec2([1.0, 2.0]),
-            PropValue::Vec3([1.0, 2.0, 3.0]),
-            PropValue::Vec4([1.0; 4]),
             PropValue::Enum("Variant".into()),
             PropValue::Asset("textures/a.png".into()),
             PropValue::Array(vec![PropValue::Int(1), PropValue::Int(2)]),
@@ -15545,14 +15942,11 @@ mod tests {
                 .insert(k.into(), PropValue::Asset(v.into()));
         };
         set(&mut doc, CLIP_PROP, " anims/idle.anim ");
-        assert_eq!(sub(&doc).as_deref(), Some("\u{25b7} anims/idle.anim"));
+        assert_eq!(sub(&doc).as_deref(), Some("anims/idle.anim"));
         set(&mut doc, SPACE_PROP, "blendspaces/loco.blendspace");
-        assert_eq!(
-            sub(&doc).as_deref(),
-            Some("\u{25a6} blendspaces/loco.blendspace")
-        );
+        assert_eq!(sub(&doc).as_deref(), Some("blendspaces/loco.blendspace"));
         set(&mut doc, GRAPH_PROP, "graphs/loco.animgraph");
-        assert_eq!(sub(&doc).as_deref(), Some("\u{2750} graphs/loco.animgraph"));
+        assert_eq!(sub(&doc).as_deref(), Some("graphs/loco.animgraph"));
         doc.regions.insert(
             0,
             GraphRegion {
@@ -15560,7 +15954,7 @@ mod tests {
                 edges: vec![],
             },
         );
-        assert_eq!(sub(&doc).as_deref(), Some("\u{29c9} blend tree"));
+        assert_eq!(sub(&doc).as_deref(), Some("Blend tree"));
     }
 
     /// **The five-site invariant.** Config rows shift the whole pin band down,
@@ -15663,6 +16057,7 @@ mod tests {
             preview: None,
             config,
             add_field: add,
+            value_x: 0.0,
             pins: vec![],
         }
     }

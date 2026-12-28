@@ -24,13 +24,17 @@ use super::graph_editor::{
     alias_name, pin_type_label, prop_display, DetailsRename, GraphDomain, GraphEditorState,
 };
 use super::graph_editor_crusty::{
-    anim_state_name, config_rows, inline_widget, variables_panel, DocResolvers, InlineKind,
+    anim_state_name, config_rows, inline_widget, node_doc, variables_panel, DocResolvers,
+    InlineKind,
 };
+use super::graph_problems::problems;
 use super::theme::Palette;
 use crate::engine::animation::graph::plan::{
     ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
 };
-use crate::engine::node_graph::{CurveResolver, GraphResolver, NodeInst, NodeRegistry};
+use crate::engine::node_graph::{
+    CurveResolver, DocDescriptors, GraphResolver, NodeInst, NodeRegistry, PinType,
+};
 
 /// Label column of a Details row, at UI scale 1.
 const DETAILS_LABEL_W: f32 = 84.0;
@@ -170,7 +174,9 @@ fn summary_body(ui: &mut Ui, state: &GraphEditorState, st: &Style) {
         st,
         st.palette.text,
     );
-    let errors = state.errors.len() + state.domain_errors.iter().filter(|e| !e.warning).count();
+    let errors = state.errors.len()
+        + state.ref_errors.len()
+        + state.domain_errors.iter().filter(|e| !e.warning).count();
     let err_col = if errors > 0 {
         Palette::invariant_status().error
     } else {
@@ -236,8 +242,29 @@ fn node_body(
         mesh_assets,
         auto_mesh,
     } = *ctx;
-    let (title, tag) = node_identity(state, registry, n);
-    header(ui, &title, Some(&tag), st);
+    let resolvers = DocResolvers {
+        graphs: resolver,
+        curves,
+    };
+    let (title, tag) = {
+        let docd = resolvers.bind(&state.doc, registry);
+        node_identity(state, registry, n, &docd)
+    };
+    // The type only when the title is not already it.
+    header(ui, &title, Some(tag.as_str()).filter(|t| *t != title), st);
+    if let Some(doc) = node_doc(registry, &resolvers, state, n.id) {
+        paragraph(ui, &doc, st.palette.text_secondary, st);
+    }
+    let found = problems(state, &resolvers.bind(&state.doc, registry));
+    let status = Palette::invariant_status();
+    for p in found.iter().filter(|p| p.node == Some(n.id)) {
+        let tone = if p.warning {
+            status.warning
+        } else {
+            status.error
+        };
+        paragraph(ui, &p.text, tone, st);
+    }
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
     let label_w = DETAILS_LABEL_W * s;
     // The ENTRY node carries the document's preview mesh (ticket 03): the
@@ -318,29 +345,28 @@ fn node_body(
     }
     // Rows are owned copies: the descriptor binding borrows the document,
     // and the widgets below need it mutably.
-    let rows: Vec<(String, String, InlineKind)> = {
-        let docd = DocResolvers {
-            graphs: resolver,
-            curves,
-        }
-        .bind(&state.doc, registry);
-        config_rows(n, &docd)
+    let (rows, inputs) = {
+        let docd = resolvers.bind(&state.doc, registry);
+        (config_rows(n, &docd), input_rows(state, &docd, n))
     };
-    if rows.is_empty() && n.type_id != ANIM_TRANSITION_TYPE_ID {
-        caption(ui, "No properties on this node.", st);
+    if rows.is_empty() && inputs.is_empty() && n.type_id != ANIM_TRANSITION_TYPE_ID {
+        caption(ui, "This node has no values to set.", st);
         return;
     }
-    for (key, label, kind) in rows {
+    let mut values = rows;
+    let mut wired = Vec::new();
+    for (key, label, input) in inputs {
+        match input {
+            InputRow::Value(kind) => values.push((key, label, kind)),
+            InputRow::Wired(from) => wired.push((label, from)),
+        }
+    }
+    for (key, label, kind) in values {
         let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
         row_label(ui, row, &label, st);
         let cell = Rect::from_min_max(Pos2::new(row.min.x + label_w, row.min.y), row.max);
         match &kind {
-            InlineKind::Float(_)
-            | InlineKind::Int(_)
-            | InlineKind::Bool(_)
-            | InlineKind::Str(_)
-            | InlineKind::Enum { .. }
-            | InlineKind::Choice { .. } => {
+            _ if kind.editable() => {
                 let id = root.with(("graph_details_inline", n.id, key.as_str()));
                 // The row's label names its value: `dock/graph_details/Weight`.
                 ui.named_field(&label, |ui| {
@@ -355,8 +381,55 @@ fn node_body(
                 let hex = format!("{:02X}{:02X}{:02X}", chan(c[0]), chan(c[1]), chan(c[2]));
                 mono_value(ui, cell, &hex, st, st.palette.text_mono);
             }
+            _ => {}
         }
     }
+    // An input with a wire has no value of its own: the row says who sets it.
+    for (label, from) in wired {
+        read_row(ui, &label, &from, st, st.palette.text_disabled);
+    }
+}
+
+/// What sets an input of a node.
+enum InputRow {
+    /// Its own constant.
+    Value(InlineKind),
+    /// A wire: `from <node>`; or nothing, for an input that takes only a wire.
+    Wired(String),
+}
+
+/// The node's data inputs as Details rows: `(slug, label, row)`.
+fn input_rows(
+    state: &GraphEditorState,
+    docd: &DocDescriptors,
+    n: &NodeInst,
+) -> Vec<(String, String, InputRow)> {
+    let Some(desc) = docd.descriptor(n.id) else {
+        return Vec::new();
+    };
+    // Animation nodes take poses, which no row can show.
+    let is_value = |ty: &PinType| !matches!(ty, PinType::Exec | PinType::Domain(_));
+    desc.inputs
+        .iter()
+        .filter(|p| is_value(&p.ty))
+        .map(|p| {
+            let wire = state
+                .doc
+                .edges
+                .iter()
+                .find(|e| e.to_node == n.id && e.to_pin == p.slug);
+            let row = match (wire, n.properties.get(&p.slug).or(p.default.as_ref())) {
+                (Some(e), _) => InputRow::Wired(format!(
+                    "from {}",
+                    docd.display_name(e.from_node)
+                        .unwrap_or_else(|| "a missing node".to_string())
+                )),
+                (None, Some(v)) => InputRow::Value(InlineKind::of(v, &p.variants)),
+                (None, None) => InputRow::Wired("not connected".to_string()),
+            };
+            (p.slug.clone(), p.label.clone(), row)
+        })
+        .collect()
 }
 
 /// "(auto)" + every `.mesh` in the project; a pick is one undoable
@@ -523,6 +596,7 @@ fn node_identity(
     state: &GraphEditorState,
     registry: &NodeRegistry,
     n: &NodeInst,
+    docd: &DocDescriptors,
 ) -> (String, String) {
     let type_name = registry
         .get(&n.type_id)
@@ -565,11 +639,7 @@ fn node_identity(
             );
         }
     }
-    let title = n
-        .title
-        .clone()
-        .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| type_name.clone());
+    let title = docd.display_name(n.id).unwrap_or_else(|| type_name.clone());
     (title, type_name)
 }
 
@@ -606,6 +676,14 @@ fn header(ui: &mut Ui, title: &str, tag: Option<&str>, st: &Style) {
             FontFamily::Mono,
         );
     }
+}
+
+/// Wrapped text over the whole width: what a node does, what is wrong with it.
+fn paragraph(ui: &mut Ui, text: &str, color: crusty_gui::math::Color, st: &Style) {
+    let (w, px) = (ui.available().width(), st.fonts.small);
+    let h = ui.painter().measure_text(text, px, Some(w)).y;
+    let row = ui.allocate(Vec2::new(w, h + st.spacing.item));
+    ui.painter().text(row.min, text, px, color, Some(w));
 }
 
 fn caption(ui: &mut Ui, text: &str, st: &Style) {

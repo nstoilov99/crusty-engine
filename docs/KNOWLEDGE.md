@@ -1295,7 +1295,7 @@ pub struct EntityRef {
   reading the code; nothing checks them.
   - A plugin's panel: no plugin registers one in an `editor` build.
   - In the graph editor: comments, the shortcut sheet, the wire and
-    annotation menus, the error chip, the Get/Set popup of a dropped
+    annotation menus, the error list, the Get/Set popup of a dropped
     variable, the confirm dialogs, a rule opened full size, and the
     instance pickers and PAUSED banner, which need a running graph.
   - In the Inspector: the Animation Player (no entity of the test scene

@@ -4364,7 +4364,7 @@ impl App {
                 {
                     let input = &ui.ctx().input;
                     if input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
-                        && input.key_pressed(CKey::Char('P'))
+                        && input.key_pressed(CKey::Char('p'))
                     {
                         command_palette.open();
                         scene_palette.close();
@@ -4453,6 +4453,7 @@ impl App {
                 let drag_released = ext.as_ref().is_some_and(|e| e.ghost && e.released);
                 let drop_pos = ext.as_ref().filter(|e| e.ghost).map(|e| e.pointer);
                 let dock_hidden_tabs = dock_crusty::hidden_tabs(&crusty_dock.tree);
+                let vars_docked = crusty_dock.is_tab_open(&EditorTab::GraphVariables);
                 let resp =
                     dock_crusty::DockArea::new(&mut crusty_dock.tree, &mut crusty_dock.state)
                         .titles(&titles)
@@ -4644,6 +4645,7 @@ impl App {
                                                     .get(&key)
                                                     .map(Vec::as_slice)
                                                     .unwrap_or(&[]),
+                                                vars_docked,
                                             },
                                         ),
                                         None => dock_crusty::missing_document_panel(
@@ -6976,6 +6978,8 @@ impl App {
                                         .get(&key)
                                         .map(Vec::as_slice)
                                         .unwrap_or(&[]),
+                                    // A float window has no dock around it.
+                                    vars_docked: false,
                                 },
                             ),
                             None => dock_crusty::missing_document_panel(ui, "Graph", &key, None),
