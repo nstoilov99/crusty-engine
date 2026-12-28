@@ -6,6 +6,7 @@ use super::frame_uniforms::{FrameUniformRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::{GridPass, GridPushConstants};
+use super::light_clusters::{DrawnClusters, LightClusterPass};
 use super::lighting_pass::LightingPass;
 use super::luminance_pass::{LuminancePass, LuminancePush};
 use super::pass::{DeferredPass, PassInputs, PassResizeContext};
@@ -60,6 +61,7 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 pub struct DeferredRenderer {
     gbuffer: GBuffer,
     geometry_pass: GeometryPass,
+    light_cluster_pass: LightClusterPass,
     lighting_pass: LightingPass,
     pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
@@ -91,9 +93,9 @@ pub struct DeferredRenderer {
     mesh_sets: MeshSetCache,
     cull: GpuCull,
     frame_uniforms: FrameUniformRing,
-    /// By slot: the uniforms as `ssao.frag` and `lighting.frag` bind them, with
-    /// the lights in the latter.
+    /// By slot: `frame_uniforms` as each of these passes binds it.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
+    light_cluster_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
     /// The camera of the last frame, unless the next one cannot go on from it.
@@ -284,6 +286,8 @@ pub struct RecordedFrame {
     /// The mesh draws in it, and the views they were culled for.
     pub(crate) draws: IndirectDraws,
     pub(crate) views: Vec<CullView>,
+    /// `None` if the frame needs none.
+    pub(crate) clusters: Option<DrawnClusters>,
 }
 
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
@@ -617,17 +621,18 @@ impl DeferredRenderer {
         let frame_uniforms = FrameUniformRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
-        let lighting_frame_sets = frame_uniforms.sets_with_lights(
-            &descriptor_set_allocator,
-            &lighting_pass.layout(),
-            3,
-        )?;
+        let light_cluster_pass = LightClusterPass::new(device.clone())?;
+        let light_cluster_frame_sets =
+            frame_uniforms.sets(&descriptor_set_allocator, light_cluster_pass.layout(), 0)?;
+        let lighting_frame_sets =
+            frame_uniforms.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
         let debug_view_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
 
         let mut renderer = Self {
             gbuffer,
             geometry_pass,
+            light_cluster_pass,
             lighting_pass,
             pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
@@ -658,6 +663,7 @@ impl DeferredRenderer {
             cull,
             frame_uniforms,
             ssao_frame_sets,
+            light_cluster_frame_sets,
             lighting_frame_sets,
             debug_view_frame_sets,
             last_camera: None,
@@ -856,6 +862,7 @@ impl DeferredRenderer {
         uniforms: FrameUniforms,
         camera_position: Vec3,
         local_lights: &[LocalLight],
+        every_light: bool,
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
@@ -894,9 +901,12 @@ impl DeferredRenderer {
             instances: instances.clone(),
         });
         self.frame_uniforms.write(slot, uniforms)?;
-        self.render_counters.lights =
-            self.frame_uniforms
-                .write_local_lights(slot, camera_position, local_lights)? as u32;
+        self.render_counters.lights = self.frame_uniforms.write_local_lights(
+            slot,
+            camera_position,
+            local_lights,
+            every_light,
+        )? as u32;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
@@ -957,6 +967,7 @@ impl DeferredRenderer {
         materials: &MaterialTable,
         light: &SceneLight,
         local_lights: &[LocalLight],
+        every_light: bool,
         target: RenderTarget,
         grid_visible: bool,
         camera: &CameraView,
@@ -1009,6 +1020,8 @@ impl DeferredRenderer {
         };
 
         let views = cull_views(view_proj, camera_pos, cascades.as_ref());
+        let uniforms =
+            FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
         let PreparedFrame {
             slot,
             draws,
@@ -1016,14 +1029,13 @@ impl DeferredRenderer {
             shadow_sets,
         } = {
             crate::profile_scope!("cull");
-            let uniforms =
-                FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
             self.prepare_frame(
                 &mut builder,
                 palette,
                 uniforms,
                 camera_pos,
                 local_lights,
+                every_light,
                 meshes,
                 &views,
             )?
@@ -1083,6 +1095,13 @@ impl DeferredRenderer {
         let geometry_set_ref = &geometry_set;
         let shadow_sets_ref = &shadow_sets;
 
+        // Otherwise no shader looks at them.
+        let has_clusters = !local_lights.is_empty()
+            && match debug_view {
+                DebugView::None => !every_light,
+                view => view == DebugView::Lights,
+            };
+
         let mut graph = RenderGraph::new();
         {
             crate::profile_scope!("graph_setup");
@@ -1099,6 +1118,7 @@ impl DeferredRenderer {
             let bloom_res = graph.declare_virtual("bloom_result");
             let lum_res = graph.declare_virtual("luminance_result");
 
+            let light_clusters_res = graph.declare_virtual("light_clusters");
             let shadow_map_res = graph.import_image("shadow_map", self.shadow_pass.shadow_map());
             let hdr_res = graph.import_image("hdr_target", self.hdr_target.clone());
 
@@ -1187,6 +1207,21 @@ impl DeferredRenderer {
                 );
             }
 
+            if has_clusters {
+                graph.add_pass_with(
+                    "light_clusters",
+                    |b| {
+                        b.write(light_clusters_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_write(light_clusters_res);
+                        let set = this.light_cluster_frame_sets[slot].clone();
+                        this.light_cluster_pass
+                            .record(ctx.builder, set, camera.view)
+                    },
+                );
+            }
+
             graph.add_pass_with(
                 "lighting",
                 |b| {
@@ -1203,6 +1238,9 @@ impl DeferredRenderer {
                     if ssao_enabled {
                         b.read(ssao_blurred_res);
                     }
+                    if has_clusters {
+                        b.read(light_clusters_res);
+                    }
                     b.write(hdr_res);
                 },
                 move |ctx| {
@@ -1213,6 +1251,9 @@ impl DeferredRenderer {
                     ctx.mark_read(shadow_map_res);
                     if ssao_enabled {
                         ctx.mark_read(ssao_blurred_res);
+                    }
+                    if has_clusters {
+                        ctx.mark_read(light_clusters_res);
                     }
                     ctx.mark_write(hdr_res);
                     this.record_lighting_pass(ctx.builder, light, slot, ssao_enabled)
@@ -1303,6 +1344,9 @@ impl DeferredRenderer {
                         if shows_occlusion {
                             b.read(ssao_blurred_res);
                         }
+                        if has_clusters {
+                            b.read(light_clusters_res);
+                        }
                         b.write(target_res);
                     },
                     move |ctx| {
@@ -1311,6 +1355,9 @@ impl DeferredRenderer {
                         }
                         if shows_occlusion {
                             ctx.mark_read(ssao_blurred_res);
+                        }
+                        if has_clusters {
+                            ctx.mark_read(light_clusters_res);
                         }
                         ctx.mark_write(target_res);
                         this.record_debug_view_pass(
@@ -1379,10 +1426,16 @@ impl DeferredRenderer {
             builder.build()?
         };
 
+        let clusters = has_clusters.then(|| DrawnClusters {
+            clusters: self.frame_uniforms.clusters(slot).clone(),
+            depth: self.gbuffer.depth.image().clone(),
+            uniforms,
+        });
         Ok(RecordedFrame {
             commands,
             draws,
             views,
+            clusters,
         })
     }
 
@@ -2389,6 +2442,7 @@ mod tests {
         debug_view: DebugView,
         light: SceneLight,
         local_lights: Vec<LocalLight>,
+        every_light: bool,
         /// What everything is made of.
         material: u32,
         /// Those with a switch off (`MeshRenderer`).
@@ -2444,6 +2498,7 @@ mod tests {
                     shadow_enabled: 0.0,
                 },
                 local_lights: Vec::new(),
+                every_light: false,
                 material: 0,
                 not_casting: Vec::new(),
                 not_receiving: Vec::new(),
@@ -2549,6 +2604,7 @@ mod tests {
                     self.materials.table(),
                     &self.light,
                     &self.local_lights,
+                    self.every_light,
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },

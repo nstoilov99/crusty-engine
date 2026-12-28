@@ -1,11 +1,11 @@
 //! Point and spot lights on a floor, held against the formula.
 
-use super::{front, some_entities, Stage, Thing, PLACE, SIZE};
-use crate::engine::camera::Camera3D;
+use super::{front, some_entities, DebugView, Stage, Thing, PLACE, SIZE};
+use crate::engine::camera::{Camera3D, CameraView};
 use crate::engine::ecs::components::{LightFalloff, PointLight, SpotLight};
 use crate::engine::rendering::rendering_3d::material::Material;
-use crate::engine::rendering::rendering_3d::LocalLight;
-use glam::{Mat4, Vec3, Vec4};
+use crate::engine::rendering::rendering_3d::{LocalLight, MAX_LOCAL_LIGHTS};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::PI;
 
 const ROUGHNESS: f32 = 0.6;
@@ -205,4 +205,157 @@ fn lights_add_up() {
     }
     assert!(changed > 1000, "{changed}");
     assert!(hdr(&[]) == none);
+}
+
+/// The picture is that of the loop over every light, to the last bit, and no pixel gets
+/// light that its cluster does not know of.
+#[test]
+fn clusters_give_the_picture_of_every_light() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    stage.light.directional_light_intensity = 0.05;
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let entities = some_entities::<40>();
+    // Boxes on a floor, up to 200 m away.
+    let boxes: Vec<_> = (0..)
+        .zip(entities)
+        .map(|(i, entity)| {
+            let at = Vec3::new((i * i) as f32 / 8.0 - 3.0, (i * 7 % 11) as f32 - 5.0, 0.0);
+            let (at, size) = match i {
+                0 => (Vec3::Z * -0.5, Vec3::new(500.0, 500.0, 1.0)),
+                // Beside the eye, for the lights there.
+                1 => (Vec3::new(-5.3, 0.3, 1.8), Vec3::splat(0.2)),
+                _ => (at, Vec3::new(1.0, 1.0, 2.0)),
+            };
+            Thing {
+                entity,
+                mesh: &cube,
+                model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(size),
+                palette: &[],
+            }
+        })
+        .collect();
+    let mut eye = front();
+    (eye.position, eye.target) = (PLACE + Vec3::new(-6.0, 0.0, 2.0), PLACE + Vec3::X * 4.0);
+    let camera = eye.view();
+    let point = |at: Vec3, radius: f32| {
+        let light = PointLight {
+            radius,
+            ..PointLight::default()
+        };
+        LocalLight::point(&light, PLACE + at)
+    };
+    // Every angle from 5 to 90 degrees, in all directions, from small to large.
+    let mixed = |count: usize| -> Vec<LocalLight> {
+        (0..count)
+            .map(|i| {
+                let turn = i as f32 * 2.4;
+                let at = Vec3::new((i * 13 % 97) as f32, 8.0 * turn.sin(), (i % 7) as f32 * 0.7);
+                let outer_angle = 5.0 + (i * 17 % 86) as f32;
+                let light = SpotLight {
+                    radius: 1.0 + (i % 9) as f32,
+                    inner_angle: outer_angle / 2.0,
+                    outer_angle,
+                    ..SpotLight::default()
+                };
+                let direction = Vec3::new(turn.cos(), turn.sin(), (i % 5) as f32 / 2.0 - 1.5);
+                match i % 3 {
+                    0 => point(at, light.radius),
+                    _ => LocalLight::spot(&light, PLACE + at, direction.normalize()),
+                }
+            })
+            .collect()
+    };
+    let jittered = CameraView {
+        jitter: Vec2::new(0.4, -0.3),
+        ..camera
+    };
+    let at_the_camera = camera.position - PLACE;
+    let ahead = eye.target - eye.position;
+    for (what, lights, camera, size) in [
+        ("no light", vec![], camera, SIZE),
+        (
+            "around the camera",
+            vec![point(at_the_camera, 5.0)],
+            camera,
+            SIZE,
+        ),
+        (
+            "across the near plane",
+            vec![point(at_the_camera + ahead.normalize() * 0.5, 0.6)],
+            camera,
+            SIZE,
+        ),
+        ("many in one", vec![point(Vec3::Z, 3.0); 65], camera, SIZE),
+        (
+            "as many as there can be",
+            mixed(MAX_LOCAL_LIGHTS),
+            camera,
+            SIZE,
+        ),
+        ("a jitter", mixed(300), jittered, SIZE),
+        ("another size", mixed(300), camera, [311, 173]),
+    ] {
+        stage.renderer.resize(size[0], size[1]).expect("resized");
+        stage.target = Stage::target(&stage.gpu, size);
+        stage.local_lights = lights;
+        stage.every_light = false;
+        stage.draw(&camera, &boxes);
+        let most = stage.last.as_ref().and_then(|(frame, ..)| {
+            let lights = stage.local_lights.iter();
+            let lights: Vec<_> = lights.map(|l| l.relative_to(camera.position)).collect();
+            let clusters = frame.clusters.as_ref()?;
+            Some(clusters.check(&stage.gpu, &lights).expect(what))
+        });
+        let clustered = stage.hdr();
+        stage.every_light = true;
+        stage.draw(&camera, &boxes);
+        assert!(clustered == stage.hdr(), "{what}");
+
+        let all = stage.local_lights.len();
+        eprintln!("{what}: at most {most:?} of {all} lights in a cluster, samples");
+        assert_eq!(most.is_none(), all == 0, "{what}");
+        assert!(all < 100 || most < Some(all as u32 / 2), "{what}: {most:?}");
+        assert!(what != "many in one" || most == Some(65), "{most:?}");
+        stage.local_lights.clear();
+        stage.draw(&camera, &boxes);
+        assert_eq!(
+            clustered == stage.hdr(),
+            all == 0,
+            "{what} lights something"
+        );
+    }
+}
+
+#[test]
+fn the_debug_view_counts_the_lights_of_a_cluster() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    stage.debug_view = DebugView::Lights;
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let wall = Thing {
+        entity,
+        mesh: &cube,
+        model: Mat4::from_translation(PLACE) * Mat4::from_scale(Vec3::new(1.0, 4.0, 4.0)),
+        palette: &[],
+    };
+    let light = LocalLight::point(&PointLight::default(), PLACE);
+    let middle = (SIZE[1] / 2 * SIZE[0] + SIZE[0] / 2) as usize;
+    // Blue, green, red.
+    for (lights, color) in [
+        (0, [0, 0, 0]),
+        (16, [255, 0, 0]),
+        (32, [0, 255, 0]),
+        (48, [0, 0, 255]),
+        (200, [255, 255, 255]),
+    ] {
+        stage.local_lights = vec![light; lights];
+        stage.draw(&front().view(), &[wall]);
+        let picture = stage.picture();
+        assert_eq!(picture[middle][..3], color, "{lights}");
+        assert_eq!(picture[0][..3], [0; 3], "where nothing is");
+    }
 }

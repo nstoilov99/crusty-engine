@@ -637,6 +637,7 @@ impl RenderThread {
                             &packet.materials,
                             &packet.light_data,
                             &packet.local_lights,
+                            packet.every_light,
                             render_target,
                             packet.grid_visible,
                             &packet.camera,
@@ -799,6 +800,7 @@ impl RenderThread {
                         &packet.materials,
                         &packet.light_data,
                         &packet.local_lights,
+                        packet.every_light,
                         render_target,
                         packet.grid_visible,
                         &packet.camera,
@@ -1140,7 +1142,7 @@ impl FrameAck<'_> {
     /// Compares what the GPU culled with the CPU's test, prints the difference
     /// (`cargo xtask verify` shows it),
     /// and counts what the views see. The counts are the CPU's, so they are the
-    /// same on every GPU.
+    /// same on every GPU. Then that every pixel's cluster has the lights that reach it.
     fn check_culling(
         &mut self,
         gpu: &GpuContext,
@@ -1170,6 +1172,12 @@ impl FrameAck<'_> {
             .iter()
             .filter(|light| frustum.contains_sphere(light.position, light.radius));
         self.counters.lights_in_view = in_view.count() as u32;
+        if let Some(clusters) = &deferred.clusters {
+            let camera = packet.camera.position;
+            let lights = packet.local_lights.iter();
+            let lights: Vec<_> = lights.map(|light| light.relative_to(camera)).collect();
+            self.counters.max_lights_in_cluster = clusters.check(gpu, &lights)?;
+        }
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;
             self.counters.shadow_triangles[cascade] = seen.triangles;

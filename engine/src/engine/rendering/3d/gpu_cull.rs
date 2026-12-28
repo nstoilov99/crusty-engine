@@ -531,7 +531,7 @@ pub struct SeenByView {
     pub differ: u32,
 }
 
-fn copy_to_host<T: BufferContents>(
+pub(super) fn copy_to_host<T: BufferContents>(
     gpu: &GpuContext,
     builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
     from: &Subbuffer<[T]>,

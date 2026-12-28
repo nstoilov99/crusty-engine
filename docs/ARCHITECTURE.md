@@ -146,7 +146,8 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
    │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
-   │   ├── lighting: reads gbuffer, writes the HDR picture
+   │   ├── light_clusters (with point or spot lights): writes which lights reach what
+   │   ├── lighting: reads gbuffer and light clusters, writes the HDR picture
    │   ├── composite: reads the HDR picture, writes target
    │   │   (or debug_view: reads gbuffer, writes target)
    │   ├── grid (optional): reads depth, modifies target
@@ -834,9 +835,10 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
 
 `FramePacket::debug_view` says what the frame shows. For anything but
 `DebugView::None` the graph has the pass `debug_view` (`deferred/debug_view_pass.rs`)
-in place of `composite`: it draws one target of the G-buffer, the ambient
-occlusion, or which shadow cascade each point is in, to the same image. The lit picture has no reader then, and the graph
-leaves out the passes that make it. With no view on, nothing is added to the frame.
+in place of `composite`: it draws one target of the G-buffer, the ambient occlusion,
+which shadow cascade each point is in, or how many lights its cluster has, to the same
+image. The lit picture has no reader then, and the graph leaves out the passes that make
+it. With no view on, nothing is added to the frame.
 
 ### Point and spot lights
 
@@ -846,12 +848,23 @@ ones, no test against the view, in the order of their entities. The packet holds
 starts to have more. Lights whose place or colour is not a number are left out. Their
 positions are in the world, because the editor's interface can still move the packet's
 camera. Which lights are the nearest was decided before that, so when the editor's camera
-jumps in a scene with more than 1,024, the choice is one frame old. The renderer writes them, relative to that camera, to a
-storage buffer beside the frame uniforms, one for each ring slot (`FrameUniformRing`),
-and `lighting.frag` goes through all of them for each pixel, with the surface model of
-the sun. They cast no shadows. In captured frames the counters `lights` and
-`lights_in_view` say how many there are and how many spheres are not wholly outside one
-plane of the view, which near its corners is a few more than touch it.
+jumps in a scene with more than 1,024, the choice is one frame old. The renderer writes
+them, relative to that camera, to a storage buffer beside the frame uniforms, one for each
+ring slot (`FrameUniformRing`). They cast no shadows.
+
+**Clusters** (`deferred/light_clusters.rs`, `local_lights.glsl`): the view is cut into
+16×9 tiles and 24 slices along the depth. The pass `light_clusters` sets, for each of these,
+a bit for each light whose sphere touches the box around it. `lighting.frag` goes through
+the bits of its pixel's cluster, in the order of the lights, with the surface model of the
+sun. The test may let a light through that reaches no pixel there, and never leaves one
+out, so the picture is, to the last bit, that of the loop over every light
+(`FramePacket::every_light`). A frame that has no lights, or shows another debug view than
+theirs, has no such pass.
+
+In captured frames the counters `lights` and `lights_in_view` say how many there are and how
+many spheres are not wholly outside one plane of the view, which near its corners is a few
+more than touch it. `max_lights_in_cluster` is the most in one cluster. The frame fails if
+a pixel gets light that its cluster does not have (`DrawnClusters::check`).
 
 ### Material table
 
@@ -1789,7 +1802,7 @@ cargo xtask bench ──► one release build of the standalone client
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights` and
+`--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light` and
 `--offset` work in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans

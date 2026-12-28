@@ -1,8 +1,9 @@
 //! Point and spot lights, as a frame's packet carries them.
 
-use super::deferred::lighting_fs;
+use super::deferred::light_clusters::GpuLight;
 use crate::engine::ecs::components::{LightFalloff, PointLight, SpotLight};
 use glam::Vec3;
+use std::f32::consts::FRAC_1_SQRT_2;
 
 /// As many as a frame draws.
 pub const MAX_LOCAL_LIGHTS: usize = 1024;
@@ -61,14 +62,22 @@ impl LocalLight {
     }
 
     /// As the shader gets it.
-    pub fn relative_to(&self, camera: Vec3) -> lighting_fs::LocalLight {
+    pub fn relative_to(&self, camera: Vec3) -> GpuLight {
         // For a point light every angle is inside.
         let cone = self.cone.unwrap_or(Cone {
             direction: Vec3::ZERO,
             inner_cos: -1.0,
             outer_cos: -2.0,
         });
-        lighting_fs::LocalLight {
+        // The smallest sphere around the cone and its round end: up to 45 degrees through
+        // the tip and the rim, then through the rim alone.
+        let (cos, radius) = (cone.outer_cos, self.radius);
+        let [sphere_offset, sphere_radius] = match cos {
+            ..0.0 => [0.0, radius],
+            FRAC_1_SQRT_2.. => [radius / (2.0 * cos); 2],
+            _ => [radius * cos, radius * (1.0 - cos * cos).sqrt()],
+        };
+        GpuLight {
             position: (self.position - camera).into(),
             radius: self.radius,
             color: self.color.into(),
@@ -78,7 +87,19 @@ impl LocalLight {
             // Two equal angles are a hard edge. The limit is as small as the step of a
             // cosine near 1, or it would take the light of narrow cones.
             cone_scale: 1.0 / (cone.inner_cos - cone.outer_cos).max(1e-7),
+            sphere_offset,
+            sphere_radius,
         }
+    }
+}
+
+impl GpuLight {
+    /// If a point, relative to the camera as the light is, gets any of it.
+    pub fn reaches(&self, point: Vec3) -> bool {
+        let away = point - Vec3::from(self.position);
+        let distance = away.length();
+        let cos = away.dot(self.direction.into()) / distance.max(1e-4);
+        distance < self.radius && cos > self.outer_cos
     }
 }
 
@@ -121,5 +142,35 @@ mod tests {
             assert_eq!(cone_share(angles, 1.0), 0.0, "{angles:?}");
         }
         assert_eq!(cone_share([f32::NAN, 500.0], 90.0), 0.0);
+    }
+
+    /// Points on the edge of the cone and its round end, and the tip.
+    #[test]
+    fn the_sphere_of_a_cone_holds_it() {
+        for outer_angle in [0.0, 5.0, 30.0, 44.9, 45.1, 60.0, 89.0, 90.0] {
+            let light = SpotLight {
+                radius: 8.0,
+                outer_angle,
+                ..SpotLight::default()
+            };
+            let light = LocalLight::spot(&light, Vec3::ZERO, Vec3::X).relative_to(Vec3::ZERO);
+            let center = Vec3::X * light.sphere_offset;
+            let mut farthest = center.length();
+            for step in 0..=100 {
+                let angle = outer_angle.to_radians() * step as f32 / 100.0;
+                let point = Vec3::new(angle.cos(), angle.sin(), 0.0) * 8.0;
+                farthest = farthest.max(point.distance(center));
+            }
+            let radius = light.sphere_radius;
+            assert!(
+                (farthest - radius).abs() < 1e-3,
+                "{outer_angle}: {radius}, {farthest}"
+            );
+        }
+        let point = LocalLight::point(&PointLight::default(), Vec3::ONE).relative_to(Vec3::ZERO);
+        assert_eq!(
+            (point.sphere_offset, point.sphere_radius),
+            (0.0, point.radius)
+        );
     }
 }

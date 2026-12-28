@@ -28,7 +28,18 @@
         capture: [0],
         preset: "floor",
         args: ["--bench-world", "10000", "--bench-lights", "1024", "--camera-path", "benchmarks/bench_lights.camera.ron"],
+        limits: {"gpu_memory_bytes": 3000000000, "max_lights_in_cluster": 64},
+    ),
+    // The same, with every light for every pixel, against the same image.
+    (
+        name: "bench_lights_every",
+        scene: "scenes/bench/bench.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor",
+        args: ["--bench-world", "10000", "--bench-lights", "1024", "--every-light", "--camera-path", "benchmarks/bench_lights.camera.ron"],
         limits: {"gpu_memory_bytes": 3000000000},
+        golden_of: "bench_lights",
     ),
     // The reference scene with ambient occlusion.
     (

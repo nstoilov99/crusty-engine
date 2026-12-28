@@ -92,6 +92,8 @@ conversation use these words with exactly these meanings.
   `bench_100k` are measured on them.
 - **Local light**: a point or a spot light, as the renderer gets it: with a place and
   a radius. The sun is not one.
+- **Light cluster**: a tile of the picture between two depths, with the local lights that
+  may reach it.
 - **Shot**: a world and the camera that shows it. What the renderer keeps from
   one frame for the next ends with the shot; `GameWorld::camera_cut()` starts another.
 - **Velocity target**: how far each pixel's surface moved on screen since the

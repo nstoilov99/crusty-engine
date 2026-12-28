@@ -1,0 +1,61 @@
+#version 460
+
+// Writes for each cluster which lights reach it. The test is of a sphere against a box
+// around the cluster: it may let a light through that does not reach it, and never
+// leaves one out.
+layout(local_size_x = 64) in;
+
+#define FRAME_SET 0
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+#define CLUSTER_ACCESS writeonly
+#include "local_lights.glsl"
+
+layout(push_constant) uniform ClusterParams {
+    mat4 view; // the camera's rotation
+} params;
+
+// Right, up and forward of the camera.
+vec3 in_view(vec3 relative) {
+    return mat3(params.view) * relative * vec3(1.0, 1.0, -1.0);
+}
+
+// Where the ray through a point of the picture is, 1 m ahead of the camera.
+vec2 ray(vec2 uv) {
+    vec3 p = in_view(relative_position(uv, 1.0));
+    return p.xy / p.z;
+}
+
+void main() {
+    uint cluster = gl_GlobalInvocationID.x;
+    uvec3 at = uvec3(cluster, cluster / CLUSTERS.x, cluster / (CLUSTERS.x * CLUSTERS.y)) % CLUSTERS;
+    float near = at.z == 0 ? 0.0 : slice_start(at.z);
+    float far = at.z == CLUSTERS.z - 1 ? 1e5 : slice_start(at.z + 1);
+    vec2 a = ray(vec2(at.xy) / vec2(CLUSTERS.xy));
+    vec2 b = ray(vec2(at.xy + 1) / vec2(CLUSTERS.xy));
+    vec2 low = min(a, b);
+    vec2 high = max(a, b);
+    vec3 box_min = vec3(min(low * near, low * far), near);
+    vec3 box_max = vec3(max(high * near, high * far), far);
+    // A pixel at the edge may be rounded into the cluster beside its own.
+    float slack = 1e-4 * max(near, 1.0);
+
+    uint words = 0;
+    for (uint word = 0; word < LIGHT_WORDS; word++) {
+        uint bits = 0;
+        uint first = word * 32;
+        uint end = min(first + 32, local_lights.count);
+        for (uint i = first; i < end; i++) {
+            LocalLight light = local_lights.lights[i];
+            vec3 center = in_view(light.position + light.direction * light.sphere_offset);
+            vec3 away = center - clamp(center, box_min, box_max);
+            float reach = light.sphere_radius + slack;
+            if (dot(away, away) <= reach * reach) {
+                bits |= 1u << (i - first);
+            }
+        }
+        light_clusters[cluster].lights[word] = bits;
+        words |= uint(bits != 0) << word;
+    }
+    light_clusters[cluster].words = words;
+}

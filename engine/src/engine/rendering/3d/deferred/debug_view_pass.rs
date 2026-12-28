@@ -39,6 +39,8 @@ pub enum DebugView {
     Occlusion = 6,
     /// Which cascade of the sun's shadow map each point is in.
     Cascades = 7,
+    /// How many point and spot lights reach each part of the view.
+    Lights = 8,
 }
 
 impl DebugView {
@@ -46,7 +48,7 @@ impl DebugView {
     /// editor shows, in the order of the numbers
     /// (`tests::all_is_in_the_order_of_the_numbers`). The palette and the key
     /// table come from this list.
-    pub const ALL: [(Self, &'static str, &'static str); 8] = [
+    pub const ALL: [(Self, &'static str, &'static str); 9] = [
         (Self::None, "none", "None"),
         (Self::Normal, "normal", "Normal"),
         (Self::Albedo, "albedo", "Albedo"),
@@ -55,6 +57,7 @@ impl DebugView {
         (Self::Velocity, "velocity", "Velocity"),
         (Self::Occlusion, "occlusion", "Ambient Occlusion"),
         (Self::Cascades, "cascades", "Shadow Cascades"),
+        (Self::Lights, "lights", "Lights per Cluster"),
     ];
 }
 
