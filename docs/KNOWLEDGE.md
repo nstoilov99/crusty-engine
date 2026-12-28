@@ -1746,6 +1746,35 @@ pub struct EntityRef {
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 
+## Inter-database Call Gotchas (M17)
+
+A module can call a reducer of another database (`spacetimedb::outbox!`, `#[reducer(on_result(..))]`).
+Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent server, or taken from
+[its documentation](https://spacetimedb.com/docs/databases/inter-database-communication):
+
+- **A call between databases runs exactly once,** also over a crash. In trials with
+  `kill -9` none was lost or doubled. Calls through one outbox to one database stay in
+  order, with one under way at a time.
+  Alone, a call arrives after 5 ms and its result is back after 11 ms. But only one at
+  a time makes about 80 a second: the last of 50 queued at once arrives after 0.6 s.
+  From 2.17.0 up to 16 are under way, by its release notes.
+- **The reducer that gets the result runs once,** and hears only success or an error. If it
+  fails, its changes are lost, the call is deleted all the same, and nothing runs it again.
+- **A call cannot be taken back.** While its target does not answer it waits, for ever if
+  need be, and those behind it as well.
+- **After a start of the server a database sleeps until somebody contacts it,** and its
+  calls wait with it.
+- **Publishing a changed module:** with a reducer added the connections stayed, and calls were
+  held up for 29 ms at most. With a column added it took 0.6 s, disconnected the clients of that
+  database only and kept the rows. The database itself stays open; only a start of the server
+  reads it from disk.
+- Databases can call each other only on one server or cluster.
+- A module can call a copy of itself: tried with one module in two databases.
+- One login is the same identity in every database of a server. The receiver of a call
+  sees the calling database's identity as the sender. Anybody may call the same reducer.
+- `client_connected` also runs for a database that calls, with that database as the sender. It must
+  not make an account for it, and must not refuse it: then the call is tried again for ever.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

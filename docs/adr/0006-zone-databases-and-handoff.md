@@ -1,0 +1,91 @@
+# ADR 0006 — One database for each zone, and how a player gets from one to the next
+
+**Status:** accepted (2026-12-28) with the plan of M17, after three rounds of council review. Not
+built yet: M17.1 to M17.7 in [the roadmap](../roadmap/ROADMAP.md) do that.
+
+## Context
+
+One SpacetimeDB database is proven for 250 players in one area at 20 Hz (M13). The goal is
+thousands in one world without a border that a player notices. So the world is split into zones,
+each with a database of its own, all from the same module.
+
+It builds on ADR-014 in [`DECISIONS.md`](../DECISIONS.md), which chose SpacetimeDB and left the
+zones open.
+
+Databases commit independently, and can only send each other calls. How those behave is in
+[`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas (M17). The three facts that decide
+most: a call runs exactly once but cannot be taken back; its result is delivered once and never
+again if the reducer for it fails; and 80 calls a second is far too few to copy movement.
+
+## Decision
+
+1. **A handoff is one call, and its result ends it.** In one transaction the old zone writes a
+   `transit` row with the transfer id and queues `admit_player` with everything the player is.
+   While that row exists the player cannot be moved, hit or logged in there, nor act, nor come
+   back on the list by a restart. The new zone inserts the player. The result deletes the old rows
+   (committed), or only the `transit` row (rolled back): the player goes on, or is offline if the
+   client left. Rejected: a timer in the old zone that rolls back. The call may still arrive after
+   it, and then there are two players.
+2. **A result that got lost is asked for.** Each second a zone looks for a `transit` row whose
+   call is gone, and asks the other zone by transfer id, unless its last question about it still
+   waits. Only the answer that the id is unknown rolls back; after any other error it asks again.
+   So the new zone keeps the ids it admitted in a table `admitted`. An id is a number that the old
+   zone counts up in a table, so that no restart uses one twice, together with that zone's own
+   number. The message of decision 3 names the oldest transfer that is still open, or the next id
+   if none is, and only ids of that zone from before it are deleted, however long that takes. The
+   new zone refuses anybody whose player or `transit` row it still has. A result or an answer acts
+   on its own transfer only.
+3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
+   than 2 s, so a player is never moved long after the fact. Each second a zone tells each
+   neighbour how many players it has and which of its transfers to that neighbour is the oldest
+   still open. This goes through an outbox of its own, so that handoffs do not hold it up, and
+   only when the last such call is gone from it. A call that is gone was answered, whatever became
+   of its result reducer. If the last one that is gone was sent more than 2 s ago, the border is
+   closed. It is also closed for a player whose client has not told its zone that it is connected
+   to that neighbour. A closed border is a wall 3 m outside, a metre before the line where players
+   are handed over: the `border` table shows it, and the shared movement code stops the player
+   there on both sides. No handoff starts across a closed border. Whoever is already beyond the
+   wall is not pulled back, but gets no further than the line of the handoff. After a rollback at
+   an open border the player walks on and is not offered again for 1 s.
+4. **`epoch` and the input numbers travel along,** and the client keeps predicting. When it sees
+   its player in the new zone, it calls `take_over`, which brings every input without an answer,
+   up to the 40 that it keeps, and all of them are queued and applied in order, past the queue's
+   usual limit of 8. What is lost beyond 40 counts as position error. The new zone does not step
+   the player before that. A player whose client does not come within 2 s is offline. If the
+   `transit` row goes and the player is still in the old zone, that was a rollback, and the client
+   does the same there.
+5. **A border has 4 m of play:** a player is handed over that far outside, so walking along it
+   does not bounce. A zone therefore has the collision of its own cells and of a **margin** of one
+   cell around them, whose outer edge is always a wall. People of two zones stand in the same
+   strip, so the client asks each zone for all cells of its **near ring** (3 × 3) that lie in the
+   zone's cells or margin, not only for those it owns.
+6. **The zone that a player left remembers where they went** (`moved_to`), written with the
+   committed result and deleted only when the player comes back. A client that starts asks the
+   zone it was in last, or the one with the world's spawn point, and follows. Only the zone with
+   the world's spawn point makes new accounts and gives out `character_id`, in `enter_world` and
+   no longer when somebody connects. The account travels with the player, so that they can log in
+   again in the zone they are in. Rejected: a database that lists all players. It would be one
+   more write for each handoff, and nobody could play without it.
+7. **The client is connected to its neighbours before it crosses,** and reads the players of each
+   zone from that zone. Rejected: copying players at the border into the neighbour. At 20 Hz that
+   is far more than calls between databases carry. The price: somebody beyond a border appears at
+   about 120 m, where on this side it is about 190 m.
+8. **Players respawn in the zone they died in,** which has a spawn point of its own, and the
+   world's moves away from the corner. So respawning is no handoff.
+9. **Only the zone that has a player decides whether that player is hit.** The caster's zone
+   checks the caster, takes the cost and sends the attack to the neighbour. An attack has an id
+   that travels with the players it hit, so none is hit twice, and is dropped if it was under way
+   for 1 s. The price: whoever is just in transit is missed, a hit that the other zone refuses
+   costs mana and cooldown, and a bolt can hit two people of different zones who stand about a
+   metre apart.
+10. **SpacetimeDB is upgraded first,** to a release with several calls under way. M17.1 measures
+    there whether 50 handoffs in one tick are fast enough with a call for each. A call for several
+    players would need one result for each of them, and so another decision than 1 and 2.
+
+## Consequences
+
+- All zones have to run on one SpacetimeDB server or cluster.
+- `realm_id` in the identity contract becomes `zone_id`, the zone's number. A player keeps
+  `character_id`, `generation` and `epoch` in every zone and gets a new `entity_id` in each.
+- A world of one zone works as before, without a neighbour and without handoffs.
+- What a player can notice is listed as *the price* in decisions 7 and 9.

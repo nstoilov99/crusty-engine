@@ -261,9 +261,10 @@ impl CommandRegistry {
             ),
             Command::new(
                 "engine.open_settings",
-                "Engine: Open Settings",
+                "Engine: Open Project Settings",
                 EditorAction::OpenSettings,
-            ),
+            )
+            .with_keywords(["open settings", "input settings"]),
             Command::new(
                 "graph.save",
                 "Graph: Save Graph",

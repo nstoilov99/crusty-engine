@@ -1,9 +1,8 @@
-//! Input settings / input action / mapping context editors rendered with
-//! crusty-gui (Phase 16 port).
+//! Project Settings ▸ Input and the input action and mapping context editors,
+//! drawn with crusty-gui.
 //!
-//! Reads/writes the input editor state structs from `input_action_editor` / `input_context_editor` / `input_settings_panel`
-//! (`InputSettingsPanel`, `InputActionEditorState`, `InputContextEditorState`);
-//! shared labels/variant tables come from `input_settings_panel`.
+//! Their state is in `input_page`, `input_action_editor` and
+//! `input_context_editor`; `input_labels` is what they share.
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -16,14 +15,13 @@ use crusty_gui::widgets::{
 
 use super::input_action_editor::{InputActionEditor, InputActionEditorState};
 use super::input_context_editor::{InputContextEditor, InputContextEditorState};
-use super::input_settings_panel::{self as isp, InputSettingsPanel};
+use super::input_labels;
+use super::input_page::InputPage;
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
 };
-use crate::engine::input::enhanced_defaults::default_action_set;
-use crate::engine::input::enhanced_serialization;
 use crate::engine::input::modifier::{CurveType, DeadZoneKind, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -115,11 +113,11 @@ fn enum_combo<T: Copy + PartialEq + std::fmt::Debug>(
 
 fn value_type_combo(ui: &mut Ui, id: String, vt: &mut InputValueType, width: f32) {
     ComboBox::new(id)
-        .selected_text(isp::format_value_type(*vt))
+        .selected_text(input_labels::format_value_type(*vt))
         .width(width)
         .show_ui(ui, |ui| {
-            for v in isp::VALUE_TYPES {
-                SelectableValue::new(vt, *v, isp::format_value_type(*v)).show(ui);
+            for v in input_labels::VALUE_TYPES {
+                SelectableValue::new(vt, *v, input_labels::format_value_type(*v)).show(ui);
             }
         });
 }
@@ -162,17 +160,17 @@ fn key_combo(ui: &mut Ui, id: String, current: &mut KeyCode) {
         .selected_text(format!("{:?}", current))
         .width(110.0)
         .show_ui(ui, |ui| {
-            key_group(ui, "Letters", isp::KEY_LETTERS, current);
+            key_group(ui, "Letters", input_labels::KEY_LETTERS, current);
             ui.separator();
-            key_group(ui, "Digits", isp::KEY_DIGITS, current);
+            key_group(ui, "Digits", input_labels::KEY_DIGITS, current);
             ui.separator();
-            key_group(ui, "Function", isp::KEY_FUNCTION, current);
+            key_group(ui, "Function", input_labels::KEY_FUNCTION, current);
             ui.separator();
-            key_group(ui, "Navigation", isp::KEY_NAV, current);
+            key_group(ui, "Navigation", input_labels::KEY_NAV, current);
             ui.separator();
-            key_group(ui, "Modifiers", isp::KEY_MODIFIERS, current);
+            key_group(ui, "Modifiers", input_labels::KEY_MODIFIERS, current);
             ui.separator();
-            key_group(ui, "Punctuation", isp::KEY_PUNCTUATION, current);
+            key_group(ui, "Punctuation", input_labels::KEY_PUNCTUATION, current);
         });
 }
 
@@ -206,115 +204,35 @@ fn drag_u32(ui: &mut Ui, v: &mut u32, prefix: &str) {
     *v = f.round().max(0.0) as u32;
 }
 
-// ── Input Settings dock panel ───────────────────────────────────────────────
+// ── Project Settings ▸ Input ────────────────────────────────────────────────
 
-/// Draw the Input Settings panel into the dock tab's content rect.
-pub fn input_settings_panel(
-    ui: &mut Ui,
-    tab_rect: Rect,
-    panel: &mut InputSettingsPanel,
-    resource_set: Option<&InputActionSet>,
-) {
-    let rect = tab_rect;
-    let style = ui.style();
-    let opts = UiOptions {
-        padding: Vec2::new(6.0, 4.0),
-        spacing: style.spacing.item,
-    };
-    ui.run_at(
-        rect,
-        Direction::TopDown,
-        Id::new("engine_input_settings"),
-        opts,
-        |ui| settings_contents(ui, panel, resource_set),
-    );
-}
-
-fn settings_contents(
-    ui: &mut Ui,
-    panel: &mut InputSettingsPanel,
-    resource_set: Option<&InputActionSet>,
-) {
-    if panel.working_copy.is_none() {
-        panel.working_copy = resource_set.cloned();
-    }
-
-    let style = ui.style();
-    Label::new("Input Settings")
-        .size(style.fonts.title)
-        .show(ui);
-    ui.separator();
-
-    // Toolbar
-    let (apply, save, reload, reset) = ui.horizontal(|ui| {
-        (
-            Button::new("Apply").show(ui).clicked,
-            Button::new("Save to File").show(ui).clicked,
-            Button::new("Reload from Resource").show(ui).clicked,
-            Button::new("Reset to Defaults").show(ui).clicked,
-        )
-    });
-    let now = ui.ctx().time();
-    if apply {
-        if let Some(set) = &panel.working_copy {
-            panel.pending_apply = Some(set.clone());
-            panel.status_message = Some(("Applied to runtime".to_string(), now));
-        }
-    }
-    if save {
-        if let Some(set) = &panel.working_copy {
-            let path = enhanced_serialization::default_action_set_path();
-            let msg = match enhanced_serialization::save_action_set(set, &path) {
-                Ok(()) => format!("Saved to {}", path.display()),
-                Err(e) => format!("Save failed: {e}"),
-            };
-            panel.status_message = Some((msg, now));
-        }
-    }
-    if reload {
-        panel.working_copy = resource_set.cloned();
-        panel.status_message = Some(("Reloaded from runtime resource".to_string(), now));
-    }
-    if reset {
-        panel.working_copy = Some(default_action_set());
-        panel.status_message = Some(("Reset to defaults (click Apply to use)".to_string(), now));
-    }
-
-    // Status message (fades after 3s)
-    let mut clear_status = false;
-    if let Some((msg, time)) = &panel.status_message {
-        if now - time < 3.0 {
-            Label::new(msg.as_str())
-                .size(style.fonts.small)
-                .color(style.palette.text_secondary)
-                .show(ui);
-        } else {
-            clear_status = true;
-        }
-    }
-    if clear_status {
-        panel.status_message = None;
-    }
-
-    ui.separator();
-
-    let Some(set) = panel.working_copy.as_mut() else {
-        Label::new("No InputActionSet available.").show(ui);
-        return;
-    };
-
-    let h = ui.available_size().y;
-    ScrollArea::new(h).auto_shrink(false).show(ui, |ui| {
-        let title = ui.style().fonts.title;
+/// The rows of the page. The window saves it, with its other pages.
+pub(super) fn draw_input_page(ui: &mut Ui, page: &mut InputPage) {
+    let spacing = ui.style().spacing.item;
+    // The window's own rows have no space between them.
+    ui.vertical(|ui| {
+        ui.set_spacing(spacing);
+        ui.horizontal(|ui| {
+            let revert = Button::new("Revert")
+                .enabled(page.dirty())
+                .tooltip("Discard the unsaved changes on this page");
+            if revert.show(ui).clicked {
+                page.revert();
+            }
+            let reset = Button::new("Reset to Defaults").tooltip(
+                "Replace all actions and mapping contexts with the engine's own. \
+                 The game uses them once you save",
+            );
+            if reset.show(ui).clicked {
+                page.reset_to_defaults();
+            }
+        });
         CollapsingHeader::new("Actions")
             .default_open(true)
-            .text_size(title)
-            .show(ui, |ui| actions_section(ui, set));
-        ui.add_space(8.0);
+            .show(ui, |ui| actions_section(ui, page.edited_mut()));
         CollapsingHeader::new("Mapping Contexts")
             .default_open(true)
-            .text_size(title)
-            .show(ui, |ui| contexts_section(ui, set));
+            .show(ui, |ui| contexts_section(ui, page.edited_mut()));
     });
 }
 
@@ -502,7 +420,7 @@ fn binding_editor(
     value_type: InputValueType,
 ) {
     // Source type selector
-    let src_label = isp::source_type_label(&binding.source);
+    let src_label = input_labels::source_type_label(&binding.source);
     ui.name_next("source");
     ComboBox::new(format!("{id}_type"))
         .selected_text(src_label)
@@ -546,10 +464,18 @@ fn binding_editor(
     ui.name_next("input");
     match &mut binding.source {
         InputSource::Key(key) => key_combo(ui, val_id, key),
-        InputSource::MouseButton(btn) => enum_combo(ui, val_id, btn, isp::MOUSE_BUTTONS, 110.0),
-        InputSource::MouseAxis(axis) => enum_combo(ui, val_id, axis, isp::MOUSE_AXES, 110.0),
-        InputSource::GamepadButton(btn) => enum_combo(ui, val_id, btn, isp::GAMEPAD_BUTTONS, 110.0),
-        InputSource::GamepadAxis(axis) => enum_combo(ui, val_id, axis, isp::GAMEPAD_AXES, 110.0),
+        InputSource::MouseButton(btn) => {
+            enum_combo(ui, val_id, btn, input_labels::MOUSE_BUTTONS, 110.0)
+        }
+        InputSource::MouseAxis(axis) => {
+            enum_combo(ui, val_id, axis, input_labels::MOUSE_AXES, 110.0)
+        }
+        InputSource::GamepadButton(btn) => {
+            enum_combo(ui, val_id, btn, input_labels::GAMEPAD_BUTTONS, 110.0)
+        }
+        InputSource::GamepadAxis(axis) => {
+            enum_combo(ui, val_id, axis, input_labels::GAMEPAD_AXES, 110.0)
+        }
     }
 
     // Axis contribution
@@ -597,7 +523,7 @@ fn modifier_rows(ui: &mut Ui, modifiers: &mut Vec<InputModifier>, id: &str) {
             ui.horizontal(|ui| {
                 row_label(
                     ui,
-                    isp::modifier_label(modifier),
+                    input_labels::modifier_label(modifier),
                     style.fonts.small,
                     style.palette.text,
                 );
@@ -719,7 +645,7 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
         InputModifier::ResponseCurve { curve } => {
             ui.name_next("curve");
             ComboBox::new(format!("{id}_curve"))
-                .selected_text(isp::curve_label(curve))
+                .selected_text(input_labels::curve_label(curve))
                 .width(80.0)
                 .show_ui(ui, |ui| {
                     if combo_item(ui, matches!(curve, CurveType::Linear), "Linear") {
@@ -747,7 +673,13 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
         }
         InputModifier::Swizzle { order } => {
             ui.name_next("order");
-            enum_combo(ui, format!("{id}_sw"), order, isp::SWIZZLE_ORDERS, 60.0);
+            enum_combo(
+                ui,
+                format!("{id}_sw"),
+                order,
+                input_labels::SWIZZLE_ORDERS,
+                60.0,
+            );
         }
     }
 }
@@ -768,7 +700,7 @@ fn trigger_rows(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
             ui.horizontal(|ui| {
                 row_label(
                     ui,
-                    isp::trigger_label(trigger),
+                    input_labels::trigger_label(trigger),
                     style.fonts.small,
                     style.palette.text,
                 );
@@ -873,21 +805,27 @@ fn trigger_params(ui: &mut Ui, trigger: &mut InputTrigger) {
 
 // ── Shared toolbar / status bar for the per-asset editors ──────────────────
 
-/// Save button + unsaved marker + right-aligned fading status. Returns
-/// whether Save was clicked.
-fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) -> bool {
+/// What was clicked in an [`editor_toolbar`].
+struct ToolbarClicks {
+    save: bool,
+    project_input: bool,
+}
+
+/// Save button + unsaved marker + link to the project's input + right-aligned
+/// fading status.
+fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) -> ToolbarClicks {
     let style = ui.style();
     let now = ui.ctx().time();
     let row_top = ui.cursor();
     let right = ui.available().max.x;
 
-    let save_clicked = ui.horizontal(|ui| {
+    let clicks = ui.horizontal(|ui| {
         let btn = if dirty {
             Button::new("Save").primary()
         } else {
             Button::new("Save")
         };
-        let clicked = btn.show(ui).clicked;
+        let save = btn.show(ui).clicked;
         if dirty {
             let warning_color = super::theme::Palette::invariant_status().warning;
             row_label(
@@ -897,7 +835,13 @@ fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) 
                 warning_color,
             );
         }
-        clicked
+        let project_input = Button::new("Project Input…")
+            .ghost()
+            .tooltip("Open Project Settings at Input: the actions and contexts the game uses");
+        ToolbarClicks {
+            save,
+            project_input: project_input.show(ui).clicked,
+        }
     });
 
     let mut clear = false;
@@ -921,7 +865,7 @@ fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) 
     if clear {
         *status = None;
     }
-    save_clicked
+    clicks
 }
 
 fn file_path_bar(ui: &mut Ui, path: &std::path::Path) {
@@ -936,27 +880,28 @@ fn file_path_bar(ui: &mut Ui, path: &std::path::Path) {
 // ── Input Action editor tab ─────────────────────────────────────────────────
 
 /// Draw one input action editor into the dock tab's content rect. `key`
-/// namespaces widget ids so several open action tabs don't collide.
+/// namespaces widget ids so several open action tabs don't collide. True when
+/// the link to Project Settings ▸ Input was clicked.
 pub fn input_action_panel(
     ui: &mut Ui,
     tab_rect: Rect,
     key: &str,
     state: &mut InputActionEditorState,
-) {
+) -> bool {
     let rect = tab_rect;
     let style = ui.style();
     let opts = UiOptions {
         padding: Vec2::new(6.0, 4.0),
         spacing: style.spacing.item,
     };
-    ui.run_at(
+    let (project_input, _) = ui.run_at(
         rect,
         Direction::TopDown,
         Id::new(("engine_input_action", key)),
         opts,
         |ui| {
-            let save = editor_toolbar(ui, state.dirty, &mut state.status_message);
-            if save {
+            let clicks = editor_toolbar(ui, state.dirty, &mut state.status_message);
+            if clicks.save {
                 let now = ui.ctx().time();
                 match InputActionEditor::save_state(state) {
                     Ok(()) => state.status_message = Some(("Saved".to_string(), now)),
@@ -1093,27 +1038,30 @@ pub fn input_action_panel(
             state.dirty = dirty;
 
             file_path_bar(ui, &state.file_path);
+            clicks.project_input
         },
     );
+    project_input
 }
 
 // ── Mapping Context editor tab ──────────────────────────────────────────────
 
-/// Draw one mapping context editor into the dock tab's content rect.
+/// Draw one mapping context editor into the dock tab's content rect. True when
+/// the link to Project Settings ▸ Input was clicked.
 pub fn input_context_panel(
     ui: &mut Ui,
     tab_rect: Rect,
     key: &str,
     state: &mut InputContextEditorState,
     available_actions: &[String],
-) {
+) -> bool {
     let rect = tab_rect;
     let style = ui.style();
     let opts = UiOptions {
         padding: Vec2::new(6.0, 4.0),
         spacing: style.spacing.item,
     };
-    ui.run_at(
+    let (project_input, _) = ui.run_at(
         rect,
         Direction::TopDown,
         Id::new(("engine_input_context", key)),
@@ -1138,8 +1086,8 @@ pub fn input_context_panel(
                 }
             }
 
-            let save = editor_toolbar(ui, state.dirty, &mut state.status_message);
-            if save {
+            let clicks = editor_toolbar(ui, state.dirty, &mut state.status_message);
+            if clicks.save {
                 let now = ui.ctx().time();
                 match InputContextEditor::save_state(state) {
                     Ok(()) => state.status_message = Some(("Saved".to_string(), now)),
@@ -1414,8 +1362,10 @@ pub fn input_context_panel(
             if state.listening_binding.is_some() {
                 listening_overlay(ui, rect, &mut state.listening_binding);
             }
+            clicks.project_input
         },
     );
+    project_input
 }
 
 /// Centered "Listening for input..." modal box over the panel.
@@ -1523,7 +1473,7 @@ fn detect_modifier_press(ui: &Ui, start: &CModifiers) -> Option<InputSource> {
 fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
     match key {
         CKey::Char(c) => char_to_keycode(c),
-        CKey::F(n @ 1..=12) => Some(isp::KEY_FUNCTION[(n - 1) as usize]),
+        CKey::F(n @ 1..=12) => Some(input_labels::KEY_FUNCTION[(n - 1) as usize]),
         CKey::Escape => Some(KeyCode::Escape),
         CKey::Tab => Some(KeyCode::Tab),
         CKey::Backspace => Some(KeyCode::Backspace),
@@ -1546,8 +1496,8 @@ fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
 fn char_to_keycode(c: char) -> Option<KeyCode> {
     let c = c.to_ascii_lowercase();
     match c {
-        'a'..='z' => Some(isp::KEY_LETTERS[(c as u8 - b'a') as usize]),
-        '0'..='9' => Some(isp::KEY_DIGITS[(c as u8 - b'0') as usize]),
+        'a'..='z' => Some(input_labels::KEY_LETTERS[(c as u8 - b'a') as usize]),
+        '0'..='9' => Some(input_labels::KEY_DIGITS[(c as u8 - b'0') as usize]),
         ',' => Some(KeyCode::Comma),
         '.' => Some(KeyCode::Period),
         ';' => Some(KeyCode::Semicolon),

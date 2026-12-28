@@ -2391,13 +2391,15 @@ fn movement_status(ui: &mut Ui, world: &World, entity: Entity) {
     };
     let dim = ui.style().palette.text_secondary;
     ui.add_space(4.0);
-    Label::new(format!(
+    let status = format!(
         "Character: {}, {:.2} m/s",
         if cm.grounded { "grounded" } else { "airborne" },
         cm.horizontal_speed
-    ))
-    .color(dim)
-    .show(ui);
+    );
+    let line = Label::new(&status).color(dim).show(ui);
+    let id = ui.alloc_id("Character");
+    ui.name_next("Character");
+    ui.record(id, WidgetKind::Label, &status, line.rect);
 }
 
 fn edit_character_movement(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {

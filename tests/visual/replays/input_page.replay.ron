@@ -1,0 +1,15 @@
+// The project's input actions, from the link in the editor of one of its own.
+(steps: [
+    (frame: 3, do: Click(widget: "dock/assets/search")),
+    (frame: 7, do: Type("Shoot")),
+    (frame: 9, do: DoubleClick(widget: "dock/assets/items/Shoot.inputaction")),
+    (frame: 18, do: AssertNamed),
+    (frame: 18, do: MoveTo(Widget("dock/ia:content|Shoot.inputaction/Project Input…"))),
+    (frame: 21, do: Capture("link")),
+    (frame: 22, do: Click(widget: "dock/ia:content|Shoot.inputaction/Project Input…")),
+    (frame: 27, do: AssertWidget(widget: "Project Settings/categories/Input", checked: true)),
+    (frame: 28, do: Click(widget: "Project Settings/Actions/move")),
+    (frame: 33, do: Click(widget: "Project Settings/Actions/+ New Action")),
+    (frame: 38, do: AssertWidget(widget: "Project Settings/Save")),
+    (frame: 44, do: Capture("page")),
+])
