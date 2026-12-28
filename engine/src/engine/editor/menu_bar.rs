@@ -7,6 +7,8 @@
 #[cfg(feature = "editor")]
 use super::dock_crusty::LayoutName;
 use super::new_entity::NewEntity;
+#[cfg(feature = "editor")]
+use super::EditorTab;
 
 /// Actions that can be triggered from the menu bar and the main toolbar
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +23,9 @@ pub enum MenuAction {
     Save,
     /// Save everything that is unsaved
     SaveAll,
-    /// Bring the open tab with this id to the front
-    ShowTab(String),
+    /// Bring this open tab to the front
+    #[cfg(feature = "editor")]
+    ShowTab(EditorTab),
     /// Add an entity to the scene, in front of the camera
     AddEntity(NewEntity),
     /// Open the command palette

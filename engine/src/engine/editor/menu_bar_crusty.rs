@@ -436,17 +436,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
             }
         }
         BuildState::Building | BuildState::CopyingContent => {
-            let label = if build_dialog.state == BuildState::CopyingContent {
-                "Packing assets..."
-            } else {
-                "Building..."
-            };
-            let text = if let Some(start) = build_dialog.start_time {
-                format!("{} ({}s)", label, start.elapsed().as_secs())
-            } else {
-                label.to_string()
-            };
-            Label::new(text).show(ui);
+            Label::new(build_dialog.running().unwrap_or_default()).show(ui);
             Label::new("See Console for details.").show(ui);
         }
         BuildState::Success { binary_size } => {

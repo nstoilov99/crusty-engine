@@ -220,8 +220,8 @@ pub struct BuildDialog {
     copy_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
     /// Why this run may not build, when it may not.
     forbidden: Option<&'static str>,
-    /// The work that has to finish before a build can pack the files. Set every
-    /// frame by the editor.
+    /// The work that has to finish before a build can start, or go on to pack
+    /// the files. Set every frame by the editor.
     pub wait_for: Option<String>,
 }
 
@@ -263,9 +263,9 @@ impl BuildDialog {
             }
         }
 
-        // Check build thread
+        // Check build thread. What it goes on with packs the project's files.
         if let Some(handle) = &self.build_thread {
-            if handle.is_finished() {
+            if handle.is_finished() && self.wait_for.is_none() {
                 let handle = self.build_thread.take().expect("checked is_finished");
                 match handle.join() {
                     Ok(Ok(binary_size)) if self.settings.target == BuildTarget::MpServer => {
@@ -322,7 +322,7 @@ impl BuildDialog {
         messages
     }
 
-    /// What the running build does and since when, for the status bar.
+    /// What the running build does and for how long.
     pub fn running(&self) -> Option<String> {
         let what = match self.state {
             BuildState::Building if self.settings.target == BuildTarget::MpServer => {
