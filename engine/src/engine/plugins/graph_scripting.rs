@@ -118,6 +118,18 @@ impl EnginePlugin for GraphScriptingPlugin {
             ctx.register_node(desc);
         }
 
+        let runner = GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone());
+        // The `[Node]` functions of the project's scripts. Read once, here: a
+        // function added later is a node after the next start.
+        #[cfg(feature = "claw")]
+        let runner = crate::engine::scripting::claw::graph_nodes(&self.content_root)
+            .into_iter()
+            .fold(runner, |runner, (descriptor, node)| {
+                let runner = runner.with_node(&descriptor.id, node);
+                ctx.register_node(descriptor);
+                runner
+            });
+
         // 2. The compiled-plan cache. One per app: two entities running the
         //    same graph share a compilation.
         ctx.insert_resource(GraphPlanCache::new());
@@ -153,9 +165,9 @@ impl EnginePlugin for GraphScriptingPlugin {
         //    bodies, despawn a subtree) is `structural()`: it happens when no
         //    other system runs, and no list could name it.
         ctx.add_system_with_criteria(
-            GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone()),
+            runner,
             Stage::Update,
-            SystemDescriptor::new("GraphScriptRunnerSystem")
+            SystemDescriptor::new(crate::engine::ecs::system_names::GRAPH_SCRIPT_RUNNER)
                 .structural()
                 .reads_resource::<Time>()
                 .reads_resource::<std::sync::Arc<crate::engine::node_graph::NodeRegistry>>()
