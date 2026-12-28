@@ -207,7 +207,7 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
                     hour: 7.0,
                     fog: 5.0,
                     fog_base: base,
-                    fog_height: height,
+                    fog_falloff: height,
                     ..Sky::default()
                 };
                 stage.sky = Some(DrawnSky::new(air.clone(), &sky, Vec3::ONE));

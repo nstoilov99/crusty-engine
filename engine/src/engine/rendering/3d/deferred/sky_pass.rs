@@ -46,7 +46,7 @@ struct Fog {
     thickness: f32,
     base: f32,
     /// The metres over which it thins to 1/e, from the base up.
-    height: f32,
+    falloff: f32,
 }
 
 impl Fog {
@@ -55,7 +55,7 @@ impl Fog {
         Self {
             thickness: sky.fog / 1000.0,
             base: sky.fog_base,
-            height: sky.fog_height,
+            falloff: sky.fog_falloff,
         }
     }
 }
@@ -84,7 +84,7 @@ impl DrawnSky {
             air_scatters: air.scatters.into(),
             fog_base: self.fog.base,
             ozone_absorbs: air.ozone_absorbs.into(),
-            fog_height: self.fog.height,
+            fog_falloff: self.fog.falloff,
         }
     }
 }

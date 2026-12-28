@@ -318,7 +318,7 @@ pub struct Sky {
     /// Up to this height (Z) it is that thick.
     pub fog_base: f32,
     /// Over this many metres above the base about a third (1/e) of it is left.
-    pub fog_height: f32,
+    pub fog_falloff: f32,
 }
 
 impl Default for Sky {
@@ -331,7 +331,7 @@ impl Default for Sky {
             haze: 1.0,
             fog: 0.0,
             fog_base: 0.0,
-            fog_height: 100.0,
+            fog_falloff: 100.0,
         }
     }
 }

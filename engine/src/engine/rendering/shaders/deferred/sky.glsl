@@ -22,7 +22,7 @@ layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
     vec3 air_scatters;
     float fog_base;       // a height in the world
     vec3 ozone_absorbs;
-    float fog_height;     // the metres over which it thins to 1/e, from the base up
+    float fog_falloff;     // the metres over which it thins to 1/e, from the base up
 } sky_frame;
 
 // The sky by direction: across, how far around from the sun, half the way; up, from the
@@ -75,9 +75,9 @@ vec3 sun_disc(vec3 towards) {
 // starts at. The sum along the ray, as a formula: up to the base the fog is even, over
 // it `exp(-height)`.
 float left_by_fog(float start, vec3 ray) {
-    // Heights over the base from here on, in `fog_height`s.
-    float low = (start - sky_frame.fog_base + min(ray.z, 0.0)) / sky_frame.fog_height;
-    float rise = abs(ray.z) / sky_frame.fog_height;
+    // Heights over the base from here on, in `fog_falloff`s.
+    float low = (start - sky_frame.fog_base + min(ray.z, 0.0)) / sky_frame.fog_falloff;
+    float rise = abs(ray.z) / sky_frame.fog_falloff;
     float even = clamp(-low, 0.0, rise);
     float thinning = rise - even;
     // The mean of exp(-h) for h from 0 to `thinning`: near 0 its digits cancel out.

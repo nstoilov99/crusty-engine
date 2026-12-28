@@ -33,7 +33,7 @@ pub const SKY_MAX_FOG: f32 = 1000.0;
 /// Where the fog's base may be, in metres.
 pub const SKY_FOG_BASE_RANGE: RangeInclusive<f32> = -1e5..=1e5;
 /// How far above it the fog may thin, in metres: at least one, so that it does thin.
-pub const SKY_FOG_HEIGHT_RANGE: RangeInclusive<f32> = 1.0..=1e5;
+pub const SKY_FOG_FALLOFF_RANGE: RangeInclusive<f32> = 1.0..=1e5;
 
 /// A sky with the numbers that it is drawn with, whatever a scene file says.
 pub fn checked_sky(sky: &Sky) -> Sky {
@@ -57,10 +57,10 @@ pub fn checked_sky(sky: &Sky) -> Sky {
         haze: amount(sky.haze),
         fog: up_to(sky.fog, SKY_MAX_FOG),
         fog_base: within(sky.fog_base, 0.0, SKY_FOG_BASE_RANGE),
-        fog_height: within(
-            sky.fog_height,
-            Sky::default().fog_height,
-            SKY_FOG_HEIGHT_RANGE,
+        fog_falloff: within(
+            sky.fog_falloff,
+            Sky::default().fog_falloff,
+            SKY_FOG_FALLOFF_RANGE,
         ),
     }
 }
@@ -155,7 +155,6 @@ mod tests {
     use super::*;
     use crate::engine::ecs::resources::PlayMode;
 
-    /// The hour after `frames` of `dt` seconds, from `sky`.
     #[test]
     fn the_same_sky_counts_in_any_order() {
         let [low, high] = [1, 2].map(|id| EntityGuid(uuid::Uuid::from_u128(id)));
@@ -176,6 +175,7 @@ mod tests {
         }
     }
 
+    /// The hour after `frames` of `dt` seconds, from `sky`.
     fn hour_after(sky: Sky, frames: usize, dt: f32, resources: &mut Resources) -> f32 {
         let mut world = hecs::World::new();
         let entity = world.spawn((sky,));
