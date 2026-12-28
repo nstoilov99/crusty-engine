@@ -11,10 +11,15 @@
 //! With the plugin off, a `GraphRunner` is inert: it round-trips through the
 //! scene, the inspector says so, and nothing ticks.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "graph-scripting")]
 pub mod runner;
+
+#[cfg(feature = "claw")]
+pub mod claw;
 
 /// Where `Print` output waits for a console to collect it. Compiled with the
 /// runner (it holds interpreter types); only the editor *inserts* one.
@@ -75,6 +80,82 @@ impl GraphRunner {
     /// intermediate state in the inspector, not an error.
     pub fn is_runnable(&self) -> bool {
         self.enabled && !self.graph.trim().is_empty()
+    }
+}
+
+/// Attaches a `.claw` script to an entity. Config only, on the same terms as
+/// [`GraphRunner`]: it loads, saves and shows whether or not scripts are
+/// compiled in.
+///
+/// Read and changed through functions, so that the runner need not look at
+/// every script every frame to find the one that changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClawScript {
+    script: String,
+    enabled: bool,
+    gone: Gone,
+}
+
+/// Raised whenever any [`ClawScript`] may have changed.
+static CLAW_SCRIPT_CHANGES: AtomicU32 = AtomicU32::new(0);
+
+/// How often that was, to see whether there is something new.
+#[cfg(feature = "claw")]
+fn claw_script_changes() -> u32 {
+    CLAW_SCRIPT_CHANGES.load(Ordering::Relaxed)
+}
+
+/// Also notices a component that is replaced as a whole: the old one is dropped.
+#[derive(Debug, Clone, PartialEq)]
+struct Gone;
+impl Drop for Gone {
+    fn drop(&mut self) {
+        CLAW_SCRIPT_CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Default for ClawScript {
+    fn default() -> Self {
+        Self::new("", true)
+    }
+}
+
+impl ClawScript {
+    pub fn new(script: &str, enabled: bool) -> Self {
+        Self {
+            script: normalize_graph_path(script),
+            enabled,
+            gone: Gone,
+        }
+    }
+
+    /// Content-relative, e.g. `scripts/Door.claw`.
+    pub fn script(&self) -> &str {
+        &self.script
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Another script, or on and off.
+    pub fn set(&mut self, script: &str, enabled: bool) {
+        *self = Self::new(script, enabled);
+    }
+
+    pub fn is_runnable(&self) -> bool {
+        self.enabled && !self.script.trim().is_empty()
+    }
+}
+
+/// Whether Claw scripts run in the world these resources belong to.
+pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
+    #[cfg(feature = "claw")]
+    return resources.get::<claw::ClawRuntime>().is_some();
+    #[cfg(not(feature = "claw"))]
+    {
+        let _ = resources;
+        false
     }
 }
 

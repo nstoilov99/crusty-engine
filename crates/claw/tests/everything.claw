@@ -1,0 +1,84 @@
+/* A test for the compiler, not an example (that is Door.claw): it only has to
+   build. Uses everything the language has. If any of it became Rust that rustc
+   refuses, a script author would see an error that is not theirs. */
+component Everything {
+    [Edit] public Vec3 type = Vec3(1, 2.5, -3);
+    int count = 2 + 3 * 4;
+    bool on;
+    Entity? other;
+
+    void Start() {
+        other = FindEntity("a");
+        other = none;
+        other = Self;
+    }
+
+    int Least() { return -2147483648; }
+    int Next(int by) { count += by; return count; }
+
+    Vec3 Grow() { type *= 2; return type; }
+
+    float Pick(float a, bool b) {
+        if (b) { return a; }
+        else if (a > 1) return 2;
+        else { return Next(Next(1)); }
+    }
+
+    Entity? Who(Entity? e, Entity f) {
+        if (e is Entity x && x != f) return x;
+        return f;
+    }
+
+    void Update(float dt) {
+        var fn = 1;
+        int match = -fn;
+        float loop = -2;
+        for (int i = 0; i < 10; i++) {
+            if (i == 3) continue;
+            if (i % 7 == 6) break;
+            fn -= i / 2;
+        }
+        while (fn < 100 && !on) fn = fn * 2 + 1;
+        while (other is Entity x && Distance(x) > 1 && PositionOf(x).X > 0 && on) {
+            Position += type * dt - 2 * type / 3;
+            if (on) break;
+            continue;
+        }
+        Position.Z += dt;
+        type.X = Position.Y;
+        Position = -Position + Vec3(0, 0, 1);
+        float m = Min(1, 2.0) + Max(fn, 3) + Clamp(dt, 0, 1) + Sqrt(4) + Sin(dt);
+        m += Cos(dt) + Floor(dt) + Abs(-2) + Abs(-dt) + Position.Length() + 1.5f;
+        bool q = on == false || type == Position || (other == Self) != (Self == other);
+        q = q && (int)m < fn && (float)fn <= m && m % 2 != 0;
+        Print($"{fn} {m} {q} {type} {Next(2)} }");
+        Print("a\n\\{}\"");
+        q = type == Grow() || other == Who(none, Self) || count < Next(1);
+        type.Y += Grow().X;
+        count -= Next(1) - count;
+        Pick(m, q);
+        on = Who(other, Self) != none || none == none;
+        { int inner = 1; }
+        { int inner = Half(match); }
+        if (on) Fail($"no {fn}");
+        else loop /= 2;
+        if (other is Entity it) { it = Self; other = it; }
+        var text = "a";
+        var same = text;
+        same = text;
+        Print(text);
+        count += Least();
+    }
+
+    [Node] void Poke(int a, float b, bool c, Vec3 d) { count = a; }
+}
+
+[Shared] int Half(int x) { if (x < 0) Fail("negative"); return x / 2; }
+// Names that the generated code uses itself.
+int init() { return 1; }
+int None() { return init(); }
+[Shared] int State() { return 1; }
+[Shared] int fail(int x) { return x; }
+[Shared] int div(int f) { return fail(f) / State(); }
+[Client] int Mine(int x) { return Half(x); }
+[Server] int Theirs(int x) { return Half(x); }
