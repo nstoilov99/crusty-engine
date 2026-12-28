@@ -40,6 +40,7 @@ pub struct DrawnSky {
     fog: Fog,
 }
 
+/// The fog of a [`Sky`], in the numbers the shader takes.
 #[derive(Debug, Clone, Copy)]
 struct Fog {
     /// How much of the light a metre of it takes, up to `base`.
