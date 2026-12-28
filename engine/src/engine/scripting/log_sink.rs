@@ -87,6 +87,7 @@ impl GraphLogEntry {
     }
 
     /// Says it on the terminal now and in the console with the others.
+    #[cfg(feature = "claw")]
     pub(super) fn emit(self, logs: &mut Vec<Self>) {
         println!("{}", self.line());
         logs.push(self);

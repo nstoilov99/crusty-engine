@@ -962,7 +962,11 @@ fn apply(
             // has a terminal and no console, the editor has a console and
             // no terminal, and the line should be readable in whichever
             // one the person is looking at.
-            GraphLogEntry::graph(*level, &graph, &who, text.clone()).emit(logs);
+            //
+            // With the level, which `GraphLogEntry::emit` leaves out: a
+            // terminal has no color to show it.
+            println!("[graph {graph} on {who}] {level:?}: {text}");
+            logs.push(GraphLogEntry::graph(*level, &graph, &who, text.clone()));
         }
         Effect::SetPosition { entity, position } => {
             if let Some(e) = resolve(world, *entity) {
