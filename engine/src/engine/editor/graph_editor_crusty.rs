@@ -31,6 +31,7 @@ use crusty_gui::widgets::{
     SelectableValue, Slider, TextEdit,
 };
 
+use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, frame_view,
@@ -47,7 +48,7 @@ use super::graph_editor::{
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
 use super::graph_palette::{self, PaletteEntry, PinFilter};
 use super::graph_prefs::{WirePrefs, WireStyle};
-use super::graph_problems::{anchor_node, explain, problems};
+use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::theme::{
@@ -61,8 +62,8 @@ use crate::engine::node_graph::{
         EVENT_PAYLOAD_PREFIX, PAYLOAD_PIN_TYPES,
     },
     CurveResolver, DocDescriptors, Edge, ErrorAnchor, GraphDoc, GraphError, GraphResolver,
-    NodeInst, NodeKind, NodeRegistry, PinType, PropValue, CURVE_PROP, REROUTE_IN, REROUTE_OUT,
-    REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID, VAR_PROP,
+    NodeInst, NodeKind, NodeRegistry, PinType, PropValue, VarDecl, CURVE_PROP, REROUTE_IN,
+    REROUTE_OUT, REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID, VAR_PROP,
 };
 
 // ---------------------------------------------------------------------------
@@ -259,9 +260,9 @@ pub enum ZoomLod {
     L4,
     /// 15–35% — header block + type edge only; no glyphs.
     L3,
-    /// 35–45% — pin labels drop; the node title survives.
+    /// 35–55% — pin labels and values drop; the node title survives.
     L2,
-    /// 45–60% — inline widgets fall back to plain values.
+    /// 55–60% — inline widgets fall back to plain values.
     L1,
     /// 60–220% — everything, widgets live.
     L0,
@@ -275,7 +276,7 @@ impl ZoomLod {
         // not as a zoom level).
         if zoom >= 0.60 {
             Self::L0
-        } else if zoom >= 0.45 {
+        } else if zoom >= 0.55 {
             Self::L1
         } else if zoom >= 0.35 {
             Self::L2
@@ -302,17 +303,12 @@ impl ZoomLod {
     fn rows(self) -> bool {
         self >= Self::L2
     }
-    /// The config band exists (DESIGN-graphscripting ▸ Surface 2 ▸ low zoom).
-    ///
-    /// Deliberately **the same gate as the pin rows**, not a threshold of its
-    /// own: the band drops exactly where the node becomes title-only, and the
-    /// synthesized titles ("Get Health", "Event: Hit") already name the
-    /// configuration, so nothing is lost on the way down to the slab. Its two
-    /// steps above that are the ladder's existing ones — widgets flatten to
-    /// plain mono values with the inline pin widgets (L1), and the row labels
-    /// drop with the pin labels (L2).
+    /// The rows of the config band are drawn (L1 and up). Further out a label
+    /// and a value are too small to read, and the title already names the
+    /// configuration ("Get Health", "Timeline: duck_hop"). The rows keep
+    /// their height, so no pin and no wire moves while zooming.
     fn config_band(self) -> bool {
-        self.rows()
+        self >= Self::L1
     }
     /// Any glyph may be submitted (L2 and up). Annotation titles are the one
     /// documented exception and ignore this.
@@ -353,7 +349,19 @@ impl IndexedError {
     fn text(&self, docd: &DocDescriptors) -> String {
         match self {
             IndexedError::Graph(e) => explain(e, docd),
-            IndexedError::Domain(e) => e.message.clone(),
+            IndexedError::Domain(e) => plain_message(&e.message),
+        }
+    }
+
+    /// The row of the node it is about, by its property.
+    fn field(&self) -> Option<(u64, &str)> {
+        match self {
+            IndexedError::Graph(GraphError::UnknownVariable { node, .. }) => {
+                Some((*node, VAR_PROP))
+            }
+            IndexedError::Graph(GraphError::MissingCurve { node, .. }) => Some((*node, CURVE_PROP)),
+            IndexedError::Graph(_) => None,
+            IndexedError::Domain(e) => Some((e.node?, property_of(&e.message)?)),
         }
     }
 
@@ -381,6 +389,8 @@ struct ErrorIndex {
     /// border + badge in the warning tone, dimmed. An error on the node
     /// outranks it.
     warned: BTreeSet<u64>,
+    /// Rows of a node whose value is the error, keyed `(node, property)`.
+    fields: BTreeSet<(u64, String)>,
     /// Pins carrying an error ring, keyed `(node, slug, is_output)`.
     pins: BTreeSet<(u64, String, bool)>,
     /// Edges drawn in `status.error` with an x at their midpoint.
@@ -407,6 +417,9 @@ impl ErrorIndex {
             .map(IndexedError::Graph)
             .chain(domain_errors.iter().cloned().map(IndexedError::Domain));
         for e in all {
+            if let Some((node, key)) = e.field() {
+                ix.fields.insert((node, key.to_string()));
+            }
             match e.anchor() {
                 ErrorAnchor::Node(id) if e.is_warning() => {
                     ix.warned.insert(id);
@@ -517,6 +530,21 @@ impl GraphMetrics {
         }
     }
 
+    /// The metrics of text and padding `k` times as large.
+    fn scaled(&self, k: f32) -> Self {
+        Self {
+            header_h: self.header_h * k,
+            row_h: self.row_h * k,
+            body_pad: self.body_pad * k,
+            pin_r: self.pin_r * k,
+            tag_px: self.tag_px * k,
+            pad_x: self.pad_x * k,
+            col_gap: self.col_gap * k,
+            label_gap: self.label_gap * k,
+            ..*self
+        }
+    }
+
     /// Per-node preview slot side, world units.
     fn preview_side(&self) -> f32 {
         BASE_PREVIEW_SIDE * self.scale
@@ -560,9 +588,9 @@ impl GraphMetrics {
         Rect::from_min_max(Pos2::new(x0, y - h * 0.5), Pos2::new(x1, y + h * 0.5))
     }
 
-    /// Center of body row `i`, counting the config band and the pin rows as
-    /// one sequence. **The only place a row index becomes a y.** Config rows
-    /// occupy `0..config_n`; pin row `i` is therefore `config_n + i`, which is
+    /// Center of body row `i`, counting the pin rows and the config band as
+    /// one sequence. **The only place a row index becomes a y.** Pin rows
+    /// occupy `0..rows`; config row `i` is therefore `rows + i`, which is
     /// what keeps the pins, their wire anchors, the band separator and the
     /// node's height from disagreeing by a row.
     fn band_y(&self, min_y: f32, index: usize) -> f32 {
@@ -728,6 +756,8 @@ pub(super) enum InlineKind {
     Choice {
         value: String,
         variants: Vec<String>,
+        /// What each of `variants` is called on screen.
+        labels: Vec<String>,
         ok: bool,
     },
     /// Painted mono chip (asset path, free-string enum).
@@ -783,10 +813,46 @@ impl InlineKind {
         )
     }
 
+    /// A dropdown over the variables of `doc` that `fits` lets through.
+    fn variable(doc: &GraphDoc, value: String, fits: impl Fn(&VarDecl) -> bool) -> Self {
+        let (variants, labels): (Vec<_>, Vec<_>) = doc
+            .variables
+            .iter()
+            .filter(|v| fits(v))
+            .map(|v| {
+                // The name in the Variables list; two of the same name are
+                // told apart by the slug.
+                let twin = doc.variables.iter().filter(|o| o.label == v.label).count() > 1;
+                let label = if twin {
+                    format!("{} ({})", v.label, v.slug)
+                } else {
+                    v.label.clone()
+                };
+                (v.slug.clone(), label)
+            })
+            .unzip();
+        InlineKind::Choice {
+            ok: variants.contains(&value),
+            value,
+            variants,
+            labels,
+        }
+    }
+
     /// What a dropdown shows for `option`. An enum's slugs are ours, so they
-    /// read as words ("less_equal" as "Less equal"); a variable's name is the
-    /// author's and stays as it is.
+    /// read as words ("less_equal" as "Less equal"); a variable has the name
+    /// its author gave it.
     fn option_label(&self, option: &str) -> String {
+        if let InlineKind::Choice {
+            variants, labels, ..
+        } = self
+        {
+            let at = variants.iter().position(|v| v == option);
+            return at
+                .and_then(|i| labels.get(i))
+                .map_or(option, |l| l)
+                .to_string();
+        }
         let words = option.replace('_', " ");
         let mut letters = words.chars();
         match (self, letters.next()) {
@@ -884,26 +950,15 @@ fn config_write_back(n: &NodeInst, slug: &str, v: PropValue) -> (String, PropVal
 /// The header chip a pipeline node wears in its tag slot (Task 41.7 D6):
 /// `SLOT #2` / `IK #1` is the node's 1-based place in the plan's applied
 /// `slot_order` / `ik_order` from the last successful compile — absent
-/// while the walk from Output Pose does not reach it — and `LAYER · 2 ROOTS`
-/// is the mask's root count. Every other node keeps its plain tag. Without a
-/// role word (`tag` is empty) only the number is left.
+/// while the walk from Output Pose does not reach it. Every other node keeps
+/// its plain tag. Without a role word (`tag` is empty) only the number is left.
 fn pipeline_chip(state: &GraphEditorState, n: &NodeInst, tag: String) -> String {
     use crate::engine::animation::graph::plan::{ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID};
-    use crate::engine::animation::graph::{ANIM_PIPE_LAYER_TYPE_ID, MASK_BONES_PROP};
     match n.type_id.as_str() {
         ANIM_PLAY_ONCE_TYPE_ID | ANIM_IK_CHAIN_TYPE_ID => match state.applied_order.get(&n.id) {
             Some(k) => format!("{tag} #{k}").trim_start().to_string(),
             None => tag,
         },
-        ANIM_PIPE_LAYER_TYPE_ID => {
-            let roots = match n.properties.get(MASK_BONES_PROP) {
-                Some(PropValue::Str(s)) => s.split(',').filter(|b| !b.trim().is_empty()).count(),
-                _ => 0,
-            };
-            let gap = if tag.is_empty() { "" } else { " \u{b7} " };
-            let plural = if roots == 1 { "" } else { "S" };
-            format!("{tag}{gap}{roots} ROOT{plural}")
-        }
         _ => tag,
     }
 }
@@ -951,21 +1006,10 @@ pub(super) fn config_rows(
     match NodeKind::of_type(&n.type_id) {
         NodeKind::VarGet | NodeKind::VarSet => {
             let value = text_of(VAR_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 VAR_PROP.to_string(),
                 "Variable".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, |_| true),
             ));
         }
         NodeKind::EventCustom => {
@@ -1128,22 +1172,12 @@ pub(super) fn config_rows(
             // The starting Trigger: a dropdown over the declared Trigger
             // parameters, stored as `Str` — the `var` config row's shape.
             let value = text_of(SLOT_TRIGGER_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .filter(|v| v.ty == crate::engine::animation::graph::trigger_pin_type())
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 SLOT_TRIGGER_PROP.to_string(),
                 "Trigger".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, |v| {
+                    v.ty == crate::engine::animation::graph::trigger_pin_type()
+                }),
             ));
             out.push((
                 SPEED_PROP.to_string(),
@@ -1177,22 +1211,10 @@ pub(super) fn config_rows(
                 InlineKind::Str(text_of(MASK_BONES_PROP)),
             ));
             let value = text_of(LAYER_WEIGHT_PARAM_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .filter(|v| v.ty == PinType::Float)
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 LAYER_WEIGHT_PARAM_PROP.to_string(),
                 "Weight".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, |v| v.ty == PinType::Float),
             ));
             let include_root = !matches!(
                 n.properties.get(LAYER_INCLUDE_ROOT_PROP),
@@ -1268,22 +1290,10 @@ pub(super) fn config_rows(
                 },
             ));
             let value = text_of(IK_WEIGHT_PARAM_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .filter(|v| v.ty == PinType::Float)
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 IK_WEIGHT_PARAM_PROP.to_string(),
                 "Weight".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, |v| v.ty == PinType::Float),
             ));
             if solver == IK_SOLVER_LOOK_AT {
                 for (key, label, default) in [
@@ -1393,6 +1403,10 @@ enum AnimCardKind {
     Alias,
 }
 
+/// The text of a state card against that of a node: a card is a name on a map,
+/// read at the zoom that shows the whole machine.
+const ANIM_CARD_SCALE: f32 = 1.4;
+
 /// A compact machine card's extras beyond the shared title/tag.
 struct AnimCard {
     kind: AnimCardKind,
@@ -1489,28 +1503,37 @@ impl NodeGeom {
             .map_or(0, |p| p.row)
     }
 
-    /// How many band rows this node has, the "+ field" ghost row included —
-    /// the number the pin band is shifted down by.
+    /// How many band rows this node has, the "+ field" ghost row included.
+    #[cfg(test)]
     fn band_rows(&self) -> usize {
         self.config.len() + usize::from(self.add_field.is_some())
     }
 
-    /// The band's closing rule / the top of the first pin row, world y.
-    /// `None` when the node has no band at all.
-    fn band_bottom(&self, m: &GraphMetrics) -> Option<f32> {
-        let n = self.band_rows();
-        (n > 0).then(|| m.band_y(self.rect.min.y, n - 1) + m.row_h * 0.5)
+    /// Where the band starts: under the last pin row, world y. `None` when
+    /// the node has no band at all.
+    fn band_top(&self, m: &GraphMetrics) -> Option<f32> {
+        let first = self.config.first().map(|c| c.y);
+        first
+            .or_else(|| self.add_field.map(|r| r.center().y))
+            .map(|y| y - m.row_h * 0.5)
     }
 
-    /// The box actually drawn (and hit-tested) at this detail level: below
-    /// L2 a node collapses to its header, so rows never render as mush.
+    /// The box actually drawn (and hit-tested) at this detail level: from L2
+    /// down a node ends where its band would start, and below L2 it is its
+    /// header alone, so rows never render as mush.
     fn body_rect(&self, lod: ZoomLod, m: &GraphMetrics) -> Rect {
         // A reroute has no header to collapse to; it is drawn as the same disc
         // at every zoom. Falling through to the header-height branch gave it a
         // hit box nearly twice as tall as the dot, hanging below it. A chip is
         // already smaller than a header, so it keeps its own box the same way.
-        if self.reroute || self.chip.is_some() || self.anim.is_some() || lod.rows() {
+        if self.reroute || self.chip.is_some() || self.anim.is_some() || lod.config_band() {
             self.rect
+        } else if lod.rows() {
+            let bottom = match (self.preview, self.band_top(m)) {
+                (None, Some(top)) => top + m.body_pad,
+                _ => self.rect.max.y,
+            };
+            Rect::from_min_max(self.rect.min, Pos2::new(self.rect.max.x, bottom))
         } else {
             Rect::from_min_size(self.rect.min, Vec2::new(self.rect.width(), m.header_h))
         }
@@ -1920,19 +1943,19 @@ fn build_geoms(
             let ghost_in = ghosts.iter().filter(|(_, o)| !*o).count();
             let ghost_out = ghosts.iter().filter(|(_, o)| *o).count();
 
-            // Config rows sit in a band **above** the pins, so they shift the
-            // entire pin band down by `config.len()` rows. Every site that
-            // derives a row position from an index goes through `row_y`, and
-            // `row_y` is the only place the offset is applied — that is the
-            // whole defence against a one-row error putting wires beside
-            // their pins. (`PinGeom::row` is deliberately *not* offset: it is
-            // the router's bundle-stagger lane index — "which pin of this
-            // column" — not a geometric row.)
-            let config = config_rows(n, &docd);
+            // Config rows sit in a band **under** the pins: the first pin of
+            // every node is then at the same height, and a chain of nodes
+            // that stand in one line is a straight wire, whatever settings
+            // each of them has.
+            let mut config = config_rows(n, &docd);
+            // The title and the pin name the variable already. Its row is
+            // for one that is missing; Details always has it.
+            config.retain(|(key, _, kind)| {
+                key != VAR_PROP || !matches!(kind, InlineKind::Choice { ok: true, .. })
+            });
             // The "+ field" ghost row is part of the band's geometry, not a
-            // decoration on top of it: it occupies a row, so it shifts the pin
-            // band exactly like a declared field does and the node grows by
-            // one row rather than overlapping its first pin.
+            // decoration on top of it: it occupies a row, and the node grows
+            // by it exactly as by a declared field.
             let has_add_field = n.type_id == EVENT_CUSTOM_TYPE_ID;
             let config_n = config.len() + usize::from(has_add_field);
 
@@ -1963,7 +1986,7 @@ fn build_geoms(
                             if remove_w > 0.0 { FontFamily::Mono } else { FontFamily::Ui },
                         )
                         .x
-                        + m.label_gap
+                        + m.label_gap * 1.5
                         // Same content-aware floor the cell itself uses: a
                         // config dropdown or long value widens its node
                         // rather than eliding (readable-at-rest bar).
@@ -2026,13 +2049,14 @@ fn build_geoms(
                 .map_or(0.0, |_| m.preview_side() + m.body_pad);
             let height = m.node_h(config_n, rows, preview_h);
             let rect = Rect::from_min_size(min, Vec2::new(width, height));
-            // `i` is a *pin* row index; the config band is added here, once.
-            let row_y = |i: usize| m.band_y(min.y, config_n + i);
+            let row_y = |i: usize| m.band_y(min.y, i);
+            // The band starts under the last pin row; added here, once.
+            let config_y = |i: usize| m.band_y(min.y, rows + i);
             let config: Vec<ConfigGeom> = config
                 .into_iter()
                 .enumerate()
                 .map(|(i, (key, label, kind))| {
-                    let y = m.band_y(min.y, i);
+                    let y = config_y(i);
                     let payload = key.starts_with(EVENT_PAYLOAD_PREFIX);
                     let right = min.x + width - m.pad_x;
                     let remove =
@@ -2059,7 +2083,7 @@ fn build_geoms(
                 m.config_box(
                     min.x + m.pad_x,
                     min.x + width - m.pad_x,
-                    m.band_y(min.y, config.len()),
+                    config_y(config.len()),
                 )
             });
 
@@ -2259,7 +2283,12 @@ fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
         .regions
         .get(&n.id)
         .is_some_and(|r| !r.nodes.is_empty());
-    let (graph, space, clip) = (text_of(GRAPH_PROP), text_of(SPACE_PROP), text_of(CLIP_PROP));
+    // The file, without its folders: the selected card has the whole path.
+    let file_of = |key: &str| {
+        let path = text_of(key);
+        path.rsplit('/').next().unwrap_or_default().to_string()
+    };
+    let (graph, space, clip) = (file_of(GRAPH_PROP), file_of(SPACE_PROP), file_of(CLIP_PROP));
     if has_tree {
         Some("Blend tree".to_string())
     } else if !graph.is_empty() {
@@ -2286,6 +2315,7 @@ fn anim_card_geom(
 ) -> NodeGeom {
     use crate::engine::animation::graph::plan::{STATE_IN_PIN, STATE_OUT_PIN};
     let min = Pos2::new(n.position[0], n.position[1]);
+    let m = &m.scaled(ANIM_CARD_SCALE);
     let errored = errors.nodes.contains(&n.id);
     let warned = errors.warned.contains(&n.id);
     let (title, tag, subtitle) = match kind {
@@ -2302,8 +2332,8 @@ fn anim_card_geom(
             anim_state_subtitle(n, docd),
         ),
     };
-    let title_px = st.fonts.body;
-    let sub_px = st.fonts.small;
+    let title_px = st.fonts.body * ANIM_CARD_SCALE;
+    let sub_px = st.fonts.small * ANIM_CARD_SCALE;
     let gutter_w = if errored || warned {
         m.pin_r * 1.6 + m.label_gap
     } else {
@@ -3061,12 +3091,13 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
 /// add a letter, not a group.
 /// Stack ids for the graph's own transient surfaces. They are drawn by the
 /// engine rather than by a crusty widget, so they register themselves.
-fn find_modal_id() -> crusty_gui::id::Id {
-    crusty_gui::id::Id::ROOT.with("graph_find_overlay")
+/// Per document, because two graphs can be on screen side by side.
+fn find_modal_id(state: &GraphEditorState) -> Id {
+    Id::ROOT.with(("graph_find_overlay", state.path.as_str()))
 }
 
-fn palette_modal_id() -> crusty_gui::id::Id {
-    crusty_gui::id::Id::ROOT.with("graph_palette_overlay")
+fn palette_modal_id(state: &GraphEditorState) -> Id {
+    Id::ROOT.with(("graph_palette_overlay", state.path.as_str()))
 }
 
 /// Give the pointer over `rect` to the popup `id` and to what `ui` draws from
@@ -6337,6 +6368,8 @@ fn rule_scope_full(
                 )
             });
         }
+        // The docked list leaves its own request on the rule.
+        let locate = locate.or_else(|| scope.child.locate_request.take());
         if let (Some(id), Some(pass)) = (locate, &pass) {
             scope.child.select_only(id);
             scope.child.flash = Some((id, crate::engine::utils::clock::now()));
@@ -6452,9 +6485,10 @@ fn find_overlay(
     // it means a press outside dismisses it *and* is consumed, so the same
     // click can't also select a node — which the old next-frame `overlay_rect`
     // could only approximate, with no consumption at all.
-    ui.ctx_mut().modal_push(find_modal_id(), panel);
+    let modal = find_modal_id(state);
+    ui.ctx_mut().modal_push(modal, panel);
     let under = ui.area();
-    own_pointer(ui, find_modal_id(), panel);
+    own_pointer(ui, modal, panel);
     {
         let mut p = ui.painter();
         p.rect_filled(panel, st.rounding.widget, st.palette.elevated);
@@ -6473,7 +6507,7 @@ fn find_overlay(
             Vec2::new(w - pad, st.metrics.control_height),
         ),
         Direction::TopDown,
-        Id::new("graph_find_field"),
+        modal.with("field"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
@@ -6492,10 +6526,10 @@ fn find_overlay(
     ui.set_area(under);
     if cancelled
         || ui.ctx().input.key_pressed(Key::Escape)
-        || ui.ctx().modal_dismissed(find_modal_id()).is_some()
+        || ui.ctx().modal_dismissed(modal).is_some()
     {
         state.find = None;
-        ui.ctx_mut().modal_dismiss(find_modal_id());
+        ui.ctx_mut().modal_dismiss(modal);
         return;
     }
 
@@ -7137,11 +7171,14 @@ fn palette_popover(
     registry: &NodeRegistry,
     subgraph_assets: &[String],
 ) {
+    if state.palette.is_none() {
+        return;
+    }
     let under = ui.area();
     palette_body(ui, canvas, state, registry, subgraph_assets);
     ui.set_area(under);
     if state.palette.is_none() {
-        ui.ctx_mut().modal_dismiss(palette_modal_id());
+        ui.ctx_mut().modal_dismiss(palette_modal_id(state));
     }
 }
 
@@ -7165,7 +7202,8 @@ fn palette_body(
     let Some(p) = state.palette.clone() else {
         return;
     };
-    if ui.ctx().modal_dismissed(palette_modal_id()).is_some() {
+    let modal = palette_modal_id(state);
+    if ui.ctx().modal_dismissed(modal).is_some() {
         state.palette = None;
         return;
     }
@@ -7232,8 +7270,8 @@ fn palette_body(
         Vec2::new(w, around + list_h),
     );
 
-    ui.ctx_mut().modal_push(palette_modal_id(), rect);
-    own_pointer(ui, palette_modal_id(), rect);
+    ui.ctx_mut().modal_push(modal, rect);
+    own_pointer(ui, modal, rect);
 
     // E3 surface: `popover_alpha` (0.96) is the design system's standard for a
     // floating panel — near-opaque by design, composited through the glass path
@@ -7265,7 +7303,7 @@ fn palette_body(
             Vec2::new(w - pad * 2.0, st.metrics.control_height),
         ),
         Direction::TopDown,
-        Id::new("graph_palette_search"),
+        modal.with("search"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
@@ -7276,6 +7314,8 @@ fn palette_body(
                 .hint("Search nodes\u{2026}")
                 .width(w - pad * 2.0)
                 .request_focus(p.first_frame)
+                // With nothing to take, typing goes on.
+                .keep_focus_on_submit(true)
                 .show_full(ui);
             submitted = out.submitted;
             cancelled = out.cancelled;
@@ -7367,6 +7407,15 @@ fn palette_body(
                     .map_or(st.palette.text_disabled, category_tag_color)
                     .with_alpha(alpha),
             );
+            // A narrow palette cuts the category first, then the name.
+            let room = row.max.x - pad - text_x;
+            let tag = tag.map(|tag| {
+                let tag = clip_text(&mut pt, &tag, st.fonts.small, room * 0.45);
+                let tw = pt.measure_text(&tag, st.fonts.small, None).x;
+                (tag, tw)
+            });
+            let tag_w = tag.as_ref().map_or(0.0, |(_, tw)| tw + pad);
+            let label = clip_text(&mut pt, &label, st.fonts.body, room - tag_w);
             pt.text(
                 Pos2::new(text_x, row.center().y - st.fonts.body * 0.62),
                 &label,
@@ -7374,8 +7423,7 @@ fn palette_body(
                 color.with_alpha(alpha),
                 None,
             );
-            if let Some(tag) = tag {
-                let tw = pt.measure_text(&tag, st.fonts.small, None).x;
+            if let Some((tag, tw)) = tag {
                 pt.text(
                     Pos2::new(row.max.x - pad - tw, row.center().y - st.fonts.small * 0.62),
                     &tag,
@@ -7459,7 +7507,7 @@ fn palette_body(
     }
     // The last letters and Enter can arrive in one frame: what counts is the
     // list for the text as it is now, not the one that was drawn.
-    let late = (submitted && search != p.search && !search.trim().is_empty())
+    let late = (submitted && search != p.search)
         .then(|| graph_palette::build_entries(listing, &search, filter.as_ref()));
     if let Some(entry) = late.as_ref().and_then(|now| now.first()) {
         state.palette = None;
@@ -7481,8 +7529,7 @@ fn palette_body(
         ps.search = search;
         ps.cursor = cursor;
         ps.pointer = pointer.or(ps.pointer);
-        // Enter gives the field up; with nothing to take, typing goes on.
-        ps.first_frame = submitted;
+        ps.first_frame = false;
     }
 
     let Some(i) = picked else {
@@ -8300,7 +8347,7 @@ fn anim_preview_strip(
     let chip_state = preview_chip_state(anim.is_some(), refused, instances.len());
     let (word, word_col, chip_fill, chip_stroke) = match chip_state {
         PreviewChipState::Refused => (
-            "\u{2715} REFUSED".to_string(),
+            "PREVIEW STOPPED".to_string(),
             status.error,
             status.error.with_alpha(0.10),
             status.error,
@@ -8325,6 +8372,8 @@ fn anim_preview_strip(
         ),
     };
     let who = match (anim, chip_state) {
+        // The Preview panel's own character needs no name.
+        (Some(a), _) if a.instance == PANEL_INSTANCE_NAME => String::new(),
         (Some(a), _) if a.instance.is_empty() => "(unnamed)".to_string(),
         (Some(a), _) => a.instance.clone(),
         (None, PreviewChipState::Unbound(_)) => "select entity".to_string(),
@@ -8332,7 +8381,7 @@ fn anim_preview_strip(
     };
     // Two runs, like the LIVE chip: the state is the accent word, the entity
     // a plainly-colored noun after a thin separator.
-    let sep = " \u{00B7} ";
+    let sep = if who.is_empty() { "" } else { " \u{00B7} " };
     let (state_w, who_w) = {
         let mut p = ui.painter();
         (
@@ -8397,9 +8446,7 @@ fn anim_preview_strip(
         }
         if resp.hovered && !state.anim_picker {
             let tip = match (chip_state, anim.and_then(|a| a.disabled.as_deref())) {
-                (PreviewChipState::Refused, Some(why)) => {
-                    format!("This instance refused to run:\n{why}")
-                }
+                (PreviewChipState::Refused, Some(why)) => why.to_string(),
                 _ => "Which entity this graph previews on.\n\
                       Click to pick another; the controls drive its parameters live."
                     .to_string(),
@@ -8463,7 +8510,7 @@ fn anim_param_controls(
             )
         };
         let w = match p.value {
-            ParamValue::Float(_) => label_w + pad + slider_w + pad * 0.5 + value_w,
+            ParamValue::Float(_) => label_w + pad * 2.0 + slider_w + pad + value_w,
             ParamValue::Bool(_) => label_w + pad * 0.75 + st.sizes.checkbox,
             ParamValue::Trigger(_) => label_w + pad * 0.75 + fire_w + pad * 1.6,
         };
@@ -8490,7 +8537,7 @@ fn anim_param_controls(
                     st.palette.text_secondary,
                     None,
                 );
-                x += label_w + pad;
+                x += label_w + pad * 2.0;
                 let mut val = v;
                 let slider = Rect::from_min_size(
                     Pos2::new(x, cy - st.sizes.slider_height * 0.5),
@@ -8519,7 +8566,7 @@ fn anim_param_controls(
                         .anim_edits
                         .push(AnimParamEdit::SetFloat(p.slug.clone(), val));
                 }
-                x += slider_w + pad * 0.5;
+                x += slider_w + pad;
                 ui.painter().text_family(
                     Pos2::new(x, cy - px * 0.62),
                     &format!("{val:.2}"),
@@ -10534,7 +10581,8 @@ fn array_entry_widget(
             (PinType::Float, PropValue::Float(x)) => {
                 let mut n = x;
                 DragValue::new(&mut n).width(cell.width()).show(ui);
-                if n != x {
+                // By bits: a NaN never equals itself.
+                if n.to_bits() != x.to_bits() {
                     changed = Some(PropValue::Float(n));
                 }
             }
@@ -10546,7 +10594,8 @@ fn array_entry_widget(
                     .min_decimals(0)
                     .width(cell.width())
                     .show(ui);
-                if n.round() as i32 != x {
+                // As shown: a large whole number has no exact `f32`.
+                if n != x as f32 {
                     changed = Some(PropValue::Int(n.round() as i32));
                 }
             }
@@ -10573,7 +10622,7 @@ fn array_entry_widget(
                     DragValue::new(&mut n).width(w).show(ui);
                     *x = n;
                 }
-                if out != v3 {
+                if out.map(f32::to_bits) != v3.map(f32::to_bits) {
                     changed = Some(PropValue::Vec3(out));
                 }
             }
@@ -10618,7 +10667,7 @@ fn var_default_widget(
             (PinType::Float, Some(PropValue::Float(v))) => {
                 let mut x = v;
                 DragValue::new(&mut x).width(cell.width()).show(ui);
-                if x != v {
+                if x.to_bits() != v.to_bits() {
                     changed = Some(PropValue::Float(x));
                 }
             }
@@ -10630,7 +10679,7 @@ fn var_default_widget(
                     .min_decimals(0)
                     .width(cell.width())
                     .show(ui);
-                if x.round() as i32 != v {
+                if x != v as f32 {
                     changed = Some(PropValue::Int(x.round() as i32));
                 }
             }
@@ -10660,7 +10709,7 @@ fn var_default_widget(
                         .show(ui);
                     out[i] = x;
                 }
-                if out != v {
+                if out.map(f32::to_bits) != v.map(f32::to_bits) {
                     changed = Some(PropValue::Vec3(out));
                 }
             }
@@ -12524,6 +12573,7 @@ fn draw_nodes(
                 );
             }
             if lod.glyphs() {
+                let zoom = zoom * ANIM_CARD_SCALE;
                 let header_c = srect.min.y + m.header_h * zoom * 0.5;
                 let mut x = srect.min.x + m.pad_x * zoom;
                 if errored || g.warned {
@@ -12636,7 +12686,13 @@ fn draw_nodes(
             fade(st.palette.elevated.lerp(edge_col, HEADER_WASH), dim, bg),
         );
         // 1px border — hairline, never scaled away. Status color reaches the
-        // border on a node: there is no row to tint.
+        // border on a node when there is no row to tint.
+        let field_marked = lod.config_band()
+            && !g.missing
+            && !killed_here
+            && g.config
+                .iter()
+                .any(|c| errors.fields.contains(&(g.id, c.key.clone())));
         p.rect_stroke(
             srect,
             round,
@@ -12645,7 +12701,7 @@ fn draw_nodes(
                 // Paused outranks errored on the border for the same reason it
                 // does in the gutter: the stop is now.
                 _ if paused_here => status.warning,
-                _ if g.missing || errored => status.error,
+                _ if g.missing || (errored && !field_marked) => status.error,
                 _ if g.warned => status.warning.with_alpha(WARN_DIM),
                 _ => st.palette.stroke,
             },
@@ -12808,6 +12864,15 @@ fn draw_nodes(
             // mark is set). Measuring at paint is the only place both are known.
             let title_avail =
                 srect.width() - m.pad_x * zoom * 2.0 - gutter - tag_w - m.label_gap * zoom;
+            // Zoomed out, the title is what is left to read: it grows into the
+            // room its header has.
+            let title_px = if lod.pin_labels() {
+                title_px
+            } else {
+                let room = title_avail / p.measure_text(&g.title, title_px, None).x.max(1.0);
+                let high = (m.header_h * zoom * 0.7).min(st.fonts.small).max(title_px);
+                (title_px * room).clamp(title_px, high)
+            };
             let title = middle_truncate(&mut p, &g.title, title_px, title_avail.max(0.0));
             // Dimming reaches the *text*, not only the fills: a card whose
             // title still reads at full strength does not look excluded from
@@ -12937,22 +13002,26 @@ fn draw_nodes(
 
         // Config band: pin-less rows for the reserved properties that shape
         // the node. It gets **its own surface** — an `input`-tone wash over the
-        // node fill, closed by a hairline rule — so config reads as a form area
-        // and the pin rows below it as connection rows, at rest, at low zoom
-        // and under colour-vision deficiency (DESIGN-graphscripting ▸ S2).
+        // node fill, opened by a hairline rule — so config reads as a form area
+        // and the pin rows above it as connection rows, at rest and under
+        // colour-vision deficiency (DESIGN-graphscripting ▸ S2).
         // Labels are secondary text; payload slugs are identifiers and go mono.
-        if let Some(bottom) = g.band_bottom(m).filter(|_| lod.config_band()) {
+        if let Some(top) = g.band_top(m).filter(|_| lod.config_band()) {
             // Inside the border, which may be the red one of an error.
             let band = Rect::from_min_max(
-                Pos2::new(srect.min.x + m.border, srect.min.y + m.header_h * zoom),
                 Pos2::new(
-                    srect.max.x - m.border,
-                    scope.world_to_screen(Pos2::new(g.rect.min.x, bottom)).y,
+                    srect.min.x + m.border,
+                    scope.world_to_screen(Pos2::new(g.rect.min.x, top)).y,
                 ),
+                srect.max - Vec2::splat(m.border),
             );
             p.rect_filled(
                 band,
-                Rounding::ZERO,
+                Rounding {
+                    nw: 0.0,
+                    ne: 0.0,
+                    ..round
+                },
                 fade(fade(bg, CONFIG_BAND_WASH, st.palette.header), dim, bg),
             );
             for cfg in &g.config {
@@ -12979,12 +13048,13 @@ fn draw_nodes(
                 // still shown (the author has to see the name that broke) with
                 // a warning outline the live L0 control does not draw for
                 // itself. `draw_inline_readonly` already does this below L0.
-                if lod.inline_widgets() && cfg.kind.is_dangling() {
+                let wrong = errored && errors.fields.contains(&(g.id, cfg.key.clone()));
+                if wrong || (lod.inline_widgets() && cfg.kind.is_dangling()) {
                     p.rect_stroke(
                         cell.expand(m.border),
                         Rounding::same((m.radius * 0.5 * zoom).max(1.0)),
                         m.border,
-                        status.warning,
+                        if wrong { status.error } else { status.warning },
                     );
                 }
                 if lod.inline_widgets() {
@@ -13103,8 +13173,8 @@ fn draw_nodes(
                 }
             }
             p.line_segment(
-                Pos2::new(srect.min.x, band.max.y),
-                Pos2::new(srect.max.x, band.max.y),
+                Pos2::new(srect.min.x, band.min.y),
+                Pos2::new(srect.max.x, band.min.y),
                 m.border,
                 st.palette.stroke,
             );
@@ -13611,7 +13681,7 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
         (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
         (_, MASK_BONES_PROP) => "Bone names",
         (_, EVENT_NAME_PROP) => "Event name",
-        _ => "",
+        _ => "Empty",
     }
 }
 
@@ -13725,6 +13795,7 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
             value,
             variants,
             ok,
+            ..
         } => {
             let arrow = p.measure_text("\u{25BC}", st.fonts.body, None).x;
             let chrome = 20.0 + arrow + 2.0;
@@ -14695,7 +14766,7 @@ fn error_chip(
     registry: &NodeRegistry,
     resolver: &DocResolvers<'_>,
 ) {
-    let modal = Id::ROOT.with("graph_error_list");
+    let modal = Id::ROOT.with(("graph_error_list", state.path.as_str()));
     if ui.ctx().modal_dismissed(modal).is_some() {
         state.error_popover = false;
     }
@@ -15115,8 +15186,8 @@ mod tests {
         assert_eq!(ZoomLod::from_zoom(0.83), ZoomLod::L0); // user-report zoom: editable
         assert_eq!(ZoomLod::from_zoom(0.599), ZoomLod::L1);
         assert_eq!(ZoomLod::from_zoom(0.60), ZoomLod::L0);
-        assert_eq!(ZoomLod::from_zoom(0.45), ZoomLod::L1);
-        assert_eq!(ZoomLod::from_zoom(0.449), ZoomLod::L2);
+        assert_eq!(ZoomLod::from_zoom(0.55), ZoomLod::L1);
+        assert_eq!(ZoomLod::from_zoom(0.549), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.35), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.349), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.15), ZoomLod::L3);
@@ -15154,6 +15225,7 @@ mod tests {
         let choice = InlineKind::Choice {
             value: value.clone(),
             variants: variants.clone(),
+            labels: vec![],
             ok,
         };
         assert_eq!(choice.option_label("foot_ik"), "foot_ik");
@@ -15886,8 +15958,10 @@ mod tests {
             InlineKind::Choice {
                 value,
                 variants,
+                labels,
                 ok,
             } => {
+                assert_eq!(labels, &vec!["Score".to_string()]);
                 assert_eq!(value, "score");
                 assert_eq!(variants, &vec!["score".to_string()]);
                 assert!(ok);
@@ -16124,11 +16198,11 @@ mod tests {
                 .insert(k.into(), PropValue::Asset(v.into()));
         };
         set(&mut doc, CLIP_PROP, " anims/idle.anim ");
-        assert_eq!(sub(&doc).as_deref(), Some("anims/idle.anim"));
+        assert_eq!(sub(&doc).as_deref(), Some("idle.anim"));
         set(&mut doc, SPACE_PROP, "blendspaces/loco.blendspace");
-        assert_eq!(sub(&doc).as_deref(), Some("blendspaces/loco.blendspace"));
+        assert_eq!(sub(&doc).as_deref(), Some("loco.blendspace"));
         set(&mut doc, GRAPH_PROP, "graphs/loco.animgraph");
-        assert_eq!(sub(&doc).as_deref(), Some("graphs/loco.animgraph"));
+        assert_eq!(sub(&doc).as_deref(), Some("loco.animgraph"));
         doc.regions.insert(
             0,
             GraphRegion {
@@ -16139,42 +16213,20 @@ mod tests {
         assert_eq!(sub(&doc).as_deref(), Some("Blend tree"));
     }
 
-    /// **The five-site invariant.** Config rows shift the whole pin band down,
-    /// and every site that turns a row index into geometry has to agree or
-    /// wires land beside their pins. All of them go through `band_y` /
-    /// `node_h`, so the agreement is checkable without a canvas: pin row `i`
-    /// sits exactly `config_n` rows below where it would with no band, the
-    /// band's closing rule is the top of the first pin row, and the node grew
-    /// by exactly the band.
+    /// Settings never move a pin: the band is under the pin rows, starts
+    /// where the last of them ends, and the node grows by exactly the band.
     #[test]
-    fn a_config_band_shifts_the_pin_band_by_whole_rows() {
+    fn a_config_band_sits_under_the_pins() {
         let m = GraphMetrics::new(&Style::steel());
-        let y0 = 40.0;
-        for config_n in 0..4usize {
-            for i in 0..3usize {
-                assert!(
-                    (m.band_y(y0, config_n + i) - (m.band_y(y0, i) + config_n as f32 * m.row_h))
-                        .abs()
-                        < 1e-4,
-                    "pin row {i} with {config_n} config rows"
-                );
-            }
-            // The rule under the last config row is the top of the first pin
-            // row — one shared boundary, not two that drift.
-            if config_n > 0 {
-                let rule = m.band_y(y0, config_n - 1) + m.row_h * 0.5;
-                let first_pin_top = m.band_y(y0, config_n) - m.row_h * 0.5;
-                assert!((rule - first_pin_top).abs() < 1e-4);
-            }
-            // Height grows by exactly the band.
-            assert!(
-                (m.node_h(config_n, 2, 0.0) - (m.node_h(0, 2, 0.0) + config_n as f32 * m.row_h))
-                    .abs()
-                    < 1e-4
-            );
-            // …and the last pin row still fits inside the body.
-            let last = m.band_y(y0, config_n + 1) + m.row_h * 0.5;
-            assert!(last <= y0 + m.node_h(config_n, 2, 0.0));
+        for fields in 1..4usize {
+            let g = band_geom(&m, fields, false);
+            let last_pin = m.band_y(g.rect.min.y, 1) + m.row_h * 0.5;
+            assert!((g.band_top(&m).unwrap() - last_pin).abs() < 1e-4);
+            let bare = m.node_h(0, 2, 0.0);
+            assert!((g.rect.height() - (bare + fields as f32 * m.row_h)).abs() < 1e-3);
+            // Zoomed out the band goes, and the node is as if it had none.
+            assert!((g.body_rect(ZoomLod::L2, &m).height() - bare).abs() < 1e-3);
+            assert_eq!(g.body_rect(ZoomLod::L1, &m), g.rect);
         }
     }
 
@@ -16190,7 +16242,7 @@ mod tests {
         );
         let config = (0..fields)
             .map(|i| {
-                let y = m.band_y(rect.min.y, i);
+                let y = m.band_y(rect.min.y, 2 + i);
                 let right = rect.max.x - m.pad_x;
                 let remove = m.config_box(right - m.config_remove_w(), right, y);
                 let cell = m.config_box(
@@ -16217,7 +16269,7 @@ mod tests {
             m.config_box(
                 rect.min.x + m.pad_x,
                 rect.max.x - m.pad_x,
-                m.band_y(rect.min.y, fields),
+                m.band_y(rect.min.y, 2 + fields),
             )
         });
         NodeGeom {
@@ -16245,11 +16297,7 @@ mod tests {
     }
 
     /// **GS-1: the ghost row is band geometry, not decoration.** "+ field"
-    /// occupies a row, so it shifts the pin band and grows the node exactly
-    /// like a declared field does — otherwise it would draw over the first pin.
-    /// The band's fill and its closing rule share one boundary with the top of
-    /// that pin row, which is what keeps the surface from covering a wire
-    /// anchor.
+    /// occupies a row and grows the node exactly like a declared field does.
     #[test]
     fn the_add_field_ghost_row_takes_a_band_row() {
         let m = GraphMetrics::new(&Style::steel());
@@ -16261,14 +16309,10 @@ mod tests {
             (with_add.rect.height() - (plain.rect.height() + m.row_h)).abs() < 1e-4,
             "the node grows by exactly one row"
         );
-        // The band closes one row lower, and that boundary is the top of the
-        // first pin row — the five-site invariant, with the ghost row in it.
-        let bottom = with_add.band_bottom(&m).unwrap();
-        assert!((bottom - (plain.band_bottom(&m).unwrap() + m.row_h)).abs() < 1e-4);
-        assert!(
-            (bottom - (m.band_y(with_add.rect.min.y, 3) - m.row_h * 0.5)).abs() < 1e-4,
-            "the rule is the top of the first pin row"
-        );
+        // Alone it is a band too, and it moves no pin.
+        let top = with_add.band_top(&m).unwrap();
+        assert_eq!(plain.band_top(&m), Some(top));
+        assert_eq!(band_geom(&m, 0, true).band_top(&m), Some(top));
         // Every band box lives strictly inside the band, so nothing the author
         // can click sits at wire height.
         for r in with_add
@@ -16277,8 +16321,8 @@ mod tests {
             .flat_map(|c| [c.cell, c.label_box, c.remove.unwrap()])
             .chain(with_add.add_field)
         {
-            assert!(r.min.y >= with_add.rect.min.y + m.header_h - 1e-4);
-            assert!(r.max.y <= bottom + 1e-4, "{r:?} escapes the band");
+            assert!(r.min.y >= top - 1e-4, "{r:?} escapes the band");
+            assert!(r.max.y <= with_add.rect.max.y + 1e-4);
             assert!(r.min.x >= with_add.rect.min.x && r.max.x <= with_add.rect.max.x);
         }
         // The ✕ column never overlaps the value cell it sits beside.
@@ -16286,7 +16330,7 @@ mod tests {
         assert!(c.remove.unwrap().min.x >= c.cell.max.x);
         assert!(c.cell.min.x >= c.label_box.max.x);
         // A node with no band has no rule to draw.
-        assert_eq!(band_geom(&m, 0, false).band_bottom(&m), None);
+        assert_eq!(band_geom(&m, 0, false).band_top(&m), None);
     }
 
     /// Payload slugs are identifiers (mono); the fixed rows name a setting and
@@ -16406,24 +16450,14 @@ mod tests {
     fn the_config_band_follows_the_existing_lod_ladder() {
         use ZoomLod::*;
         for lod in [L4, L3, L2, L1, L0] {
-            assert_eq!(lod.config_band(), lod.rows(), "{lod:?}");
+            assert_eq!(lod.config_band(), lod.pin_labels(), "{lod:?}");
         }
         assert!(L0.inline_widgets(), "L0 — widgets live");
         assert!(
             !L1.inline_widgets() && L1.values(),
             "L1 — plain mono values"
         );
-        assert!(
-            L2.config_band() && !L2.pin_labels(),
-            "L2 — band, no row labels"
-        );
-        assert!(!L3.config_band(), "L3 — title only, the band drops");
-        // The value outlives the row label: a band with nothing in it would be
-        // worse than no band, so the flattened value is drawn wherever the
-        // band is drawn and the live widget is not.
-        for lod in [L2, L1] {
-            assert!(lod.config_band() && !lod.inline_widgets());
-        }
+        assert!(L2.rows() && !L2.config_band(), "L2 — title and pins");
     }
 
     /// Removing a payload field leaves the wires that read it pointing at a

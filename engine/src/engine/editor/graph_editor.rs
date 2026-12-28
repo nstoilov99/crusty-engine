@@ -6284,7 +6284,7 @@ pub fn frame_view(
 }
 
 /// The smallest zoom at which a whole graph still counts as readable.
-pub const READABLE_ZOOM: f32 = 0.7;
+pub const READABLE_ZOOM: f32 = 0.8;
 
 /// The view a graph without a saved one opens on: all of it when that can be
 /// read (at `readable` or larger), else at 100% where it starts. `start` is

@@ -18,7 +18,7 @@ A 📐 item moves to ✅ only when its acceptance criteria are exercised against
 implementation — the next real information comes from there, not from another spec pass.
 
 - **Canvas** is `input` (darkest — it *is* an editing surface). Grid: minor 16px @ 5% white, major
-  128px @ 9%; minor grid drops below 40% zoom. Grid never uses accent.
+  128px @ 9%; minor grid drops below 55% zoom. Grid never uses accent.
 - **Node** = `header` fill, 1px `stroke`, radius 6, 26px header, 22px pin rows, 6px bottom pad.
   Min width 128, max 320 (titles middle-truncate). Category identity is a **2px top edge** in the
   category's ramp slot (deep tone) over a header washed in the same tone (`HEADER_WASH`): enough to
@@ -29,7 +29,8 @@ implementation — the next real information comes from there, not from another 
   Physics=azure · Spatial=blue · Render=violet · Gameplay=magenta · Interface=rose ·
   **Dev=neutral** · anything unreserved hashes `% 12` (`category_color()` — keep the hash, spend
   its output on the 2px edge). The hash never lands on neutral, so gray always means
-  unknown/fixture. The header color says the category, so no tag repeats it. The tags left are
+  unknown/fixture. The arrows of a state machine are neutral too: they are flow, as exec is, and
+  orange there means "active". The header color says the category, so no tag repeats it. The tags left are
   derived, never stored: SUB from `node.subgraph.is_some()`, and in an animation graph the role of
   a node that has a name of its own (`IK #1` on "foot_l"); without one the title already says it.
   A state card has none.
@@ -191,14 +192,19 @@ implementation — the next real information comes from there, not from another 
   its border to **`selection.outline`** (its own preset-invariant token — never `focus_ring`,
   which is a different JOB) — last-clicked 100%, rest of the set 55%, 2px outline offset. Accent
   on canvas is spent only on the compile chip, the marquee, and drag-time alignment guides.
-- **Zoom LOD** — L0 90–220% everything · L1 60–90% inline widgets → plain values · L2 35–60% pin
-  labels drop · L3 15–35% header block + type edge only · L4 <15% 4px type bars + 1px wires.
+- **Zoom LOD** — L0 60–220% everything · L1 55–60% inline widgets → plain values · L2 35–55% pin
+  labels, values and fields drop, and the title grows into its header · L3 15–35% header block + type edge only · L4 <15% 4px type bars + 1px wires.
   Below 35% no glyphs are submitted at all — **except annotation titles** (group titles and
   comment NOTE bars, v1.2), which render down to L4 at a floor pixel size: on a graph too big to
   read, annotations are the only wayfinding left.
+- **Say it once.** A Get or Set node names its variable in the title; the Variable row is there only
+  while the variable is missing. An empty text field shows what it waits for or what empty means
+  (".anim file", "Whole body"), and the row a compiler message is about gets a red outline.
+- **Pins first, fields under them.** The first pin of every node is at the same height, so nodes
+  in one line are joined by a straight wire, whatever fields they have.
 - **Badges never stack.** One glyph in the header's left gutter by precedence: breakpoint-hit →
-  error → warning → breakpoint → hidden-pins. Status color reaches the *border* on a node (no row
-  to tint); `status.danger` stays for the destructive action (cut wires, Delete).
+  error → warning → breakpoint → hidden-pins. Status color reaches the *border* on a node when no row
+  can be tinted; `status.danger` stays for the destructive action (cut wires, Delete).
 - **Two annotations, not one — both tintable (v1.2).** Structure distinguishes them, so color no
   longer has to. `GroupBox` = titled *container*: tint paints the **6% body wash + 45% border**;
   20px title bar; auto-fits its nodes with a 12px margin; collapsible; below nodes.

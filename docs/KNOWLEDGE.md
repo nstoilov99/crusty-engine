@@ -664,12 +664,12 @@ pub struct EntityRef {
   If you need two continuations, that is what `Sequence` is for. The editor
   enforces it as a gesture: dragging a second wire off an occupied exec output
   *replaces* the existing one, the same way a data input's second wire does.
-- **Config rows shift the pin band**: a node's per-instance configuration
-  (the variable a `var_get` names, a Timeline's curve) occupies rows
-  `0..config_n`, so pin row `i` is `config_n + i`. Everything measured off a
-  node — pin centres, wire anchors, the band separator, the node's height —
-  goes through `band_y`/`node_h` for that reason. Computing a pin's `y`
-  directly is how a node ends up disagreeing with its own wires by one row.
+- **Config rows sit under the pins**: a node's per-instance configuration
+  (a Timeline's curve, an IK chain's bones) comes after its pin rows, so pin
+  row `i` is body row `i` and config row `i` is body row `rows + i`. The first
+  pins of all nodes are at one height and a chain in one line has straight
+  wires. Everything measured off a node goes through `band_y`/`node_h`.
+  Zoomed out (L2) the band is not drawn and the node ends above it.
 - **Cubic curve tangents are time-scaled Catmull-Rom, deliberately**:
   keyframes are not uniformly spaced in time, and the uniform form overshoots
   badly when they are not. The finite-difference form scaled by each segment's

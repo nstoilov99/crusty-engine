@@ -297,6 +297,11 @@ pub fn pin_color(registry: Option<&NodeRegistry>, ty: &PinType) -> Color {
         // size a "green-ish" dot next to a green dot is not a distinction, and
         // shape already carries the element type's family in the label.
         PinType::Array(_) => b(10),
+        // The arrows of a state machine are flow, not a value: neutral, as
+        // exec is, so that a colour on them means something.
+        PinType::Domain(k) if registry.is_some_and(|r| r.domain_is_flow(k)) => {
+            rgb(0xB4, 0xB8, 0xC0)
+        }
         PinType::Domain(k) => match domain_ramp_index(registry, k) {
             Some(i) => ramp()[i as usize].bright,
             None => neutral().bright,
@@ -321,7 +326,7 @@ pub const GRID_MINOR_STEP: f32 = 16.0;
 /// Major grid pitch, world units.
 pub const GRID_MAJOR_STEP: f32 = 128.0;
 /// The minor grid stops being drawn below this zoom (it turns to mush).
-pub const GRID_MINOR_MIN_ZOOM: f32 = 0.40;
+pub const GRID_MINOR_MIN_ZOOM: f32 = 0.55;
 
 /// White fraction of a minor grid line (design: `rgba(255,255,255,.05)`).
 const GRID_MINOR_MIX: f32 = 0.05;

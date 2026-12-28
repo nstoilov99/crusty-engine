@@ -397,10 +397,11 @@ impl<'a> TextEdit<'a> {
             )));
         }
 
-        // Text (or dimmed hint when empty + unfocused). The hint fades well
+        // Text (or a dimmed hint while it is empty: a field that takes the
+        // focus as it opens would never show one). The hint fades well
         // below the dim text color (egui's "weak" text) so it can't be
         // mistaken for a value.
-        let (display_text, display_color) = if self.value.is_empty() && !focused {
+        let (display_text, display_color) = if self.value.is_empty() {
             let mut c = style.palette.text_secondary;
             c.a *= 0.55;
             (self.hint.as_deref().unwrap_or("").to_string(), c)

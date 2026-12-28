@@ -279,7 +279,19 @@ impl AnimGraphPreview {
         let plan = match compile_anim_graph_with(doc, path, graphs) {
             Ok(c) => Arc::new(c.plan),
             Err(e) => {
-                self.compile_error = Some(super::graph_problems::without_property(&e));
+                let name = super::graph_editor::anchor_anim_refusal(doc, &e)
+                    .and_then(|id| doc.node(id))
+                    .and_then(|n| match &n.title {
+                        Some(title) => Some(title.clone()),
+                        None => Some(
+                            crate::engine::animation::graph::anim_node_registry()
+                                .get(&n.type_id)?
+                                .name
+                                .clone(),
+                        ),
+                    });
+                self.compile_error =
+                    Some(super::graph_problems::named_message(&e, name.as_deref()));
                 return;
             }
         };

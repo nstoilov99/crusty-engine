@@ -38,21 +38,45 @@ pub(super) fn problems(state: &GraphEditorState, docd: &DocDescriptors) -> Vec<P
         })
         .chain(state.domain_errors.iter().map(|e| Problem {
             node: e.node,
-            text: without_property(&e.message),
+            text: plain_message(&e.message),
             warning: e.warning,
         }))
         .collect()
 }
 
-/// A message of the animation compiler without its "(property `clip`)": that
-/// is the name in the file, and the row on the node has its own.
-pub(super) fn without_property(message: &str) -> String {
-    match message.split_once(" (property `") {
-        Some((before, rest)) => match rest.split_once("`)") {
-            Some((_, after)) => format!("{before}{after}"),
-            None => message.to_string(),
-        },
-        None => message.to_string(),
+/// The property a compiler message is about: `clip` in "(property `clip`)".
+pub(super) fn property_of(message: &str) -> Option<&str> {
+    let (_, rest) = message.split_once(" (property `")?;
+    rest.split('`').next()
+}
+
+/// A message of the animation compiler as shown next to its node, whose name
+/// it leaves out: "play-once slot 'Slot 5' names no trigger (property
+/// `trigger`)" is "No trigger is set." The property is the name in the file;
+/// the row on the node has its own.
+pub(super) fn plain_message(message: &str) -> String {
+    let mut text = message.to_string();
+    while let Some(start) = text.find(" (property `") {
+        let Some(len) = text[start..].find(')') else {
+            break;
+        };
+        text.replace_range(start..=start + len, "");
+    }
+    let Some((_, what)) = text.split_once("' names no ") else {
+        return text;
+    };
+    let what = what.split(" and has no").next().unwrap_or(what);
+    let what = what.trim_end_matches(',');
+    let is = if what == "bones" { "are" } else { "is" };
+    format!("No {what} {is} set.")
+}
+
+/// [`plain_message`] where the node is not in sight: its name comes first, as
+/// the canvas has it.
+pub(super) fn named_message(message: &str, node: Option<&str>) -> String {
+    match node {
+        Some(name) => format!("{name}: {}", plain_message(message)),
+        None => plain_message(message),
     }
 }
 
@@ -213,20 +237,27 @@ mod tests {
     }
 
     #[test]
-    fn a_compiler_message_loses_the_name_in_the_file() {
+    fn a_compiler_message_says_what_is_missing() {
         for (message, shown) in [
             (
                 "clip 'Walk' names no clip (property `clip`)",
-                "clip 'Walk' names no clip",
+                "No clip is set.",
             ),
             (
-                "state 'Idle' names no clip (property `clip`) and has no blend tree",
-                "state 'Idle' names no clip and has no blend tree",
+                "state 'Idle' names no clip (property `clip`), nested graph (property `graph`) \
+                 or blend space (property `space`), and has no blend tree",
+                "No clip, nested graph or blend space is set.",
+            ),
+            (
+                "layer 'Upper' names no bones (property `bones`: comma-separated mask roots)",
+                "No bones are set.",
             ),
             ("no Output Pose", "no Output Pose"),
         ] {
-            assert_eq!(without_property(message), shown);
+            assert_eq!(plain_message(message), shown);
         }
+        assert_eq!(property_of("x (property `clip`: y)"), Some("clip"));
+        assert_eq!(property_of("no Output Pose"), None);
     }
 
     #[test]

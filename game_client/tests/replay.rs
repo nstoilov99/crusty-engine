@@ -710,7 +710,7 @@ mod editor {
             (frame: 26, do: AssertWidget(widget: \"dock/anim_preview/play\")),
             (frame: 27, do: Click(widget: \"{TAB}/nodes/Upper body\")),
             (frame: 32, do: AssertNamed),
-            (frame: 32, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"aim\")),
+            (frame: 32, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"Aim\")),
             // Into the state machine: states and transitions.
             (frame: 33, do: DoubleClick(widget: \"{TAB}/nodes/State Machine\")),
             (frame: 44, do: AssertNamed),
