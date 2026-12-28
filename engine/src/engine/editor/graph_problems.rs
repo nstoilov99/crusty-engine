@@ -44,8 +44,20 @@ pub(super) fn problems(state: &GraphEditorState, docd: &DocDescriptors) -> Vec<P
         .collect()
 }
 
+/// The file and the message of a graph inside this one: "state 'Loco': in
+/// 'graphs/loco.animgraph': state 'Run' names no clip". The innermost, when
+/// one is inside another.
+fn nested(message: &str) -> Option<(&str, &str)> {
+    let at = message.rfind("': in '")?;
+    message[at + "': in '".len()..].split_once("': ")
+}
+
 /// The property a compiler message is about: `clip` in "(property `clip`)".
+/// None for a message about a graph inside this one: the row is not here.
 pub(super) fn property_of(message: &str) -> Option<&str> {
+    if nested(message).is_some() {
+        return None;
+    }
     let (_, rest) = message.split_once(" (property `")?;
     rest.split('`').next()
 }
@@ -55,6 +67,11 @@ pub(super) fn property_of(message: &str) -> Option<&str> {
 /// `trigger`)" is "No trigger is set." The property is the name in the file;
 /// the row on the node has its own.
 pub(super) fn plain_message(message: &str) -> String {
+    if let Some((file, inner)) = nested(message) {
+        let node = inner.split_once("' names no ").map(|(node, _)| node);
+        let node = node.map_or(String::new(), |node| format!(", {node}'"));
+        return format!("In {file}{node}: {}", plain_message(inner));
+    }
     let mut text = message.to_string();
     while let Some(start) = text.find(" (property `") {
         let Some(len) = text[start..].find(')') else {
@@ -196,6 +213,26 @@ pub(super) fn explain(error: &GraphError, docd: &DocDescriptors) -> String {
 mod tests {
     use super::*;
     use crate::engine::node_graph::{Edge, GraphDoc, NodeRegistry, PinType};
+
+    /// A mistake in a graph inside this one names the file and the node: the
+    /// node on this canvas has nothing wrong.
+    #[test]
+    fn a_mistake_in_a_nested_graph_names_its_file() {
+        let inner = "state 'Run' names no clip (property `clip`), nested graph (property \
+                     `graph`) or blend space (property `space`), and has no blend tree";
+        let message = format!("state 'Loco': in 'graphs/loco.animgraph': {inner}");
+        assert_eq!(property_of(inner), Some("clip"));
+        assert_eq!(property_of(&message), None);
+        let text = plain_message(&message);
+        assert!(
+            text.starts_with("In graphs/loco.animgraph, state 'Run': No clip"),
+            "{text}"
+        );
+        assert_eq!(
+            plain_message("state 'A': in 'a.animgraph': the rule has no result"),
+            "In a.animgraph: the rule has no result"
+        );
+    }
 
     #[test]
     fn an_error_names_what_the_canvas_shows() {

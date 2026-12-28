@@ -21,8 +21,7 @@ use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 
 use super::blend_space_preview::stem;
 use super::graph_editor::{
-    alias_name, pin_type_label, prop_display, rule_scope_registry, DetailsRename, GraphDomain,
-    GraphEditorState,
+    alias_name, pin_type_label, prop_display, DetailsRename, GraphDomain, GraphEditorState,
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, node_doc, variables_panel, DocResolvers,
@@ -70,23 +69,6 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     // whichever surface it was made on.
     if !ui.ctx().input.pointer_down {
         state.flush_var_default_edit(registry);
-    }
-    // A rule that has the whole canvas is what the tab shows, dialogs and
-    // all: the list then works on the rule, as the tab's own strip does.
-    if let Some(mut scope) = state.rule_scope.take_if(|scope| scope.full) {
-        scope.child.vars.selected = state.vars.selected.take();
-        graph_variables_panel(
-            ui,
-            rect,
-            GraphVariablesPanelCtx {
-                state: &mut scope.child,
-                registry: rule_scope_registry(),
-            },
-        );
-        state.vars.selected = scope.child.vars.selected.clone();
-        state.rule_scope = Some(scope);
-        state.drain_rule_scope(registry);
-        return;
     }
     let mut locate = None;
     variables_panel(

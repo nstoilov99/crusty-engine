@@ -2456,8 +2456,18 @@ impl GraphEditorState {
                 edit.revert(&mut scope.child.doc);
             }
         }
+        // The list of variables is the graph's; the rule follows it.
+        if scope.child.doc.variables != self.doc.variables {
+            scope.child.doc.variables = self.doc.variables.clone();
+            scope.child.after_edit(rule_scope_registry());
+        }
         self.rule_scope = Some(scope);
         if recorded {
+            let gone = |slug: &String| self.doc.variable(slug).is_none();
+            if self.vars.selected.as_ref().is_some_and(gone) {
+                self.vars.selected = None;
+                self.vars.rename_buf = None;
+            }
             self.after_edit(registry);
         }
     }
@@ -3875,7 +3885,17 @@ impl GraphEditorState {
     /// per-slug cursor so repeat clicks **cycle** the uses rather than
     /// re-framing the first one forever. Document order, so the cycle is the
     /// same one the count counted.
+    ///
+    /// While a rule has the whole canvas, its own uses come first: they are
+    /// left on the rule, and the answer is a node outside it only when the
+    /// rule has none.
     pub fn next_locate(&mut self, slug: &str) -> Option<u64> {
+        if let Some(scope) = self.rule_scope.as_mut().filter(|scope| scope.full) {
+            if let Some(id) = scope.child.next_locate(slug) {
+                scope.child.locate_request = Some(id);
+                return None;
+            }
+        }
         let mut ids = variable_use_nodes(&self.doc, slug);
         ids.dedup();
         if ids.is_empty() {
@@ -6279,6 +6299,16 @@ pub fn frame_view(
     let pan = Vec2::new(
         cx - viewport_size.x / (2.0 * zoom),
         cy - viewport_size.y / (2.0 * zoom),
+    );
+    CanvasView { pan, zoom }
+}
+
+/// The view with the middle of a bounding box in the middle of the canvas, at
+/// the zoom the canvas has: going to a node does not change its size.
+pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: f32) -> CanvasView {
+    let pan = Vec2::new(
+        (bbox_min.x + bbox_max.x) * 0.5 - viewport_size.x / (2.0 * zoom),
+        (bbox_min.y + bbox_max.y) * 0.5 - viewport_size.y / (2.0 * zoom),
     );
     CanvasView { pan, zoom }
 }
@@ -8852,6 +8882,17 @@ mod tests {
 
     /// `frame_view` clamps: huge bbox → zoom_min; a single node → 1.0× (not max).
     #[test]
+    fn going_to_a_node_keeps_the_zoom_and_centres_it() {
+        let vp = Vec2::new(800.0, 600.0);
+        for zoom in [0.3, 1.0, 3.0] {
+            let v = centered_view(Vec2::new(900.0, 100.0), Vec2::new(1100.0, 200.0), vp, zoom);
+            assert_eq!(v.zoom, zoom);
+            let (x, y) = ((1000.0 - v.pan.x) * zoom, (150.0 - v.pan.y) * zoom);
+            assert!((x - 400.0).abs() < 1e-2 && (y - 300.0).abs() < 1e-2);
+        }
+    }
+
+    #[test]
     fn frame_view_clamps_zoom() {
         let vp = Vec2::new(800.0, 600.0);
         let big = frame_view(Vec2::new(0.0, 0.0), Vec2::new(1.0e5, 1.0e5), vp, 0.25, 2.5);
@@ -10090,6 +10131,35 @@ mod rule_scope_tests {
                 edge(2, "result", 0, RULE_RESULT_PIN),
             ],
         }
+    }
+
+    /// Beside a full-size rule the list of variables is the graph's: a change
+    /// there reaches the rule, one made in the rule reaches the list, and
+    /// "go to a use" stays in the rule as long as the rule has one.
+    #[test]
+    fn a_full_rule_and_the_list_of_variables_agree() {
+        let reg = &anim_node_registry();
+        let mut st = machine(Some(speed_rule()));
+        assert!(st.open_rule_scope(3, reg));
+        let scope = st.rule_scope.as_mut().unwrap();
+        scope.full = true;
+        st.retype_variable("speed", PinType::Bool, reg);
+        st.drain_rule_scope(reg);
+        let scope = st.rule_scope.as_ref().unwrap();
+        assert_eq!(scope.child.doc.variables, st.doc.variables);
+
+        assert_eq!(st.next_locate("speed"), None, "inside the rule");
+        let scope = st.rule_scope.as_mut().unwrap();
+        assert_eq!(scope.child.locate_request.take(), Some(1));
+
+        st.vars.selected = Some("speed".into());
+        st.vars.rename_buf = Some("Speed".into());
+        let scope = st.rule_scope.as_mut().unwrap();
+        assert!(scope.child.remove_variable("speed", rule_scope_registry()));
+        st.drain_rule_scope(reg);
+        assert!(st.doc.variables.is_empty());
+        assert_eq!((&st.vars.selected, &st.vars.rename_buf), (&None, &None));
+        assert!(st.rule_scope.unwrap().child.doc.variables.is_empty());
     }
 
     /// `InRegion` speaks region-local ids against the real region, creates

@@ -34,12 +34,12 @@ use crusty_gui::widgets::{
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::graph_editor::{
-    alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, frame_view,
-    nodes_captured_by_rect, opening_view, payload_reader_count, pin_type_label, prop_display,
-    region_find_matches, retype_default_outcome, rule_scope_registry, variable_matches,
-    variable_mismatch, variable_slug, variable_use_nodes, variables_view, watch_chip_text,
-    AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize, ConnectDrag,
-    DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
+    alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments,
+    centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count,
+    pin_type_label, prop_display, region_find_matches, retype_default_outcome, rule_scope_registry,
+    variable_matches, variable_mismatch, variable_slug, variable_use_nodes, variables_view,
+    watch_chip_text, AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize,
+    ConnectDrag, DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
     GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
     PayloadConfirm, PayloadDraft, PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop,
     VarListRow, Watch, ANNOTATION_MIN_H, ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE,
@@ -1949,9 +1949,12 @@ fn build_geoms(
             // each of them has.
             let mut config = config_rows(n, &docd);
             // The title and the pin name the variable already. Its row is
-            // for one that is missing; Details always has it.
+            // for one that is missing; Details always has it, but not for a
+            // node of a rule.
+            let in_rule = matches!(state.domain, GraphDomain::AnimationRule { .. });
             config.retain(|(key, _, kind)| {
-                key != VAR_PROP || !matches!(kind, InlineKind::Choice { ok: true, .. })
+                let named = matches!(kind, InlineKind::Choice { ok: true, .. });
+                key != VAR_PROP || !named || in_rule
             });
             // The "+ field" ghost row is part of the band's geometry, not a
             // decoration on top of it: it occupies a row, and the node grows
@@ -2942,11 +2945,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         state.select_only(id);
         state.flash = Some((id, crate::engine::utils::clock::now()));
         if let Some((mn, mx)) = geoms_bbox(out.inner.iter().filter(|g| g.id == id)) {
-            let v = frame_view(mn, mx, out.rect.size(), zoom_min, zoom_max);
-            state.view = CanvasView {
-                pan: v.pan,
-                zoom: state.view.zoom,
-            };
+            state.view = centered_view(mn, mx, out.rect.size(), state.view.zoom);
         }
     }
     // The preview strip (ticket 06) paints its band under the canvas, then
@@ -2990,9 +2989,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     payload_confirm_dialog(ui, out.rect, state, registry);
 
     palette_popover(ui, out.rect, state, registry, subgraph_assets);
-    find_overlay(
-        ui, out.rect, state, &out.inner, zoom_min, zoom_max, registry,
-    );
+    find_overlay(ui, out.rect, state, &out.inner, registry);
     annotation_menu(ui, state, registry, keymap, annotation_menu_at);
     wire_menu(ui, state, registry, wire_menu_at);
     node_menu(ui, state, registry, keymap, &out.inner, node_menu_at);
@@ -3402,7 +3399,7 @@ fn draw_and_interact(
             ));
         }
     }
-    let node_rects: Vec<Rect> = geoms.iter().map(|g| g.rect).collect();
+    let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
     let wires = build_wires(
         state,
         &geoms,
@@ -4575,7 +4572,7 @@ fn draw_and_interact(
         if let (Some(src), Some(pw)) = (src, pointer_world) {
             let src_ty = pin_ty(&geoms, from_node, &from_pin, from_output);
             let ty = src_ty.clone().unwrap_or(PinType::Exec);
-            let tint = match (pin_under(&geoms, pw, hit_w), src_ty.as_ref()) {
+            let tint = match (pin_under(&geoms, pw, hit_w, lod, &m), src_ty.as_ref()) {
                 (Some(h), Some(sty)) => {
                     if validate_connection(
                         state,
@@ -4645,7 +4642,7 @@ fn draw_and_interact(
             }
         }
         if released {
-            let landed = resolve_connection(state, &geoms, pointer_world, hit_w, registry);
+            let landed = resolve_connection(state, &geoms, pointer_world, hit_w, lod, &m, registry);
             if !landed {
                 if let Some(pw) = pointer_world {
                     let src_ty = pin_ty(&geoms, from_node, &from_pin, from_output);
@@ -4705,7 +4702,7 @@ fn draw_and_interact(
         {
             if let Some(pw) = pointer_world {
                 if node_under(&geoms, pw, lod, &m).is_none()
-                    && pin_under(&geoms, pw, hit_w).is_none()
+                    && pin_under(&geoms, pw, hit_w, lod, &m).is_none()
                     && annotation_at(state, &m, pw).is_none()
                 {
                     state.cut_path = Some(vec![[pw.x, pw.y]]);
@@ -4863,7 +4860,7 @@ fn draw_and_interact(
                 }
                 state.annotation_menu = Some(target);
                 *annotation_menu_at = menu_at;
-            } else if pin_under(&geoms, pw, hit_w).is_none()
+            } else if pin_under(&geoms, pw, hit_w, lod, &m).is_none()
                 && node_under(&geoms, pw, lod, &m).is_none()
             {
                 // Ratified: empty canvas gets a proper context menu whose
@@ -5858,7 +5855,7 @@ fn rule_canvas_pass(
 
     // The peek is small: its palette may use the whole tab.
     palette_popover(ui, ui.clip_rect(), child, rreg, &[]);
-    find_overlay(ui, out.rect, child, &out.inner, zoom_min, zoom_max, rreg);
+    find_overlay(ui, out.rect, child, &out.inner, rreg);
     wire_menu(ui, child, rreg, wire_menu_at);
     node_menu(ui, child, rreg, keymap, &out.inner, node_menu_at);
     if let Some((world, screen)) = canvas_menu(
@@ -6294,8 +6291,9 @@ fn rule_peek_overlay(
 }
 
 /// The promoted scope (⤢): the rule takes the machine's whole canvas area,
-/// with the variables strip rebound to the projection — a Get dragged from it
-/// lands in the rule. Esc or the breadcrumb's file crumb climbs out.
+/// with the graph's own variables strip beside it — a Get dragged from it
+/// lands in the rule, and the uses it counts are those of the whole graph.
+/// Esc or the breadcrumb's file crumb climbs out.
 #[allow(clippy::too_many_arguments)]
 fn rule_scope_full(
     ui: &mut Ui,
@@ -6312,11 +6310,7 @@ fn rule_scope_full(
     let strip = {
         let st = ui.style();
         let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-        let open = state
-            .rule_scope
-            .as_ref()
-            .is_some_and(|sc| sc.child.vars.open);
-        let w = match (state.vars.docked, open) {
+        let w = match (state.vars.docked, state.vars.open) {
             (true, _) => 0.0,
             (false, true) => VARS_W * s,
             (false, false) => VARS_RAIL_W * s,
@@ -6327,6 +6321,11 @@ fn rule_scope_full(
         r
     };
     let body = Rect::from_min_max(ui.cursor(), ui.available().max);
+    // The question is the graph's (its count of the uses is); the rule's
+    // canvas is what can ask it here, and its answer goes to the graph.
+    if let (Some(confirm), Some(scope)) = (state.vars.confirm.take(), &mut state.rule_scope) {
+        scope.child.vars.confirm = Some(confirm);
+    }
     // Whether Escape already had a job this frame — a gesture to abort, a
     // popup to pop — decided before the pass runs, because the pass consumes
     // exactly those.
@@ -6351,38 +6350,29 @@ fn rule_scope_full(
         )
     });
 
-    if let Some(mut scope) = state.rule_scope.take() {
-        let mut locate = None;
-        let vars_root = Id::new(("graph_vars_rule_strip", scope.child.path.as_str()));
-        // The docked panel lists the same variables already.
-        if !state.vars.docked {
-            ui.named("variables", |ui| {
-                variables_panel(
-                    ui,
-                    strip,
-                    &mut scope.child,
-                    rule_scope_registry(),
-                    vars_root,
-                    false,
-                    &mut locate,
-                )
-            });
-        }
-        // The docked list leaves its own request on the rule.
-        let locate = locate.or_else(|| scope.child.locate_request.take());
-        if let (Some(id), Some(pass)) = (locate, &pass) {
+    let mut locate = None;
+    // The docked panel lists the same variables already.
+    if !state.vars.docked {
+        let vars_root = Id::new(("graph_vars_strip", state.path.as_str()));
+        ui.named("variables", |ui| {
+            variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
+        });
+    }
+    if let (Some(scope), Some(pass)) = (&mut state.rule_scope, &pass) {
+        if let Some(id) = scope.child.locate_request.take() {
             scope.child.select_only(id);
             scope.child.flash = Some((id, crate::engine::utils::clock::now()));
             if let Some((mn, mx)) = geoms_bbox(pass.geoms.iter().filter(|g| g.id == id)) {
-                let v = frame_view(mn, mx, pass.rect.size(), zoom_min, zoom_max);
-                scope.child.view = CanvasView {
-                    pan: v.pan,
-                    zoom: scope.child.view.zoom,
-                };
+                scope.child.view = centered_view(mn, mx, pass.rect.size(), scope.child.view.zoom);
             }
         }
-        state.rule_scope = Some(scope);
-        state.drain_rule_scope(registry);
+    }
+    state.drain_rule_scope(registry);
+    // A node outside the rule: back to the canvas that has it.
+    if let Some(id) = locate.or_else(|| state.locate_request.take()) {
+        state.close_rule_scope(registry);
+        state.locate_request = Some(id);
+        return;
     }
 
     if pass.is_some_and(|p| p.ascend) || (ui.ctx().input.key_pressed(Key::Escape) && !esc_busy) {
@@ -6467,8 +6457,6 @@ fn find_overlay(
     rect: Rect,
     state: &mut GraphEditorState,
     geoms: &[NodeGeom],
-    zoom_min: f32,
-    zoom_max: f32,
     registry: &NodeRegistry,
 ) {
     let Some(find) = state.find.clone() else {
@@ -6570,11 +6558,7 @@ fn find_overlay(
             if let Some((mn, mx)) = geoms_bbox(geoms.iter().filter(|g| g.id == id)) {
                 // Pan only, like error cycling — a find should not also
                 // rescale the canvas out from under the reader.
-                let v = frame_view(mn, mx, rect.size(), zoom_min, zoom_max);
-                state.view = CanvasView {
-                    pan: v.pan,
-                    zoom: state.view.zoom,
-                };
+                state.view = centered_view(mn, mx, rect.size(), state.view.zoom);
             }
         };
         if let Some(&id) = matches.get(i) {
@@ -7409,13 +7393,18 @@ fn palette_body(
             );
             // A narrow palette cuts the category first, then the name.
             let room = row.max.x - pad - text_x;
-            let tag = tag.map(|tag| {
+            let few_letters = st.fonts.body * 3.0;
+            let tag = tag.filter(|_| room * 0.45 > few_letters).map(|tag| {
                 let tag = clip_text(&mut pt, &tag, st.fonts.small, room * 0.45);
                 let tw = pt.measure_text(&tag, st.fonts.small, None).x;
                 (tag, tw)
             });
             let tag_w = tag.as_ref().map_or(0.0, |(_, tw)| tw + pad);
-            let label = clip_text(&mut pt, &label, st.fonts.body, room - tag_w);
+            let label = if room > st.fonts.body {
+                clip_text(&mut pt, &label, st.fonts.body, room - tag_w)
+            } else {
+                String::new()
+            };
             pt.text(
                 Pos2::new(text_x, row.center().y - st.fonts.body * 0.62),
                 &label,
@@ -14144,7 +14133,13 @@ fn pin_ty(geoms: &[NodeGeom], node: u64, slug: &str, output: bool) -> Option<Pin
         .map(|p| p.ty.clone())
 }
 
-fn pin_under(geoms: &[NodeGeom], pw: Pos2, hit_w: f32) -> Option<(u64, String, PinType, bool)> {
+fn pin_under(
+    geoms: &[NodeGeom],
+    pw: Pos2,
+    hit_w: f32,
+    lod: ZoomLod,
+    m: &GraphMetrics,
+) -> Option<(u64, String, PinType, bool)> {
     // Topmost first, and no further than the node that covers the point: a pin
     // under another node cannot be reached.
     for g in geoms.iter().rev() {
@@ -14154,7 +14149,7 @@ fn pin_under(geoms: &[NodeGeom], pw: Pos2, hit_w: f32) -> Option<(u64, String, P
                 return Some((g.id, pin.slug.clone(), pin.ty.clone(), pin.output));
             }
         }
-        if g.rect.contains(pw) {
+        if g.body_rect(lod, m).contains(pw) {
             return None;
         }
     }
@@ -14188,6 +14183,8 @@ fn resolve_connection(
     geoms: &[NodeGeom],
     pointer_world: Option<Pos2>,
     hit_w: f32,
+    lod: ZoomLod,
+    m: &GraphMetrics,
     registry: &NodeRegistry,
 ) -> bool {
     let Some((from_node, from_pin, from_output)) = state
@@ -14203,7 +14200,7 @@ fn resolve_connection(
     ) else {
         return false;
     };
-    let Some((tn, ts, tty, to)) = pin_under(geoms, pw, hit_w) else {
+    let Some((tn, ts, tty, to)) = pin_under(geoms, pw, hit_w, lod, m) else {
         return false;
     };
     if let Some(edge) = validate_connection(
@@ -14681,7 +14678,8 @@ fn handle_marquee(
         && !c.blocked
     {
         if let Some(pw) = c.pointer_world {
-            if node_under(geoms, pw, c.lod, m).is_none() && pin_under(geoms, pw, c.hit_w).is_none()
+            if node_under(geoms, pw, c.lod, m).is_none()
+                && pin_under(geoms, pw, c.hit_w, c.lod, m).is_none()
             {
                 state.marquee = Some([pw.x, pw.y]);
                 // Captured at press: releasing the modifier mid-drag must not
@@ -15445,7 +15443,7 @@ mod tests {
             "the global pin target really is wider than the disc — that was the bug"
         );
         assert!(
-            pin_under(&geoms, centre, global_hit).is_none(),
+            pin_under(&geoms, centre, global_hit, ZoomLod::L0, &m).is_none(),
             "the middle of the disc must not be claimed by a pin"
         );
         assert_eq!(
@@ -15552,11 +15550,13 @@ mod tests {
         let hit = m.pin_hit_w(1.0);
         let y = d * 0.5;
 
-        let left = pin_under(&geoms, Pos2::new(d * 0.1, y), hit).expect("left band is a pin");
+        let left = pin_under(&geoms, Pos2::new(d * 0.1, y), hit, ZoomLod::L0, &m)
+            .expect("left band is a pin");
         assert_eq!(left.1, REROUTE_IN);
         assert!(!left.3, "the left one is the input");
 
-        let right = pin_under(&geoms, Pos2::new(d * 0.9, y), hit).expect("right band is a pin");
+        let right = pin_under(&geoms, Pos2::new(d * 0.9, y), hit, ZoomLod::L0, &m)
+            .expect("right band is a pin");
         assert_eq!(
             right.1, REROUTE_OUT,
             "sharing one centre made `out` unreachable — pin_under matched `in` first, always"
