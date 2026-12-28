@@ -543,6 +543,9 @@ distance, and has terrain; then the image is stabilised and upscaled.
   shaders, dependency tracking with incremental re-cook, and paks that are
   read by range instead of loaded whole. `tools/collision_cooker` and
   `WorldStreamer` are the precedents to generalise.
+- Assets in three forms: source files and RON in Git, imports in a cache that
+  Git ignores, and a cooked pak with only what the game uses ([ADR 0005, assets:
+  source, cache and package](../adr/0005-assets-source-cache-and-package.md)).
 - Instanced foliage and props through the GPU-driven path, with instances that stay
   on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then
@@ -569,6 +572,10 @@ the harness.
 - Terrain collision passes the client and server parity suite.
 - Touching one texture re-cooks only what depends on it; the world streams
   from a pak with no pak fully in memory.
+- A packaged game starts and shows its scene, with its materials and playing
+  animations, from a pak that holds no model source file and no RON content.
+- A fresh checkout without an import cache passes `cargo xtask verify` on Linux
+  and Windows.
 - Anti-aliasing: with a static camera, the converged image has a structural
   similarity of at least 0.95 with a 16× supersampled reference. One second
   after a moving object has passed, the pixels it covered are within the
