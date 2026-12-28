@@ -29,6 +29,14 @@ pub fn send(ctx: &ReducerContext, target: Identity, text: String) {
     });
 }
 
+/// Queues `count` calls in one transaction. Their texts are 0, 1, 2, …
+#[reducer]
+pub fn send_burst(ctx: &ReducerContext, target: Identity, count: u32) {
+    for n in 0..count {
+        send(ctx, target, n.to_string());
+    }
+}
+
 #[reducer(on_result(receive_outbox))]
 pub fn on_receive_result(ctx: &ReducerContext, row: ReceiveOutbox, result: Result<(), String>) {
     ctx.db.result_log().insert(ResultLog {

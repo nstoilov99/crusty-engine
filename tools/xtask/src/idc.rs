@@ -3,7 +3,8 @@
 //! M17 (many server shards) rests on this feature of SpacetimeDB. The check
 //! publishes two small modules (`server/idc_check`) to a throwaway server,
 //! queues calls in the sender, and compares what the receiver got and what
-//! came back to the sender, a refused call's error included.
+//! came back to the sender, a refused call's error included. Then it queues
+//! many at once: they have to arrive, and be answered, once each and in order.
 
 use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
@@ -18,6 +19,9 @@ use crate::spacetime::{Server, check_cli, identity};
 
 /// The receiver refuses the last one.
 const CALLS: [&str; 4] = ["one", "two", "three", "fail"];
+
+/// Queued in one transaction. More than the 16 that may be under way at once.
+const BURST: usize = 50;
 
 /// Delivery takes milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -65,15 +69,28 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         server.call("idc-sender", "send", &args)?;
     }
 
-    let results = || server.rows("idc-sender", "SELECT text, error FROM result_log");
-    let started = Instant::now();
-    while results()?.len() < CALLS.len() && started.elapsed() < TIMEOUT {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    // Long enough for a call that is delivered twice to show.
-    std::thread::sleep(Duration::from_millis(500));
-    let results = sorted(results()?);
+    let wait_for = |answers: usize| -> Result<(), String> {
+        let started = Instant::now();
+        let all = "SELECT id FROM result_log";
+        while server.rows("idc-sender", all)?.len() < answers && started.elapsed() < TIMEOUT {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // Long enough for a call that is delivered twice to show.
+        std::thread::sleep(Duration::from_millis(500));
+        Ok(())
+    };
+    wait_for(CALLS.len())?;
+    let results = sorted(server.rows("idc-sender", "SELECT text, error FROM result_log")?);
     let received = sorted(server.rows("idc-receiver", "SELECT text FROM received")?);
+
+    let args = [format!("\"0x{receiver}\""), BURST.to_string()];
+    server.call("idc-sender", "send_burst", &args)?;
+    wait_for(CALLS.len() + BURST)?;
+    // The refused call left no row at the receiver.
+    let arrived = server.rows("idc-receiver", "SELECT id, text, at_micros FROM received")?;
+    let arrived = burst(arrived, CALLS.len() - 1);
+    let answered = server.rows("idc-sender", "SELECT id, text FROM result_log")?;
+    let answered = burst(answered, CALLS.len());
     server.stop()?;
 
     let mut passed = true;
@@ -101,6 +118,27 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             println!("  FAILED  expected {}", Value::from(expected));
         }
     }
+    for (what, rows) in [("arrived", &arrived), ("were answered", &answered)] {
+        let in_order = rows.len() == BURST
+            && (rows.iter().enumerate()).all(|(n, row)| row[1] == json!(n.to_string()));
+        passed &= in_order;
+        if in_order {
+            println!("{BURST} calls queued at once {what} once each and in order");
+        } else {
+            let texts: Vec<_> = rows.iter().map(|row| row[1].clone()).collect();
+            println!(
+                "FAILED  {BURST} calls queued at once {what} as {}",
+                Value::from(texts)
+            );
+        }
+    }
+    let at = |row: Option<&Value>| row.and_then(|row| row[2].as_i64());
+    if let (Some(first), Some(last)) = (at(arrived.first()), at(arrived.last())) {
+        println!(
+            "the last arrived {} ms after the first",
+            (last - first) / 1000
+        );
+    }
     println!(
         "SpacetimeDB {version}: {}",
         if passed { "ok" } else { "FAILED" }
@@ -111,6 +149,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 fn sorted(mut rows: Vec<Value>) -> Vec<Value> {
     rows.sort_by_key(Value::to_string);
     rows
+}
+
+/// The rows by their `id`, the first column, without the `earlier` ones.
+fn burst(mut rows: Vec<Value>, earlier: usize) -> Vec<Value> {
+    rows.sort_by_key(|row| row[0].as_u64());
+    rows.split_off(earlier.min(rows.len()))
 }
 
 /// Everything but what an editor's build of the modules leaves in them.
