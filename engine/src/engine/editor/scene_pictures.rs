@@ -3,7 +3,7 @@
 //! `.thumbnails/`. The samples and the templates come with a picture.
 
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -11,7 +11,6 @@ use super::asset_browser::thumbnail::RgbaImage;
 use super::scene_template::SceneTemplate;
 use crate::engine::assets::asset_source::{self, content_key};
 use crate::engine::rendering::frame_packet::CapturedFrame;
-use crate::engine::utils::atomic_file::atomic_write;
 use crate::engine::utils::user_files;
 
 const DIR: &str = ".thumbnails";
@@ -63,10 +62,27 @@ pub fn save(
         .to_rgb8()
         .write_to(&mut png, image::ImageFormat::Png)?;
     std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
-    atomic_write(&file, png.into_inner())?;
-    // Not when it was written: the scene may have been saved again since.
-    let file = std::fs::File::options().write(true).open(file)?;
-    Ok(file.set_modified(at)?)
+    Ok(replace(&file, png.get_ref(), at)?)
+}
+
+/// Not `atomic_write`, which follows a link to a file: nobody asked for this
+/// write, so it must not reach a file that is not a picture.
+fn replace(file: &Path, png: &[u8], at: SystemTime) -> std::io::Result<()> {
+    let new = file.with_extension(format!("{}.tmp", std::process::id()));
+    write_new(&new, png, at)
+        .and_then(|()| std::fs::rename(&new, file))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        })
+}
+
+/// Its time is that of the frame: the scene may have been saved again since.
+fn write_new(file: &Path, png: &[u8], at: SystemTime) -> std::io::Result<()> {
+    // From a run that was stopped in the middle.
+    let _ = std::fs::remove_file(file);
+    let mut file = std::fs::File::create_new(file)?;
+    file.write_all(png)?;
+    file.set_modified(at)
 }
 
 /// `None` for a scene outside the content folder, whose picture would land
@@ -113,39 +129,60 @@ pub struct ViewportPicture {
     pub at: SystemTime,
 }
 
-/// The scenes that need a new picture, each with the frames to wait for it.
-/// They wait until they are in the viewport as their file has them. One that
+struct Wanted {
+    since: SystemTime,
+    /// To wait before it is asked for.
+    frames: u32,
+}
+
+/// The scenes that need a new picture. They wait until they are in the viewport as their file has them. One that
 /// is closed before that gets its picture when it is opened again.
 #[derive(Default)]
-pub struct PictureQueue(HashMap<String, u32>);
+pub struct PictureQueue(HashMap<String, Wanted>);
 
 impl PictureQueue {
     /// It gets a picture unless it has one, and time to load before.
     pub fn opened(&mut self, scene: &str) {
         let key = key(scene);
         if is_outdated(&key, scene) {
-            self.0.insert(key, FRAMES_TO_LOAD);
+            self.want(key, FRAMES_TO_LOAD);
         }
     }
 
     pub fn saved(&mut self, scene: &str) {
-        self.0.insert(key(scene), 0);
+        self.want(key(scene), 0);
+    }
+
+    fn want(&mut self, key: String, frames: u32) {
+        let since = SystemTime::now();
+        self.0.insert(key, Wanted { since, frames });
+    }
+
+    /// It came, so its scene needs no other, unless it was saved after it.
+    pub fn arrived(&mut self, picture: &ViewportPicture) {
+        self.0
+            .retain(|key, wanted| *key != picture.scene || wanted.since > picture.at);
     }
 
     /// The picture that this frame's viewport is to be. `shown` is the scene in
     /// it, or `None` when it is not what the file has: the game runs in it, or
-    /// it has unsaved changes.
-    pub fn next(&mut self, shown: Option<&str>) -> Option<ViewportPicture> {
+    /// it has unsaved changes. While it is `loading`, it waits.
+    pub fn next(&mut self, shown: Option<&str>, loading: bool) -> Option<ViewportPicture> {
         if self.0.is_empty() {
             return None;
         }
         let key = key(shown?);
-        let frames = self.0.get_mut(&key)?;
-        if *frames > 0 {
-            *frames -= 1;
+        let wanted = self.0.get_mut(&key)?;
+        if loading {
+            wanted.frames = FRAMES_TO_LOAD;
+        }
+        if wanted.frames > 0 {
+            wanted.frames -= 1;
             return None;
         }
-        self.0.remove(&key);
+        // Then it is asked for again: a frame can be dropped, as when the
+        // window changes its size.
+        wanted.frames = FRAMES_TO_LOAD;
         Some(ViewportPicture {
             scene: key,
             at: SystemTime::now(),
@@ -160,7 +197,7 @@ mod tests {
     #[test]
     fn each_saved_scene_waits_for_its_own_frame() {
         let mut queue = PictureQueue::default();
-        let next = |queue: &mut PictureQueue, shown| queue.next(shown).map(|p| p.scene);
+        let next = |queue: &mut PictureQueue, shown| queue.next(shown, false).map(|p| p.scene);
         // As Save All does it, with the first scene in front again after it.
         queue.saved("scenes/a.scene");
         queue.saved("scenes/./b.scene");
@@ -171,7 +208,7 @@ mod tests {
         assert_eq!(
             next(&mut queue, Some("scenes/a.scene")),
             None,
-            "one is enough"
+            "it is on its way"
         );
         let picture = next(&mut queue, Some("scenes/b.scene"));
         assert_eq!(picture.as_deref(), Some("scenes/b.scene"));
@@ -179,9 +216,46 @@ mod tests {
 
     #[test]
     fn an_opened_scene_has_time_to_load() {
-        let mut queue = PictureQueue(HashMap::from([("a.scene".to_string(), 2)]));
-        let frames = [(); 4].map(|()| queue.next(Some("a.scene")).is_some());
-        assert_eq!(frames, [false, false, true, false]);
+        let mut queue = PictureQueue::default();
+        queue.want("a.scene".to_string(), 2);
+        let mut next = |loading| queue.next(Some("a.scene"), loading).is_some();
+        assert_eq!([(); 4].map(|()| next(false)), [false, false, true, false]);
+        // As a world that streams in, however long it takes.
+        assert!((0..1000).all(|_| !next(true)));
+        assert!((1..FRAMES_TO_LOAD).all(|_| !next(false)));
+        assert!(next(false));
+    }
+
+    #[test]
+    fn a_picture_is_asked_for_until_it_arrives() {
+        let mut queue = PictureQueue::default();
+        queue.saved("a.scene");
+        let mut lost = queue.next(Some("a.scene"), false).unwrap();
+        let again = (0..=FRAMES_TO_LOAD).find_map(|_| queue.next(Some("a.scene"), false));
+        let again = again.expect("the first one did not come");
+        // Of the scene as it was before it was saved again.
+        lost.at = SystemTime::UNIX_EPOCH;
+        queue.arrived(&lost);
+        assert!(!queue.0.is_empty());
+        queue.arrived(&again);
+        assert!(queue.0.is_empty());
+    }
+
+    #[test]
+    fn a_picture_replaces_a_link_and_has_the_time_of_its_frame() {
+        let dir = std::env::temp_dir().join(format!("scene_picture_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [picture, other] = ["a.png", "other"].map(|name| dir.join(name));
+        std::fs::write(&other, "other").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, &picture).unwrap();
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        replace(&picture, b"new", at).unwrap();
+        assert_eq!(std::fs::read(&picture).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&picture).unwrap().modified().unwrap(), at);
+        assert_eq!(std::fs::read(&other).unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

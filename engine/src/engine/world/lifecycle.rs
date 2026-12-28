@@ -221,6 +221,11 @@ impl WorldStreamer {
         self.runtime.ready.len()
     }
 
+    /// Whether something it asked for is not in the world yet.
+    pub fn is_loading(&self) -> bool {
+        self.in_flight_count() + self.ready_queue_depth() > 0
+    }
+
     /// Worst main-thread streaming time over the last 300 frames, in ms.
     pub fn worst_frame_ms(&self) -> f32 {
         self.runtime.frame_ms.iter().copied().fold(0.0, f32::max)

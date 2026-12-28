@@ -37,7 +37,7 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
-use rust_engine::engine::editor::scene_pictures::{PictureQueue, ViewportPicture};
+use rust_engine::engine::editor::scene_pictures::PictureQueue;
 use rust_engine::engine::editor::scene_template::SceneTemplate;
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
@@ -2238,12 +2238,10 @@ impl App {
         );
     }
 
-    /// What this frame's viewport is to be the picture of.
-    fn next_picture(&mut self) -> Option<ViewportPicture> {
+    /// The active scene, when it is as its file has it.
+    fn scene_as_saved(&self) -> Option<String> {
         let as_saved = self.play_mode() == PlayMode::Edit && !self.has_unsaved_edits();
-        let scene = &mut self.editor.scene;
-        let shown = as_saved.then_some(scene.current_scene_relative.as_str());
-        scene.pictures.next(shown)
+        as_saved.then(|| self.editor.scene.current_scene_relative.clone())
     }
 
     /// Load the materials that entities name, so `prepare_mesh_data` finds them.
@@ -2745,11 +2743,10 @@ impl App {
                             .apply_crusty_registered(regs);
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::ViewportPicture(picture, pixels) => {
-                        self.editor
-                            .scene
-                            .asset_browser
-                            .thumbnails
-                            .save_scene_picture(picture, pixels);
+                        let scene = &mut self.editor.scene;
+                        scene.pictures.arrived(&picture);
+                        let thumbnails = &mut scene.asset_browser.thumbnails;
+                        thumbnails.save_scene_picture(picture, pixels);
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::CrustyNativeRegistered(regs) => {
                         for (key, tid) in regs {
@@ -2951,9 +2948,7 @@ impl App {
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
         packet.sky = sky;
-        // Here, where the meshes are those of the scene that is active: later
-        // in the frame another tab can come to the front.
-        packet.viewport_picture = self.next_picture();
+        let drawn_scene = self.scene_as_saved();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.local_lights = local_lights;
@@ -5266,6 +5261,12 @@ impl App {
         if packet.camera.shot != shot {
             self.core.game_world.camera_cut();
         }
+        // The interface can bring another scene to the front too. Then the
+        // camera is of that one and the meshes are not.
+        let shown = drawn_scene.filter(|drawn| self.scene_as_saved().as_ref() == Some(drawn));
+        let loading = self.core.world_streamer.is_loading();
+        let pictures = &mut self.editor.scene.pictures;
+        packet.viewport_picture = pictures.next(shown.as_deref(), loading);
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {

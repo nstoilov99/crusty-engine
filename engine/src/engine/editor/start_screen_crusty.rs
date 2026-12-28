@@ -310,6 +310,11 @@ fn scenes_side(
     action: &mut MenuAction,
 ) {
     let rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
+    // Decided here: beside a scrollbar the cards are smaller, and then the
+    // scrollbar could be gone in every second frame.
+    let scrolls = scenes_height(screen, rect.width()) > height;
+    let gutter = if scrolls { ScrollArea::GUTTER } else { 0.0 };
+    let width = rect.width() - gutter;
     let mut reveal = screen.reveal[1].take();
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
         ui.add_space(TOP);
@@ -322,7 +327,7 @@ fn scenes_side(
                 about: ago(now.saturating_sub(scene.used)),
                 picture: &scene.path,
             });
-            let picked = card_grid(ui, "recent", RECENT_COLUMNS, false, cards, ctx);
+            let picked = card_grid(ui, "recent", (width, RECENT_COLUMNS), false, cards, ctx);
             if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
                 *action = MenuAction::OpenSceneFile(scene.path.clone());
             }
@@ -340,7 +345,7 @@ fn scenes_side(
                     (graph, _) => graph.unwrap_or(sample.scene),
                 },
             });
-            let picked = card_grid(ui, "samples", SAMPLE_COLUMNS, square, cards, ctx);
+            let picked = card_grid(ui, "samples", (width, SAMPLE_COLUMNS), square, cards, ctx);
             if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
                 *action = MenuAction::OpenSample(sample);
             }
@@ -363,20 +368,20 @@ struct Card<'a> {
 fn card_grid<'a>(
     ui: &mut Ui,
     list: &str,
-    columns: usize,
+    (width, most): (f32, usize),
     square: bool,
     cards: impl Iterator<Item = Card<'a>>,
     ctx: &mut StartScreenCtx,
 ) -> Option<usize> {
     let left = ui.available().min.x;
-    let columns = self::columns(ui.available().width(), columns);
-    let size = card_size(ui.available().width(), columns, square);
+    let columns = columns(width, most);
+    let size = card_size(width, columns, square);
     let mut row = Rect::from_min_size(Pos2::new(left, 0.0), Vec2::ZERO);
     let mut picked = None;
     for (i, card) in cards.enumerate() {
         let column = i % columns;
         if column == 0 {
-            row = ui.allocate(Vec2::new(ui.available().width(), size.y + GAP));
+            row = ui.allocate(Vec2::new(width, size.y + GAP));
         }
         let x = left + column as f32 * (size.x + GAP);
         let rect = Rect::from_min_size(Pos2::new(x, row.min.y), size);
