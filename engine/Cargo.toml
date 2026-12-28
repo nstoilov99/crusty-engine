@@ -43,8 +43,7 @@ winit = "0.30"
 
 # Vulkano - Safe Vulkan wrapper
 vulkano = "0.35"
-# The raw Vulkan types vulkano uses, for result codes it has no name for
-ash = "0.38"
+vulkan_loader = { path = "../crates/vulkan_loader" }
 
 # Shader compilation at build time
 vulkano-shaders = "0.35"

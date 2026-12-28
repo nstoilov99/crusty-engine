@@ -15,7 +15,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::backend::load_vulkan_library;
 use crate::backend::vulkano::{
     BlurRenderer, OffscreenTargets, TextureRegistry, UiBuffers, UiRenderer, ui_render_pass,
 };
@@ -177,7 +176,8 @@ impl WindowRenderer {
         event_loop: &ActiveEventLoop,
         attrs: WindowAttributes,
     ) -> (GpuContext, Self) {
-        let library = load_vulkan_library().expect("no local vulkan library / loader");
+        let library =
+            vulkan_loader::load_vulkan_library().expect("no local vulkan library / loader");
         let required_extensions = Surface::required_extensions(event_loop)
             .expect("could not query required winit surface extensions");
 

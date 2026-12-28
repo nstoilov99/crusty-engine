@@ -1,0 +1,10 @@
+[package]
+name = "vulkan_loader"
+version = "0.1.0"
+edition = "2024"
+description = "Loads the Vulkan library, and tries again when the loader answers incomplete"
+
+[dependencies]
+# The raw Vulkan types vulkano uses, for result codes it has no name for.
+ash = "0.38"
+vulkano = "0.35"

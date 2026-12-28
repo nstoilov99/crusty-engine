@@ -1,4 +1,4 @@
-//! Loading the Vulkan library.
+//! Loading the Vulkan library, for the engine and `crusty-gui`.
 
 use std::sync::Arc;
 
@@ -10,8 +10,7 @@ const LOAD_TRIES: u32 = 5;
 
 /// `VulkanLibrary::new`, but it tries again when the loader answers
 /// `VK_INCOMPLETE`. On Windows that happens at random at the start of a
-/// process, and the next try works (CRU-165). The engine has its own copy
-/// (`core/vulkan_context.rs`): it builds without this crate.
+/// process, and the next try works (CRU-165).
 pub fn load_vulkan_library() -> Result<Arc<VulkanLibrary>, LoadingError> {
     retry_incomplete(VulkanLibrary::new)
 }
