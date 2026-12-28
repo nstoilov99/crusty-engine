@@ -1,7 +1,8 @@
 #version 460
 
-// Works out the sky by direction. `Atmosphere::sky` is the same on the CPU, with the
-// explanations, and a test holds the two against each other.
+// Works out the sky by direction. `Atmosphere::color` is the same on the CPU (`sky` the
+// share it starts from, with the explanations), and a test holds the two against each
+// other.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #define FRAME_SET 0

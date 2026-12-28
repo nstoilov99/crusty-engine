@@ -170,15 +170,15 @@ impl FrameUniformRing {
         slot: usize,
         sky: Option<&DrawnSky>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let Some(DrawnSky { air, light }) = sky else {
+        let Some(sky) = sky else {
             self.sky[slot].write()?.exists = 0;
             return Ok(());
         };
-        *self.sky[slot].write()? = air.uniforms(light);
+        *self.sky[slot].write()? = sky.uniforms();
         let (tables, of) = &mut self.sky_tables[slot];
-        if !of.as_ref().is_some_and(|of| Arc::ptr_eq(of, air)) {
-            air.tables(&mut *tables.write()?);
-            *of = Some(air.clone());
+        if !of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &sky.air)) {
+            sky.tables(&mut *tables.write()?);
+            *of = Some(sky.air.clone());
         }
         Ok(())
     }

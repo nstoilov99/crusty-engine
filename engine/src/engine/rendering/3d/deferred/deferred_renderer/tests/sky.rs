@@ -72,7 +72,7 @@ fn the_drawn_sky_is_the_one_the_cpu_works_out() {
             stage.draw(&camera.view(), &[]);
             for (color, towards) in stage.hdr().into_iter().zip(directions(&camera)) {
                 let away = towards.distance(to_sun);
-                let expected = air.sky(towards, to_sun) * light.above_air + light.night;
+                let expected = air.color(&light, towards);
                 match away {
                     // The edge of the disc.
                     0.0042..0.0052 => continue,

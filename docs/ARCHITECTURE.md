@@ -854,8 +854,11 @@ A scene with a `Sky` gets its light outdoors from the hour. Without one nothing 
 - **`Atmosphere`** (`3d/atmosphere.rs`) is the air, after Hillaire 2020: tables of the
   sunlight that is left at each height, and of what light that was scattered more than once
   adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
-  `Atmosphere::sky` is the colour towards a direction, `light` that of an hour: the sun,
-  and the light from everywhere else for what faces up and what faces down.
+  `Atmosphere::light` is the light of an hour: the sun, and the light from everywhere else
+  for what faces up and what faces down. `Atmosphere::color` is the colour of the sky
+  towards a direction at that hour, the one the picture has; `sky` is the share of the
+  sun's light it starts from. The model knows nothing of the GPU: `DrawnSky`
+  (`deferred/sky_pass.rs`) turns its coefficients and tables into the shaders' structs.
 - **The sun goes around one axis,** `SkyLight::axis`. The shadow maps have it as their up,
   so they do not flip when the sun passes overhead (`shadow::cascades`). It fades to
   nothing at the horizon, and then casts no shadow.
@@ -863,8 +866,9 @@ A scene with a `Sky` gets its light outdoors from the hour. Without one nothing 
   `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
   (`deferred/sky_pass.rs`) works it out for 128×64 directions each frame, from the tables
   of the `Atmosphere`; the lighting pass reads that where nothing is drawn. Fog and
-  reflections are to read the same function. The shader has the formula of
-  `Atmosphere::sky` once more, and a test on a device holds the two against each other.
+  reflections are to read the same function, and on the CPU `Atmosphere::color`. The
+  shader has the formula of `Atmosphere::sky` once more, and a test on a device holds the
+  two against each other.
 - **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
   `Sky::hour` is as good: a clock that all players share can come later.
 

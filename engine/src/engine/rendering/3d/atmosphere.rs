@@ -5,7 +5,6 @@
 //! Lengths are in kilometres, and `mu` is the cosine of the angle to straight up.
 //! Every result is a share of the light the sun has above the air.
 
-use super::deferred::sky_pass::{SkyTables, SkyUniforms};
 use crate::engine::ecs::components::Sky;
 use crate::engine::ecs::lights::{checked_sky, sun_place};
 use glam::Vec3;
@@ -54,10 +53,11 @@ const DISC: f32 = 20.0;
 /// Steps along a ray through the air. They get longer away from its start.
 const STEPS: usize = 32;
 
-/// How much light is left from a point to the edge of the air.
-const SUN_TABLE: [usize; 2] = [128, 32];
+/// How much light is left from a point to the edge of the air. `sky_view.comp` has the
+/// same sizes.
+pub const SUN_TABLE: [usize; 2] = [128, 32];
 /// What light that was scattered more than once adds at a point.
-const REST_TABLE: [usize; 2] = [32, 12];
+pub const REST_TABLE: [usize; 2] = [32, 12];
 
 /// What the air scatters and takes away at one height, by the kilometre.
 struct Air {
@@ -175,6 +175,17 @@ pub struct SkyLight {
     pub disc: Vec3,
     /// The sky's own colour, which it has at night too.
     pub night: Vec3,
+}
+
+/// What the air scatters and takes away at the ground, by the kilometre: what a shader
+/// starts from to follow a ray through it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AirCoefficients {
+    pub air_scatters: Vec3,
+    pub haze_scatters: f32,
+    /// All that haze takes from a ray: what it scatters and what it absorbs.
+    pub haze_lost: f32,
+    pub ozone_absorbs: Vec3,
 }
 
 /// The air of a sky, worked out once for its `air` and `haze`.
@@ -340,32 +351,32 @@ impl Atmosphere {
         }
     }
 
-    /// The tables, for `sky_view.comp`.
-    pub fn tables(&self, to: &mut SkyTables) {
-        // Their sizes agree, or this panics.
-        let texels = |table: &Table| table.values.iter().map(|v| v.extend(0.0).into()).collect();
-        let [sun, rest]: [Vec<[f32; 4]>; 2] = [texels(&self.sun), texels(&self.rest)];
-        to.sun.copy_from_slice(&sun);
-        to.rest.copy_from_slice(&rest);
+    /// The sun table and the rest table, row by row: [`SUN_TABLE`] and [`REST_TABLE`]
+    /// values.
+    pub fn tables(&self) -> (&[Vec3], &[Vec3]) {
+        (&self.sun.values, &self.rest.values)
     }
 
-    /// The rest of what the shaders get of this air and its light at an hour.
-    pub fn uniforms(&self, light: &SkyLight) -> SkyUniforms {
-        SkyUniforms {
-            to_sun: light.to_sun.into(),
-            exists: 1,
-            above_air: light.above_air.into(),
+    /// What this air scatters and takes away at the ground.
+    pub fn coefficients(&self) -> AirCoefficients {
+        AirCoefficients {
+            air_scatters: AIR_SCATTERS * self.air,
             haze_scatters: HAZE_SCATTERS * self.haze,
-            disc: light.disc.into(),
             haze_lost: (HAZE_SCATTERS + HAZE_ABSORBS) * self.haze,
-            night: light.night.to_array().into(),
-            air_scatters: (AIR_SCATTERS * self.air).to_array().into(),
-            ozone_absorbs: (OZONE_ABSORBS * self.air).to_array(),
+            ozone_absorbs: OZONE_ABSORBS * self.air,
         }
     }
 
-    /// The colour of the sky towards a direction, without the sun's disc. Below the
-    /// horizon it is the horizon's on that side. Both are unit vectors.
+    /// The colour of the sky that is drawn towards a direction, in linear light and
+    /// without the sun's disc: what `sky()` of `sky.glsl` reads. `light` is this air's,
+    /// at the hour.
+    pub fn color(&self, light: &SkyLight, towards: Vec3) -> Vec3 {
+        self.sky(towards, light.to_sun) * light.above_air + light.night
+    }
+
+    /// The share of the sun's light above the air that the sky sends towards a
+    /// direction, without the sun's disc. Below the horizon it is the horizon's on that
+    /// side. Both are unit vectors.
     pub fn sky(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {
         let ray = Vec3::new(towards.x, towards.y, 0.0).normalize_or(Vec3::X);
         let mu = towards.z.clamp(0.0, 1.0);
@@ -453,9 +464,10 @@ mod tests {
         assert!(west.x > west.y && west.y > west.z, "{west}");
         let east = color(17.75, towards(2.0, -1.0));
         assert!(west.x > east.x * 3.0, "{west}, {east}");
+        let drawn = |hour, to| air.color(&air.light(&at(hour), Vec3::ONE), to);
         for to in [Vec3::Z, towards(0.0, 1.0), towards(0.0, -1.0)] {
-            let night = color(0.0, to) + NIGHT_SKY;
-            assert!(night.cmplt(color(12.0, to) * 0.01).all(), "{night} at {to}");
+            let night = drawn(0.0, to);
+            assert!(night.cmplt(drawn(12.0, to) * 0.01).all(), "{night} at {to}");
         }
     }
 

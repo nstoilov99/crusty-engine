@@ -58,6 +58,6 @@ vec3 sky(vec3 towards) {
 vec3 sun_disc(vec3 towards) {
     // As good as the angle for one this small, where a cosine has few digits left.
     float away = distance(towards, sky_frame.to_sun);
-    float share = towards.z < 0.0 ? 0.0 : smoothstep(0.0050, 0.0044, away);
+    float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(0.0044, 0.0050, away);
     return sky_frame.disc * share;
 }

@@ -1,8 +1,8 @@
 //! Works out the sky of a frame by direction, for whoever reads it (`sky.glsl`).
 
 use super::frame_uniforms::FrameUniformRing;
-use crate::engine::rendering::rendering_3d::Atmosphere;
-use crate::engine::rendering::rendering_3d::SkyLight;
+use crate::engine::rendering::rendering_3d::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
+use glam::Vec3;
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
@@ -27,12 +27,45 @@ pub use sky_view_cs::{Sky as SkyUniforms, SkyTables, SkyView};
 const VIEW: [u32; 2] = [128, 64];
 const GROUP: [u32; 2] = [8, 8];
 const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16);
+/// The shader's tables are as large as the `Atmosphere`'s.
+const _: () = assert!(
+    size_of::<SkyTables>() == (SUN_TABLE[0] * SUN_TABLE[1] + REST_TABLE[0] * REST_TABLE[1]) * 16
+);
 
 /// The sky of a frame, as its packet carries it.
 #[derive(Debug, Clone)]
 pub struct DrawnSky {
     pub air: Arc<Atmosphere>,
     pub light: SkyLight,
+}
+
+impl DrawnSky {
+    /// What the shaders get of the air and its light at the hour.
+    pub fn uniforms(&self) -> SkyUniforms {
+        let air = self.air.coefficients();
+        let light = &self.light;
+        SkyUniforms {
+            to_sun: light.to_sun.into(),
+            exists: 1,
+            above_air: light.above_air.into(),
+            haze_scatters: air.haze_scatters,
+            disc: light.disc.into(),
+            haze_lost: air.haze_lost,
+            night: light.night.to_array().into(),
+            air_scatters: air.air_scatters.to_array().into(),
+            ozone_absorbs: air.ozone_absorbs.to_array(),
+        }
+    }
+
+    /// The air's tables, for `sky_view.comp`.
+    pub fn tables(&self, to: &mut SkyTables) {
+        let texels = |values: &[Vec3]| -> Vec<[f32; 4]> {
+            values.iter().map(|v| v.extend(0.0).into()).collect()
+        };
+        let (sun, rest) = self.air.tables();
+        to.sun.copy_from_slice(&texels(sun));
+        to.rest.copy_from_slice(&texels(rest));
+    }
 }
 
 pub struct SkyPass {
