@@ -167,6 +167,8 @@ pub struct Runtime {
 
     /// Verified results waiting for budget.
     ready: VecDeque<IoResult>,
+    /// Whether the last update wanted something that was not there.
+    loading: bool,
 
     // Diagnostics (debug overlay)
     warnings: VecDeque<String>,
@@ -221,9 +223,10 @@ impl WorldStreamer {
         self.runtime.ready.len()
     }
 
-    /// Whether something it asked for is not in the world yet.
+    /// Whether something near the camera is not in the world yet, asked for or
+    /// not. What failed to load does not count.
     pub fn is_loading(&self) -> bool {
-        self.in_flight_count() + self.ready_queue_depth() > 0
+        self.runtime.loading
     }
 
     /// Worst main-thread streaming time over the last 300 frames, in ms.
@@ -290,6 +293,12 @@ impl WorldStreamer {
 
         self.cancel_undesired(&cell_ops.loads, &chunk_ops.loads);
         self.retry_outside_ring(&cell_ops.loads, &chunk_ops.loads);
+        let rt = &mut self.runtime;
+        rt.loading = cell_ops.loads.iter().any(|c| !rt.failed_cells.contains(c))
+            || chunk_ops
+                .loads
+                .iter()
+                .any(|c| !rt.failed_chunks.contains(c));
         self.dispatch(&cell_ops.loads, &chunk_ops.loads);
         self.collect_results();
         self.apply_effects(start, &cell_ops.unloads, &chunk_ops.unloads, ctx);
@@ -583,6 +592,7 @@ impl WorldStreamer {
         self.runtime.cells_in_flight.clear();
         self.runtime.chunks_in_flight.clear();
         self.runtime.ready.clear();
+        self.runtime.loading = false;
         self.runtime.failed_cells.clear();
         self.runtime.failed_chunks.clear();
     }

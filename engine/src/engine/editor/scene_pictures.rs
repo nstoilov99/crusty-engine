@@ -68,7 +68,8 @@ pub fn save(
 /// Not `atomic_write`, which follows a link to a file: nobody asked for this
 /// write, so it must not reach a file that is not a picture.
 fn replace(file: &Path, png: &[u8], at: SystemTime) -> std::io::Result<()> {
-    let new = file.with_extension(format!("{}.tmp", std::process::id()));
+    // With `.png`: a scene's own new file has the same name without it.
+    let new = file.with_extension(format!("png.{}.tmp", std::process::id()));
     write_new(&new, png, at)
         .and_then(|()| std::fs::rename(&new, file))
         .inspect_err(|_| {
@@ -130,13 +131,15 @@ pub struct ViewportPicture {
 }
 
 struct Wanted {
-    since: SystemTime,
+    /// The last one asked for, if it can still come.
+    asked: Option<SystemTime>,
     /// To wait before it is asked for.
     frames: u32,
 }
 
-/// The scenes that need a new picture. They wait until they are in the viewport as their file has them. One that
-/// is closed before that gets its picture when it is opened again.
+/// The scenes that need a new picture. They wait until they are in the viewport
+/// as their file has them. One that is closed before that gets its picture when
+/// it is opened again.
 #[derive(Default)]
 pub struct PictureQueue(HashMap<String, Wanted>);
 
@@ -154,14 +157,14 @@ impl PictureQueue {
     }
 
     fn want(&mut self, key: String, frames: u32) {
-        let since = SystemTime::now();
-        self.0.insert(key, Wanted { since, frames });
+        let asked = None;
+        self.0.insert(key, Wanted { asked, frames });
     }
 
     /// It came, so its scene needs no other, unless it was saved after it.
     pub fn arrived(&mut self, picture: &ViewportPicture) {
         self.0
-            .retain(|key, wanted| *key != picture.scene || wanted.since > picture.at);
+            .retain(|key, wanted| *key != picture.scene || wanted.asked != Some(picture.at));
     }
 
     /// The picture that this frame's viewport is to be. `shown` is the scene in
@@ -183,10 +186,9 @@ impl PictureQueue {
         // Then it is asked for again: a frame can be dropped, as when the
         // window changes its size.
         wanted.frames = FRAMES_TO_LOAD;
-        Some(ViewportPicture {
-            scene: key,
-            at: SystemTime::now(),
-        })
+        let at = SystemTime::now();
+        wanted.asked = Some(at);
+        Some(ViewportPicture { scene: key, at })
     }
 }
 
@@ -230,15 +232,20 @@ mod tests {
     fn a_picture_is_asked_for_until_it_arrives() {
         let mut queue = PictureQueue::default();
         queue.saved("a.scene");
-        let mut lost = queue.next(Some("a.scene"), false).unwrap();
-        let again = (0..=FRAMES_TO_LOAD).find_map(|_| queue.next(Some("a.scene"), false));
-        let again = again.expect("the first one did not come");
-        // Of the scene as it was before it was saved again.
-        lost.at = SystemTime::UNIX_EPOCH;
-        queue.arrived(&lost);
-        assert!(!queue.0.is_empty());
-        queue.arrived(&again);
-        assert!(queue.0.is_empty());
+        let next = |queue: &mut PictureQueue| queue.next(Some("a.scene"), false).map(|p| p.at);
+        next(&mut queue).expect("the first, which is lost");
+        let again = (0..=FRAMES_TO_LOAD).find_map(|_| next(&mut queue));
+        let arrived = |queue: &mut PictureQueue, at: Option<SystemTime>| {
+            let scene = "a.scene".to_string();
+            let at = at.expect("asked for");
+            queue.arrived(&ViewportPicture { scene, at });
+            queue.0.is_empty()
+        };
+        // Saved after that frame, it needs one more.
+        queue.saved("a.scene");
+        assert!(!arrived(&mut queue, again));
+        let last = next(&mut queue);
+        assert!(arrived(&mut queue, last));
     }
 
     #[test]

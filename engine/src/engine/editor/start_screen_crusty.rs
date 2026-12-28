@@ -310,7 +310,7 @@ fn scenes_side(
     let rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
     // Decided here: beside a scrollbar the cards are smaller, and then the
     // scrollbar could be gone in every second frame.
-    let scrolls = scenes_height(screen, rect.width()) > height;
+    let scrolls = scenes_height(screen, rect.width()) - LIST_GAP > height;
     let gutter = if scrolls { ScrollArea::GUTTER } else { 0.0 };
     let width = rect.width() - gutter;
     let mut reveal = screen.reveal[1].take();
