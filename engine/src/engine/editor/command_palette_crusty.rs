@@ -194,13 +194,6 @@ fn command_row(ui: &mut Ui, selected: bool, label: &str) -> bool {
     let is_active = ui.ctx().memory.active_widget == Some(id) || (pointer_pressed && hovered);
     let clicked = pointer_released && is_active && hovered;
 
-    let fill = if selected {
-        style.palette.selection_fill
-    } else if hovered {
-        style.palette.hover
-    } else {
-        Color::TRANSPARENT
-    };
     let text_color = if selected {
         style.palette.selection_text
     } else {
@@ -212,8 +205,10 @@ fn command_row(ui: &mut Ui, selected: bool, label: &str) -> bool {
     );
     let mut painter = ui.painter();
     let label = painter.elide(label, style.fonts.body, rect.width() - 16.0, Elide::Start);
-    if fill.a > 0.0 {
-        painter.rect_filled(rect, style.rounding.small, fill);
+    if selected {
+        painter.selected_row(rect, style.rounding.small, &style);
+    } else if hovered {
+        painter.rect_filled(rect, style.rounding.small, style.palette.hover);
     }
     painter.text(text_pos, &label, style.fonts.body, text_color, None);
 

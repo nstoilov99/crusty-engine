@@ -1,6 +1,5 @@
 use crate::context::Ui;
-use crate::math::{Color, Pos2, Vec2};
-use crate::paint::{PaintCmd, RectShape};
+use crate::math::{Pos2, Vec2};
 use crate::response::Response;
 
 /// A row that visually indicates whether `*value == option`. Clicking
@@ -63,20 +62,15 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
         }
 
         let is_selected = *self.value == self.option;
-        let fill = if is_selected {
-            style.palette.selection_fill
+        let rounding = style.rounding.small;
+        let mut painter = ui.painter();
+        if is_selected {
+            painter.selected_row(rect, rounding, &style);
         } else if hovered {
-            style.palette.hover
-        } else {
-            Color::TRANSPARENT
-        };
-
-        if fill.a > 0.0 || focused {
-            let mut shape = RectShape::fill(rect, style.rounding.small, fill);
-            if focused {
-                shape = shape.with_stroke(style.metrics.border, style.palette.focus_ring);
-            }
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+            painter.rect_filled(rect, rounding, style.palette.hover);
+        }
+        if focused {
+            painter.rect_stroke(rect, rounding, style.metrics.border, style.palette.focus_ring);
         }
 
         let text_color = if is_selected {

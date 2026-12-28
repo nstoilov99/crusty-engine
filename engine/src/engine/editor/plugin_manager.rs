@@ -850,7 +850,7 @@ fn draw_list(
             resp
         });
         if selected {
-            ui.painter().rect_filled(rect, 0.0, pal.selection_fill);
+            ui.painter().selected_row(rect, 0.0, &style);
         } else if resp.hovered {
             ui.painter().rect_filled(rect, 0.0, pal.hover);
         }

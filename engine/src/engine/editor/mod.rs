@@ -124,7 +124,9 @@ pub mod profiler_crusty;
 pub mod project_config;
 pub mod recent_scenes;
 pub mod relaunch;
+pub mod scene_pictures;
 pub mod scene_tab;
+pub mod scene_template;
 pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]

@@ -159,8 +159,8 @@ impl Button {
         self.variant(ButtonVariant::Ghost)
     }
 
-    /// Toggled-tool state: `accent_soft` fill + accent border + accent
-    /// label — the only accent-filled thing in a toolbar.
+    /// The button is on: the selection surface, with an accent line under the
+    /// label or, without a label, an accent icon.
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = on;
         self
@@ -292,12 +292,16 @@ impl Button {
             }
         } else if self.toggled {
             Colors {
-                base: p.accent_soft,
-                hover: p.accent_soft,
-                press: p.accent_soft,
-                border: p.accent_active,
-                border_hover: p.accent_active,
-                text: p.accent_active,
+                base: p.selection_fill,
+                hover: p.selection_fill,
+                press: p.selection_fill,
+                border: Color::TRANSPARENT,
+                border_hover: Color::TRANSPARENT,
+                text: if self.text.is_empty() {
+                    p.accent_active
+                } else {
+                    p.selection_text
+                },
             }
         } else {
             match self.variant {
@@ -363,7 +367,16 @@ impl Button {
             RectShape::fill(rect, style.rounding.widget, fill)
         }
         .with_stroke(style.metrics.border, stroke);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        if self.toggled && self.enabled && !self.text.is_empty() {
+            let rounding = style.rounding.widget;
+            ui.painter().selected_segment(rect, rounding, &style);
+            if focused {
+                let width = style.metrics.border;
+                ui.painter().rect_stroke(rect, rounding, width, stroke);
+            }
+        } else {
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        }
 
         let text_color = self.text_color.unwrap_or(
             if self.enabled && self.variant == ButtonVariant::Ghost && !self.toggled {

@@ -779,9 +779,20 @@ impl RenderThread {
                         }
                     };
 
+                    let picture = viewport_texture
+                        .as_ref()
+                        .filter(|_| packet.viewport_picture && submit_result.is_some());
                     if let Some(fence) = submit_result {
                         fence_slots[slot] = Some(InFlight::new(fence, packet));
                         palette_guard.disarm();
+                    }
+                    if let Some(vt) = picture {
+                        match read_back_rgba(gpu, &vt.image()) {
+                            Ok(picture) => {
+                                let _ = response.send(RenderEvent::ViewportPicture(picture));
+                            }
+                            Err(e) => eprintln!("reading the viewport back failed: {e}"),
+                        }
                     }
                 }
             } else {

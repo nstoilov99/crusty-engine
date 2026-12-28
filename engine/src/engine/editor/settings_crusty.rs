@@ -529,7 +529,7 @@ fn shell_chrome(
             }
         });
         if is_sel {
-            ui.painter().rect_filled(r, 0.0, pal.selection_fill);
+            ui.painter().selected_row(r, 0.0, &style);
         } else if resp.hovered {
             ui.painter().rect_filled(r, 0.0, pal.hover);
         }

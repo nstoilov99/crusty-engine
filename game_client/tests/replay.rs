@@ -1046,7 +1046,7 @@ mod editor {
             (frame: 59, do: Tap(key: Tab)),
             (frame: 61, do: Tap(key: Tab)),
             (frame: 63, do: Tap(key: Enter)),
-            (frame: 67, do: AssertWidget(widget: \"Start/New Scene\", exists: false)),
+            (frame: 67, do: AssertWidget(widget: \"Start/new scene/Basic\", exists: false)),
             (frame: 67, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
             (frame: 67, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
         ])",

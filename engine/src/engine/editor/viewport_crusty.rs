@@ -746,15 +746,15 @@ fn pill_button(
     let rounding = style.rounding.small;
     if selected {
         ui.painter()
-            .rect_filled(rect, rounding, style.palette.accent_soft);
-        ui.painter()
-            .rect_stroke(rect, rounding, 1.0, style.palette.accent_active);
+            .rect_filled(rect, rounding, style.palette.selection_fill);
     } else if resp.hovered {
         ui.painter()
             .rect_filled(rect, rounding, style.palette.hover);
     }
 
-    let tint = tint.unwrap_or(if resp.hovered {
+    let tint = tint.unwrap_or(if selected {
+        style.palette.accent_active
+    } else if resp.hovered {
         style.palette.text
     } else {
         style.palette.text_secondary
@@ -885,7 +885,7 @@ fn split_button_chrome(
                 ne: 0.0,
                 se: 0.0,
             },
-            style.palette.accent_soft,
+            style.palette.selection_fill,
         );
     }
     ui.painter().line_segment(

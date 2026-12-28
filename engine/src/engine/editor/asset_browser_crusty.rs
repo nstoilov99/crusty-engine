@@ -22,6 +22,7 @@ use super::asset_browser::{
     DragPayload, FolderNode, RenameTarget, ViewMode,
 };
 use super::icons::{own_colors, paint_icon};
+use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
 
 /// dnd payload carried while an asset card / row is dragged.
@@ -484,7 +485,7 @@ fn icon_toggle(
     // The tooltip is the name: the icon has no text.
     ui.name_next(&tooltip.to_lowercase());
     let resp = if let Some(&tex) = icons.get(stem) {
-        // Idle: bare icon. Active: lit accent-soft toggle (accent border).
+        // On: an accent icon on the selection surface.
         let rect = ui.allocate(Vec2::splat(20.0));
         let id = Id::new("ab_icon_toggle").with(stem);
         let resp = ui.interact(id, rect);
@@ -493,9 +494,7 @@ fn icon_toggle(
         }
         if active {
             ui.painter()
-                .rect_filled(rect, 3.0, style.palette.accent_soft);
-            ui.painter()
-                .rect_stroke(rect, 3.0, style.metrics.border, style.palette.accent_active);
+                .rect_filled(rect, 3.0, style.palette.selection_fill);
         } else if resp.hovered {
             ui.painter().rect_filled(rect, 3.0, style.palette.hover);
         }
@@ -708,14 +707,11 @@ fn crumb(ui: &mut Ui, id: Id, text: &str, path: &std::path::Path, selected: bool
     if let Some(node) = ui.record(id, WidgetKind::Button, text, rect) {
         node.checked = Some(selected);
     }
-    if selected {
-        ui.painter()
-            .rect_filled(rect, 3.0, style.palette.accent_soft);
-    } else if resp.hovered {
+    if resp.hovered && !selected {
         ui.painter().rect_filled(rect, 3.0, style.palette.hover);
     }
     let color = if selected {
-        style.palette.accent_text
+        style.palette.text
     } else {
         style.palette.text_secondary
     };
@@ -980,7 +976,7 @@ fn render_folder_node(
             );
         } else if is_selected {
             ui.painter()
-                .rect_filled(hl_rect, 2.0, style.palette.selection_fill);
+                .selected_row(hl_rect, 2.0, &style);
         } else if resp.hovered && !is_renaming {
             ui.painter().rect_filled(hl_rect, 2.0, style.palette.hover);
         }
@@ -1493,11 +1489,11 @@ fn render_grid_card(
         n.checked = Some(is_selected)
     });
 
-    // Selection fills the card body + focus-ring border; the thumbnail well
+    // Selection fills the card body + accent border; the thumbnail well
     // keeps its own bg so content never tints.
     let style = ui.style();
     let (fill, border) = if is_selected {
-        (style.palette.selection_fill, style.palette.focus_ring)
+        (style.palette.selection_fill, style.palette.accent_active)
     } else if resp.hovered {
         (style.palette.elevated, style.palette.stroke_strong)
     } else {
@@ -1514,10 +1510,14 @@ fn render_grid_card(
     );
     ui.painter().rect_filled(thumb, 3.0, style.palette.window);
     if let Some(tex) = row.thumb {
+        let cut = match row.asset_type {
+            AssetType::Scene => scene_pictures::SQUARE_CUT,
+            _ => 0.0,
+        };
         ui.ctx_mut().paint.push(PaintCmd::Image {
             rect: thumb,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
+            uv_min: Pos2::new(cut, 0.0),
+            uv_max: Pos2::new(1.0 - cut, 1.0),
             tint: Color::WHITE,
             texture: tex,
         });
@@ -1763,7 +1763,7 @@ fn render_list_row(
     let style = ui.style();
     if is_selected {
         ui.painter()
-            .rect_filled(row_rect, 0.0, style.palette.selection_fill);
+            .selected_row(row_rect, 0.0, &style);
     } else if resp.hovered && !is_renaming {
         ui.painter().rect_filled(row_rect, 0.0, style.palette.hover);
     }

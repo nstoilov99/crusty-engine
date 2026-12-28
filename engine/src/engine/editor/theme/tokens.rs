@@ -418,7 +418,7 @@ pub struct Accents {
 pub struct Selection {
     /// Hierarchy rows, asset tiles, dropdown current value, palette row.
     /// Opaque desaturated blue-gray — identical in every preset.
-    pub fill: Color, // #3C4654
+    pub fill: Color, // #3A3C42
     /// Text/icons on top of `fill`.
     pub text: Color, // #FFFFFF
     /// SELECTED-node border on the graph canvas (nodes never take `fill`).
@@ -553,7 +553,7 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Steel — default preset. Cool neutral surfaces, steel-blue accent.
+    /// Steel — default preset. Cool neutral surfaces, orange accent.
     pub fn steel() -> Self {
         Self {
             surfaces: Surfaces {
@@ -568,10 +568,10 @@ impl Palette {
                 stroke_strong: rgb(74, 77, 85),
             },
             accents: Accents {
-                accent_active: rgb(79, 163, 232),
-                focus_ring: rgb(122, 187, 240),
-                accent_soft: rgba(79, 163, 232, 0.15),
-                on_accent: rgb(14, 21, 32),
+                accent_active: rgb(242, 132, 48),
+                focus_ring: rgb(250, 172, 110),
+                accent_soft: rgba(242, 132, 48, 0.15),
+                on_accent: rgb(26, 16, 8),
             },
             ..Self::invariants()
         }
@@ -702,7 +702,7 @@ impl Palette {
                 on_accent: Color::BLACK,
             },
             selection: Selection {
-                fill: rgb(60, 70, 84),
+                fill: rgb(58, 60, 66),
                 text: Color::WHITE,
                 outline: rgb(0xFF, 0xD4, 0x4D),
             },

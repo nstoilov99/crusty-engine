@@ -12,7 +12,11 @@
 
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
+use crate::style::Style;
 use crate::text::{Elide, TextRenderer};
+
+/// How far the line under a selected segment stops short of its sides.
+const SEGMENT_LINE_INSET: f32 = 6.0;
 
 /// Borrowed drawing handle over a [`PaintCmd`] buffer plus the text renderer.
 /// Cheap to create; create one per drawing burst.
@@ -123,6 +127,30 @@ impl<'a> Painter<'a> {
             RectShape::fill(rect, rounding, Color::TRANSPARENT).with_stroke(width, color);
         shape.fill = None;
         self.paint.push(PaintCmd::Rrect(shape));
+    }
+
+    // ── selection ────────────────────────────────────────────────────────
+
+    /// Behind a selected row: the neutral selection surface, and an accent
+    /// line down its left edge.
+    pub fn selected_row(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        self.rect_filled(rect, rounding, style.palette.selection_fill);
+        let mut line = rect;
+        line.max.x = line.min.x + style.metrics.edge_accent;
+        self.rect_filled(line, 0.0, style.palette.accent_active);
+    }
+
+    /// Behind the chosen one of a row of labels, or a labelled button that is
+    /// on: the same surface, and the line under the label.
+    pub fn selected_segment(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        self.rect_filled(rect, rounding, style.palette.selection_fill);
+        let inset = SEGMENT_LINE_INSET.min(rect.width() * 0.25);
+        let top = rect.max.y - style.metrics.edge_accent;
+        let line = Rect::from_min_max(
+            Pos2::new(rect.min.x + inset, top),
+            Pos2::new(rect.max.x - inset, rect.max.y),
+        );
+        self.rect_filled(line, 0.0, style.palette.accent_active);
     }
 
     // ── filled shapes ────────────────────────────────────────────────────

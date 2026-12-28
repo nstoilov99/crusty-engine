@@ -5971,7 +5971,7 @@ fn rule_peek_overlay(
             (promote_r, promote_text, &promote_resp),
         ] {
             if resp.hovered {
-                p.rect_filled(r, st.rounding.small, st.palette.selection_fill);
+                p.rect_filled(r, st.rounding.small, st.palette.hover);
             }
             p.text_family(
                 Pos2::new(r.min.x + pad * 0.25, cy - font * 0.62),
@@ -7059,7 +7059,7 @@ fn palette_popover(
             );
             let hot = i == cursor;
             if hot {
-                pt.rect_filled(row, st.rounding.small, st.palette.selection_fill);
+                pt.selected_row(row, st.rounding.small, &st);
             }
             let (label, tag, dim) = if i < entries.len() {
                 let e = &entries[i];
@@ -7270,9 +7270,7 @@ const BREAK_BADGE_R: f32 = 1.15;
 ///
 /// **Nothing else goes here.** A second control from the Preferences ▸ Graph
 /// sections would become a competing settings surface — the panels doc's
-/// explicit rule. The segmented control is the documented toggled-tool
-/// treatment (`accent_soft` fill + accent border), one of the few approved
-/// accent spends on this surface.
+/// explicit rule.
 #[allow(clippy::too_many_arguments)]
 fn graph_toolbar(
     ui: &mut Ui,
@@ -7745,7 +7743,7 @@ fn instance_picker(
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
         if is_bound {
-            p.rect_filled(row, Rounding::ZERO, st.palette.selection_fill);
+            p.selected_row(row, Rounding::ZERO, &st);
         } else if resp.hovered {
             p.rect_filled(row, Rounding::ZERO, st.palette.hover);
         }
@@ -8346,7 +8344,7 @@ fn anim_preview_picker(
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
         if is_bound {
-            p.rect_filled(row, Rounding::ZERO, st.palette.selection_fill);
+            p.selected_row(row, Rounding::ZERO, &st);
         } else if resp.hovered {
             p.rect_filled(row, Rounding::ZERO, st.palette.hover);
         }
@@ -9437,7 +9435,7 @@ fn var_row(
         Pos2::new(rect.max.x, rect.min.y + st.metrics.row_height),
     );
     if selected {
-        p.rect_filled(rect, st.rounding.small, st.palette.selection_fill);
+        p.selected_row(rect, st.rounding.small, &st);
     } else if mismatch.is_some() {
         // A problem state is visible at rest: the faintest possible wash, so
         // the row reads as flagged without competing with selection.
@@ -10402,7 +10400,7 @@ fn var_drop_popup(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegi
         ui.record(id, WidgetKind::MenuItem, text, row);
         let mut p = ui.painter();
         if resp.hovered {
-            p.rect_filled(row, st.rounding.small, st.palette.selection_fill);
+            p.rect_filled(row, st.rounding.small, st.palette.hover);
         }
         p.text(
             Pos2::new(row.min.x + pad * 0.5, row.center().y - st.fonts.body * 0.62),

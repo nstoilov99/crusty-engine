@@ -11,7 +11,7 @@ mod events;
 mod registry;
 mod selection;
 pub mod templates;
-mod thumbnail;
+pub mod thumbnail;
 pub mod thumbnail_renderer;
 
 pub use events::{AssetBrowserEvent, AssetEventQueue};

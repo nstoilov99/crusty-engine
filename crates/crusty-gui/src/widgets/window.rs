@@ -30,6 +30,7 @@ pub struct Window<'open> {
     close_on_click_outside: bool,
     auto_size: bool,
     anchor_center: bool,
+    title_bar: bool,
 }
 
 /// What [`Window::show`] did this frame.
@@ -53,6 +54,7 @@ impl<'open> Window<'open> {
             close_on_click_outside: false,
             auto_size: false,
             anchor_center: false,
+            title_bar: true,
         }
     }
 
@@ -113,6 +115,14 @@ impl<'open> Window<'open> {
         self
     }
 
+    /// Without one the body fills the window, and draws its own title and
+    /// close button. The title still names the window.
+    pub fn title_bar(mut self, v: bool) -> Self {
+        self.title_bar = v;
+        self.collapsible &= v;
+        self
+    }
+
     pub fn show<R>(
         self,
         ui: &mut Ui,
@@ -131,7 +141,11 @@ impl<'open> Window<'open> {
         } else {
             Order::Middle
         };
-        let title_h = style.fonts.body + 14.0;
+        let title_h = match self.title_bar {
+            true => style.fonts.body + 14.0,
+            false => 0.0,
+        };
+        let has_close = self.title_bar && self.open.is_some();
         let min_size = Vec2::new(140.0, title_h + 60.0);
         let screen = ui.ctx().screen_rect();
 
@@ -143,6 +157,9 @@ impl<'open> Window<'open> {
             }
             (area.pos, area.size)
         };
+        if !self.resizable {
+            size.x = self.default_size.x;
+        }
         size = size.max(min_size);
         if self.anchor_center {
             pos = Pos2::new(
@@ -233,7 +250,7 @@ impl<'open> Window<'open> {
             && let Some(p) = pointer_pos
         {
             let on_buttons = (self.collapsible && chev_rect.contains(p))
-                || (self.open.is_some() && close_rect.contains(p));
+                || (has_close && close_rect.contains(p));
             if title_rect.contains(p) && !on_buttons {
                 ui.ctx_mut().memory.active_widget = Some(drag_id);
                 let mem = ui.ctx_mut().memory.get_or_default(drag_id);
@@ -282,7 +299,7 @@ impl<'open> Window<'open> {
         let mut close_hovered = false;
         let mut close_requested = false;
         if self.open.is_some() {
-            close_hovered = on_window && pointer_pos.is_some_and(|p| close_rect.contains(p));
+            close_hovered = has_close && on_window && pointer_pos.is_some_and(|p| close_rect.contains(p));
             if pointer_pressed && close_hovered {
                 close_requested = true;
             }
@@ -353,11 +370,13 @@ impl<'open> Window<'open> {
             sw: style.rounding.panel.sw * (1.0 - openness),
             se: style.rounding.panel.se * (1.0 - openness),
         };
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-            title_rect,
-            bar_round,
-            style.palette.active,
-        )));
+        if self.title_bar {
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
+                title_rect,
+                bar_round,
+                style.palette.active,
+            )));
+        }
 
         // Chevron (collapse) + title + close.
         let title_text_x = if self.collapsible {
@@ -365,7 +384,7 @@ impl<'open> Window<'open> {
         } else {
             title_rect.min.x + 10.0
         };
-        {
+        if self.title_bar {
             let Ui { ctx, text, .. } = ui;
             if self.collapsible {
                 let chev_color = if chev_hovered {
@@ -391,7 +410,7 @@ impl<'open> Window<'open> {
                 style.palette.text,
                 None,
             );
-            if self.open.is_some() {
+            if has_close {
                 let cross = "\u{2715}";
                 let cross_size = text.measure(cross, style.fonts.small, None);
                 let cross_color = if close_hovered {
@@ -431,7 +450,7 @@ impl<'open> Window<'open> {
                 title_rect,
                 |_| {},
             );
-            if self.open.is_some() {
+            if has_close {
                 bar.record(
                     id.with("close"),
                     crate::ui_tree::WidgetKind::Button,

@@ -150,6 +150,10 @@ pub struct FramePacket {
     #[cfg(feature = "editor")]
     pub crusty_native_removals: Vec<crusty_gui::paint::TextureId>,
 
+    /// Send this frame's viewport back, as [`RenderEvent::ViewportPicture`].
+    #[cfg(feature = "editor")]
+    pub viewport_picture: bool,
+
     // Render config
     pub render_mode: RenderMode,
     pub window_dimensions: [u32; 2],
@@ -235,6 +239,9 @@ pub enum RenderEvent {
     /// registered from [`FramePacket::crusty_native_registrations`].
     #[cfg(feature = "editor")]
     CrustyNativeRegistered(Vec<(String, crusty_gui::paint::TextureId)>),
+    /// What [`FramePacket::viewport_picture`] asked for.
+    #[cfg(feature = "editor")]
+    ViewportPicture(CapturedFrame),
 }
 
 impl FramePacket {
@@ -280,6 +287,8 @@ impl FramePacket {
             crusty_native_updates: Vec::new(),
             #[cfg(feature = "editor")]
             crusty_native_removals: Vec::new(),
+            #[cfg(feature = "editor")]
+            viewport_picture: false,
             render_mode: RenderMode::Standalone,
             window_dimensions,
             #[cfg(feature = "editor")]
@@ -326,6 +335,8 @@ impl FramePacket {
             crusty_native_registrations: Vec::new(),
             crusty_native_updates: Vec::new(),
             crusty_native_removals: Vec::new(),
+            #[cfg(feature = "editor")]
+            viewport_picture: false,
             render_mode: RenderMode::Editor,
             window_dimensions,
             viewport_dimensions,
