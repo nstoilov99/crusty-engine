@@ -692,7 +692,7 @@ from its documentation):
    than 2 s, so a player is never moved long after the fact. Each second a zone tells its
    neighbours how many players it has, unless its last such call still waits. If the last one that
    was answered was sent more than 2 s ago, the border is closed. A closed border is a wall 4 m
-   outside: the `zone` table shows it, and the shared movement code stops the player there on both
+   outside: the `border` table shows it, and the shared movement code stops the player there on both
    sides. It pulls back nobody who is already beyond it. After a rollback the player walks on and
    is not offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
@@ -773,12 +773,18 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 **Goal:** the same module runs as one zone or as four, and a client can play in any of them.
 
 **Scope:**
-- First the identity contract: that zones name a player by `character_id` (§ 1.3), `realm_id` in
-  every key (§ 2.1), who makes an account (§ 4.2), `take_over` (§ 4.5), and that `epoch` and
-  `generation` go on over a handoff (§ 6).
-- A public table `zone`, written by the owner: number, database and its identity, cells, spawn
-  point, neighbours, whether each border is open, and which one this database is. `realm_id` is
-  the zone's number. A reducer meant for a neighbour accepts only a sender from this table.
+- First [the identity contract](M5-WORLD-IDENTITY-CONTRACT.md): that zones name a player by
+  `character_id` (§ 1.3), `realm_id` in every key (§ 2.1), who makes an account (§ 4.2) and
+  `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a handoff gives the player a
+  new `entity_id` under the new zone's `realm_id`, while `generation` and `epoch` go on and count
+  for the character. The "zone change" of M5 there means cells within one database and is
+  renamed.
+- A public table `zone`, written only by the owner and the same in every database: number,
+  database and its identity, cells, spawn point and neighbours. `realm_id` is the zone's number. A
+  row of its own says which one this database is. A reducer meant for a neighbour accepts
+  only a sender from this table.
+- A public table `border`, written only by the module, with a row for each neighbour: whether the
+  border is open, and how many players the neighbour has. It is filled from M17.4 on.
 - `cargo xtask host --zones`: reads the zones from the world manifest, publishes a database for
   each and fills its tables. It contacts every zone after a start, because they
   sleep until then. Without `--zones` there is one, as today.
