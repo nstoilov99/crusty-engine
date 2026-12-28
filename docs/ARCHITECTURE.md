@@ -855,7 +855,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
 - **`Atmosphere`** (`3d/atmosphere.rs`) is the air, after Hillaire 2020: tables of the
   sunlight that is left at each height, and of what light that was scattered more than once
   adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
-  `Atmosphere::sky` is the colour towards a direction, `light` that of an hour: the sun,
+  `Atmosphere::color` is the colour towards a direction, `light` that of an hour: the sun,
   and the light from everywhere else for what faces up and what faces down.
 - **The sun goes around one axis,** `SunPath::axis`. The shadow maps have it as their up,
   so they do not flip when the sun passes overhead (`shadow::cascades`). It fades to
@@ -865,7 +865,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   (`deferred/sky_pass.rs`) works it out for 128×128 directions each frame, from the tables
   of the `Atmosphere`; the lighting pass reads that where nothing is drawn, and for
   the fog. Reflections are to read the same function. The shader has the formula of
-  `Atmosphere::sky` once more, and a test on a device holds the two against each other.
+  `Atmosphere::color` once more, and a test on a device holds the two against each other.
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The

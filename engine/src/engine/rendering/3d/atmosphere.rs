@@ -165,7 +165,7 @@ pub struct SkyLight {
     /// The light from everywhere else, for what faces up and what faces down.
     pub above: Vec3,
     pub below: Vec3,
-    /// The sun's light before the air takes some: what [`Atmosphere::sky`] is a share of.
+    /// The sun's light before the air takes some: what [`Atmosphere::share`] is a share of.
     pub above_air: Vec3,
     /// The colour of the sun itself.
     pub disc: Vec3,
@@ -330,7 +330,7 @@ impl Atmosphere {
             for around in 0..AROUND {
                 let (sin, cos) = ((around as f32 + 0.5) / AROUND as f32 * PI).sin_cos();
                 let towards = (ahead * cos + aside * sin) * side + Vec3::Z * mu;
-                sky += self.sky(towards, to_sun);
+                sky += self.share(towards, to_sun);
             }
         }
         let above = above_air * sky / (UP * AROUND) as f32 + sun * NIGHT_AMBIENT;
@@ -364,12 +364,12 @@ impl Atmosphere {
     /// The colour that is drawn towards a direction, a unit vector, in linear light and
     /// without the sun's disc: `sky` of `sky.glsl`.
     pub fn color(&self, light: &SkyLight, towards: Vec3) -> Vec3 {
-        self.sky(towards, light.path.to_sun) * light.above_air + light.night
+        self.share(towards, light.path.to_sun) * light.above_air + light.night
     }
 
     /// The share of the sun's light that the sky sends from a direction. Below the
     /// horizon it is the horizon's on that side. Both are unit vectors.
-    pub fn sky(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {
+    pub fn share(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {
         let ray = Vec3::new(towards.x, towards.y, 0.0).normalize_or(Vec3::X);
         let mu = towards.z.clamp(0.0, 1.0);
         let along = mu * to_sun.z + (1.0 - mu * mu).sqrt() * ray.dot(to_sun);
@@ -427,7 +427,9 @@ fn share_scattered(air: &Air, passes: Vec3, length: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::sky::{SKY_FOG_BASE, SKY_FOG_HEIGHT, SKY_MAX_AMOUNT, SKY_MAX_FOG};
+    use crate::engine::ecs::sky::{
+        SKY_FOG_BASE_RANGE, SKY_FOG_HEIGHT_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
+    };
 
     fn at(hour: f32) -> Sky {
         Sky {
@@ -492,11 +494,11 @@ mod tests {
         let air = Atmosphere::new(&Sky::default());
         let to_sun = sun_path(&at(16.0)).to_sun;
         for side in [1.0, -1.0] {
-            let horizon = air.sky(towards(0.0, side), to_sun);
-            let below = air.sky(towards(-40.0, side), to_sun);
+            let horizon = air.share(towards(0.0, side), to_sun);
+            let below = air.share(towards(-40.0, side), to_sun);
             assert!(below.abs_diff_eq(horizon, 1e-6), "{below}, {horizon}");
         }
-        assert!(air.sky(Vec3::NEG_Z, to_sun).is_finite());
+        assert!(air.share(Vec3::NEG_Z, to_sun).is_finite());
     }
 
     #[test]
@@ -589,8 +591,8 @@ mod tests {
             };
             let fog = checked_sky(&sky);
             assert!((0.0..=SKY_MAX_FOG).contains(&fog.fog));
-            assert!(SKY_FOG_BASE.contains(&fog.fog_base));
-            assert!(SKY_FOG_HEIGHT.contains(&fog.fog_height));
+            assert!(SKY_FOG_BASE_RANGE.contains(&fog.fog_base));
+            assert!(SKY_FOG_HEIGHT_RANGE.contains(&fog.fog_height));
             let light = Atmosphere::new(&sky).light(&sky, Vec3::new(1.0, sun, 1.0));
             assert!(light.path.to_sun.is_normalized() && light.path.axis.is_normalized());
             for part in [light.sun, light.above, light.below] {

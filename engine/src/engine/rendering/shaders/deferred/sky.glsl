@@ -1,6 +1,8 @@
-// The sky of a frame. The includer defines FRAME_SET, and SKY_ACCESS if it does more
-// than read the view. Rust uses the structs generated from these blocks (`sky_pass.rs`).
-#ifndef SKY_ACCESS
+// The sky of a frame. The includer defines FRAME_SET, and SKY_WRITER if it writes the view
+// instead of reading it. Rust uses the structs generated from these blocks (`sky_pass.rs`).
+#ifdef SKY_WRITER
+#define SKY_ACCESS writeonly
+#else
 #define SKY_ACCESS readonly
 #endif
 
@@ -42,7 +44,7 @@ vec2 sky_side(vec3 towards) {
     return side > 1e-6 ? towards.xy / side : vec2(1.0, 0.0);
 }
 
-#ifndef SKY_NO_READ
+#ifndef SKY_WRITER
 vec3 sky_row(uvec2 at, float along) {
     uint i = at.y * SKY_VIEW.x + at.x;
     return mix(sky_view.colors[i].rgb, sky_view.colors[i + 1].rgb, along);

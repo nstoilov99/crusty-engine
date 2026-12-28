@@ -33,22 +33,24 @@ const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16)
 /// The sky of a frame, as its packet carries it.
 #[derive(Debug, Clone)]
 pub struct DrawnSky {
+    /// The same `Arc` for as long as the air is the same: its tables go to the GPU when
+    /// this is another one.
     pub air: Arc<Atmosphere>,
     pub light: SkyLight,
-    pub fog: Fog,
+    fog: Fog,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct Fog {
+struct Fog {
     /// How much of the light a metre of it takes, up to `base`.
-    pub thickness: f32,
-    pub base: f32,
+    thickness: f32,
+    base: f32,
     /// The metres over which it thins to 1/e, from the base up.
-    pub height: f32,
+    height: f32,
 }
 
 impl Fog {
-    pub fn new(sky: &Sky) -> Self {
+    fn new(sky: &Sky) -> Self {
         let sky = checked_sky(sky);
         Self {
             thickness: sky.fog / 1000.0,
