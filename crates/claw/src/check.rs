@@ -555,8 +555,8 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
                 next = started(slot);
                 s = (b.states as *mut State).add(slot as usize);
                 if flags != STARTED {{
-                    (*row).flags = STARTED;
                     {start}
+                    (*row).flags = STARTED;
                 }}
             }}
             {update}

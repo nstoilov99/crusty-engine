@@ -256,6 +256,14 @@ fn scripts_that_take_turns_or_fail_at_the_start_are_marked_right() {
     assert_eq!(game.marked(&all), [0, 1, 2, 5, 6]);
     game.tick(1);
     assert_eq!(game.marked(&all), [0, 2, 5]);
+
+    // Once it is repaired, a script that failed in `Start` begins with it.
+    let good = "component Bad { float z; void Start() { Position.X = 7; z = 3; }
+        void Update(float dt) { Position.Y += 1; Position.Z = z; } }";
+    game.save_and_wait("Bad.claw", good);
+    let before = game.at(all[1]).y;
+    game.tick(1);
+    assert_eq!(game.at(all[1]), Vec3::new(7.0, before + 1.0, 3.0));
 }
 
 /// Begin Play, then the node, with these values typed into its pins.
@@ -408,7 +416,7 @@ fn entities_that_come_and_go_reuse_their_fields_room() {
         let e = game.spawn("Goes", 0.0, "Count.claw");
         game.tick(2);
         assert_eq!(game.at(e).x, 2.0, "starts fresh, not with old values");
-        assert!(game.world.get::<&ClawInstance>(e).unwrap().0.slot < 2);
+        assert!(game.world.get::<&ClawInstance>(e).unwrap().slot() < 2);
         game.world.despawn(e).unwrap();
     }
     assert_eq!(game.at(stays).x, 40.0);
@@ -484,7 +492,7 @@ fn everyone_keeps_their_own_fields_in_any_order() {
     // Both happened: rows with neighbouring fields and rows without.
     let mut slots = Vec::new();
     for i in game.world.query::<&ClawInstance>().iter() {
-        slots.push(i.1 .0.slot);
+        slots.push(i.1.slot());
     }
     let steps = slots.windows(2).filter(|w| w[1] == w[0] + 1).count();
     assert!((1..500).contains(&steps), "{steps} of 599 in order");
@@ -541,7 +549,7 @@ fn a_default_that_fails_is_a_mistake_and_not_a_crash() {
 
 #[test]
 fn copies_of_a_script_build_side_by_side_and_damage_is_repaired() {
-    let mover = "component Mover { void Update(float dt) { Position.X += 1; } }";
+    let mover = "component Mover { float x; void Update(float dt) { x += 1; Position.X = x; } }";
     let names = ["a/M.claw", "b/M.claw", "c/M.claw", "d/M.claw"];
     let scripts = names.map(|n| (n, mover));
     let mut game = Game::new("copies", &scripts, &[]);
@@ -567,9 +575,24 @@ fn copies_of_a_script_build_side_by_side_and_damage_is_repaired() {
         game.resources.get_mut::<ClawRuntime>().unwrap(),
         &mut runtime,
     );
+    // The new runtime does not know the slots that the old one gave out. All
+    // begin again, on the frame after the one that noticed.
     game.tick(1);
+    assert_eq!(all.map(|e| game.at(e).x), [1.0; 4]);
+    game.tick(2);
+    assert_eq!(all.map(|e| game.at(e).x), [2.0; 4]);
     assert_eq!(game.claw().last_error, None);
     assert_eq!(game.claw().loads, 4);
+
+    // The old runtime back in its place: everyone runs on, wherever they are.
+    std::mem::swap(
+        game.resources.get_mut::<ClawRuntime>().unwrap(),
+        &mut runtime,
+    );
+    game.tick(4);
+    let before = all.map(|e| game.at(e).x);
+    game.tick(1);
+    assert_eq!(all.map(|e| game.at(e).x), before.map(|x| x + 1.0));
 }
 
 #[test]

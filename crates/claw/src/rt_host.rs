@@ -8,7 +8,7 @@ use core::ffi::c_void;
 /// Raised with every change to this file, checked when a library is loaded.
 pub const ABI_VERSION: u32 = 4;
 
-/// `Row::flags`: `Start` has run.
+/// `Row::flags`: `Start` has run to its end.
 pub const STARTED: u16 = 1;
 /// `Row::flags`: the script failed and does not run until it is reloaded.
 pub const STOPPED: u16 = 2;

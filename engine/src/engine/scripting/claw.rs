@@ -19,11 +19,15 @@
 //!   taken under hecs' borrow and used after it, which is sound as long as
 //!   nothing changes the world's structure in between: scripts cannot, and
 //!   what they ask for is applied after the last one ran.
+//! - A library trusts the slot in a row. Only [`ClawScriptSystem`] makes rows,
+//!   with a slot its runtime has, and slots only grow in number. Rows that
+//!   another [`ClawRuntime`] numbered are gone before a script runs, see
+//!   [`ClawScriptSystem::looked`].
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -57,8 +61,15 @@ const TURNS: usize = 64;
 /// A running script on its entity. Never serialized: its absence is what makes
 /// the runner start the script.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy)]
-pub struct ClawInstance(pub Row);
+#[derive(Debug)]
+pub struct ClawInstance(Row);
+
+impl ClawInstance {
+    /// Which of its script's blocks of fields it has.
+    pub fn slot(&self) -> u32 {
+        self.0.slot
+    }
+}
 
 /// A graph's call to a `[Node]` function, waiting for the scripts to run.
 #[derive(Debug, Clone)]
@@ -443,10 +454,8 @@ impl LoadedScript {
 pub struct ClawRuntime {
     scripts: Vec<LoadedScript>,
     calls: Vec<ScriptCall>,
-    /// [`claw_script_changes`] when all scripts were last looked at.
-    changes: Option<u32>,
-    /// Which of every [`TURNS`] blocks is looked at in this frame.
-    turn: usize,
+    /// No other runtime of this process has it.
+    id: u64,
     builds: Mutex<Receiver<Option<Built>>>,
     /// The first round of builds is in.
     ready: bool,
@@ -476,11 +485,11 @@ impl ClawRuntime {
             stop.clone(),
         );
         std::thread::spawn(move || worker(args.0, args.1, sender, args.2));
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Self {
             scripts: Vec::new(),
             calls: Vec::new(),
-            changes: None,
-            turn: 0,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             builds: Mutex::new(receiver),
             ready: false,
             stop,
@@ -597,6 +606,11 @@ fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
 pub struct ClawScriptSystem {
     /// Entities already told that they need a Transform.
     unplaced: HashSet<hecs::Entity>,
+    /// The runtime, and [`claw_script_changes`], when all scripts were last
+    /// looked at.
+    looked: Option<(u64, u32)>,
+    /// Which of every [`TURNS`] blocks is looked at in this frame.
+    turn: usize,
 }
 
 impl System for ClawScriptSystem {
@@ -659,21 +673,27 @@ impl System for ClawScriptSystem {
         // Looking at every script costs more than running a small one, so that
         // is only done after a change. A component moved here from another entity
         // is not noticed as one, so every frame looks at a few in turn as well.
+        // The same look takes off what another runtime left on an entity.
         let without = world.query::<()>().with::<&ClawInstance>();
         for (entity, ()) in without.without::<&ClawScript>().iter() {
             commands.remove::<ClawInstance>(entity);
         }
-        let changes = Some(claw_script_changes());
-        let changed = std::mem::replace(&mut rt.changes, changes) != changes;
-        rt.turn = (rt.turn + 1) % TURNS;
+        let now = Some((rt.id, claw_script_changes()));
+        let changed = std::mem::replace(&mut self.looked, now) != now;
+        self.turn = (self.turn + 1) % TURNS;
         let mut running = world.query::<(&ClawInstance, &ClawScript)>();
         for (n, batch) in running.iter_batched(BLOCK as u32).enumerate() {
-            if !changed && n % TURNS != rt.turn {
+            if !changed && n % TURNS != self.turn {
                 continue;
             }
             for (entity, (i, script)) in batch {
-                let path = &rt.scripts[i.0.script as usize].path;
-                if !(script.is_runnable() && script.script() == path) {
+                let of = rt.scripts.get(i.0.script as usize);
+                let right = of.is_some_and(|of| {
+                    of.owners.get(i.0.slot as usize) == Some(&Some(entity))
+                        && script.is_runnable()
+                        && script.script() == of.path
+                });
+                if !right {
                     commands.remove::<ClawInstance>(entity);
                 }
             }
