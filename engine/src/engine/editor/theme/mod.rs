@@ -14,8 +14,6 @@
 //! Flat-design rule (DESIGN.md core rule 1): there are no shadow tokens. The
 //! old `ShadowTokens` had no consumers and was removed with the reconcile.
 
-use crate::engine::ecs::resources::PlayMode;
-
 pub mod density;
 pub mod tokens;
 pub mod typography;
@@ -109,17 +107,6 @@ impl EditorTheme {
             StateKind::Success => self.palette.status.success,
             StateKind::Info => self.palette.status.info,
         }
-    }
-}
-
-/// Green while the game runs and yellow while it is paused: the frame around
-/// the viewport and the Play button.
-pub(crate) fn play_state_color(mode: PlayMode) -> Option<crusty_gui::math::Color> {
-    let status = Palette::invariant_status();
-    match mode {
-        PlayMode::Edit => None,
-        PlayMode::Playing => Some(status.success),
-        PlayMode::Paused => Some(status.warning),
     }
 }
 

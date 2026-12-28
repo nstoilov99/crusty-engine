@@ -15,11 +15,12 @@ use crusty_gui::widgets::{
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::form_row_crusty::{form_row, form_row_value};
-use super::icons::{own_colors, paint_icon};
+use super::icons::{bar_button, own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
+use super::play_mode::play_state_color;
 use super::play_settings::{NetPlayMode, PlaySettings};
-use super::theme::{play_state_color, EditorTheme};
+use super::theme::EditorTheme;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -130,7 +131,7 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
 fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
     let editing = ctx.play_mode == PlayMode::Edit;
     let popup = ui.alloc_id("add_popup");
-    let button = toolbar_button(ctx.icons.get("add"), "Add")
+    let button = bar_button(ctx.icons.get("add"), "Add")
         .ghost()
         .caret()
         .enabled(editing)
@@ -387,16 +388,10 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
     resp.clicked
 }
 
-/// A button of the strip. It leaves the keyboard alone: after a click on it,
-/// Ctrl+Z must still undo.
-fn toolbar_button(icon: Option<&TextureId>, label: &str) -> Button {
-    Button::new(label).icon(icon.copied()).takes_focus(false)
-}
-
 /// One that is an icon alone, or `fallback` where the icon is missing.
 fn icon_button(icons: &HashMap<String, TextureId>, icon: &str, fallback: &str) -> Button {
     let icon = icons.get(icon);
-    toolbar_button(icon, if icon.is_some() { "" } else { fallback })
+    bar_button(icon, if icon.is_some() { "" } else { fallback })
 }
 
 /// The rect for `button` at `min`: as wide as the button wants, as high as

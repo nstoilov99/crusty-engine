@@ -96,7 +96,7 @@
         replay: "tests/visual/replays/main_toolbar.replay.ron",
         size: (1280, 720),
     ),
-    // The frame and the label of play mode, and Eject.
+    // Play mode in the toolbar and the status bar, and Eject.
     (
         name: "play_mode",
         scene: "scenes/locomotion_demo.scene",

@@ -4289,6 +4289,8 @@ impl App {
                         unsaved_count,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
+                        play_mode: current_play_mode,
+                        ejected,
                         save: SaveTarget {
                             name: &save_name,
                             unsaved: save_unsaved,

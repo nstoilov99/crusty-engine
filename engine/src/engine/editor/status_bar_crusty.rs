@@ -1,20 +1,24 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
 //! 28px strip: panel toggle chips on the left; on the right, separated by
-//! hairlines, the unsaved count with Save beside it, and the ready state.
+//! hairlines, the unsaved count with Save beside it, and whether the game runs.
 
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
+use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::Button;
+use crusty_gui::ui_tree::WidgetKind;
 
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
+use super::icons::bar_button;
 use super::menu_bar::MenuAction;
+use super::play_mode::play_state_color;
 use super::theme::EditorTheme;
 use super::EditorTab;
+use crate::engine::ecs::resources::PlayMode;
 
 pub struct StatusBarCtx<'a> {
     pub dock_state: &'a mut CrustyDockLayout,
@@ -24,6 +28,9 @@ pub struct StatusBarCtx<'a> {
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
     pub save: SaveTarget<'a>,
+    pub play_mode: PlayMode,
+    /// The game runs, but the camera is the editor's.
+    pub ejected: bool,
     pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
@@ -81,19 +88,28 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
         x = panel_chip(ui, &mut ctx, x, chip_y, chip);
     }
 
-    // ── right clusters (right-to-left): Ready · Save · unsaved
+    // ── right clusters (right-to-left): state · Save · unsaved
     let cy = rect.center().y;
     let mut rx = rect.max.x - 10.0;
 
-    let ready_text = "Ready";
-    let ready_col = ctx.theme.palette.status.success;
-    let tw = mono_width(ui, ready_text);
-    rx -= tw;
-    mono_text(
-        ui,
-        Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5),
-        ready_text,
-        ready_col,
+    let state = match (ctx.play_mode, ctx.ejected) {
+        (PlayMode::Edit, _) => "Ready",
+        (PlayMode::Playing, false) => "Playing",
+        (PlayMode::Playing, true) => "Ejected",
+        (PlayMode::Paused, _) => "Paused",
+    };
+    let ready_col = play_state_color(ctx.play_mode).unwrap_or(ctx.theme.palette.status.success);
+    // As wide as the widest, so that Save does not move.
+    rx -= mono_width(ui, "Playing");
+    let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
+    mono_text(ui, at, state, ready_col);
+    let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + MONO_SIZE));
+    ui.name_next("state");
+    ui.record(
+        Id::new("status_state"),
+        WidgetKind::Label,
+        state,
+        state_rect,
     );
     let dot_r = 3.0;
     rx -= 6.0 + dot_r * 2.0;
@@ -135,10 +151,7 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         None => format!("Save {} (Ctrl+S)", save.name),
     };
     let icon = if save.unsaved { "save-changes" } else { "save" };
-    // It leaves the keyboard alone: after a click, Ctrl+Z must still undo.
-    let button = Button::new("Save")
-        .icon(ctx.icons.get(icon).copied())
-        .takes_focus(false)
+    let button = bar_button(ctx.icons.get(icon), "Save")
         .ghost()
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);

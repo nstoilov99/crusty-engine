@@ -10,10 +10,9 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
-use super::icons::{own_colors, paint_icon};
+use super::icons::{bar_button, own_colors, paint_icon};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
@@ -38,8 +37,6 @@ const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
-/// Width of the frame around the picture in play mode.
-const PLAY_FRAME: f32 = 3.0;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 
 /// Everything the viewport panel reads/writes.
@@ -138,7 +135,7 @@ struct Overlay {
 }
 
 impl Overlay {
-    fn new(image: Rect, strip_hidden: bool, view_button_w: f32) -> Self {
+    fn new(image: Rect, strip_hidden: bool, view_button_w: f32, turns: bool) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
         let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
         let snap_w = padded(3.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
@@ -175,7 +172,7 @@ impl Overlay {
         let speed = speed_fits.then(|| group(full_size.min.x - GROUP_GAP - speed_w, speed_w));
 
         let reach = viewport_compass::RADIUS + MARGIN;
-        let compass_fits = image.width() > 4.0 * reach && image.height() > 4.0 * reach;
+        let compass_fits = turns && image.width() > 4.0 * reach && image.height() > 4.0 * reach;
         let compass = compass_fits.then(|| Pos2::new(image.max.x - reach, image.max.y - reach));
         let corner = Vec2::splat(SHOW_TABS_CORNER);
         let show_tabs = strip_hidden.then(|| Rect::from_min_size(image.min, corner));
@@ -191,12 +188,11 @@ impl Overlay {
     }
 
     /// Whether the pointer at `at` is on one of them, and not on the picture.
-    fn covers(&self, at: Pos2) -> bool {
+    fn covers(&self, at: Pos2, camera: &EditorCamera) -> bool {
         let groups = [self.snap, self.view, self.speed, self.show_tabs];
-        let on_compass = self.compass.is_some_and(|center| {
-            let from = at - center;
-            from.x.hypot(from.y) < viewport_compass::RADIUS
-        });
+        let on_compass = self
+            .compass
+            .is_some_and(|center| viewport_compass::covers(center, camera, at));
         let mut groups = groups
             .into_iter()
             .flatten()
@@ -239,10 +235,12 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     );
     let view_button = view_button(ctx.icons);
     let view_button_w = view_button.desired_size(ui).x;
-    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w);
+    // In play mode the camera is the game's, and there is nothing to turn.
+    let turns = ctx.play_mode == PlayMode::Edit || ctx.ejected;
+    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w, turns);
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
-    let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at));
+    let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at, ctx.camera));
     // A press or a wheel turn that closed a menu is used up, and buttons that
     // went down elsewhere are not the camera's when the pointer comes here.
     let used_up = ui.ctx().modal_any_dismissed();
@@ -331,14 +329,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         }
     }
 
-    play_state(
-        ui,
-        image_rect,
-        overlay.tools.max.y,
-        ctx.play_mode,
-        ctx.ejected,
-    );
-
     // ── stat fps overlay (Unreal style)
     if ctx.show_stat_fps {
         let padding = 8.0;
@@ -422,47 +412,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     draw_overlay(ui, &overlay, view_button, ctx, action);
 }
 
-/// While the game runs, a coloured frame around the picture and a label under
-/// the tools, which end at `below`. What is changed now is lost on Stop.
-fn play_state(ui: &mut Ui, image: Rect, below: f32, mode: PlayMode, ejected: bool) {
-    let Some(color) = super::theme::play_state_color(mode) else {
-        return;
-    };
-    let (state, keys) = match (mode == PlayMode::Paused, ejected) {
-        (false, false) => ("PLAYING", "F5 stops, F8 ejects"),
-        (true, false) => ("PAUSED", "F6 resumes, F5 stops"),
-        (false, true) => ("EJECTED", "F8 returns, F5 stops"),
-        (true, true) => ("EJECTED, PAUSED", "F6 resumes, F8 returns"),
-    };
-    let style = ui.style();
-    ui.painter().rect_stroke(image, 0.0, PLAY_FRAME, color);
-
-    let font = style.fonts.body;
-    let mut size_of = |text: &str| {
-        let text = ui.painter().measure_text(text, font, None);
-        Vec2::new(text.x + 2.0 * MARGIN, text.y + 2.0 * GROUP_PAD)
-    };
-    let room = image.width() - 2.0 * MARGIN;
-    let mut text = format!("{state} ({keys})");
-    let mut size = size_of(&text);
-    if size.x > room {
-        text = state.to_string();
-        size = size_of(state);
-    }
-    if size.x > room {
-        return;
-    }
-    let left = (image.center().x - size.x * 0.5).floor();
-    let rect = Rect::from_min_size(Pos2::new(left, below + GROUP_GAP), size);
-    ui.painter().rect_filled(rect, style.rounding.widget, color);
-    let at = Pos2::new(rect.min.x + MARGIN, rect.min.y + GROUP_PAD);
-    ui.painter()
-        .text(at, &text, font, style.palette.accent_text, None);
-    let id = Id::new("vp_play_state");
-    ui.name_next("play state");
-    ui.record(id, WidgetKind::Label, &text, rect);
-}
-
 /// The groups of tools along the top of the picture, and the compass.
 fn draw_overlay(
     ui: &mut Ui,
@@ -509,9 +458,7 @@ fn draw_overlay(
     );
 
     if let Some(center) = overlay.compass {
-        // In play mode the camera is the game's.
-        let is_ours = ctx.play_mode == PlayMode::Edit || ctx.ejected;
-        action.look_from = compass(ui, center, ctx.camera, is_ours);
+        action.look_from = compass(ui, center, ctx.camera);
     }
 }
 
@@ -691,12 +638,10 @@ fn snap_tools(
 }
 
 fn view_button(icons: &HashMap<String, TextureId>) -> Button {
-    Button::new("View")
-        .icon(icons.get("visible").copied())
+    bar_button(icons.get("visible"), "View")
         .icon_tint(own_colors(false))
         .caret()
         .ghost()
-        .takes_focus(false)
         .tooltip("Shading, and what is drawn over the scene")
 }
 
@@ -1141,7 +1086,7 @@ mod tests {
     fn the_tools_fit_beside_each_other_or_are_left_out() {
         for width in 230..900 {
             let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
-            let overlay = Overlay::new(image, false, 78.0);
+            let overlay = Overlay::new(image, false, 78.0, true);
             let groups = [
                 Some(overlay.tools),
                 overlay.snap,

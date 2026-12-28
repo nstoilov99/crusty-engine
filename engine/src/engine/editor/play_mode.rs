@@ -2,6 +2,7 @@
 
 use crate::engine::ecs::components::EntityGuid;
 use crate::engine::ecs::game_world::GameWorld;
+use crate::engine::ecs::resources::PlayMode;
 use crate::engine::editor::commands::CommandHistory;
 use crate::engine::editor::hierarchy_panel::HierarchyPanel;
 use crate::engine::editor::selection::Selection;
@@ -10,6 +11,17 @@ use crate::engine::scene::{load_scene_from_string, serialize_scene_to_string};
 use hecs::Entity;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+/// Green while the game runs and yellow while it is paused, for the Play button
+/// and the status bar.
+pub(super) fn play_state_color(mode: PlayMode) -> Option<crusty_gui::math::Color> {
+    let status = super::theme::Palette::invariant_status();
+    match mode {
+        PlayMode::Edit => None,
+        PlayMode::Playing => Some(status.success),
+        PlayMode::Paused => Some(status.warning),
+    }
+}
 
 /// Snapshot of the scene state taken when entering play mode.
 pub struct PlayModeSnapshot {
