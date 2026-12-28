@@ -29,9 +29,18 @@ pub fn send(ctx: &ReducerContext, target: Identity, text: String) {
     });
 }
 
+/// When a burst was queued.
+#[table(accessor = burst, public)]
+pub struct Burst {
+    at_micros: i64,
+}
+
 /// Queues `count` calls in one transaction. Their texts are 0, 1, 2, …
 #[reducer]
 pub fn send_burst(ctx: &ReducerContext, target: Identity, count: u32) {
+    ctx.db.burst().insert(Burst {
+        at_micros: ctx.timestamp.to_micros_since_unix_epoch(),
+    });
     for n in 0..count {
         send(ctx, target, n.to_string());
     }

@@ -1675,7 +1675,7 @@ pub struct EntityRef {
   A database on disk goes along (tried from 2.16.3 to 2.19.0, players kept), but not back: the older
   server refuses it from then on. Copy `.spacetime/<port>` of the stopped server first if you may
   want to return.
-- **The client library's automatic reconnect stays off** (`with_automatic_reconnect`, since 2.18).
+- **The client library's automatic reconnect stays off:** nobody calls `with_automatic_reconnect` (new in 2.18).
   After a lost connection our client starts from nothing, with a new `enter_world`.
 - **`spacetime start --in-memory` still writes database names to disk.** A
   throwaway server needs `--data-dir` and `--config-path` too, or the next one
@@ -1783,9 +1783,9 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
 - **After a start of the server a database sleeps until somebody contacts it,** and its
   calls wait with it.
 - **Publishing a changed module:** with a reducer added the connections stayed, and calls were
-  held up for 32 ms at most on 2.16.3; on 2.19.0 once 35 ms and once 112 ms. With a column added
-  it took 0.6 s, disconnected the clients of that database only and kept the rows. The database itself stays open; only a start of the server
-  reads it from disk.
+  held up for 32 ms at most on 2.16.3; on 2.19.0 once for 35 and once for 112 ms. With a
+  column added it took 0.6 s, disconnected the clients of that database only and kept the rows.
+  The database itself stays open; only a start of the server reads it from disk.
 - Databases can call each other only on one server or cluster.
 - A module can call a copy of itself: tried with one module in two databases.
 - One login is the same identity in every database of a server. The receiver of a call

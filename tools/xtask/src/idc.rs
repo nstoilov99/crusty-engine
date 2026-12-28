@@ -90,6 +90,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let arrived = burst(arrived, received.len());
     let answered = server.rows("idc-sender", "SELECT id, text, error FROM result_log")?;
     let answered = burst(answered, results.len());
+    let queued = server.rows("idc-sender", "SELECT at_micros FROM burst")?;
     server.stop()?;
 
     let mut passed = true;
@@ -136,12 +137,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             );
         }
     }
-    let at = |row: Option<&Value>| row.and_then(|row| row[2].as_i64());
-    if let (Some(first), Some(last)) = (at(arrived.first()), at(arrived.last())) {
-        println!(
-            "the last arrived {} ms after the first",
-            (last - first) / 1000
-        );
+    let queued = queued.first().and_then(|row| row[0].as_i64());
+    let last = arrived.last().and_then(|row| row[2].as_i64());
+    if let (Some(queued), Some(last)) = (queued, last) {
+        let ms = (last - queued) / 1000;
+        println!("the last arrived {ms} ms after they were queued");
     }
     println!(
         "SpacetimeDB {version}: {}",
