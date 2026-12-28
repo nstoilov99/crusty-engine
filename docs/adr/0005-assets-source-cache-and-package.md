@@ -6,10 +6,10 @@ until then the engine works as described under Context.
 ## Context
 
 The editor saves scenes, materials, graphs and other small assets as RON
-(ADR-006 in `docs/DECISIONS.md`). An imported model becomes a binary `.mesh`
-and `.anim` in `content/`, and Git keeps those. The source file (`.fbx`,
-`.glb`) stays where it was, and the `.mesh.ron` file beside the mesh records a
-path that breaks on another computer.
+(ADR-006, "RON for Scene Serialization", in `docs/DECISIONS.md`). An imported
+model becomes a binary `.mesh` and `.anim` in `content/`, and Git keeps those.
+The source file (`.fbx`, `.glb`) stays where it was, and the `.mesh.ron` file
+beside the mesh records a path that breaks on another computer.
 
 An export packs all of `content/` as it is. The packaged game therefore parses
 RON, carries source files, and even loads the `.glb` instead of the `.mesh`.
@@ -31,8 +31,13 @@ files that cannot be merged and only remembers where the source was.
    content (scenes, prefabs, materials, graphs, animation graphs, blend spaces,
    curves, input assets). The pak holds no source file and no file that the
    game does not use.
-4. **Settings that the game itself writes are not content.** Key bindings and the
-   like (`config/*.ron`) stay outside the pak, in a format that can be edited.
+4. **Who writes a file decides what it is, not its folder.** What the editor
+   writes for the game is content and is cooked. That includes
+   `config/input_actions.ron`, the default key bindings. What the player's game
+   writes is a setting: it is never in the pak and never cooked, and it belongs
+   in a folder of the user. The game saves no key bindings today; a feature that
+   adds it follows this rule. The editor's own files (layout, preferences) never
+   ship.
 5. **A `.mesh` or `.anim` without a source stays a valid asset** and stays in
    Git, such as the greybox meshes that `tools/greybox_gen` makes.
 

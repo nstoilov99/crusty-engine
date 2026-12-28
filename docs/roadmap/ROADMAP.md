@@ -543,12 +543,12 @@ distance, and has terrain; then the image is stabilised and upscaled.
   shaders, dependency tracking with incremental re-cook, and paks that are
   read by range instead of loaded whole. `tools/collision_cooker` and
   `WorldStreamer` are the precedents to generalise.
-- Assets in three forms (ADR
-  [0005](../adr/0005-assets-source-cache-and-package.md)): source files and RON
+- Assets in three forms ([ADR 0005, assets: source, cache and
+  package](../adr/0005-assets-source-cache-and-package.md)): source files and RON
   in Git; imported meshes and clips in a cache that Git ignores and that is
   filled when something is missing; and a pak with only what the game uses,
-  where all content is cooked to binary. Settings that the game itself writes
-  (`config/*.ron`) are not content: they stay outside the pak and editable.
+  where all content is cooked to binary. What the editor writes for the game is
+  content, also `config/input_actions.ron`; what the player's game writes is not.
 - Instanced foliage and props through the GPU-driven path, with instances that stay
   on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then
@@ -577,7 +577,6 @@ the harness.
   from a pak with no pak fully in memory.
 - A packaged game starts and shows its scene, with its materials and playing
   animations, from a pak that holds no model source file and no RON content.
-  A changed key binding is still there after a restart.
 - A fresh checkout without an import cache passes `cargo xtask verify` on Linux
   and Windows.
 - Anti-aliasing: with a static camera, the converged image has a structural
