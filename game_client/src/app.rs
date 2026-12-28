@@ -2841,12 +2841,12 @@ impl App {
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
         packet.sky = sky;
-        if self.editor.viewport.settings.shading == Shading::Wireframe {
-            packet.show_wireframe();
-        }
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.local_lights = local_lights;
+        if self.editor.viewport.settings.shading == Shading::Wireframe {
+            packet.show_wireframe();
+        }
         packet.debug_view = self.core.current_debug_view;
         self.core.frame_number += 1;
 
