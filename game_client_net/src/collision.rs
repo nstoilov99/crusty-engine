@@ -1,66 +1,16 @@
 //! Gives a server the collision of its world. Only the login that published the
 //! database may do it. Used by the program `fill_collision` and the live tests.
 
-use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use game_shared::collision::format::CollisionManifest;
-use game_shared::collision::{manifest_hash, ChunkStore};
-use game_shared::hash::fnv1a_64;
+use game_shared::collision::cooked::CookedWorld;
+use game_shared::collision::CELL_MISSING;
 use spacetimedb_sdk::{DbContext, Error};
 
 use crate::module_bindings::{put_collision, use_collision, DbConnection, ReducerEventContext};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-
-/// A cooked scene as the server stores it.
-#[derive(Clone)]
-pub struct CookedWorld {
-    pub hash: u64,
-    /// The bytes of each `.ccol` file.
-    pub cells: Vec<Vec<u8>>,
-}
-
-impl CookedWorld {
-    /// What the manifest in `dir` lists, so that a file that is gone is an
-    /// error and not a hole in the world. Builds it once, as the server will.
-    pub fn read(dir: &Path) -> Result<Self, String> {
-        let read = |name: &str| {
-            let path = dir.join(name);
-            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
-        };
-        let bytes = read("manifest.ron")?;
-        let manifest: CollisionManifest = ron::de::from_bytes(&bytes)
-            .map_err(|e| format!("{}: manifest.ron: {e}", dir.display()))?;
-        let mut store = ChunkStore::new();
-        let mut cells = Vec::with_capacity(manifest.chunks.len());
-        for chunk in &manifest.chunks {
-            let name = format!("{}_{}.ccol", chunk.coord[0], chunk.coord[1]);
-            let cell = read(&name)?;
-            if fnv1a_64(&cell) != chunk.content_hash {
-                return Err(format!(
-                    "{}: {name} is not what the manifest lists: cook the scene again",
-                    dir.display()
-                ));
-            }
-            let built = store.insert_chunk(&cell);
-            built.map_err(|e| format!("{}: {name}: {e}", dir.display()))?;
-            cells.push(cell);
-        }
-        if cells.is_empty() || store.len() != cells.len() {
-            return Err(format!("{}: no cells, or two for one place", dir.display()));
-        }
-        Ok(Self {
-            hash: manifest_hash(&bytes),
-            cells,
-        })
-    }
-
-    pub fn cell_hashes(&self) -> Vec<u64> {
-        self.cells.iter().map(|cell| fnv1a_64(cell)).collect()
-    }
-}
 
 /// A connection of the database's owner. It does not play.
 pub struct Publisher {
@@ -95,11 +45,14 @@ impl Publisher {
     }
 
     /// Brings the server to this world and returns whether anything had to be
-    /// sent. After a fill that stopped halfway it stores only what is missing.
+    /// sent. If a cell is missing it sends all of them, and the server skips
+    /// those it has.
     pub fn fill(&self, world: &CookedWorld) -> Result<bool, String> {
         let cells = world.cell_hashes();
-        if self.use_cells(world.hash, cells.clone()).is_ok() {
-            return Ok(false);
+        match self.use_cells(world.hash, cells.clone()) {
+            Ok(()) => return Ok(false),
+            Err(e) if e.starts_with(CELL_MISSING) => {}
+            Err(e) => return Err(e),
         }
         // One after the other: each waits for its turn between two ticks.
         for cell in &world.cells {

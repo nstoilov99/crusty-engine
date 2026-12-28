@@ -5098,7 +5098,7 @@ engine reads it.
 | A client with other collision is refused | ✅ Live, when it connects and when the collision changes |
 | uniform-250 holds the M13 bars | ✅ One run of 10 minutes, below. Not the whole gate of M13.4 |
 | The first tick after a publish is no slower | The same within a fraction of a millisecond, 12 publishes each with 50 bots: the store takes 17.0 ms (median) from the table and 16.7 ms from the module; the tick that builds it at most 19.2 against 18.7 ms |
-| `publish.ps1` | **Not run.** `cargo xtask fill-collision`, which it calls, was tried on a local server as `host` uses it, and not on one elsewhere |
+| `publish.ps1` | **Not run.** `cargo xtask fill-collision`, which it calls, was tried with the address of a local server, and not on one elsewhere |
 
 **uniform-250,** on the agent machine; before is #105:
 

@@ -13,11 +13,8 @@ use crate::process::{stop, wait};
 use crate::project::{build_tool, cargo, root};
 use crate::spacetime::{Throwaway, check_cli};
 
-/// The cooked collision of the module's `WORLD_SCENE`.
-pub const WORLD: &str = "content/collision/greybox";
-
 const USAGE: &str = "usage: cargo xtask fill-collision --server <address or name> --module <name>\n       \
-                     cargo xtask fill-collision --check  (before a publish)";
+                     cargo xtask fill-collision --check --server <address or name>  (before a publish)";
 
 /// 5 MB over a home connection; the program gives up on a silent server by
 /// itself.
@@ -32,12 +29,12 @@ impl Filler {
         let program = build_tool("game_client_net", "fill_collision", release)?;
         let status = Command::new(&program)
             .arg("--check")
-            .arg(root().join(WORLD))
+            .arg(root().join("content"))
             .status()
             .map_err(|e| format!("{}: {e}", program.display()))?;
         match status.success() {
             true => Ok(Self(program)),
-            false => Err(format!("{WORLD} cannot be used: cook the scene again")),
+            false => Err("the cooked collision cannot be used: cook the scene again".into()),
         }
     }
 
@@ -45,7 +42,7 @@ impl Filler {
     pub fn fill(&self, spacetime: Command, url: &str, database: &str) -> Result<(), String> {
         let login = login(spacetime)?;
         let mut command = Command::new(&self.0);
-        command.args([url, database]).arg(root().join(WORLD));
+        command.args([url, database]).arg(root().join("content"));
         command.stdin(Stdio::piped());
         let failed = |e: String| format!("{}: {e}", self.0.display());
         let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
@@ -100,17 +97,14 @@ fn address(server: &str, list: &str) -> Option<String> {
     })
 }
 
+/// `--check` finds all that can go wrong before the publish, and sends nothing.
 pub fn run(args: &[String]) -> Result<bool, String> {
-    if args == ["--check"] {
-        return Filler::build(false).map(|_| true);
-    }
-    let [a, server, b, module] = args else {
-        return Err(USAGE.into());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (server, module) = match args[..] {
+        ["--check", "--server", server] => (server, None),
+        ["--server", server, "--module", module] => (server, Some(module)),
+        _ => return Err(USAGE.into()),
     };
-    if (a.as_str(), b.as_str()) != ("--server", "--module") {
-        return Err(USAGE.into());
-    }
-    let filler = Filler::build(false)?;
     let list = Command::new("spacetime")
         .args(["server", "list"])
         .output()
@@ -118,7 +112,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let list = String::from_utf8_lossy(&list.stdout);
     let url = address(server, &list)
         .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))?;
-    filler.fill(Command::new("spacetime"), &url, module)?;
+    let filler = Filler::build(false)?;
+    match module {
+        Some(module) => filler.fill(Command::new("spacetime"), &url, module)?,
+        None => login(Command::new("spacetime")).map(drop)?,
+    }
     Ok(true)
 }
 
@@ -214,22 +212,13 @@ mod tests {
         }
     }
 
-    /// The module's scene is the one it is given.
-    #[test]
-    fn the_world_is_the_modules_scene() {
-        let module = std::fs::read_to_string(root().join("server/game_module/src/lib.rs"));
-        let scene = WORLD.rsplit('/').next().expect("a name");
-        let scene = format!("const WORLD_SCENE: &str = \"scenes/{scene}.scene\";");
-        assert!(module.expect("the module").contains(&scene));
-    }
-
     /// Without it a server elsewhere would let nobody in.
     #[test]
     fn publish_ps1_fills_the_server() {
         let script = std::fs::read_to_string(root().join("server/publish.ps1"));
         let script = script.expect("the script");
         let find = |line: &str| script.find(&format!("\n{line}")).expect(line);
-        let check = find("    cargo xtask fill-collision --check");
+        let check = find("    cargo xtask fill-collision --check --server $Server");
         let publish = find("& spacetime @modArgs");
         let fill = find("    cargo xtask fill-collision --server $Server --module $Module");
         assert!(check < publish && publish < fill && fill < find("exit 0"));

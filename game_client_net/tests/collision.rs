@@ -5,10 +5,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use game_client_net::collision::{CookedWorld, Publisher};
+use game_client_net::collision::Publisher;
 use game_client_net::SpacetimeNetClient;
+use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::format::{write_chunk, ChunkData, TriMeshSection};
-use game_shared::collision::FLAG_WALKABLE;
+use game_shared::collision::{CELL_MISSING, FLAG_WALKABLE};
 use game_shared::hash::fnv1a_64;
 use game_shared::net::protocol::ModuleAddr;
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
@@ -199,7 +200,7 @@ fn from_no_collision_to_another_one() {
     fails(high.hash, Vec::new(), "at least one cell");
     owner.put(high.cells[0].clone()).expect("stored");
     owner.put(high.cells[1].clone()).expect("stored");
-    fails(high.hash, high.cell_hashes(), "is missing");
+    fails(high.hash, high.cell_hashes(), CELL_MISSING);
     nobody_comes_in();
     assert_eq!(owner.fill(&high), Ok(true));
     assert_eq!(owner.fill(&high), Ok(false), "the same again sends nothing");
@@ -294,7 +295,7 @@ fn from_no_collision_to_another_one() {
 
     // The old cells are gone. Half of them come back, somebody publishes the
     // collision in use, and then all of them come.
-    fails(high.hash, high.cell_hashes(), "is missing");
+    fails(high.hash, high.cell_hashes(), CELL_MISSING);
     owner.put(high.cells[0].clone()).expect("stored");
     assert_eq!(owner.fill(&low), Ok(false));
     assert_eq!(owner.fill(&high), Ok(true));

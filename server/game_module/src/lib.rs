@@ -7,7 +7,7 @@
 //! These tables ARE the save system — player rows are never deleted on
 //! disconnect.
 
-use game_shared::collision::ChunkStore;
+use game_shared::collision::{ChunkStore, CELL_MISSING};
 use game_shared::combat::{
     self, AbilityId, AbilityKind, TargetView, NPC_HP_MAX, PLAYER_HP_MAX, PLAYER_MANA_MAX,
 };
@@ -18,7 +18,9 @@ use game_shared::motion::combat::{
 };
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
-use game_shared::net::schema::{accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS};
+use game_shared::net::schema::{
+    accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS, WORLD_SCENE,
+};
 use game_shared::world_grid::cell_id_from_position;
 use glam::Vec3;
 use spacetimedb::{
@@ -66,7 +68,7 @@ fn build_store(ctx: &ReducerContext, cells: &[u64]) -> Result<ChunkStore, String
     let mut store = ChunkStore::new();
     for hash in cells {
         let cell = ctx.db.collision_cell().content_hash().find(hash);
-        let cell = cell.ok_or_else(|| format!("cell {hash:016x} is missing"))?;
+        let cell = cell.ok_or_else(|| format!("{CELL_MISSING}: {hash:016x}"))?;
         let inserted = store.insert_chunk(&cell.bytes);
         inserted.map_err(|e| format!("cell {hash:016x}: {e}"))?;
     }
@@ -123,10 +125,6 @@ const COARSE_KIND_NPC: u32 = 1;
 /// Soft build stamp (M9 D4): short git hash (+`-dirty`), emitted by
 /// `build.rs`. Advisory only — `PROTOCOL_VERSION` stays the hard gate.
 const BUILD_ID: &str = env!("GIT_HASH");
-
-/// The world this module simulates (M9.6). Announced via `Config` so
-/// clients load the matching scene instead of hardcoding one.
-const WORLD_SCENE: &str = "scenes/greybox.scene";
 
 // ---------------------------------------------------------------------------
 // Tables

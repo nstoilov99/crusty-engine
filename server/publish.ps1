@@ -32,10 +32,11 @@ function Invoke-InRepo([scriptblock]$Command) {
     try { & $Command } finally { Pop-Location }
 }
 
-# Builds the program that sends the world's collision and looks at the cooked
-# files. Before the publish: afterwards the server has none and lets nobody in.
+# Builds the program that sends the world's collision, and looks at the cooked
+# files, the server's address and the login. Before the publish: afterwards the
+# server has no collision and lets nobody in.
 Invoke-InRepo {
-    cargo xtask fill-collision --check
+    cargo xtask fill-collision --check --server $Server
 }
 if ($LASTEXITCODE -ne 0) {
     Write-Error "nothing was published: the world's collision cannot be sent (exit $LASTEXITCODE)"
