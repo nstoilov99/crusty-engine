@@ -405,6 +405,14 @@ Gotchas:
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
+- **A layout is chosen for a kind of document.** `chosen` has the `LayoutName` of a profile, and none
+  means its default (`ReadyLayout::of`). `choose_layout` puts the live tree in `shelved` under the
+  layout it leaves, so each layout is found as it was left; Reset Layout goes back to how it came or
+  was saved (`own`). Every change of the live tree, of profile or of layout, goes through
+  `exchange_tree`, which moves the documents over. `chosen`, `own` and `shelved` are optional in the
+  file, so it is still v2. The host passes `focused_document`, or a click in a side panel before the
+  choice would bring another document to the front, and with it another scene. A panel in a float
+  window is taken out of the new tree (`App::layout_changed`).
 - **The bottom panel is a heuristic.** `bottom_leaf` picks the leaf with the most of
   Assets, Console and Profiler. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
@@ -432,9 +440,11 @@ Gotchas:
   the tree without tabs, so a scene can be carried off and brought back to its place. The search for
   the leaf with the most documents is in `settle_strip` alone: a strip left without tabs beside a
   document, or a tree from before there was a mark, gets the mark where the documents are. So close
-  a tab with `CrustyDockLayout::close_tab`, which settles, not on the tree; and `app.rs` does not
-  settle while a tab is carried, or the place it came from would be gone. The row's height is `strip_height()`: 0 while its tabs are hidden, and then the
-  leaf has the corner triangle, as any leaf.
+  a tab with `CrustyDockLayout::close_tab`, not on the tree: `app.rs` settles every frame, but
+  `close_scene` reads the front document right after the close. `app.rs` does not settle while a tab
+  is carried, or the place it came from would be gone. The row's height is `DockState::strip_height`:
+  0 beside a document with full size, and while its tabs are hidden; then the leaf has the corner
+  triangle, as any leaf.
 - **Profile gate vs preview gate.** `profile_of` uses `GraphDomain::is_animation_family` (machine
   *and* embedded rule graphs get the AnimGraph layout); `anim_preview_body` needs `is_animation`
   (the machine), so a focused rule graph shows the Preview panel with "Not an animation graph".
@@ -1319,11 +1329,11 @@ pub struct EntityRef {
   flushes the present before it attaches the fence. No CI job can show
   this: lavapipe does not reject that present.
 - **Load Vulkan through `vulkan_loader::load_vulkan_library`, not
-  `VulkanLibrary::new`.** On the Windows PC with the RTX 5080, about 5% of
-  the processes that start 16 threads at once got `VK_INCOMPLETE` from it,
-  and vulkano 0.35 returns that as an error. One more try worked 77 times
-  out of 77. Turning the overlay layers off did not help, and why the
-  loader says it is not known (CRU-165).
+  `VulkanLibrary::new`.** On the Windows PC with the RTX 5080, 75 of 1,600
+  processes (16 threads each) got `VK_INCOMPLETE` from it, and vulkano 0.35
+  returns that as an error. One more try worked every time, after at most
+  86 ms. Turning the overlay layers off did not help, and why the loader
+  says it is not known (CRU-165).
 - **Under Xvfb the window gets exactly what it asks for.** No window manager
   runs there. `xtask` sets `WINIT_X11_SCALE_FACTOR=1` (the virtual screen
   reports no physical size) and removes `WAYLAND_DISPLAY`, so that a run

@@ -13,6 +13,7 @@ use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
 use super::form_row_crusty::{form_row, form_row_value};
+use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
 use super::theme::EditorTheme;
 use super::{CommandHistory, EditorTab};
@@ -329,6 +330,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 let dim = ui.style().palette.text_secondary;
                 Label::new("Rust Game Engine").color(dim).show(ui);
             });
+
+            let menus_end = ui.cursor().x;
+            layout_menu(ui, rect, menus_end, dock_state, &mut action);
         },
     );
 

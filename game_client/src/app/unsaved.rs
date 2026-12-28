@@ -303,6 +303,7 @@ impl App {
             name => name.to_string(),
         };
         scene.save_as_dialog = None;
+        self.crusty_gui.context_mut().clear_focus();
         let close = scene.close_after_save.take();
         if let Err(error) = self.write_active_scene(relative.clone(), name) {
             self.report_save_failure(&relative, &error.to_string());

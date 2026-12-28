@@ -4,6 +4,8 @@
 //! `menu_bar_crusty`. This file now only exports the `MenuAction` enum shared
 //! between both paths.
 
+#[cfg(feature = "editor")]
+use super::dock_crusty::LayoutName;
 use super::new_entity::NewEntity;
 
 /// Actions that can be triggered from the menu bar and the main toolbar
@@ -53,6 +55,13 @@ pub enum MenuAction {
     ResetLayout,
     /// Reset every layout profile to its default
     ResetAllLayouts,
+    /// Lay the side panels out as this layout
+    #[cfg(feature = "editor")]
+    ChooseLayout(LayoutName),
+    /// Ask for a name and keep the panels as they are under it
+    SaveLayoutAs,
+    /// Forget a layout the user saved
+    DeleteLayout(String),
     /// Enter play mode (Edit -> Playing)
     Play,
     /// Pause play mode (Playing -> Paused)

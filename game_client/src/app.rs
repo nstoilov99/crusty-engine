@@ -319,6 +319,9 @@ pub struct GraphResolverDocs {
 pub struct EditorUIState {
     /// Crusty dock layout — drives the editor panel layout.
     pub crusty_dock: rust_engine::engine::editor::dock_crusty::CrustyDockLayout,
+    /// Open while the user names a layout.
+    pub save_layout_dialog:
+        Option<rust_engine::engine::editor::layout_menu_crusty::SaveLayoutDialog>,
     pub show_stat_fps: bool,
     pub show_profiler: bool,
     pub profiler_panel: ProfilerPanel,
@@ -1059,6 +1062,7 @@ impl App {
             },
             ui: EditorUIState {
                 crusty_dock,
+                save_layout_dialog: None,
                 show_stat_fps: false,
                 show_profiler: false,
                 profiler_panel,
@@ -1773,8 +1777,9 @@ impl App {
                 self.editor.ui.crusty_dock.toggle_full_size(document);
             }
             EditorAction::ResetLayoutToDefault => {
-                self.editor.ui.crusty_dock.reset();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset(document);
+                self.layout_changed();
                 self.editor
                     .console
                     .messages
@@ -3004,14 +3009,32 @@ impl App {
                 }
             }
             MenuAction::ResetLayout => {
-                self.editor.ui.crusty_dock.reset();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset(document);
+                self.layout_changed();
                 println!("Layout reset to default");
             }
             MenuAction::ResetAllLayouts => {
-                self.editor.ui.crusty_dock.reset_all();
-                let _ = self.editor.ui.crusty_dock.save_to_default();
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset_all(document);
+                self.layout_changed();
                 println!("All layouts reset to default");
+            }
+            MenuAction::ChooseLayout(layout) => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.choose_layout(layout, document);
+                self.layout_changed();
+            }
+            MenuAction::SaveLayoutAs => {
+                use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutDialog;
+                let ui = &mut self.editor.ui;
+                let current = ui.crusty_dock.current_layout();
+                ui.save_layout_dialog = Some(SaveLayoutDialog::new(&current));
+            }
+            MenuAction::DeleteLayout(name) => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.delete_layout(&name, document);
+                self.layout_changed();
             }
             MenuAction::Play => self.enter_play_mode(),
             MenuAction::Pause => self.pause_play_mode(),
@@ -3797,6 +3820,7 @@ impl App {
         let mut crusty_close_tab: Option<String> = None;
         let mut crusty_ctx_close: Vec<String> = Vec::new();
         let mut crusty_docked = false;
+        let mut layout_saved = false;
         let mut crusty_float_drag: Option<(winit::window::WindowId, bool)> = None;
         let mut crusty_dialog_actions = Vec::new();
         let mut crusty_import_action = ImportDialogAction::None;
@@ -4214,6 +4238,8 @@ impl App {
             let import_dialog = &mut self.editor.scene.import_dialog;
             let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
+            let save_layout_dialog = &mut self.editor.ui.save_layout_dialog;
+            let mut save_layout_answer = None;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let full_size = crusty_dock.is_full_size();
@@ -4756,6 +4782,10 @@ impl App {
                 if let Some(dlg) = save_as_dialog.as_mut() {
                     save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
                 }
+                if let Some(dialog) = save_layout_dialog.as_mut() {
+                    use rust_engine::engine::editor::layout_menu_crusty::save_layout_panel;
+                    save_layout_answer = save_layout_panel(ui, dialog, crusty_dock);
+                }
                 // After the other dialogs, so that a question about closing the
                 // editor is not hidden behind the one that is open.
                 crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
@@ -4790,8 +4820,17 @@ impl App {
                     ui.ctx_mut().drop_absent_focus();
                 }
             });
+            if let Some(answer) = save_layout_answer {
+                use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutAnswer;
+                *save_layout_dialog = None;
+                self.crusty_gui.context_mut().clear_focus();
+                if let SaveLayoutAnswer::Save(name) = answer {
+                    layout_saved = crusty_dock.save_layout_as(&name).is_ok();
+                }
+            }
             if save_as_cancel {
                 *save_as_dialog = None;
+                self.crusty_gui.context_mut().clear_focus();
                 self.editor.scene.close_after_save = None;
             }
             // Ticket 06: land the preview strips' parameter edits on their
@@ -4813,6 +4852,9 @@ impl App {
             self.core.game_world.camera_cut();
         }
         self.mark_panel_edits_unsaved();
+        if layout_saved {
+            self.write_layout();
+        }
 
         // Subgraph node double-clicked in a docked graph → open its doc (P6).
         if let Some(style) = graph_style_request {
@@ -7360,6 +7402,30 @@ impl App {
                 .console
                 .messages
                 .push(LogMessage::error(format!("Cook Collision failed: {error}"))),
+        }
+    }
+
+    /// After another layout: a panel that is in a window of its own stays there
+    /// and is not docked as well.
+    #[cfg(feature = "editor")]
+    fn layout_changed(&mut self) {
+        let mut floating = Vec::new();
+        for window in self.crusty_floats.values() {
+            window.tree.collect_tabs(&mut floating);
+        }
+        for tab in floating {
+            self.editor.ui.crusty_dock.close_tab(&tab);
+        }
+        self.write_layout();
+    }
+
+    /// Write the layout file, so that a choice in the layout menu is there
+    /// after a crash too.
+    #[cfg(feature = "editor")]
+    fn write_layout(&mut self) {
+        if let Err(error) = self.editor.ui.crusty_dock.save_to_default() {
+            let text = format!("The layout was not saved: {error}");
+            self.editor.console.messages.push(LogMessage::error(text));
         }
     }
 

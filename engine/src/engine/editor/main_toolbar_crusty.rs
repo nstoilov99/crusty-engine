@@ -185,14 +185,12 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
                 if prefabs.is_empty() {
                     let _ = ui.menu_item_enabled("No prefabs in this project", false);
                 }
-                ui.menu_list(prefabs.len(), |ui| {
-                    for prefab in &prefabs {
-                        let path = prefab.path.to_string_lossy().replace('\\', "/");
-                        // Two folders may each have a prefab of one name.
-                        ui.name_next(&path);
-                        if ui.menu_item_enabled(&prefab.display_name, editing) {
-                            *action = MenuAction::AddEntity(NewEntity::Prefab(path));
-                        }
+                ui.menu_list(&prefabs, |ui, prefab| {
+                    let path = prefab.path.to_string_lossy().replace('\\', "/");
+                    // Two folders may each have a prefab of one name.
+                    ui.name_next(&path);
+                    if ui.menu_item_enabled(&prefab.display_name, editing) {
+                        *action = MenuAction::AddEntity(NewEntity::Prefab(path));
                     }
                 });
             });

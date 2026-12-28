@@ -153,6 +153,15 @@
         replay: "tests/visual/replays/document_tabs.replay.ron",
         size: (1280, 720),
     ),
+    // The layout menu, the name dialog and a layout the user saved.
+    (
+        name: "layout_menu",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 75,
+        replay: "tests/visual/replays/layout_menu.replay.ron",
+        size: (1280, 720),
+    ),
     // The View menu, wireframe, collision, the compass and full size.
     (
         name: "viewport_view",

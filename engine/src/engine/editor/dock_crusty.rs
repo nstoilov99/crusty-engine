@@ -167,6 +167,9 @@ pub const BOTTOM_PANELS: [EditorTab; 3] = [
 
 /// How much of the height the bottom panel leaves to the rest.
 const ABOVE_BOTTOM: f32 = 0.73;
+/// The shares of the width of the Hierarchy and the Inspector.
+const LEFT_PANEL: f32 = 0.17;
+const RIGHT_PANEL: f32 = 0.23;
 
 fn is_bottom_id(id: &str) -> bool {
     parse_tab(id).is_some_and(|tab| BOTTOM_PANELS.contains(&tab))
@@ -240,66 +243,155 @@ pub struct ProfileLayout {
     pub state: DockState,
 }
 
-/// Default tree of a profile, marker in place of the document strip.
-pub fn default_tree(profile: LayoutProfile) -> DockNode {
-    let docs = DockNode::leaf(DOCUMENTS_TAB);
-    let leaf = |t: EditorTab| DockNode::leaf(tab_id(&t));
-    let strip = |a: EditorTab, b: EditorTab| DockNode::tabs([tab_id(&a), tab_id(&b)]);
-    match profile {
-        // Hierarchy (17%) | documents (60%) | Inspector (23%), over a bottom
-        // panel as wide as the window.
-        LayoutProfile::Scene => DockNode::split_v(
-            ABOVE_BOTTOM,
+/// The layouts that come with the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ReadyLayout {
+    LevelDesign,
+    Animation,
+    Scripting,
+    AssetEditing,
+    Debug,
+}
+
+impl ReadyLayout {
+    pub const ALL: [Self; 5] = [
+        Self::LevelDesign,
+        Self::Animation,
+        Self::Scripting,
+        Self::AssetEditing,
+        Self::Debug,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LevelDesign => "Level design",
+            Self::Animation => "Animation",
+            Self::Scripting => "Scripting",
+            Self::AssetEditing => "Asset editing",
+            Self::Debug => "Debug",
+        }
+    }
+
+    /// The one a kind of document has until the user chooses another.
+    fn of(profile: LayoutProfile) -> Self {
+        match profile {
+            LayoutProfile::Scene => Self::LevelDesign,
+            LayoutProfile::AnimGraph => Self::Animation,
+            LayoutProfile::ScriptGraph => Self::Scripting,
+            LayoutProfile::BlendSpace | LayoutProfile::Curve | LayoutProfile::Mesh => {
+                Self::AssetEditing
+            }
+        }
+    }
+
+    /// Its tree, marker in place of the document strip.
+    fn tree(self) -> DockNode {
+        let docs = DockNode::leaf(DOCUMENTS_TAB);
+        let leaf = |t: EditorTab| DockNode::leaf(tab_id(&t));
+        let strip = |a: EditorTab, b: EditorTab| DockNode::tabs([tab_id(&a), tab_id(&b)]);
+        // Hierarchy (17%) | documents (60%) | Inspector (23%).
+        let scene = |docs| {
+            let beside_left = 1.0 - LEFT_PANEL;
             DockNode::split_h(
-                0.17,
+                LEFT_PANEL,
                 leaf(EditorTab::Hierarchy),
-                DockNode::split_h(0.60 / 0.83, docs, leaf(EditorTab::Inspector)),
-            ),
-            bottom_panel(),
-        ),
-        // Variables (18%) | documents over Assets/Console (57%) | Preview over
-        // Details (25%, split evenly). Wider than the Scene Inspector (23%)
-        // so the preview keeps a usable aspect.
-        LayoutProfile::AnimGraph => DockNode::split_h(
-            0.18,
-            leaf(EditorTab::GraphVariables),
-            DockNode::split_h(
-                0.70,
-                DockNode::split_v(
-                    0.75,
+                DockNode::split_h(
+                    (beside_left - RIGHT_PANEL) / beside_left,
                     docs,
-                    strip(EditorTab::AssetBrowser, EditorTab::Console),
+                    leaf(EditorTab::Inspector),
                 ),
-                DockNode::split_v(
-                    0.5,
-                    leaf(EditorTab::AnimPreview),
+            )
+        };
+        match self {
+            // Over a bottom panel as wide as the window.
+            Self::LevelDesign => DockNode::split_v(ABOVE_BOTTOM, scene(docs), bottom_panel()),
+            // Variables (18%) | documents over Assets/Console (57%) | Preview
+            // over Details (25%, split evenly). Wider than the Inspector of a
+            // scene (23%) so the preview keeps a usable aspect.
+            Self::Animation => DockNode::split_h(
+                0.18,
+                leaf(EditorTab::GraphVariables),
+                DockNode::split_h(
+                    0.70,
+                    DockNode::split_v(
+                        0.75,
+                        docs,
+                        strip(EditorTab::AssetBrowser, EditorTab::Console),
+                    ),
+                    DockNode::split_v(
+                        0.5,
+                        leaf(EditorTab::AnimPreview),
+                        leaf(EditorTab::GraphDetails),
+                    ),
+                ),
+            ),
+            // Variables (18%) | documents over Assets/Console (62%) | Details
+            // (20%).
+            Self::Scripting => DockNode::split_h(
+                0.18,
+                leaf(EditorTab::GraphVariables),
+                DockNode::split_h(
+                    0.75,
+                    DockNode::split_v(
+                        0.75,
+                        docs,
+                        strip(EditorTab::AssetBrowser, EditorTab::Console),
+                    ),
                     leaf(EditorTab::GraphDetails),
                 ),
             ),
-        ),
-        // Variables (18%) | documents over Assets/Console (62%) | Details (20%).
-        LayoutProfile::ScriptGraph => DockNode::split_h(
-            0.18,
-            leaf(EditorTab::GraphVariables),
-            DockNode::split_h(
-                0.75,
-                DockNode::split_v(
-                    0.75,
-                    docs,
-                    strip(EditorTab::AssetBrowser, EditorTab::Console),
-                ),
-                leaf(EditorTab::GraphDetails),
-            ),
-        ),
-        // These tabs embed their own details/preview: documents over Assets/Console.
-        LayoutProfile::BlendSpace | LayoutProfile::Curve | LayoutProfile::Mesh => {
-            DockNode::split_v(
+            // These documents have their own details and preview: documents
+            // over Assets/Console.
+            Self::AssetEditing => DockNode::split_v(
                 0.75,
                 docs,
                 strip(EditorTab::AssetBrowser, EditorTab::Console),
-            )
+            ),
+            // The scene over the Console and the Profiler, both in view. The
+            // Profiler needs the width.
+            Self::Debug => DockNode::split_v(
+                0.60,
+                scene(docs),
+                DockNode::split_h(
+                    0.5,
+                    strip(EditorTab::Console, EditorTab::AssetBrowser),
+                    leaf(EditorTab::Profiler),
+                ),
+            ),
         }
     }
+}
+
+/// Which layout: one that comes with the editor, or one the user saved.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum LayoutName {
+    Ready(ReadyLayout),
+    Own(String),
+}
+
+/// Why a name is not free for a layout of the user's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameClash {
+    /// Nothing, or only spaces.
+    Empty,
+    /// A layout that comes with the editor has it.
+    Ready(ReadyLayout),
+    /// One of the user's own has it, spelled so; it may be replaced.
+    Own(String),
+}
+
+impl LayoutName {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Ready(ready) => ready.label(),
+            Self::Own(name) => name,
+        }
+    }
+}
+
+/// Default tree of a profile, marker in place of the document strip.
+pub fn default_tree(profile: LayoutProfile) -> DockNode {
+    ReadyLayout::of(profile).tree()
 }
 
 /// Assets, Console and Profiler as tabs of one leaf.
@@ -330,6 +422,18 @@ pub struct CrustyDockLayout {
     /// Stored trees of the inactive profiles.
     #[serde(default)]
     pub profiles: BTreeMap<LayoutProfile, ProfileLayout>,
+    /// The layout the user chose for a profile; without one it has
+    /// [`ReadyLayout::of`].
+    #[serde(default)]
+    chosen: BTreeMap<LayoutProfile, LayoutName>,
+    /// The layouts the user saved, by name, as they were saved. Every
+    /// [`LayoutName::Own`] in `chosen` and `shelved` is a key here.
+    #[serde(default)]
+    own: BTreeMap<String, DockNode>,
+    /// How the user left the layouts they have been in, for each profile.
+    /// Never has the one a profile is in now.
+    #[serde(default)]
+    shelved: BTreeMap<LayoutProfile, BTreeMap<LayoutName, ProfileLayout>>,
 }
 
 fn v1() -> u32 {
@@ -355,85 +459,228 @@ impl CrustyDockLayout {
             play_settings: PlaySettings::default(),
             active: LayoutProfile::Scene,
             profiles: BTreeMap::new(),
+            chosen: BTreeMap::new(),
+            own: BTreeMap::new(),
+            shelved: BTreeMap::new(),
         }
     }
 
-    /// Reset the *active* profile to its default tree, keeping every
-    /// document tab (and the focused one in front), the other profiles and
-    /// the play settings (they only share the file, not the "layout" concept).
-    pub fn reset(&mut self) {
-        settle_strip(&mut self.tree);
-        let docs = document_tabs(&self.tree);
-        let focus = self.state.focused_tab.take().filter(|t| docs.contains(t));
-        self.tree = default_tree(self.active);
-        attach_documents(&mut self.tree, &docs, focus.as_deref());
-        self.state = DockState::default();
-        self.state.focused_tab = focus;
+    /// The layout the side panels of the active profile come from.
+    pub fn current_layout(&self) -> LayoutName {
+        let chosen = self.chosen.get(&self.active);
+        // A hand-edited file may name one that is not there.
+        let known = chosen.filter(|name| match name {
+            LayoutName::Ready(_) => true,
+            LayoutName::Own(name) => self.own.contains_key(name),
+        });
+        let default = LayoutName::Ready(ReadyLayout::of(self.active));
+        known.cloned().unwrap_or(default)
     }
 
-    /// [`reset`](Self::reset) plus forget every stored profile, so each
-    /// comes back as its default when next activated.
-    pub fn reset_all(&mut self) {
+    /// The names of the user's own layouts, in order.
+    pub fn own_layouts(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.own.keys().map(String::as_str)
+    }
+
+    /// Why `name` is not free for a layout of the user's own, if it is not.
+    /// Names are compared without regard to case: two rows of the menu must
+    /// not look alike.
+    pub fn name_clash(&self, name: &str) -> Option<NameClash> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Some(NameClash::Empty);
+        }
+        let lower = name.to_lowercase();
+        let same = |other: &str| other.to_lowercase() == lower;
+        if let Some(ready) = ReadyLayout::ALL.into_iter().find(|r| same(r.label())) {
+            return Some(NameClash::Ready(ready));
+        }
+        let own = self.own.keys().find(|own| same(own))?;
+        Some(NameClash::Own(own.clone()))
+    }
+
+    /// Lay the side panels out as `layout`, for this kind of document. The
+    /// panels as they are now wait for the user to come back to the layout
+    /// they are leaving. No-op if already chosen. `document` is the document
+    /// the user was last in, which stays in front.
+    pub fn choose_layout(&mut self, layout: LayoutName, document: Option<&str>) {
+        let leaving = self.current_layout();
+        if layout == leaving {
+            return;
+        }
+        let shelf = self.shelved.entry(self.active).or_default();
+        let incoming = shelf.remove(&layout);
+        self.chosen.insert(self.active, layout);
+        let focus = self.front_document(document);
+        let mut outgoing = self.exchange_tree(incoming, focus);
+        // Chosen again, it is to show its panels.
+        outgoing.state.maximized = None;
+        let shelf = self.shelved.entry(self.active).or_default();
+        shelf.insert(leaving, outgoing);
+    }
+
+    /// Keep the side panels as they are now as a layout of the user's own,
+    /// and make it the chosen one. One of the same name is replaced for every
+    /// kind of document, and keeps its spelling. `Err` for a name that no
+    /// layout of the user's can have ([`Self::name_clash`]).
+    pub fn save_layout_as(&mut self, name: &str) -> Result<(), NameClash> {
+        let name = match self.name_clash(name) {
+            None => name.trim().to_string(),
+            Some(NameClash::Own(own)) => own,
+            Some(clash) => return Err(clash),
+        };
+        let mut tree = self.tree.clone();
+        detach_documents(&mut tree);
+        let layout = LayoutName::Own(name.clone());
+        let leaving = self.current_layout();
+        if leaving != layout {
+            // The one it was made from is found as it was left, too.
+            let left = ProfileLayout {
+                tree: tree.clone(),
+                state: DockState::default(),
+            };
+            let shelf = self.shelved.entry(self.active).or_default();
+            shelf.insert(leaving, left);
+        }
+        for shelf in self.shelved.values_mut() {
+            shelf.remove(&layout);
+        }
+        let chosen = &self.chosen;
+        self.profiles
+            .retain(|profile, _| chosen.get(profile) != Some(&layout));
+        self.own.insert(name, tree);
+        self.chosen.insert(self.active, layout);
+        Ok(())
+    }
+
+    /// Forget a layout of the user's own. Where it was the chosen one the
+    /// panels go back to the layout that kind of document has by default.
+    pub fn delete_layout(&mut self, name: &str, document: Option<&str>) {
+        let layout = LayoutName::Own(name.to_string());
+        if self.current_layout() == layout {
+            let default = LayoutName::Ready(ReadyLayout::of(self.active));
+            self.choose_layout(default, document);
+        }
+        self.own.remove(name);
+        for shelf in self.shelved.values_mut() {
+            shelf.remove(&layout);
+        }
+        let Self {
+            chosen,
+            profiles,
+            shelved,
+            ..
+        } = self;
+        chosen.retain(|profile, chosen| {
+            let keep = *chosen != layout;
+            if !keep {
+                profiles.remove(profile);
+                let default = LayoutName::Ready(ReadyLayout::of(*profile));
+                let shelf = shelved.get_mut(profile);
+                if let Some(left) = shelf.and_then(|shelf| shelf.remove(&default)) {
+                    profiles.insert(*profile, left);
+                }
+            }
+            keep
+        });
+    }
+
+    /// Reset the *active* profile to its layout as it came with the editor or
+    /// was saved, keeping every document tab (with the one the user was last
+    /// in, `document`, in front), the other profiles and the play settings
+    /// (they only share the file, not the "layout" concept).
+    pub fn reset(&mut self, document: Option<&str>) {
+        let focus = self.front_document(document);
+        self.exchange_tree(None, focus);
+    }
+
+    /// Every profile back to the layout it has by default, as it came with
+    /// the editor. The user's own layouts stay in the menu.
+    pub fn reset_all(&mut self, document: Option<&str>) {
         self.profiles.clear();
-        self.reset();
+        self.shelved.clear();
+        self.chosen.clear();
+        self.reset(document);
     }
 
     /// Make `to` the active profile with `focus` (a document tab id) in
     /// front of the strip. The live tree is stored back into the outgoing
     /// profile with its strip reduced to the marker; the incoming tree
-    /// (stored, or the default) gets every document tab — gathered from
+    /// (stored, or its layout's) gets every document tab — gathered from
     /// wherever they were docked — in its marker leaf. No-op if already active.
     pub fn swap_profile(&mut self, to: LayoutProfile, focus: &str) {
         if to == self.active {
             return;
         }
-        let mut outgoing = std::mem::replace(&mut self.tree, DockNode::leaf(DOCUMENTS_TAB));
-        let docs = detach_documents(&mut outgoing);
-        let state = std::mem::take(&mut self.state);
-        self.profiles.insert(
-            self.active,
-            ProfileLayout {
-                tree: outgoing,
-                state,
-            },
-        );
+        let from = std::mem::replace(&mut self.active, to);
+        let incoming = self.profiles.remove(&to);
+        let outgoing = self.exchange_tree(incoming, Some(focus.to_string()));
+        self.profiles.insert(from, outgoing);
+    }
 
-        let ProfileLayout { mut tree, state } =
-            self.profiles.remove(&to).unwrap_or_else(|| ProfileLayout {
-                tree: default_tree(to),
-                state: DockState::default(),
-            });
-        // A stored tree without a marker (hand-edited file) can't host the
-        // strip; the default can.
-        if !attach_documents(&mut tree, &docs, Some(focus)) {
-            tree = default_tree(to);
-            attach_documents(&mut tree, &docs, Some(focus));
+    /// Put `incoming`, or else the current layout as it was made, in the place
+    /// of the live tree. The documents move over, with `focus` in front. Gives
+    /// back what was live, with the marker in place of the strip.
+    fn exchange_tree(
+        &mut self,
+        incoming: Option<ProfileLayout>,
+        focus: Option<String>,
+    ) -> ProfileLayout {
+        let made = || match self.current_layout() {
+            LayoutName::Ready(ready) => ready.tree(),
+            // `current_layout` names only an own layout that is there; the
+            // default is the spelling of that without a panic.
+            LayoutName::Own(name) => self
+                .own
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| default_tree(self.active)),
+        };
+        let mut incoming = incoming.unwrap_or_else(|| ProfileLayout {
+            tree: made(),
+            state: DockState::default(),
+        });
+        let mut outgoing = ProfileLayout {
+            tree: std::mem::replace(&mut self.tree, DockNode::leaf(DOCUMENTS_TAB)),
+            state: std::mem::take(&mut self.state),
+        };
+        let docs = detach_documents(&mut outgoing.tree);
+        // A hand-edited file may have documents in a stored tree, more than one
+        // marker, or none. Without one it can't host the strip; the default
+        // can.
+        for tab in document_tabs(&incoming.tree) {
+            incoming.tree.close_tab(&tab);
         }
-        self.tree = tree;
-        self.state = state;
-        self.state.focused_tab = Some(focus.to_string());
-        self.active = to;
+        if !attach_documents(&mut incoming.tree, &docs, focus.as_deref()) {
+            incoming.tree = default_tree(self.active);
+            attach_documents(&mut incoming.tree, &docs, focus.as_deref());
+        }
+        while incoming.tree.close_tab(DOCUMENTS_TAB) {}
+        self.tree = incoming.tree;
+        self.state = incoming.state;
+        self.state.focused_tab = focus;
+        outgoing
+    }
+
+    /// The document that stays in front when the tree changes: the focused
+    /// one, else the one the user was last in, before a side panel got the
+    /// focus.
+    fn front_document(&self, last: Option<&str>) -> Option<String> {
+        let focused = self.state.focused_tab.as_deref();
+        let docked = |tab: &&str| is_document_id(tab) && self.tree.contains_tab(tab);
+        let front = focused.filter(docked).or(last.filter(docked));
+        front.map(String::from).or_else(|| self.active_document())
     }
 
     /// The document strip's front tab.
     pub fn active_document(&self) -> Option<String> {
-        let leaf = strip_leaf(&self.tree)?;
+        let leaf = self.tree.strip_leaf()?;
         leaf.tabs.get(leaf.active).cloned()
     }
 
-    /// The room the document strip's row takes: none while its tabs are
-    /// hidden, or a document docked beside it has full size.
+    /// The room the document strip's row takes.
     pub fn strip_height(&self) -> f32 {
-        let full = self.state.maximized.as_ref();
-        let full = full.filter(|tab| self.tree.contains_tab(tab));
-        let hidden = |leaf: &Leaf| {
-            let beside = full.is_some_and(|full| !leaf.tabs.contains(full));
-            leaf.tabs_hidden || beside
-        };
-        match strip_leaf(&self.tree) {
-            Some(leaf) if hidden(leaf) => 0.0,
-            _ => TAB_BAR_H,
-        }
+        self.state.strip_height(&self.tree, TAB_BAR_H)
     }
 
     /// Bring the tree back to what the rest relies on, after tabs were closed,
@@ -478,7 +725,10 @@ impl CrustyDockLayout {
     /// document strip, Assets, Console and Profiler the bottom panel; other
     /// side panels go into the smallest leaf of side panels.
     pub fn open_tab(&mut self, tab: EditorTab) {
-        let id = tab_id(&tab);
+        self.open_id(tab_id(&tab));
+    }
+
+    fn open_id(&mut self, id: String) {
         redock_tab(&mut self.tree, id.as_str());
         self.tree.activate_tab(&id);
         if self.is_behind_full_size(&id) {
@@ -494,12 +744,10 @@ impl CrustyDockLayout {
     /// the scene that is drawn and the document that is edited follow the
     /// focus.
     pub fn redock(&mut self, tab: String) {
-        redock_tab(&mut self.tree, tab.as_str());
         if is_document_id(&tab) {
-            if self.is_behind_full_size(&tab) {
-                self.state.maximized = None;
-            }
-            self.state.focused_tab = Some(tab);
+            self.open_id(tab);
+        } else {
+            redock_tab(&mut self.tree, tab);
         }
     }
 
@@ -700,19 +948,6 @@ fn next_strip_index(leaves: &[&Leaf]) -> Option<usize> {
     with_document.or_else(most_documents).or(marked)
 }
 
-fn strip_leaf(tree: &DockNode) -> Option<&Leaf> {
-    let mut leaves = Vec::new();
-    collect_leaves(tree, &mut leaves);
-    strip_leaf_index(&leaves).map(|i| leaves[i])
-}
-
-fn strip_leaf_mut(tree: &mut DockNode) -> Option<&mut Leaf> {
-    let mut leaves = Vec::new();
-    collect_leaves(tree, &mut leaves);
-    let mut index = strip_leaf_index(&leaves)?;
-    leaf_mut(tree, &mut index)
-}
-
 /// Mark the document strip ([`next_strip_index`]), and only that. Another
 /// leaf that is empty goes, also a strip that was left without tabs beside
 /// one with documents. A tree with no document and no strip gets one.
@@ -739,7 +974,7 @@ fn settle_strip(tree: &mut DockNode) {
         let mut strip = Leaf::new(Vec::new(), 0);
         strip.strip = true;
         split_off(tree, DockNode::Leaf(strip), |panels, strip| {
-            DockNode::split_h(0.25, panels, strip)
+            DockNode::split_h(LEFT_PANEL, panels, strip)
         });
     }
 }
@@ -785,7 +1020,7 @@ fn split_off_bottom(tree: &mut DockNode, panel: DockNode) {
 /// Make the whole tree `split(tree, new)`, or just `new` when it is empty.
 fn split_off(tree: &mut DockNode, new: DockNode, split: fn(DockNode, DockNode) -> DockNode) {
     let whole = std::mem::replace(tree, DockNode::tabs([]));
-    *tree = if whole.is_empty_leaf() {
+    *tree = if whole.is_disposable_leaf() {
         new
     } else {
         split(whole, new)
@@ -818,10 +1053,10 @@ pub fn document_tabs(tree: &DockNode) -> Vec<String> {
 fn push_document(tree: &mut DockNode, id: String) {
     // One without tabs is where a carried document came from: it goes back
     // there, not to a document docked beside it.
-    if strip_leaf(tree).is_none() {
+    if tree.strip_leaf().is_none() {
         settle_strip(tree);
     }
-    if let Some(leaf) = strip_leaf_mut(tree) {
+    if let Some(leaf) = tree.strip_leaf_mut() {
         leaf.push_active(id);
     }
 }
@@ -837,7 +1072,7 @@ fn push_panel(tree: &mut DockNode, id: String) {
     match smallest.and_then(|mut i| leaf_mut(tree, &mut i)) {
         Some(leaf) => leaf.push_active(id),
         None => split_off(tree, DockNode::leaf(id), |documents, panel| {
-            DockNode::split_h(0.77, documents, panel)
+            DockNode::split_h(1.0 - RIGHT_PANEL, documents, panel)
         }),
     }
 }
@@ -848,7 +1083,7 @@ fn push_panel(tree: &mut DockNode, id: String) {
 fn detach_documents(tree: &mut DockNode) -> Vec<String> {
     settle_strip(tree);
     let docs = document_tabs(tree);
-    if let Some(leaf) = strip_leaf_mut(tree) {
+    if let Some(leaf) = tree.strip_leaf_mut() {
         leaf.tabs.push(DOCUMENTS_TAB.to_string());
     }
     for doc in &docs {
@@ -1447,6 +1682,16 @@ mod tests {
         assert_eq!(layout.focused_viewport_id(), Some(SceneId(1)));
     }
 
+    #[test]
+    fn a_layout_comes_back_with_its_panels_and_not_at_full_size() {
+        let mut layout = CrustyDockLayout::new();
+        layout.toggle_full_size(None);
+        layout.choose_layout(DEBUG, None);
+        assert!(!layout.is_full_size());
+        layout.choose_layout(LEVEL, None);
+        assert!(!layout.is_full_size());
+    }
+
     /// The row of document tabs goes with the leaf it belongs to, and comes
     /// back with a document that comes back.
     #[test]
@@ -1542,7 +1787,7 @@ mod tests {
         layout.tree.activate_tab("viewport:1");
         let mut focused = CrustyDockLayout::from_ron(&ron::to_string(&layout).unwrap()).unwrap();
         layout.settle();
-        let strip = strip_leaf(&layout.tree).unwrap();
+        let strip = layout.tree.strip_leaf().unwrap();
         assert_eq!(strip.tabs, ["viewport:0", "viewport:1", "graph:g.graph"]);
         assert_eq!(layout.active_document().as_deref(), Some("viewport:1"));
         assert_eq!(layout.bottom_tabs(), ["console"]);
@@ -1578,7 +1823,7 @@ mod tests {
         let before = ron_of(&layout.tree);
         layout.tree.close_tab("viewport:0");
         layout.settle();
-        assert!(strip_leaf(&layout.tree).unwrap().tabs.is_empty());
+        assert!(layout.tree.strip_leaf().unwrap().tabs.is_empty());
         assert_eq!(layout.active_document(), None);
         redock_tab(&mut layout.tree, "viewport:0");
         assert_eq!(ron_of(&layout.tree), before);
@@ -1601,13 +1846,13 @@ mod tests {
         // A new document joins the strip, not the first leaf with one.
         layout.open_tab(EditorTab::CurveEditor("c.curve".into()));
         assert_eq!(
-            strip_leaf(&layout.tree).unwrap().tabs,
+            layout.tree.strip_leaf().unwrap().tabs,
             ["viewport:0", "curve:c.curve"]
         );
         layout.tree.close_tab("curve:c.curve");
         layout.tree.close_tab("viewport:0");
         layout.settle();
-        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["graph:g.graph"]);
+        assert_eq!(layout.tree.strip_leaf().unwrap().tabs, ["graph:g.graph"]);
         let mut leaves = Vec::new();
         collect_leaves(&layout.tree, &mut leaves);
         assert_eq!(leaves.len(), 2, "the empty one is gone");
@@ -1631,6 +1876,230 @@ mod tests {
         assert_eq!(layout.active_document().as_deref(), Some("viewport:2"));
     }
 
+    const DEBUG: LayoutName = LayoutName::Ready(ReadyLayout::Debug);
+    const LEVEL: LayoutName = LayoutName::Ready(ReadyLayout::LevelDesign);
+
+    /// Another layout keeps the documents, and each layout is found as it was
+    /// left.
+    #[test]
+    fn a_layout_is_found_as_it_was_left() {
+        let mut layout = scene_with_graph();
+        assert_eq!(layout.current_layout(), LEVEL);
+        layout.remove_tab(&EditorTab::Inspector);
+        let left = ron_of(&layout.tree);
+
+        layout.choose_layout(DEBUG, None);
+        assert_eq!(layout.current_layout(), DEBUG);
+        assert_eq!(document_tabs(&layout.tree).len(), 2);
+        assert_eq!(
+            layout.active_document().as_deref(),
+            Some("graph:graphs/a.animgraph")
+        );
+        for tab in [EditorTab::Console, EditorTab::Profiler] {
+            assert!(layout.is_tab_showing(&tab), "{tab:?}");
+        }
+        layout.remove_tab(&EditorTab::Hierarchy);
+
+        layout.choose_layout(LEVEL, None);
+        assert_eq!(ron_of(&layout.tree), left);
+        layout.reset(None);
+        assert!(layout.is_tab_open(&EditorTab::Inspector));
+        layout.choose_layout(DEBUG, None);
+        assert!(!layout.is_tab_open(&EditorTab::Hierarchy));
+        layout.reset_all(None);
+        assert_eq!(layout.current_layout(), LEVEL);
+    }
+
+    /// A kind of document keeps the layout chosen for it.
+    #[test]
+    fn a_layout_is_chosen_for_one_kind_of_document() {
+        let mut layout = scene_with_graph();
+        layout.choose_layout(DEBUG, None);
+        layout.swap_profile(LayoutProfile::AnimGraph, "graph:graphs/a.animgraph");
+        let animation = LayoutName::Ready(ReadyLayout::Animation);
+        assert_eq!(layout.current_layout(), animation);
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        assert_eq!(layout.current_layout(), DEBUG);
+        assert!(layout.is_tab_open(&EditorTab::Profiler));
+    }
+
+    /// A name is free unless, in any case, a layout has it. The one of the
+    /// user's own is given back as it is spelled.
+    #[test]
+    fn a_name_clashes_whatever_its_case() {
+        let mut layout = scene_with_graph();
+        assert_eq!(layout.name_clash("  "), Some(NameClash::Empty));
+        let debug = Some(NameClash::Ready(ReadyLayout::Debug));
+        assert_eq!(layout.name_clash(" DEBUG "), debug);
+        assert_eq!(layout.name_clash("Mine"), None);
+        layout.save_layout_as("Mine").unwrap();
+        let mine = Some(NameClash::Own("Mine".into()));
+        assert_eq!(layout.name_clash("mine"), mine);
+        // Saved under it again, it is the same layout; a taken one is refused.
+        layout.save_layout_as(" mine ").unwrap();
+        assert_eq!(
+            layout.save_layout_as("debug"),
+            Err(NameClash::Ready(ReadyLayout::Debug))
+        );
+        layout.save_layout_as("Моето").unwrap();
+        let own = Some(NameClash::Own("Моето".into()));
+        assert_eq!(layout.name_clash("МОЕТО"), own);
+        assert_eq!(layout.own_layouts().collect::<Vec<_>>(), ["Mine", "Моето"]);
+    }
+
+    /// The user's own layouts are in the file, without the documents that
+    /// were open, and reset to what was saved.
+    #[test]
+    fn an_own_layout_is_kept_without_its_documents() {
+        let mine = LayoutName::Own("Mine".into());
+        let mut layout = scene_with_graph();
+        layout.remove_tab(&EditorTab::Inspector);
+        layout.save_layout_as("Mine").unwrap();
+        assert_eq!(layout.current_layout(), mine);
+
+        let mut layout = CrustyDockLayout::from_ron(&ron::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(layout.current_layout(), mine);
+        assert!(document_tabs(&layout.own["Mine"]).is_empty());
+        layout.remove_tab(&EditorTab::Hierarchy);
+        layout.reset(None);
+        assert!(layout.is_tab_open(&EditorTab::Hierarchy));
+        assert!(!layout.is_tab_open(&EditorTab::Inspector));
+
+        // The layout it was made from is as it was left, too.
+        layout.choose_layout(LEVEL, None);
+        assert!(!layout.is_tab_open(&EditorTab::Inspector));
+        layout.reset(None);
+        assert!(layout.is_tab_open(&EditorTab::Inspector));
+    }
+
+    /// After a click in a side panel the document the user was in stays in
+    /// front, also when it was docked beside the strip.
+    #[test]
+    fn the_last_document_stays_in_front_of_another_layout() {
+        let graph = "graph:graphs/a.animgraph";
+        type Change = fn(&mut CrustyDockLayout, Option<&str>);
+        let changes: [Change; 4] = [
+            |layout, document| layout.choose_layout(DEBUG, document),
+            |layout, document| layout.reset(document),
+            |layout, document| layout.reset_all(document),
+            |layout, document| {
+                layout.save_layout_as("Mine").unwrap();
+                layout.delete_layout("Mine", document);
+            },
+        ];
+        for change in changes {
+            let mut layout = CrustyDockLayout::new();
+            let beside = DockNode::leaf(graph);
+            layout.tree = DockNode::split_h(0.5, layout.tree, beside);
+            layout.settle();
+            assert_eq!(layout.active_document().as_deref(), Some("viewport:0"));
+            layout.state.focused_tab = Some("assets".into());
+            change(&mut layout, Some(graph));
+            assert_eq!(layout.active_document().as_deref(), Some(graph));
+            assert_eq!(layout.state.focused_tab.as_deref(), Some(graph));
+        }
+    }
+
+    /// Ready-made and own layouts on the shelf survive the file, and so does a
+    /// file from before there were any.
+    #[test]
+    fn shelved_layouts_are_in_the_file() {
+        let mut layout = scene_with_graph();
+        layout.save_layout_as("Mine").unwrap();
+        layout.remove_tab(&EditorTab::Hierarchy);
+        layout.choose_layout(DEBUG, None);
+        layout.remove_tab(&EditorTab::Inspector);
+        layout.choose_layout(LEVEL, None);
+        let text = ron::ser::to_string_pretty(&layout, Default::default()).unwrap();
+        let mut layout = CrustyDockLayout::from_ron(&text).unwrap();
+        layout.choose_layout(DEBUG, None);
+        assert!(!layout.is_tab_open(&EditorTab::Inspector));
+        layout.choose_layout(LayoutName::Own("Mine".into()), None);
+        assert!(!layout.is_tab_open(&EditorTab::Hierarchy));
+
+        let text = ron::to_string(&CrustyDockLayout::new()).unwrap();
+        let old = text.replace(",chosen:{},own:{},shelved:{}", "");
+        assert_ne!(old, text);
+        let mut layout = CrustyDockLayout::from_ron(&old).unwrap();
+        assert_eq!(layout.current_layout(), LEVEL);
+        layout.choose_layout(DEBUG, None);
+        assert!(layout.is_tab_open(&EditorTab::Profiler));
+    }
+
+    /// A stored tree that was edited by hand: documents and a second marker.
+    #[test]
+    fn a_stored_layout_brings_no_documents() {
+        let mut layout = scene_with_graph();
+        let docs = document_tabs(&layout.tree);
+        let stored = DockNode::split_h(
+            0.5,
+            DockNode::tabs([DOCUMENTS_TAB, "viewport:0"].map(String::from)),
+            DockNode::split_h(
+                0.5,
+                DockNode::leaf(DOCUMENTS_TAB),
+                DockNode::leaf("console"),
+            ),
+        );
+        layout.own.insert("Mine".into(), stored);
+        layout.choose_layout(LayoutName::Own("Mine".into()), None);
+        layout.settle();
+        assert_eq!(document_tabs(&layout.tree), docs);
+        assert!(!layout.tree.contains_tab(DOCUMENTS_TAB));
+        assert!(layout.is_tab_open(&EditorTab::Console));
+    }
+
+    /// The Console and the Profiler are in view, and hiding the bottom panel
+    /// leaves the Profiler: it is not the leaf with the most bottom panels.
+    #[test]
+    fn the_profiler_stays_when_the_debug_layout_hides_its_bottom_panel() {
+        let mut layout = CrustyDockLayout::new();
+        layout.choose_layout(DEBUG, None);
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_tab_showing(&EditorTab::Console));
+        assert!(layout.is_tab_showing(&EditorTab::Profiler));
+        layout.toggle_bottom_panel();
+        assert!(layout.is_tab_showing(&EditorTab::Console));
+    }
+
+    /// Where a layout that is replaced or deleted was chosen for another kind
+    /// of document, that kind gets the new one, or its default as it was left.
+    #[test]
+    fn other_kinds_of_document_follow_a_replaced_or_deleted_layout() {
+        let graph = "graph:graphs/a.animgraph";
+        let mut layout = scene_with_graph();
+        layout.save_layout_as("Mine").unwrap();
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        layout.remove_tab(&EditorTab::AnimPreview);
+        layout.choose_layout(LayoutName::Own("Mine".into()), None);
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        layout.remove_tab(&EditorTab::Hierarchy);
+        layout.save_layout_as("Mine").unwrap();
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        assert!(!layout.is_tab_open(&EditorTab::Hierarchy));
+
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        layout.delete_layout("Mine", None);
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        assert!(layout.is_tab_open(&EditorTab::GraphVariables));
+        assert!(!layout.is_tab_open(&EditorTab::AnimPreview));
+    }
+
+    /// Wherever the deleted layout was chosen, the default one is back.
+    #[test]
+    fn a_deleted_layout_is_gone_from_every_kind_of_document() {
+        let mut layout = scene_with_graph();
+        layout.save_layout_as("Mine").unwrap();
+        layout.swap_profile(LayoutProfile::AnimGraph, "graph:graphs/a.animgraph");
+        layout.choose_layout(LayoutName::Own("Mine".into()), None);
+        assert!(layout.is_tab_open(&EditorTab::Hierarchy));
+        layout.delete_layout("Mine", None);
+        assert!(layout.own.is_empty());
+        assert!(layout.is_tab_open(&EditorTab::AnimPreview));
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        assert_eq!(layout.current_layout(), LEVEL);
+        assert!(!ron::to_string(&layout).unwrap().contains("Mine"));
+    }
+
     /// Several bottom tabs among the documents leave them together.
     #[test]
     fn a_bottom_panel_docked_with_the_scene_is_taken_out_whole() {
@@ -1638,7 +2107,7 @@ mod tests {
         let tabs = ["viewport:0", "assets", "console"].map(String::from);
         layout.tree = DockNode::tabs(tabs);
         layout.settle();
-        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["viewport:0"]);
+        assert_eq!(layout.tree.strip_leaf().unwrap().tabs, ["viewport:0"]);
         assert_eq!(layout.bottom_tabs(), ["assets", "console"]);
         layout.toggle_bottom_panel();
         assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
@@ -1666,7 +2135,7 @@ mod tests {
 
         layout.tree = DockNode::tabs([]);
         layout.settle();
-        assert!(strip_leaf(&layout.tree).unwrap().tabs.is_empty());
+        assert!(layout.tree.strip_leaf().unwrap().tabs.is_empty());
 
         // A mark on side panels, in a file edited by hand, does not move them.
         let tree = |panels, documents| {
@@ -1701,7 +2170,7 @@ mod tests {
             leaf_tabs(&layout.tree, "inspector").unwrap().0,
             ["inspector"]
         );
-        assert_eq!(strip_leaf(&layout.tree).unwrap().tabs, ["viewport:0"]);
+        assert_eq!(layout.tree.strip_leaf().unwrap().tabs, ["viewport:0"]);
     }
 
     #[test]
@@ -1855,14 +2324,14 @@ mod tests {
         let mut layout = scene_with_graph();
         layout.swap_profile(LayoutProfile::AnimGraph, "graph:graphs/a.animgraph");
         layout.tree.close_tab("graph_details");
-        layout.reset();
+        layout.reset(None);
         assert!(layout.tree.contains_tab("graph_details"));
         assert_eq!(
             document_tabs(&layout.tree),
             ["viewport:0", "graph:graphs/a.animgraph"]
         );
         assert!(layout.profiles.contains_key(&LayoutProfile::Scene));
-        layout.reset_all();
+        layout.reset_all(None);
         assert!(layout.profiles.is_empty());
         assert_eq!(layout.active, LayoutProfile::AnimGraph);
     }
