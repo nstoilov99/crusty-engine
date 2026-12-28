@@ -49,8 +49,10 @@ pub struct StandaloneApp {
     bench_lights: usize,
     /// `--every-light`.
     every_light: bool,
-    /// `--hour`, and `--day-minutes`.
-    hour: Option<(f32, f32)>,
+    /// `--hour`.
+    hour: Option<f32>,
+    /// `--day-minutes`.
+    day_minutes: Option<f32>,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -409,7 +411,8 @@ impl StandaloneApp {
             bench_world: headless.map_or(0, |o| o.bench_world),
             bench_lights: headless.map_or(0, |o| o.bench_lights),
             every_light: headless.is_some_and(|o| o.every_light),
-            hour: headless.and_then(|o| Some((o.hour?, o.day_minutes))),
+            hour: headless.and_then(|o| o.hour),
+            day_minutes: headless.and_then(|o| o.day_minutes),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -514,12 +517,12 @@ impl StandaloneApp {
             let world = self.game_world.hecs_mut();
             crate::bench_world::spawn_lights(world, self.bench_lights, self.bench_world);
         }
-        if let Some((hour, day_minutes)) = self.hour {
+        if let Some(hour) = self.hour {
             let world = self.game_world.hecs();
             let sky = sky::sky_entity(world).and_then(|e| world.get::<&mut Sky>(e).ok());
             let mut sky = sky.ok_or(format!("--hour: '{scene_relative}' has no Sky"))?;
             sky.hour = hour;
-            if day_minutes > 0.0 {
+            if let Some(day_minutes) = self.day_minutes {
                 sky.day_minutes = day_minutes;
             }
         }

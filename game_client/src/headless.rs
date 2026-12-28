@@ -119,7 +119,7 @@ pub struct HeadlessOptions {
     pub hour: Option<f32>,
     /// `--day-minutes`: how long its day is, if the hour is given too.
     #[cfg_attr(feature = "editor", expect(dead_code))]
-    pub day_minutes: f32,
+    pub day_minutes: Option<f32>,
     /// `--offset`: how far to move the scene, in metres along X and Y.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub offset: Vec2,
@@ -228,9 +228,10 @@ impl HeadlessOptions {
             None if is_given(args, "--hour") => return Err("--hour: expected 0 to 24".into()),
             None => None,
         };
-        let day_minutes: f32 = parsed(args, "--day-minutes", 0.0)?;
-        let passes = day_minutes > 0.0 && day_minutes.is_finite();
-        if is_given(args, "--day-minutes") && !(passes && hour.is_some()) {
+        let day_minutes = arg_value(args, "--day-minutes")
+            .and_then(|v| v.parse().ok())
+            .filter(|minutes: &f32| *minutes > 0.0 && minutes.is_finite());
+        if is_given(args, "--day-minutes") && (day_minutes.is_none() || hour.is_none()) {
             return Err("--day-minutes: expected more than 0, and an --hour to start at".into());
         }
         let debug_view = match arg_value(args, "--debug-view") {
@@ -884,7 +885,7 @@ mod tests {
         .expect("parses");
         assert_eq!((given.bench_world, given.bench_lights), (10_000, 1024));
         assert!(given.every_light);
-        assert_eq!((given.hour, given.day_minutes), (Some(17.5), 0.5));
+        assert_eq!((given.hour, given.day_minutes), (Some(17.5), Some(0.5)));
         assert!(!options(&[]).expect("parses").every_light);
         assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
         for (bad, names) in [
