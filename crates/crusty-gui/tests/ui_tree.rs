@@ -407,6 +407,35 @@ impl CarryDock {
     }
 }
 
+/// Dropped on the edge of a maximized leaf, a tab would lie beside it, where
+/// nothing is shown. In its strip it joins it.
+#[test]
+fn a_tab_dropped_beside_a_maximized_leaf_brings_the_others_back() {
+    let mut h = harness_or_skip!([900, 600]);
+    h.ctx.record_ui_tree(true);
+    for (target, stays) in [
+        ("dock/drop/scene/east", false),
+        ("dock/drop/scene/tabs", true),
+    ] {
+        let leaf = |tab: &str| DockNode::leaf(tab.to_string());
+        let mut dock = CarryDock {
+            root: DockNode::split_h(0.3, leaf("hierarchy"), leaf("scene")),
+            state: DockState::default(),
+            carried: Some("inspector".to_string()),
+        };
+        dock.state.maximized = Some("scene".to_string());
+        // The button that carries it went down before.
+        dock.frame(&mut h, common::click(Pos2::new(450.0, 300.0)));
+        let carrying = dock.frame(&mut h, Vec::new());
+        let at = carrying.find(target).expect(target).center();
+        dock.frame(&mut h, vec![Event::PointerMoved(at)]);
+        dock.frame(&mut h, common::release(at));
+        assert_eq!(dock.carried, None, "{target}");
+        assert!(dock.root.contains_tab("inspector"), "{target}");
+        assert_eq!(dock.state.maximized.is_some(), stays, "{target}");
+    }
+}
+
 /// While a tab is carried, every leaf's drop targets are widgets, and a
 /// release on one docks the tab there.
 #[test]

@@ -422,10 +422,16 @@ impl CrustyDockLayout {
     }
 
     /// The room the document strip's row takes: none while its tabs are
-    /// hidden.
+    /// hidden, or a document docked beside it has full size.
     pub fn strip_height(&self) -> f32 {
+        let full = self.state.maximized.as_ref();
+        let full = full.filter(|tab| self.tree.contains_tab(tab));
+        let hidden = |leaf: &Leaf| {
+            let beside = full.is_some_and(|full| !leaf.tabs.contains(full));
+            leaf.tabs_hidden || beside
+        };
         match strip_leaf(&self.tree) {
-            Some(leaf) if leaf.tabs_hidden => 0.0,
+            Some(leaf) if hidden(leaf) => 0.0,
             _ => TAB_BAR_H,
         }
     }
@@ -475,6 +481,9 @@ impl CrustyDockLayout {
         let id = tab_id(&tab);
         redock_tab(&mut self.tree, id.as_str());
         self.tree.activate_tab(&id);
+        if self.is_behind_full_size(&id) {
+            self.state.maximized = None;
+        }
         self.state.focused_tab = Some(id);
     }
 
@@ -487,8 +496,37 @@ impl CrustyDockLayout {
     pub fn redock(&mut self, tab: String) {
         redock_tab(&mut self.tree, tab.as_str());
         if is_document_id(&tab) {
+            if self.is_behind_full_size(&tab) {
+                self.state.maximized = None;
+            }
             self.state.focused_tab = Some(tab);
         }
+    }
+
+    /// Give the leaf of `document` the whole dock, or bring the other panels
+    /// back. It gets the focus: keys must not act on a panel nobody can see.
+    pub fn toggle_full_size(&mut self, document: Option<&str>) {
+        if self.state.maximized.take().is_some() {
+            return;
+        }
+        let open = |tab: &&str| is_document_id(tab) && self.tree.contains_tab(tab);
+        let document = document.filter(open).map(str::to_string);
+        let Some(document) = document.or_else(|| self.active_document()) else {
+            return;
+        };
+        self.tree.activate_tab(&document);
+        self.state.focused_tab = Some(document.clone());
+        self.state.maximized = Some(document);
+    }
+
+    pub fn is_full_size(&self) -> bool {
+        self.state.maximized.is_some()
+    }
+
+    /// True for a tab whose panel gave its room to the one with full size.
+    fn is_behind_full_size(&self, tab: &str) -> bool {
+        let full = self.state.maximized.as_deref();
+        full.is_some_and(|full| !self.tree.share_leaf(full, tab))
     }
 
     /// Open a `Viewport(_)` tab in the document strip and focus it.
@@ -510,7 +548,8 @@ impl CrustyDockLayout {
 
     /// True when `tab` can be seen: in front, in a panel that is not hidden.
     pub fn is_tab_showing(&self, tab: &EditorTab) -> bool {
-        self.tree.is_tab_showing(&tab_id(tab))
+        let id = tab_id(tab);
+        self.tree.is_tab_showing(&id) && !self.is_behind_full_size(&id)
     }
 
     /// What a panel's button does: show the panel when it cannot be seen, and
@@ -537,16 +576,18 @@ impl CrustyDockLayout {
     }
 
     pub fn is_bottom_panel_showing(&self) -> bool {
-        bottom_leaf(&self.tree).is_some_and(|leaf| !leaf.collapsed)
+        !self.is_full_size() && bottom_leaf(&self.tree).is_some_and(|leaf| !leaf.collapsed)
     }
 
     /// Hide the bottom panel, or show it. When there is none, its tabs open
     /// along the bottom of the window.
     pub fn toggle_bottom_panel(&mut self) {
+        // It is out of sight at full size, whatever its own state is.
+        let was_full_size = self.state.maximized.take().is_some();
         let Some(leaf) = bottom_leaf_mut(&mut self.tree) else {
             return split_off_bottom(&mut self.tree, bottom_panel());
         };
-        leaf.collapsed = !leaf.collapsed;
+        leaf.collapsed = !leaf.collapsed && !was_full_size;
         // Keys must not act on a panel nobody can see.
         if leaf.collapsed {
             let hidden = |tab: &String| leaf.tabs.contains(tab);
@@ -1365,6 +1406,62 @@ mod tests {
 
         layout.toggle_bottom_panel();
         assert_eq!(ron_of(&layout.tree), shown);
+    }
+
+    #[test]
+    fn at_full_size_any_other_panel_brings_the_layout_back() {
+        let mut layout = CrustyDockLayout::new();
+        layout.state.focused_tab = Some("assets".to_string());
+        layout.toggle_full_size(None);
+        assert!(layout.is_full_size());
+        assert_eq!(layout.focused_viewport_id(), Some(SceneId(0)));
+        assert!(!layout.is_bottom_panel_showing());
+        assert!(!layout.is_tab_showing(&EditorTab::Hierarchy));
+        assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+
+        layout.open_tab(EditorTab::Viewport(SceneId(1)));
+        assert!(layout.is_full_size(), "a document joins the full one");
+        layout.open_tab(EditorTab::Inspector);
+        assert!(!layout.is_full_size());
+        assert!(layout.is_tab_showing(&EditorTab::Hierarchy));
+
+        layout.toggle_full_size(None);
+        layout.toggle_bottom_panel();
+        assert!(!layout.is_full_size());
+        assert!(layout.is_bottom_panel_showing(), "it shows, not hides");
+    }
+
+    /// Of two documents side by side, the one that was asked for.
+    #[test]
+    fn full_size_goes_to_the_named_document() {
+        let mut layout = CrustyDockLayout::new();
+        layout.tree = DockNode::split_h(
+            0.5,
+            DockNode::leaf("viewport:0"),
+            DockNode::tabs(["inspector".to_string(), "viewport:1".to_string()]),
+        );
+        layout.toggle_full_size(Some("viewport:1"));
+        assert!(layout.is_tab_showing(&EditorTab::Viewport(SceneId(1))));
+        assert!(!layout.is_tab_showing(&EditorTab::Viewport(SceneId(0))));
+        assert_eq!(layout.focused_viewport_id(), Some(SceneId(1)));
+    }
+
+    /// The row of document tabs goes with the leaf it belongs to, and comes
+    /// back with a document that comes back.
+    #[test]
+    fn the_tab_row_is_hidden_beside_a_document_with_full_size() {
+        let mut layout = CrustyDockLayout::new();
+        let beside = DockNode::leaf("viewport:1");
+        layout.tree = DockNode::split_h(0.5, layout.tree, beside);
+        layout.settle();
+        layout.toggle_full_size(Some("viewport:0"));
+        assert_eq!(layout.strip_height(), TAB_BAR_H);
+        layout.toggle_full_size(None);
+        layout.toggle_full_size(Some("viewport:1"));
+        assert_eq!(layout.strip_height(), 0.0);
+        layout.redock("viewport:2".into());
+        assert!(!layout.is_full_size());
+        assert_eq!(layout.strip_height(), TAB_BAR_H);
     }
 
     #[test]
