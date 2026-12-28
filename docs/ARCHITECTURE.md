@@ -759,8 +759,9 @@ the very packet it is building. Both indices derive from the one packet counter
     once per frame.
 - **The way back** is the `RenderEvent` channel, owned data too: the ids of new
   textures, errors, and in the editor the pixels of the viewport for the scene that
-  `FramePacket::viewport_picture` names. A worker of the thumbnail cache writes them to
-  `.thumbnails/` (`scene_pictures.rs`).
+  `FramePacket::viewport_picture` names. For those the render thread waits until the GPU
+  has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
+  them to `.thumbnails/` (`scene_pictures.rs`).
 - **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
   a mesh, the render thread copies it in a submission of its own before the
   next frame it submits. In the store and not in a packet, so a dropped packet
