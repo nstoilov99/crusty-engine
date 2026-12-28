@@ -30,6 +30,8 @@ layout(std430, set = FRAME_SET, binding = SKY_VIEW_BINDING) SKY_ACCESS buffer Sk
 } sky_view;
 
 const float SKY_PI = 3.14159265359;
+// In radians, seen from the ground.
+const float SUN_RADIUS = 0.0047;
 
 // The horizontal part of a direction, with unit length. Any for one that has none.
 vec2 sky_side(vec3 towards) {
@@ -60,6 +62,6 @@ vec3 sky(vec3 towards) {
 vec3 sun_disc(vec3 towards) {
     // As good as the angle for one this small, where a cosine has few digits left.
     float away = distance(towards, sky_frame.to_sun);
-    float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(0.0044, 0.0050, away);
+    float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(SUN_RADIUS - 0.0003, SUN_RADIUS + 0.0003, away);
     return sky_frame.disc * share;
 }

@@ -27,7 +27,6 @@ const float HAZE_HEIGHT = 1.2;
 const float OZONE_MIDDLE = 25.0;
 const float OZONE_REACH = 15.0;
 const float HAZE_AHEAD = 0.8;
-const float SUN_RADIUS = 0.0047;
 const int STEPS = 32;
 
 #define TABLE(NAME, VALUES, SIZE)                                                            \

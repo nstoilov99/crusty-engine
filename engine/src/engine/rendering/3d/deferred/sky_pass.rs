@@ -112,3 +112,17 @@ impl SkyPass {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::GROUP;
+
+    /// With larger groups the dispatch would write past the end of the view.
+    #[test]
+    fn the_shader_has_the_same_groups() {
+        let glsl = include_str!("../../shaders/deferred/sky_view.comp");
+        let [x, y] = GROUP;
+        let line = format!("layout(local_size_x = {x}, local_size_y = {y}) in;");
+        assert!(glsl.contains(&line), "{line}");
+    }
+}
