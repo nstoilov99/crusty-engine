@@ -712,14 +712,14 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 
 **Scope:**
 - First [the identity contract](M5-WORLD-IDENTITY-CONTRACT.md): that zones name a player by
-  `character_id` (§ 1.3), `realm_id` in every key (§ 2.1), who makes an account (§ 4.2) and
-  `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a handoff gives the
-  player a new `entity_id` under the new zone's `realm_id`, while `generation` and `epoch` go on
-  and count for the character. What M5 calls "zone change" becomes "cell change", because it
-  stays within one database, and "zone subscription" in § 3 becomes "near-ring subscription".
-  `CONTEXT.md` gets **Zone**, and says that **Realm** there has nothing to do with `realm_id`.
+  `character_id` (§ 1.3), `realm_id` becomes `zone_id` and is in every key (§ 2.1), who makes an
+  account (§ 4.2) and `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a
+  handoff gives the player a new `entity_id` under the new zone's `zone_id`, while `generation`
+  and `epoch` go on and count for the character. What M5 calls "zone change" becomes "cell
+  change", because it stays within one database, and "zone subscription" in § 3 becomes "near-ring
+  subscription". `CONTEXT.md` gets **Zone**, **Margin** and **Near ring**.
 - A public table `zone`, written only by the owner and the same in every database: number,
-  database and its identity, cells, spawn point and neighbours. `realm_id` is the zone's number. A
+  database and its identity, cells, spawn point and neighbours. `zone_id` is that number. A
   row of its own says which one this database is. A reducer meant for a neighbour accepts
   only a sender from this table.
 - A public table `border`, written only by the module, with a row for each neighbour: whether the
@@ -743,7 +743,7 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 - Live tests: a player in each of four zones, with the same identity rules as in one; looking into a
   zone makes no account; a client that calls a reducer for neighbours is refused.
 - A login from before this task is still used after it.
-- A zone of four holds exactly its cells and their ring.
+- A zone of four holds exactly its cells and their margin.
 - After `kill -9` and a start with `host --zones`, all four zones tick without a client.
 - With one zone, the live tests and uniform-250 are unchanged.
 
@@ -789,14 +789,14 @@ two sides, by script.
 **Goal:** no crash and no publish loses a player or doubles one.
 
 **Scope:**
-- `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`,
-  by decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp, mana, global
-  and other cooldowns, `epoch`, the last applied input, and how many times the player was handed
-  over. It travels as one value with a version, so that a later field (an inventory) does not
-  change the outbox table. A cast ends with the handoff. The dead are not handed over.
+- `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`, by
+  decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp,
+  mana, global and other cooldowns, `epoch`, the last applied input, and how many times the player
+  was handed over. It travels as one value with a version, so that a later field (an inventory)
+  does not change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into another zone is a handoff too. That is how bots get to their zones.
-- `transit` and `moved_to` are public, and a client subscribes to its own rows, as with `own_player`.
-  So the transfer id is no secret, and knowing it allows nothing.
+- `transit` and `moved_to` are public, and a client subscribes to its own rows, as with
+  `own_player`. So the transfer id is no secret, and knowing it allows nothing.
 - `take_over` needs the transfer id and the `epoch`, and works once, only for the login that the
   transfer is for. Whoever logged in since then keeps the player.
 - The wall of decision 3 in the shared movement code, on the server.

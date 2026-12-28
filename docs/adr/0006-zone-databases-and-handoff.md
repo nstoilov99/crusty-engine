@@ -34,12 +34,13 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    long that takes. The new zone refuses anybody whose player or `transit` row it still has. A
    result or an answer acts on its own transfer only.
 3. **A border closes when the neighbour is full or silent.** The new zone refuses a handoff older
-   than 2 s, so a player is never moved long after the fact. Each second a zone tells its
-   neighbours how many players it has, through an outbox of its own so that handoffs do not hold
-   it up, and unless its last such call still waits. If the last one that was answered was sent
-   more than 2 s ago, the border is closed. A closed border is a wall 3 m outside, a metre before
-   the line where players are handed over: the `border` table shows it, and the shared movement
-   code stops the player there on both sides. No handoff starts across a closed border. Whoever is
+   than 2 s, so a player is never moved long after the fact. Each second a zone tells each
+   neighbour how many players it has and which of its transfers to that neighbour is the oldest
+   still open. This goes through an outbox of its own, so that handoffs do not hold it up, and
+   only when the last such call has been answered. If the last one that was answered was sent more
+   than 2 s ago, the border is closed. A closed border is a wall 3 m outside, a metre before the
+   line where players are handed over: the `border` table shows it, and the shared movement code
+   stops the player there on both sides. No handoff starts across a closed border. Whoever is
    already beyond the wall is not pulled back, but gets no further than the line of the handoff.
    After a rollback at an open border the player walks on and is not offered again for 1 s.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. Its
@@ -48,10 +49,10 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
    new zone does not step the player before that. A player whose client does not come within 2 s
    is offline. After a rollback the old zone takes the player back in the same way.
 5. **A border has 4 m of play:** a player is handed over that far outside, so walking along it
-   does not bounce. A zone therefore has the collision of its own cells and of one ring around
-   them, whose outer edge is always a wall. People of two zones stand in the same strip, so the
-   client asks each zone for **all cells of its ring that the zone has collision for**, not only
-   for those it owns.
+   does not bounce. A zone therefore has the collision of its own cells and of a **margin** of one
+   cell around them, whose outer edge is always a wall. People of two zones stand in the same
+   strip, so the client asks each zone for all cells of its **near ring** (3 × 3) that lie in the
+   zone's cells or margin, not only for those it owns.
 6. **The zone that a player left remembers where they went** (`moved_to`), written with the
    committed result and deleted only when the player comes back. A client that starts asks the
    zone it was in last, or the one with the world's spawn point, and follows. Only the zone with
@@ -77,7 +78,7 @@ again if the reducer for it fails; and 80 calls a second is far too few to copy 
 ## Consequences
 
 - All zones have to run on one SpacetimeDB server or cluster.
-- `realm_id` in the identity contract is the zone's number. A player keeps `character_id`,
+- `realm_id` in the identity contract becomes `zone_id`, the zone's number. A player keeps `character_id`,
   `generation` and `epoch` in every zone and gets a new `entity_id` in each.
 - A world of one zone works as before, without a neighbour and without handoffs.
 - What a player can notice is listed as *the price* in decisions 7 and 9.
