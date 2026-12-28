@@ -92,6 +92,30 @@ compiler: it is not for running.
 | Script functions in graphs | `script_nodes` in `engine/src/engine/plugins/graph_scripting.rs`; a graph emits `Effect::CallScript` |
 | `[Shared]` and `[Server]` functions | `server/game_module/build.rs` writes them into the module, if that is built with its own `claw` feature; `scripts/Door.claw` becomes `claw_Door` there |
 
+### Eight at a time
+
+A script that calculates a lot runs for eight entities at once, with the
+vector instructions every x86-64 processor has. Nobody has to ask for it, and
+the results are the same to the last bit.
+
+- `crates/claw/src/blocks.rs` writes `Update` a second time, on the types in
+  `rt_blocks.rs`. The loop over single entities stays, and runs whatever does
+  not fit: the last few, new ones, entities whose fields do not lie in a row.
+- An `if` runs both its sides, and each entity keeps what is meant for it. A
+  loop needs the same number of turns for all eight.
+- When the eight do not stay together, or one of them fails or prints, the
+  block is dropped and they run one by one. A block works on copies, so nothing
+  has happened yet. If that keeps happening, it is hardly tried any more.
+- Not in a block: `Self` and everything about other entities, text, functions
+  that call themselves. If `Update` always does one of those, or has too little
+  to calculate, there is no second version. Of the scripts below only `Orbit`
+  has one.
+- `cargo test -p claw` compares both ways on made-up worlds, with failures,
+  stopped rows and rows of other scripts in between.
+
+This is also why `Min`, `Max` and `Clamp` are not Rust's: of 0.0 and -0.0 those
+may give either one, and the two versions differed.
+
 A worker thread looks at `content/scripts` every 30 ms. A script that
 compiles replaces the one before it between two frames. A field that still
 has its old default takes the new one; every other field keeps its value.

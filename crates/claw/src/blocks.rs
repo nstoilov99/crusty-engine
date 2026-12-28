@@ -1,0 +1,640 @@
+//! `Update` once more, for a block of entities at a time.
+//!
+//! The file has been checked, so nothing here reports a mistake. Whatever
+//! cannot run in a block is `None`: a whole script then only has its loop over
+//! single entities, a branch gives up on the block when an entity takes it.
+//! Giving up is always right. A block works on copies, and the loop starts
+//! again from the values in the world.
+//!
+//! In the output `m` is the mask: which of the entities get here. An `if` runs
+//! both its sides, each with its part of the mask. A loop has one mask for all
+//! its turns, so it gives up when its entities do not leave it together.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write;
+
+use crate::check::{axis_of, Ty};
+use crate::syntax::*;
+
+/// What a float has to be worth, in additions, to be collected from eight
+/// entities or handed back to them. Measured: scripts that do less were up to
+/// 40% slower in blocks, those that do more were faster.
+const MOVING: u32 = 2;
+
+/// Masks within masks, at most. `if (…) return;` opens one for all that comes
+/// after it, so a long list of those would nest without end.
+const DEEPEST: u32 = 30;
+
+type Typed = (String, Ty);
+
+/// Where a statement stands, which decides how `return` and `continue` leave.
+#[derive(Clone, Copy, PartialEq)]
+enum Tail {
+    /// Something comes after it.
+    No,
+    /// Nothing comes after it in the function.
+    Function,
+    /// Nothing comes after it in this turn of the loop.
+    Turn,
+}
+
+/// What belongs to the function being written.
+#[derive(Default)]
+struct Frame {
+    out: String,
+    /// Type, and the `depth` it was made at.
+    scopes: Vec<HashMap<String, (Ty, u32)>>,
+    /// How many masks deep. One made at this depth is only there for entities
+    /// that are here, so it can be changed without asking who they are.
+    depth: u32,
+    loops: Vec<u32>,
+    ret: Option<Ty>,
+    cost: u32,
+}
+
+struct Gen<'a> {
+    fields: HashMap<&'a str, Ty>,
+    /// With whether it is a method.
+    functions: HashMap<&'a str, (&'a Function, bool)>,
+    /// What one call costs, or `None`: not in a block, or not finished yet,
+    /// which is how a function that calls itself is found.
+    costs: HashMap<&'a str, Option<u32>>,
+    /// Fields that appear, and whether they change.
+    used: BTreeMap<&'a str, bool>,
+    methods: String,
+    free: String,
+    labels: u32,
+    frame: Frame,
+}
+
+/// The module `blocks` of a script whose `Update` is worth it.
+pub fn generate(file: &File) -> Option<String> {
+    // `rt_blocks.rs` is written for it. The library is for this machine.
+    if !cfg!(target_arch = "x86_64") {
+        return None;
+    }
+    let c = file.component.as_ref()?;
+    let fields = c.fields.iter();
+    let methods = c.methods.iter().map(|f| (f.name.as_str(), (f, true)));
+    let functions = file.functions.iter().map(|f| (f.name.as_str(), (f, false)));
+    let mut g = Gen {
+        fields: fields
+            .filter_map(|f| Some((f.name.as_str(), ty(&f.ty)?)))
+            .collect(),
+        functions: methods.chain(functions).collect(),
+        costs: HashMap::new(),
+        used: BTreeMap::new(),
+        methods: String::new(),
+        free: String::new(),
+        labels: 0,
+        frame: Frame::default(),
+    };
+    let work = g.function("Update")?;
+
+    let (mut decl, mut load, mut store) = (String::new(), String::new(), String::new());
+    // The position goes there and back.
+    let mut floats = 6;
+    for (name, changes) in &g.used {
+        let size = if g.fields[name] == Ty::Vec3 { 3 } else { 1 };
+        floats += if *changes { 2 * size } else { size };
+        let ty = lanes(g.fields[name]);
+        let _ = writeln!(decl, "f_{name}: {ty},");
+        let _ = writeln!(load, "f_{name}: {ty}::gather(|j| (*s.add(j)).f_{name}),");
+        if *changes {
+            let _ = writeln!(store, "(*s.add(j)).f_{name} = self.f_{name}.lane(j);");
+        }
+    }
+    if work < MOVING * floats {
+        return None;
+    }
+    let Gen { methods, free, .. } = g;
+    Some(format!(
+        r#"
+mod blocks {{
+use super::*;
+use super::rt_blocks::*;
+pub struct Block {{
+position: Vec3s,
+pub moved: Bools,
+{decl}}}
+impl Block {{
+#[inline(always)]
+pub unsafe fn load(b: &Batch, i: usize, s: *const State) -> Self {{ Self {{
+position: Vec3s::gather(|j| *position(b, i + j)),
+moved: Bools::of(false),
+{load}}} }}
+#[inline(always)]
+pub unsafe fn store(&self, b: &Batch, i: usize, s: *mut State) {{
+if self.moved.any() {{
+for j in 0..LANES {{ *position(b, i + j) = self.position.lane(j); }}
+}}
+for j in 0..LANES {{
+{store}}}
+}}
+{methods}}}
+{free}}}
+"#
+    ))
+}
+
+/// `None` for what no block can hold.
+fn ty(t: &TypeRef) -> Option<Ty> {
+    Some(match t.name.as_str() {
+        "float" => Ty::Float,
+        "int" => Ty::Int,
+        "bool" => Ty::Bool,
+        "Vec3" => Ty::Vec3,
+        "void" => Ty::Void,
+        _ => return None,
+    })
+}
+
+fn lanes(ty: Ty) -> &'static str {
+    match ty {
+        Ty::Float => "Floats",
+        Ty::Int => "Ints",
+        Ty::Bool => "Bools",
+        Ty::Vec3 => "Vec3s",
+        _ => "()",
+    }
+}
+
+fn convert((code, from): Typed, to: Ty) -> String {
+    if (from, to) == (Ty::Int, Ty::Float) {
+        format!("{code}.to_floats()")
+    } else {
+        code
+    }
+}
+
+/// Whether nobody gets past it.
+fn ends(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::Block(b) => b.iter().any(ends),
+        StmtKind::If(_, then, Some(other)) => ends(then) && ends(other),
+        _ => false,
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Writes it if that has not been done, and says what a call costs.
+    fn function(&mut self, name: &str) -> Option<u32> {
+        if let Some(cost) = self.costs.get(name) {
+            return *cost;
+        }
+        let (&name, &(f, method)) = self.functions.get_key_value(name)?;
+        self.costs.insert(name, None);
+        let ret = ty(&f.ret)?;
+        let (mut params, mut scope) = (String::new(), HashMap::new());
+        for (t, name) in &f.params {
+            let ty = ty(t)?;
+            let _ = write!(params, ", mut l_{name}: {}", lanes(ty));
+            scope.insert(name.clone(), (ty, 0));
+        }
+        let frame = Frame {
+            scopes: vec![scope],
+            ret: Some(ret),
+            ..Frame::default()
+        };
+        let outer = std::mem::replace(&mut self.frame, frame);
+        let body = self.block(&f.body, Tail::Function);
+        let Frame { out, cost, .. } = std::mem::replace(&mut self.frame, outer);
+        body?;
+        let ty = lanes(ret);
+        let (zero, result) = match ret {
+            Ty::Void => (String::new(), "()"),
+            Ty::Vec3 => ("let mut ret = Vec3s::of(Vec3::default());\n".into(), "ret"),
+            _ => (
+                format!("let mut ret = {ty}::of(Default::default());\n"),
+                "ret",
+            ),
+        };
+        let (into, kind, this) = if method {
+            (&mut self.methods, 'm', "&mut self, ")
+        } else {
+            (&mut self.free, 'f', "")
+        };
+        let _ = write!(
+            into,
+            "#[inline]\npub fn {kind}_{name}({this}m: Bools{params}) -> Option<{ty}> {{\n\
+             let whole = m;\n{zero}{out}Some({result})\n}}\n"
+        );
+        self.costs.insert(name, Some(cost));
+        Some(cost)
+    }
+
+    // --- statements --------------------------------------------------------
+
+    fn line(&mut self, code: impl AsRef<str>) {
+        self.frame.out.push_str(code.as_ref());
+        self.frame.out.push('\n');
+    }
+
+    /// Gives up unless everyone in `mask` is here.
+    fn together(&mut self, mask: &str) {
+        self.line(format!("if ({mask} & !m).any() {{ return None; }}"));
+    }
+
+    fn block(&mut self, body: &[Stmt], tail: Tail) -> Option<()> {
+        self.frame.scopes.push(HashMap::new());
+        for (i, s) in body.iter().enumerate() {
+            let rest = &body[i + 1..];
+            // `if (done) return;` and more after it: that is for the others.
+            if let StmtKind::If(cond, then, other) = &s.kind {
+                if ends(then) && !rest.is_empty() {
+                    self.branch(cond, then, other.as_deref(), rest, tail)?;
+                    break;
+                }
+            }
+            let ends = ends(s);
+            let last = ends || rest.is_empty();
+            self.stmt(s, if last { tail } else { Tail::No })?;
+            if ends {
+                break;
+            }
+        }
+        self.frame.scopes.pop();
+        Some(())
+    }
+
+    fn nested(&mut self, s: &Stmt, tail: Tail) -> Option<()> {
+        match &s.kind {
+            StmtKind::Block(b) => self.block(b, tail),
+            _ => self.block(std::slice::from_ref(s), tail),
+        }
+    }
+
+    /// Writes one side of an `if`. If it cannot be done in a block, that is
+    /// found out by the first entity that goes there: `false`.
+    fn side(&mut self, mask: &str, body: impl FnOnce(&mut Self) -> Option<()>) -> bool {
+        self.line(format!("{{ let m = m & {mask}; if m.any() {{"));
+        let f = &mut self.frame;
+        f.depth += 1;
+        let (out, scopes, loops) = (f.out.len(), f.scopes.len(), f.loops.len());
+        let cost = std::mem::take(&mut f.cost);
+        let works = f.depth <= DEEPEST && body(self).is_some();
+        let f = &mut self.frame;
+        f.depth -= 1;
+        // A block does both sides, an entity on its own only one.
+        f.cost = cost.saturating_add(f.cost / 2);
+        if !works {
+            f.out.truncate(out);
+            f.scopes.truncate(scopes);
+            f.loops.truncate(loops);
+            f.out.push_str("return None;\n");
+        }
+        self.line("} }");
+        works
+    }
+
+    /// An `if`, and what comes after it if `then` does not get there.
+    fn branch(
+        &mut self,
+        cond: &Expr,
+        then: &Stmt,
+        other: Option<&Stmt>,
+        rest: &[Stmt],
+        tail: Tail,
+    ) -> Option<()> {
+        let (cond, _) = self.expr(cond)?;
+        self.line(format!("{{ let c = {cond};"));
+        let first = self.side("c", |g| g.nested(then, tail));
+        let mut second = true;
+        if other.is_some() || !rest.is_empty() {
+            second = self.side("!c", |g| {
+                if let Some(o) = other {
+                    let last = rest.is_empty() || ends(o);
+                    g.nested(o, if last { tail } else { Tail::No })?;
+                    if last {
+                        return Some(());
+                    }
+                }
+                g.block(rest, tail)
+            });
+        }
+        self.line("}");
+        (first || second).then_some(())
+    }
+
+    fn stmt(&mut self, s: &Stmt, tail: Tail) -> Option<()> {
+        match &s.kind {
+            StmtKind::Block(b) => {
+                self.line("{");
+                self.block(b, tail)?;
+                self.line("}");
+            }
+            StmtKind::Let(t, name, value) => {
+                let value = self.expr(value)?;
+                let ty = match t {
+                    Some(t) => ty(t)?,
+                    None => value.1,
+                };
+                let value = convert(value, ty);
+                self.line(format!("let mut l_{name}: {} = {value};", lanes(ty)));
+                let depth = self.frame.depth;
+                let scope = self.frame.scopes.last_mut()?;
+                scope.insert(name.clone(), (ty, depth));
+            }
+            StmtKind::Assign(target, op, value) => {
+                let (place, ty, everyone) = self.place(target)?;
+                let before = if op.is_empty() {
+                    String::new()
+                } else {
+                    format!("let a = {}; ", self.expr(target)?.0)
+                };
+                let (code, from) = self.expr(value)?;
+                let v = ("v".to_string(), from);
+                let new = if op.is_empty() {
+                    v
+                } else {
+                    self.binary(op, ("a".into(), ty), v)?
+                };
+                let new = convert(new, ty);
+                let new = if everyone {
+                    new
+                } else {
+                    format!("{}::pick(m, {new}, {place})", lanes(ty))
+                };
+                self.line(format!("{{ {before}let v = {code}; {place} = {new}; }}"));
+                if place.starts_with("self.position") {
+                    self.line("self.moved = self.moved | m;");
+                }
+            }
+            StmtKind::Expr(e) => {
+                let (code, _) = self.expr(e)?;
+                self.line(format!("{code};"));
+            }
+            StmtKind::If(cond, then, other) => {
+                self.branch(cond, then, other.as_deref(), &[], tail)?;
+            }
+            StmtKind::While(cond, body, step) => {
+                self.labels += 1;
+                let turn = self.labels;
+                let outside = std::mem::take(&mut self.frame.cost);
+                self.line(format!("let turn{turn} = m;\n'l{turn}: loop {{"));
+                let (cond, _) = self.expr(cond)?;
+                self.line(format!(
+                    "let c = m & {cond};\nif !c.any() {{ break 'l{turn}; }}"
+                ));
+                self.line("if (m & !c).any() { return None; }");
+                self.line(format!("'b{turn}: {{"));
+                self.frame.loops.push(turn);
+                self.nested(body, Tail::Turn)?;
+                self.frame.loops.pop();
+                self.line("}");
+                if let Some(s) = step {
+                    self.nested(s, Tail::No)?;
+                }
+                self.line("}");
+                self.frame.cost = outside.saturating_add(self.frame.cost.saturating_mul(8));
+            }
+            StmtKind::Return(value) => {
+                let value = match value {
+                    Some(e) => {
+                        let v = self.expr(e)?;
+                        convert(v, self.frame.ret?)
+                    }
+                    None => "()".into(),
+                };
+                if tail != Tail::Function {
+                    self.together("whole");
+                    self.line(format!("return Some({value});"));
+                } else if value != "()" {
+                    let ty = lanes(self.frame.ret?);
+                    self.line(format!("ret = {ty}::pick(m, {value}, ret);"));
+                }
+            }
+            StmtKind::Break => {
+                let turn = *self.frame.loops.last()?;
+                self.together(&format!("turn{turn}"));
+                self.line(format!("break 'l{turn};"));
+            }
+            StmtKind::Continue if tail == Tail::Turn => {}
+            StmtKind::Continue => {
+                let turn = *self.frame.loops.last()?;
+                self.together(&format!("turn{turn}"));
+                self.line(format!("break 'b{turn};"));
+            }
+        }
+        Some(())
+    }
+
+    /// Something that can stand left of `=`, and whether everyone who has it
+    /// is here.
+    fn place(&mut self, e: &Expr) -> Option<(String, Ty, bool)> {
+        match &e.kind {
+            ExprKind::Name(n) => {
+                if let Some((ty, depth)) = self.local(n) {
+                    return Some((format!("l_{n}"), ty, depth == self.frame.depth));
+                }
+                if let Some((&name, &ty)) = self.fields.get_key_value(n.as_str()) {
+                    self.used.insert(name, true);
+                    return Some((format!("self.f_{n}"), ty, false));
+                }
+                (n == "Position").then(|| ("self.position".into(), Ty::Vec3, false))
+            }
+            ExprKind::Member(of, axis) => {
+                let (place, ty, everyone) = self.place(of)?;
+                let axis = axis_of(axis, ty, e.line).ok()?;
+                Some((format!("{place}.{axis}"), Ty::Float, everyone))
+            }
+            _ => None,
+        }
+    }
+
+    // --- expressions -------------------------------------------------------
+
+    fn local(&self, name: &str) -> Option<(Ty, u32)> {
+        let scopes = self.frame.scopes.iter().rev();
+        scopes.into_iter().find_map(|s| s.get(name)).copied()
+    }
+
+    /// Notes work that a block does eight times at once.
+    fn work(&mut self, cost: u32) {
+        self.frame.cost = self.frame.cost.saturating_add(cost);
+    }
+
+    fn expr(&mut self, e: &Expr) -> Option<Typed> {
+        Some(match &e.kind {
+            ExprKind::Int(v) => (format!("Ints::of({v})"), Ty::Int),
+            ExprKind::Float(v) => (format!("Floats::of({v:?})"), Ty::Float),
+            ExprKind::Bool(v) => (format!("Bools::of({v})"), Ty::Bool),
+            ExprKind::None | ExprKind::Str(_) | ExprKind::Is(..) => return None,
+            ExprKind::Name(n) => {
+                if let Some((ty, _)) = self.local(n) {
+                    (format!("l_{n}"), ty)
+                } else if let Some((&name, &ty)) = self.fields.get_key_value(n.as_str()) {
+                    self.used.entry(name).or_insert(false);
+                    // A copy, so that a call after it can change the field.
+                    (format!("({{ self.f_{n} }})"), ty)
+                } else if n == "Position" {
+                    ("({ self.position })".into(), Ty::Vec3)
+                } else {
+                    return None;
+                }
+            }
+            ExprKind::Member(of, axis) => {
+                let (code, ty) = self.expr(of)?;
+                let axis = axis_of(axis, ty, e.line).ok()?;
+                (format!("{code}.{axis}"), Ty::Float)
+            }
+            ExprKind::Unary(op, v) => {
+                let (code, ty) = self.expr(v)?;
+                self.work(1);
+                match (*op, ty) {
+                    ("-", Ty::Int) => (format!("{code}.wrapping_neg()"), ty),
+                    ("-", _) => (format!("(-{code})"), ty),
+                    _ => (format!("(!{code})"), ty),
+                }
+            }
+            ExprKind::Cast(to, v) => {
+                let (code, ty) = self.expr(v)?;
+                self.work(1);
+                match (to.as_str(), ty) {
+                    ("int", Ty::Float) => (format!("{code}.to_ints()"), Ty::Int),
+                    ("int", _) => (code, Ty::Int),
+                    _ => (convert((code, ty), Ty::Float), Ty::Float),
+                }
+            }
+            ExprKind::Binary(op @ ("&&" | "||"), a, b) => {
+                let ((a, _), (b, _)) = (self.expr(a)?, self.expr(b)?);
+                self.work(1);
+                // The right side is only for those the left did not decide.
+                let (who, join) = if *op == "&&" { ("a", '&') } else { ("!a", '|') };
+                let code = format!(
+                    "({{ let a = {a}; let b = {{ let m = m & {who}; {b} }}; a {join} b }})"
+                );
+                (code, Ty::Bool)
+            }
+            ExprKind::Binary(op, a, b) => {
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                self.binary(op, a, b)?
+            }
+            ExprKind::Call(f, args) => return self.call(f, args),
+        })
+    }
+
+    fn binary(&mut self, op: &str, a: Typed, b: Typed) -> Option<Typed> {
+        use Ty::*;
+        let number = if (a.1, b.1) == (Int, Int) { Int } else { Float };
+        let wide = if Vec3 == a.1 || Vec3 == b.1 { 3 } else { 1 };
+        self.work(if matches!(op, "/" | "%") {
+            4 * wide
+        } else {
+            wide
+        });
+        let compared = match op {
+            "==" => "eq",
+            "!=" => "ne",
+            "<" => "lt",
+            ">" => "gt",
+            "<=" => "le",
+            ">=" => "ge",
+            _ => "",
+        };
+        if !compared.is_empty() {
+            let (a, b) = match a.1 {
+                Bool | Vec3 => (a.0, b.0),
+                _ => (convert(a, number), convert(b, number)),
+            };
+            return Some((format!("{a}.{compared}({b})"), Bool));
+        }
+        Some(match (a.1, b.1) {
+            (Vec3, Vec3) => (format!("({} {op} {})", a.0, b.0), Vec3),
+            (Vec3, _) => (format!("({} {op} {})", a.0, convert(b, Float)), Vec3),
+            (_, Vec3) => (
+                format!("({{ let k = {}; {} * k }})", convert(a, Float), b.0),
+                Vec3,
+            ),
+            _ if number == Int => {
+                let (a, b) = (a.0, b.0);
+                let code = match op {
+                    "+" => format!("{a}.wrapping_add({b})"),
+                    "-" => format!("{a}.wrapping_sub({b})"),
+                    "*" => format!("{a}.wrapping_mul({b})"),
+                    "/" => format!("{a}.div({b}, m)?"),
+                    "%" => format!("{a}.rem({b}, m)?"),
+                    _ => return None,
+                };
+                (code, Int)
+            }
+            _ => {
+                let (a, b) = (convert(a, Float), convert(b, Float));
+                (format!("({a} {op} {b})"), Float)
+            }
+        })
+    }
+
+    fn call(&mut self, f: &Expr, args: &[Expr]) -> Option<Typed> {
+        let name = match &f.kind {
+            ExprKind::Member(of, _) => {
+                let (code, _) = self.expr(of)?;
+                self.work(9);
+                return Some((format!("{code}.length()"), Ty::Float));
+            }
+            ExprKind::Name(n) => n.as_str(),
+            _ => return None,
+        };
+        let mut v = Vec::new();
+        for a in args {
+            v.push(self.expr(a)?);
+        }
+        if let Some(&(f, method)) = self.functions.get(name) {
+            let cost = self.function(name)?;
+            self.work(cost);
+            let (mut lets, mut names) = (String::new(), String::new());
+            for (i, (v, (t, _))) in v.into_iter().zip(&f.params).enumerate() {
+                let _ = write!(lets, "let a{i} = {}; ", convert(v, ty(t)?));
+                let _ = write!(names, ", a{i}");
+            }
+            let target = if method { "self.m" } else { "self::f" };
+            return Some((
+                format!("({{ {lets}{target}_{name}(m{names})? }})"),
+                ty(&f.ret)?,
+            ));
+        }
+        let number = if v.iter().all(|v| v.1 == Ty::Int) {
+            Ty::Int
+        } else {
+            Ty::Float
+        };
+        let mut next = {
+            let to = if matches!(name, "Min" | "Max" | "Clamp") {
+                number
+            } else {
+                Ty::Float
+            };
+            let mut v = v.into_iter();
+            move || {
+                let v = v.next()?;
+                Some(if name == "Abs" { v.0 } else { convert(v, to) })
+            }
+        };
+        self.work(match name {
+            "Sqrt" => 4,
+            // One entity after another, so nothing is gained.
+            "Sin" | "Cos" | "Vec3" => 0,
+            _ => 1,
+        });
+        Some(match name {
+            "Abs" if number == Ty::Int => (format!("{}.wrapping_abs()", next()?), Ty::Int),
+            "Sqrt" | "Sin" | "Cos" | "Floor" | "Abs" => {
+                let function = name.to_lowercase();
+                (format!("{}.{function}()", next()?), Ty::Float)
+            }
+            "Vec3" => (
+                format!("Vec3s::new({}, {}, {})", next()?, next()?, next()?),
+                Ty::Vec3,
+            ),
+            "Min" => (format!("{}.min({})", next()?, next()?), number),
+            "Max" => (format!("{}.max({})", next()?, next()?), number),
+            "Clamp" => (
+                format!("{}.max({}).min({})", next()?, next()?, next()?),
+                number,
+            ),
+            // Those that ask the engine something or tell it something.
+            _ => return None,
+        })
+    }
+}

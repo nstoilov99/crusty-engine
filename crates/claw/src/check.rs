@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::syntax::*;
-use crate::{Error, NodeFn, Script};
+use crate::{blocks, Error, NodeFn, Script};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
@@ -202,10 +202,16 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
     }
 
     g.realm = Realm::Client;
+    // Only for a script without mistakes, which this does not look for.
+    let blocks = g
+        .errors
+        .is_empty()
+        .then(|| blocks::generate(file))
+        .flatten();
     let body = file
         .component
         .as_ref()
-        .map(|c| g.component(c, &nodes))
+        .map(|c| g.component(c, &nodes, blocks.is_some()))
         .unwrap_or_default();
     if !g.errors.is_empty() {
         g.errors.sort_by_key(|e| e.line);
@@ -218,10 +224,17 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
                  non_camel_case_types, unused_assignments, clippy::all";
     let core = include_str!("rt_core.rs");
     let helpers = include_str!("rt_helpers.rs");
+    let blocks = blocks.map_or(String::new(), |code| {
+        let source = include_str!("rt_blocks.rs");
+        format!(
+            "mod rt_blocks {{\nuse super::rt_core::*;\nuse super::rt_host::*;\n\
+             use super::rt_script::everybody;\n{source}}}\n{code}"
+        )
+    });
     let client = format!(
         "#![allow({allow})]\nmod rt_core {{\n{core}\n{helpers}}}\n\
          mod rt_host {{\n{}\n}}\n\
-         mod rt_script {{\nuse super::rt_core::*;\nuse super::rt_host::*;\n{}\n}}\n\
+         mod rt_script {{\nuse super::rt_core::*;\nuse super::rt_host::*;\n{}\n}}\n{blocks}\
          use rt_core::*;\nuse rt_host::*;\nuse rt_script::*;\n\n{client_fns}{body}",
         include_str!("rt_host.rs"),
         include_str!("rt_script.rs"),
@@ -444,7 +457,7 @@ impl<'a> Gen<'a> {
         )
     }
 
-    fn component(&mut self, c: &Component, nodes: &[NodeFn]) -> String {
+    fn component(&mut self, c: &Component, nodes: &[NodeFn], blocks: bool) -> String {
         // Defaults see no fields and no engine: they run before either exists.
         let (mut decl, mut init, mut info) = (String::new(), String::new(), String::new());
         for f in &c.fields {
@@ -492,6 +505,12 @@ impl<'a> Gen<'a> {
             "(*s).m_Update(cx, b.dt);"
         } else {
             ""
+        };
+        // The loop over the rows, and what ends a turn of it.
+        let (each, next) = if blocks {
+            (BLOCKS, "i += 1;")
+        } else {
+            ("for i in 0..b.len {", "")
         };
         let (mut names, mut arms) = (String::new(), String::new());
         for (i, n) in nodes.iter().enumerate() {
@@ -543,7 +562,7 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
         let (mut next, mut s) = (started(0), b.states as *mut State);
         let mut last = NOBODY;
         let mut movers = 0;
-        for i in 0..b.len {{
+        {each}
             let mut moved = false;
             let cx = Cx::of(b, i, &mut moved, &mut last);
             let row = cx.row;
@@ -570,6 +589,7 @@ unsafe extern "C" fn update(b: *const Batch) -> usize {{
                 everybody(b, i);
             }}
             movers += moved as usize;
+            {next}
         }}
         (b.len, movers)
     }}));
@@ -1119,9 +1139,15 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 while !v.is_empty() {
                     args.push(take(&mut v, ty)?);
                 }
-                let code = match name {
+                let code = match (name, ty) {
+                    ("Clamp", Ty::Float) => {
+                        format!("min(max({}, {}), {})", args[0], args[1], args[2])
+                    }
                     // Not Rust's `clamp`, which panics when low is above high.
-                    "Clamp" => format!("{}.max({}).min({})", args[0], args[1], args[2]),
+                    ("Clamp", _) => format!("{}.max({}).min({})", args[0], args[1], args[2]),
+                    (_, Ty::Float) => {
+                        format!("{}({}, {})", name.to_lowercase(), args[0], args[1])
+                    }
                     _ => format!("{}.{}({})", args[0], name.to_lowercase(), args[1]),
                 };
                 (code, ty)
@@ -1145,6 +1171,45 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
     }
 }
 
+/// The loop of a script that also runs in blocks: a block if one can start
+/// here, the row on its own otherwise.
+///
+/// Entities that never go together should not pay for trying it. After a block
+/// that gave up the next is some rows away, and further each time. After a call
+/// in which none worked, the next calls do not try.
+const BLOCKS: &str = "\
+use rt_blocks::{Bools, Floats, Lanes, LANES};
+        use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        static PAUSE: AtomicU32 = AtomicU32::new(0);
+        let pause = PAUSE.load(Relaxed);
+        let (mut i, mut try_at, mut wait, mut works) = (0, 0, LANES, false);
+        if pause > 0 {
+            PAUSE.store(pause - 1, Relaxed);
+            try_at = b.len;
+        }
+        while i < b.len {
+            if i >= try_at && rt_blocks::in_a_row(b, i, next) {
+                let mut block = blocks::Block::load(b, i, s);
+                if block.m_Update(Bools::of(true), Floats::of(b.dt)).is_some() {
+                    block.store(b, i, s);
+                    movers = rt_blocks::block_moved(b, i, movers, block.moved);
+                    next = next.wrapping_add(LANES as u64 * Row::NEXT_SLOT);
+                    s = s.wrapping_add(LANES);
+                    i += LANES;
+                    wait = LANES;
+                    if !works {
+                        works = true;
+                        PAUSE.store(0, Relaxed);
+                    }
+                    continue;
+                }
+                if !works {
+                    PAUSE.store(15, Relaxed);
+                }
+                try_at = i + wait;
+                wait *= 4;
+            }";
+
 /// Function names that Rust would refuse, where the server calls them.
 const RUST_WORDS: [&str; 43] = [
     "as", "async", "await", "const", "crate", "dyn", "enum", "extern", "fn", "impl", "in", "let",
@@ -1164,7 +1229,7 @@ fn count(name: &str, wanted: usize, given: usize, line: u32) -> Res<()> {
     )
 }
 
-fn axis_of(name: &str, ty: Ty, line: u32) -> Res<&'static str> {
+pub(crate) fn axis_of(name: &str, ty: Ty, line: u32) -> Res<&'static str> {
     match (ty, name) {
         (Ty::Vec3, "X") => Ok("x"),
         (Ty::Vec3, "Y") => Ok("y"),

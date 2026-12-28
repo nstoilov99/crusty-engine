@@ -1,0 +1,459 @@
+// Values of several entities side by side, only ever compiled as generated
+// code, for x86-64. The common operations name their vector instruction. Left
+// to `rustc` they became one in some scripts and not in others.
+
+use core::arch::x86_64::*;
+
+/// How many entities one block calculates at once.
+pub const LANES: usize = 8;
+
+/// What a type of the language is in a block.
+pub trait Lanes: Copy {
+    type One;
+    fn gather(of: impl Fn(usize) -> Self::One) -> Self;
+    fn lane(&self, i: usize) -> Self::One;
+    /// The same in every lane.
+    fn of(v: Self::One) -> Self;
+    /// `new` where `m` is true, `old` elsewhere.
+    fn pick(m: Bools, new: Self, old: Self) -> Self;
+}
+
+#[inline(always)]
+fn each<T>(f: impl FnMut(usize) -> T) -> [T; LANES] {
+    core::array::from_fn(f)
+}
+
+type F = [__m128; 2];
+type I = [__m128i; 2];
+
+/// One instruction for each half. All of them are part of every x86-64.
+macro_rules! both {
+    ($f:ident, $a:expr) => {{
+        let a = $a;
+        unsafe { [$f(a[0]), $f(a[1])] }
+    }};
+    ($f:ident, $a:expr, $b:expr) => {{
+        let (a, b) = ($a, $b);
+        unsafe { [$f(a[0], b[0]), $f(a[1], b[1])] }
+    }};
+}
+
+macro_rules! numbers {
+    ($name:ident, $one:ty, $inner:ty) => {
+        #[derive(Clone, Copy)]
+        pub struct $name($inner);
+
+        impl $name {
+            #[inline(always)]
+            fn new(v: [$one; LANES]) -> Self {
+                Self(unsafe { core::mem::transmute::<[$one; LANES], $inner>(v) })
+            }
+            #[inline(always)]
+            fn all(self) -> [$one; LANES] {
+                unsafe { core::mem::transmute::<$inner, [$one; LANES]>(self.0) }
+            }
+            /// For what has no instruction of its own.
+            #[inline(always)]
+            fn map(self, f: impl Fn($one) -> $one) -> Self {
+                let a = self.all();
+                Self::new(each(|i| f(a[i])))
+            }
+            #[inline(always)]
+            fn with(self, o: Self, f: impl Fn($one, $one) -> $one) -> Self {
+                let (a, b) = (self.all(), o.all());
+                Self::new(each(|i| f(a[i], b[i])))
+            }
+        }
+        impl Lanes for $name {
+            type One = $one;
+            #[inline(always)]
+            fn gather(of: impl Fn(usize) -> $one) -> Self {
+                Self::new(each(of))
+            }
+            #[inline(always)]
+            fn lane(&self, i: usize) -> $one {
+                self.all()[i]
+            }
+            #[inline(always)]
+            fn of(v: $one) -> Self {
+                Self::new([v; LANES])
+            }
+            #[inline(always)]
+            fn pick(m: Bools, new: Self, old: Self) -> Self {
+                unsafe {
+                    let (new, old) = (
+                        core::mem::transmute::<$inner, F>(new.0),
+                        core::mem::transmute::<$inner, F>(old.0),
+                    );
+                    let v = Bools::pick(m, Bools(new), Bools(old));
+                    Self(core::mem::transmute::<F, $inner>(v.0))
+                }
+            }
+        }
+    };
+}
+numbers!(Floats, f32, F);
+numbers!(Ints, i32, I);
+
+macro_rules! operator {
+    ($trait:ident, $name:ident, $f:ident) => {
+        impl core::ops::$trait for Floats {
+            type Output = Self;
+            #[inline(always)]
+            fn $name(self, o: Self) -> Self {
+                Self(both!($f, self.0, o.0))
+            }
+        }
+    };
+}
+operator!(Add, add, _mm_add_ps);
+operator!(Sub, sub, _mm_sub_ps);
+operator!(Mul, mul, _mm_mul_ps);
+operator!(Div, div, _mm_div_ps);
+
+impl core::ops::Rem for Floats {
+    type Output = Self;
+    #[inline(always)]
+    fn rem(self, o: Self) -> Self {
+        self.with(o, |a, b| a % b)
+    }
+}
+impl core::ops::Neg for Floats {
+    type Output = Self;
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self(both!(_mm_xor_ps, self.0, Self::of(-0.0).0))
+    }
+}
+impl Floats {
+    #[inline(always)]
+    pub fn sqrt(self) -> Self {
+        Self(both!(_mm_sqrt_ps, self.0))
+    }
+    #[inline(always)]
+    pub fn sin(self) -> Self {
+        self.map(f32::sin)
+    }
+    #[inline(always)]
+    pub fn cos(self) -> Self {
+        self.map(f32::cos)
+    }
+    #[inline(always)]
+    pub fn floor(self) -> Self {
+        self.map(f32::floor)
+    }
+    #[inline(always)]
+    pub fn abs(self) -> Self {
+        Self(both!(_mm_andnot_ps, Self::of(-0.0).0, self.0))
+    }
+    /// As `min` for one: the instruction gives the second of two equals.
+    #[inline(always)]
+    pub fn min(self, o: Self) -> Self {
+        Self::pick(o.ne(o), self, Self(both!(_mm_min_ps, self.0, o.0)))
+    }
+    #[inline(always)]
+    pub fn max(self, o: Self) -> Self {
+        Self::pick(o.ne(o), self, Self(both!(_mm_max_ps, self.0, o.0)))
+    }
+    #[inline(always)]
+    pub fn to_ints(self) -> Ints {
+        let a = self.all();
+        Ints::new(each(|i| a[i] as i32))
+    }
+    #[inline(always)]
+    pub fn eq(self, o: Self) -> Bools {
+        Bools(both!(_mm_cmpeq_ps, self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn ne(self, o: Self) -> Bools {
+        Bools(both!(_mm_cmpneq_ps, self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn lt(self, o: Self) -> Bools {
+        Bools(both!(_mm_cmplt_ps, self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn le(self, o: Self) -> Bools {
+        Bools(both!(_mm_cmple_ps, self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn gt(self, o: Self) -> Bools {
+        o.lt(self)
+    }
+    #[inline(always)]
+    pub fn ge(self, o: Self) -> Bools {
+        o.le(self)
+    }
+}
+
+impl Ints {
+    #[inline(always)]
+    pub fn wrapping_add(self, o: Self) -> Self {
+        Self(both!(_mm_add_epi32, self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn wrapping_sub(self, o: Self) -> Self {
+        Self(both!(_mm_sub_epi32, self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn wrapping_mul(self, o: Self) -> Self {
+        self.with(o, i32::wrapping_mul)
+    }
+    #[inline(always)]
+    pub fn wrapping_neg(self) -> Self {
+        Self::of(0).wrapping_sub(self)
+    }
+    #[inline(always)]
+    pub fn wrapping_abs(self) -> Self {
+        self.map(i32::wrapping_abs)
+    }
+    #[inline(always)]
+    pub fn min(self, o: Self) -> Self {
+        Self::pick(self.lt(o), self, o)
+    }
+    #[inline(always)]
+    pub fn max(self, o: Self) -> Self {
+        Self::pick(self.gt(o), self, o)
+    }
+    #[inline(always)]
+    pub fn to_floats(self) -> Floats {
+        Floats(both!(_mm_cvtepi32_ps, self.0))
+    }
+    /// `None` if a lane of `m` divides by zero.
+    #[inline(always)]
+    pub fn div(self, o: Self, m: Bools) -> Option<Self> {
+        self.divided(o, m, div)
+    }
+    #[inline(always)]
+    pub fn rem(self, o: Self, m: Bools) -> Option<Self> {
+        self.divided(o, m, rem)
+    }
+    #[inline(always)]
+    fn divided(self, o: Self, m: Bools, by: impl Fn(i32, i32) -> Option<i32>) -> Option<Self> {
+        if (m & o.eq(Self::of(0))).any() {
+            return None;
+        }
+        Some(self.with(o, |a, b| by(a, b).unwrap_or(0)))
+    }
+    #[inline(always)]
+    pub fn eq(self, o: Self) -> Bools {
+        Bools(both!(_mm_castsi128_ps, both!(_mm_cmpeq_epi32, self.0, o.0)))
+    }
+    #[inline(always)]
+    pub fn ne(self, o: Self) -> Bools {
+        !self.eq(o)
+    }
+    #[inline(always)]
+    pub fn lt(self, o: Self) -> Bools {
+        o.gt(self)
+    }
+    #[inline(always)]
+    pub fn gt(self, o: Self) -> Bools {
+        Bools(both!(_mm_castsi128_ps, both!(_mm_cmpgt_epi32, self.0, o.0)))
+    }
+    #[inline(always)]
+    pub fn le(self, o: Self) -> Bools {
+        !self.gt(o)
+    }
+    #[inline(always)]
+    pub fn ge(self, o: Self) -> Bools {
+        !o.gt(self)
+    }
+}
+
+/// All bits or none in each lane, as a comparison leaves them.
+#[derive(Clone, Copy)]
+pub struct Bools(F);
+
+impl Lanes for Bools {
+    type One = bool;
+    #[inline(always)]
+    fn gather(of: impl Fn(usize) -> bool) -> Self {
+        Ints::gather(|i| -i32::from(of(i))).lt(Ints::of(0))
+    }
+    #[inline(always)]
+    fn lane(&self, i: usize) -> bool {
+        Floats(self.0).all()[i].to_bits() != 0
+    }
+    #[inline(always)]
+    fn of(v: bool) -> Self {
+        Self(Floats::of(f32::from_bits(if v { !0 } else { 0 })).0)
+    }
+    #[inline(always)]
+    fn pick(m: Bools, new: Self, old: Self) -> Self {
+        (m & new) | Self(both!(_mm_andnot_ps, m.0, old.0))
+    }
+}
+impl Bools {
+    #[inline(always)]
+    pub fn any(self) -> bool {
+        let [a, b] = both!(_mm_movemask_ps, self.0);
+        a | b != 0
+    }
+    #[inline(always)]
+    pub fn all(self) -> bool {
+        let [a, b] = both!(_mm_movemask_ps, self.0);
+        a & b == 0b1111
+    }
+    #[inline(always)]
+    pub fn eq(self, o: Self) -> Self {
+        !self.ne(o)
+    }
+    #[inline(always)]
+    pub fn ne(self, o: Self) -> Self {
+        Self(both!(_mm_xor_ps, self.0, o.0))
+    }
+}
+impl core::ops::BitAnd for Bools {
+    type Output = Self;
+    #[inline(always)]
+    fn bitand(self, o: Self) -> Self {
+        Self(both!(_mm_and_ps, self.0, o.0))
+    }
+}
+impl core::ops::BitOr for Bools {
+    type Output = Self;
+    #[inline(always)]
+    fn bitor(self, o: Self) -> Self {
+        Self(both!(_mm_or_ps, self.0, o.0))
+    }
+}
+impl core::ops::Not for Bools {
+    type Output = Self;
+    #[inline(always)]
+    fn not(self) -> Self {
+        self.ne(Self::of(true))
+    }
+}
+
+/// The same maths as [`Vec3`], operation by operation.
+#[derive(Clone, Copy)]
+pub struct Vec3s {
+    pub x: Floats,
+    pub y: Floats,
+    pub z: Floats,
+}
+
+impl Lanes for Vec3s {
+    type One = Vec3;
+    #[inline(always)]
+    fn gather(of: impl Fn(usize) -> Vec3) -> Self {
+        Self::new(
+            Floats::gather(|i| of(i).x),
+            Floats::gather(|i| of(i).y),
+            Floats::gather(|i| of(i).z),
+        )
+    }
+    #[inline(always)]
+    fn lane(&self, i: usize) -> Vec3 {
+        Vec3::new(self.x.lane(i), self.y.lane(i), self.z.lane(i))
+    }
+    #[inline(always)]
+    fn of(v: Vec3) -> Self {
+        Self::new(Floats::of(v.x), Floats::of(v.y), Floats::of(v.z))
+    }
+    #[inline(always)]
+    fn pick(m: Bools, new: Self, old: Self) -> Self {
+        Self::new(
+            Floats::pick(m, new.x, old.x),
+            Floats::pick(m, new.y, old.y),
+            Floats::pick(m, new.z, old.z),
+        )
+    }
+}
+impl Vec3s {
+    #[inline(always)]
+    pub fn new(x: Floats, y: Floats, z: Floats) -> Self {
+        Self { x, y, z }
+    }
+    #[inline(always)]
+    pub fn length(self) -> Floats {
+        (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
+    }
+    #[inline(always)]
+    pub fn eq(self, o: Self) -> Bools {
+        self.x.eq(o.x) & self.y.eq(o.y) & self.z.eq(o.z)
+    }
+    #[inline(always)]
+    pub fn ne(self, o: Self) -> Bools {
+        !self.eq(o)
+    }
+}
+impl core::ops::Add for Vec3s {
+    type Output = Self;
+    #[inline(always)]
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y, self.z + o.z)
+    }
+}
+impl core::ops::Sub for Vec3s {
+    type Output = Self;
+    #[inline(always)]
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y, self.z - o.z)
+    }
+}
+impl core::ops::Mul<Floats> for Vec3s {
+    type Output = Self;
+    #[inline(always)]
+    fn mul(self, k: Floats) -> Self {
+        Self::new(self.x * k, self.y * k, self.z * k)
+    }
+}
+impl core::ops::Div<Floats> for Vec3s {
+    type Output = Self;
+    #[inline(always)]
+    fn div(self, k: Floats) -> Self {
+        Self::new(self.x / k, self.y / k, self.z / k)
+    }
+}
+impl core::ops::Neg for Vec3s {
+    type Output = Self;
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y, -self.z)
+    }
+}
+
+/// Whether a block can start at row `i`: the rows read as `next` and those
+/// that follow it, see `update`.
+/// # Safety
+/// `i` is a row of `b`.
+#[inline(always)]
+pub unsafe fn in_a_row(b: &Batch, i: usize, next: u64) -> bool {
+    let row = b.rows.add(i);
+    if b.len - i < LANES || Row::word(row) != next {
+        return false;
+    }
+    let mut other = 0;
+    for j in 1..LANES {
+        other |= Row::word(row.add(j)) ^ next.wrapping_add(j as u64 * Row::NEXT_SLOT);
+    }
+    other == 0
+}
+
+/// # Safety
+/// `i` is a row of `b`.
+#[inline(always)]
+pub unsafe fn position(b: &Batch, i: usize) -> *mut Vec3 {
+    b.positions.add(i * b.stride) as *mut Vec3
+}
+
+/// Counts and writes down who moved, as `update` does for one row.
+/// # Safety
+/// `b` has a block at row `i`.
+#[inline(always)]
+pub unsafe fn block_moved(b: &Batch, i: usize, mut movers: usize, moved: Bools) -> usize {
+    if movers == i && moved.all() {
+        return movers + LANES;
+    }
+    for j in 0..LANES {
+        if movers != i + j {
+            *b.moved.add(movers) = (*b.rows.add(i + j)).entity;
+        } else if !moved.lane(j) {
+            everybody(b, i + j);
+        }
+        movers += moved.lane(j) as usize;
+    }
+    movers
+}

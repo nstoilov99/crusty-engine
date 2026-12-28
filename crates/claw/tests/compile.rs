@@ -261,3 +261,39 @@ fn damaged_source_is_an_error_and_never_a_panic() {
         let _ = compile(&holed.iter().collect::<String>());
     }
 }
+
+/// Eight entities at a time or one after the other: the same bits, the same
+/// messages, the same entities marked as moved. Also between rows of another
+/// script, rows that have stopped, and rows that fail.
+#[test]
+fn a_block_leaves_what_its_entities_would_on_their_own() {
+    let s = compile(include_str!("blocks/mix.claw")).unwrap_or_else(|e| panic!("{e:?}"));
+    rustc("mix", &s.client, &[LIB, "-Dwarnings"]);
+    let done = "block.store(b, i, s);";
+    assert!(s.client.contains(done));
+    let count = format!("{done} BLOCKS_DONE.fetch_add(1, Relaxed);");
+    let program = s.client.replace(done, &count) + include_str!("blocks/harness.rs");
+    let program = rustc("blocks", &program, &["-Awarnings", "-Copt-level=3"]);
+    let r = std::process::Command::new(program).output().unwrap();
+    let said = String::from_utf8_lossy(&r.stderr);
+    assert!(r.status.success(), "{said}");
+    let blocks: usize = String::from_utf8_lossy(&r.stdout).trim().parse().unwrap();
+    assert!(blocks > 10_000, "only {blocks}");
+}
+
+#[test]
+fn only_scripts_that_gain_from_it_run_in_blocks() {
+    let blocks = |source: &str| compile(source).unwrap().client.contains("mod blocks {");
+    let heavy = "for (int i = 0; i < 9; i++) { a = Sqrt(a) / 2; }";
+    let with = |more: &str| blocks(&in_update(&format!("{heavy} {more}")));
+    assert!(with(""));
+    assert!(!blocks(&in_update("a += dt;")), "too little to do");
+    assert!(!blocks(DOOR), "looks at another entity");
+    assert!(!with("Print(\"always\");"), "never works");
+    assert!(with("if (a > 5) Print(\"rarely\");"));
+    assert!(!with("if (e is Entity x) a = 1;"));
+    // Each of them holds the rest, which must not nest without end.
+    let guards = "if (a > 5) return;\n".repeat(5000);
+    let s = compile(&in_update(&format!("{heavy} {guards}"))).unwrap();
+    assert!(s.client.contains("mod blocks {"));
+}
