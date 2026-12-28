@@ -232,11 +232,18 @@ impl Ui<'_> {
         self.menu_row(label.as_ref(), Some(shortcut.as_ref()), enabled)
     }
 
-    /// `rows` menu items, drawn by `body`, as the last part of a menu: when
-    /// they do not fit above the bottom of the screen, they scroll.
-    pub fn menu_list(&mut self, rows: usize, body: impl FnOnce(&mut Ui)) {
+    /// One menu item for each of `items`, drawn by `row`, as the last part of
+    /// a menu: when they do not fit above the bottom of the screen, they
+    /// scroll.
+    pub fn menu_list<I>(&mut self, items: I, mut row: impl FnMut(&mut Ui, I::Item))
+    where
+        I: IntoIterator<IntoIter: ExactSizeIterator>,
+    {
+        let items = items.into_iter();
         let room = self.ctx().screen_rect().max.y - self.cursor().y - MENU_LIST_MARGIN;
-        if rows as f32 * (MENU_ROW_H + MENU_ROW_GAP) <= room {
+        let fits = items.len() as f32 * (MENU_ROW_H + MENU_ROW_GAP) <= room;
+        let body = |ui: &mut Ui| items.for_each(|item| row(ui, item));
+        if fits {
             return body(self);
         }
         ScrollArea::new(room.max(MENU_ROW_H))

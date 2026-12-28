@@ -681,7 +681,10 @@ impl CrustyDockLayout {
     /// document strip, Assets, Console and Profiler the bottom panel; other
     /// side panels go into the smallest leaf of side panels.
     pub fn open_tab(&mut self, tab: EditorTab) {
-        let id = tab_id(&tab);
+        self.open_id(tab_id(&tab));
+    }
+
+    fn open_id(&mut self, id: String) {
         redock_tab(&mut self.tree, id.as_str());
         self.tree.activate_tab(&id);
         if self.is_behind_full_size(&id) {
@@ -697,12 +700,10 @@ impl CrustyDockLayout {
     /// the scene that is drawn and the document that is edited follow the
     /// focus.
     pub fn redock(&mut self, tab: String) {
-        redock_tab(&mut self.tree, tab.as_str());
         if is_document_id(&tab) {
-            if self.is_behind_full_size(&tab) {
-                self.state.maximized = None;
-            }
-            self.state.focused_tab = Some(tab);
+            self.open_id(tab);
+        } else {
+            redock_tab(&mut self.tree, tab);
         }
     }
 

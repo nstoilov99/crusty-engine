@@ -90,14 +90,11 @@ fn layout_rows(
     }
     // Last, since they scroll when there are many.
     ui.separator();
-    ui.menu_list(dock.own.len(), |ui| {
-        for name in dock.own.keys() {
-            // Under a name of its own: a layout may be called "Reset this
-            // layout".
-            ui.named("own", |ui| {
-                row(ui, &LayoutName::Own(name.clone()), action);
-            });
-        }
+    ui.menu_list(dock.own.keys(), |ui, name| {
+        // Under a name of its own: a layout may be called "Reset this layout".
+        ui.named("own", |ui| {
+            row(ui, &LayoutName::Own(name.clone()), action);
+        });
     });
 }
 
