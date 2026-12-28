@@ -546,9 +546,13 @@ distance, and has terrain; then the image is stabilised and upscaled.
 - What a packaged game contains: it loads `.mesh` files, never the `.fbx` or
   `.glb` they were imported from; every asset the editor saves as RON (scenes,
   materials, graphs, prefabs, animation and input assets) is converted to
-  binary by the cook; and the pak holds only files the game uses, so import
-  sidecars such as `.mesh.ron` stay out. RON stays the format that the editor
-  saves and Git keeps (ADR-006 in `docs/DECISIONS.md`).
+  binary by the cook; and the pak holds only files the game uses. The
+  `.mesh.ron` import sidecar stays out: the game reads two things from it
+  today, the material slots (`game_client/src/asset_resolve.rs`) and the
+  basis fix for pre-v3 meshes (`mesh_import::was_converted_twice`), and the
+  cook writes both into the cooked `.mesh` (slots as data, the fix applied
+  once). RON stays the format that the editor saves and Git keeps (ADR-006
+  in `docs/DECISIONS.md`).
 - Instanced foliage and props through the GPU-driven path, with instances that stay
   on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then
