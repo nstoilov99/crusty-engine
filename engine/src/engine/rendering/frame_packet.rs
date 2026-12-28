@@ -89,7 +89,7 @@ pub struct FramePacket {
     /// culled nor sorted: the GPU picks what each view draws.
     pub meshes: Vec<DrawnMesh>,
     /// Asks a headless frame to hold the GPU's culling against the CPU's, and
-    /// to count what the views see.
+    /// to count what the views see. The light clusters are checked with it.
     pub cull_check: Option<CullCheck>,
     /// What the instances' material indices count in.
     pub materials: Arc<MaterialTable>,

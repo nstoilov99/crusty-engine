@@ -106,7 +106,7 @@ pub fn build_scene() -> SceneFile {
         components: vec![ComponentData::Sky(Sky {
             fog: 12.0,
             fog_base: 6.0,
-            fog_height: 15.0,
+            fog_falloff: 15.0,
             ..Sky::default()
         })],
     });

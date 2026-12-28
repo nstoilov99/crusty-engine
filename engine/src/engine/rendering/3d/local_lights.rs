@@ -100,14 +100,6 @@ impl LocalLight {
     }
 }
 
-/// The lights a frame draws, and how a pixel finds those that reach it.
-#[derive(Clone, Copy, Debug)]
-pub struct LocalLightSet<'a> {
-    pub lights: &'a [LocalLight],
-    /// A pixel goes through all of them rather than those of its cluster: to compare with.
-    pub every_light: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

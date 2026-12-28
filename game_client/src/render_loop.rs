@@ -18,7 +18,7 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    Atmosphere, CullCheck, DrawList, DrawnMesh, DrawnSky, Instance, LocalLight, MaterialStore,
+    Atmosphere, CullCheck, DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore,
     Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
 #[cfg(feature = "editor")]
@@ -186,7 +186,7 @@ pub fn prepare_mesh_data(
                     entity,
                     palette_len,
                 });
-                let instance = Instance {
+                let instance = DrawInstance {
                     model,
                     palette_base,
                     material,

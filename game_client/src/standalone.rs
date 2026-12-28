@@ -24,7 +24,7 @@ use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem}
 use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};

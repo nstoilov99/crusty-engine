@@ -230,7 +230,7 @@ fn a_sky_survives_scenes_and_prefabs() {
         haze: 0.25,
         fog: 2.5,
         fog_base: -3.0,
-        fog_height: 25.0,
+        fog_falloff: 25.0,
     };
     let mut world = hecs::World::new();
     let entity = world.spawn((Name::new("Sky"), EntityGuid::new(), sky));

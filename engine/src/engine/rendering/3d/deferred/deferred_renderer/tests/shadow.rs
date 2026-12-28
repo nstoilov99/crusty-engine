@@ -5,7 +5,7 @@ use super::{some_entities, DebugView, Stage, Thing, SIZE};
 use crate::engine::camera::{Camera3D, CameraView};
 use crate::engine::ecs::components::{DirectionalLight, Sky};
 use crate::engine::rendering::rendering_3d::shadow::{
-    cascades, Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
+    cascades_around, Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
 };
 use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
 use glam::{Mat3, Mat4, Vec2, Vec3};
@@ -95,7 +95,7 @@ impl Probe {
             DescriptorSet::new(allocator, layouts[index].clone(), writes, []).expect("a set")
         };
         let (map, sampler) = (shadow_pass.shadow_map(), shadow_pass.shadow_sampler());
-        let uniforms = stage.renderer.frame_uniforms.buffer(stage.slot).clone();
+        let uniforms = stage.renderer.frame_set.buffer(stage.slot).clone();
         let sets = [
             set(
                 0,
@@ -334,7 +334,7 @@ fn a_moving_camera_does_not_move_the_shadows() {
 fn moved_texels(stage: &Stage, from: Vec3, to: Vec3) -> [f32; CASCADES] {
     let [from, to] = [from, to].map(|camera| {
         let of_camera = |cascade: Cascade| cascade.texels_from_middle(from - camera);
-        cascades(LIGHT, Vec3::Z, camera, &stage.shadows).map(of_camera)
+        cascades_around(LIGHT, Vec3::Z, camera, &stage.shadows).map(of_camera)
     });
     std::array::from_fn(|i| (to[i] - from[i]).abs().max_element())
 }

@@ -14,7 +14,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     vec4 shadow_texels;
     // From that clip space to texels from the middle of the box, a cube: `clip * xyz`,
     // and `w` more in depth. `x` and `y` are half the map's width, in every cascade.
-    vec4 shadow_box_from_clip[SHADOW_CASCADES];
+    vec4 shadow_texels_from_clip[SHADOW_CASCADES];
     // The last frame's `clip_from_relative`, with this frame's jitter: the jitter
     // is then no motion.
     mat4 last_clip_from_relative;

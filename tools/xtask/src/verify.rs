@@ -466,11 +466,11 @@ fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), 
     Ok(())
 }
 
-/// One line per counter that is not what the golden says.
 /// The counters that the GPU works out. Each GPU rounds in its own way, so off the
 /// reference platform only a scenario's `limits` hold them.
 const FROM_THE_GPU: [&str; 1] = ["max_lights_in_cluster"];
 
+/// One line per counter that is not what the golden says.
 fn counter_differences(
     expected: &[FrameCounters],
     actual: &[FrameCounters],

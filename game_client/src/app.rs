@@ -60,7 +60,7 @@ use rust_engine::engine::rendering::pipeline_registry::{
     PipelineId, PipelineRegistry, RebuildResult,
 };
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;

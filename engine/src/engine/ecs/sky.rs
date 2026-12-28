@@ -4,7 +4,7 @@
 
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::Sky;
+use crate::engine::ecs::components::{EntityGuid, Sky};
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
@@ -12,18 +12,19 @@ use glam::Vec3;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-/// The sky the scene has: the first one, `None` without any.
+/// The sky the scene has, `None` without any.
 pub fn sky(world: &hecs::World) -> Option<Sky> {
     let entity = sky_entity(world)?;
     world.get::<&Sky>(entity).ok().map(|sky| *sky)
 }
 
+/// The entity of the scene's sky: of several the one with the smallest [`EntityGuid`], any
+/// without one first. So a scene has the same one after it was saved and loaded, which
+/// changes the order of the entities.
 pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
-    world
-        .query::<&Sky>()
-        .iter()
-        .next()
-        .map(|(entity, _)| entity)
+    let mut skies = world.query::<(Option<&EntityGuid>, &Sky)>();
+    let first = skies.iter().min_by_key(|(_, (guid, _))| *guid);
+    first.map(|(entity, _)| entity)
 }
 
 /// The most air, and the most haze, that a sky has.
@@ -33,7 +34,7 @@ pub const SKY_MAX_FOG: f32 = 1000.0;
 /// Where the fog's base may be, in metres.
 pub const SKY_FOG_BASE_RANGE: RangeInclusive<f32> = -1e5..=1e5;
 /// How far above it the fog may thin, in metres: at least one, so that it does thin.
-pub const SKY_FOG_HEIGHT_RANGE: RangeInclusive<f32> = 1.0..=1e5;
+pub const SKY_FOG_FALLOFF_RANGE: RangeInclusive<f32> = 1.0..=1e5;
 
 /// A sky with the numbers that it is drawn with, whatever a scene file says.
 pub fn checked_sky(sky: &Sky) -> Sky {
@@ -57,10 +58,10 @@ pub fn checked_sky(sky: &Sky) -> Sky {
         haze: amount(sky.haze),
         fog: up_to(sky.fog, SKY_MAX_FOG),
         fog_base: within(sky.fog_base, 0.0, SKY_FOG_BASE_RANGE),
-        fog_height: within(
-            sky.fog_height,
-            Sky::default().fog_height,
-            SKY_FOG_HEIGHT_RANGE,
+        fog_falloff: within(
+            sky.fog_falloff,
+            Sky::default().fog_falloff,
+            SKY_FOG_FALLOFF_RANGE,
         ),
     }
 }
@@ -154,6 +155,26 @@ impl System for SkyClockSystem {
 mod tests {
     use super::*;
     use crate::engine::ecs::resources::PlayMode;
+
+    #[test]
+    fn the_same_sky_counts_in_any_order() {
+        let [low, high] = [1, 2].map(|id| EntityGuid(uuid::Uuid::from_u128(id)));
+        let sky_of = |hour| Sky {
+            hour,
+            ..Sky::default()
+        };
+        for swapped in [false, true] {
+            let mut world = hecs::World::new();
+            let mut skies = [(low.clone(), sky_of(1.0)), (high.clone(), sky_of(2.0))];
+            if swapped {
+                skies.reverse();
+            }
+            for sky in skies {
+                world.spawn(sky);
+            }
+            assert_eq!(sky(&world).map(|sky| sky.hour), Some(1.0));
+        }
+    }
 
     /// The hour after `frames` of `dt` seconds, from `sky`.
     fn hour_after(sky: Sky, frames: usize, dt: f32, resources: &mut Resources) -> f32 {

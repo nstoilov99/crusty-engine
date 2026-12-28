@@ -3,7 +3,6 @@
 use super::{some_entities, Stage, Thing, FRAME_SLOTS, SIZE};
 use crate::engine::camera::Camera3D;
 use crate::engine::ecs::components::Sky;
-use crate::engine::rendering::rendering_3d::deferred::sky_pass::Fog;
 use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
@@ -203,16 +202,15 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
         let start = f64::from(camera.position.z);
         // The camera is over the base, under it, and a little of each.
         for over in [-90.0, -1.0, 20.0, 250.0] {
-            for height in [1.0, 40.0, 1e5] {
+            for falloff in [1.0, 40.0, 1e5] {
                 let sky = Sky {
                     hour: 7.0,
                     fog: 5.0,
                     fog_base: camera.position.z + over,
-                    fog_height: height,
+                    fog_falloff: falloff,
                     ..Sky::default()
                 };
-                let (thickness, base) =
-                    (f64::from(Fog::new(&sky).thickness), f64::from(sky.fog_base));
+                let base = f64::from(sky.fog_base);
                 stage.sky = Some(DrawnSky::new(air.clone(), &sky, Vec3::ONE));
                 stage.draw(&camera.view(), &[]);
                 let clear = stage.hdr();
@@ -230,16 +228,16 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
                     let sum: f64 = (0..steps)
                         .map(|i| {
                             let up = start + ray.z * (f64::from(i) + 0.5) / f64::from(steps);
-                            (-(up - base).max(0.0) / f64::from(height)).exp()
+                            (-(up - base).max(0.0) / f64::from(falloff)).exp()
                         })
                         .sum();
-                    let light = thickness * ray.length() * sum / f64::from(steps);
+                    let light = f64::from(sky.fog) / 1000.0 * ray.length() * sum / f64::from(steps);
                     let expected = (1.0 - (-light).exp()) as f32;
                     let hides = color.z / clear.z;
                     [least, most] = [least.min(expected), most.max(expected)];
                     assert!(
                         (hides - expected).abs() < 0.01,
-                        "{towards}, base {base}, height {height}: {hides}, not {expected}"
+                        "{towards}, base {base}, falloff {falloff}: {hides}, not {expected}"
                     );
                 }
             }

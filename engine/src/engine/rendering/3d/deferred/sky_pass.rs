@@ -1,6 +1,6 @@
 //! Works out the sky of a frame by direction, for whoever reads it (`sky.glsl`).
 
-use super::frame_uniforms::FrameUniformRing;
+use super::frame_uniforms::FrameSetRing;
 use crate::engine::ecs::components::Sky;
 use crate::engine::ecs::sky::checked_sky;
 use crate::engine::rendering::rendering_3d::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
@@ -33,29 +33,30 @@ const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16)
 /// The sky of a frame, as its packet carries it.
 #[derive(Debug, Clone)]
 pub struct DrawnSky {
+    /// The same `Arc` for as long as the air is the same: its tables go to the GPU when
+    /// this is another one.
     pub air: Arc<Atmosphere>,
     pub light: SkyLight,
-    pub(crate) fog: Fog,
+    fog: Fog,
 }
 
-/// The fog of a [`Sky`], in the numbers the shader takes. Only [`DrawnSky::new`] makes
-/// one, so that it is of a `checked_sky`.
+/// The fog of a [`Sky`], in the numbers the shader takes.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Fog {
+struct Fog {
     /// How much of the light a metre of it takes, up to `base`.
-    pub(crate) thickness: f32,
-    pub(crate) base: f32,
+    thickness: f32,
+    base: f32,
     /// The metres over which it thins to 1/e, from the base up.
-    pub(crate) height: f32,
+    falloff: f32,
 }
 
 impl Fog {
-    pub(crate) fn new(sky: &Sky) -> Self {
+    fn new(sky: &Sky) -> Self {
         let sky = checked_sky(sky);
         Self {
             thickness: sky.fog / 1000.0,
             base: sky.fog_base,
-            height: sky.fog_height,
+            falloff: sky.fog_falloff,
         }
     }
 }
@@ -84,7 +85,7 @@ impl DrawnSky {
             air_scatters: air.scatters.into(),
             fog_base: self.fog.base,
             ozone_absorbs: air.ozone_absorbs.into(),
-            fog_height: self.fog.height,
+            fog_falloff: self.fog.falloff,
         }
     }
 }
@@ -115,7 +116,7 @@ pub struct SkyPass {
 impl SkyPass {
     pub fn new(
         device: Arc<Device>,
-        frame: &FrameUniformRing,
+        frame: &FrameSetRing,
         descriptor_sets: &Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn Error>> {
         let main = sky_view_cs::load(device.clone())?
@@ -153,14 +154,18 @@ impl SkyPass {
 
 #[cfg(test)]
 mod tests {
-    use super::GROUP;
+    use super::{GROUP, VIEW};
 
     /// With larger groups the dispatch would write past the end of the view.
     #[test]
-    fn the_shader_has_the_same_groups() {
-        let glsl = include_str!("../../shaders/deferred/sky_view.comp");
+    fn the_shader_has_the_same_sizes() {
+        let sky_view = include_str!("../../shaders/deferred/sky_view.comp");
         let [x, y] = GROUP;
         let line = format!("layout(local_size_x = {x}, local_size_y = {y}) in;");
-        assert!(glsl.contains(&line), "{line}");
+        assert!(sky_view.contains(&line), "{line}");
+        let sky = include_str!("../../shaders/deferred/sky.glsl");
+        let [x, y] = VIEW;
+        let line = format!("const uvec2 SKY_VIEW = uvec2({x}, {y});");
+        assert!(sky.contains(&line), "{line}");
     }
 }

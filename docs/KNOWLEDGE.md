@@ -228,7 +228,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   the view cannot tell that from a step, so SSAO asks how far something rises out of
   the plane through the pixel. That plane has the normal map's direction: a map that
   tilts it by 20° or more darkens a flat surface as much as a contact does.
-- **The sun's shadow has four cascades** (`shadow::cascades`): cubes around the
+- **The sun's shadow has four cascades** (`shadow::cascades_around`): cubes around the
   camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
   takes the smallest cube that holds it and fades into the next over 128 texels
   (`shadow_cascades.glsl`). The sizes are in the quality preset. The debug view
@@ -269,7 +269,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy. A pass that
   reads the lights and their clusters too includes `local_lights.glsl` after it.
-  `FrameUniformRing::sets` fills in what the pass's layout has.
+  `FrameSetRing::sets` fills in what the pass's layout has.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
@@ -1446,9 +1446,10 @@ pub struct EntityRef {
 - **Lights per Cluster** goes from black over blue (16), green (32) and red (48) to white
   (64 and more). The squares are the tiles, the steps along the ground the slices.
 - **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
-  palette commands come from the list), a case in the shader and a key in
-  `input_handler::handle_debug_views`. One of a new target also needs that target in
-  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph.
+  palette commands come from the list), a case in the shader and a key at the same place
+  in `input_handler::DEBUG_VIEW_KEYS`. One of a new target also needs that target in
+  `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph. The
+  shader has the frame's uniforms and lights in set 1.
 
 ## Build Directory Gotchas (M12.2)
 

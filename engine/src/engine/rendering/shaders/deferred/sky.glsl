@@ -1,6 +1,8 @@
-// The sky of a frame. The includer defines FRAME_SET, and SKY_ACCESS if it does more
-// than read the view. Rust uses the structs generated from these blocks (`sky_pass.rs`).
-#ifndef SKY_ACCESS
+// The sky of a frame. The includer defines FRAME_SET, and SKY_WRITER if it writes the view
+// instead of reading it. Rust uses the structs generated from these blocks (`sky_pass.rs`).
+#ifdef SKY_WRITER
+#define SKY_ACCESS writeonly
+#else
 #define SKY_ACCESS readonly
 #endif
 
@@ -20,7 +22,7 @@ layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
     vec3 air_scatters;
     float fog_base;       // a height in the world
     vec3 ozone_absorbs;
-    float fog_height;     // the metres over which it thins to 1/e, from the base up
+    float fog_falloff;     // the metres over which it thins to 1/e, from the base up
 } sky_frame;
 
 // The sky by direction: across, how far around from the sun, half the way; up, from the
@@ -42,7 +44,7 @@ vec2 sky_side(vec3 towards) {
     return side > 1e-6 ? towards.xy / side : vec2(1.0, 0.0);
 }
 
-#ifndef SKY_NO_READ
+#ifndef SKY_WRITER
 vec3 sky_row(uvec2 at, float along) {
     uint i = at.y * SKY_VIEW.x + at.x;
     return mix(sky_view.colors[i].rgb, sky_view.colors[i + 1].rgb, along);
@@ -73,9 +75,9 @@ vec3 sun_disc(vec3 towards) {
 // starts at. The sum along the ray, as a formula: up to the base the fog is even, over
 // it `exp(-height)`.
 float left_by_fog(float start, vec3 ray) {
-    // Heights over the base from here on, in `fog_height`s.
-    float low = (start - sky_frame.fog_base + min(ray.z, 0.0)) / sky_frame.fog_height;
-    float rise = abs(ray.z) / sky_frame.fog_height;
+    // Heights over the base from here on, in `fog_falloff`s.
+    float low = (start - sky_frame.fog_base + min(ray.z, 0.0)) / sky_frame.fog_falloff;
+    float rise = abs(ray.z) / sky_frame.fog_falloff;
     float even = clamp(-low, 0.0, rise);
     float thinning = rise - even;
     // The mean of exp(-h) for h from 0 to `thinning`: near 0 its digits cancel out.

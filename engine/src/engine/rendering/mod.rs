@@ -32,8 +32,8 @@ pub mod rendering_3d {
     pub use deferred::sky_pass::DrawnSky;
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
-    pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws, Instance, Owner};
-    pub use local_lights::{Cone, LocalLight, LocalLightSet, MAX_LOCAL_LIGHTS};
+    pub use gpu_cull::{CullCheck, DrawInstance, DrawList, DrawnMesh, FrameDraws, Owner};
+    pub use local_lights::{LocalLight, MAX_LOCAL_LIGHTS};
     pub use material::{Material, MaterialStore, MaterialTable};
     pub use material_instance::MaterialInstanceDef;
     pub use mesh::{create_cube, create_plane};

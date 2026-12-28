@@ -34,7 +34,7 @@ use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::sky::{
-    self, checked_sky, SKY_FOG_BASE_RANGE, SKY_FOG_HEIGHT_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
+    self, checked_sky, SKY_FOG_BASE_RANGE, SKY_FOG_FALLOFF_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
 };
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
@@ -2109,10 +2109,10 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
         );
         drag_row(
             ui,
-            "Fog Height",
-            &mut edited.fog_height,
+            "Fog Falloff",
+            &mut edited.fog_falloff,
             0.5,
-            SKY_FOG_HEIGHT_RANGE,
+            SKY_FOG_FALLOFF_RANGE,
             " m",
         );
         if edited != shown {
