@@ -268,18 +268,23 @@ fn damaged_source_is_an_error_and_never_a_panic() {
 #[test]
 #[cfg(target_arch = "x86_64")]
 fn a_block_leaves_what_its_entities_would_on_their_own() {
-    let s = compile(include_str!("blocks/mix.claw")).unwrap_or_else(|e| panic!("{e:?}"));
-    rustc("mix", &s.client, &[LIB, "-Dwarnings"]);
-    let done = "block.store(b, i, s);";
-    assert!(s.client.contains(done));
-    let count = format!("{done} BLOCKS_DONE.fetch_add(1, Relaxed);");
-    let program = s.client.replace(done, &count) + include_str!("blocks/harness.rs");
-    let program = rustc("blocks", &program, &["-Awarnings", "-Copt-level=3"]);
-    let r = std::process::Command::new(program).output().unwrap();
-    let said = String::from_utf8_lossy(&r.stderr);
-    assert!(r.status.success(), "{said}");
-    let blocks: usize = String::from_utf8_lossy(&r.stdout).trim().parse().unwrap();
-    assert!(blocks > 10_000, "only {blocks}");
+    for (name, source) in [
+        ("mix", include_str!("blocks/mix.claw")),
+        ("sines", include_str!("blocks/sines.claw")),
+    ] {
+        let s = compile(source).unwrap_or_else(|e| panic!("{e:?}"));
+        rustc(name, &s.client, &[LIB, "-Dwarnings"]);
+        let done = "block.store(b, i, s);";
+        assert!(s.client.contains(done));
+        let count = format!("{done} BLOCKS_DONE.fetch_add(1, Relaxed);");
+        let program = s.client.replace(done, &count) + include_str!("blocks/harness.rs");
+        let program = rustc("blocks", &program, &["-Awarnings", "-Copt-level=3"]);
+        let r = std::process::Command::new(program).output().unwrap();
+        let said = String::from_utf8_lossy(&r.stderr);
+        assert!(r.status.success(), "{name}: {said}");
+        let blocks: usize = String::from_utf8_lossy(&r.stdout).trim().parse().unwrap();
+        assert!(blocks > 10_000, "{name}: only {blocks}");
+    }
 }
 
 #[test]
@@ -294,6 +299,7 @@ fn only_scripts_that_gain_from_it_run_in_blocks() {
     assert!(!with("Print(\"always\");"), "never works");
     assert!(with("if (a > 5) Print(\"rarely\");"));
     assert!(!with("if (e is Entity x) a = 1;"));
+    assert!(blocks(&in_update("for (int i = 0; i < n; i++) a += dt;")));
     let once = "for (int i = 0; i < 1; i++) a += dt;";
     assert!(!blocks(&in_update(once)), "one turn is not many");
     let outside = "component T {}\nfloat Update(float x) { return x / x / x / x; }";

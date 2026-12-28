@@ -10,7 +10,14 @@ pub const LANES: usize = 8;
 /// What a type of the language is in a block.
 pub trait Lanes: Copy {
     type One;
-    fn gather(of: impl Fn(usize) -> Self::One) -> Self;
+    /// From one place for each entity.
+    /// # Safety
+    /// All of them can be read.
+    unsafe fn gather(at: impl Fn(usize) -> *const Self::One) -> Self;
+    /// Back to one place for each entity.
+    /// # Safety
+    /// All of them can be written.
+    unsafe fn scatter(self, at: impl Fn(usize) -> *mut Self::One);
     fn lane(&self, i: usize) -> Self::One;
     /// The same in every lane.
     fn of(v: Self::One) -> Self;
@@ -39,7 +46,7 @@ macro_rules! both {
 }
 
 macro_rules! numbers {
-    ($name:ident, $one:ty, $inner:ty) => {
+    ($name:ident, $one:ty, $inner:ty, $four:ident) => {
         #[derive(Clone, Copy)]
         pub struct $name($inner);
 
@@ -73,8 +80,18 @@ macro_rules! numbers {
         impl Lanes for $name {
             type One = $one;
             #[inline(always)]
-            fn gather(of: impl Fn(usize) -> $one) -> Self {
-                Self::new(each(of))
+            unsafe fn gather(at: impl Fn(usize) -> *const $one) -> Self {
+                Self([
+                    $four(*at(0), *at(1), *at(2), *at(3)),
+                    $four(*at(4), *at(5), *at(6), *at(7)),
+                ])
+            }
+            #[inline(always)]
+            unsafe fn scatter(self, at: impl Fn(usize) -> *mut $one) {
+                let a = self.all();
+                for i in 0..LANES {
+                    *at(i) = a[i];
+                }
             }
             #[inline(always)]
             fn lane(&self, i: usize) -> $one {
@@ -98,8 +115,8 @@ macro_rules! numbers {
         }
     };
 }
-numbers!(Floats, f32, F);
-numbers!(Ints, i32, I);
+numbers!(Floats, f32, F, _mm_setr_ps);
+numbers!(Ints, i32, I, _mm_setr_epi32);
 
 macro_rules! operator {
     ($trait:ident, $name:ident, $f:ident) => {
@@ -131,11 +148,11 @@ impl Floats {
     }
     #[inline(always)]
     pub fn sin(self, m: Bools) -> Self {
-        self.map_at(m, f32::sin)
+        self.map_at(m, sin)
     }
     #[inline(always)]
     pub fn cos(self, m: Bools) -> Self {
-        self.map_at(m, f32::cos)
+        self.map_at(m, cos)
     }
     #[inline(always)]
     pub fn rem(self, o: Self, m: Bools) -> Self {
@@ -280,8 +297,14 @@ pub struct Bools(F);
 impl Lanes for Bools {
     type One = bool;
     #[inline(always)]
-    fn gather(of: impl Fn(usize) -> bool) -> Self {
-        Ints::gather(|i| -i32::from(of(i))).lt(Ints::of(0))
+    unsafe fn gather(at: impl Fn(usize) -> *const bool) -> Self {
+        Ints::new(each(|i| i32::from(*at(i)))).ne(Ints::of(0))
+    }
+    #[inline(always)]
+    unsafe fn scatter(self, at: impl Fn(usize) -> *mut bool) {
+        for i in 0..LANES {
+            *at(i) = self.lane(i);
+        }
     }
     #[inline(always)]
     fn lane(&self, i: usize) -> bool {
@@ -358,12 +381,31 @@ pub struct Vec3s {
 impl Lanes for Vec3s {
     type One = Vec3;
     #[inline(always)]
-    fn gather(of: impl Fn(usize) -> Vec3) -> Self {
-        Self::new(
-            Floats::gather(|i| of(i).x),
-            Floats::gather(|i| of(i).y),
-            Floats::gather(|i| of(i).z),
-        )
+    unsafe fn gather(at: impl Fn(usize) -> *const Vec3) -> Self {
+        // `x` and `y` of one entity lie together and are read together.
+        let two = |i| _mm_castsi128_ps(_mm_loadl_epi64(at(i).cast()));
+        let four = |i| {
+            let (a, b) = (
+                _mm_movelh_ps(two(i), two(i + 1)),
+                _mm_movelh_ps(two(i + 2), two(i + 3)),
+            );
+            (_mm_shuffle_ps::<0x88>(a, b), _mm_shuffle_ps::<0xdd>(a, b))
+        };
+        let ((x, y), (x2, y2)) = (four(0), four(4));
+        let z = Floats::gather(|i| &raw const (*at(i)).z);
+        Self::new(Floats([x, x2]), Floats([y, y2]), z)
+    }
+    #[inline(always)]
+    unsafe fn scatter(self, at: impl Fn(usize) -> *mut Vec3) {
+        for (h, i) in [(0, 0), (1, 4)] {
+            let (x, y) = (self.x.0[h], self.y.0[h]);
+            for (v, i) in [(_mm_unpacklo_ps(x, y), i), (_mm_unpackhi_ps(x, y), i + 2)] {
+                _mm_storel_epi64(at(i).cast(), _mm_castps_si128(v));
+                let v = _mm_movehl_ps(v, v);
+                _mm_storel_epi64(at(i + 1).cast(), _mm_castps_si128(v));
+            }
+        }
+        self.z.scatter(|i| &raw mut (*at(i)).z);
     }
     #[inline(always)]
     fn lane(&self, i: usize) -> Vec3 {

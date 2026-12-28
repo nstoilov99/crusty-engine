@@ -1117,6 +1117,10 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                         format!("fail({line}, {})", take(&mut v, Ty::Text)?),
                         Ty::Void,
                     ),
+                    "Sin" | "Cos" => (
+                        format!("{}({})", name.to_lowercase(), take(&mut v, Ty::Float)?),
+                        Ty::Float,
+                    ),
                     _ => (
                         format!("{}.{}()", take(&mut v, Ty::Float)?, name.to_lowercase()),
                         Ty::Float,
@@ -1205,7 +1209,7 @@ use rt_blocks::{Bools, Floats, Lanes, LANES};
                     block.store(b, i, s);
                     movers = rt_blocks::block_moved(b, i, movers, block.moved);
                     i += LANES;
-                    if block.worth {
+                    if block.work >= blocks::ENOUGH {
                         in_line += 1;
                         if in_line == 4 {
                             wait = LANES;

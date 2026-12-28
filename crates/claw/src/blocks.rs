@@ -17,8 +17,8 @@ use crate::check::{axis_of, Ty};
 use crate::syntax::*;
 
 /// What a float has to be worth, in additions, to be collected from eight
-/// entities or handed back to them. Measured: scripts that do less were up to
-/// 40% slower in blocks, those that do more were faster.
+/// entities or handed back to them. Measured on 40 scripts: those that do less
+/// were slower in blocks, those that do more faster, but for one or two.
 const MOVING: i32 = 2;
 
 /// The second version of `Update` in bytes, at most. `rustc` needs far longer
@@ -65,31 +65,30 @@ struct Frame {
     depth: u32,
     loops: Vec<u32>,
     ret: Option<Ty>,
-    method: bool,
     work: Work,
 }
 
-/// What a block does at once, in additions, a loop as eight turns. Less for what
-/// it does not, see [`CALLS`].
+/// What a block does at once, in additions. Less for what it does not, see
+/// [`CALLS`]. Half of what is behind an `if`: a block does both sides, an entity
+/// on its own only one.
 #[derive(Clone, Copy, Default)]
 struct Work {
-    /// Whoever comes along does this much.
-    sure: i32,
-    /// With half of what is behind an `if`: a block does both sides, an entity
-    /// on its own only one.
+    /// Whoever gets here does this much, and the block has yet to count it.
+    here: i32,
+    /// A guess at the whole, a loop as eight turns.
     all: i32,
 }
 
 impl Work {
     fn and(self, o: Self) -> Self {
         Self {
-            sure: self.sure.saturating_add(o.sure),
+            here: self.here.saturating_add(o.here),
             all: self.all.saturating_add(o.all),
         }
     }
     fn times(self, n: i32) -> Self {
         Self {
-            sure: self.sure.saturating_mul(n),
+            here: self.here.saturating_mul(n),
             all: self.all.saturating_mul(n),
         }
     }
@@ -97,15 +96,13 @@ impl Work {
 
 struct Gen<'a> {
     fields: HashMap<&'a str, Ty>,
-    /// With whether it is a method.
-    functions: HashMap<&'a str, (&'a Function, bool)>,
+    functions: HashMap<&'a str, &'a Function>,
     /// What one call costs, or `None`: not in a block, or not finished yet,
     /// which is how a function that calls itself is found.
     costs: HashMap<&'a str, Option<Work>>,
     /// Fields that appear, and whether they change.
     used: BTreeMap<&'a str, bool>,
     methods: String,
-    free: String,
     labels: u32,
     deep: u32,
     frame: Frame,
@@ -121,17 +118,15 @@ pub fn generate(file: &File) -> Option<String> {
     // A function outside the component can have that name, too.
     c.methods.iter().find(|f| f.name == "Update")?;
     let fields = c.fields.iter();
-    let methods = c.methods.iter().map(|f| (f.name.as_str(), (f, true)));
-    let functions = file.functions.iter().map(|f| (f.name.as_str(), (f, false)));
+    let functions = c.methods.iter().chain(&file.functions);
     let mut g = Gen {
         fields: fields
             .filter_map(|f| Some((f.name.as_str(), ty(&f.ty)?)))
             .collect(),
-        functions: methods.chain(functions).collect(),
+        functions: functions.map(|f| (f.name.as_str(), f)).collect(),
         costs: HashMap::new(),
         used: BTreeMap::new(),
         methods: String::new(),
-        free: String::new(),
         labels: 0,
         deep: 0,
         frame: Frame::default(),
@@ -146,44 +141,48 @@ pub fn generate(file: &File) -> Option<String> {
         floats += if *changes { 2 * size } else { size };
         let ty = lanes(g.fields[name]);
         let _ = writeln!(decl, "f_{name}: {ty},");
-        let _ = writeln!(load, "f_{name}: {ty}::gather(|j| (*s.add(j)).f_{name}),");
+        let _ = writeln!(
+            load,
+            "f_{name}: {ty}::gather(|j| &raw const (*s.add(j)).f_{name}),"
+        );
         if *changes {
-            let _ = writeln!(store, "(*s.add(j)).f_{name} = self.f_{name}.lane(j);");
+            let _ = writeln!(
+                store,
+                "self.f_{name}.scatter(|j| &raw mut (*s.add(j)).f_{name});"
+            );
         }
     }
-    if work.all < MOVING * floats || g.methods.len() + g.free.len() > LONGEST {
+    let enough = MOVING * floats;
+    let methods = g.methods;
+    if work.all < enough || methods.len() > LONGEST {
         return None;
     }
-    let worth = work.sure >= MOVING * floats;
-    let Gen { methods, free, .. } = g;
     Some(format!(
         r#"
 mod blocks {{
 use super::*;
 use super::rt_blocks::*;
+/// The work that is worth a block.
+pub const ENOUGH: i32 = {enough};
 pub struct Block {{
 position: Vec3s,
 pub moved: Bools,
-/// Not if all that would have been worth it was behind an `if`.
-pub worth: bool,
+/// What it has done so far, in additions.
+pub work: i32,
 {decl}}}
 impl Block {{
 #[inline(always)]
 pub unsafe fn load(b: &Batch, i: usize, s: *const State) -> Self {{ Self {{
-position: Vec3s::gather(|j| *position(b, i + j)),
+position: Vec3s::gather(|j| position(b, i + j)),
 moved: Bools::of(false),
-worth: {worth},
+work: 0,
 {load}}} }}
 #[inline(always)]
 pub unsafe fn store(&self, b: &Batch, i: usize, s: *mut State) {{
-if self.moved.any() {{
-for j in 0..LANES {{ *position(b, i + j) = self.position.lane(j); }}
-}}
-for j in 0..LANES {{
+if self.moved.any() {{ self.position.scatter(|j| position(b, i + j)); }}
 {store}}}
-}}
 {methods}}}
-{free}}}
+}}
 "#
     ))
 }
@@ -218,16 +217,15 @@ fn convert((code, from): Typed, to: Ty) -> String {
     }
 }
 
-/// How often a loop goes round, for the cost: `i < 3` is taken at its word, and
-/// everything else for many.
-fn turns(cond: &Expr) -> i32 {
+/// How often a loop goes round, if it says so: `i < 3`.
+fn turns(cond: &Expr) -> Option<i32> {
     let ExprKind::Binary(op, _, most) = &cond.kind else {
-        return 8;
+        return None;
     };
     match (*op, &most.kind) {
-        ("<", ExprKind::Int(n)) => *n.clamp(&1, &8),
-        ("<=", ExprKind::Int(n)) => *n.clamp(&0, &7) + 1,
-        _ => 8,
+        ("<", ExprKind::Int(n)) => Some(*n.clamp(&1, &8)),
+        ("<=", ExprKind::Int(n)) => Some(*n.clamp(&0, &7) + 1),
+        _ => None,
     }
 }
 
@@ -247,7 +245,7 @@ impl<'a> Gen<'a> {
         if let Some(cost) = self.costs.get(name) {
             return *cost;
         }
-        let (&name, &(f, method)) = self.functions.get_key_value(name)?;
+        let (&name, &f) = self.functions.get_key_value(name)?;
         self.costs.insert(name, None);
         let ret = ty(&f.ret)?;
         let (mut params, mut scope) = (String::new(), HashMap::new());
@@ -259,11 +257,11 @@ impl<'a> Gen<'a> {
         let frame = Frame {
             scopes: vec![scope],
             ret: Some(ret),
-            method,
             ..Frame::default()
         };
         let outer = std::mem::replace(&mut self.frame, frame);
         let body = self.block(&f.body, Tail::Function);
+        let count = self.count(1);
         let Frame { out, work, .. } = std::mem::replace(&mut self.frame, outer);
         body?;
         let ty = lanes(ret);
@@ -275,15 +273,10 @@ impl<'a> Gen<'a> {
                 "ret",
             ),
         };
-        let (into, kind, this) = if method {
-            (&mut self.methods, 'm', "&mut self, ")
-        } else {
-            (&mut self.free, 'f', "")
-        };
         let _ = write!(
-            into,
-            "#[inline]\npub fn {kind}_{name}({this}m: Bools{params}) -> Option<{ty}> {{\n\
-             let whole = m;\n{zero}{out}Some({result})\n}}\n"
+            self.methods,
+            "#[inline]\npub fn m_{name}(&mut self, m: Bools{params}) -> Option<{ty}> {{\n\
+             let whole = m;\n{count}{zero}{out}Some({result})\n}}\n"
         );
         self.costs.insert(name, Some(work));
         Some(work)
@@ -345,19 +338,28 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Counts what is behind a condition, `before` came ahead of it. The code
-    /// to start it with: a block takes as long for one or two as for eight.
+    /// The code that counts the work from here on when it is done, one part of
+    /// `part`. A little is not worth counting.
+    fn count(&mut self, part: i32) -> String {
+        match std::mem::take(&mut self.frame.work.here) / part {
+            -3..=3 => String::new(),
+            n => format!("self.work = self.work.wrapping_add({n});\n"),
+        }
+    }
+
+    /// Ends what is behind a condition, `before` came ahead of it. The code to
+    /// start it with: a block takes as long for one or two as for eight.
     fn behind(&mut self, before: Work) -> String {
-        let f = &mut self.frame;
-        let here = f.work.all;
-        f.work = before.and(Work {
-            sure: 0,
-            all: here / 2,
+        let count = self.count(2);
+        let all = self.frame.work.all;
+        self.frame.work = before.and(Work {
+            here: 0,
+            all: all / 2,
         });
-        match (here >= COSTLY, f.method) {
-            (true, true) => "if m.few() { return None; }\nself.worth = true;\n".into(),
-            (true, false) => "if m.few() { return None; }\n".into(),
-            _ => String::new(),
+        if all >= COSTLY {
+            format!("if m.few() {{ return None; }}\n{count}")
+        } else {
+            count
         }
     }
 
@@ -474,6 +476,7 @@ impl<'a> Gen<'a> {
                     "let c = m & {code};\nif !c.any() {{ break 'l{turn}; }}"
                 ));
                 self.line("if (m & !c).any() { return None; }");
+                let start = self.frame.out.len();
                 self.line(format!("'b{turn}: {{"));
                 self.frame.loops.push(turn);
                 self.nested(body, Tail::Turn)?;
@@ -484,7 +487,12 @@ impl<'a> Gen<'a> {
                 }
                 self.line("}");
                 let turns = turns(cond);
-                self.frame.work = outside.and(self.frame.work.times(turns));
+                if turns.is_none() {
+                    let count = self.count(1);
+                    self.frame.out.insert_str(start, &count);
+                }
+                let inside = self.frame.work.times(turns.unwrap_or(8));
+                self.frame.work = outside.and(inside);
             }
             StmtKind::Return(value) => {
                 let value = match value {
@@ -549,7 +557,7 @@ impl<'a> Gen<'a> {
 
     /// Notes work that a block does eight times at once.
     fn work(&mut self, n: i32) {
-        self.frame.work = self.frame.work.and(Work { sure: n, all: n });
+        self.frame.work = self.frame.work.and(Work { here: n, all: n });
     }
 
     fn expr(&mut self, e: &Expr) -> Option<Typed> {
@@ -691,7 +699,7 @@ impl<'a> Gen<'a> {
         for a in args {
             v.push(self.expr(a)?);
         }
-        if let Some(&(f, method)) = self.functions.get(name) {
+        if let Some(&f) = self.functions.get(name) {
             let work = self.function(name)?;
             self.frame.work = self.frame.work.and(work);
             let (mut lets, mut names) = (String::new(), String::new());
@@ -699,9 +707,8 @@ impl<'a> Gen<'a> {
                 let _ = write!(lets, "let a{i} = {}; ", convert(v, ty(t)?));
                 let _ = write!(names, ", a{i}");
             }
-            let target = if method { "self.m" } else { "self::f" };
             return Some((
-                format!("({{ {lets}{target}_{name}(m{names})? }})"),
+                format!("({{ {lets}self.m_{name}(m{names})? }})"),
                 ty(&f.ret)?,
             ));
         }
