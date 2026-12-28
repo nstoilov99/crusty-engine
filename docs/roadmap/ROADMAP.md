@@ -543,12 +543,9 @@ distance, and has terrain; then the image is stabilised and upscaled.
   shaders, dependency tracking with incremental re-cook, and paks that are
   read by range instead of loaded whole. `tools/collision_cooker` and
   `WorldStreamer` are the precedents to generalise.
-- Assets in three forms ([ADR 0005, assets: source, cache and
-  package](../adr/0005-assets-source-cache-and-package.md)): source files and RON
-  in Git; imported meshes and clips in a cache that Git ignores and that is
-  filled when something is missing; and a pak with only what the game uses,
-  where all content is cooked to binary. What the editor writes for the game is
-  content, also `config/input_actions.ron`; what the player's game writes is not.
+- Assets in three forms: source files and RON in Git, imports in a cache that
+  Git ignores, and a cooked pak with only what the game uses ([ADR 0005, assets:
+  source, cache and package](../adr/0005-assets-source-cache-and-package.md)).
 - Instanced foliage and props through the GPU-driven path, with instances that stay
   on the GPU between frames (left to this milestone by M14.5).
 - Closing tasks, after everything above: temporal anti-aliasing, then

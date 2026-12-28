@@ -23,7 +23,8 @@ files that cannot be merged and only remembers where the source was.
 1. **In Git: what people make.** RON stays the format that the editor saves. The
    source file of a model lives in `content/`, with a settings file beside it
    that holds the import settings and every edit made by hand: the material
-   slots, and the animation markers that are inside the `.anim` today.
+   slots, and the animation markers that are inside the `.anim` today. It
+   replaces the `.mesh.ron` beside the mesh and saves no path to the source.
 2. **In a cache: what an import produces.** The cache is outside `content/`,
    Git ignores it, and deleting it is always safe. A result is made again when
    its source, its settings or the importer changes.
@@ -73,6 +74,6 @@ files that cannot be merged and only remembers where the source was.
 
 - The binary format. Encoding the same serde types keeps one schema and one way
   to migrate, so a second, hand-written schema needs a reason.
-- Where the cache is, and how a scene names one mesh or clip inside a source
-  file.
+- The name of the settings file, where the cache is, and how a scene names one
+  mesh or clip inside a source file.
 - When large source files move to Git LFS.
