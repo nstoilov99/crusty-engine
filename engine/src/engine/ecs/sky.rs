@@ -4,7 +4,7 @@
 
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::Sky;
+use crate::engine::ecs::components::{EntityGuid, Sky};
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
@@ -12,18 +12,18 @@ use glam::Vec3;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-/// The sky the scene has: the first one, `None` without any.
+/// The sky the scene has, `None` without any.
 pub fn sky(world: &hecs::World) -> Option<Sky> {
     let entity = sky_entity(world)?;
     world.get::<&Sky>(entity).ok().map(|sky| *sky)
 }
 
+/// Of more than one always the same, also after the scene was saved and loaded: the order
+/// of the entities is another one then.
 pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
-    world
-        .query::<&Sky>()
-        .iter()
-        .next()
-        .map(|(entity, _)| entity)
+    let mut skies = world.query::<(Option<&EntityGuid>, &Sky)>();
+    let first = skies.iter().min_by_key(|(_, (guid, _))| *guid);
+    first.map(|(entity, _)| entity)
 }
 
 /// The most air, and the most haze, that a sky has.
@@ -156,6 +156,26 @@ mod tests {
     use crate::engine::ecs::resources::PlayMode;
 
     /// The hour after `frames` of `dt` seconds, from `sky`.
+    #[test]
+    fn the_same_sky_counts_in_any_order() {
+        let [low, high] = [1, 2].map(|id| EntityGuid(uuid::Uuid::from_u128(id)));
+        let sky_of = |hour| Sky {
+            hour,
+            ..Sky::default()
+        };
+        for swapped in [false, true] {
+            let mut world = hecs::World::new();
+            let mut skies = [(low.clone(), sky_of(1.0)), (high.clone(), sky_of(2.0))];
+            if swapped {
+                skies.reverse();
+            }
+            for sky in skies {
+                world.spawn(sky);
+            }
+            assert_eq!(sky(&world).map(|sky| sky.hour), Some(1.0));
+        }
+    }
+
     fn hour_after(sky: Sky, frames: usize, dt: f32, resources: &mut Resources) -> f32 {
         let mut world = hecs::World::new();
         let entity = world.spawn((sky,));

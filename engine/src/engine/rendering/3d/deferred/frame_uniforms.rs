@@ -72,7 +72,7 @@ pub const SKY_VIEW_BINDING: u32 = 4;
 pub const SKY_TABLES_BINDING: u32 = 5;
 
 /// What the passes share in a frame, one of each for each slot.
-pub struct FrameBufferRing {
+pub struct FrameSetRing {
     buffers: Vec<Subbuffer<FrameUniforms>>,
     /// The point and spot lights.
     local_lights: Vec<Subbuffer<LocalLights>>,
@@ -85,7 +85,7 @@ pub struct FrameBufferRing {
     sky_tables: Vec<(Subbuffer<SkyTables>, Option<Arc<Atmosphere>>)>,
 }
 
-impl FrameBufferRing {
+impl FrameSetRing {
     pub fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
         /// By the CPU, every frame.
         const WRITTEN: MemoryTypeFilter =

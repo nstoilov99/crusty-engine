@@ -2,7 +2,7 @@ use super::bloom_pass::{BloomPass, BloomSamplePush, BloomThresholdPush};
 use super::composite_pass::{CompositePass, CompositePushConstants};
 pub use super::debug_view_pass::DebugView;
 use super::debug_view_pass::{debug_view_fs, DebugViewPass};
-use super::frame_uniforms::{FrameBufferRing, FrameUniforms, FRAME_SLOTS};
+use super::frame_uniforms::{FrameSetRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::{GridPass, GridPushConstants};
@@ -94,8 +94,8 @@ pub struct DeferredRenderer {
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
     cull: GpuCull,
-    frame_uniforms: FrameBufferRing,
-    /// By slot: `frame_uniforms` as each of these passes binds it.
+    frame_set: FrameSetRing,
+    /// By slot: `frame_set` as each of these passes binds it.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     light_cluster_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -635,17 +635,17 @@ impl DeferredRenderer {
             descriptor_set_allocator.clone(),
             FRAME_SLOTS,
         )?;
-        let frame_uniforms = FrameBufferRing::new(&allocator)?;
+        let frame_set = FrameSetRing::new(&allocator)?;
         let ssao_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
-        let sky_pass = SkyPass::new(device.clone(), &frame_uniforms, &descriptor_set_allocator)?;
+            frame_set.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
+        let sky_pass = SkyPass::new(device.clone(), &frame_set, &descriptor_set_allocator)?;
         let light_cluster_pass = LightClusterPass::new(device.clone())?;
         let light_cluster_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, light_cluster_pass.layout(), 0)?;
+            frame_set.sets(&descriptor_set_allocator, light_cluster_pass.layout(), 0)?;
         let lighting_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
+            frame_set.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
         let debug_view_frame_sets =
-            frame_uniforms.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
+            frame_set.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
 
         let mut renderer = Self {
             gbuffer,
@@ -680,7 +680,7 @@ impl DeferredRenderer {
             plankton_system,
             mesh_sets,
             cull,
-            frame_uniforms,
+            frame_set,
             ssao_frame_sets,
             light_cluster_frame_sets,
             lighting_frame_sets,
@@ -920,20 +920,18 @@ impl DeferredRenderer {
             palette: region.clone(),
             instances: instances.clone(),
         });
-        self.frame_uniforms.write(slot, uniforms)?;
-        self.frame_uniforms.write_sky(slot, sky)?;
-        self.render_counters.lights = self.frame_uniforms.write_local_lights(
-            slot,
-            camera_position,
-            local_lights,
-            has_clusters,
-        )? as u32;
+        self.frame_set.write(slot, uniforms)?;
+        self.frame_set.write_sky(slot, sky)?;
+        self.render_counters.lights =
+            self.frame_set
+                .write_local_lights(slot, camera_position, local_lights, has_clusters)?
+                as u32;
         let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
 
         let camera_visible = draws
             .visible(CAMERA_VIEW)
             .ok_or("the camera's view was not culled")?;
-        let uniforms = self.frame_uniforms.buffer(slot).as_bytes();
+        let uniforms = self.frame_set.buffer(slot).as_bytes();
         let (palette, instances) = (region.as_bytes(), instances.as_bytes());
         let geometry_set = self.mesh_sets.geometry.bind(
             &self.descriptor_set_allocator,
@@ -981,7 +979,8 @@ impl DeferredRenderer {
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
     /// done: the buffer does not hold the textures. The same goes for `meshes`.
-    /// `every_light` is `FramePacket::every_light`.
+    /// With `every_light` a pixel goes through all of `local_lights` rather than those of
+    /// its cluster: to compare with.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -990,6 +989,7 @@ impl DeferredRenderer {
         light: &SceneLight,
         sky: Option<&DrawnSky>,
         local_lights: &[LocalLight],
+        every_light: bool,
         target: RenderTarget,
         grid_visible: bool,
         camera: &CameraView,
@@ -997,7 +997,6 @@ impl DeferredRenderer {
         settings: &PostProcessingSettings,
         shadows: &ShadowSettings,
         debug_view: DebugView,
-        every_light: bool,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
         mut timer: Option<&mut GpuTimer>,
@@ -1474,7 +1473,7 @@ impl DeferredRenderer {
         };
 
         let clusters = has_clusters.then(|| DrawnClusters {
-            clusters: self.frame_uniforms.clusters(slot).clone(),
+            clusters: self.frame_set.clusters(slot).clone(),
             depth: self.gbuffer.depth.image().clone(),
             uniforms,
         });
@@ -2656,6 +2655,7 @@ mod tests {
                     &self.light,
                     self.sky.as_ref(),
                     &self.local_lights,
+                    self.every_light,
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
@@ -2665,7 +2665,6 @@ mod tests {
                     &self.settings,
                     &self.shadows,
                     self.debug_view,
-                    self.every_light,
                     &[],
                     Some(&palette),
                     None,
