@@ -175,16 +175,21 @@ fn point_light_roundtrip() {
             color: glam::Vec3::new(1.0, 0.5, 0.0),
             intensity: 5.0,
             radius: 20.0,
-            shadow_enabled: false,
+            shadow_enabled: true,
             falloff: LightFalloff::InverseSquare,
         },
     ));
 
     let new_world = roundtrip(&world, &[entity]);
-    for (_, light) in new_world.query::<&PointLight>().iter() {
-        common::assert_approx_eq(light.intensity, 5.0, 0.01);
-        common::assert_approx_eq(light.radius, 20.0, 0.01);
-    }
+    let mut lights = new_world.query::<&PointLight>();
+    let lights: Vec<_> = lights.iter().map(|(_, light)| *light).collect();
+    let [light] = lights[..] else {
+        panic!("{} lights", lights.len());
+    };
+    assert_eq!(light.color, glam::Vec3::new(1.0, 0.5, 0.0));
+    assert_eq!((light.intensity, light.radius), (5.0, 20.0));
+    assert!(light.shadow_enabled);
+    assert_eq!(light.falloff, LightFalloff::InverseSquare);
 }
 
 #[test]

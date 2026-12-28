@@ -41,9 +41,10 @@ impl LocalLight {
 
     /// `direction` has unit length.
     pub fn spot(light: &SpotLight, position: Vec3, direction: Vec3) -> Self {
-        // `max` and `min`, because `clamp` panics when a file has NaN for the angle.
-        let outer = light.outer_angle.max(0.0).min(90.0);
-        let inner = light.inner_angle.max(0.0).min(outer);
+        // A file can have NaN for an angle, which `clamp` lets through or panics on.
+        let up_to = |angle: f32, most: f32| if angle > 0.0 { angle.min(most) } else { 0.0 };
+        let outer = up_to(light.outer_angle, 90.0);
+        let inner = up_to(light.inner_angle, outer);
         // The cosine of 90 degrees comes out below 0, which would light what is behind.
         let [inner_cos, outer_cos] = [inner, outer].map(|angle| angle.to_radians().cos().max(0.0));
         Self {

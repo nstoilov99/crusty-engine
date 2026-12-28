@@ -3032,6 +3032,13 @@ fn edit_particle_effect(
 
 // ── Add Component ────────────────────────────────────────────────────────
 
+/// A light without a place is not drawn, and what held a sun may have none.
+fn ensure_transform(world: &mut World, entity: Entity) {
+    if !world.satisfies::<&Transform>(entity).unwrap_or(true) {
+        let _ = world.insert_one(entity, Transform::default());
+    }
+}
+
 fn render_add_component(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -3091,10 +3098,12 @@ fn render_add_component(
             }
             if !has_point_light && entry(ui, "Point Light", taken) {
                 let _ = world.insert_one(entity, PointLight::default());
+                ensure_transform(world, entity);
                 added = true;
             }
             if !has_spot_light && entry(ui, "Spot Light", taken) {
                 let _ = world.insert_one(entity, SpotLight::default());
+                ensure_transform(world, entity);
                 added = true;
             }
             if !p.has(ComponentPresence::MESH_RENDERER) && entry(ui, "Mesh Renderer", false) {
