@@ -31,6 +31,13 @@ mod collision_registry {
     include!(concat!(env!("OUT_DIR"), "/collision_registry.rs"));
 }
 
+/// The server's part of the Claw scripts in `content/scripts` (`build.rs`).
+#[cfg(feature = "claw")]
+#[allow(non_snake_case, unused_imports)]
+mod scripts {
+    include!(concat!(env!("OUT_DIR"), "/claw_scripts.rs"));
+}
+
 /// World collision, built lazily on first use and kept for the lifetime of
 /// the module instance. `None` = embedded data failed validation; callers
 /// must skip simulation (with a log) instead of panicking every transaction.
@@ -1792,5 +1799,26 @@ pub fn run_parity_trace(ctx: &ReducerContext, trace_id: String) -> Result<(), St
     } else {
         ctx.db.parity_result().insert(row);
     }
+    Ok(())
+}
+
+/// Dev/test reducer (M21.1): fails unless `DoorHeight` of `Door.claw` gives the
+/// same bits here, in WASM, as the caller got from the same script. Called by
+/// hand: `docs/CLAW.md` ▸ Results.
+#[cfg(feature = "claw")]
+#[reducer]
+pub fn check_claw_door(
+    _ctx: &ReducerContext,
+    seconds: f32,
+    speed: f32,
+    expected: f32,
+) -> Result<(), String> {
+    let height = scripts::claw_Door::DoorHeight(seconds, speed);
+    if height.to_bits() != expected.to_bits() {
+        return Err(format!(
+            "DoorHeight({seconds}, {speed}) is {height}, not {expected}"
+        ));
+    }
+    log::info!("DoorHeight({seconds}, {speed}) = {height}");
     Ok(())
 }
