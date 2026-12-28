@@ -13,7 +13,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
 use super::icons::{own_colors, paint_icon};
-use super::play_mode::PlayState;
+use super::play_mode::PlayView;
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
@@ -58,7 +58,7 @@ pub struct ViewportPanelCtx<'a> {
     pub selected: Option<Entity>,
     pub world: &'a mut World,
     pub command_history: &'a mut CommandHistory,
-    pub play: PlayState,
+    pub play: PlayView,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies

@@ -14,7 +14,7 @@ use crusty_gui::ui_tree::WidgetKind;
 
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::menu_bar::MenuAction;
-use super::play_mode::PlayState;
+use super::play_mode::PlayView;
 use super::theme::EditorTheme;
 use super::widgets::bar_button;
 use super::EditorTab;
@@ -27,7 +27,7 @@ pub struct StatusBarCtx<'a> {
     /// Unsaved scenes/assets, warning-tinted when > 0.
     pub unsaved_count: usize,
     pub save: SaveTarget<'a>,
-    pub play: PlayState,
+    pub play: PlayView,
     pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
@@ -92,7 +92,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let state = ctx.play.label();
     let state_col = ctx.play.color();
     // As wide as the widest, so that Save does not move.
-    let widths = PlayState::LABELS.map(|label| mono_width(ui, label));
+    let widths = PlayView::LABELS.map(|label| mono_width(ui, label));
     rx -= widths.into_iter().fold(0.0, f32::max);
     let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
     mono_text(ui, at, state, state_col);

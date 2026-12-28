@@ -16,7 +16,7 @@ use super::form_row_crusty::{form_row, form_row_value};
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
-use super::play_mode::PlayState;
+use super::play_mode::PlayView;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
 use super::widgets::bar_button;
@@ -36,7 +36,7 @@ const SEARCH_W: f32 = 260.0;
 const PLAY_W: f32 = 32.0;
 
 pub struct MainToolbarCtx<'a> {
-    pub play: PlayState,
+    pub play: PlayView,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
     pub play_settings: &'a mut PlaySettings,
@@ -176,7 +176,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
 
 /// The one box the play controls are in, a line between each two of `slots`.
 /// The first of them, Play, has a colour while the game runs.
-fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayState) {
+fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) {
     let [play, others @ ..] = slots else { return };
     let rect = slots.iter().fold(*play, |all, slot| all.union(*slot));
     let style = ui.style();
@@ -196,7 +196,7 @@ fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayState) {
 
 fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut MenuAction) {
     let [play, pause, stop, eject] = slots;
-    let PlayState { mode, ejected } = ctx.play;
+    let PlayView { mode, ejected } = ctx.play;
     let mut show = |ui: &mut Ui, name: &str, button: Button, enabled: bool, does: MenuAction| {
         ui.name_next(name);
         if button.ghost().enabled(enabled).show(ui).clicked {

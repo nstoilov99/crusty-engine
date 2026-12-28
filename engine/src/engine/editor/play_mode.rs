@@ -12,15 +12,16 @@ use hecs::Entity;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-/// Whether the game runs, and whose the camera is.
+/// Whether the game runs, and whose the camera is: what the panels show. The app
+/// makes it from its own play state each frame.
 #[derive(Clone, Copy)]
-pub struct PlayState {
+pub struct PlayView {
     pub mode: PlayMode,
     /// The game runs, but the camera, the mouse and the keys are the editor's.
     pub ejected: bool,
 }
 
-impl PlayState {
+impl PlayView {
     pub fn camera_is_the_editors(self) -> bool {
         self.mode == PlayMode::Edit || self.ejected
     }

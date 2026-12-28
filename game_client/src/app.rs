@@ -31,7 +31,7 @@ use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
-use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayState};
+use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -2894,7 +2894,7 @@ impl App {
         let current_play_mode = self.play_mode();
 
         let game_has_mouse = self.game_has_mouse();
-        let play_state = self.play_state();
+        let play_view = self.play_view();
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
@@ -4328,7 +4328,7 @@ impl App {
                     ui,
                     crusty_toolbar_rect,
                     MainToolbarCtx {
-                        play: play_state,
+                        play: play_view,
                         icons,
                         theme: &theme,
                         play_settings: &mut settings.prefs.play,
@@ -4349,7 +4349,7 @@ impl App {
                         unsaved_count,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
-                        play: play_state,
+                        play: play_view,
                         save: SaveTarget {
                             name: &save_name,
                             unsaved: save_unsaved,
@@ -4458,7 +4458,7 @@ impl App {
                                             selected: sel.primary(),
                                             world: &mut *world,
                                             command_history: vp_command_history,
-                                            play: play_state,
+                                            play: play_view,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
                                             can_show_wireframe,
@@ -8364,11 +8364,11 @@ impl App {
 
     /// The viewport's camera is the editor's, and not the running game's.
     fn camera_is_the_editors(&self) -> bool {
-        self.play_state().camera_is_the_editors()
+        self.play_view().camera_is_the_editors()
     }
 
-    fn play_state(&self) -> PlayState {
-        PlayState {
+    fn play_view(&self) -> PlayView {
+        PlayView {
             mode: self.play_mode(),
             ejected: self.editor.play.ejected,
         }
