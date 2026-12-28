@@ -184,7 +184,7 @@ pub enum GamepadAxisType {
 }
 
 /// An input source that can be bound to an action.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InputSource {
     Key(KeyCode),
     MouseButton(MouseButton),

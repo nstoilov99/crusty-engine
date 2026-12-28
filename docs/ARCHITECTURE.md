@@ -1614,6 +1614,14 @@ Edit ──(Play)──> Playing ──(Pause)──> Paused
   └────(Stop)───────┴────(Stop)──────────┘
 ```
 
+**Eject** (F8, `App::toggle_eject`) is a flag beside this state, not a fourth one. It can be
+set while Playing or Paused, survives a pause and ends with Stop. While it is set:
+
+- the camera and the mouse are the editor's, and F1 does nothing;
+- the game runs without input (`input::with_input_hidden`), and going back calls
+  `InputManager::release_all`: `KNOWLEDGE.md` ▸ Input while ejected;
+- world streaming stays centred on the game's camera.
+
 ### Snapshot/Restore
 
 - **Enter Play**: Serialize scene to in-memory RON string (reuses `save_scene` path)

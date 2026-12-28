@@ -171,6 +171,15 @@
         replay: "tests/visual/replays/layout_menu.replay.ron",
         size: (1280, 720),
     ),
+    // Project Settings at Input, from the link in the editor of an input action.
+    (
+        name: "input_page",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 47,
+        replay: "tests/visual/replays/input_page.replay.ron",
+        size: (1280, 720),
+    ),
     // The View menu, wireframe, collision, the compass and full size.
     (
         name: "viewport_view",

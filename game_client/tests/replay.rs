@@ -831,10 +831,10 @@ mod editor {
         }
     }
 
-    /// The Input Settings tab, which the command palette opens, with an
-    /// action and a mapping entry unfolded.
+    /// Project Settings ▸ Input, with an action and a mapping entry unfolded.
+    /// The palette opens the window.
     #[test]
-    fn the_input_settings_are_named() {
+    fn the_input_page_is_named() {
         if vulkan_support().is_none() {
             return;
         }
@@ -843,27 +843,26 @@ mod editor {
             "37",
             Some(
                 "(steps: [
-                // Room for both lists.
-                (frame: 0, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 3, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
                 (frame: 9, do: Type(\"Open Settings\")),
                 (frame: 12, do: Tap(key: Enter)),
+                (frame: 16, do: Click(widget: \"Project Settings/categories/Input\")),
                 (frame: 20, do: AssertNamed),
-                (frame: 21, do: Click(widget: \"dock/input_settings/Actions/move\")),
+                (frame: 21, do: Click(widget: \"Project Settings/Actions/move\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 27, do: MoveTo(Widget(\"dock/input_settings/Mapping Contexts/global\"))),
+                (frame: 27, do: MoveTo(Widget(\"Project Settings/Mapping Contexts/global\"))),
                 (frame: 28, do: Scroll(-20)),
-                (frame: 30, do: Click(widget: \"dock/input_settings/Mapping Contexts/global/entry 1\")),
+                (frame: 30, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1\")),
                 (frame: 35, do: AssertNamed),
             ])",
             ),
         );
         let paths = paths(&tree);
         for known in [
-            "dock/input_settings/Actions/move/Value Type",
-            "dock/input_settings/Actions/move/triggers/add",
-            "dock/input_settings/Mapping Contexts/global/Priority",
-            "dock/input_settings/Mapping Contexts/global/entry 1/binding 1/input",
+            "Project Settings/Actions/move/Value Type",
+            "Project Settings/Actions/move/triggers/add",
+            "Project Settings/Mapping Contexts/global/Priority",
+            "Project Settings/Mapping Contexts/global/entry 1/binding 1/input",
         ] {
             assert!(
                 paths.contains(&known),
@@ -915,6 +914,7 @@ mod editor {
             "Networking",
             "Streaming",
             "Build",
+            "Input",
             "Plugins",
         ];
         for (name, item, window, categories, known) in [
