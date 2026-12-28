@@ -1,0 +1,50 @@
+// The row of document tabs: two graphs in it, one docked beside the other and
+// brought back, and the row hidden.
+(steps: [
+    (frame: 16, do: Click(widget: "dock/assets/search")),
+    (frame: 20, do: Type("demo.graph")),
+    (frame: 22, do: DoubleClick(widget: "dock/assets/items/graphs|demo.graph")),
+    (frame: 32, do: DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")),
+    (frame: 42, do: AssertWidget(widget: "dock/tabs/viewport:0", checked: false)),
+    (frame: 42, do: AssertWidget(widget: "dock/tabs/graph:graphs|demo.graph", checked: false)),
+    (frame: 42, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
+
+    // Carried off the row, a document can go beside a side panel, but not
+    // among its tabs.
+    (frame: 43, do: MoveTo(Widget("dock/tabs/graph:graphs|runner_demo.graph"))),
+    (frame: 44, do: MouseDown(Left)),
+    (frame: 45, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/background"))),
+    (frame: 48, do: AssertWidget(widget: "dock/drop/viewport:0/tabs")),
+    (frame: 48, do: AssertWidget(widget: "dock/drop/graph_details/north")),
+    (frame: 48, do: AssertWidget(widget: "dock/drop/graph_details/tabs", exists: false)),
+    (frame: 48, do: AssertWidget(widget: "dock/drop/graph_details/center", exists: false)),
+    (frame: 48, do: AssertNamed),
+    (frame: 49, do: MoveTo(Widget("dock/drop/viewport:0/east"))),
+    (frame: 51, do: MouseUp(Left)),
+
+    // Beside the other it has a tab bar of its own, and the row keeps the rest.
+    (frame: 55, do: AssertWidget(widget: "dock/split/viewport:0+graph:graphs|runner_demo.graph")),
+    (frame: 55, do: AssertWidget(widget: "dock/tabs/graph:graphs|demo.graph", checked: true)),
+    (frame: 55, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
+    (frame: 56, do: MoveTo(Widget("menu/File"))),
+    (frame: 59, do: Capture("beside")),
+
+    // Back into the row, between the two others.
+    (frame: 60, do: MoveTo(Widget("dock/tabs/graph:graphs|runner_demo.graph"))),
+    (frame: 61, do: MouseDown(Left)),
+    (frame: 62, do: MoveTo(Widget("dock/graph:graphs|demo.graph/background"))),
+    (frame: 65, do: MoveTo(At(140, 45))),
+    (frame: 67, do: Capture("caret")),
+    (frame: 68, do: MouseUp(Left)),
+    (frame: 72, do: AssertWidget(widget: "dock/split/viewport:0+graph:graphs|runner_demo.graph", exists: false)),
+    (frame: 72, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
+
+    // Hidden, the row leaves its room to the panels.
+    (frame: 73, do: Click(widget: "dock/hide tabs/viewport:0")),
+    (frame: 78, do: AssertWidget(widget: "dock/tabs/viewport:0", exists: false)),
+    (frame: 78, do: AssertNamed),
+    (frame: 78, do: MoveTo(Widget("menu/File"))),
+    (frame: 81, do: Capture("hidden")),
+    (frame: 82, do: Click(widget: "dock/graph:graphs|runner_demo.graph/show tabs")),
+    (frame: 87, do: AssertWidget(widget: "dock/tabs/viewport:0")),
+])

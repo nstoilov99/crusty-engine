@@ -317,15 +317,19 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes, input assets) share one **document strip** leaf; everything
-else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`: `Scene`,
-`AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding panels when
-the focused document's kind changes — Unreal-style asset editors inside the main window. Each
+graphs, curves, blend spaces, meshes, input assets) share one **document strip** leaf, whose tabs
+are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
+everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
+`Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding
+panels when the focused document's kind changes — Unreal-style asset editors inside the main window. Each
 profile remembers its own splits and panels; gotchas in `docs/KNOWLEDGE.md` ▸ Layout profiles.
 
 ```
 Scene (default)                          AnimGraph (default)
-┌──────────┬───────────────┬──────────┐  ┌─────────┬────────────────┬───────────┐
+┌─────────────────────────────────────┐  ┌──────────────────────────────────────┐
+│ document tabs                       │  │ document tabs                        │
+│ main toolbar                        │  │ main toolbar                         │
+├──────────┬───────────────┬──────────┤  ├─────────┬────────────────┬───────────┤
 │Hierarchy │  documents    │Inspector │  │Variables│   documents    │  Preview  │
 │   17%    │  (viewports…) │   23%    │  │   18%   │   (graphs…)    │           │
 ├──────────┴───────────────┴──────────┤  │         ├────────────────┼───────────┤

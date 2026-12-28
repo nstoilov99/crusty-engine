@@ -374,9 +374,12 @@ Gotchas:
   there. Every default tree has exactly one marker (test-pinned); a stored tree that lost its
   marker falls back to `default_tree`. A marker that leaks into the live tree is stripped on load.
 - **Gather rule.** Document tabs (`viewport:*`, `graph:*`, `curve:*`, `blendspace:*`, `mesh:*`,
-  `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one elsewhere works until the next
+  `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one beside another works until the next
   swap, which gathers every document back into the incoming profile's strip (strip order, then
   strays in traversal order). Side panels stay in whichever profile tree they were docked in.
+- **Documents and side panels never share a leaf.** `can_join` keeps a carried tab off the tab bars
+  and the `center` target of the other kind; it can still be docked beside them. `settle`, called
+  each frame before the dock is laid out and on load, takes apart a leaf from an older file.
 - **Full size hides the other panels, it does not close them.** `DockState::maximized` leaves the
   tree as it is and draws one leaf over all of it, so "is it in the tree" is not "is it on screen":
   ask `is_tab_showing`. Opening a panel that is hidden brings the layout back. It is not saved.
@@ -392,13 +395,13 @@ Gotchas:
   that reads keys takes a `has_keys` from it. A float window holds one panel, which always has them.
 - **Layout file v1 → v2.** `editor_layout_crusty.ron` gained `version`, `active` and `profiles`
   (inactive profiles only — `profiles` never contains `active`). `tree`/`state` stay the active
-  profile's live copy. A v1 file (no `version`) loads as the `Scene` profile verbatim and is
+  profile's live copy. A v1 file (no `version`) loads as the `Scene` profile as it is and is
   rewritten as v2 on the next save. View ▸ Reset Layout resets the active profile only; Reset All
   Layouts resets every profile. A *stored* profile never re-reads `default_tree`; a profile with no
   stored tree yet does on its first activation (every non-Scene profile after a v1 migration, all
   of them after Reset All, one whose stored tree lost its marker).
-- **The bottom panel is a heuristic too.** `bottom_leaf` picks the leaf with the most of
-  Assets, Console and Profiler, and never one that also holds a document. Ctrl+Space
+- **The bottom panel is a heuristic.** `bottom_leaf` picks the leaf with the most of
+  Assets, Console and Profiler. Ctrl+Space
   (`view.toggle_bottom_panel`) folds it: `Leaf::collapsed` gives its room to its neighbour and
   keeps its tabs, order and split. `open_tab` on a folded tab unfolds it, and a tab dropped on the
   dock never lands in a folded leaf. So `is_tab_open` (docked) and `is_tab_showing` (in front, not
@@ -420,9 +423,13 @@ Gotchas:
 - **A panel's minimum width beats its stored split.** `dock_crusty::min_panel_width` keeps the
   Inspector and the graph Details at 280 px while their neighbours have room; the stored ratio is
   not changed, so a wider window gives the user's own split back.
-- **The document strip is a heuristic, not an id.** `documents_leaf_index` picks the leaf holding
-  the most document tabs (ties → first in traversal order); `active_document`, `reset` and the
-  swap write-back all use it.
+- **The document strip is the leaf marked `Leaf::strip`**, and `strip_leaf` is only that. It stays in
+  the tree without tabs, so a scene can be carried off and brought back to its place. The search for
+  the leaf with the most documents is in `settle_strip` alone: a strip left without tabs beside a
+  document, or a tree from before there was a mark, gets the mark where the documents are. So close
+  a tab with `CrustyDockLayout::close_tab`, which settles, not on the tree; and `app.rs` does not
+  settle while a tab is carried, or the place it came from would be gone. The row's height is `strip_height()`: 0 while its tabs are hidden, and then the
+  leaf has the corner triangle, as any leaf.
 - **Profile gate vs preview gate.** `profile_of` uses `GraphDomain::is_animation_family` (machine
   *and* embedded rule graphs get the AnimGraph layout); `anim_preview_body` needs `is_animation`
   (the machine), so a focused rule graph shows the Preview panel with "Not an animation graph".
@@ -1229,7 +1236,8 @@ pub struct EntityRef {
 - **Drop targets exist only while a tab is carried:**
   `dock/drop/<first tab of the leaf>/tabs|center|north|south|east|west`,
   for every leaf, though the compass is drawn only in the leaf under the
-  pointer. A target is the part of its button below the leaf's tab bar,
+  pointer. A document strip with no tabs is `dock/drop/strip`, and a leaf the
+  tab may not join has no `tabs` and no `center`. A target is the part of its button below the leaf's tab bar,
   because a release in the tab bar docks as a tab: with the editor's 30 px
   bar, `north` shrinks in a leaf under 186 px tall and is gone at 110 px. The centre of a panel is the
   `center` target: release somewhere else to leave a tab undocked.

@@ -1196,10 +1196,7 @@ impl App {
             let mut tabs = Vec::new();
             fw.tree.collect_tabs(&mut tabs);
             for tab in tabs {
-                rust_engine::engine::editor::dock_crusty::redock_tab(
-                    &mut self.editor.ui.crusty_dock.tree,
-                    tab,
-                );
+                self.editor.ui.crusty_dock.redock(tab);
             }
         }
         #[cfg(feature = "editor")]
@@ -2906,12 +2903,24 @@ impl App {
         } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
-        let crusty_toolbar_rect = CRect::from_min_max(
+        // The document tabs, over everything that belongs to the open one.
+        // Not while a tab is carried: the strip it left empty keeps its place,
+        // which would go to a document docked beside it.
+        if self.crusty_dock_drag.is_none() {
+            self.editor.ui.crusty_dock.settle();
+        }
+        let crusty_strip_rect = CRect::from_min_max(
             CPos2::new(0.0, crusty_menu_bar_rect.max.y),
             CPos2::new(
                 screen_w,
-                crusty_menu_bar_rect.max.y
-                    + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
+                crusty_menu_bar_rect.max.y + self.editor.ui.crusty_dock.strip_height(),
+            ),
+        );
+        let crusty_toolbar_rect = CRect::from_min_max(
+            CPos2::new(0.0, crusty_strip_rect.max.y),
+            CPos2::new(
+                screen_w,
+                crusty_strip_rect.max.y + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
             ),
         );
         let crusty_status_bar_rect = CRect::from_min_max(
@@ -4303,7 +4312,9 @@ impl App {
                         .titles(&titles)
                         .show_close_buttons(true)
                         .min_tab_width(120.0)
-                        .tab_bar_height(30.0)
+                        .tab_bar_height(dock_crusty::TAB_BAR_H)
+                        .strip(crusty_strip_rect)
+                        .can_join(&dock_crusty::can_join)
                         .dirty_tabs(&dirty_tabs, theme.palette.status.warning)
                         .min_panel_width(&dock_crusty::min_panel_width)
                         .external_drag(ext)
@@ -4641,13 +4652,9 @@ impl App {
                             }
                         });
 
-                // "+" new-scene button after the viewport tab strip (same
-                // deferred path as the crusty menu's New Scene).
-                if let Some(slot) = resp
-                    .tab_bar_slots
-                    .iter()
-                    .find(|s| dock_crusty::is_scene_id(&s.anchor))
-                {
+                // "+" new-scene button after the document tabs (same deferred
+                // path as the crusty menu's New Scene).
+                if let Some(slot) = resp.tab_bar_slots.iter().find(|s| s.strip) {
                     if dock_crusty::new_tab_button(ui, slot) {
                         crusty_menu_action = MenuAction::NewScene;
                     }
@@ -4656,13 +4663,17 @@ impl App {
                 // Button at the right end of every tab bar: hides that leaf's
                 // strip (the corner triangle restores it).
                 for slot in &resp.tab_bar_slots {
-                    if crusty_dock.bottom_tabs().contains(&slot.anchor) {
+                    // The strip without tabs has none to hide.
+                    let Some(anchor) = &slot.anchor else {
+                        continue;
+                    };
+                    if crusty_dock.bottom_tabs().contains(anchor) {
                         let key = bottom_panel_key.as_deref();
                         if dock_crusty::hide_panel_button(ui, slot, key) {
                             crusty_dock.toggle_bottom_panel();
                         }
                     } else if dock_crusty::hide_tabs_button(ui, slot) {
-                        crusty_dock.tree.set_tabs_hidden(&slot.anchor, true);
+                        crusty_dock.tree.set_tabs_hidden(anchor, true);
                     }
                 }
 
@@ -4688,7 +4699,7 @@ impl App {
                     if let Some(tab) = dock_drag.take() {
                         if dock_crusty::is_scene_id(&tab) {
                             // Viewports render only in the main window.
-                            crusty_dock.tree.add_tab(tab);
+                            crusty_dock.redock(tab);
                         } else if headless {
                             // A float is an OS window, and there is none to
                             // make: say so, where the next step would only
@@ -4697,7 +4708,7 @@ impl App {
                                 "tab '{tab}' was dropped outside every dock target; \
                                  a headless run has no float windows"
                             ));
-                            crusty_dock.tree.add_tab(tab);
+                            crusty_dock.redock(tab);
                         } else {
                             pending_floats.push(
                                 rust_engine::engine::editor::crusty_window::CrustyWindowRequest {
@@ -5281,7 +5292,7 @@ impl App {
             Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
             _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
             _ => {
-                self.editor.ui.crusty_dock.tree.close_tab(tab);
+                self.editor.ui.crusty_dock.close_tab(tab);
             }
         }
     }
@@ -6312,10 +6323,7 @@ impl App {
                 Ok(w) => Arc::new(w),
                 Err(e) => {
                     eprintln!("Failed to create float window: {e}");
-                    rust_engine::engine::editor::dock_crusty::redock_tab(
-                        &mut self.editor.ui.crusty_dock.tree,
-                        req.tab,
-                    );
+                    self.editor.ui.crusty_dock.redock(req.tab);
                     // A tab re-entering the dock re-arms the scan; its
                     // document normally survives the round trip, but this
                     // costs one boolean and closes the gap either way.
@@ -6337,10 +6345,7 @@ impl App {
                 }
                 Err(e) => {
                     eprintln!("Failed to init float window: {e}");
-                    rust_engine::engine::editor::dock_crusty::redock_tab(
-                        &mut self.editor.ui.crusty_dock.tree,
-                        req.tab,
-                    );
+                    self.editor.ui.crusty_dock.redock(req.tab);
                     self.pending_hydration = true;
                 }
             }
