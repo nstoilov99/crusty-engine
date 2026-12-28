@@ -118,7 +118,7 @@ pub struct Cascade {
     /// From that clip space to texels from the middle of the box: `clip * xyz`, and
     /// `w` more in depth. The box ends at 1 in clip space, so `x` and `y` are half the
     /// map's width, the same for every cascade.
-    pub box_from_clip: Vec4,
+    pub texels_from_clip: Vec4,
     /// How wide a texel is, in metres.
     pub texel: f32,
 }
@@ -128,7 +128,7 @@ impl Cascade {
     /// Where a point is, in texels from the middle of the box.
     pub(crate) fn texels_from_middle(&self, relative: Vec3) -> Vec3 {
         let clip = self.clip_from_relative.project_point3(relative);
-        clip * self.box_from_clip.truncate() + Vec3::Z * self.box_from_clip.w
+        clip * self.texels_from_clip.truncate() + Vec3::Z * self.texels_from_clip.w
     }
 }
 
@@ -167,10 +167,10 @@ pub fn cascades(
         let near = -half - f64::from(CASTER_REACH);
         let clip_from_box = DMat4::orthographic_rh(-half, half, -half, half, near, half);
         // The clip space's depth goes from 0 at `near` to 1 at `half`.
-        let box_from_clip = DVec4::new(half, half, half - near, near) / texel;
+        let texels_from_clip = DVec4::new(half, half, half - near, near) / texel;
         Cascade {
             clip_from_relative: (clip_from_box * box_from_relative).as_mat4(),
-            box_from_clip: box_from_clip.as_vec4(),
+            texels_from_clip: texels_from_clip.as_vec4(),
             texel: texel as f32,
         }
     })

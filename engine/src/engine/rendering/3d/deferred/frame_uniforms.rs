@@ -46,8 +46,8 @@ impl FrameUniforms {
                 cascades.map(|cascade| cascade.clip_from_relative.to_cols_array_2d())
             }),
             shadow_texels: cascades.map_or([0.0; CASCADES], |all| all.map(|c| c.texel)),
-            shadow_box_from_clip: cascades.map_or([[0.0; 4]; CASCADES], |all| {
-                all.map(|cascade| cascade.box_from_clip.to_array())
+            shadow_texels_from_clip: cascades.map_or([[0.0; 4]; CASCADES], |all| {
+                all.map(|cascade| cascade.texels_from_clip.to_array())
             }),
             last_clip_from_relative: last_clip_from_relative.to_cols_array_2d(),
             camera_position: camera.position.into(),
