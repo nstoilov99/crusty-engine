@@ -44,7 +44,6 @@ pub use drag_value::DragValue;
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
 pub use label::Label;
-pub use menu::MENU_ROW_H;
 pub use popup::Popup;
 pub use progress::ProgressBar;
 pub use radio::Radio;
