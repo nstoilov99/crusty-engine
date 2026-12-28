@@ -868,8 +868,9 @@ more than touch it. `max_lights_in_cluster` is the most in one cluster. A captur
 clusters fails if a pixel is in reach of a light that its cluster does not have
 (`DrawnClusters::check`).
 
-The editor does not reload `local_lights.glsl`: the compute shader, which it cannot
-reload, and Rust have to agree with it.
+For the lighting pass the editor does not reload `local_lights.glsl` and
+`frame_uniforms.glsl`: the compute shader, which it cannot reload, and Rust have to agree
+with them.
 
 ### Material table
 
