@@ -478,14 +478,15 @@ impl SpacetimeNetClient {
             .map(|id| id.to_hex().to_string())
     }
 
-    /// A server on this machine has logins of its own: it refuses the ones of
-    /// another server, and a refused one is deleted. The port comes after a `@`
-    /// and a `--net-id` after a `-`, so none can be mistaken for a port.
+    /// The file name of a login. Each server has its own: it refuses the logins
+    /// of another, and a refused one is deleted. The server comes after a `@`,
+    /// a `--net-id` after a `-`.
     fn credentials_key(&self, addr: &ModuleAddr) -> String {
-        let mut key = format!("rust-engine-{}", addr.module);
-        if let Some(port) = local_port(&addr.host) {
-            key += &format!("@{port}");
-        }
+        let server = match local_port(&addr.host) {
+            Some(port) => port.to_string(),
+            None => remote_server(&addr.host),
+        };
+        let mut key = format!("rust-engine-{}@{server}", addr.module);
         if let Some(id) = &self.net_id {
             key += &format!("-{id}");
         }
@@ -1220,14 +1221,39 @@ impl NetClient for SpacetimeNetClient {
     }
 }
 
+/// The address of a server elsewhere as a part of a file name, always with its
+/// port: `http` and `https` are two servers. Escaped is every character that
+/// Windows forbids there, that would read as the `-` before a `--net-id`, or
+/// that differs from another one only in its case.
+fn remote_server(host: &str) -> String {
+    let (scheme, address) = host.split_once("://").unwrap_or(("http", host));
+    let address = address.trim_end_matches('/');
+    let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "https" | "wss" => 443,
+        _ => 80,
+    };
+    let with_port = server
+        .rsplit_once(':')
+        .and_then(|(name, port)| Some((name, port.parse().ok()?)));
+    let (name, port): (_, u16) = with_port.unwrap_or((server, default_port));
+    format!("{}:{port}{path}", name.to_ascii_lowercase())
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'0'..=b'9' | b'.' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Two local servers must not take each other's logins, for a named
-    /// player either.
+    /// Two servers must not take each other's logins, for a named player
+    /// either.
     #[test]
-    fn each_local_port_has_logins_of_its_own() {
+    fn each_server_has_logins_of_its_own() {
         let key = |host: &str, id: Option<&str>| {
             let mut client = SpacetimeNetClient::new();
             client.net_id = id.map(String::from);
@@ -1241,7 +1267,31 @@ mod tests {
         assert_eq!(key(one, Some("p1")), "rust-engine-m@3100-p1");
         assert_eq!(key(two, Some("p1")), "rust-engine-m@3101-p1");
         let elsewhere = "https://maincloud.spacetimedb.com";
-        assert_eq!(key(elsewhere, None), "rust-engine-m");
-        assert_eq!(key(elsewhere, Some("p1")), "rust-engine-m-p1");
+        let file = "rust-engine-m@maincloud.spacetimedb.com%3A443";
+        assert_eq!(key(elsewhere, None), file);
+        assert_eq!(key(elsewhere, Some("p1")), format!("{file}-p1"));
+        for same in [
+            "https://Maincloud.SpacetimeDB.com/",
+            "https://maincloud.spacetimedb.com:443",
+        ] {
+            assert_eq!(key(same, None), file, "{same}");
+        }
+        let servers = [
+            elsewhere,
+            "http://maincloud.spacetimedb.com",
+            "https://maincloud.spacetimedb.com:3000",
+            "https://maincloud.spacetimedb.com/eu",
+            "https://maincloud.spacetimedb.com/EU",
+            "http://[2001:db8::1]:3100",
+            "http://3100",
+        ];
+        let files = servers.map(|host| key(host, None));
+        for (i, file) in files.iter().enumerate() {
+            // Two names that differ only in case are one file on Windows.
+            let is = |other: &String| other.eq_ignore_ascii_case(file);
+            assert_eq!(files.iter().position(is), Some(i), "{file}");
+            assert!(!file.contains([':', '/']), "{file}");
+        }
+        assert_ne!(key("http://a-b", None), key("http://a", Some("b")));
     }
 }

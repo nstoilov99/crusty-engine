@@ -486,7 +486,7 @@ fn gcd_blocks_back_to_back_strikes() {
 #[ignore = "needs local spacetime standalone + published module"]
 fn cooldown_blocks_early_nova_recast() {
     let mut a = Bot::enter("acc-nova-cd");
-    a.teleport_and_settle([70.0, 15.0, 9.0]); // alone: nova needs no target
+    a.teleport_and_settle([70.0, 70.0, 9.0]); // alone: nova needs no target
     a.wait_mana_full();
     let mana0 = a.combat().mana;
     a.client.cast_ability(NOVA, 0);
@@ -646,7 +646,7 @@ fn mana_floor_stops_casts() {
 #[ignore = "needs local spacetime standalone + published module"]
 fn movement_input_interrupts_cast() {
     let mut a = Bot::enter("acc-interrupt");
-    a.teleport_and_settle([70.0, 40.0, 9.0]);
+    a.teleport_and_settle([70.0, 70.0, 9.0]);
     a.wait_mana_full();
     let mana0 = a.combat().mana;
     a.client.cast_ability(HEAL, 0);
