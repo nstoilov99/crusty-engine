@@ -77,6 +77,7 @@ impl<'open> Window<'open> {
         self
     }
 
+    /// Without it, the width is that of [`default_size`](Self::default_size).
     pub fn resizable(mut self, v: bool) -> Self {
         self.resizable = v;
         self
@@ -128,7 +129,6 @@ impl<'open> Window<'open> {
     /// close button. The title still names the window.
     pub fn title_bar(mut self, v: bool) -> Self {
         self.title_bar = v;
-        self.collapsible &= v;
         self
     }
 
@@ -154,6 +154,7 @@ impl<'open> Window<'open> {
             true => style.fonts.body + 14.0,
             false => 0.0,
         };
+        let collapsible = self.collapsible && self.title_bar;
         let has_close = self.title_bar && self.open.is_some();
         let min_size = Vec2::new(140.0, title_h + 60.0);
         let screen = ui.ctx().screen_rect();
@@ -259,8 +260,8 @@ impl<'open> Window<'open> {
             && !self.anchor_center
             && let Some(p) = pointer_pos
         {
-            let on_buttons = (self.collapsible && chev_rect.contains(p))
-                || (has_close && close_rect.contains(p));
+            let on_buttons =
+                (collapsible && chev_rect.contains(p)) || (has_close && close_rect.contains(p));
             if title_rect.contains(p) && !on_buttons {
                 ui.ctx_mut().memory.active_widget = Some(drag_id);
                 let mem = ui.ctx_mut().memory.get_or_default(drag_id);
@@ -298,7 +299,7 @@ impl<'open> Window<'open> {
 
         // Collapse toggle.
         let mut chev_hovered = false;
-        if self.collapsible {
+        if collapsible {
             chev_hovered = on_window && pointer_pos.is_some_and(|p| chev_rect.contains(p));
             if pointer_pressed && chev_hovered {
                 collapsed = !collapsed;
@@ -390,14 +391,14 @@ impl<'open> Window<'open> {
         }
 
         // Chevron (collapse) + title + close.
-        let title_text_x = if self.collapsible {
+        let title_text_x = if collapsible {
             chev_rect.max.x + 6.0
         } else {
             title_rect.min.x + 10.0
         };
         if self.title_bar {
             let Ui { ctx, text, .. } = ui;
-            if self.collapsible {
+            if collapsible {
                 let chev_color = if chev_hovered {
                     style.palette.accent_active
                 } else {
@@ -469,7 +470,7 @@ impl<'open> Window<'open> {
                     close_rect,
                 );
             }
-            if self.collapsible {
+            if collapsible {
                 bar.record(
                     id.with("collapse"),
                     crate::ui_tree::WidgetKind::Button,

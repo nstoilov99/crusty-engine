@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use super::asset_browser::RgbaImage;
 use super::scene_template::SceneTemplate;
 use crate::engine::assets::asset_source::{self, content_key};
-use crate::engine::rendering::frame_packet::CapturedFrame;
+use crate::engine::rendering::frame_packet::{CapturedFrame, ViewportPicture};
 use crate::engine::utils::user_files;
 
 const DIR: &str = ".thumbnails";
@@ -119,15 +119,6 @@ fn shipped(key: &str) -> Option<&'static [u8]> {
         _ => return None,
     };
     Some(picture)
-}
-
-/// A frame's viewport, asked for as the picture of a scene.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ViewportPicture {
-    /// Its [`key`].
-    pub scene: String,
-    /// When that frame was made.
-    pub at: SystemTime,
 }
 
 struct Wanted {

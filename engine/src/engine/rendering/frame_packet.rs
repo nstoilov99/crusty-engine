@@ -8,8 +8,6 @@
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
-use crate::engine::editor::scene_pictures::ViewportPicture;
-#[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
@@ -198,6 +196,17 @@ pub struct FrameOutput {
 pub struct CapturedFrame {
     pub size: [u32; 2],
     pub rgba: Vec<u8>,
+}
+
+/// A frame's viewport, asked for as the picture of a scene. Comes back as it
+/// was sent, with the pixels.
+#[cfg(feature = "editor")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewportPicture {
+    /// The scene's key among the pictures.
+    pub scene: String,
+    /// When that frame was made.
+    pub at: std::time::SystemTime,
 }
 
 /// Events sent from the render thread back to the main thread.

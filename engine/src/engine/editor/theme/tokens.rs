@@ -405,8 +405,9 @@ pub struct Accents {
     pub accent_active: Color,
     /// Focused inputs & keyboard nav. 1px border swap, no glow.
     pub focus_ring: Color,
-    /// `accent_active` at 14-16% alpha: fill behind toggled tool buttons,
-    /// active filter chips, segmented controls.
+    /// `accent_active` at 14-16% alpha: fill behind active filter chips,
+    /// highlights in the graph editor. Not for what is selected, see
+    /// [`Selection`].
     pub accent_soft: Color,
     /// Text/icons on top of `accent_active` fills (primary buttons).
     /// Engine-only token; no mockup counterpart.

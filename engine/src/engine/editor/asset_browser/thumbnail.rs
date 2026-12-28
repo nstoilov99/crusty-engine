@@ -11,9 +11,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::SystemTime;
 
-use super::super::scene_pictures::{self, ViewportPicture};
+use super::super::scene_pictures;
 use super::thumbnail_renderer::GpuThumbnailContext;
-use crate::engine::rendering::frame_packet::CapturedFrame;
+use crate::engine::rendering::frame_packet::{CapturedFrame, ViewportPicture};
 
 /// Size of generated thumbnails (square)
 pub const THUMBNAIL_SIZE: u32 = 128;
