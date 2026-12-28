@@ -45,8 +45,6 @@ const LIST_GAP: f32 = 10.0;
 const CARD_TEXT_H: f32 = 44.0;
 const MIN_CARD_W: f32 = 120.0;
 const TITLE_H: f32 = 28.0;
-/// Two rows of cards.
-const RECENT: usize = 2 * RECENT_COLUMNS;
 
 const HEADING: f32 = 16.0;
 const NAME: f32 = 13.0;
@@ -108,7 +106,7 @@ impl StartScreen {
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
             project: project.to_string(),
-            recent: recent.take(RECENT).cloned().collect(),
+            recent: recent.cloned().collect(),
             samples: samples.collect(),
             focused: None,
             reveal: [None; 2],
@@ -325,6 +323,7 @@ fn scenes_side(
                 key: &scene.path,
                 name: scene_name(scene),
                 about: ago(now.saturating_sub(scene.used)),
+                tooltip: Some(&scene.path),
                 picture: &scene.path,
             });
             let picked = card_grid(ui, "recent", (width, RECENT_COLUMNS), false, cards, ctx);
@@ -340,6 +339,7 @@ fn scenes_side(
                 key: sample.name,
                 name: sample.name,
                 about: sample.about.to_string(),
+                tooltip: None,
                 picture: match (sample.graph, square) {
                     (Some(_), true) => GRAPH_SQUARE,
                     (graph, _) => graph.unwrap_or(sample.scene),
@@ -360,6 +360,7 @@ struct Card<'a> {
     key: &'a str,
     name: &'a str,
     about: String,
+    tooltip: Option<&'a str>,
     /// The key of its picture.
     picture: &'a str,
 }
@@ -387,8 +388,8 @@ fn card_grid<'a>(
         let rect = Rect::from_min_size(Pos2::new(x, row.min.y), size);
         let picture = (ctx.picture)(card.picture);
         let shown = scene_card(ui, list, &card, rect, square, picture, ctx.icons);
-        if shown.hovered && list == "recent" {
-            show_tooltip_for(ui, rect, card.key);
+        if let (true, Some(tooltip)) = (shown.hovered, card.tooltip) {
+            show_tooltip_for(ui, rect, tooltip);
         }
         if shown.clicked {
             picked = Some(i);

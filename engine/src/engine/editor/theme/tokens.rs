@@ -417,7 +417,8 @@ pub struct Accents {
 #[derive(Clone, Debug)]
 pub struct Selection {
     /// Hierarchy rows, asset tiles, dropdown current value, palette row.
-    /// Opaque desaturated blue-gray — identical in every preset.
+    /// Opaque neutral gray, identical in every preset. One mark in the accent
+    /// goes with it (`Painter::selected_row`); the accent never fills.
     pub fill: Color, // #3A3C42
     /// Text/icons on top of `fill`.
     pub text: Color, // #FFFFFF

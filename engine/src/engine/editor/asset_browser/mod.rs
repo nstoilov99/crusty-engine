@@ -11,13 +11,13 @@ mod events;
 mod registry;
 mod selection;
 pub mod templates;
-pub mod thumbnail;
+mod thumbnail;
 pub mod thumbnail_renderer;
 
 pub use events::{AssetBrowserEvent, AssetEventQueue};
 pub use registry::{AssetFilter, AssetRegistry, FolderNode, ScanResult, SortCriteria};
 pub use selection::AssetSelection;
-pub use thumbnail::{ThumbnailCache, ThumbnailCacheStats, THUMBNAIL_SIZE};
+pub use thumbnail::{RgbaImage, ThumbnailCache, ThumbnailCacheStats, THUMBNAIL_SIZE};
 pub use thumbnail_renderer::GpuThumbnailContext;
 
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};

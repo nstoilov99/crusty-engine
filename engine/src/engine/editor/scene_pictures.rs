@@ -7,7 +7,7 @@ use std::io::{Cursor, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-use super::asset_browser::thumbnail::RgbaImage;
+use super::asset_browser::RgbaImage;
 use super::scene_template::SceneTemplate;
 use crate::engine::assets::asset_source::{self, content_key};
 use crate::engine::rendering::frame_packet::CapturedFrame;
