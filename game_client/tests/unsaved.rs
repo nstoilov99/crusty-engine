@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::project::{content, editor, project, run};
+use common::project::{content, editor, editor_on, project, run};
 use common::{stderr, vulkan_support};
 use std::path::Path;
 use std::process::Output;
@@ -657,9 +657,66 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
         r#"Click(widget: "Project Settings/Save")"#,
         saved,
+        // Another page, but the search knows the names on this one.
+        r#"Click(widget: "Project Settings/categories/Physics")"#,
+        r#"Click(widget: "Project Settings/search")"#,
+        r#"Type("jump")"#,
+        r#"AssertWidget(widget: "Project Settings/Actions/jump")"#,
     ];
     run(&dir, &steps);
     let file = std::fs::read_to_string(dir.join("config/input_actions.ron"));
     assert!(file.expect("saved").contains("new_action_"));
     assert!(!dir.join("project.ron").exists(), "only what changed");
+
+    // The folder cannot be made: the changes stay, and stay unsaved.
+    let dir = project("unsaved-input-fails", &[]);
+    std::fs::write(dir.join("config"), "").expect("writable");
+    let steps = [
+        r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
+        r#"Type("Input Settings")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Project Settings/categories/Input")"#,
+        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Revert", enabled: true)"#,
+    ];
+    run(&dir, &steps);
+}
+
+/// Every open scene has its own copy of the input actions: a save reaches the
+/// ones behind other tabs too.
+#[test]
+fn saved_input_actions_reach_all_open_scenes() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("unsaved-input-scenes", &[scene]);
+    let player = r#"Click(widget: "dock/hierarchy/entities/Player")"#;
+    let steps = [
+        r#"Click(widget: "dock/new tab")"#,
+        OPEN_THE_PALETTE,
+        r#"Type("Input Settings")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Project Settings/categories/Input")"#,
+        r#"Click(widget: "Project Settings/Actions/move")"#,
+        r#"Click(widget: "Project Settings/Actions/move/Delete Action")"#,
+        r#"Click(widget: "Project Settings/Save")"#,
+        r#"Tap(key: Escape)"#,
+        r#"Click(widget: "dock/tabs/viewport:0")"#,
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Player")"#,
+        player,
+        r#"Tap(key: F5)"#,
+        "KeyDown(KeyW)",
+        r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: grounded, 0.00 m/s")"#,
+        "KeyUp(KeyW)",
+    ];
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor
+        .current_dir(&dir)
+        .output()
+        .expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
 }

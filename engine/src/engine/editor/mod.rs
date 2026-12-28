@@ -96,6 +96,7 @@ mod input_action_editor;
 mod input_context_editor;
 #[cfg(feature = "editor")]
 pub mod input_editors_crusty;
+mod input_labels;
 mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;

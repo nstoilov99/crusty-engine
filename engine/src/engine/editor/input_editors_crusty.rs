@@ -1,8 +1,8 @@
 //! Project Settings ▸ Input and the input action and mapping context editors,
 //! drawn with crusty-gui.
 //!
-//! Their state is in `input_page` (with the labels and tables they share),
-//! `input_action_editor` and `input_context_editor`.
+//! Their state is in `input_page`, `input_action_editor` and
+//! `input_context_editor`; `input_labels` is what they share.
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -15,11 +15,8 @@ use crusty_gui::widgets::{
 
 use super::input_action_editor::{InputActionEditor, InputActionEditorState};
 use super::input_context_editor::{InputContextEditor, InputContextEditorState};
-use super::input_page::{
-    curve_label, format_value_type, modifier_label, source_type_label, trigger_label, InputPage,
-    GAMEPAD_AXES, GAMEPAD_BUTTONS, KEY_DIGITS, KEY_FUNCTION, KEY_LETTERS, KEY_MODIFIERS, KEY_NAV,
-    KEY_PUNCTUATION, MOUSE_AXES, MOUSE_BUTTONS, SWIZZLE_ORDERS, VALUE_TYPES,
-};
+use super::input_labels;
+use super::input_page::InputPage;
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
 use crate::engine::input::enhanced_action::{
@@ -116,11 +113,11 @@ fn enum_combo<T: Copy + PartialEq + std::fmt::Debug>(
 
 fn value_type_combo(ui: &mut Ui, id: String, vt: &mut InputValueType, width: f32) {
     ComboBox::new(id)
-        .selected_text(format_value_type(*vt))
+        .selected_text(input_labels::format_value_type(*vt))
         .width(width)
         .show_ui(ui, |ui| {
-            for v in VALUE_TYPES {
-                SelectableValue::new(vt, *v, format_value_type(*v)).show(ui);
+            for v in input_labels::VALUE_TYPES {
+                SelectableValue::new(vt, *v, input_labels::format_value_type(*v)).show(ui);
             }
         });
 }
@@ -163,17 +160,17 @@ fn key_combo(ui: &mut Ui, id: String, current: &mut KeyCode) {
         .selected_text(format!("{:?}", current))
         .width(110.0)
         .show_ui(ui, |ui| {
-            key_group(ui, "Letters", KEY_LETTERS, current);
+            key_group(ui, "Letters", input_labels::KEY_LETTERS, current);
             ui.separator();
-            key_group(ui, "Digits", KEY_DIGITS, current);
+            key_group(ui, "Digits", input_labels::KEY_DIGITS, current);
             ui.separator();
-            key_group(ui, "Function", KEY_FUNCTION, current);
+            key_group(ui, "Function", input_labels::KEY_FUNCTION, current);
             ui.separator();
-            key_group(ui, "Navigation", KEY_NAV, current);
+            key_group(ui, "Navigation", input_labels::KEY_NAV, current);
             ui.separator();
-            key_group(ui, "Modifiers", KEY_MODIFIERS, current);
+            key_group(ui, "Modifiers", input_labels::KEY_MODIFIERS, current);
             ui.separator();
-            key_group(ui, "Punctuation", KEY_PUNCTUATION, current);
+            key_group(ui, "Punctuation", input_labels::KEY_PUNCTUATION, current);
         });
 }
 
@@ -210,33 +207,33 @@ fn drag_u32(ui: &mut Ui, v: &mut u32, prefix: &str) {
 // ── Project Settings ▸ Input ────────────────────────────────────────────────
 
 /// The rows of the page. The window saves it, with its other pages.
-pub(super) fn input_page(ui: &mut Ui, page: &mut InputPage) {
+pub(super) fn draw_input_page(ui: &mut Ui, page: &mut InputPage) {
     let spacing = ui.style().spacing.item;
-    ui.add_space(spacing);
-    ui.horizontal(|ui| {
-        let revert = Button::new("Revert")
-            .enabled(page.dirty())
-            .tooltip("Back to the bindings as they are saved");
-        if revert.show(ui).clicked {
-            page.revert();
-        }
-        let reset = Button::new("Reset to Defaults")
-            .tooltip("The bindings the engine comes with. Nothing is saved yet");
-        if reset.show(ui).clicked {
-            page.reset_to_defaults();
-        }
+    // The window's own rows have no space between them.
+    ui.vertical(|ui| {
+        ui.set_spacing(spacing);
+        ui.horizontal(|ui| {
+            let revert = Button::new("Revert")
+                .enabled(page.dirty())
+                .tooltip("Discard the unsaved changes on this page");
+            if revert.show(ui).clicked {
+                page.revert();
+            }
+            let reset = Button::new("Reset to Defaults").tooltip(
+                "Replace all actions and mapping contexts with the engine's own. \
+                 The game uses them once you save",
+            );
+            if reset.show(ui).clicked {
+                page.reset_to_defaults();
+            }
+        });
+        CollapsingHeader::new("Actions")
+            .default_open(true)
+            .show(ui, |ui| actions_section(ui, page.edited_mut()));
+        CollapsingHeader::new("Mapping Contexts")
+            .default_open(true)
+            .show(ui, |ui| contexts_section(ui, page.edited_mut()));
     });
-    ui.add_space(spacing);
-    let title = ui.style().fonts.title;
-    CollapsingHeader::new("Actions")
-        .default_open(true)
-        .text_size(title)
-        .show(ui, |ui| actions_section(ui, page.edited_mut()));
-    ui.add_space(spacing);
-    CollapsingHeader::new("Mapping Contexts")
-        .default_open(true)
-        .text_size(title)
-        .show(ui, |ui| contexts_section(ui, page.edited_mut()));
 }
 
 fn actions_section(ui: &mut Ui, set: &mut InputActionSet) {
@@ -423,7 +420,7 @@ fn binding_editor(
     value_type: InputValueType,
 ) {
     // Source type selector
-    let src_label = source_type_label(&binding.source);
+    let src_label = input_labels::source_type_label(&binding.source);
     ui.name_next("source");
     ComboBox::new(format!("{id}_type"))
         .selected_text(src_label)
@@ -467,10 +464,18 @@ fn binding_editor(
     ui.name_next("input");
     match &mut binding.source {
         InputSource::Key(key) => key_combo(ui, val_id, key),
-        InputSource::MouseButton(btn) => enum_combo(ui, val_id, btn, MOUSE_BUTTONS, 110.0),
-        InputSource::MouseAxis(axis) => enum_combo(ui, val_id, axis, MOUSE_AXES, 110.0),
-        InputSource::GamepadButton(btn) => enum_combo(ui, val_id, btn, GAMEPAD_BUTTONS, 110.0),
-        InputSource::GamepadAxis(axis) => enum_combo(ui, val_id, axis, GAMEPAD_AXES, 110.0),
+        InputSource::MouseButton(btn) => {
+            enum_combo(ui, val_id, btn, input_labels::MOUSE_BUTTONS, 110.0)
+        }
+        InputSource::MouseAxis(axis) => {
+            enum_combo(ui, val_id, axis, input_labels::MOUSE_AXES, 110.0)
+        }
+        InputSource::GamepadButton(btn) => {
+            enum_combo(ui, val_id, btn, input_labels::GAMEPAD_BUTTONS, 110.0)
+        }
+        InputSource::GamepadAxis(axis) => {
+            enum_combo(ui, val_id, axis, input_labels::GAMEPAD_AXES, 110.0)
+        }
     }
 
     // Axis contribution
@@ -518,7 +523,7 @@ fn modifier_rows(ui: &mut Ui, modifiers: &mut Vec<InputModifier>, id: &str) {
             ui.horizontal(|ui| {
                 row_label(
                     ui,
-                    modifier_label(modifier),
+                    input_labels::modifier_label(modifier),
                     style.fonts.small,
                     style.palette.text,
                 );
@@ -640,7 +645,7 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
         InputModifier::ResponseCurve { curve } => {
             ui.name_next("curve");
             ComboBox::new(format!("{id}_curve"))
-                .selected_text(curve_label(curve))
+                .selected_text(input_labels::curve_label(curve))
                 .width(80.0)
                 .show_ui(ui, |ui| {
                     if combo_item(ui, matches!(curve, CurveType::Linear), "Linear") {
@@ -668,7 +673,13 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
         }
         InputModifier::Swizzle { order } => {
             ui.name_next("order");
-            enum_combo(ui, format!("{id}_sw"), order, SWIZZLE_ORDERS, 60.0);
+            enum_combo(
+                ui,
+                format!("{id}_sw"),
+                order,
+                input_labels::SWIZZLE_ORDERS,
+                60.0,
+            );
         }
     }
 }
@@ -689,7 +700,7 @@ fn trigger_rows(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
             ui.horizontal(|ui| {
                 row_label(
                     ui,
-                    trigger_label(trigger),
+                    input_labels::trigger_label(trigger),
                     style.fonts.small,
                     style.palette.text,
                 );
@@ -800,8 +811,8 @@ struct ToolbarClicks {
     project_input: bool,
 }
 
-/// Save button + unsaved marker + right-aligned fading status. Returns
-/// whether Save was clicked.
+/// Save button + unsaved marker + link to the project's input + right-aligned
+/// fading status.
 fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) -> ToolbarClicks {
     let style = ui.style();
     let now = ui.ctx().time();
@@ -815,10 +826,6 @@ fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) 
             Button::new("Save")
         };
         let save = btn.show(ui).clicked;
-        let project_input = Button::new("Project Input…")
-            .ghost()
-            .tooltip("Open Project Settings at Input: the project's own actions and contexts");
-        let project_input = project_input.show(ui).clicked;
         if dirty {
             let warning_color = super::theme::Palette::invariant_status().warning;
             row_label(
@@ -828,9 +835,12 @@ fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) 
                 warning_color,
             );
         }
+        let project_input = Button::new("Project Input…")
+            .ghost()
+            .tooltip("Open Project Settings at Input: the actions and contexts the game uses");
         ToolbarClicks {
             save,
-            project_input,
+            project_input: project_input.show(ui).clicked,
         }
     });
 
@@ -1463,7 +1473,7 @@ fn detect_modifier_press(ui: &Ui, start: &CModifiers) -> Option<InputSource> {
 fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
     match key {
         CKey::Char(c) => char_to_keycode(c),
-        CKey::F(n @ 1..=12) => Some(KEY_FUNCTION[(n - 1) as usize]),
+        CKey::F(n @ 1..=12) => Some(input_labels::KEY_FUNCTION[(n - 1) as usize]),
         CKey::Escape => Some(KeyCode::Escape),
         CKey::Tab => Some(KeyCode::Tab),
         CKey::Backspace => Some(KeyCode::Backspace),
@@ -1486,8 +1496,8 @@ fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
 fn char_to_keycode(c: char) -> Option<KeyCode> {
     let c = c.to_ascii_lowercase();
     match c {
-        'a'..='z' => Some(KEY_LETTERS[(c as u8 - b'a') as usize]),
-        '0'..='9' => Some(KEY_DIGITS[(c as u8 - b'0') as usize]),
+        'a'..='z' => Some(input_labels::KEY_LETTERS[(c as u8 - b'a') as usize]),
+        '0'..='9' => Some(input_labels::KEY_DIGITS[(c as u8 - b'0') as usize]),
         ',' => Some(KeyCode::Comma),
         '.' => Some(KeyCode::Period),
         ';' => Some(KeyCode::Semicolon),

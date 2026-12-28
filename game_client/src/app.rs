@@ -32,7 +32,7 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
-use rust_engine::engine::editor::settings_crusty;
+use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -327,7 +327,7 @@ pub struct EditorUIState {
     pub show_profiler: bool,
     pub profiler_panel: ProfilerPanel,
     /// Editor Preferences + Project Settings windows (M10 P7).
-    pub settings: rust_engine::engine::editor::settings_crusty::SettingsState,
+    pub settings: settings_crusty::SettingsState,
 }
 
 /// Play-mode snapshots and build dialog.
@@ -985,7 +985,7 @@ impl App {
             // dock layout (their pre-M10 home).
             editor_prefs.play = crusty_dock.play_settings.clone();
         }
-        let settings_state = rust_engine::engine::editor::settings_crusty::SettingsState::new(
+        let settings_state = settings_crusty::SettingsState::new(
             editor_prefs,
             project_config.clone(),
             action_set,
@@ -2960,8 +2960,13 @@ impl App {
 
         // Saved input actions go to the running game.
         if let Some(new_set) = self.editor.ui.settings.input.take_saved() {
-            if let Some(subsystem) = self.core.game_world.resource_mut::<InputSubsystem>() {
-                subsystem.set_action_set(new_set);
+            // Each scene that is open has its own.
+            let others = self.editor.scene.registry.dormant.iter_mut();
+            let worlds = others.map(|scene| &mut scene.world);
+            for world in worlds.chain([&mut self.core.game_world]) {
+                if let Some(subsystem) = world.resource_mut::<InputSubsystem>() {
+                    subsystem.set_action_set(new_set.clone());
+                }
             }
         }
 
@@ -2999,9 +3004,7 @@ impl App {
             MenuAction::OpenEditorPreferences => {
                 self.editor.ui.settings.prefs_open = true;
             }
-            MenuAction::OpenProjectSettings => {
-                self.editor.ui.settings.open_project_window();
-            }
+            MenuAction::OpenProjectSettings => self.editor.ui.settings.open_project_window(),
             MenuAction::OpenKeyboardShortcuts => {
                 self.editor.ui.settings.prefs_open = true;
                 self.editor.ui.settings.select_prefs_category(
@@ -3009,7 +3012,7 @@ impl App {
                 );
             }
             MenuAction::OpenPlugins => {
-                self.editor.ui.settings.open_project(settings_crusty::plugins_category());
+                self.editor.ui.settings.open_project(ProjectPage::Plugins);
             }
             MenuAction::SaveLayout => {
                 match self.editor.ui.crusty_dock.save_to_default() {
@@ -4944,10 +4947,7 @@ impl App {
 
         self.handle_import_dialog_action(crusty_import_action);
         if open_project_input {
-            self.editor
-                .ui
-                .settings
-                .open_project(settings_crusty::input_category());
+            self.editor.ui.settings.open_project(ProjectPage::Input);
         }
         self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
@@ -4963,11 +4963,9 @@ impl App {
             None => {}
             Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
             Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
-            Some(InspectorRequest::OpenPhysicsSettings) => self
-                .editor
-                .ui
-                .settings
-                .open_project(settings_crusty::physics_category()),
+            Some(InspectorRequest::OpenPhysicsSettings) => {
+                self.editor.ui.settings.open_project(ProjectPage::Physics)
+            }
         }
         self.handle_frame_input(&crusty_result);
 
@@ -7071,10 +7069,7 @@ impl App {
             self.open_blend_space_document(relative);
         }
         if open_project_input {
-            self.editor
-                .ui
-                .settings
-                .open_project(settings_crusty::input_category());
+            self.editor.ui.settings.open_project(ProjectPage::Input);
             self.show_main_window();
         }
         for key in float_curve_saves {
@@ -7135,9 +7130,10 @@ impl App {
             match self.editor.ui.settings.save_project() {
                 Ok(()) => {
                     self.apply_project_settings();
-                    self.editor.console.messages.push(LogMessage::info(
-                        "Saved project settings: project.ron".to_string(),
-                    ));
+                    self.editor
+                        .console
+                        .messages
+                        .push(LogMessage::info("Saved project settings".to_string()));
                 }
                 Err(e) => self.editor.console.messages.push(LogMessage::error(format!(
                     "Failed to save project settings: {e}"
