@@ -15,11 +15,14 @@ use crate::id::Id;
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
+use crate::widgets::ScrollArea;
 
 const MENU_WIDTH: f32 = 200.0;
 /// Menu rows are a fixed 24px tall (Crusty Design System).
-/// Height of a [`Ui::menu_item`] row.
-pub const MENU_ROW_H: f32 = 24.0;
+const MENU_ROW_H: f32 = 24.0;
+const MENU_ROW_GAP: f32 = 2.0;
+/// What a [`Ui::menu_list`] keeps free under it, for the panel's edge.
+const MENU_LIST_MARGIN: f32 = 16.0;
 
 impl Ui<'_> {
     /// Lay out a horizontal menu bar across the available width. Put
@@ -227,6 +230,20 @@ impl Ui<'_> {
         enabled: bool,
     ) -> bool {
         self.menu_row(label.as_ref(), Some(shortcut.as_ref()), enabled)
+    }
+
+    /// `rows` menu items, drawn by `body`, as the last part of a menu: when
+    /// they do not fit above the bottom of the screen, they scroll.
+    pub fn menu_list(&mut self, rows: usize, body: impl FnOnce(&mut Ui)) {
+        let room = self.ctx().screen_rect().max.y - self.cursor().y - MENU_LIST_MARGIN;
+        if rows as f32 * (MENU_ROW_H + MENU_ROW_GAP) <= room {
+            return body(self);
+        }
+        ScrollArea::new(room.max(MENU_ROW_H))
+            .auto_shrink(false)
+            .inset(0.0)
+            .spacing(MENU_ROW_GAP)
+            .show(self, body);
     }
 
     /// A menu entry that switches `value` on and off. The menu stays open.
@@ -444,7 +461,7 @@ fn menu_panel(
         let Ui { ctx, text, .. } = ui;
         let opts = UiOptions {
             padding: Vec2::new(4.0, 4.0),
-            spacing: 2.0,
+            spacing: MENU_ROW_GAP,
         };
         let mut inner = Ui::with_root(
             ctx,

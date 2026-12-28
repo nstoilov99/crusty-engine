@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
-use crate::dock::tree::{DockNode, Leaf, Split, SplitDirection, TabId};
+use crate::dock::tree::{DockNode, DropTarget, Leaf, Split, SplitDirection, TabId};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, scale_alpha};
@@ -9,7 +9,7 @@ use crate::text::TextRenderer;
 
 const SPLITTER_THICKNESS: f32 = 5.0;
 /// What a panel with no minimum width of its own keeps beside one that has.
-const MIN_STRIP_WIDTH: f32 = 48.0;
+const MIN_LEAF_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// Extra tab width reserved for the × close button when enabled.
@@ -23,7 +23,7 @@ const CLOSE_BUTTON_W: f32 = 14.0;
 pub struct DockState {
     #[cfg_attr(feature = "serde", serde(skip))]
     drag: Option<DragState>,
-    /// The tab whose leaf was most recently clicked (tab strip or body).
+    /// The tab whose leaf was most recently clicked (tab bar or body).
     /// Hosts use this for "focused panel" logic — e.g. which viewport's
     /// scene is active. Cleared automatically if the tab leaves the tree.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -59,12 +59,14 @@ struct DragState {
 
 #[derive(Clone)]
 struct DropCandidate {
-    target_anchor: TabId,
+    target: DropTarget,
     target_rect: Rect,
     /// `None` = pointer is over the panel but not over any specific
     /// compass button or its tab bar. Compass still renders so the user
     /// can see their options; drop on release is a no-op.
     zone: Option<DropZone>,
+    /// The tab may join the leaf's tabs ([`DockArea::can_join`]).
+    joins: bool,
     /// True if the active drop is the panel's tab bar (visual
     /// distinction; still adds the tab to the leaf — same as `Center`).
     via_tab_bar: bool,
@@ -119,7 +121,10 @@ pub struct DetachedTab {
 #[derive(Clone)]
 pub struct TabBarSlot {
     /// First tab of the leaf, identifying which leaf this bar belongs to.
-    pub anchor: TabId,
+    /// `None` for the [`Leaf::strip`] while it has no tabs.
+    pub anchor: Option<TabId>,
+    /// The bar of the [`Leaf::strip`].
+    pub strip: bool,
     /// X just past the last tab — where a trailing widget should start.
     pub end_x: f32,
     /// The full tab-bar rect of the leaf.
@@ -141,7 +146,7 @@ pub struct DockResponse {
     /// A tab was right-clicked this frame, at this pointer position. The
     /// host can open a context menu there.
     pub tab_right_clicked: Option<(TabId, Pos2)>,
-    /// One entry per leaf: where its tab strip ends, for trailing widgets.
+    /// One entry per leaf: where its tab bar ends, for trailing widgets.
     pub tab_bar_slots: Vec<TabBarSlot>,
 }
 
@@ -155,11 +160,38 @@ struct LayoutOpts<'t> {
     dirty_tabs: Option<&'t std::collections::HashSet<TabId>>,
     dirty_color: Color,
     min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
+    strip: Option<Rect>,
+    can_join: Option<&'t dyn Fn(&str, Option<&str>) -> bool>,
     /// [`DockState::maximized`].
     maximized: Option<TabId>,
 }
 
 impl LayoutOpts<'_> {
+    /// Where the tab bar of `leaf` is, when that is not in the leaf.
+    fn strip_of(&self, leaf: &Leaf) -> Option<Rect> {
+        self.strip.filter(|r| leaf.strip && r.height() > 0.0)
+    }
+
+    /// The tab bar of `leaf`, which is laid out in `rect`: no height while it
+    /// is hidden, so that nothing is dropped on it.
+    fn tab_bar(&self, leaf: &Leaf, rect: Rect) -> Rect {
+        self.strip_of(leaf).unwrap_or_else(|| {
+            let height = if leaf.tabs_hidden {
+                0.0
+            } else {
+                self.tab_bar_h
+            };
+            let bottom = (rect.min.y + height).min(rect.max.y);
+            Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bottom))
+        })
+    }
+
+    /// True when `carried` may be a tab of `leaf` ([`DockArea::can_join`]).
+    fn joins(&self, carried: &str, leaf: &Leaf) -> bool {
+        let first = leaf.tabs.first().map(String::as_str);
+        self.can_join.is_none_or(|can| can(carried, first))
+    }
+
     /// Whether `node` takes no space: folded away, or beside the maximized
     /// leaf.
     fn folded(&self, node: &DockNode) -> bool {
@@ -176,7 +208,7 @@ impl LayoutOpts<'_> {
     }
 
     /// The width `node` needs for the panels in it, by
-    /// [`DockArea::min_panel_width`]: every one keeps at least a strip.
+    /// [`DockArea::min_panel_width`]: every one keeps at least a sliver.
     fn min_width(&self, node: &DockNode) -> f32 {
         let Some(min_of) = self.min_panel_width else {
             return 0.0;
@@ -185,7 +217,7 @@ impl LayoutOpts<'_> {
             _ if self.folded(node) => 0.0,
             DockNode::Leaf(leaf) => {
                 let widths = leaf.tabs.iter().map(|t| min_of(t));
-                widths.fold(MIN_STRIP_WIDTH, f32::max)
+                widths.fold(MIN_LEAF_WIDTH, f32::max)
             }
             DockNode::Split(split) => {
                 let first = self.min_width(&split.first);
@@ -225,6 +257,8 @@ pub struct DockArea<'a> {
     dirty_tabs: Option<&'a std::collections::HashSet<TabId>>,
     dirty_color: Color,
     min_panel_width: Option<&'a dyn Fn(&str) -> f32>,
+    strip: Option<Rect>,
+    can_join: Option<&'a dyn Fn(&str, Option<&str>) -> bool>,
 }
 
 impl<'a> DockArea<'a> {
@@ -241,7 +275,27 @@ impl<'a> DockArea<'a> {
             dirty_tabs: None,
             dirty_color: Color::rgb(0.9, 0.75, 0.31),
             min_panel_width: None,
+            strip: None,
+            can_join: None,
         }
+    }
+
+    /// Draw the tab bar of the [`Leaf::strip`] in `rect`, a row outside the
+    /// dock's own rect, and give the leaf the room. It works as it does in
+    /// the leaf: tabs are reordered in it, torn off it and dropped on it. An
+    /// empty rect leaves the bar where it is.
+    pub fn strip(mut self, rect: Rect) -> Self {
+        self.strip = Some(rect);
+        self
+    }
+
+    /// Which tabs may share a leaf: asked with the carried tab and the first
+    /// tab of the leaf under it, `None` for the [`Leaf::strip`] while it has
+    /// no tabs. Where they may not, the tab can still be dropped beside the
+    /// leaf. Every tab may join any leaf by default.
+    pub fn can_join(mut self, can: &'a dyn Fn(&str, Option<&str>) -> bool) -> Self {
+        self.can_join = Some(can);
+        self
     }
 
     /// Display titles per tab id. Tabs missing from the map fall back to
@@ -325,15 +379,16 @@ impl<'a> DockArea<'a> {
         F: FnMut(&mut Ui, &str),
     {
         let mut response = DockResponse::default();
-        // Defensive: never lay out an empty tree (would index an empty leaf).
         // The host skips empty windows, so this only guards stray callers.
-        if count_tabs(self.root) == 0 {
+        if self.root.is_empty_leaf() {
             return response;
         }
         // With every leaf folded away there would be nothing left to click.
         if self.root.is_collapsed() {
             self.root.expand_all();
         }
+        // Two strips would share one row.
+        self.root.keep_one_strip();
         let gone = |tab: &TabId| !self.root.contains_tab(tab);
         if self.state.maximized.as_ref().is_some_and(gone) {
             self.state.maximized = None;
@@ -347,6 +402,8 @@ impl<'a> DockArea<'a> {
             dirty_tabs: self.dirty_tabs,
             dirty_color: self.dirty_color,
             min_panel_width: self.min_panel_width,
+            strip: self.strip,
+            can_join: self.can_join,
             maximized: self.state.maximized.clone(),
         };
 
@@ -412,20 +469,23 @@ impl<'a> DockArea<'a> {
         if let Some(ext) = &self.external {
             // Not on the frame of the release: the carry ends with it.
             if ctx.recording() && !ext.released {
-                record_drop_targets(ctx, self.root, rect, &opts);
+                record_drop_targets(ctx, self.root, rect, &ext.tab_id, &opts);
             }
-            if let Some((anchor, leaf_rect)) = locate_leaf(self.root, rect, ext.pointer, &opts) {
+            if let Some((leaf, leaf_rect)) = locate_leaf(self.root, rect, ext.pointer, &opts)
+                && let Some(target) = leaf.drop_target()
+            {
                 // Drop semantics, with the full compass visible:
                 //   • tab bar        → dock as a tab next to the others
                 //   • N/S/E/W button → split the leaf in that direction
                 //   • center button  → dock as a tab into the leaf
                 //   • leaf body      → float (becomes its own window)
-                let tab_bar_rect = Rect::from_min_max(
-                    leaf_rect.min,
-                    Pos2::new(leaf_rect.max.x, leaf_rect.min.y + opts.tab_bar_h),
-                );
-                let over_tab_bar = tab_bar_rect.contains(ext.pointer);
-                let button = compute_drop_zone_compass(leaf_rect, ext.pointer);
+                // The two that dock it as a tab only where it may join.
+                let joins = opts.joins(&ext.tab_id, leaf);
+                let tab_bar_rect = opts.tab_bar(leaf, leaf_rect);
+                let in_tab_bar = tab_bar_rect.contains(ext.pointer);
+                let over_tab_bar = in_tab_bar && joins;
+                let button = compute_drop_zone_compass(leaf_rect, ext.pointer)
+                    .filter(|zone| !in_tab_bar && (joins || *zone != DropZone::Center));
 
                 // Highlight the tab bar when hovered, else the hovered compass
                 // button (including center — it just floats on release).
@@ -434,10 +494,18 @@ impl<'a> DockArea<'a> {
                 } else {
                     (button, false)
                 };
+                // Over the tab bar: figure out which slot the drop lands in from
+                // the cursor x and draw an insertion caret there so the position
+                // is explicit before release.
+                let tab_slot = over_tab_bar.then(|| {
+                    let font = ctx.style.fonts.body;
+                    tab_drop_index(leaf, tab_bar_rect, ext.pointer.x, text, font, &opts)
+                });
                 let candidate = DropCandidate {
-                    target_anchor: anchor,
+                    target,
                     target_rect: leaf_rect,
                     zone: vis_zone,
+                    joins,
                     via_tab_bar,
                 };
                 // Paint order: zone preview under the ghost card, compass and
@@ -455,23 +523,6 @@ impl<'a> DockArea<'a> {
                     );
                 }
                 render_compass(ctx, &candidate);
-                // Over the tab bar: figure out which slot the drop lands in from
-                // the cursor x and draw an insertion caret there so the position
-                // is explicit before release.
-                let tab_slot = if over_tab_bar {
-                    find_leaf(self.root, &candidate.target_anchor).map(|leaf| {
-                        tab_drop_index(
-                            leaf,
-                            leaf_rect,
-                            ext.pointer.x,
-                            text,
-                            ctx.style.fonts.body,
-                            &opts,
-                        )
-                    })
-                } else {
-                    None
-                };
                 if let Some((_, caret_x)) = tab_slot {
                     let caret = Rect::from_min_max(
                         Pos2::new(caret_x, tab_bar_rect.min.y + 2.0),
@@ -491,8 +542,7 @@ impl<'a> DockArea<'a> {
                     // One that was opened here while it was carried stays the
                     // only one: a tab's id is the name of its widgets.
                     if !self.root.activate_tab(&ext.tab_id) {
-                        let anchor = &candidate.target_anchor;
-                        insert_at(self.root, anchor, &ext.tab_id, zone, index);
+                        insert_at(self.root, &candidate.target, &ext.tab_id, zone, index);
                         // Dropped beside the maximized leaf, it would be gone.
                         let full = self.state.maximized.as_deref();
                         if full.is_some_and(|full| !self.root.share_leaf(full, &ext.tab_id)) {
@@ -500,6 +550,11 @@ impl<'a> DockArea<'a> {
                         }
                     }
                     response.docked = true;
+                    // In front of the other tabs. One that is docked beside
+                    // the leaf hides nothing and leaves the focus alone.
+                    if zone == DropZone::Center {
+                        self.state.focused_tab = Some(ext.tab_id.clone());
+                    }
                 }
             } else if ext.released && ext.force {
                 // Forced re-dock (window closed) but not over any leaf: drop it
@@ -543,15 +598,18 @@ fn count_tabs(node: &DockNode) -> usize {
 }
 
 /// Walk the layout (mirroring `show_node`'s split math) to find the leaf
-/// whose rect contains `p`, returning an anchor tab id and the leaf rect.
-fn locate_leaf(node: &DockNode, rect: Rect, p: Pos2, opts: &LayoutOpts) -> Option<(TabId, Rect)> {
-    if !rect.contains(p) {
-        return None;
-    }
+/// whose rect or tab bar contains `p`, and its rect.
+fn locate_leaf<'n>(
+    node: &'n DockNode,
+    rect: Rect,
+    p: Pos2,
+    opts: &LayoutOpts,
+) -> Option<(&'n Leaf, Rect)> {
     match node {
         DockNode::Leaf(leaf) => {
-            let anchor = leaf.tabs.first().cloned()?;
-            Some((anchor, rect))
+            let strip = opts.strip_of(leaf);
+            let here = rect.contains(p) || strip.is_some_and(|bar| bar.contains(p));
+            here.then_some((leaf, rect))
         }
         DockNode::Split(split) => {
             let at = place_split(split, rect, opts);
@@ -609,30 +667,44 @@ pub fn is_drop_target(path: &str) -> bool {
 /// A target is only the part of its button where a release does what the
 /// name says: inside the leaf and below its tab bar, which is tested first
 /// and docks as a tab. In a small leaf a button may have no such part, and
-/// then it is not recorded.
-fn record_drop_targets(ctx: &mut Context, node: &DockNode, rect: Rect, opts: &LayoutOpts) {
+/// then it is not recorded. Nor are `tabs` and `center` where `carried` may
+/// not join the leaf.
+fn record_drop_targets(
+    ctx: &mut Context,
+    node: &DockNode,
+    rect: Rect,
+    carried: &str,
+    opts: &LayoutOpts,
+) {
     let leaf = match node {
         DockNode::Split(split) => {
             let at = place_split(split, rect, opts);
             for (child, rect) in [(&split.first, at.first), (&split.second, at.second)] {
                 if let Some(rect) = rect {
-                    record_drop_targets(ctx, child, rect, opts);
+                    record_drop_targets(ctx, child, rect, carried, opts);
                 }
             }
             return;
         }
         DockNode::Leaf(leaf) => leaf,
     };
-    let Some(anchor) = leaf.tabs.first() else {
+    let Some(target) = leaf.drop_target() else {
         return;
     };
-    let bar_bottom = (rect.min.y + opts.tab_bar_h).min(rect.max.y);
-    let bar = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bar_bottom));
-    let body = Rect::from_min_max(Pos2::new(rect.min.x, bar_bottom), rect.max);
-    let buttons =
-        compass_button_rects(rect).map(|(zone, button)| (zone.name(), button.intersect(body)));
+    let anchor = target.name();
+    let joins = opts.joins(carried, leaf);
+    let bar = opts.tab_bar(leaf, rect);
+    let below = match opts.strip_of(leaf) {
+        Some(_) => rect.min.y,
+        None => bar.max.y,
+    };
+    let body = Rect::from_min_max(Pos2::new(rect.min.x, below), rect.max);
+    let buttons = compass_button_rects(rect)
+        .into_iter()
+        .filter(|(zone, _)| joins || *zone != DropZone::Center)
+        .map(|(zone, button)| (zone.name(), button.intersect(body)));
     let [dock, drop] = DROP_SCOPE;
-    for (name, target) in std::iter::once(("tabs", bar)).chain(buttons) {
+    for (name, target) in joins.then_some(("tabs", bar)).into_iter().chain(buttons) {
         if target.width() > 0.0 && target.height() > 0.0 {
             ctx.record_under(
                 &[dock, drop, anchor],
@@ -725,12 +797,15 @@ fn show_leaf<F>(
     F: FnMut(&mut Ui, &str),
 {
     let style = ctx.style;
-    // A hidden strip gives its row back to the content; the corner triangle
-    // (drawn over the content below) is the whole restore affordance.
-    let tab_bar_h = if leaf.tabs_hidden {
+    let strip = opts.strip_of(leaf);
+    // A hidden tab bar gives its row back to the content; the corner triangle
+    // (drawn over the content below) is the whole restore affordance. One
+    // that is drawn outside the leaf takes no room in it either.
+    let tab_bar = opts.tab_bar(leaf, rect);
+    let tab_bar_h = if strip.is_some() {
         0.0
     } else {
-        opts.tab_bar_h
+        tab_bar.height()
     };
 
     // Panel background.
@@ -739,20 +814,18 @@ fn show_leaf<F>(
     ctx.paint.push(PaintCmd::Rrect(panel_shape));
 
     if !leaf.tabs_hidden {
-        // Tab bar — flat strip, darker than the body so the active tab
+        // Tab bar — flat, darker than the body so the active tab
         // (filled with the panel color) reads as connected to its content.
-        let tab_bar_rect =
-            Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.min.y + tab_bar_h));
-        let bar_bg = RectShape::fill(tab_bar_rect, style.rounding.small, style.palette.window);
+        let bar_bg = RectShape::fill(tab_bar, style.rounding.small, style.palette.window);
         ctx.paint.push(PaintCmd::Rrect(bar_bg));
 
         // Clip the tabs to their bar so a leaf with more tabs than fit its
         // width can't bleed sideways over the adjacent panel.
-        ctx.paint.push(PaintCmd::PushClip(tab_bar_rect));
-        draw_tabs(
+        ctx.paint.push(PaintCmd::PushClip(tab_bar));
+        let end_x = draw_tabs(
             ctx,
             text,
-            tab_bar_rect,
+            tab_bar,
             &mut leaf.tabs,
             &mut leaf.active,
             state,
@@ -760,13 +833,31 @@ fn show_leaf<F>(
             response,
         );
         ctx.paint.push(PaintCmd::PopClip);
+        // Where the tabs end, so the host can place trailing widgets (e.g. a
+        // "+" new-tab button) in the leftover bar space. Only the
+        // `Leaf::strip` has a bar without tabs.
+        if !leaf.tabs.is_empty() || leaf.strip {
+            response.tab_bar_slots.push(TabBarSlot {
+                anchor: leaf.tabs.first().cloned(),
+                strip: leaf.strip,
+                end_x,
+                bar_rect: tab_bar,
+            });
+        }
     }
 
-    let active_tab = leaf.tabs[leaf.active].clone();
+    // Only the `Leaf::strip` is ever empty.
+    let Some(active_tab) = leaf.tabs.get(leaf.active).cloned() else {
+        return;
+    };
 
-    // Any click inside the leaf (tab strip or body) focuses its active tab —
+    // Any click inside the leaf (tab bar or body) focuses its active tab —
     // unless an overlay (floating window, popup) owns the pointer there.
-    if ctx.input.pointer_pressed && ctx.pointer_over(None, rect) {
+    let over_leaf = [Some(rect), strip]
+        .into_iter()
+        .flatten()
+        .any(|r| ctx.pointer_over(None, r));
+    if ctx.input.pointer_pressed && over_leaf {
         state.focused_tab = Some(active_tab.clone());
     }
     let content_rect = Rect::from_min_max(Pos2::new(rect.min.x, rect.min.y + tab_bar_h), rect.max);
@@ -802,12 +893,12 @@ fn show_leaf<F>(
 }
 
 /// Edge of the square in the top left of a panel's content that takes the
-/// pointer while the tab strip is hidden.
+/// pointer while the tab bar is hidden.
 pub const SHOW_TABS_CORNER: f32 = 16.0;
 
-/// Corner triangle drawn over the content while the tab strip is hidden —
+/// Corner triangle drawn over the content while the tab bar is hidden —
 /// 12px accent at rest, 14px focus-ring + tooltip on hover; click restores
-/// the strip in place (mockup "Editor tabs" § C).
+/// the bar in place (mockup "Editor tabs" § C).
 fn show_tabs_triangle(ui: &mut Ui, node_id: Id, rect: Rect, hidden: &mut bool) {
     let hit = Rect::from_min_size(rect.min, Vec2::splat(SHOW_TABS_CORNER));
     ui.name_next("show tabs");
@@ -958,6 +1049,7 @@ fn draw_splitter(ctx: &mut Context, splitter_rect: Rect, splitter_id: Id) {
     ctx.paint.push(PaintCmd::Rrect(shape));
 }
 
+/// Returns the x just past the last tab.
 #[allow(clippy::too_many_arguments)]
 fn draw_tabs(
     ctx: &mut Context,
@@ -968,7 +1060,7 @@ fn draw_tabs(
     state: &mut DockState,
     opts: &LayoutOpts,
     response: &mut DockResponse,
-) {
+) -> f32 {
     let style = ctx.style;
 
     // ── Reorder-within-bar: if an active drag owns one of these tabs and the
@@ -1040,7 +1132,7 @@ fn draw_tabs(
             }
         }
         let hovered = ctx.pointer_over(None, hit_rect);
-        // Inactive tabs sit flat on the strip (no chip fill); the active tab
+        // Inactive tabs sit flat on the bar (no chip fill); the active tab
         // is filled with the panel color so it merges with the body below,
         // capped by an accent line along its top edge.
         if is_active {
@@ -1188,15 +1280,7 @@ fn draw_tabs(
         x += tab_w + 4.0;
     }
 
-    // Report where the strip ends so the host can place trailing widgets
-    // (e.g. a "+" new-tab button) in the leftover bar space.
-    if let Some(anchor) = tabs.first() {
-        response.tab_bar_slots.push(TabBarSlot {
-            anchor: anchor.clone(),
-            end_x: x,
-            bar_rect: tab_bar_rect,
-        });
-    }
+    x
 }
 
 // ─── compass + preview overlay (egui_dock-style) ───────────────────────────
@@ -1279,6 +1363,9 @@ fn render_compass(ctx: &mut Context, candidate: &DropCandidate) {
     let style = ctx.style;
     let buttons = compass_button_rects(candidate.target_rect);
     for (zone, btn_rect) in buttons {
+        if zone == DropZone::Center && !candidate.joins {
+            continue;
+        }
         let is_active = Some(zone) == candidate.zone && !candidate.via_tab_bar;
         let mut fill = style.palette.header;
         fill.a = if is_active { 0.98 } else { 0.92 };
@@ -1490,7 +1577,7 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
                     false
                 }
             };
-            if removed_first && is_empty_leaf(node_first(node)) {
+            if removed_first && node_first(node).is_empty_leaf() {
                 collapse_to(node, true);
                 return true;
             }
@@ -1504,7 +1591,7 @@ fn remove_tab(node: &mut DockNode, tab_id: &str) -> bool {
                     false
                 }
             };
-            if removed_second && is_empty_leaf(node_second(node)) {
+            if removed_second && node_second(node).is_empty_leaf() {
                 collapse_to(node, false);
             }
             removed_second
@@ -1533,10 +1620,6 @@ fn node_second(n: &DockNode) -> &DockNode {
     }
 }
 
-fn is_empty_leaf(n: &DockNode) -> bool {
-    matches!(n, DockNode::Leaf(l) if l.tabs.is_empty())
-}
-
 /// Replace a Split node with one of its children — used after removing
 /// a tab that emptied a leaf. `first_emptied = true` means the first
 /// child is the empty one and we keep the second.
@@ -1551,18 +1634,18 @@ fn collapse_to(node: &mut DockNode, first_emptied: bool) {
     }
 }
 
-/// Find the leaf that contains `anchor` and insert `dragged` according
-/// to `zone` (Center = add to its tabs; N/S/E/W = create a new Split).
+/// Find the leaf `target` names and insert `dragged` according to `zone`
+/// (Center = add to its tabs; N/S/E/W = create a new Split).
 fn insert_at(
     node: &mut DockNode,
-    anchor: &str,
+    target: &DropTarget,
     dragged: &str,
     zone: DropZone,
     at: Option<usize>,
 ) -> bool {
     match node {
         DockNode::Leaf(leaf) => {
-            if leaf.tabs.iter().any(|t| t == anchor) {
+            if leaf.is_target(target) {
                 apply_zone(node, dragged, zone, at);
                 true
             } else {
@@ -1573,13 +1656,13 @@ fn insert_at(
             // recurse first
             {
                 if let DockNode::Split(s) = node
-                    && insert_at(&mut s.first, anchor, dragged, zone, at)
+                    && insert_at(&mut s.first, target, dragged, zone, at)
                 {
                     return true;
                 }
             }
             if let DockNode::Split(s) = node {
-                insert_at(&mut s.second, anchor, dragged, zone, at)
+                insert_at(&mut s.second, target, dragged, zone, at)
             } else {
                 false
             }
@@ -1596,7 +1679,7 @@ fn apply_zone(node: &mut DockNode, dragged: &str, zone: DropZone, at: Option<usi
                 let idx = at.unwrap_or(leaf.tabs.len()).min(leaf.tabs.len());
                 leaf.tabs.insert(idx, dragged.to_string());
                 leaf.active = idx;
-                // Docking into a hidden strip reveals it — the user needs to
+                // Docking into a hidden tab bar reveals it — the user needs to
                 // see where the tab landed.
                 leaf.tabs_hidden = false;
             }
@@ -1617,26 +1700,18 @@ fn apply_zone(node: &mut DockNode, dragged: &str, zone: DropZone, at: Option<usi
     }
 }
 
-/// Borrow the leaf that contains `anchor`, for measuring its tab strip.
-fn find_leaf<'a>(node: &'a DockNode, anchor: &str) -> Option<&'a Leaf> {
-    match node {
-        DockNode::Leaf(leaf) => leaf.tabs.iter().any(|t| t == anchor).then_some(leaf),
-        DockNode::Split(s) => find_leaf(&s.first, anchor).or_else(|| find_leaf(&s.second, anchor)),
-    }
-}
-
 /// Where an external tab would land if dropped on `leaf`'s tab bar at cursor x
 /// `px`: the insertion index (`0..=tabs.len()`) and the caret x to draw. Mirrors
 /// `draw_tabs` geometry so the caret falls on real tab boundaries.
 fn tab_drop_index(
     leaf: &Leaf,
-    leaf_rect: Rect,
+    tab_bar: Rect,
     px: f32,
     text: &mut TextRenderer,
     font: f32,
     opts: &LayoutOpts,
 ) -> (usize, f32) {
-    let mut cx = leaf_rect.min.x + 6.0;
+    let mut cx = tab_bar.min.x + 6.0;
     for (i, tab) in leaf.tabs.iter().enumerate() {
         let w = tab_width(text, opts.title(tab), font, opts);
         if px < cx + w * 0.5 {
@@ -1677,6 +1752,8 @@ mod tests {
             dirty_tabs: None,
             dirty_color: Color::TRANSPARENT,
             min_panel_width: Some(min_of),
+            strip: None,
+            can_join: None,
             maximized: None,
         }
     }
@@ -1704,7 +1781,7 @@ mod tests {
         assert!((inspector_w(0.75, 2000.0) - 497.5).abs() < 0.01, "has room");
         assert!((inspector_w(0.75, 1000.0) - 280.0).abs() < 0.01);
         assert!((inspector_w(0.95, 1600.0) - 280.0).abs() < 0.01);
-        // Too narrow for it: the others keep a strip.
+        // Too narrow for it: the others keep a sliver.
         assert!(inspector_w(0.5, 200.0) < 200.0);
     }
 
