@@ -1,13 +1,8 @@
 // Which cascades of the sun's shadow map a point gets its shadow from. The
 // includer has `frame_uniforms.glsl` before this.
 
-// The filter's taps to each side of a point (`sun_shadow.glsl`), and the texels from
-// one to the next.
-const int SHADOW_TAPS = 2;
-const float SHADOW_TAP_STEP = 1.5;
-// How far from a point its shadow is filtered, in texels: the sampler reads the
-// texel beside each tap too.
-const float SHADOW_FILTER = float(SHADOW_TAPS) * SHADOW_TAP_STEP + 1.0;
+// How far from a point its shadow is filtered, in texels (`filtered_shadow`).
+const float SHADOW_FILTER = 4.0;
 // The texels along the inside of a box over which its cascade fades out.
 const float SHADOW_FADE = 128.0;
 

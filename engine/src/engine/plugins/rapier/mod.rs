@@ -110,8 +110,8 @@ impl EnginePlugin for RapierPhysicsPlugin {
         });
 
         // 3. Collider overlay. The render path no longer knows about physics.
-        ctx.register_debug_draw(|world, buffer| {
-            submit_collider_debug_draws(world, buffer);
+        ctx.register_debug_draw(|world, options, buffer| {
+            submit_collider_debug_draws(world, options, buffer);
         });
 
         Ok(())
@@ -121,7 +121,7 @@ impl EnginePlugin for RapierPhysicsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::debug_draw::DebugDrawBuffer;
+    use crate::engine::debug_draw::{DebugDrawBuffer, DebugDrawOptions};
     use crate::engine::ecs::commands::CommandBuffer;
     use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
     use crate::engine::ecs::schedule::Schedule;
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(h.bodies(), 1);
 
         let mut buffer = DebugDrawBuffer::new();
-        set.run_debug_draw(&world, &mut buffer);
+        set.run_debug_draw(&world, DebugDrawOptions::default(), &mut buffer);
     }
 
     /// The D7 acceptance: disabled means nothing steps and no handle is ever
@@ -277,7 +277,7 @@ mod tests {
 
         // The overlay draws nothing.
         let mut buffer = DebugDrawBuffer::new();
-        set.run_debug_draw(&world, &mut buffer);
+        set.run_debug_draw(&world, DebugDrawOptions::default(), &mut buffer);
 
         // The components survive untouched: no handles were stamped into them.
         for (_, rb) in world.query::<&RigidBody>().iter() {
