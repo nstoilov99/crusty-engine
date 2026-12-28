@@ -20,7 +20,7 @@ Read this before designing or changing an editor surface. Visual style
 | Outliner (Hierarchy) | Unreal | Filterable tree with folders, visibility and lock columns, prefab-instance badges |
 | Viewport and gizmos | Unreal | W / E / R modes, world/local toggle, a snapping bar inside the viewport, right-mouse fly; the tools float on the picture instead of taking a strip above it; the compass is clicked as in Unity |
 | Main toolbar | Unreal | One strip for the whole editor: Add on the left, then the play controls; an added entity lands where the camera looks and is selected |
-| Play controls | Unreal | A play-mode dropdown, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
+| Play controls | Unreal | One joined group of icons, names and keys in the tooltips, a play-mode dropdown at its end, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
 | Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property |
 | Data assets and tables | Unreal | A typed row struct as the schema, a row grid above the selected row's details, CSV import and export |
 | Landscape tools | Unreal | Sculpt and Paint modes, brush size / falloff / strength, weight layers |

@@ -32,9 +32,8 @@ const CARET_W: f32 = 20.0;
 const ICON: f32 = 16.0;
 const MARGIN: f32 = 8.0;
 const SEARCH_W: f32 = 260.0;
-/// Room for "Playing" and "Resume", so that nothing beside it moves.
-const PLAY_W: f32 = 92.0;
-const STOP_W: f32 = 68.0;
+/// A play control: an icon alone, so wider than high to be easy to hit.
+const PLAY_W: f32 = 32.0;
 
 pub struct MainToolbarCtx<'a> {
     pub play_mode: PlayMode,
@@ -79,19 +78,19 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let add = add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
 
     // ── middle. In a narrow window it gives way to Add.
-    let widths = [PLAY_W, CARET_W, ICON_BUTTON_W, STOP_W, ICON_BUTTON_W];
+    let widths = [PLAY_W, PLAY_W, PLAY_W, PLAY_W, CARET_W];
     let transport_w = widths.iter().sum::<f32>();
     let x = (bar.center().x - transport_w * 0.5).max(add.max.x + MARGIN);
     let controls = slot(x.floor(), transport_w);
     let mut x = controls.min.x;
-    let [play, options, pause, stop, eject] = widths.map(|w| {
+    let [play, pause, stop, eject, options] = widths.map(|w| {
         x += w;
         slot(x - w, w)
     });
     play_group(
         ui,
         controls,
-        [options, pause, stop, eject],
+        [pause, stop, eject, options],
         play,
         ctx.play_mode,
     );
@@ -236,16 +235,15 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         }
     };
 
-    let (label, tooltip, does) = match mode {
-        PlayMode::Edit => ("Play", "Play (F5)", MenuAction::Play),
-        PlayMode::Playing => ("Playing", "Playing: F5 stops", MenuAction::None),
-        PlayMode::Paused => ("Resume", "Resume (F6)", MenuAction::Resume),
+    let (tooltip, does) = match mode {
+        PlayMode::Edit => ("Play (F5)", MenuAction::Play),
+        PlayMode::Playing => ("Playing: F5 stops", MenuAction::None),
+        PlayMode::Paused => ("Resume (F6)", MenuAction::Resume),
     };
-    let text = state_color(mode).unwrap_or(ui.style().palette.text);
-    let button = toolbar_button(ctx.icons.get("play"), label)
+    // Not faded while the game runs: with the colour behind it, it says so.
+    let button = toolbar_button(ctx.icons.get("play"), "")
         .at(play)
         .icon_tint(own_colors(false))
-        .text_color(text)
         .tooltip(tooltip);
     show(ui, "play", button, mode != PlayMode::Playing, does);
 
@@ -261,18 +259,14 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     show(ui, "pause", button, enabled, MenuAction::Pause);
 
     let running = mode != PlayMode::Edit;
-    let mut button = toolbar_button(ctx.icons.get("stop"), "Stop").at(stop);
-    // Disabled, the icon goes grey with the label.
-    if running {
-        button = button
-            .icon_tint(own_colors(false))
-            .text_color(Palette::invariant_status().error);
-    }
-    let button = button.tooltip(if running {
-        "Stop (F5)"
-    } else {
-        "Stop (F5): not playing"
-    });
+    let button = toolbar_button(ctx.icons.get("stop"), "")
+        .at(stop)
+        .icon_tint(own_colors(!running))
+        .tooltip(if running {
+            "Stop (F5)"
+        } else {
+            "Stop (F5): not playing"
+        });
     show(ui, "stop", button, running, MenuAction::Stop);
 
     let button = toolbar_button(ctx.icons.get("eject"), "")
@@ -286,8 +280,9 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     show(ui, "eject", button, running, MenuAction::ToggleEject);
 }
 
-/// The caret beside Play and its popup, the net-play settings (M9.6). They can
-/// be changed in edit mode only; while playing the values are read-only.
+/// The caret after the play controls and its popup, the net-play settings
+/// (M9.6). They can be changed in edit mode only; while playing the values
+/// are read-only.
 fn play_options(
     ui: &mut Ui,
     rect: Rect,
