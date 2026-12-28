@@ -323,9 +323,14 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
     if let Some(node) = ui.record(id, WidgetKind::Button, label, chip) {
         node.checked = Some(is_showing);
     }
-    if is_showing || resp.hovered {
-        ui.painter()
-            .rect_filled(chip, style.rounding.small, style.palette.hover);
+    // No accent: the panel's own tab, just above, has the line.
+    let fill = match (is_showing, resp.hovered) {
+        (true, _) => Some(style.palette.selection_fill),
+        (false, true) => Some(style.palette.hover),
+        (false, false) => None,
+    };
+    if let Some(fill) = fill {
+        ui.painter().rect_filled(chip, style.rounding.small, fill);
     }
     let text_col = if is_showing {
         style.palette.text

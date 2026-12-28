@@ -117,10 +117,13 @@ fn segments<'a>(
         let hovered = resp.as_ref().is_some_and(|r| r.hovered);
 
         if is_active && enabled {
-            ui.painter().selected_segment(seg, rounding, &style);
+            // Inside the border of the group, which is drawn last.
+            let inside = seg.shrink(style.metrics.border);
+            ui.painter().selected_segment(inside, rounding, &style);
         } else if is_active {
-            ui.painter()
-                .rect_stroke(seg, rounding, style.metrics.border, pal.stroke);
+            let inside = seg.shrink(style.metrics.border);
+            let fill = pal.header.lerp(pal.selection_fill, 0.5);
+            ui.painter().rect_filled(inside, rounding, fill);
         } else if hovered {
             // State ladder: hover is fill one step lighter *and* a
             // `stroke_strong` border — the fill alone leaves the segment
@@ -131,7 +134,10 @@ fn segments<'a>(
         }
 
         let text_color = if !enabled {
-            pal.text_disabled
+            match is_active {
+                true => pal.text_secondary,
+                false => pal.text_disabled,
+            }
         } else if is_active || hovered {
             pal.text
         } else {

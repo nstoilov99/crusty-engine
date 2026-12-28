@@ -20,8 +20,8 @@ pub fn key(scene: &Path) -> String {
     scene.to_string_lossy().replace('\\', "/")
 }
 
-/// The picture of the scene at this path in the content folder, or of a
-/// [template](SceneTemplate::picture).
+/// The picture of the scene at this path in the content folder, of a
+/// [template](SceneTemplate::picture), or of a sample that is not a scene.
 pub fn load(scene: &str) -> Option<RgbaImage> {
     let image = image::open(file(scene)).ok();
     let image = image.filter(|_| !user_files::ignored());
@@ -60,7 +60,8 @@ fn shipped(scene: &str) -> Option<&'static [u8]> {
     let picture: &[u8] = match scene {
         "scenes/locomotion_demo.scene" => include_bytes!("scene_pictures/locomotion.png"),
         "scenes/greybox.scene" => include_bytes!("scene_pictures/greybox.png"),
-        "scenes/main.scene" => include_bytes!("scene_pictures/graph_demo.png"),
+        "scenes/main.scene" => include_bytes!("scene_pictures/main.png"),
+        "graphs/runner_demo.graph" => include_bytes!("scene_pictures/graph.png"),
         _ if scene == SceneTemplate::Basic.picture() => include_bytes!("scene_pictures/basic.png"),
         _ if scene == SceneTemplate::Empty.picture() => include_bytes!("scene_pictures/empty.png"),
         _ => return None,

@@ -639,6 +639,7 @@ fn render_toolbar(
             ui.name_next("size");
             Slider::new(&mut panel.grid_item_size, 48.0..=192.0)
                 .width(100.0)
+                .quiet()
                 .show(ui);
         }
     });
@@ -938,19 +939,6 @@ fn render_folder_node(
             n.checked = Some(is_selected)
         });
 
-        // Highlights hug the row content (chevron → label end) like the
-        // historical tree, not the full pane width.
-        let body_font = ui.style().fonts.body;
-        let name_w = ui.painter().measure_text(&node.name, body_font, None).x;
-        let hl_rect = Rect::from_min_max(
-            Pos2::new(left + indent, row_rect.min.y),
-            Pos2::new(
-                (left + indent + FOLDER_INDENT + 2.0 + 16.0 + 6.0 + name_w + 6.0)
-                    .min(row_rect.max.x),
-                row_rect.max.y,
-            ),
-        );
-
         let dragging_self = ui
             .ctx()
             .dnd
@@ -969,20 +957,19 @@ fn render_folder_node(
         if asset_hover || folder_hover {
             // Drop-into: 1px accent border, never repaint the row fill.
             ui.painter().rect_stroke(
-                hl_rect,
+                row_rect,
                 2.0,
                 style.metrics.border,
                 style.palette.accent_active,
             );
         } else if is_selected {
-            ui.painter()
-                .selected_row(hl_rect, 2.0, &style);
+            ui.painter().selected_row(row_rect, 2.0, &style);
         } else if resp.hovered && !is_renaming {
-            ui.painter().rect_filled(hl_rect, 2.0, style.palette.hover);
+            ui.painter().rect_filled(row_rect, 2.0, style.palette.hover);
         }
         if dragging_self {
             ui.painter()
-                .rect_filled(hl_rect, 2.0, style.palette.window.with_alpha(0.55));
+                .rect_filled(row_rect, 2.0, style.palette.window.with_alpha(0.55));
         }
 
         // Chevron.
@@ -1489,11 +1476,11 @@ fn render_grid_card(
         n.checked = Some(is_selected)
     });
 
-    // Selection fills the card body + accent border; the thumbnail well
-    // keeps its own bg so content never tints.
+    // Selection fills the card body and gets its line at the end; the
+    // thumbnail well keeps its own bg so content never tints.
     let style = ui.style();
     let (fill, border) = if is_selected {
-        (style.palette.selection_fill, style.palette.accent_active)
+        (style.palette.selection_fill, style.palette.stroke_strong)
     } else if resp.hovered {
         (style.palette.elevated, style.palette.stroke_strong)
     } else {
@@ -1502,6 +1489,10 @@ fn render_grid_card(
     ui.painter().rect_filled(card, 4.0, fill);
     ui.painter()
         .rect_stroke(card, 4.0, style.metrics.border, border);
+    if is_selected {
+        let inside = card.shrink(style.metrics.border);
+        ui.painter().selection_line(inside, &style);
+    }
 
     // Thumbnail well.
     let thumb = Rect::from_min_max(
@@ -1762,8 +1753,7 @@ fn render_list_row(
 
     let style = ui.style();
     if is_selected {
-        ui.painter()
-            .selected_row(row_rect, 0.0, &style);
+        ui.painter().selected_row(row_rect, 0.0, &style);
     } else if resp.hovered && !is_renaming {
         ui.painter().rect_filled(row_rect, 0.0, style.palette.hover);
     }

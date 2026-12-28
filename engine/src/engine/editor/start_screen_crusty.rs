@@ -7,7 +7,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::response::Response;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Checkbox, ScrollArea, Window};
 
@@ -16,31 +16,37 @@ use super::menu_bar::MenuAction;
 use super::recent_scenes::{now, RecentScene};
 use super::scene_template::SceneTemplate;
 
-const WIDTH: f32 = 960.0;
+const WIDTH: f32 = 1024.0;
+/// Darker than behind other dialogs: nothing behind it matters yet.
+const SCRIM: f32 = 0.7;
 /// Free space left around it in a small window.
 const MARGIN: f32 = 24.0;
 
 /// The left side, with what to do.
-const RAIL_W: f32 = 232.0;
+const RAIL_W: f32 = 256.0;
 const RAIL_PAD: f32 = 16.0;
 const LOGO: f32 = 32.0;
 const HEAD_H: f32 = 72.0;
-const TEMPLATE_H: f32 = 61.0;
-const TEMPLATE_PICTURE: Vec2 = Vec2::new(80.0, 45.0);
+const TEMPLATE_H: f32 = 70.0;
+const TEMPLATE_PICTURE: Vec2 = Vec2::new(96.0, 54.0);
 const ACTION_H: f32 = 32.0;
 const FOOT_H: f32 = 48.0;
 
 /// The right side, with scenes to open.
 const PAD: f32 = 24.0;
-const COLUMNS: usize = 3;
+const TOP: f32 = 16.0;
+const RECENT_COLUMNS: usize = 4;
+const SAMPLE_COLUMNS: usize = 3;
 const GAP: f32 = 12.0;
+/// Below a list, and its last row has the gap to the next row too.
+const LIST_GAP: f32 = 10.0;
 const CARD_TEXT_H: f32 = 44.0;
 const TITLE_H: f32 = 28.0;
 /// Two rows of cards.
-const RECENT: usize = 2 * COLUMNS;
+const RECENT: usize = 2 * RECENT_COLUMNS;
 
-/// Font size of a section's title.
-const SECTION: f32 = 14.0;
+const HEADING: f32 = 16.0;
+const NAME: f32 = 13.0;
 
 /// Something that comes with the engine to look at.
 #[derive(Debug, PartialEq)]
@@ -121,6 +127,7 @@ pub fn start_screen_panel(
     Window::new("Start")
         .open(&mut open)
         .modal(true)
+        .scrim(SCRIM)
         .title_bar(false)
         .resizable(false)
         .anchor_center(true)
@@ -136,11 +143,12 @@ pub fn start_screen_panel(
                 Pos2::new(body.max.x - PAD, body.max.y),
             );
             let most = space.height() - 2.0 * MARGIN;
-            let scenes = scenes_side(ui, shown, &mut ctx, right, most, &mut action);
-            let least = HEAD_H + rail_height() + FOOT_H;
-            let height = scenes.max(least).min(most);
+            let height = scenes_height(shown, right.width()).max(rail_height());
+            let height = height.min(most);
             let rail = Rect::from_min_size(body.min, Vec2::new(RAIL_W, height));
+            // In the order that Tab goes through them.
             rail_side(ui, shown, &mut ctx, rail, &mut action);
+            scenes_side(ui, shown, &mut ctx, right, height, &mut action);
             close = close_button(ui, ctx.icons, Pos2::new(body.max.x, body.min.y));
             // The window adds its padding again.
             ui.set_cursor(Pos2::new(
@@ -157,7 +165,27 @@ pub fn start_screen_panel(
 }
 
 fn rail_height() -> f32 {
-    TITLE_H + TEMPLATE_H * SceneTemplate::ALL.len() as f32 + 17.0 + ACTION_H * 2.0
+    let templates = TEMPLATE_H * SceneTemplate::ALL.len() as f32;
+    HEAD_H + TITLE_H + templates + 17.0 + ACTION_H * 2.0 + FOOT_H
+}
+
+fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
+    let lists = [
+        (screen.recent.len(), RECENT_COLUMNS),
+        (screen.samples.len(), SAMPLE_COLUMNS),
+    ];
+    let lists = lists.into_iter().filter(|&(cards, _)| cards > 0);
+    let heights = lists.map(|(cards, columns)| {
+        let rows = cards.div_ceil(columns) as f32;
+        TITLE_H + rows * (card_size(width, columns).y + GAP) + LIST_GAP
+    });
+    TOP + heights.sum::<f32>()
+}
+
+fn card_size(width: f32, columns: usize) -> Vec2 {
+    let columns = columns as f32;
+    let width = (width - GAP * (columns - 1.0)) / columns;
+    Vec2::new(width, width * 9.0 / 16.0 + CARD_TEXT_H)
 }
 
 fn rail_side(
@@ -180,26 +208,33 @@ fn rail_side(
         .rect_filled(fill, rounding, style.palette.window);
 
     // Whose editor this is.
-    let logo = Rect::from_min_size(rail.min + Vec2::new(RAIL_PAD, 20.0), Vec2::splat(LOGO));
+    let logo = Rect::from_min_size(
+        rail.min + Vec2::new(RAIL_PAD - 4.0, 20.0),
+        Vec2::splat(LOGO),
+    );
     if let Some(&texture) = ctx.icons.get("logo") {
         image(ui, logo, texture, style.palette.accent_active);
     }
-    let x = logo.max.x + 10.0;
+    let x = logo.max.x + 14.0;
     let mut painter = ui.painter();
     let room = rail.max.x - RAIL_PAD - x;
-    let name = painter.elide(&screen.project, SECTION, room, Elide::End);
-    let y = logo.min.y - 1.0;
-    painter.text(Pos2::new(x, y), &name, SECTION, style.palette.text, None);
+    let name = painter.elide(&screen.project, NAME, room, Elide::End);
+    let y = logo.min.y;
+    painter.text(Pos2::new(x, y), &name, NAME, style.palette.text, None);
     let small = style.fonts.small;
     let dim = style.palette.text_secondary;
-    painter.text(Pos2::new(x, y + 19.0), "Crusty Engine", small, dim, None);
+    painter.text(Pos2::new(x, y + 18.0), "Crusty Engine", small, dim, None);
 
     let rows = Rect::from_min_max(
         Pos2::new(rail.min.x + 8.0, rail.min.y + HEAD_H),
         Pos2::new(rail.max.x - 8.0, rail.max.y - FOOT_H),
     );
     column(ui, "rail", rows, |ui| {
-        section(ui, "New scene", 8.0);
+        let head = ui.allocate(Vec2::new(ui.available().width(), TITLE_H));
+        let (at, color) = (head.min + Vec2::new(8.0, 0.0), ui.style().palette.text);
+        let medium = FontFamily::Medium;
+        ui.painter()
+            .text_family(at, "Create scene", HEADING, color, None, medium);
         for template in SceneTemplate::ALL {
             let picture = (ctx.picture)(template.picture());
             if template_row(ui, ctx.icons, template, picture).clicked {
@@ -233,54 +268,49 @@ fn rail_side(
     });
 }
 
-/// Returns how high the window has to be for it, at most `most`.
 fn scenes_side(
     ui: &mut Ui,
     screen: &StartScreen,
     ctx: &mut StartScreenCtx,
     rect: Rect,
-    most: f32,
+    height: f32,
     action: &mut MenuAction,
-) -> f32 {
-    let mut content = 0.0;
+) {
     column(ui, "scenes", rect, |ui| {
-        let area = ScrollArea::new(most).inset(0.0).spacing(0.0);
+        let area = ScrollArea::new(height).inset(0.0).spacing(0.0);
         area.show(ui, |ui| {
-            let start = ui.cursor().y;
-            ui.add_space(16.0);
+            ui.add_space(TOP);
             if !screen.recent.is_empty() {
-                section(ui, "Recent scenes", 0.0);
+                section(ui, "Recent scenes");
                 let now = now();
                 let cards = screen.recent.iter().map(|scene| Card {
                     key: &scene.path,
-                    name: scene_name(&scene.path),
+                    name: scene_name(scene),
                     about: ago(now.saturating_sub(scene.used)),
-                    scene: &scene.path,
+                    picture: &scene.path,
                 });
-                let picked = card_grid(ui, "recent", cards, ctx);
+                let picked = card_grid(ui, "recent", RECENT_COLUMNS, cards, ctx);
                 if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
                     *action = MenuAction::OpenSceneFile(scene.path.clone());
                 }
-                ui.add_space(8.0);
+                ui.add_space(LIST_GAP);
             }
             if !screen.samples.is_empty() {
-                section(ui, "Samples", 0.0);
+                section(ui, "Samples");
                 let cards = screen.samples.iter().map(|sample| Card {
                     key: sample.name,
                     name: sample.name,
                     about: sample.about.to_string(),
-                    scene: sample.scene,
+                    picture: sample.graph.unwrap_or(sample.scene),
                 });
-                let picked = card_grid(ui, "samples", cards, ctx);
+                let picked = card_grid(ui, "samples", SAMPLE_COLUMNS, cards, ctx);
                 if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
                     *action = MenuAction::OpenSample(sample);
                 }
+                ui.add_space(LIST_GAP);
             }
-            ui.add_space(PAD - GAP);
-            content = ui.cursor().y - start;
         });
     });
-    content
 }
 
 struct Card<'a> {
@@ -288,33 +318,33 @@ struct Card<'a> {
     key: &'a str,
     name: &'a str,
     about: String,
-    scene: &'a str,
+    /// The key of its picture.
+    picture: &'a str,
 }
 
 /// Returns the card that was chosen.
 fn card_grid<'a>(
     ui: &mut Ui,
     list: &str,
+    columns: usize,
     cards: impl Iterator<Item = Card<'a>>,
     ctx: &mut StartScreenCtx,
 ) -> Option<usize> {
     let left = ui.available().min.x;
-    let columns = COLUMNS as f32;
-    let width = (ui.available().width() - GAP * (columns - 1.0)) / columns;
-    let height = width * 9.0 / 16.0 + CARD_TEXT_H;
+    let size = card_size(ui.available().width(), columns);
     let mut row = Rect::from_min_size(Pos2::new(left, 0.0), Vec2::ZERO);
     let mut picked = None;
     for (i, card) in cards.enumerate() {
-        let column = i % COLUMNS;
+        let column = i % columns;
         if column == 0 {
-            row = ui.allocate(Vec2::new(ui.available().width(), height + GAP));
+            row = ui.allocate(Vec2::new(ui.available().width(), size.y + GAP));
         }
-        let x = left + column as f32 * (width + GAP);
-        let rect = Rect::from_min_size(Pos2::new(x, row.min.y), Vec2::new(width, height));
-        let picture = (ctx.picture)(card.scene);
+        let x = left + column as f32 * (size.x + GAP);
+        let rect = Rect::from_min_size(Pos2::new(x, row.min.y), size);
+        let picture = (ctx.picture)(card.picture);
         let shown = scene_card(ui, list, &card, rect, picture, ctx.icons);
         if shown.hovered && list == "recent" {
-            show_tooltip_for(ui, rect, card.scene);
+            show_tooltip_for(ui, rect, card.key);
         }
         if shown.clicked {
             picked = Some(i);
@@ -351,7 +381,7 @@ fn scene_card(
         None => {
             ui.painter().rect_filled(well, 0.0, pal.input);
             if let Some(&texture) = icons.get("scene") {
-                paint_icon(ui, texture, well.center(), 32.0, own_colors(false));
+                paint_icon(ui, texture, well.center(), 32.0, own_colors(true));
             }
         }
     }
@@ -359,11 +389,11 @@ fn scene_card(
     let mut painter = ui.painter();
     painter.rect_stroke(rect, style.rounding.widget, edge, border);
 
-    let (body, small) = (style.fonts.body, style.fonts.small);
+    let small = style.fonts.small;
     let (x, y) = (rect.min.x + 10.0, well.max.y + 6.0);
     let room = rect.width() - 20.0;
-    let name = painter.elide(card.name, body, room, Elide::End);
-    painter.text(Pos2::new(x, y), &name, body, pal.text, None);
+    let name = painter.elide(card.name, NAME, room, Elide::End);
+    painter.text(Pos2::new(x, y - 1.0), &name, NAME, pal.text, None);
     let about = painter.elide(&card.about, small, room, Elide::End);
     painter.text(
         Pos2::new(x, y + 17.0),
@@ -400,10 +430,11 @@ fn template_row(
     let mut painter = ui.painter();
     painter.rect_stroke(well, 0.0, style.metrics.border, pal.stroke);
     let (x, y) = (well.max.x + 10.0, rect.center().y - 18.0);
-    let (body, small) = (style.fonts.body, style.fonts.small);
-    painter.text(Pos2::new(x, y + 1.0), template.name(), body, pal.text, None);
-    let dim = pal.text_secondary;
-    painter.text(Pos2::new(x, y + 18.0), template.about(), small, dim, None);
+    let (name, medium) = (template.name(), FontFamily::Medium);
+    painter.text_family(Pos2::new(x, y), name, NAME, pal.text, None, medium);
+    let (small, dim) = (style.fonts.small, pal.text_secondary);
+    let about = painter.elide(template.about(), small, rect.max.x - x, Elide::End);
+    painter.text(Pos2::new(x, y + 18.0), &about, small, dim, None);
     row
 }
 
@@ -419,6 +450,11 @@ fn action_row(
     let color = match row.hovered {
         true => style.palette.text,
         false => style.palette.text_secondary,
+    };
+    // The folder keeps its own colours, as in the asset browser.
+    let color = match icon {
+        "settings" => color,
+        _ => own_colors(false),
     };
     if let Some(&texture) = icons.get(icon) {
         let center = Pos2::new(rect.min.x + 16.0, rect.center().y);
@@ -437,7 +473,7 @@ fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> Response {
     let rounding = style.rounding.widget;
     let mut painter = ui.painter();
     if row.hovered {
-        painter.rect_filled(rect, rounding, style.palette.elevated);
+        painter.rect_filled(rect, rounding, style.palette.hover);
     }
     if focused {
         let width = style.metrics.border;
@@ -486,11 +522,14 @@ fn column(ui: &mut Ui, id: &str, rect: Rect, body: impl FnOnce(&mut Ui)) {
     ui.run_at(rect, Direction::TopDown, id, options, body);
 }
 
-fn section(ui: &mut Ui, text: &str, inset: f32) {
-    let color = ui.style().palette.text;
+fn section(ui: &mut Ui, text: &str) {
+    let style = ui.style();
+    let color = style.palette.text_secondary;
     let rect = ui.allocate(Vec2::new(ui.available().width(), TITLE_H));
-    let at = Pos2::new(rect.min.x + inset, rect.min.y + 2.0);
-    ui.painter().text(at, text, SECTION, color, None);
+    let at = rect.min + Vec2::new(0.0, 4.0);
+    let medium = FontFamily::Medium;
+    ui.painter()
+        .text_family(at, text, style.fonts.body, color, None, medium);
 }
 
 fn image(ui: &mut Ui, rect: Rect, texture: TextureId, tint: Color) {
@@ -503,8 +542,11 @@ fn image(ui: &mut Ui, rect: Rect, texture: TextureId, tint: Color) {
     });
 }
 
-fn scene_name(path: &str) -> &str {
-    let file = path.rsplit('/').next().unwrap_or(path);
+fn scene_name(scene: &RecentScene) -> &str {
+    if !scene.name.is_empty() {
+        return &scene.name;
+    }
+    let file = scene.path.rsplit('/').next().unwrap_or(&scene.path);
     file.strip_suffix(".scene").unwrap_or(file)
 }
 
@@ -530,9 +572,9 @@ mod tests {
     fn it_lists_what_is_there() {
         let exists = |path: &str| std::path::Path::new("../content").join(path).exists();
         let mut recent = Vec::new();
-        remember_scene(&mut recent, "scenes/demo.scene");
-        remember_scene(&mut recent, "scenes/no_such.scene");
-        remember_scene(&mut recent, r"scenes\demo.scene");
+        remember_scene(&mut recent, "scenes/demo.scene", "Demo");
+        remember_scene(&mut recent, "scenes/no_such.scene", "");
+        remember_scene(&mut recent, r"scenes\demo.scene", "Demo");
         let screen = StartScreen::new("p", &recent, exists);
         assert_eq!(recent.len(), 2);
         assert_eq!(screen.recent, recent[..1]);

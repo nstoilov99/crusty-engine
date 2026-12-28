@@ -144,6 +144,12 @@ impl<'a> Painter<'a> {
     /// on: the same surface, and the line under the label.
     pub fn selected_segment(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
         self.rect_filled(rect, rounding, style.palette.selection_fill);
+        self.selection_line(rect, style);
+    }
+
+    /// The accent line at the bottom of what is chosen, for one that has a
+    /// surface of its own.
+    pub fn selection_line(&mut self, rect: Rect, style: &Style) {
         let inset = SEGMENT_LINE_INSET.min(rect.width() * 0.25);
         let top = rect.max.y - style.metrics.edge_accent;
         let line = Rect::from_min_max(

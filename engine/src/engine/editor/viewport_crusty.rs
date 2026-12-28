@@ -717,10 +717,9 @@ fn separator(ui: &mut Ui, group: Rect, x: f32) -> f32 {
     x + SEPARATOR_W
 }
 
-/// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the
-/// accent-soft fill with an accent border and accent icon per the design
-/// system; at rest the button is flat on the panel. `name` is its path in
-/// the UI tree.
+/// Toolbar icon button (26×24, 3px radius), flat on the panel at rest. On, it
+/// has the selection surface and an accent icon, or the line under an icon that
+/// keeps its own colours. `name` is its path in the UI tree.
 #[allow(clippy::too_many_arguments)]
 fn pill_button(
     ui: &mut Ui,
@@ -744,7 +743,9 @@ fn pill_button(
         node.checked = Some(selected);
     }
     let rounding = style.rounding.small;
-    if selected {
+    if selected && tint.is_some() {
+        ui.painter().selected_segment(rect, rounding, &style);
+    } else if selected {
         ui.painter()
             .rect_filled(rect, rounding, style.palette.selection_fill);
     } else if resp.hovered {

@@ -70,7 +70,12 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             painter.rect_filled(rect, rounding, style.palette.hover);
         }
         if focused {
-            painter.rect_stroke(rect, rounding, style.metrics.border, style.palette.focus_ring);
+            painter.rect_stroke(
+                rect,
+                rounding,
+                style.metrics.border,
+                style.palette.focus_ring,
+            );
         }
 
         let text_color = if is_selected {

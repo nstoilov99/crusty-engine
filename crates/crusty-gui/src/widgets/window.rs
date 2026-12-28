@@ -31,6 +31,7 @@ pub struct Window<'open> {
     auto_size: bool,
     anchor_center: bool,
     title_bar: bool,
+    scrim: Option<f32>,
 }
 
 /// What [`Window::show`] did this frame.
@@ -55,6 +56,7 @@ impl<'open> Window<'open> {
             auto_size: false,
             anchor_center: false,
             title_bar: true,
+            scrim: None,
         }
     }
 
@@ -98,6 +100,13 @@ impl<'open> Window<'open> {
     /// interaction with the UI beneath.
     pub fn modal(mut self, v: bool) -> Self {
         self.modal = v;
+        self
+    }
+
+    /// How dark a [`modal`](Self::modal) makes what is behind it, 0..1,
+    /// instead of the style's.
+    pub fn scrim(mut self, alpha: f32) -> Self {
+        self.scrim = Some(alpha);
         self
     }
 
@@ -299,7 +308,8 @@ impl<'open> Window<'open> {
         let mut close_hovered = false;
         let mut close_requested = false;
         if self.open.is_some() {
-            close_hovered = has_close && on_window && pointer_pos.is_some_and(|p| close_rect.contains(p));
+            close_hovered =
+                has_close && on_window && pointer_pos.is_some_and(|p| close_rect.contains(p));
             if pointer_pressed && close_hovered {
                 close_requested = true;
             }
@@ -346,7 +356,7 @@ impl<'open> Window<'open> {
         if self.modal {
             ui.ctx_mut().paint.push(PaintCmd::Rect {
                 rect: screen,
-                color: Color::rgba(0.0, 0.0, 0.0, style.palette.scrim_alpha),
+                color: Color::BLACK.with_alpha(self.scrim.unwrap_or(style.palette.scrim_alpha)),
             });
         }
 

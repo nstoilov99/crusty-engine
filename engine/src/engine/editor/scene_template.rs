@@ -12,7 +12,9 @@ use crate::engine::scene::scene_serializer::serialize_subtree;
 use crate::engine::scene::EntityData;
 
 /// The floor's edge, in metres, and its thickness.
-const FLOOR: Vec3 = Vec3::new(40.0, 40.0, 1.0);
+const FLOOR: Vec3 = Vec3::new(200.0, 200.0, 1.0);
+/// Darker than an object without a material, so that one stands out on it.
+const FLOOR_MATERIAL: &str = "materials/floor.material";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SceneTemplate {
@@ -33,8 +35,8 @@ impl SceneTemplate {
 
     pub fn about(self) -> &'static str {
         match self {
-            Self::Basic => "Sky, sun, floor and cube",
-            Self::Empty => "Nothing in it",
+            Self::Basic => "Lit floor and cube",
+            Self::Empty => "No objects",
         }
     }
 
@@ -47,7 +49,7 @@ impl SceneTemplate {
     }
 
     /// Where the editor looks at it from, and at what.
-    pub const VIEW: [Vec3; 2] = [Vec3::new(-6.0, -4.7, 3.2), Vec3::new(0.0, 0.0, 0.5)];
+    pub const VIEW: [Vec3; 2] = [Vec3::new(-3.8, -2.9, 1.7), Vec3::new(0.0, 0.0, 0.65)];
 
     /// Ready to spawn into an empty world.
     pub fn entities(self) -> Vec<EntityData> {
@@ -62,8 +64,7 @@ impl SceneTemplate {
             },
             MeshRenderer {
                 mesh_path: PRIMITIVE_CUBE.to_string(),
-                metallic_factor: 0.0,
-                roughness_factor: 0.9,
+                material_paths: vec![FLOOR_MATERIAL.to_string()],
                 ..Default::default()
             },
             RigidBody {
@@ -86,11 +87,11 @@ impl SceneTemplate {
             },
         );
         let sky = Sky {
-            hour: 9.0,
+            hour: 9.5,
             ..Default::default()
         };
         let sun = DirectionalLight {
-            intensity: 2.5,
+            intensity: 4.0,
             shadow_enabled: true,
             ..Default::default()
         };

@@ -641,9 +641,7 @@ impl Palette {
     }
 
     /// Rusty — brand DEMO preset: splash, about, marketing shots ONLY.
-    /// Not offered in the user-facing preset picker (orange survives in
-    /// exactly one place — the brand mark; a shipping orange preset would
-    /// repaint every screenshot and bug report). Kept here so brand
+    /// Not offered in the user-facing preset picker. Kept here so brand
     /// surfaces can construct it explicitly.
     pub fn rusty() -> Self {
         Self {

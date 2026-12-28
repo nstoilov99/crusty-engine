@@ -37,10 +37,12 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
-use rust_engine::engine::editor::scene_template::SceneTemplate;
 use rust_engine::engine::editor::scene_pictures::{self, PictureQueue};
+use rust_engine::engine::editor::scene_template::SceneTemplate;
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
-use rust_engine::engine::editor::start_screen_crusty::{start_screen_panel, StartScreen, StartScreenCtx};
+use rust_engine::engine::editor::start_screen_crusty::{
+    start_screen_panel, StartScreen, StartScreenCtx,
+};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -2115,7 +2117,12 @@ impl App {
         } else if !self.open_scene_in_new_tab(relative) {
             return false;
         }
-        remember_scene(&mut self.editor.ui.settings.prefs.recent_scenes, relative);
+        let name = &self.editor.scene.current_scene_name;
+        remember_scene(
+            &mut self.editor.ui.settings.prefs.recent_scenes,
+            relative,
+            name,
+        );
         self.editor.scene.pictures = PictureQueue::for_scene(relative);
         true
     }
@@ -7612,7 +7619,12 @@ impl App {
             .console
             .messages
             .push(LogMessage::info(format!("Saved scene: {relative}")));
-        remember_scene(&mut self.editor.ui.settings.prefs.recent_scenes, &relative);
+        let name = &self.editor.scene.current_scene_name;
+        remember_scene(
+            &mut self.editor.ui.settings.prefs.recent_scenes,
+            &relative,
+            name,
+        );
         self.editor.scene.pictures.ask(&relative, 0);
         self.editor.scene.cooked_collision.invalidate();
         if !rust_engine::engine::collision::output::cook_is_current(&relative) {

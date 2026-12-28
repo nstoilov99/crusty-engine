@@ -3,6 +3,23 @@
     name: "Locomotion Demo",
     entities: [
         (
+            name: "Sky",
+            guid: Some("8b16c9c6-6d02-4c63-8bec-212a2f0985e1"),
+            components: [
+                (
+                    type: "Sky",
+                    hour: 9.0,
+                    day_minutes: 0.0,
+                    tilt: 30.0,
+                    air: 1.0,
+                    haze: 1.0,
+                    fog: 0.0,
+                    fog_base: 0.0,
+                    fog_falloff: 100.0,
+                ),
+            ],
+        ),
+        (
             name: "Floor",
             guid: Some("78d70557-294d-413c-8f1f-ef444756b15f"),
             components: [
@@ -16,7 +33,7 @@
                     type: "MeshRenderer",
                     mesh_path: "__primitive__/Cube",
                     material_paths: [
-                        "",
+                        "materials/floor.material",
                     ],
                     material_index: 0,
                     visible: true,

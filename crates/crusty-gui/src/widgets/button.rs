@@ -3,6 +3,7 @@ use crate::context::Ui;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
+use crate::text::FontFamily;
 
 /// Visual role per the design system's button family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -178,10 +179,19 @@ impl Button {
         self.measure(ui).size
     }
 
+    fn family(&self) -> FontFamily {
+        match self.variant {
+            ButtonVariant::Primary => FontFamily::Medium,
+            _ => FontFamily::Ui,
+        }
+    }
+
     fn measure(&self, ui: &mut Ui) -> Measured {
         let style = ui.style();
         let font_size = self.size.unwrap_or(style.fonts.body);
-        let text = ui.text_mut().measure(&self.text, font_size, None);
+        let text = ui
+            .text_mut()
+            .measure_family(&self.text, font_size, None, self.family());
         let icon_w = match (self.icon, self.text.is_empty()) {
             (None, _) => 0.0,
             (Some(_), true) => ICON,
@@ -411,14 +421,16 @@ impl Button {
             left + icon_w,
             rect.min.y + (rect.height() - text_size.y) * 0.5 + press_anim * 1.0,
         );
+        let family = self.family();
         let Ui { ctx, text, .. } = ui;
-        text.add_text(
+        text.add_text_family(
             &mut ctx.paint,
             &self.text,
             font_size,
             text_pos,
             text_color,
             None,
+            family,
         );
 
         let label = match &self.tooltip {

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use ahash::AHasher;
 use cosmic_text::{
-    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent,
+    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight,
 };
 use vulkano::device::Device;
 
@@ -54,6 +54,8 @@ struct ShapedText {
 pub enum FontFamily {
     #[default]
     Ui,
+    /// The UI face, a little heavier: titles and the one main button.
+    Medium,
     Mono,
 }
 
@@ -209,13 +211,16 @@ impl TextRenderer {
         let mut buffer = Buffer::new(&mut self.font_system, metrics);
         buffer.set_size(&mut self.font_system, max_width.map(|w| w * k), None);
         let name = match family {
-            FontFamily::Ui => self.ui_family.as_deref(),
+            FontFamily::Ui | FontFamily::Medium => self.ui_family.as_deref(),
             FontFamily::Mono => self.mono_family.as_deref().or(self.ui_family.as_deref()),
         };
-        let attrs = match name {
+        let mut attrs = match name {
             Some(name) => Attrs::new().family(Family::Name(name)),
             None => Attrs::new(),
         };
+        if family == FontFamily::Medium {
+            attrs = attrs.weight(Weight::MEDIUM);
+        }
         buffer.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
         buffer.shape_until_scroll(&mut self.font_system, false);
 

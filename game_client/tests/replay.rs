@@ -1039,20 +1039,22 @@ mod editor {
             (frame: 46, do: Tap(key: KeyC, with: [ShiftLeft])),
             (frame: 50, do: Tap(key: F5)),
             (frame: 54, do: AssertWidget(widget: \"toolbar/stop\", enabled: false)),
-            // New Scene, Open Scene, Project Settings, the first sample. It
-            // is open, so its tab comes to the front.
+            // Two templates, Open Scene, Project Settings, the check box, the
+            // first sample. It is open, so its tab comes to the front.
             (frame: 55, do: Tap(key: Tab)),
             (frame: 57, do: Tap(key: Tab)),
             (frame: 59, do: Tap(key: Tab)),
             (frame: 61, do: Tap(key: Tab)),
-            (frame: 63, do: Tap(key: Enter)),
-            (frame: 67, do: AssertWidget(widget: \"Start/new scene/Basic\", exists: false)),
-            (frame: 67, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
-            (frame: 67, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
+            (frame: 63, do: Tap(key: Tab)),
+            (frame: 65, do: Tap(key: Tab)),
+            (frame: 67, do: Tap(key: Enter)),
+            (frame: 71, do: AssertWidget(widget: \"Start/new scene/Basic\", exists: false)),
+            (frame: 71, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
+            (frame: 71, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
         ])",
             open = open_asset(8, "graphs/runner_demo.graph"),
         );
-        dump("start-screen-keys", "70", Some(&steps));
+        dump("start-screen-keys", "74", Some(&steps));
     }
 
     /// The two palettes are never open together, and one that closed leaves
