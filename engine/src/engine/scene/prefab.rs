@@ -210,20 +210,8 @@ impl Prefab {
                         falloff: (*falloff).into(),
                     });
                 }
-                ComponentData::Sky {
-                    hour,
-                    day_minutes,
-                    tilt,
-                    air,
-                    haze,
-                } => {
-                    builder.add(Sky {
-                        hour: *hour,
-                        day_minutes: *day_minutes,
-                        tilt: *tilt,
-                        air: *air,
-                        haze: *haze,
-                    });
+                ComponentData::Sky(sky) => {
+                    builder.add(*sky);
                 }
                 ComponentData::RigidBody {
                     body_type,

@@ -806,7 +806,7 @@ impl App {
             TransformPropagationSystem::descriptor(),
         );
         schedule.add_system_described(
-            SkyClockSystem::default(),
+            SkyClockSystem,
             SkyClockSystem::stage(),
             SkyClockSystem::descriptor(),
         );

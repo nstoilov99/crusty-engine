@@ -4,7 +4,8 @@ use crate::engine::ecs::components::{DirectionalLight, Sky};
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
-use crate::engine::rendering::rendering_3d::sun_is_up;
+use glam::Vec3;
+use std::f32::consts::TAU;
 
 /// The sun: the one directional light the renderer lights with and casts
 /// shadows from. The first one the world has; `None` without any.
@@ -30,19 +31,60 @@ pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
         .map(|(entity, _)| entity)
 }
 
+/// The most air, and the most haze, that a sky has.
+pub const SKY_MAX_AMOUNT: f32 = 5.0;
+
+/// A sky with the numbers that it is drawn with, whatever a scene file says.
+pub fn checked_sky(sky: &Sky) -> Sky {
+    let known = |value: f32, or: f32| if value.is_finite() { value } else { or };
+    let amount = |value: f32| match value.is_nan() {
+        true => 0.0,
+        false => value.clamp(0.0, SKY_MAX_AMOUNT),
+    };
+    Sky {
+        hour: match known(sky.hour, 12.0) {
+            hour if (0.0..=24.0).contains(&hour) => hour,
+            hour => hour.rem_euclid(24.0),
+        },
+        day_minutes: known(sky.day_minutes, 0.0).max(0.0),
+        tilt: known(sky.tilt, 0.0).clamp(-90.0, 90.0),
+        air: amount(sky.air),
+        haze: amount(sky.haze),
+    }
+}
+
+/// Where the sun is at a sky's hour, and what it goes around. It rises at 6 on the
+/// right (+Y), is highest at 12, `tilt` degrees from straight up towards -X, and sets
+/// at 18.
+pub fn sun_place(sky: &Sky) -> (Vec3, Vec3) {
+    let sky = checked_sky(sky);
+    let (west, high) = ((sky.hour - 12.0) / 24.0 * TAU).sin_cos();
+    let (lean, up) = sky.tilt.to_radians().sin_cos();
+    // At 90 degrees it is a little less than nothing, and the sun would shine at night.
+    let up = up.max(0.0);
+    let noon = Vec3::new(-lean, 0.0, up);
+    let to_sun = noon * high + Vec3::NEG_Y * west;
+    (to_sun.normalize(), Vec3::new(up, 0.0, lean))
+}
+
 /// Whether the sun can cast a shadow: by its own switch, and by the hour if the scene
 /// has a sky.
 pub fn sun_casts_shadows(world: &hecs::World) -> bool {
-    sun(world).is_some_and(|sun| sun.shadow_enabled) && sky(world).is_none_or(|sky| sun_is_up(&sky))
+    sun(world).is_some_and(|sun| sun.shadow_enabled)
+        && sky(world).is_none_or(|sky| sun_place(&sky).0.z > 0.0)
 }
 
-/// Moves the hour of every [`Sky`] on, with the game's time.
+/// What [`SkyClockSystem`] keeps from frame to frame.
 #[derive(Default)]
-pub struct SkyClockSystem {
+struct SkyClock {
     /// The hour that it set last, and what was too short for that number, which has 24
     /// bits.
-    last: (f32, f64),
+    hour: f32,
+    left_over: f64,
 }
+
+/// Moves the hour of the scene's [`Sky`] on, with the game's time.
+pub struct SkyClockSystem;
 
 impl SkyClockSystem {
     pub fn stage() -> Stage {
@@ -53,6 +95,7 @@ impl SkyClockSystem {
         SystemDescriptor::new(system_names::SKY_CLOCK)
             .reads_resource::<Time>()
             .reads_resource::<EditorState>()
+            .writes_resource::<SkyClock>()
             .writes::<Sky>()
     }
 }
@@ -60,20 +103,30 @@ impl SkyClockSystem {
 impl System for SkyClockSystem {
     fn run(&mut self, world: &hecs::World, resources: &mut Resources, _: &mut CommandBuffer) {
         let seconds = f64::from(Time::playing_delta(resources));
-        // The scene has one. A second is not read, and may stand still.
-        let mut skies = world.query::<&mut Sky>();
-        let Some((_, sky)) = skies.iter().next() else {
+        let Some(entity) = sky_entity(world) else {
             return;
         };
-        if seconds > 0.0 && sky.day_minutes > 0.0 && sky.hour.is_finite() {
-            // Nothing, if something else has set the hour: Stop, a script, another scene.
-            let (hour, left_over) = self.last;
-            let left_over = if hour == sky.hour { left_over } else { 0.0 };
-            let passed = seconds * 24.0 / (f64::from(sky.day_minutes) * 60.0);
-            let to = (f64::from(sky.hour) + left_over + passed).rem_euclid(24.0);
-            sky.hour = to as f32;
-            self.last = (sky.hour, to - f64::from(sky.hour));
+        let Ok(mut sky) = world.get::<&mut Sky>(entity) else {
+            return;
+        };
+        let now = checked_sky(&sky);
+        if seconds <= 0.0 || now.day_minutes <= 0.0 {
+            return;
         }
+        let last = resources.remove::<SkyClock>().unwrap_or_default();
+        // Nothing, if something else has set the hour: Stop, a script, another scene.
+        let left_over = if last.hour == now.hour {
+            last.left_over
+        } else {
+            0.0
+        };
+        let passed = seconds * 24.0 / (f64::from(now.day_minutes) * 60.0);
+        let to = (f64::from(now.hour) + left_over + passed).rem_euclid(24.0);
+        sky.hour = to as f32;
+        resources.insert(SkyClock {
+            hour: sky.hour,
+            left_over: to - f64::from(sky.hour),
+        });
     }
 
     fn name(&self) -> &str {
@@ -90,7 +143,7 @@ mod tests {
     fn hour_after(sky: Sky, frames: usize, dt: f32, resources: &mut Resources) -> f32 {
         let mut world = hecs::World::new();
         let entity = world.spawn((sky,));
-        let mut clock = SkyClockSystem::default();
+        let mut clock = SkyClockSystem;
         for _ in 0..frames {
             if let Some(time) = resources.get_mut::<Time>() {
                 time.advance(dt);
@@ -140,7 +193,7 @@ mod tests {
         resources.insert(Time::new());
         let mut world = hecs::World::new();
         let entity = world.spawn((sky,));
-        let mut clock = SkyClockSystem::default();
+        let mut clock = SkyClockSystem;
         let runs = [(); 3].map(|()| {
             *world.get::<&mut Sky>(entity).expect("a sky") = sky;
             [(); 5].map(|()| {

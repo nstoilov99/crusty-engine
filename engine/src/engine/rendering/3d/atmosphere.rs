@@ -6,8 +6,9 @@
 //! Every result is a share of the light the sun has above the air.
 
 use crate::engine::ecs::components::Sky;
+use crate::engine::ecs::lights::{checked_sky, sun_place};
 use glam::Vec3;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 /// The planet's radius, and how high its air reaches.
 const GROUND: f32 = 6360.0;
@@ -163,25 +164,6 @@ pub struct SkyLight {
     pub below: Vec3,
 }
 
-/// Where the sun is at a sky's hour, and what it goes around. It rises at 6 on the
-/// right (+Y), is highest at 12, `tilt` degrees from straight up towards -X, and sets
-/// at 18.
-fn sun_place(sky: &Sky) -> (Vec3, Vec3) {
-    let sky = as_drawn(sky);
-    let (west, high) = ((sky.hour - 12.0) / 24.0 * TAU).sin_cos();
-    let (lean, up) = sky.tilt.to_radians().sin_cos();
-    // At 90 degrees it is a little less than nothing, and the sun would shine at night.
-    let up = up.max(0.0);
-    let noon = Vec3::new(-lean, 0.0, up);
-    let to_sun = noon * high + Vec3::NEG_Y * west;
-    (to_sun.normalize(), Vec3::new(up, 0.0, lean))
-}
-
-/// If any of the sun's light arrives at a sky's hour.
-pub fn sun_is_up(sky: &Sky) -> bool {
-    sun_place(sky).0.z > 0.0
-}
-
 /// The air of a sky, worked out once for its `air` and `haze`.
 #[derive(Debug, Clone)]
 pub struct Atmosphere {
@@ -191,32 +173,14 @@ pub struct Atmosphere {
     rest: Table,
 }
 
-/// The most `Sky::air` and `Sky::haze` that is drawn.
-pub const MAX_AMOUNT: f32 = 5.0;
-
 /// `value`, or the nearest to it from 0 to `most`; 0 for what is no number.
 fn within(value: f32, most: f32) -> f32 {
     value.max(0.0).min(most)
 }
 
-/// A sky with the numbers that it is drawn with, whatever a scene file says.
-pub fn as_drawn(sky: &Sky) -> Sky {
-    let known = |value: f32, or: f32| if value.is_finite() { value } else { or };
-    Sky {
-        hour: match known(sky.hour, 12.0) {
-            hour if (0.0..=24.0).contains(&hour) => hour,
-            hour => hour.rem_euclid(24.0),
-        },
-        day_minutes: known(sky.day_minutes, 0.0).max(0.0),
-        tilt: known(sky.tilt, 0.0).clamp(-90.0, 90.0),
-        air: within(sky.air, MAX_AMOUNT),
-        haze: within(sky.haze, MAX_AMOUNT),
-    }
-}
-
 impl Atmosphere {
     pub fn new(sky: &Sky) -> Self {
-        let Sky { air, haze, .. } = as_drawn(sky);
+        let Sky { air, haze, .. } = checked_sky(sky);
         let mut made = Self {
             air,
             haze,
@@ -234,7 +198,7 @@ impl Atmosphere {
 
     /// Whether this is the air of `sky`, or that has changed.
     pub fn is_of(&self, sky: &Sky) -> bool {
-        let Sky { air, haze, .. } = as_drawn(sky);
+        let Sky { air, haze, .. } = checked_sky(sky);
         (self.air, self.haze) == (air, haze)
     }
 
@@ -419,6 +383,7 @@ fn share_scattered(air: &Air, passes: Vec3, length: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ecs::lights::SKY_MAX_AMOUNT;
 
     fn at(hour: f32) -> Sky {
         Sky {
@@ -468,7 +433,7 @@ mod tests {
 
     #[test]
     fn a_day_has_no_jumps() {
-        let some = [0.0, 0.1, 1.0, MAX_AMOUNT];
+        let some = [0.0, 0.1, 1.0, SKY_MAX_AMOUNT];
         for (i, tilt) in (0..48).zip([0.0, 30.0, -70.0].into_iter().cycle()) {
             let (air, haze) = (some[i / 3 % 4], some[i / 12]);
             let sky = Sky {
@@ -573,7 +538,7 @@ mod tests {
                 ..Sky::default()
             };
             assert_eq!(Atmosphere::new(&sky).light(&sky, Vec3::ONE).sun, Vec3::ZERO);
-            assert!(!sun_is_up(&sky));
+            assert!(sun_place(&sky).0.z <= 0.0);
         }
     }
 }

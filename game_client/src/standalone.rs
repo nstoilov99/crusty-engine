@@ -10,7 +10,7 @@ use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
-use rust_engine::engine::ecs::lights::SkyClockSystem;
+use rust_engine::engine::ecs::lights::{self, SkyClockSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::input::action_state::ActionState;
@@ -318,7 +318,7 @@ impl StandaloneApp {
             TransformPropagationSystem::descriptor(),
         );
         schedule.add_system_described(
-            SkyClockSystem::default(),
+            SkyClockSystem,
             SkyClockSystem::stage(),
             SkyClockSystem::descriptor(),
         );
@@ -515,15 +515,10 @@ impl StandaloneApp {
             crate::bench_world::spawn_lights(world, self.bench_lights, self.bench_world);
         }
         if let Some(hour) = self.hour {
-            let skies = self.game_world.hecs_mut().query_mut::<&mut Sky>();
-            let mut set = 0;
-            for (_, sky) in skies {
-                sky.hour = hour;
-                set += 1;
-            }
-            if set == 0 {
-                return Err(format!("--hour: '{scene_relative}' has no Sky").into());
-            }
+            let world = self.game_world.hecs();
+            let sky = lights::sky_entity(world).and_then(|e| world.get::<&mut Sky>(e).ok());
+            sky.ok_or(format!("--hour: '{scene_relative}' has no Sky"))?
+                .hour = hour;
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.

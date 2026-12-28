@@ -130,13 +130,7 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
     }
 
     if let Ok(sky) = world.get::<&Sky>(entity) {
-        components.push(ComponentData::Sky {
-            hour: sky.hour,
-            day_minutes: sky.day_minutes,
-            tilt: sky.tilt,
-            air: sky.air,
-            haze: sky.haze,
-        });
+        components.push(ComponentData::Sky(*sky));
     }
 
     if world.get::<&Player>(entity).is_ok() {
@@ -612,20 +606,8 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                     falloff: (*falloff).into(),
                 });
             }
-            ComponentData::Sky {
-                hour,
-                day_minutes,
-                tilt,
-                air,
-                haze,
-            } => {
-                builder.add(Sky {
-                    hour: *hour,
-                    day_minutes: *day_minutes,
-                    tilt: *tilt,
-                    air: *air,
-                    haze: *haze,
-                });
+            ComponentData::Sky(sky) => {
+                builder.add(*sky);
             }
             ComponentData::RigidBody {
                 body_type,

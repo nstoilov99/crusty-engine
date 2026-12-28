@@ -32,14 +32,13 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
-use crate::engine::ecs::lights;
+use crate::engine::ecs::lights::{self, checked_sky, SKY_MAX_AMOUNT};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
     PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
-use crate::engine::rendering::rendering_3d::{as_drawn, MAX_AMOUNT};
 use crate::engine::scene::serialize_entity_to_string;
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 
@@ -1908,6 +1907,25 @@ fn edit_mesh_renderer(
     })
 }
 
+fn direction_row(ui: &mut Ui, dir: &mut [f32; 3]) {
+    property_row(ui, "Direction", |ui| {
+        let field_bg = ui.style().palette.input;
+        for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
+            // `Direction/x`, as a position's fields are named.
+            ui.name_next(&prefix[..1].to_lowercase());
+            DragValue::new(v)
+                .prefix(prefix)
+                .speed(0.01)
+                .range(-1.0..=1.0)
+                .width(62.0)
+                .height(FIELD_H)
+                .fill(field_bg)
+                .show(ui);
+            ui.add_space(4.0);
+        }
+    });
+}
+
 fn edit_directional_light(
     ui: &mut Ui,
     world: &mut World,
@@ -1931,26 +1949,15 @@ fn edit_directional_light(
         let mut dir = [light.direction.x, light.direction.y, light.direction.z];
         if has_sky {
             let dim = ui.style().palette.text_secondary;
-            Label::new("The Sky's hour sets the direction")
+            property_row(ui, "Direction", |ui| {
+                Label::new("From the hour of the Sky").color(dim).show(ui);
+            });
+            Label::new("Color and intensity are those of a high sun on a clear day")
                 .color(dim)
                 .show(ui);
+        } else {
+            direction_row(ui, &mut dir);
         }
-        property_row(ui, "Direction", |ui| {
-            let field_bg = ui.style().palette.input;
-            for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
-                // `Direction/x`, as a position's fields are named.
-                ui.name_next(&prefix[..1].to_lowercase());
-                DragValue::new(v)
-                    .prefix(prefix)
-                    .speed(0.01)
-                    .range(-1.0..=1.0)
-                    .width(62.0)
-                    .height(FIELD_H)
-                    .fill(field_bg)
-                    .show(ui);
-                ui.add_space(4.0);
-            }
-        });
         // Normalized on an edit only: drawing must not change the scene.
         let edited = Vec3::new(dir[0], dir[1], dir[2]);
         if edited != light.direction {
@@ -2058,7 +2065,7 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
                 .show(ui);
         }
         // To look at a sky does not change it.
-        let shown = as_drawn(&sky);
+        let shown = checked_sky(&sky);
         let mut edited = shown;
 
         slider_row(ui, "Hour", &mut edited.hour, 0.0..=24.0, " h");
@@ -2072,8 +2079,8 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
             " min",
         );
         slider_row(ui, "Sun Tilt", &mut edited.tilt, -90.0..=90.0, "°");
-        slider_row(ui, "Air", &mut edited.air, 0.0..=MAX_AMOUNT, "");
-        slider_row(ui, "Haze", &mut edited.haze, 0.0..=MAX_AMOUNT, "");
+        slider_row(ui, "Air", &mut edited.air, 0.0..=SKY_MAX_AMOUNT, "");
+        slider_row(ui, "Haze", &mut edited.haze, 0.0..=SKY_MAX_AMOUNT, "");
         if edited != shown {
             *sky = edited;
         }

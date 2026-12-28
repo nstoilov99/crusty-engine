@@ -8,6 +8,7 @@ mod common;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::physics::{Collider, RigidBody};
+use rust_engine::engine::scene::scene_format::ComponentData;
 use rust_engine::engine::scene::{
     load_scene_from_string, serialize_entity_to_string, serialize_scene_to_string, Prefab,
 };
@@ -238,6 +239,14 @@ fn a_sky_survives_scenes_and_prefabs() {
     prefab.instantiate(&mut loaded);
     let skies: Vec<_> = loaded.query::<&Sky>().iter().map(|e| *e.1).collect();
     assert_eq!(skies, [sky; 2]);
+
+    // A file that does not say everything gets the rest from the default.
+    let data: ComponentData = ron::from_str(r#"(type: "Sky", hour: 7.0)"#).expect("a sky");
+    let expected = Sky {
+        hour: 7.0,
+        ..Sky::default()
+    };
+    assert!(matches!(data, ComponentData::Sky(sky) if sky == expected));
 }
 
 #[test]
