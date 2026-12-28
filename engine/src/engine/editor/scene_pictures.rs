@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use super::asset_browser::thumbnail::RgbaImage;
 use super::scene_template::SceneTemplate;
@@ -40,8 +41,13 @@ pub fn load(key: &str) -> Option<RgbaImage> {
     })
 }
 
-/// Keeps the middle of `frame` as the picture of the scene with this [`key`].
-pub fn save(key: &str, frame: CapturedFrame) -> Result<(), Box<dyn std::error::Error>> {
+/// Keeps the middle of `frame`, which is from `at`, as the picture of the scene
+/// with this [`key`].
+pub fn save(
+    key: &str,
+    frame: CapturedFrame,
+    at: SystemTime,
+) -> Result<(), Box<dyn std::error::Error>> {
     let Some(file) = file(key) else {
         return Ok(());
     };
@@ -57,7 +63,10 @@ pub fn save(key: &str, frame: CapturedFrame) -> Result<(), Box<dyn std::error::E
         .to_rgb8()
         .write_to(&mut png, image::ImageFormat::Png)?;
     std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
-    Ok(atomic_write(&file, png.into_inner())?)
+    atomic_write(&file, png.into_inner())?;
+    // Not when it was written: the scene may have been saved again since.
+    let file = std::fs::File::options().write(true).open(file)?;
+    Ok(file.set_modified(at)?)
 }
 
 /// `None` for a scene outside the content folder, whose picture would land
@@ -77,7 +86,7 @@ fn is_outdated(key: &str, scene: &str) -> bool {
     match file(key).map(|file| changed(&file)) {
         None => false,
         Some(None) => shipped(key).is_none(),
-        Some(Some(picture)) => picture < scene,
+        Some(Some(picture)) => picture <= scene,
     }
 }
 
@@ -93,6 +102,15 @@ fn shipped(key: &str) -> Option<&'static [u8]> {
         _ => return None,
     };
     Some(picture)
+}
+
+/// A frame's viewport, asked for as the picture of a scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewportPicture {
+    /// Its [`key`].
+    pub scene: String,
+    /// When that frame was made.
+    pub at: SystemTime,
 }
 
 /// The scenes that need a new picture, each with the frames to wait for it.
@@ -114,10 +132,10 @@ impl PictureQueue {
         self.0.insert(key(scene), 0);
     }
 
-    /// The key of the scene that this frame's viewport is to be the picture
-    /// of. `shown` is the scene in it, or `None` when it is not what the file
-    /// has: the game runs in it, or it has unsaved changes.
-    pub fn next(&mut self, shown: Option<&str>) -> Option<String> {
+    /// The picture that this frame's viewport is to be. `shown` is the scene in
+    /// it, or `None` when it is not what the file has: the game runs in it, or
+    /// it has unsaved changes.
+    pub fn next(&mut self, shown: Option<&str>) -> Option<ViewportPicture> {
         if self.0.is_empty() {
             return None;
         }
@@ -128,7 +146,10 @@ impl PictureQueue {
             return None;
         }
         self.0.remove(&key);
-        Some(key)
+        Some(ViewportPicture {
+            scene: key,
+            at: SystemTime::now(),
+        })
     }
 }
 
@@ -139,15 +160,20 @@ mod tests {
     #[test]
     fn each_saved_scene_waits_for_its_own_frame() {
         let mut queue = PictureQueue::default();
+        let next = |queue: &mut PictureQueue, shown| queue.next(shown).map(|p| p.scene);
         // As Save All does it, with the first scene in front again after it.
         queue.saved("scenes/a.scene");
         queue.saved("scenes/./b.scene");
-        assert_eq!(queue.next(None), None, "it plays, or has changes");
-        assert_eq!(queue.next(Some("scenes/other.scene")), None);
-        let picture = queue.next(Some("scenes/a.scene"));
+        assert_eq!(next(&mut queue, None), None, "it plays, or has changes");
+        assert_eq!(next(&mut queue, Some("scenes/other.scene")), None);
+        let picture = next(&mut queue, Some("scenes/a.scene"));
         assert_eq!(picture.as_deref(), Some("scenes/a.scene"));
-        assert_eq!(queue.next(Some("scenes/a.scene")), None, "one is enough");
-        let picture = queue.next(Some("scenes/b.scene"));
+        assert_eq!(
+            next(&mut queue, Some("scenes/a.scene")),
+            None,
+            "one is enough"
+        );
+        let picture = next(&mut queue, Some("scenes/b.scene"));
         assert_eq!(picture.as_deref(), Some("scenes/b.scene"));
     }
 

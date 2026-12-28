@@ -103,16 +103,20 @@ impl App {
         !self.dirty_documents().is_empty()
     }
 
-    /// Scene tabs with unsaved edits, the active one first. A gizmo drag
-    /// counts before it ends. While the game runs, the active scene's edits
-    /// are the ones made before Play.
+    /// Whether the active scene has them, outside Play. A gizmo drag counts
+    /// before it ends.
+    pub(super) fn has_unsaved_edits(&self) -> bool {
+        self.editor.scene.command_history.is_dirty()
+            || self.editor.viewport.gizmo_handler.is_dragging()
+    }
+
+    /// Scene tabs with unsaved edits, the active one first. While the game
+    /// runs, the active scene's edits are the ones made before Play.
     fn dirty_scenes(&self) -> Vec<(SceneId, String)> {
         let scene = &self.editor.scene;
         let active_dirty = match &self.editor.play.snapshot {
             Some(snapshot) => snapshot.unsaved,
-            None => {
-                scene.command_history.is_dirty() || self.editor.viewport.gizmo_handler.is_dragging()
-            }
+            None => self.has_unsaved_edits(),
         };
         let active =
             active_dirty.then(|| (scene.registry.active_id, scene.current_scene_name.clone()));

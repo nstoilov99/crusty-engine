@@ -43,6 +43,7 @@ const GAP: f32 = 12.0;
 /// Below a list, and its last row has the gap to the next row too.
 const LIST_GAP: f32 = 10.0;
 const CARD_TEXT_H: f32 = 44.0;
+const MIN_CARD_W: f32 = 120.0;
 const TITLE_H: f32 = 28.0;
 /// Two rows of cards.
 const RECENT: usize = 2 * RECENT_COLUMNS;
@@ -191,11 +192,18 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
     ];
     let lists = lists.into_iter().filter(|&(cards, _)| cards > 0);
     let heights = lists.map(|(cards, columns)| {
+        let columns = self::columns(width, columns);
         let rows = cards.div_ceil(columns) as f32;
         let card = card_size(width, columns, screen.square());
         TITLE_H + rows * (card.y + GAP) + LIST_GAP
     });
     TOP + heights.sum::<f32>()
+}
+
+/// Fewer in a narrow window.
+fn columns(width: f32, most: usize) -> usize {
+    let fit = (width + GAP) / (MIN_CARD_W + GAP);
+    (fit as usize).clamp(1, most)
 }
 
 fn card_size(width: f32, columns: usize, square: bool) -> Vec2 {
@@ -361,6 +369,7 @@ fn card_grid<'a>(
     ctx: &mut StartScreenCtx,
 ) -> Option<usize> {
     let left = ui.available().min.x;
+    let columns = self::columns(ui.available().width(), columns);
     let size = card_size(ui.available().width(), columns, square);
     let mut row = Rect::from_min_size(Pos2::new(left, 0.0), Vec2::ZERO);
     let mut picked = None;

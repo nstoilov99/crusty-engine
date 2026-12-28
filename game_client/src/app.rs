@@ -37,7 +37,7 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
-use rust_engine::engine::editor::scene_pictures::PictureQueue;
+use rust_engine::engine::editor::scene_pictures::{PictureQueue, ViewportPicture};
 use rust_engine::engine::editor::scene_template::SceneTemplate;
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
@@ -2238,6 +2238,14 @@ impl App {
         );
     }
 
+    /// What this frame's viewport is to be the picture of.
+    fn next_picture(&mut self) -> Option<ViewportPicture> {
+        let as_saved = self.play_mode() == PlayMode::Edit && !self.has_unsaved_edits();
+        let scene = &mut self.editor.scene;
+        let shown = as_saved.then_some(scene.current_scene_relative.as_str());
+        scene.pictures.next(shown)
+    }
+
     /// Load the materials that entities name, so `prepare_mesh_data` finds them.
     fn resolve_materials(&mut self) {
         let errors = crate::asset_resolve::resolve_materials(
@@ -2736,12 +2744,12 @@ impl App {
                             .thumbnails
                             .apply_crusty_registered(regs);
                     }
-                    rust_engine::engine::rendering::frame_packet::RenderEvent::ViewportPicture { scene, picture } => {
+                    rust_engine::engine::rendering::frame_packet::RenderEvent::ViewportPicture(picture, pixels) => {
                         self.editor
                             .scene
                             .asset_browser
                             .thumbnails
-                            .save_scene_picture(&scene, picture);
+                            .save_scene_picture(picture, pixels);
                     }
                     rust_engine::engine::rendering::frame_packet::RenderEvent::CrustyNativeRegistered(regs) => {
                         for (key, tid) in regs {
@@ -2943,6 +2951,9 @@ impl App {
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
         packet.sky = sky;
+        // Here, where the meshes are those of the scene that is active: later
+        // in the frame another tab can come to the front.
+        packet.viewport_picture = self.next_picture();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.local_lights = local_lights;
@@ -5076,12 +5087,7 @@ impl App {
         let mut packet = packet;
         {
             packet.crusty_paint = Some(crusty_result.paint);
-            let editing = self.play_mode() == PlayMode::Edit;
-            let scene = &mut self.editor.scene;
-            let as_saved = editing && !scene.command_history.is_dirty();
-            let shown = as_saved.then_some(scene.current_scene_relative.as_str());
-            packet.viewport_picture = scene.pictures.next(shown);
-            let thumbnails = &mut scene.asset_browser.thumbnails;
+            let thumbnails = &mut self.editor.scene.asset_browser.thumbnails;
             packet.crusty_texture_uploads = thumbnails.poll_crusty();
             packet
                 .crusty_native_removals

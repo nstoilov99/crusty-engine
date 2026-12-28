@@ -1257,14 +1257,20 @@ mod editor {
             (frame: 14, do: Tap(key: Tab)),
             (frame: 16, do: Tap(key: Tab)),
             (frame: 18, do: Tap(key: Tab)),
-            (frame: 22, do: Click(widget: "Start/actions/Project Settings…")),
-            (frame: 27, do: AssertWidget(widget: "Project Settings")),
+            (frame: 22, do: MoveTo(Widget("Start/actions/Project Settings…"))),
+            // The checkbox, and the samples in two rows.
+            (frame: 22, do: Tap(key: Tab)),
+            (frame: 24, do: Tap(key: Tab)),
+            (frame: 26, do: Tap(key: Tab)),
+            (frame: 28, do: Tap(key: Tab)),
+            (frame: 32, do: Click(widget: "Start/samples/Graph demo")),
+            (frame: 37, do: AssertWidget(widget: "Start/samples/Graph demo", exists: false)),
         ])"#;
         let dir = scratch("low-start-screen");
         let mut command = client();
         command
             .args(SCENE)
-            .args(["--size", "800x360", "--frames", "29", "--replay"])
+            .args(["--size", "640x360", "--frames", "39", "--replay"])
             .arg(write(&dir, "steps.replay.ron", steps));
         let output = command.output().expect("the client starts");
         assert!(output.status.success(), "{}", stderr(&output));

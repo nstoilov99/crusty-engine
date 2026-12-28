@@ -9,8 +9,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
+use std::time::SystemTime;
 
-use super::super::scene_pictures;
+use super::super::scene_pictures::{self, ViewportPicture};
 use super::thumbnail_renderer::GpuThumbnailContext;
 use crate::engine::rendering::frame_packet::CapturedFrame;
 
@@ -44,7 +45,7 @@ struct ThumbnailRequest {
     path: PathBuf,
     asset_type: AssetType,
     /// To keep as the scene's picture first.
-    new_picture: Option<CapturedFrame>,
+    new_picture: Option<(SystemTime, CapturedFrame)>,
 }
 
 /// Result of thumbnail generation
@@ -164,7 +165,7 @@ impl ThumbnailCache {
         asset: &AssetMetadata,
     ) -> Option<crusty_gui::paint::TextureId> {
         if asset.asset_type == AssetType::Scene {
-            return self.scene_picture(&scene_pictures::key(&asset.path.to_string_lossy()));
+            return self.scene_picture(&asset.path.to_string_lossy());
         }
         if let Some(id) = self.crusty_ids.get(&asset.id) {
             return Some(*id);
@@ -175,10 +176,11 @@ impl ThumbnailCache {
         None
     }
 
-    /// The picture of a scene or a scene template, by its key in
+    /// The picture of a scene, a scene template or a sample, from
     /// [`scene_pictures`]. `None` when it has none, or not yet.
     #[cfg(feature = "editor")]
     pub fn scene_picture(&mut self, scene: &str) -> Option<crusty_gui::paint::TextureId> {
+        let scene = &scene_pictures::key(scene);
         let id = scene_picture_id(scene);
         if let Some(texture) = self.crusty_ids.get(&id) {
             return Some(*texture);
@@ -189,15 +191,19 @@ impl ThumbnailCache {
         None
     }
 
-    /// Keep `frame` as the picture of the scene with this key. The old one
-    /// shows until the new one is there: the worker answers in order.
+    /// Keep `pixels` as the picture of its scene. The old one shows until the
+    /// new one is there: the worker answers in order.
     #[cfg(feature = "editor")]
-    pub fn save_scene_picture(&mut self, scene: &str, frame: CapturedFrame) {
-        self.request_scene_picture(scene, Some(frame));
+    pub fn save_scene_picture(&mut self, picture: ViewportPicture, pixels: CapturedFrame) {
+        self.request_scene_picture(&picture.scene, Some((picture.at, pixels)));
     }
 
     #[cfg(feature = "editor")]
-    fn request_scene_picture(&mut self, scene: &str, new_picture: Option<CapturedFrame>) {
+    fn request_scene_picture(
+        &mut self,
+        scene: &str,
+        new_picture: Option<(SystemTime, CapturedFrame)>,
+    ) {
         self.request(ThumbnailRequest {
             id: scene_picture_id(scene),
             path: PathBuf::from(scene),
@@ -366,9 +372,9 @@ fn thumbnail_worker(
     let mut renderer: Option<ThumbnailRenderer> = None;
 
     while let Ok(mut request) = rx.recv() {
-        if let Some(picture) = request.new_picture.take() {
+        if let Some((at, pixels)) = request.new_picture.take() {
             let scene = request.path.to_string_lossy();
-            if let Err(error) = scene_pictures::save(&scene, picture) {
+            if let Err(error) = scene_pictures::save(&scene, pixels, at) {
                 eprintln!("The picture of {scene} was not saved: {error}");
             }
         }

@@ -8,6 +8,8 @@
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
+use crate::engine::editor::scene_pictures::ViewportPicture;
+#[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
@@ -150,10 +152,9 @@ pub struct FramePacket {
     #[cfg(feature = "editor")]
     pub crusty_native_removals: Vec<crusty_gui::paint::TextureId>,
 
-    /// Send this frame's viewport back, as the [`RenderEvent::ViewportPicture`]
-    /// of this scene.
+    /// Send this frame's viewport back, as [`RenderEvent::ViewportPicture`].
     #[cfg(feature = "editor")]
-    pub viewport_picture: Option<String>,
+    pub viewport_picture: Option<ViewportPicture>,
 
     // Render config
     pub render_mode: RenderMode,
@@ -242,10 +243,7 @@ pub enum RenderEvent {
     CrustyNativeRegistered(Vec<(String, crusty_gui::paint::TextureId)>),
     /// What [`FramePacket::viewport_picture`] asked for.
     #[cfg(feature = "editor")]
-    ViewportPicture {
-        scene: String,
-        picture: CapturedFrame,
-    },
+    ViewportPicture(ViewportPicture, CapturedFrame),
 }
 
 impl FramePacket {

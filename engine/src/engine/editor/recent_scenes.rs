@@ -4,6 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::assets::asset_source::content_key;
+
 /// Scenes remembered: two rows of the start screen.
 const RECENT: usize = 8;
 
@@ -23,7 +25,7 @@ pub struct RecentScene {
 pub fn remember_scene(recent: &mut Vec<RecentScene>, path: &str, name: &str) {
     // As the asset browser spells it; a name typed on Windows may have `\\`.
     let path = path.replace('\\', "/");
-    recent.retain(|scene| scene.path != path);
+    recent.retain(|scene| content_key(&scene.path) != content_key(&path));
     let scene = RecentScene {
         path,
         name: name.to_string(),
@@ -46,7 +48,7 @@ mod tests {
     #[test]
     fn the_scene_used_last_comes_first_and_only_once() {
         let mut recent = Vec::new();
-        for path in ["a", "b", "c", "a"] {
+        for path in ["./a", "b", "c", "a"] {
             remember_scene(&mut recent, path, "");
         }
         let paths = |recent: &[RecentScene]| -> Vec<String> {

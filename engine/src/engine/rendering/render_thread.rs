@@ -787,10 +787,10 @@ impl RenderThread {
                         fence_slots[slot] = Some(InFlight::new(fence, packet));
                         palette_guard.disarm();
                     }
-                    if let Some((vt, scene)) = picture {
+                    if let Some((vt, picture)) = picture {
                         match read_back_rgba(gpu, &vt.image()) {
-                            Ok(picture) => {
-                                let event = RenderEvent::ViewportPicture { scene, picture };
+                            Ok(pixels) => {
+                                let event = RenderEvent::ViewportPicture(picture, pixels);
                                 let _ = response.send(event);
                             }
                             Err(e) => eprintln!("reading the viewport back failed: {e}"),
