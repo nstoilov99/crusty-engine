@@ -306,7 +306,9 @@ fn clusters_give_the_picture_of_every_light() {
             let lights = stage.local_lights.iter();
             let lights: Vec<_> = lights.map(|l| l.relative_to(camera.position)).collect();
             let clusters = frame.clusters.as_ref()?;
-            Some(clusters.check(&stage.gpu, &lights).expect(what))
+            let checked = clusters.check(&stage.gpu, &lights).expect(what);
+            assert!(checked.pixels > 0, "{what}: nothing drawn");
+            Some(checked.most_lights)
         });
         let clustered = stage.hdr();
         stage.every_light = true;
@@ -423,8 +425,10 @@ fn clusters_lose_no_light_at_extreme_sizes() {
             .last
             .as_ref()
             .and_then(|last| last.0.clusters.as_ref());
-        let most = clusters.expect("drawn").check(&stage.gpu, &lights);
-        assert_eq!(most.expect(what), 1, "{what}");
+        let checked = clusters.expect("drawn").check(&stage.gpu, &lights);
+        let checked = checked.expect(what);
+        assert_eq!(checked.most_lights, 1, "{what}");
+        assert!(checked.pixels > 0, "{what}: nothing drawn");
         let clustered = stage.hdr();
         stage.every_light = true;
         stage.draw(&eye.view(), &[thing]);
