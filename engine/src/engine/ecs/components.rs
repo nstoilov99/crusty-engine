@@ -238,7 +238,8 @@ pub struct PointLight {
     pub color: Vec3,
     pub intensity: f32,
     pub radius: f32,
-    /// Enable shadow mapping for this light
+    /// Not read yet and not shown in the Inspector; kept so scene files keep
+    /// their value until point-light shadows land.
     #[serde(default)]
     pub shadow_enabled: bool,
     /// Attenuation falloff model
@@ -253,6 +254,37 @@ impl Default for PointLight {
             intensity: 1.0,
             radius: 10.0,
             shadow_enabled: false,
+            falloff: LightFalloff::default(),
+        }
+    }
+}
+
+/// Spot light component. It shines along the entity's forward axis (+X).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotLight {
+    #[serde(with = "vec3_serde")]
+    pub color: Vec3,
+    pub intensity: f32,
+    /// How far it reaches, in metres.
+    pub radius: f32,
+    /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
+    /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
+    /// keeps the rule, but a scene file or game code need not, so a reader clamps.
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+    /// Attenuation falloff model
+    pub falloff: LightFalloff,
+}
+
+impl Default for SpotLight {
+    fn default() -> Self {
+        Self {
+            color: Vec3::ONE,
+            intensity: 1.0,
+            radius: 10.0,
+            inner_angle: 30.0,
+            outer_angle: 45.0,
             falloff: LightFalloff::default(),
         }
     }

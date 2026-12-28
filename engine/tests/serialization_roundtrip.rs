@@ -8,7 +8,9 @@ mod common;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::physics::{Collider, RigidBody};
-use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string, Prefab};
+use rust_engine::engine::scene::{
+    load_scene_from_string, serialize_entity_to_string, serialize_scene_to_string, Prefab,
+};
 
 use common::assert_approx_eq;
 
@@ -173,16 +175,48 @@ fn point_light_roundtrip() {
             color: glam::Vec3::new(1.0, 0.5, 0.0),
             intensity: 5.0,
             radius: 20.0,
-            shadow_enabled: false,
+            shadow_enabled: true,
             falloff: LightFalloff::InverseSquare,
         },
     ));
 
     let new_world = roundtrip(&world, &[entity]);
-    for (_, light) in new_world.query::<&PointLight>().iter() {
-        common::assert_approx_eq(light.intensity, 5.0, 0.01);
-        common::assert_approx_eq(light.radius, 20.0, 0.01);
-    }
+    let mut lights = new_world.query::<&PointLight>();
+    let lights: Vec<_> = lights.iter().map(|(_, light)| *light).collect();
+    let [light] = lights[..] else {
+        panic!("{} lights", lights.len());
+    };
+    assert_eq!(light.color, glam::Vec3::new(1.0, 0.5, 0.0));
+    assert_eq!((light.intensity, light.radius), (5.0, 20.0));
+    assert!(light.shadow_enabled);
+    assert_eq!(light.falloff, LightFalloff::InverseSquare);
+}
+
+#[test]
+fn a_spot_light_survives_scenes_and_prefabs() {
+    let light = SpotLight {
+        color: glam::Vec3::new(1.0, 0.5, 0.25),
+        intensity: 5.0,
+        radius: 20.0,
+        inner_angle: 12.5,
+        outer_angle: 60.0,
+        falloff: LightFalloff::InverseSquare,
+    };
+    let mut world = hecs::World::new();
+    let entity = world.spawn((
+        Name::new("Spot"),
+        EntityGuid::new(),
+        Transform::default(),
+        light,
+    ));
+
+    let mut loaded = roundtrip(&world, &[entity]);
+    let template = serialize_entity_to_string(&world, entity).expect("a template");
+    let prefab = format!(r#"(name: "Spot", description: "", template: {template})"#);
+    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
+    prefab.instantiate(&mut loaded);
+    let lights: Vec<_> = loaded.query::<&SpotLight>().iter().map(|e| *e.1).collect();
+    assert_eq!(lights, [light; 2]);
 }
 
 #[test]

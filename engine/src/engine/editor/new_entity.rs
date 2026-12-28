@@ -7,7 +7,7 @@ use hecs::World;
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
-    Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Transform,
+    Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, SpotLight, Transform,
 };
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::scene_format::ComponentData;
@@ -28,6 +28,7 @@ pub enum NewEntity {
     Cube,
     Sphere,
     PointLight,
+    SpotLight,
     DirectionalLight,
     Camera,
     /// A prefab, by its path in the content folder.
@@ -36,11 +37,12 @@ pub enum NewEntity {
 
 impl NewEntity {
     /// The entries that need no asset, in menu order.
-    pub const BUILT_IN: [Self; 6] = [
+    pub const BUILT_IN: [Self; 7] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
         Self::PointLight,
+        Self::SpotLight,
         Self::DirectionalLight,
         Self::Camera,
     ];
@@ -54,6 +56,7 @@ impl NewEntity {
             Self::Cube => "Cube",
             Self::Sphere => "Sphere",
             Self::PointLight => "Point Light",
+            Self::SpotLight => "Spot Light",
             Self::DirectionalLight => "Directional Light",
             Self::Camera => "Camera",
             Self::Prefab(path) => path,
@@ -77,6 +80,14 @@ impl NewEntity {
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
             Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
             Self::PointLight => scratch.spawn((at(2.0), PointLight::default())),
+            Self::SpotLight => {
+                // Straight down.
+                let transform = Transform {
+                    rotation: Quat::from_rotation_arc(Vec3::X, Vec3::NEG_Z),
+                    ..at(3.0)
+                };
+                scratch.spawn((transform, SpotLight::default()))
+            }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
             Self::Camera => {
                 let forward = view.forward();
@@ -204,6 +215,17 @@ mod tests {
             world.get::<&MeshRenderer>(cube).unwrap().mesh_path,
             PRIMITIVE_CUBE
         );
+    }
+
+    #[test]
+    fn a_new_spot_light_shines_on_the_ground_below_it() {
+        let mut world = World::new();
+        let mut history = CommandHistory::new(10);
+        let light = add(&mut world, &mut history, &NewEntity::SpotLight);
+        let transform = *world.get::<&Transform>(light).unwrap();
+        assert!(transform.position.abs_diff_eq(Vec3::Z * 3.0, 1e-4));
+        assert!((transform.rotation * Vec3::X).abs_diff_eq(Vec3::NEG_Z, 1e-4));
+        assert!(world.get::<&SpotLight>(light).is_ok());
     }
 
     #[test]

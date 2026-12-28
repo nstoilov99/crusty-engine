@@ -1,8 +1,7 @@
 //! Prefab system for reusable entity templates
 
 use super::scene_format::{
-    CameraProjectionData, ColliderShapeData, ComponentData, EntityData, LightFalloffData,
-    RigidBodyTypeData,
+    CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RigidBodyTypeData,
 };
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
@@ -191,11 +190,24 @@ impl Prefab {
                         intensity: *intensity,
                         radius: *radius,
                         shadow_enabled: *shadow_enabled,
-                        falloff: match falloff {
-                            LightFalloffData::Linear => LightFalloff::Linear,
-                            LightFalloffData::Quadratic => LightFalloff::Quadratic,
-                            LightFalloffData::InverseSquare => LightFalloff::InverseSquare,
-                        },
+                        falloff: (*falloff).into(),
+                    });
+                }
+                ComponentData::SpotLight {
+                    color,
+                    intensity,
+                    radius,
+                    inner_angle,
+                    outer_angle,
+                    falloff,
+                } => {
+                    builder.add(SpotLight {
+                        color: Vec3::from(*color),
+                        intensity: *intensity,
+                        radius: *radius,
+                        inner_angle: *inner_angle,
+                        outer_angle: *outer_angle,
+                        falloff: (*falloff).into(),
                     });
                 }
                 ComponentData::RigidBody {

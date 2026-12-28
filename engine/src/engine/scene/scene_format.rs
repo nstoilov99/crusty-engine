@@ -1,4 +1,5 @@
 //! Scene file format structures for serialization
+use crate::engine::ecs::components::LightFalloff;
 use serde::{Deserialize, Serialize};
 
 /// Top-level scene file structure
@@ -102,6 +103,26 @@ pub enum LightFalloffData {
     #[default]
     Quadratic,
     InverseSquare,
+}
+
+impl From<LightFalloff> for LightFalloffData {
+    fn from(falloff: LightFalloff) -> Self {
+        match falloff {
+            LightFalloff::Linear => Self::Linear,
+            LightFalloff::Quadratic => Self::Quadratic,
+            LightFalloff::InverseSquare => Self::InverseSquare,
+        }
+    }
+}
+
+impl From<LightFalloffData> for LightFalloff {
+    fn from(falloff: LightFalloffData) -> Self {
+        match falloff {
+            LightFalloffData::Linear => Self::Linear,
+            LightFalloffData::Quadratic => Self::Quadratic,
+            LightFalloffData::InverseSquare => Self::InverseSquare,
+        }
+    }
 }
 
 impl Serialize for LightFalloffData {
@@ -793,6 +814,15 @@ pub enum ComponentData {
         radius: f32,
         #[serde(default)]
         shadow_enabled: bool,
+        #[serde(default)]
+        falloff: LightFalloffData,
+    },
+    SpotLight {
+        color: [f32; 3],
+        intensity: f32,
+        radius: f32,
+        inner_angle: f32,
+        outer_angle: f32,
         #[serde(default)]
         falloff: LightFalloffData,
     },
