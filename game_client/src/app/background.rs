@@ -48,18 +48,18 @@ pub(super) struct BackgroundWork {
 }
 
 impl BackgroundWork {
-    fn start(&mut self, job: Job) {
+    fn add(&mut self, job: Job) {
         if let Job::Cook { scene } = &job {
             if self.waits_to_cook(scene) {
                 return;
             }
         }
         self.waiting.push_back(job);
-        self.start_next();
     }
 
-    fn start_next(&mut self) {
-        if self.running.is_none() {
+    /// Not while a build is `copying` the files that jobs write.
+    fn start_next(&mut self, copying: bool) {
+        if self.running.is_none() && !copying {
             self.running = self.waiting.pop_front().map(Job::run);
         }
     }
@@ -86,7 +86,10 @@ impl BackgroundWork {
     /// For the status bar. A headless run shows no progress: how far the
     /// thread came is not the same twice.
     pub(super) fn describe(&self, headless: bool) -> Option<String> {
-        let running = self.running.as_ref()?;
+        let waiting = self.waiting.len();
+        let Some(running) = &self.running else {
+            return (waiting > 0).then(|| format!("{waiting} waiting"));
+        };
         let mut text = running.label.clone();
         if let Some(progress) = &running.progress {
             let percent = match headless {
@@ -95,8 +98,8 @@ impl BackgroundWork {
             };
             text += &format!(" {percent}%");
         }
-        if !self.waiting.is_empty() {
-            text += &format!(" (+{} waiting)", self.waiting.len());
+        if waiting > 0 {
+            text += &format!(" (+{waiting} waiting)");
         }
         Some(text)
     }
@@ -144,14 +147,21 @@ impl App {
         (!tasks.is_empty()).then(|| tasks.join(" · "))
     }
 
-    /// Start `job`, or let it wait for the one that runs.
+    /// Start `job`, or let it wait for the one that runs or for a build.
     pub(super) fn start_job(&mut self, job: Job) {
-        self.editor.background.start(job);
+        self.editor.background.add(job);
+        self.start_next_job();
+    }
+
+    fn start_next_job(&mut self) {
+        let copying = self.editor.play.build_dialog.is_copying();
+        self.editor.background.start_next(copying);
     }
 
     /// Take over what the running job has made, once a frame. A headless run
     /// waits for it, so that it is the same every time.
     pub(super) fn poll_background(&mut self) {
+        self.start_next_job();
         let running = &self.editor.background.running;
         let headless = self.core.output.is_headless();
         if running
@@ -162,16 +172,21 @@ impl App {
         }
     }
 
-    /// Wait for all jobs: the editor exits.
+    /// Wait for all jobs: the editor exits, which ends a build as well.
     pub(super) fn finish_background(&mut self) {
-        while self.editor.background.running.is_some() {
+        loop {
+            self.editor.background.start_next(false);
+            if self.editor.background.running.is_none() {
+                return;
+            }
             self.finish_job();
         }
     }
 
-    /// Wait for the jobs that cook: the game needs what they make.
+    /// Wait for the jobs that cook: the game needs what they make. While a
+    /// build copies files none can start, and the game has the last cook.
     pub(super) fn finish_cooks(&mut self) {
-        while self.editor.background.is_cooking_any() {
+        while self.editor.background.is_cooking_any() && self.editor.background.running.is_some() {
             self.finish_job();
         }
     }
@@ -188,7 +203,7 @@ impl App {
             .scene
             .as_deref()
             .is_some_and(|scene| work.waits_to_cook(scene));
-        work.start_next();
+        self.start_next_job();
         match outcome {
             _ if outdated => {}
             // The scene has another file now, whose own cook may be there.
@@ -380,12 +395,26 @@ mod tests {
         };
         let mut work = BackgroundWork::default();
         for scene in ["a.scene", "a.scene", "b.scene", "a.scene", "b.scene"] {
-            work.start(cook(scene));
+            work.add(cook(scene));
+            work.start_next(false);
         }
         assert!(work.running.is_some() && work.waiting.len() == 2);
         assert!(work.is_cooking("a.scene") && work.is_cooking("b.scene"));
         assert!(!work.is_cooking("c.scene"));
         let shown = work.describe(true);
         assert_eq!(shown.as_deref(), Some("Cooking collision 0% (+2 waiting)"));
+    }
+
+    /// A build must not pack a file that is half written.
+    #[test]
+    fn a_job_waits_until_a_build_has_copied_the_files() {
+        let mut work = BackgroundWork::default();
+        let scene = "a.scene".to_string();
+        work.add(Job::Cook { scene });
+        work.start_next(true);
+        assert!(work.running.is_none() && work.is_cooking("a.scene"));
+        assert_eq!(work.describe(true).as_deref(), Some("1 waiting"));
+        work.start_next(false);
+        assert!(work.running.is_some());
     }
 }
