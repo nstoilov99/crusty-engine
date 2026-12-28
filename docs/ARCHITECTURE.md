@@ -857,15 +857,19 @@ ring slot (`FrameUniformRing`). They cast no shadows.
 16×9 tiles and 24 slices along the depth. The pass `light_clusters` sets, for each of these,
 a bit for each light whose sphere touches the box around it. `lighting.frag` goes through
 the bits of its pixel's cluster, in the order of the lights, with the surface model of the
-sun. The test may let a light through that reaches no pixel there, and never leaves one
-out, so the picture is, to the last bit, that of the loop over every light
-(`FramePacket::every_light`). A frame that has no lights, or shows another debug view than
+sun. The test may let a light through that reaches no pixel there, and its spheres are
+larger than they are by what rounding can move a pixel, so it leaves none out: the picture
+is, to the last bit, that of the loop over every light (`FramePacket::every_light`). A frame that has no lights, or shows another debug view than
 theirs, has no such pass.
 
 In captured frames the counters `lights` and `lights_in_view` say how many there are and how
 many spheres are not wholly outside one plane of the view, which near its corners is a few
-more than touch it. `max_lights_in_cluster` is the most in one cluster. The frame fails if
-a pixel gets light that its cluster does not have (`DrawnClusters::check`).
+more than touch it. `max_lights_in_cluster` is the most in one cluster. A captured frame with
+clusters fails if a pixel is in reach of a light that its cluster does not have
+(`DrawnClusters::check`).
+
+The editor does not reload `local_lights.glsl`: the compute shader, which it cannot
+reload, and Rust have to agree with it.
 
 ### Material table
 

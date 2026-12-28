@@ -63,6 +63,7 @@
         preset: "floor",
         frames: 960,
         camera_path: Some("benchmarks/bench_lights.camera.ron"),
+        together: ["light_clusters", "lighting"],
         args: ["--bench-world", "10000", "--bench-lights", "1024"],
     ),
     // `bench_10k` without a single instance: what a frame costs before it draws

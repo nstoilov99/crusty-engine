@@ -596,7 +596,11 @@ impl DeferredRenderer {
                 PipelineId::Lighting,
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag"),
+                // `light_clusters.comp` writes what this reads.
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag").with_fixed(
+                    "deferred/local_lights.glsl",
+                    include_str!("../../shaders/deferred/local_lights.glsl"),
+                ),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(

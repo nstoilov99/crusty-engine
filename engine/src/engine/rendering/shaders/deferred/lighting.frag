@@ -182,8 +182,7 @@ void main() {
         }
     } else if (local_lights.count > 0) {
         // The same order, so the same sum.
-        float ahead = (frame.clip_from_relative * vec4(relative_pos, 1.0)).w;
-        uint cluster = light_cluster(frag_uv, ahead);
+        uint cluster = light_cluster(frag_uv, distance_ahead(frag_uv, depth));
         uint words = light_clusters[cluster].words;
         while (words != 0) {
             uint word = findLSB(words);
