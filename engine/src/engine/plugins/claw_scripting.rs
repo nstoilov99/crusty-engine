@@ -71,7 +71,7 @@ impl EnginePlugin for ClawScriptingPlugin {
                 // The camera sees where scripts put things this frame.
                 .before(crate::engine::ecs::system_names::ORBIT_CAMERA)
                 // A graph's calls into scripts land on the frame it makes them.
-                .after("GraphScriptRunnerSystem"),
+                .after(crate::engine::ecs::system_names::GRAPH_SCRIPT_RUNNER),
             RunIfPlaying,
         );
         Ok(())

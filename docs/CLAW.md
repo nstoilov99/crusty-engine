@@ -157,6 +157,8 @@ module with `--features claw`, publish it to a local database and call
 ## Limits of the prototype
 
 - A project can have 65,536 scripts. Any after that do not run.
+- Undo does not take back a change to a script's row in the Inspector, as with
+  every component until M18.2.
 - An endless loop or endless recursion in a script hangs or crashes the
   editor.
 - A new `[Node]` function appears in graphs after a restart.

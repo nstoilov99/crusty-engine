@@ -1003,8 +1003,8 @@ impl ImpureNode for SetTransform {
 /// from its scripts, so they are not in [`std_impls`].
 pub struct CallScript {
     pub component: String,
-    /// With its parameter types, `Lock(bool)`.
-    pub function: String,
+    /// As in [`Effect::CallScript`].
+    pub signature: String,
     /// Input pins, in parameter order.
     pub pins: Vec<String>,
 }
@@ -1016,7 +1016,7 @@ impl ImpureNode for CallScript {
         ctx.emit(Effect::CallScript {
             entity,
             component: self.component.clone(),
-            function: self.function.clone(),
+            signature: self.signature.clone(),
             args,
         });
         FireResult::Continue(EXEC_OUT_PIN)

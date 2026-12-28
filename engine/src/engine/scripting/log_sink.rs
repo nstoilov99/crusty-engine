@@ -36,25 +36,43 @@ use node_graph_exec::LogLevel;
 /// console is about to take anyway.
 pub const GRAPH_LOG_CAP: usize = 1024;
 
-/// One line a graph produced, still structured: the console decides how to
+/// What kind of asset said something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogSource {
+    Graph,
+    Script,
+}
+
+/// One line a graph or a script produced, still structured: the console decides how to
 /// render it, and the level becomes a severity rather than text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphLogEntry {
     pub level: LogLevel,
-    /// Content-relative `.graph` path — which asset said this.
-    pub graph: String,
+    pub source: LogSource,
+    /// Content-relative path — which asset said this.
+    pub asset: String,
     /// The entity's `Name`, or its debug id when it has none.
     pub entity: String,
     pub text: String,
 }
 
 impl GraphLogEntry {
+    /// From a graph.
     pub fn new(level: LogLevel, graph: &str, entity: &str, text: impl Into<String>) -> Self {
         Self {
             level,
-            graph: graph.to_string(),
+            source: LogSource::Graph,
+            asset: graph.to_string(),
             entity: entity.to_string(),
             text: text.into(),
+        }
+    }
+
+    /// From a Claw script.
+    pub fn script(level: LogLevel, script: &str, entity: &str, text: impl Into<String>) -> Self {
+        Self {
+            source: LogSource::Script,
+            ..Self::new(level, script, entity, text)
         }
     }
 
@@ -64,12 +82,11 @@ impl GraphLogEntry {
     /// *not* in the text: it becomes the row's severity, which is what colours
     /// it and what the console's filter counts.
     pub fn line(&self) -> String {
-        let kind = if self.graph.ends_with(".claw") {
-            "script"
-        } else {
-            "graph"
+        let kind = match self.source {
+            LogSource::Graph => "graph",
+            LogSource::Script => "script",
         };
-        format!("[{kind} {} on {}] {}", self.graph, self.entity, self.text)
+        format!("[{kind} {} on {}] {}", self.asset, self.entity, self.text)
     }
 }
 
@@ -179,6 +196,8 @@ mod tests {
     fn the_tag_is_the_p7_spelling() {
         let e = GraphLogEntry::new(LogLevel::Warning, "graphs/t.graph", "Duck", "hello");
         assert_eq!(e.line(), "[graph graphs/t.graph on Duck] hello");
+        let e = GraphLogEntry::script(LogLevel::Info, "scripts/T.claw", "Duck", "hello");
+        assert_eq!(e.line(), "[script scripts/T.claw on Duck] hello");
     }
 
     /// Levels map to console severities, and the drain empties the sink.

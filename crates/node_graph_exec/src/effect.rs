@@ -76,12 +76,14 @@ pub enum Effect {
     DestroyEntity {
         entity: EntityRef,
     },
-    /// Call a `[Node]` function of the script on `entity`. `function` carries
-    /// its parameter types, `Lock(bool)`.
+    /// Call a `[Node]` function of the script on `entity`.
     CallScript {
         entity: EntityRef,
         component: String,
-        function: String,
+        /// The name with its parameter types, `Lock(bool)`: a graph compiled
+        /// against an older one then finds nothing, instead of passing wrong
+        /// values.
+        signature: String,
         args: Vec<Value>,
     },
     /// A custom event. **The core has already queued this on the emitting

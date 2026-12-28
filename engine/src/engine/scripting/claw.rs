@@ -65,9 +65,8 @@ pub struct ClawInstance(pub Row);
 pub struct ScriptCall {
     pub entity: hecs::Entity,
     pub component: String,
-    /// With its parameter types, `Lock(bool)`: a graph compiled against an
-    /// older signature then finds nothing, instead of passing wrong values.
-    pub function: String,
+    /// As in [`node_graph_exec::Effect::CallScript`].
+    pub signature: String,
     pub args: Vec<Value>,
 }
 
@@ -126,13 +125,80 @@ fn script_files(content_root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Every script that compiles, for the graph nodes it offers. Quick: this
-/// stops before `rustc`.
-pub fn scan(content_root: &Path) -> Vec<claw::Script> {
+/// Every script that compiles. Quick: this stops before `rustc`.
+fn scan(content_root: &Path) -> Vec<claw::Script> {
     script_files(content_root)
         .iter()
         .filter_map(|(_, path)| claw::compile(&std::fs::read_to_string(path).ok()?).ok())
         .collect()
+}
+
+/// A node for each `[Node]` function, `claw.Door.Lock`. Of two scripts whose
+/// components share a name, the first by path has it.
+pub fn graph_nodes(
+    content_root: &Path,
+) -> Vec<(node_graph_types::NodeDescriptor, node_graph_exec::NodeImpl)> {
+    use node_graph_types::{
+        NodeDescriptor, NodeRealm, PinDescriptor, PinType, EXEC_IN_PIN, EXEC_OUT_PIN,
+        SCRIPT_ARG_PREFIX, SCRIPT_NODE_PREFIX,
+    };
+    let mut out = Vec::new();
+    let mut taken = HashSet::new();
+    for script in scan(content_root) {
+        let Some(component) = script.component else {
+            continue;
+        };
+        for f in script.nodes {
+            let id = format!("{SCRIPT_NODE_PREFIX}{component}.{}", f.name);
+            if !taken.insert(id.clone()) {
+                println!(
+                    "[script] two scripts have a `{component}` with a [Node] `{}`; graphs get the first",
+                    f.name
+                );
+                continue;
+            }
+            let entity = PinDescriptor::new("entity", "Entity", PinType::Entity)
+                .with_doc("Whose script to call. Left open, the graph's own entity.");
+            let mut inputs = vec![
+                PinDescriptor::new(EXEC_IN_PIN, "Exec", PinType::Exec),
+                entity,
+            ];
+            let mut pins = Vec::new();
+            for (name, ty) in &f.params {
+                let ty = match ty {
+                    claw::Ty::Int => PinType::Int,
+                    claw::Ty::Bool => PinType::Bool,
+                    claw::Ty::Vec3 => PinType::Vec3,
+                    claw::Ty::Float => PinType::Float,
+                    // The compiler lets no other type into a [Node] function.
+                    _ => continue,
+                };
+                let slug = format!("{SCRIPT_ARG_PREFIX}{name}");
+                inputs.push(PinDescriptor::new(&slug, name, ty));
+                pins.push(slug);
+            }
+            let descriptor = NodeDescriptor {
+                id,
+                name: format!("{component}: {}", f.name),
+                category: "Scripts".into(),
+                version: 1,
+                inputs,
+                outputs: vec![PinDescriptor::new(EXEC_OUT_PIN, "Exec", PinType::Exec)],
+                pure: false,
+                realm: NodeRealm::Client,
+                deterministic: false,
+                doc: Some(format!("Calls `{}` of the {component} script.", f.name)),
+                preview: None,
+            };
+            let node = node_graph_exec::nodes::CallScript {
+                component: component.clone(),
+                signature: f.signature(),
+                pins,
+            };
+            out.push((descriptor, node_graph_exec::NodeImpl::impure(node)));
+        }
+    }
+    out
 }
 
 fn build(source: &str, stem: &str, cache: &Path) -> Result<Option<Library>, String> {
@@ -514,7 +580,7 @@ unsafe extern "C" fn host_failed(
 }
 
 fn report(logs: &mut Vec<GraphLogEntry>, level: LogLevel, script: &str, who: &str, what: String) {
-    let entry = GraphLogEntry::new(level, script, who, what);
+    let entry = GraphLogEntry::script(level, script, who, what);
     println!("{}", entry.line());
     logs.push(entry);
 }
@@ -763,14 +829,14 @@ impl System for ClawScriptSystem {
             let Some((row, position)) = pointers else {
                 lost.push((
                     call.entity,
-                    format!("runs no script, so `{}` was not called", call.function),
+                    format!("runs no script, so `{}` was not called", call.signature),
                 ));
                 continue;
             };
             // SAFETY: the query found both, and its borrow has ended.
             unsafe {
                 if (*row).flags & (STARTED | STOPPED) != STARTED {
-                    let what = format!("has stopped, so `{}` was not called", call.function);
+                    let what = format!("has stopped, so `{}` was not called", call.signature);
                     lost.push((call.entity, what));
                     continue;
                 }
@@ -778,11 +844,11 @@ impl System for ClawScriptSystem {
                 let Some(library) = script.library else {
                     continue;
                 };
-                let node = library.node(&call.function);
+                let node = library.node(&call.signature);
                 let Some(node) = node.filter(|_| library.name() == call.component) else {
                     lost.push((
                         call.entity,
-                        format!("`{}` has no `{}` any more", call.component, call.function),
+                        format!("`{}` has no `{}` any more", call.component, call.signature),
                     ));
                     continue;
                 };

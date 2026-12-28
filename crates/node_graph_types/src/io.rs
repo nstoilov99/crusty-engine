@@ -347,7 +347,7 @@ mod tests {
                     // `engine/tests/claw.rs` runs the graph that has them.
                     .filter(|e| {
                         !matches!(e, GraphError::UnknownNodeType { type_id, .. }
-                            if type_id.starts_with("claw."))
+                            if type_id.starts_with(crate::SCRIPT_NODE_PREFIX))
                     })
                     .collect();
                 assert_eq!(hard, vec![], "{p:?}");

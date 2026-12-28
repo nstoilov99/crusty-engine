@@ -460,7 +460,7 @@ fn entities_that_come_and_go_reuse_their_fields_room() {
 fn everyone_keeps_their_own_fields_in_any_order() {
     let own = "component Own { float mine; int n; void Start() { mine = Position.X; }
         void Update(float dt) { n += 1; Position.Y = n; Position.Z = mine; } }";
-    let mut game = Game::new("order", &[("Own.claw", own)], &[]);
+    let mut game = Game::new("own", &[("Own.claw", own)], &[]);
     let mut all: Vec<_> = (0..600)
         .map(|i| (game.spawn("", i as f32, "Own.claw"), i as f32, 0.0))
         .collect();

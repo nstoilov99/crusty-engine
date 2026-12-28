@@ -37,7 +37,10 @@ use node_graph_exec::{
 /// which instantiates the interpreter against `NoTrace` (see [`super::trace`]).
 #[cfg(feature = "editor")]
 use node_graph_exec::{tick_debug, DEFAULT_BUDGET};
-use node_graph_types::{EventPhase, GraphDoc, GraphRealm, NodeRegistry, PinType, PropValue};
+use node_graph_types::{
+    EventPhase, GraphDoc, GraphRealm, NodeRegistry, PinType, PropValue, SCRIPT_ARG_PREFIX,
+    SCRIPT_NODE_PREFIX,
+};
 
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{EntityGuid, Name, Transform};
@@ -347,12 +350,16 @@ fn compile_asset(
 /// A value typed into a script node belongs to a parameter of that name and
 /// type. Once the script changes, it would quietly turn into a zero.
 fn stale_script_input(doc: &GraphDoc, registry: &NodeRegistry) -> Result<(), String> {
-    for node in doc.nodes.iter().filter(|n| n.type_id.starts_with("claw.")) {
+    for node in doc
+        .nodes
+        .iter()
+        .filter(|n| n.type_id.starts_with(SCRIPT_NODE_PREFIX))
+    {
         let Some(known) = registry.get(&node.type_id) else {
             continue;
         };
         for (slug, value) in &node.properties {
-            let Some(parameter) = slug.strip_prefix("arg_") else {
+            let Some(parameter) = slug.strip_prefix(SCRIPT_ARG_PREFIX) else {
                 continue;
             };
             let pin = known.inputs.iter().find(|p| p.slug == *slug);
@@ -777,7 +784,7 @@ impl System for GraphScriptRunnerSystem {
     }
 
     fn name(&self) -> &str {
-        "GraphScriptRunnerSystem"
+        crate::engine::ecs::system_names::GRAPH_SCRIPT_RUNNER
     }
 }
 
@@ -896,7 +903,7 @@ fn call_scripts(
         let Effect::CallScript {
             entity,
             component,
-            function,
+            signature,
             args,
         } = effect
         else {
@@ -910,7 +917,7 @@ fn call_scripts(
                 rt.call(ScriptCall {
                     entity,
                     component,
-                    function,
+                    signature,
                     args,
                 });
                 continue;
@@ -924,7 +931,7 @@ fn call_scripts(
             node_graph_exec::LogLevel::Warning,
             &graph.unwrap_or_default(),
             &who.unwrap_or_else(|_| format!("{owner:?}")),
-            format!("`{component}.{function}` was not called: {why}"),
+            format!("`{component}.{signature}` was not called: {why}"),
         );
         println!("{}", entry.line());
         logs.push(entry);
