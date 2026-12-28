@@ -1,7 +1,6 @@
 use super::bloom_pass::{BloomPass, BloomSamplePush, BloomThresholdPush};
 use super::composite_pass::{CompositePass, CompositePushConstants};
-pub use super::debug_view_pass::DebugView;
-use super::debug_view_pass::{debug_view_fs, DebugViewPass};
+use super::debug_view_pass::{debug_view_fs, DebugView, DebugViewPass};
 use super::frame_uniforms::{FrameSetRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;

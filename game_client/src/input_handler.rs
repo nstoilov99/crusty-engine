@@ -6,7 +6,7 @@
 use glam::Vec3;
 use rust_engine::engine::camera::right_of;
 use rust_engine::engine::input::action::KeyCode;
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::InputManager;
 use rust_engine::Renderer;
 

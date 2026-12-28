@@ -88,7 +88,7 @@ impl CommandRegistry {
 
     fn register_defaults(&mut self) {
         use crate::engine::editor::theme::Density;
-        use crate::engine::rendering::rendering_3d::deferred::deferred_renderer::DebugView;
+        use crate::engine::rendering::rendering_3d::DebugView;
 
         let defaults = vec![
             Command::new("file.new_scene", "File: New Scene", EditorAction::NewScene)
