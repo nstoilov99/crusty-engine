@@ -428,19 +428,28 @@ fn play_state(ui: &mut Ui, image: Rect, below: f32, mode: PlayMode, ejected: boo
     let Some(color) = super::theme::play_state_color(mode) else {
         return;
     };
-    let text = match (mode == PlayMode::Paused, ejected) {
-        (false, false) => "PLAYING (F5 stops, F8 ejects)",
-        (true, false) => "PAUSED (F6 resumes, F5 stops)",
-        (false, true) => "EJECTED (F8 returns, F5 stops)",
-        (true, true) => "EJECTED, PAUSED (F8 returns, F5 stops)",
+    let (state, keys) = match (mode == PlayMode::Paused, ejected) {
+        (false, false) => ("PLAYING", "F5 stops, F8 ejects"),
+        (true, false) => ("PAUSED", "F6 resumes, F5 stops"),
+        (false, true) => ("EJECTED", "F8 returns, F5 stops"),
+        (true, true) => ("EJECTED, PAUSED", "F6 resumes, F8 returns"),
     };
     let style = ui.style();
     ui.painter().rect_stroke(image, 0.0, PLAY_FRAME, color);
 
-    let font = style.fonts.small;
-    let measured = ui.painter().measure_text(text, font, None);
-    let size = Vec2::new(measured.x + 2.0 * MARGIN, measured.y + 2.0 * GROUP_PAD);
-    if size.x > image.width() - 2.0 * MARGIN {
+    let font = style.fonts.body;
+    let mut size_of = |text: &str| {
+        let text = ui.painter().measure_text(text, font, None);
+        Vec2::new(text.x + 2.0 * MARGIN, text.y + 2.0 * GROUP_PAD)
+    };
+    let room = image.width() - 2.0 * MARGIN;
+    let mut text = format!("{state} ({keys})");
+    let mut size = size_of(&text);
+    if size.x > room {
+        text = state.to_string();
+        size = size_of(state);
+    }
+    if size.x > room {
         return;
     }
     let left = (image.center().x - size.x * 0.5).floor();
@@ -448,10 +457,10 @@ fn play_state(ui: &mut Ui, image: Rect, below: f32, mode: PlayMode, ejected: boo
     ui.painter().rect_filled(rect, style.rounding.widget, color);
     let at = Pos2::new(rect.min.x + MARGIN, rect.min.y + GROUP_PAD);
     ui.painter()
-        .text(at, text, font, style.palette.accent_text, None);
+        .text(at, &text, font, style.palette.accent_text, None);
     let id = Id::new("vp_play_state");
     ui.name_next("play state");
-    ui.record(id, WidgetKind::Label, text, rect);
+    ui.record(id, WidgetKind::Label, &text, rect);
 }
 
 /// The groups of tools along the top of the picture, and the compass.

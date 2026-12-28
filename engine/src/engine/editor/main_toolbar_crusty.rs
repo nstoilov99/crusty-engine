@@ -239,7 +239,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         .tooltip(match mode {
             PlayMode::Edit => "Pause (F6): not playing",
             PlayMode::Playing => "Pause (F6)",
-            PlayMode::Paused => "Already paused",
+            PlayMode::Paused => "Paused: F6 resumes",
         });
     show(ui, "pause", button, enabled, MenuAction::Pause);
 
