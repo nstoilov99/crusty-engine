@@ -280,8 +280,9 @@ mod tests {
             ("LOCAL_LIGHTS_BINDING", LOCAL_LIGHTS_BINDING),
             ("LIGHT_CLUSTERS_BINDING", LIGHT_CLUSTERS_BINDING),
         ] {
-            let define = format!("#define {name} {binding}\n");
-            assert!(glsl.contains(&define), "{define}");
+            let define = format!("#define {name} {binding}");
+            // By lines: a Windows checkout may end them with "\r\n".
+            assert!(glsl.lines().any(|line| line == define), "{define}");
         }
     }
 }
