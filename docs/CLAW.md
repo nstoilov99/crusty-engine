@@ -98,32 +98,42 @@ has its old default takes the new one; every other field keeps its value.
 
 ## Results
 
-What the prototype had to prove, on 2026-12-26 and 27. The measure is the
+What the prototype had to prove, on 2026-12-26 to 28. The measure is the
 owner's Windows desktop (Ryzen 9 9950X3D). The build server runs Linux on a
 Ryzen 7 9700X; the runners are GitHub's hosted Windows machines.
 
 | Point | Result |
 |---|---|
-| Saved to a moved door in under 0.5 s, values kept | ✅ 0.24 to 0.27 s, 0.31 s at worst of 42 |
-| Within 3% of Rust | ✅ on the build server, table below. Desktop: to be measured |
+| Saved to a moved door in under 0.5 s, values kept | ✅ 0.27 to 0.28 s, 0.31 s at worst of 42 |
+| Within 3% of Rust | ✅ table below |
 | A graph node | ✅ `claw.Door.Lock`, called from a graph |
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
 ns per entity and frame, 20,000 entities, the whole system with recording who
-moved, best of 400 turns, the range of four runs on the idle build server:
+moved, best of 400 turns, the range of three quiet runs. The last column
+compares the two within each run:
 
-| Script | Rust | Claw | |
-|---|---|---|---|
-| `Drift`, three lines | 1.30 to 1.35 | 1.29 to 1.30 | the same |
-| `Orbit`, all maths | 316.0 to 316.1 | 316.7 | 0.2% more |
-| `Door` | 2.42 to 2.45 | 2.01 to 2.04 | 16 to 18% less |
+| Script | Machine | Rust | Claw | |
+|---|---|---|---|---|
+| `Drift`, three lines | desktop | 1.00 to 1.39 | 0.75 to 1.15 | 17 to 25% less |
+| | server | 1.22 to 1.23 | 0.94 to 0.96 | 22 to 23% less |
+| `Orbit`, all maths | desktop | 306.8 to 306.9 | 307.4 to 307.5 | 0.2% more |
+| | server | 315.7 to 315.8 | 316.0 | 0.1% more |
+| `Door` | desktop | 1.70 to 1.77 | 1.59 | 6 to 10% less |
+| | server | 2.19 to 2.20 | 1.50 to 1.54 | 30 to 32% less |
 
-This does not make Claw faster than Rust. The generated loop is the one a
-careful person would write, with everything about a row tested at once and the
-moved rows handed over in one piece. How the compiler lays out so small a loop
-moves either side by 10% and more: the best `Door` in Rust seen in any build
-took 2.08 ns.
+This does not make Claw faster than Rust. The generated loop is Rust too, only
+written in a way nobody would by hand: one test tells everything about a row,
+and the moved rows are handed over in one piece. A Rust system that did the same
+would be as fast. How the compiler lays out so small a loop moves either side by
+10% and more, and the desktop, the server and GitHub's machines do not agree on
+it: a version that was 16% faster than Rust on the server was 13% slower on the
+desktop. So a change here is measured on the desktop.
+
+What made the difference there was writing down who moved. The command buffer
+now keeps those in a list of their own, 8 bytes each, which Rust systems use as
+well.
 
 Until 2026-12-27 `Door` took more than twice as long as this Rust version and
 `Drift` 3.5 times. Most of that was not in the scripts: the runner compared the
