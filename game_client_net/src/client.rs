@@ -1233,10 +1233,10 @@ fn remote_server(host: &str) -> String {
         "https" | "wss" => 443,
         _ => 80,
     };
-    let port = server
+    let with_port = server
         .rsplit_once(':')
         .and_then(|(name, port)| Some((name, port.parse().ok()?)));
-    let (name, port): (_, u16) = port.unwrap_or((server, default_port));
+    let (name, port): (_, u16) = with_port.unwrap_or((server, default_port));
     format!("{}:{port}{path}", name.to_ascii_lowercase())
         .bytes()
         .map(|b| match b {
@@ -1276,7 +1276,8 @@ mod tests {
         ] {
             assert_eq!(key(same, None), file, "{same}");
         }
-        let others = [
+        let servers = [
+            elsewhere,
             "http://maincloud.spacetimedb.com",
             "https://maincloud.spacetimedb.com:3000",
             "https://maincloud.spacetimedb.com/eu",
@@ -1284,7 +1285,7 @@ mod tests {
             "http://[2001:db8::1]:3100",
             "http://3100",
         ];
-        let files = others.map(|host| key(host, None));
+        let files = servers.map(|host| key(host, None));
         for (i, file) in files.iter().enumerate() {
             // Two names that differ only in case are one file on Windows.
             let is = |other: &String| other.eq_ignore_ascii_case(file);

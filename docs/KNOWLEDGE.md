@@ -1636,8 +1636,9 @@ pub struct EntityRef {
   address and port. The same server under another name or IP counts as another
   one, and the client is a new player there. `--net-id <name>` keeps a separate
   login. Until CRU-135 all servers elsewhere shared one file,
-  `rust-engine-<module>`: to keep that player, rename it, for example to
-  `rust-engine-<module>@maincloud.spacetimedb.com%3A443`.
+  `rust-engine-<module>` (`rust-engine-<module>-<name>` with a `--net-id`). To get
+  that player back, join once, then replace the new file in
+  `~/.spacetimedb_client_credentials/` with the old one, under the new one's name.
   Two clients with one login put each other out of the world, the editor
   included: give a second one a `--net-id`. When a server refuses a login, the
   client takes a new one and is a new player there. So two checkouts that take
