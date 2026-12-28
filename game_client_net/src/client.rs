@@ -478,14 +478,15 @@ impl SpacetimeNetClient {
             .map(|id| id.to_hex().to_string())
     }
 
-    /// A server on this machine has logins of its own: it refuses the ones of
-    /// another server, and a refused one is deleted. The port comes after a `@`
-    /// and a `--net-id` after a `-`, so none can be mistaken for a port.
+    /// The file name of a login. Each server has its own: it refuses the logins
+    /// of another, and a refused one is deleted. The server comes after a `@`,
+    /// a `--net-id` after a `-`.
     fn credentials_key(&self, addr: &ModuleAddr) -> String {
-        let mut key = format!("rust-engine-{}", addr.module);
-        if let Some(port) = local_port(&addr.host) {
-            key += &format!("@{port}");
-        }
+        let server = match local_port(&addr.host) {
+            Some(port) => port.to_string(),
+            None => remote_server(&addr.host),
+        };
+        let mut key = format!("rust-engine-{}@{server}", addr.module);
         if let Some(id) = &self.net_id {
             key += &format!("-{id}");
         }
@@ -1220,14 +1221,30 @@ impl NetClient for SpacetimeNetClient {
     }
 }
 
+/// The address of a server elsewhere as a part of a file name: without the
+/// scheme, and with every character escaped that Windows forbids there or that
+/// would read as the `-` before a `--net-id`.
+fn remote_server(host: &str) -> String {
+    let address = host.split_once("://").map_or(host, |(_, address)| address);
+    address
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'0'..=b'9' | b'.' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Two local servers must not take each other's logins, for a named
-    /// player either.
+    /// Two servers must not take each other's logins, for a named player
+    /// either.
     #[test]
-    fn each_local_port_has_logins_of_its_own() {
+    fn each_server_has_logins_of_its_own() {
         let key = |host: &str, id: Option<&str>| {
             let mut client = SpacetimeNetClient::new();
             client.net_id = id.map(String::from);
@@ -1241,7 +1258,24 @@ mod tests {
         assert_eq!(key(one, Some("p1")), "rust-engine-m@3100-p1");
         assert_eq!(key(two, Some("p1")), "rust-engine-m@3101-p1");
         let elsewhere = "https://maincloud.spacetimedb.com";
-        assert_eq!(key(elsewhere, None), "rust-engine-m");
-        assert_eq!(key(elsewhere, Some("p1")), "rust-engine-m-p1");
+        assert_eq!(
+            key(elsewhere, None),
+            "rust-engine-m@maincloud.spacetimedb.com"
+        );
+        assert_eq!(
+            key(elsewhere, Some("p1")),
+            "rust-engine-m@maincloud.spacetimedb.com-p1"
+        );
+        // One server, written in two ways.
+        assert_eq!(
+            key("https://Maincloud.SpacetimeDB.com/", None),
+            key(elsewhere, None)
+        );
+        // Windows allows no `:` in a file name, and `-` starts the `--net-id`.
+        assert_eq!(
+            key("http://my-game.net:3000", None),
+            "rust-engine-m@my%2Dgame.net%3A3000"
+        );
+        assert_ne!(key("http://game-eu", None), key("http://game", Some("eu")));
     }
 }
