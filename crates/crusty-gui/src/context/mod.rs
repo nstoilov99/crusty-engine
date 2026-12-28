@@ -496,6 +496,13 @@ impl Context {
         self.memory.drop_absent_focus();
     }
 
+    /// Take the keyboard from whatever widget has it, so the host's shortcuts
+    /// work from the next frame. For a dialog that closes on Enter: its field
+    /// is not drawn again, and the keys are the host's.
+    pub fn clear_focus(&mut self) {
+        self.memory.focused_widget = None;
+    }
+
     /// Did a text field hold the keyboard last frame? For a question asked
     /// before this frame's widgets are drawn, when
     /// [`text_focused`](Self::text_focused) is not known yet.

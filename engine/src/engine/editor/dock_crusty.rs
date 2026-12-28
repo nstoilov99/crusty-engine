@@ -369,6 +369,17 @@ pub enum LayoutName {
     Own(String),
 }
 
+/// Why a name is not free for a layout of the user's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameClash {
+    /// Nothing, or only spaces.
+    Empty,
+    /// A layout that comes with the editor has it.
+    Ready(ReadyLayout),
+    /// One of the user's own has it, spelled so; it may be replaced.
+    Own(String),
+}
+
 impl LayoutName {
     pub fn label(&self) -> &str {
         match self {
@@ -415,9 +426,10 @@ pub struct CrustyDockLayout {
     /// [`ReadyLayout::of`].
     #[serde(default)]
     chosen: BTreeMap<LayoutProfile, LayoutName>,
-    /// The layouts the user saved, by name, as they were saved.
+    /// The layouts the user saved, by name, as they were saved. Every
+    /// [`LayoutName::Own`] in `chosen` and `shelved` is a key here.
     #[serde(default)]
-    pub own: BTreeMap<String, DockNode>,
+    own: BTreeMap<String, DockNode>,
     /// How the user left the layouts they have been in, for each profile.
     /// Never has the one a profile is in now.
     #[serde(default)]
@@ -465,6 +477,27 @@ impl CrustyDockLayout {
         known.cloned().unwrap_or(default)
     }
 
+    /// The names of the user's own layouts, in order.
+    pub fn own_layouts(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.own.keys().map(String::as_str)
+    }
+
+    /// Why `name` is not free for a layout of the user's own, if it is not.
+    /// Names are compared without regard to case: two rows of the menu must
+    /// not look alike.
+    pub fn name_clash(&self, name: &str) -> Option<NameClash> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Some(NameClash::Empty);
+        }
+        let same = |other: &str| other.eq_ignore_ascii_case(name);
+        if let Some(ready) = ReadyLayout::ALL.into_iter().find(|r| same(r.label())) {
+            return Some(NameClash::Ready(ready));
+        }
+        let own = self.own.keys().find(|own| same(own))?;
+        Some(NameClash::Own(own.clone()))
+    }
+
     /// Lay the side panels out as `layout`, for this kind of document. The
     /// panels as they are now wait for the user to come back to the layout
     /// they are leaving. No-op if already chosen. `document` is the document
@@ -487,8 +520,17 @@ impl CrustyDockLayout {
 
     /// Keep the side panels as they are now as a layout of the user's own,
     /// and make it the chosen one. One of the same name is replaced for every
-    /// kind of document.
+    /// kind of document. `name` is free, or spelled as the one it replaces
+    /// ([`Self::name_clash`]).
     pub fn save_layout_as(&mut self, name: &str) {
+        debug_assert!(
+            match self.name_clash(name) {
+                None => name.trim() == name,
+                Some(NameClash::Own(own)) => own == name,
+                Some(_) => false,
+            },
+            "{name:?} is not a name for a layout"
+        );
         let mut tree = self.tree.clone();
         detach_documents(&mut tree);
         let layout = LayoutName::Own(name.to_string());
@@ -587,10 +629,13 @@ impl CrustyDockLayout {
     ) -> ProfileLayout {
         let made = || match self.current_layout() {
             LayoutName::Ready(ready) => ready.tree(),
-            LayoutName::Own(name) => match self.own.get(&name) {
-                Some(tree) => tree.clone(),
-                None => default_tree(self.active),
-            },
+            // `current_layout` names only an own layout that is there; the
+            // default is the spelling of that without a panic.
+            LayoutName::Own(name) => self
+                .own
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| default_tree(self.active)),
         };
         let mut incoming = incoming.unwrap_or_else(|| ProfileLayout {
             tree: made(),
@@ -1884,6 +1929,21 @@ mod tests {
         layout.swap_profile(LayoutProfile::Scene, "viewport:0");
         assert_eq!(layout.current_layout(), DEBUG);
         assert!(layout.is_tab_open(&EditorTab::Profiler));
+    }
+
+    /// A name is free unless, in any case, a layout has it. The one of the
+    /// user's own is given back as it is spelled.
+    #[test]
+    fn a_name_clashes_whatever_its_case() {
+        let mut layout = scene_with_graph();
+        assert_eq!(layout.name_clash("  "), Some(NameClash::Empty));
+        let debug = Some(NameClash::Ready(ReadyLayout::Debug));
+        assert_eq!(layout.name_clash(" DEBUG "), debug);
+        assert_eq!(layout.name_clash("Mine"), None);
+        layout.save_layout_as("Mine");
+        let mine = Some(NameClash::Own("Mine".into()));
+        assert_eq!(layout.name_clash("mine"), mine);
+        assert_eq!(layout.own_layouts().collect::<Vec<_>>(), ["Mine"]);
     }
 
     /// The user's own layouts are in the file, without the documents that

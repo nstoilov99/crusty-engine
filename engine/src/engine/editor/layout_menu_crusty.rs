@@ -8,7 +8,7 @@ use crusty_gui::text::Elide;
 use crusty_gui::widgets::{Button, Label, Popup, SelectableValue, TextEdit};
 
 use super::dialogs_crusty::{dialog_window, BUTTON_SIZE};
-use super::dock_crusty::{CrustyDockLayout, LayoutName, ReadyLayout};
+use super::dock_crusty::{CrustyDockLayout, LayoutName, NameClash, ReadyLayout};
 use super::menu_bar::MenuAction;
 
 const BUTTON_H: f32 = 24.0;
@@ -60,12 +60,11 @@ fn layout_rows(
 ) {
     let row = |ui: &mut Ui, layout: &LayoutName, action: &mut MenuAction| {
         let mut chosen = current;
-        let row = SelectableValue::new(&mut chosen, layout, layout.label()).show(ui);
-        if row.clicked {
-            // The row goes with the menu. With the focus, it would keep the
-            // keys from the editor.
-            ui.ctx_mut().memory.focused_widget = None;
-        }
+        // The row goes with the menu. With the focus, it would keep the keys
+        // from the editor.
+        SelectableValue::new(&mut chosen, layout, layout.label())
+            .takes_focus(false)
+            .show(ui);
         if chosen != current {
             *action = MenuAction::ChooseLayout(layout.clone());
         }
@@ -85,15 +84,16 @@ fn layout_rows(
             *action = MenuAction::DeleteLayout(name.clone());
         }
     }
-    if dock.own.is_empty() {
+    let own = dock.own_layouts();
+    if own.len() == 0 {
         return;
     }
     // Last, since they scroll when there are many.
     ui.separator();
-    ui.menu_list(dock.own.keys(), |ui, name| {
+    ui.menu_list(own, |ui, name| {
         // Under a name of its own: a layout may be called "Reset this layout".
         ui.named("own", |ui| {
-            row(ui, &LayoutName::Own(name.clone()), action);
+            row(ui, &LayoutName::Own(name.to_string()), action);
         });
     });
 }
@@ -123,7 +123,8 @@ impl SaveLayoutDialog {
 }
 
 /// Ask for the name. One that another layout of the user's has needs a click
-/// on Replace: Enter does not give it, as in Save Scene As.
+/// on Replace: Enter does not give it, as in Save Scene As. The rules for a
+/// name are [`CrustyDockLayout::name_clash`].
 pub fn save_layout_panel(
     ui: &mut Ui,
     dialog: &mut SaveLayoutDialog,
@@ -142,22 +143,27 @@ pub fn save_layout_panel(
         if out.cancelled || ui.ctx().input.key_pressed(Key::Escape) {
             answer = Some(SaveLayoutAnswer::Cancel);
         }
-        let name = dialog.name.trim();
-        let ready = ReadyLayout::ALL
-            .iter()
-            .any(|ready| ready.label().eq_ignore_ascii_case(name));
-        let taken = dock.own.contains_key(name);
-        let save = || Some(SaveLayoutAnswer::Save(name.to_string()));
-        let free = !name.is_empty() && !ready && !taken;
+        let clash = dock.name_clash(&dialog.name);
+        // A replaced layout keeps its spelling.
+        let name = match &clash {
+            Some(NameClash::Own(own)) => own.clone(),
+            _ => dialog.name.trim().to_string(),
+        };
+        let save = || Some(SaveLayoutAnswer::Save(name.clone()));
+        let free = clash.is_none();
+        let taken = matches!(clash, Some(NameClash::Own(_)));
         if out.submitted && free {
             answer = save();
         }
-        let warning = if ready {
-            Some(format!(
-                "{name} comes with the editor. Choose another name."
-            ))
-        } else {
-            taken.then(|| format!("There is a layout called {name}. Replace it?"))
+        let warning = match &clash {
+            Some(NameClash::Ready(ready)) => Some(format!(
+                "{} comes with the editor. Choose another name.",
+                ready.label()
+            )),
+            Some(NameClash::Own(own)) => {
+                Some(format!("There is a layout called {own}. Replace it?"))
+            }
+            Some(NameClash::Empty) | None => None,
         };
         if let Some(text) = warning {
             let color = super::theme::Palette::invariant_status().warning;
@@ -182,7 +188,7 @@ pub fn save_layout_panel(
     });
     if answer.is_some() {
         // The dialog is gone in the next frame, and the keys are the editor's.
-        ui.ctx_mut().memory.focused_widget = None;
+        ui.ctx_mut().clear_focus();
     }
     answer
 }
