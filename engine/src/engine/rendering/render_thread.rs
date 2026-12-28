@@ -14,7 +14,8 @@ use crate::engine::rendering::frame_packet::{
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
+    CullCheck, DeferredRenderer, LocalLightSet, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
+    FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -637,8 +638,10 @@ impl RenderThread {
                             &packet.meshes,
                             &packet.materials,
                             &packet.light_data,
-                            &packet.local_lights,
-                            packet.every_light,
+                            LocalLightSet {
+                                lights: &packet.local_lights,
+                                every_light: packet.every_light,
+                            },
                             render_target,
                             packet.grid_visible,
                             &packet.camera,
@@ -800,8 +803,10 @@ impl RenderThread {
                         &packet.meshes,
                         &packet.materials,
                         &packet.light_data,
-                        &packet.local_lights,
-                        packet.every_light,
+                        LocalLightSet {
+                            lights: &packet.local_lights,
+                            every_light: packet.every_light,
+                        },
                         render_target,
                         packet.grid_visible,
                         &packet.camera,
