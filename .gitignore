@@ -1,6 +1,8 @@
 # Rust build artifacts
 /target/
 /server/game_module/target/
+# Compiled Claw scripts
+/.claw-cache/
 # Data of the servers that `cargo xtask host` starts
 /.spacetime/
 
