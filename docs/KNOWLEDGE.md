@@ -1329,11 +1329,11 @@ pub struct EntityRef {
   flushes the present before it attaches the fence. No CI job can show
   this: lavapipe does not reject that present.
 - **Load Vulkan through `vulkan_loader::load_vulkan_library`, not
-  `VulkanLibrary::new`.** On the Windows PC with the RTX 5080, about 5% of
-  the processes that start 16 threads at once got `VK_INCOMPLETE` from it,
-  and vulkano 0.35 returns that as an error. One more try worked 77 times
-  out of 77. Turning the overlay layers off did not help, and why the
-  loader says it is not known (CRU-165).
+  `VulkanLibrary::new`.** On the Windows PC with the RTX 5080, 75 of 1,600
+  processes (16 threads each) got `VK_INCOMPLETE` from it, and vulkano 0.35
+  returns that as an error. One more try worked every time, after at most
+  86 ms. Turning the overlay layers off did not help, and why the loader
+  says it is not known (CRU-165).
 - **Under Xvfb the window gets exactly what it asks for.** No window manager
   runs there. `xtask` sets `WINIT_X11_SCALE_FACTOR=1` (the virtual screen
   reports no physical size) and removes `WAYLAND_DISPLAY`, so that a run
