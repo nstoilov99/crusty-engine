@@ -414,6 +414,8 @@ impl PickField<'_> {
         TextEdit::new(&mut search)
             .hint("Search")
             .width(width)
+            .height(self.list_style.metrics.control_height)
+            .tight()
             .request_focus(opened)
             .show(ui);
         let wanted = search.trim().to_lowercase();
@@ -491,12 +493,12 @@ impl PickField<'_> {
             }
             let along = !chosen[i] && covered(self.bones, &chosen, i);
             self.indented(ui, i, wanted, s, |ui| {
-                let mut on = chosen[i];
+                // One that comes along is ticked too, and cannot be taken out.
+                let mut on = chosen[i] || along;
                 Checkbox::new(&mut on, bone_label(&bone.name))
-                    .mixed(along)
                     .enabled(!along)
                     .show(ui);
-                if on != chosen[i] {
+                if !along && on != chosen[i] {
                     picked = Some(toggle_bone(self.bones, self.value, i));
                 }
             });

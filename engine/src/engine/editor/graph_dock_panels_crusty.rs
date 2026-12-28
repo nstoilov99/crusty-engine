@@ -28,7 +28,7 @@ use super::graph_editor::{
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, node_doc, shown_label, start_values,
-    variables_panel, DocResolvers, InlineKind, PendingField,
+    variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
 use super::graph_problems::{problems, Problem};
@@ -55,7 +55,7 @@ const TILE_ICON: f32 = 18.0;
 /// The icon in front of a row, at UI scale 1.
 const ROW_ICON: f32 = 14.0;
 /// The bone figure, at UI scale 1.
-const FIGURE_H: f32 = 168.0;
+const FIGURE_H: f32 = 144.0;
 
 pub struct GraphDetailsPanelCtx<'a> {
     pub state: &'a mut GraphEditorState,
@@ -338,12 +338,13 @@ fn node_body(
     let kind = Some(kind.as_str()).filter(|k| *k != title);
     header(ui, icon, &tone, &title, kind, st);
     if let Some(doc) = node_doc(registry, &ctx.resolvers, state, n.id) {
+        // Some descriptions are written without their full stop.
+        let doc = format!("{}.", doc.trim_end_matches('.'));
         paragraph(ui, &doc, st.palette.text_secondary, st);
     }
     for p in ctx.problems(state).iter().filter(|p| p.node == Some(n.id)) {
         problem_row(ui, state, p, None, st);
     }
-    bone_figure(ui, state, n, &tone, st);
     // The ENTRY node carries the document's preview mesh (ticket 03): the
     // one row the Preview panel is configured from, so it lives where the
     // rest of the document's identity does rather than on the canvas band.
@@ -385,6 +386,9 @@ fn node_body(
     }
     for (title, rows) in groups {
         section(ui, title, st);
+        if title == BODY_GROUP {
+            bone_figure(ui, state, n, &tone, st);
+        }
         for (key, label, row) in rows {
             value_row(ui, state, ctx, n, &key, &label, &row, st);
         }
@@ -419,7 +423,7 @@ fn bone_figure(ui: &mut Ui, state: &GraphEditorState, n: &NodeInst, tone: &NodeT
         &state.bones,
         &moved,
         tone.line,
-        st.palette.stroke,
+        st.palette.stroke_strong,
     );
     let count = moved.iter().filter(|m| **m).count();
     p.text(
@@ -429,6 +433,7 @@ fn bone_figure(ui: &mut Ui, state: &GraphEditorState, n: &NodeInst, tone: &NodeT
         st.palette.text_secondary,
         None,
     );
+    ui.allocate(Vec2::new(1.0, 2.0 * s));
 }
 
 /// The mesh the Preview panel shows the graph on.
@@ -448,6 +453,9 @@ fn preview_section(ui: &mut Ui, state: &mut GraphEditorState, ctx: &BodyCtx, st:
     );
 }
 
+/// The heading of the bones a node moves, with the figure that shows them.
+const BODY_GROUP: &str = "Part of the body";
+
 /// The heading a property is under.
 fn group_of(key: &str) -> &'static str {
     use crate::engine::animation::graph::plan::{
@@ -462,10 +470,8 @@ fn group_of(key: &str) -> &'static str {
     use crate::engine::node_graph::EVENT_PAYLOAD_PREFIX;
     #[allow(unreachable_patterns)] // Some of these are one name in two nodes.
     match key {
-        IK_BONES_PROP | MASK_BONES_PROP | LAYER_INCLUDE_ROOT_PROP | IK_SOLVER_PROP => {
-            "Part of the body"
-        }
-        IK_WEIGHT_PARAM_PROP | LAYER_WEIGHT_PARAM_PROP => "Strength",
+        IK_BONES_PROP | MASK_BONES_PROP | LAYER_INCLUDE_ROOT_PROP | IK_SOLVER_PROP => BODY_GROUP,
+        IK_WEIGHT_PARAM_PROP | LAYER_WEIGHT_PARAM_PROP => "Blend",
         CLIP_PROP | CLIP_NAME_PROP | SPACE_PROP | GRAPH_PROP | SPEED_PROP => "Animation",
         SLOT_TRIGGER_PROP | SLOT_FADE_IN_PROP | SLOT_FADE_OUT_PROP | DURATION_PROP
         | PRIORITY_PROP => "Timing",
@@ -568,7 +574,7 @@ fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
         Vec2::new((cell.width() - number_w).max(0.0), 4.0 * s),
     );
     let mut p = ui.painter();
-    p.rect_filled(bar, 2.0 * s, st.palette.input);
+    p.rect_filled(bar, 2.0 * s, st.palette.hover);
     if part > 0.0 {
         let full = Rect::from_min_size(bar.min, Vec2::new(bar.width() * part, bar.height()));
         p.rect_filled(full, 2.0 * s, st.palette.accent_active);
@@ -576,7 +582,7 @@ fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
     let text = format!("{v:.2}");
     let px = st.fonts.body;
     let w = p.measure_text(&text, px, None).x;
-    let at = Pos2::new(cell.max.x - w, cell.center().y - px * 0.62);
+    let at = Pos2::new(cell.max.x - w, cell.center().y - px * TEXT_MID);
     p.text(at, &text, px, st.palette.text, None);
 }
 
@@ -596,8 +602,8 @@ fn connections(
             // A step in the order of things: what comes before, what after.
             let step = matches!(&pin.ty, PinType::Domain(d) if d == ANIM_FLOW_DOMAIN);
             let mut label = match shown_label(&pin.label, &pin.ty) {
-                "" if output => "Then",
-                "" => "After",
+                "" if output => "Runs next",
+                "" => "Runs after",
                 _ if step && output => "To",
                 _ if step => "From",
                 label => label,
@@ -767,7 +773,7 @@ fn preview_mesh_row(
     if !current.is_empty() && !mesh_assets.contains(&current) {
         let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
         ui.painter().text(
-            Pos2::new(row.min.x, row.center().y - st.fonts.small * 0.62),
+            Pos2::new(row.min.x, row.center().y - st.fonts.small * TEXT_MID),
             &format!("\u{26A0} {current} not found in project"),
             st.fonts.small,
             Palette::invariant_status().warning,
@@ -934,7 +940,7 @@ fn header(
     st: &Style,
 ) {
     let s = ui_scale(st);
-    let row = ui.allocate(Vec2::new(ui.available().width(), (TILE + 4.0) * s));
+    let row = ui.allocate(Vec2::new(ui.available().width(), (TILE + 8.0) * s));
     let tile = Rect::from_min_size(
         Pos2::new(row.min.x, row.center().y - TILE * s * 0.5),
         Vec2::splat(TILE * s),
@@ -948,12 +954,12 @@ fn header(
     let (big, small) = (st.fonts.title, st.fonts.small);
     let mut p = ui.painter();
     let title_y = match kind {
-        Some(_) => tile.min.y - 1.0 * s,
-        None => tile.center().y - big * 0.62,
+        Some(_) => tile.min.y - 4.0 * s,
+        None => tile.center().y - big * TEXT_MID,
     };
     p.text(Pos2::new(x, title_y), title, big, st.palette.text, room);
     if let Some(kind) = kind {
-        let y = tile.max.y - small * 1.3;
+        let y = tile.max.y - small * 1.1;
         p.text(
             Pos2::new(x, y),
             kind,
@@ -1066,7 +1072,7 @@ impl NodeLink {
             *locate = Some(self.node);
         }
         let body = st.fonts.body;
-        let y = row.center().y - body * 0.62;
+        let y = row.center().y - body * TEXT_MID;
         let mut x = cell.min.x + 4.0 * s;
         if let Some(arrow) = arrow {
             let mut p = ui.painter();
@@ -1117,7 +1123,7 @@ fn problem_row(
             *locate = problem.node;
         }
     }
-    let first_line = row.min.y + pad + px * 0.62;
+    let first_line = row.min.y + pad + px * TEXT_MID;
     if let Some(icon) = state.library.icon(sign) {
         let at = Pos2::new(row.min.x + ROW_ICON * s * 0.5, first_line);
         paint_icon(ui, icon, at, ROW_ICON * s, color);
@@ -1128,7 +1134,7 @@ fn problem_row(
 
 /// Wrapped text over the whole width: what a node does, what is wrong with it.
 fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
-    let (w, px) = (ui.available().width(), st.fonts.small);
+    let (w, px) = (ui.available().width(), st.fonts.body);
     let h = ui.painter().measure_text(text, px, Some(w)).y;
     let row = ui.allocate(Vec2::new(w, h + st.spacing.item));
     ui.painter().text(row.min, text, px, color, Some(w));
@@ -1137,7 +1143,7 @@ fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
 fn caption(ui: &mut Ui, text: &str, st: &Style) {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
     ui.painter().text(
-        Pos2::new(row.min.x, row.center().y - st.fonts.small * 0.62),
+        Pos2::new(row.min.x, row.center().y - st.fonts.small * TEXT_MID),
         text,
         st.fonts.small,
         st.palette.text_disabled,
@@ -1148,7 +1154,7 @@ fn caption(ui: &mut Ui, text: &str, st: &Style) {
 fn row_label(ui: &mut Ui, row: Rect, label: &str, st: &Style) {
     let s = ui_scale(st);
     ui.painter().text(
-        Pos2::new(row.min.x, row.center().y - st.fonts.body * 0.62),
+        Pos2::new(row.min.x, row.center().y - st.fonts.body * TEXT_MID),
         label,
         st.fonts.body,
         st.palette.text_secondary,
@@ -1164,7 +1170,7 @@ fn read_row(ui: &mut Ui, label: &str, value: &str, st: &Style, color: Color) {
 
 fn plain_value(ui: &mut Ui, cell: Rect, text: &str, st: &Style, color: Color) {
     let px = st.fonts.body;
-    let at = Pos2::new(cell.min.x, cell.center().y - px * 0.62);
+    let at = Pos2::new(cell.min.x, cell.center().y - px * TEXT_MID);
     ui.painter().text(at, text, px, color, Some(cell.width()));
 }
 

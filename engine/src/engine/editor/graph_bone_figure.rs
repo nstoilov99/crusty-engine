@@ -12,12 +12,14 @@ use crate::engine::animation::graph::{
 };
 use crate::engine::node_graph::{NodeInst, PropValue};
 
-/// How thick a bone is, for a figure 100 pixels high: a finger, an arm or a
-/// leg, the body, and the head.
-const FINGER: f32 = 0.9;
-const LIMB: f32 = 4.6;
-const BODY: f32 = 9.0;
-const HEAD: f32 = 8.5;
+/// Bones, joints and the head, for a figure 100 pixels high.
+const BONE: f32 = 2.6;
+const JOINT: f32 = 2.6;
+const HEAD: f32 = 7.0;
+/// A bone shorter than this is left out: fingers would be a blot.
+const SHORTEST: f32 = 4.5;
+/// How far arms held straight out are lowered, in degrees.
+const LOWER_ARMS: f32 = 50.0;
 
 /// Which bones the node moves, one flag for each of `bones`; `None` for a
 /// node that has nothing to do with bones.
@@ -65,63 +67,43 @@ pub(super) fn paint_figure(
         return;
     };
     let unit = rect.height() / 100.0;
-    let carried = bones_carried(bones);
-    let top = spots.iter().map(|at| at.y).fold(f32::MAX, f32::min);
+    let long = |a: Pos2, b: Pos2| (b.x - a.x).hypot(b.y - a.y);
+    // What lies between two bones turns with the upper one.
+    let above = |i: usize| bones[i].parent.filter(|up| *up < bones.len());
+    let top = (0..bones.len()).min_by(|a, b| spots[*a].y.total_cmp(&spots[*b].y));
     // The colored ones last: they lie on top.
     for on in [false, true] {
         let tone = if on { color } else { rest };
-        for (i, bone) in bones.iter().enumerate() {
-            // What lies between two bones turns with the upper one.
-            let Some(up) = bone.parent.filter(|p| *p < bones.len()) else {
+        for i in 0..bones.len() {
+            let Some(up) = above(i).filter(|up| moved.get(*up) == Some(&on)) else {
                 continue;
             };
-            if moved.get(up) != Some(&on) {
-                continue;
-            }
             let (from, to) = (spots[up], spots[i]);
-            let long = (to.x - from.x).hypot(to.y - from.y);
-            let w = if carried[i] * 2 > bones.len() {
-                BODY * unit
-            } else if to.y <= top + unit && from.y > top + unit {
-                HEAD * unit
-            } else {
-                (long * 0.3).clamp(FINGER * unit, LIMB * unit)
-            };
-            p.line_segment(from, to, w, tone);
-            p.circle_filled(from, w * 0.5, tone);
-            p.circle_filled(to, w * 0.5, tone);
+            if Some(i) == top {
+                let r = HEAD * unit;
+                p.circle_filled(Pos2::new(to.x, to.y + r), r, tone);
+            } else if long(from, to) >= SHORTEST * unit {
+                p.line_segment(from, to, BONE * unit, tone);
+                p.circle_filled(from, JOINT * unit, tone);
+                p.circle_filled(to, JOINT * unit, tone);
+            }
         }
     }
 }
 
-/// How many bones hang from each one, itself included. More than half of all
-/// of them hang from the spine: that is how it is told from an arm.
-fn bones_carried(bones: &[GraphBone]) -> Vec<usize> {
-    let mut carried = vec![0; bones.len()];
-    for i in 0..bones.len() {
-        let mut at = Some(i);
-        // A broken file could name a loop of parents.
-        for _ in 0..bones.len() {
-            let Some(here) = at.filter(|b| *b < bones.len()) else {
-                break;
-            };
-            carried[here] += 1;
-            at = bones[here].parent;
-        }
-    }
-    carried
+/// Bone `at` and all above it, up to the root.
+fn up_from(bones: &[GraphBone], at: usize) -> impl Iterator<Item = usize> + '_ {
+    let up = move |i: &usize| bones[*i].parent.filter(|up| *up < bones.len());
+    // A broken file could name a loop of parents.
+    std::iter::successors(Some(at), up).take(bones.len())
 }
 
 /// Where each bone is on the screen: the body seen from the front, so its
 /// right hand is on the left, as large as `rect` allows.
 fn front_view(bones: &[GraphBone], rect: Rect) -> Option<Vec<Pos2>> {
-    let flat: Vec<[f32; 2]> = bones.iter().map(|b| [-b.at[1], -b.at[2]]).collect();
-    let range = |axis: usize| {
-        flat.iter()
-            .map(|at| at[axis])
-            .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
-    };
-    let ((x0, x1), (y0, y1)) = (range(0), range(1));
+    let mut flat: Vec<[f32; 2]> = bones.iter().map(|b| [-b.at[1], -b.at[2]]).collect();
+    lower_arms(bones, &mut flat);
+    let ((x0, x1), (y0, y1)) = (range(&flat, 0), range(&flat, 1));
     let (w, h) = (x1 - x0, y1 - y0);
     if !w.is_finite() || !h.is_finite() || h < 1e-3 {
         return None;
@@ -138,6 +120,57 @@ fn front_view(bones: &[GraphBone], rect: Rect) -> Option<Vec<Pos2>> {
             })
             .collect(),
     )
+}
+
+fn range(flat: &[[f32; 2]], axis: usize) -> (f32, f32) {
+    flat.iter()
+        .map(|at| at[axis])
+        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+}
+
+/// Skeletons are saved with the arms straight out, which looks like a cross.
+/// Turn both down at the shoulder.
+fn lower_arms(bones: &[GraphBone], flat: &mut [[f32; 2]]) {
+    let (lo, hi) = range(flat, 1);
+    let tall = hi - lo;
+    // How many bones hang from each one, and the way to the one furthest out.
+    let mut carried = vec![0; bones.len()];
+    let mut far = vec![[0.0f32; 2]; bones.len()];
+    for i in 0..bones.len() {
+        for up in up_from(bones, i) {
+            carried[up] += 1;
+            let way = [flat[i][0] - flat[up][0], flat[i][1] - flat[up][1]];
+            if way[0].abs() > far[up][0].abs() {
+                far[up] = way;
+            }
+        }
+    }
+    // An arm: a side branch of the body that reaches far out, and not down.
+    let is_arm = |i: usize| {
+        let [x, y] = far[i];
+        carried[i] * 2 <= bones.len() && x.abs() > tall * 0.25 && y.abs() < x.abs() * 0.5
+    };
+    for i in 0..bones.len() {
+        let above = bones[i].parent.filter(|up| *up < bones.len());
+        if !is_arm(i) || above.is_none_or(is_arm) {
+            continue;
+        }
+        // A collar bone stays: the arm turns at its end.
+        let mut under = (0..bones.len()).filter(|b| bones[*b].parent == Some(i));
+        let shoulder = match (under.next(), under.next()) {
+            (Some(b), None) if (flat[b][0] - flat[i][0]).abs() < tall * 0.12 => b,
+            _ => i,
+        };
+        let [px, py] = flat[shoulder];
+        let (sin, cos) = LOWER_ARMS.to_radians().sin_cos();
+        let sin = sin * far[i][0].signum();
+        for b in 0..bones.len() {
+            if up_from(bones, b).any(|up| up == shoulder) {
+                let (x, y) = (flat[b][0] - px, flat[b][1] - py);
+                flat[b] = [px + x * cos - y * sin, py + x * sin + y * cos];
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -203,6 +236,7 @@ mod tests {
         let spots = front_view(&body(), rect).expect("a body has a size");
         assert!(spots[2].x < spots[1].x);
         assert!(spots[3].y > spots[0].y, "a foot is under the hips");
+        assert!(spots[2].y > spots[1].y, "an arm straight out is lowered");
         assert!(spots.iter().all(|at| rect.expand(0.01).contains(*at)));
         let point = vec![body().remove(0)];
         assert!(front_view(&point, rect).is_none());

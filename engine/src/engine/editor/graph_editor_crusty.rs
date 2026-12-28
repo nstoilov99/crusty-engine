@@ -121,7 +121,7 @@ const NODE_EDGE: f32 = 0.05;
 const FAR_TITLE: f32 = 0.7;
 /// Half a line of text as a share of its font size: a line drawn this far
 /// above a row's center sits in the middle of the row.
-const TEXT_MID: f32 = 0.62;
+pub(super) const TEXT_MID: f32 = 0.65;
 /// One component field of a vector input, and the space between two.
 const BASE_VEC_FIELD_W: f32 = 46.0;
 const BASE_VEC_FIELD_W_MAX: f32 = 76.0;
@@ -4708,8 +4708,7 @@ fn draw_and_interact(
                         status.error
                     }
                 }
-                _ if machine => wire_color(Some(registry), &ty),
-                _ => st.palette.accent_active,
+                _ => wire_color(Some(registry), &ty),
             };
             // The ghost takes the same route as the finished wire will —
             // rect-less meta, so the backward lane uses its pin-relative
@@ -13939,6 +13938,7 @@ fn config_cell_w(
     match (kind, pick_of(n, key)) {
         // The picture in front, and the arrow.
         (_, Some(_)) => (own + m.icon_w * 2.0).max(m.config_value_w()),
+        (InlineKind::Choice { .. }, _) => (own + m.icon_w).max(m.config_value_w()),
         (InlineKind::Bool(_), _) => m.icon_w,
         _ => own,
     }
@@ -14229,7 +14229,18 @@ pub(super) fn inline_widget(
                     (longest + check + 28.0).max(cell.width())
                 };
                 let field_style = ui.style();
-                ComboBox::new("graph_enum")
+                let mut combo = ComboBox::new("graph_enum");
+                if let (InlineKind::Choice { .. }, Some(icon)) =
+                    (kind, state.library.icon("node-variable"))
+                {
+                    // A variable, in the color of its type.
+                    let ty = state.doc.variable(value).map(|v| &v.ty);
+                    let tint = ty.map_or(field_style.palette.text_secondary, |ty| {
+                        pin_color(Some(registry), ty)
+                    });
+                    combo = combo.icon(icon, tint);
+                }
+                combo
                     .inert_end(inert_end)
                     .selected_text(shown.as_str())
                     .width(cell.width())
