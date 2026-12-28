@@ -674,7 +674,11 @@ pub struct EntityRef {
   puts the project's files, the editor's icons and the bones of the graph's
   skeleton on every open graph once a frame. A new text property that names a
   file or a bone gets one arm in `Pick::of`; without a list to show (no such
-  file, no skeleton) the field is a plain text field.
+  file, no skeleton) the field is a plain text field. Files change under it:
+  what was read is looked at again once a second, by its time on disk.
+- **What a compiler takes for a missing property is what the editor shows**:
+  taking a value back removes the property. A rule read a missing number as 0
+  where the node shows 1; the test over all rule nodes keeps the two together.
 - **A canvas text measured outside `set_heavier` is too narrow**: nodes and
   Details are drawn in the medium weight. Measure with the same setting, or the
   text runs over its box.

@@ -74,7 +74,8 @@ implementation — the next real information comes from there, not from another 
   - **Never typed by hand** what the project knows (`graph_pickers.rs`): clips, blend spaces,
     curves, graphs, prefabs and bones come from a list with a search, and the field wears the
     icon of its kind. Bones are those of the graph's own skeleton, in the order of the tree; a
-    ticked bone stands for all under it, and an IK limb is chosen by its last bone.
+    ticked bone stands for all under it. An IK limb is chosen by its last bone; where it starts
+    and bends comes along, past the twist bones of the rig, and Details can change both.
   - **A value nobody touched is grey**, a changed one white. Under the pointer a changed one has
     an orange arrow that takes it back to what a new node has.
   - **Units.** To the engine every decimal is a plain `Float`, so a time and a speed have one color
