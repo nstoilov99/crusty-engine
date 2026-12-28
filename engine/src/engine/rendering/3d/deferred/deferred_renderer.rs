@@ -1021,6 +1021,18 @@ impl DeferredRenderer {
         let views = cull_views(view_proj, camera_pos, cascades.as_ref());
         let uniforms =
             FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
+        // Whether the pass that writes the clusters runs, for the picture or the view of
+        // them. The lighting pass reads them only if it does: `every_light` says that to
+        // the shader.
+        let has_clusters = !local_lights.lights.is_empty()
+            && match debug_view {
+                DebugView::None => !local_lights.every_light,
+                view => view == DebugView::Lights,
+            };
+        let local_lights = LocalLightSet {
+            every_light: !has_clusters,
+            ..local_lights
+        };
         let PreparedFrame {
             slot,
             draws,
@@ -1092,13 +1104,6 @@ impl DeferredRenderer {
         let draws_ref = &draws;
         let geometry_set_ref = &geometry_set;
         let shadow_sets_ref = &shadow_sets;
-
-        // Otherwise no shader looks at them.
-        let has_clusters = !local_lights.lights.is_empty()
-            && match debug_view {
-                DebugView::None => !local_lights.every_light,
-                view => view == DebugView::Lights,
-            };
 
         let mut graph = RenderGraph::new();
         {

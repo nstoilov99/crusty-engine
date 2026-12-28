@@ -806,8 +806,6 @@ mod tests {
     use super::*;
     use crate::engine::rendering::rendering_3d::Vertex3D;
     use glam::{Quat, Vec3};
-    use vulkano::command_buffer::{CommandBufferUsage, PrimaryCommandBufferAbstract};
-    use vulkano::sync::GpuFuture;
 
     /// What the GPU did for one view: the commands, in the order of the draws,
     /// each with the instances it draws.
@@ -919,25 +917,12 @@ mod tests {
                 [self.instances.as_slice(), &[spare]].concat(),
             )
             .expect("a buffer");
-            let mut builder = AutoCommandBufferBuilder::primary(
-                gpu.command_buffer_allocator.clone(),
-                gpu.queue.queue_family_index(),
-                CommandBufferUsage::OneTimeSubmit,
-            )
-            .expect("a builder");
+            let mut builder = readback::commands(gpu).expect("a builder");
             let draws = self
                 .cull
                 .record(&mut builder, 0, &instances, &self.meshes, views)
                 .expect("recorded");
-            builder
-                .build()
-                .expect("commands")
-                .execute(gpu.queue.clone())
-                .expect("submitted")
-                .then_signal_fence_and_flush()
-                .expect("flushed")
-                .wait(None)
-                .expect("finished");
+            readback::submit_and_wait(gpu, builder).expect("done");
             let check = CullCheck {
                 instances: self.instances.clone(),
                 hashes: vec![1; self.instances.len()],
@@ -1203,12 +1188,7 @@ mod tests {
             scene.instances.clone(),
         )
         .expect("a buffer");
-        let mut builder = AutoCommandBufferBuilder::primary(
-            gpu.command_buffer_allocator.clone(),
-            gpu.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )
-        .expect("a builder");
+        let mut builder = readback::commands(&gpu).expect("a builder");
         let draws = scene
             .cull
             .record(
