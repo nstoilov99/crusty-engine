@@ -872,22 +872,8 @@ pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
 /// A `.blendspace` file names parameters too; those are not uses *in* this
 /// document and are not counted.
 pub fn variable_use_nodes(doc: &GraphDoc, slug: &str) -> Vec<u64> {
-    use crate::engine::animation::graph::plan::{
-        BLEND_PARAM_PROP, BLEND_PARAM_X_PROP, BLEND_PARAM_Y_PROP, IK_WEIGHT_PARAM_PROP,
-        SLOT_TRIGGER_PROP,
-    };
-    use crate::engine::animation::graph::LAYER_WEIGHT_PARAM_PROP;
+    use crate::engine::animation::graph::PARAM_PROPS;
     use crate::engine::node_graph::{VAR_GET_TYPE_ID, VAR_PROP, VAR_SET_TYPE_ID};
-    let mut keys = vec![
-        BLEND_PARAM_PROP,
-        BLEND_PARAM_X_PROP,
-        BLEND_PARAM_Y_PROP,
-        IK_WEIGHT_PARAM_PROP,
-        LAYER_WEIGHT_PARAM_PROP,
-        SLOT_TRIGGER_PROP,
-    ];
-    keys.sort_unstable();
-    keys.dedup();
     let uses = |n: &NodeInst| {
         let names = |key: &str| {
             matches!(n.properties.get(key),
@@ -895,7 +881,7 @@ pub fn variable_use_nodes(doc: &GraphDoc, slug: &str) -> Vec<u64> {
         };
         match n.type_id.as_str() {
             VAR_GET_TYPE_ID | VAR_SET_TYPE_ID => usize::from(names(VAR_PROP)),
-            t if t.starts_with("anim_") => keys.iter().filter(|k| names(k)).count(),
+            t if t.starts_with("anim_") => PARAM_PROPS.iter().filter(|k| names(k)).count(),
             _ => 0,
         }
     };
@@ -4860,7 +4846,6 @@ impl GraphEditorState {
         true
     }
 
-    /// Post a transient canvas message and drop any that have expired.
     /// Fold or unfold the variables strip; with the panel in the dock there is
     /// no strip, and the shortcut says where the list is.
     pub fn toggle_variables(&mut self) {
@@ -4871,6 +4856,7 @@ impl GraphEditorState {
         }
     }
 
+    /// Post a transient canvas message and drop any that have expired.
     pub fn toast(&mut self, text: impl Into<String>) {
         self.toasts
             .retain(|t| crate::engine::utils::clock::elapsed(t.at).as_millis() < TOAST_MS);

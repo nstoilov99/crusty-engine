@@ -297,6 +297,45 @@ mod tests {
         assert_eq!(property_of("no Output Pose"), None);
     }
 
+    /// `property_of` and `plain_message` read the compiler's text. Its real
+    /// messages, so that new words there fail here and not on the canvas.
+    #[test]
+    fn the_real_compiler_still_words_it_this_way() {
+        use crate::engine::editor::graph_editor::GraphDomain;
+        let key = "graphs/locomotion_demo.animgraph";
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../content/graphs/locomotion_demo.animgraph"
+        );
+        let doc = crate::engine::node_graph::load_graph(std::path::Path::new(file)).unwrap();
+        for (title, property, shown) in [
+            (
+                "Idle",
+                "clip",
+                "No clip, nested graph or blend space is set.",
+            ),
+            ("Upper idle", "clip", "No clip is set."),
+            ("Upper body", "bones", "No bones are set."),
+            ("Upper body", "weight_param", "No weight parameter is set."),
+            ("foot_l", "bones", "No bones are set."),
+            ("foot_l", "weight_param", "No weight parameter is set."),
+        ] {
+            let mut doc = doc.clone();
+            let node = doc
+                .nodes
+                .iter_mut()
+                .find(|n| n.title.as_deref() == Some(title))
+                .unwrap();
+            node.properties.remove(property).unwrap();
+            let id = node.id;
+            let report = GraphDomain::Animation.compile_report(&doc, key);
+            let error = report.errors.iter().find(|e| !e.warning).unwrap();
+            assert_eq!(error.node, Some(id), "{}", error.message);
+            assert_eq!(property_of(&error.message), Some(property));
+            assert_eq!(plain_message(&error.message), shown);
+        }
+    }
+
     #[test]
     fn an_empty_reference_says_what_to_pick() {
         let (doc, registry) = (GraphDoc::default(), NodeRegistry::new());

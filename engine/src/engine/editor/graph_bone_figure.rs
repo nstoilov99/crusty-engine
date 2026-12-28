@@ -6,7 +6,7 @@ use crusty_gui::math::{Color, Pos2, Rect};
 use crusty_gui::paint::Painter;
 
 use super::graph_editor_crusty::pick_of;
-use super::graph_pickers::{covered, GraphBone, Pick};
+use super::graph_pickers::{above, covered, GraphBone, Pick};
 use crate::engine::animation::graph::pipeline::bone_list;
 use crate::engine::animation::graph::{
     ANIM_PIPE_LAYER_TYPE_ID, LAYER_INCLUDE_ROOT_PROP, MASK_BONES_PROP,
@@ -98,9 +98,7 @@ pub(super) fn paint_figure(
 
 /// Bone `at` and all above it, up to the root.
 fn up_from(bones: &[GraphBone], at: usize) -> impl Iterator<Item = usize> + '_ {
-    let up = move |i: &usize| bones[*i].parent.filter(|up| *up < bones.len());
-    // A broken file could name a loop of parents.
-    std::iter::successors(Some(at), up).take(bones.len())
+    std::iter::once(at).chain(above(bones, at))
 }
 
 /// Where each bone is on the screen: the body seen from the front, so its

@@ -245,7 +245,9 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
     let s = (ui.style().metrics.row_height / 22.0).max(0.1);
     let id = Id::new(("anim_preview_panel", key));
     // The state alone: a mesh is often named like a state ("Defeated").
-    let chip = pv.state_label().or_else(|| pv.mesh.as_deref().map(stem));
+    let chip = pv
+        .state_label()
+        .or_else(|| pv.mesh.as_deref().map(|m| stem(m).to_string()));
     let chip_sub = pv.mirror.as_ref().map(|m| {
         let who = if m.name.is_empty() {
             "(unnamed)"

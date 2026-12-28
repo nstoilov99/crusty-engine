@@ -171,9 +171,8 @@ impl TextRenderer {
     }
 
     /// Draw and measure text of the UI family in the medium weight until this
-    /// is set back. Returns what it was. For small text on a busy ground (the
-    /// nodes of a graph), where the regular weight gets thin.
-    pub fn set_heavier(&mut self, heavier: bool) -> bool {
+    /// is set back. Returns what it was. See `Ui::heavier_text`.
+    pub(crate) fn set_heavier(&mut self, heavier: bool) -> bool {
         std::mem::replace(&mut self.heavier, heavier)
     }
 

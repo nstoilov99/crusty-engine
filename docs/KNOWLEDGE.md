@@ -680,7 +680,7 @@ pub struct EntityRef {
 - **What a compiler takes for a missing property is what the editor shows**:
   taking a value back removes the property. A rule read a missing number as 0
   where the node shows 1; the test over all rule nodes keeps the two together.
-- **A canvas text measured outside `set_heavier` is too narrow**: nodes and
+- **A canvas text measured outside `Ui::heavier_text` is too narrow**: nodes and
   Details are drawn in the medium weight. Measure with the same setting, or the
   text runs over its box.
 - **Cubic curve tangents are time-scaled Catmull-Rom, deliberately**:

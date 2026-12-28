@@ -3502,14 +3502,11 @@ fn draw_and_interact(
     // Errors are resolved to their anchors before geometry, because ghost
     // rows change a node's shape.
     let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
-    let mut geoms = {
-        // The text on a node is small, on a busy ground: the medium weight.
-        let weight = ui.text_mut().set_heavier(true);
+    // The text on a node is small, on a busy ground: the medium weight.
+    let mut geoms = ui.heavier_text(|ui| {
         let mut p = ui.painter();
-        let geoms = build_geoms(state, registry, resolver, &errors, &m, &st, &mut p);
-        ui.text_mut().set_heavier(weight);
-        geoms
-    };
+        build_geoms(state, registry, resolver, &errors, &m, &st, &mut p)
+    });
     // Task 41 rework: the machine canvas derives its topology geometry —
     // one straight border-to-border line per direction with the transition
     // badges in a row beside its midpoint. Badges with both endpoints wired
@@ -3696,34 +3693,34 @@ fn draw_and_interact(
     let mut widget_rects: Vec<Rect> = Vec::new();
     let mut watch_rects: Vec<(u64, String, bool, Rect)> = Vec::new();
     let mut badge_rects: Vec<(u64, Rect)> = Vec::new();
-    let weight = ui.text_mut().set_heavier(true);
-    draw_nodes(
-        ui,
-        scope,
-        state,
-        registry,
-        &geoms,
-        &errors,
-        &st,
-        &m,
-        vis,
-        zoom,
-        lod,
-        frame,
-        selection_outline,
-        &mut widget_rects,
-        exec,
-        var_dim.as_ref(),
-        &mut watch_rects,
-        &mut badge_rects,
-        &names,
-        match (under_popup, covered) {
-            (true, _) => Cover::Drawn,
-            (_, true) => Cover::Area,
-            _ => Cover::No,
-        },
-    );
-    ui.text_mut().set_heavier(weight);
+    ui.heavier_text(|ui| {
+        draw_nodes(
+            ui,
+            scope,
+            state,
+            registry,
+            &geoms,
+            &errors,
+            &st,
+            &m,
+            vis,
+            zoom,
+            lod,
+            frame,
+            selection_outline,
+            &mut widget_rects,
+            exec,
+            var_dim.as_ref(),
+            &mut watch_rects,
+            &mut badge_rects,
+            &names,
+            match (under_popup, covered) {
+                (true, _) => Cover::Drawn,
+                (_, true) => Cover::Area,
+                _ => Cover::No,
+            },
+        )
+    });
 
     // Interactions.
     let pointer_world = scope.pointer_world(ui).filter(|_| !covered);

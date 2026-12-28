@@ -13,7 +13,7 @@ use crusty_gui::style::Style;
 use crusty_gui::widgets::{Checkbox, ComboBox, ScrollArea, SelectableValue, TextEdit};
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
-use super::blend_space_preview::bones_cover;
+use super::blend_space_preview::{bones_cover, stem};
 use super::graph_editor::GraphEditorState;
 use crate::engine::animation::graph::plan::{compile_anim_graph_with, AnimGraphLoader};
 use crate::engine::animation::graph::plan::{
@@ -322,11 +322,6 @@ impl Pick {
     }
 }
 
-fn stem(path: &str) -> &str {
-    let file = path.rsplit('/').next().unwrap_or(path);
-    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
-}
-
 /// The names in a comma-separated value.
 pub(super) fn names(value: &str) -> impl Iterator<Item = &str> {
     value.split(',').map(str::trim).filter(|n| !n.is_empty())
@@ -418,7 +413,7 @@ fn joined(limb: [&str; 3]) -> String {
 }
 
 /// The bones above `at`, the nearest first.
-fn above(bones: &[GraphBone], at: usize) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn above(bones: &[GraphBone], at: usize) -> impl Iterator<Item = usize> + '_ {
     let up = move |i: usize| bones[i].parent.filter(|p| *p < bones.len());
     // A broken file could name a loop of parents.
     std::iter::successors(up(at), move |i| up(*i)).take(bones.len())

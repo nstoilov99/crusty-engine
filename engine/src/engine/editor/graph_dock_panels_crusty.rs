@@ -137,51 +137,51 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     };
     // The node to show on the canvas, when a row that names one is clicked.
     let mut locate = None;
-    let weight = ui.text_mut().set_heavier(true);
     ui.ctx_mut().style.slot_fields = true;
-    ui.run_at(
-        rect,
-        Direction::TopDown,
-        root,
-        UiOptions {
-            padding: Vec2::splat(pad),
-            spacing: pad * 0.5,
-        },
-        |ui| {
-            let h = ui.available().height();
-            ScrollArea::new(h).inset(0.0).show(ui, |ui| {
-                let selected: Vec<u64> = state
-                    .selection
-                    .iter()
-                    .copied()
-                    // An id the document no longer has shows nothing.
-                    .filter(|id| state.doc.node(*id).is_some())
-                    .collect();
-                match selected.as_slice() {
-                    // No node selected: the strip's selected variable is the
-                    // next most specific thing the user has pointed at.
-                    [] => match state.vars.selected.clone() {
-                        Some(slug) if state.doc.variable(&slug).is_some() => {
-                            variable_body(ui, state, &ctx, &slug, &st, &mut locate)
+    ui.heavier_text(|ui| {
+        ui.run_at(
+            rect,
+            Direction::TopDown,
+            root,
+            UiOptions {
+                padding: Vec2::splat(pad),
+                spacing: pad * 0.5,
+            },
+            |ui| {
+                let h = ui.available().height();
+                ScrollArea::new(h).inset(0.0).show(ui, |ui| {
+                    let selected: Vec<u64> = state
+                        .selection
+                        .iter()
+                        .copied()
+                        // An id the document no longer has shows nothing.
+                        .filter(|id| state.doc.node(*id).is_some())
+                        .collect();
+                    match selected.as_slice() {
+                        // No node selected: the strip's selected variable is the
+                        // next most specific thing the user has pointed at.
+                        [] => match state.vars.selected.clone() {
+                            Some(slug) if state.doc.variable(&slug).is_some() => {
+                                variable_body(ui, state, &ctx, &slug, &st, &mut locate)
+                            }
+                            _ => summary_body(ui, state, &ctx, &st, &mut locate),
+                        },
+                        [id] => {
+                            if let Some(n) = state.doc.node(*id).cloned() {
+                                node_body(ui, state, &ctx, &n, &st, &mut locate)
+                            }
                         }
-                        _ => summary_body(ui, state, &ctx, &st, &mut locate),
-                    },
-                    [id] => {
-                        if let Some(n) = state.doc.node(*id).cloned() {
-                            node_body(ui, state, &ctx, &n, &st, &mut locate)
+                        many => {
+                            let title = format!("{} nodes", many.len());
+                            let icon = state.library.icon("select");
+                            header(ui, icon, &neutral_tone(), &title, Some("Selected"), &st);
+                            node_list(ui, state, &ctx, "Nodes", many, &st, &mut locate);
                         }
                     }
-                    many => {
-                        let title = format!("{} nodes", many.len());
-                        let icon = state.library.icon("select");
-                        header(ui, icon, &neutral_tone(), &title, Some("Selected"), &st);
-                        node_list(ui, state, &ctx, "Nodes", many, &st, &mut locate);
-                    }
-                }
-            });
-        },
-    );
-    ui.text_mut().set_heavier(weight);
+                });
+            },
+        )
+    });
     ui.ctx_mut().style = st;
     if locate.is_some() {
         state.locate_request = locate;
@@ -240,7 +240,7 @@ fn summary_body(
     };
     let icon = state.library.icon(icon);
     let name = stem(&state.path);
-    header(ui, icon, &tone, &name, Some(domain_label(state.domain)), st);
+    header(ui, icon, &tone, name, Some(domain_label(state.domain)), st);
     let count = |n: usize, one: &str| match n {
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
@@ -758,7 +758,7 @@ fn preview_mesh_row(
             None => "(auto)".to_string(),
         }
     } else {
-        stem(&current)
+        stem(&current).to_string()
     };
     let mut pick: Option<String> = None;
     ui.run_at(

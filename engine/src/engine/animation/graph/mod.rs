@@ -57,7 +57,8 @@ pub use plan::{
     MathOp, ParamDecl, PlanClip, PlanFootPlacement, PlanIkChain, PlanIkSolver, PlanMachineRef,
     PlanMask, PlanPipeline, PlanPose, PlanRootClip, PlanRule, PlanSlot, PlanSpace, PlanState,
     PlanTransition, PlanTree, PoseSource, RuleExpr, TransitionFrom, ALIAS_GLOBAL_PROP,
-    ALIAS_STATES_PROP, ANIM_IK_CHAIN_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, TRIGGER_PARAM_DOMAIN,
+    ALIAS_STATES_PROP, ANIM_IK_CHAIN_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, PARAM_PROPS,
+    TRIGGER_PARAM_DOMAIN,
 };
 pub use runner::{
     arm_masks, compile_blend_space, invalidate_blend_space, AnimAssetLoader, AnimClipCache,
