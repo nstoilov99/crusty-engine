@@ -1,0 +1,25 @@
+// The start screen, with a scene that was opened from the list of scenes.
+(steps: [
+    // A script starts without it.
+    (frame: 3, do: AssertWidget(widget: "Start/new scene/Basic", exists: false)),
+    (frame: 4, do: Click(widget: "menu/File")),
+    (frame: 9, do: Click(widget: "menu/File/Open Scene…")),
+    (frame: 14, do: Type("depth")),
+    (frame: 16, do: AssertNamed),
+    (frame: 16, do: Tap(key: Enter)),
+    (frame: 20, do: AssertWidget(widget: "dock/tabs/viewport:1", checked: true)),
+    (frame: 21, do: Click(widget: "menu/Help")),
+    (frame: 26, do: Click(widget: "menu/Help/Start Screen")),
+    (frame: 31, do: AssertNamed),
+    (frame: 31, do: MoveTo(Widget("Start/samples/Locomotion"))),
+    (frame: 36, do: Capture("start")),
+    (frame: 37, do: Tap(key: Escape)),
+    (frame: 40, do: AssertWidget(widget: "Start/new scene/Basic", exists: false)),
+    (frame: 41, do: Click(widget: "menu/Help")),
+    (frame: 46, do: Click(widget: "menu/Help/Start Screen")),
+    // It is open already, so its tab comes to the front.
+    (frame: 51, do: Click(widget: "Start/samples/Locomotion")),
+    (frame: 56, do: AssertWidget(widget: "Start/new scene/Basic", exists: false)),
+    (frame: 56, do: AssertWidget(widget: "dock/tabs/viewport:0", checked: true)),
+    (frame: 56, do: AssertWidget(widget: "dock/tabs/viewport:2", exists: false)),
+])

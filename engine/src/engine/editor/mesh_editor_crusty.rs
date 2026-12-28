@@ -459,7 +459,7 @@ fn slot_card(
         }
     }
 
-    // ── Card background (blue highlight while a material hovers).
+    // ── Card background (lit while a material hovers).
     let style = ui.style();
     let (bg, border) = if hover_valid {
         (style.palette.accent_soft, style.palette.accent_active)

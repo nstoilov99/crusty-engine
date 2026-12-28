@@ -254,6 +254,16 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// [`interact`](Self::interact) for a widget that Tab reaches too: Enter
+    /// or Space on it is a click. Also says whether it has the keyboard, which
+    /// the widget shows.
+    pub fn interact_focusable(&mut self, id: Id, rect: Rect) -> (crate::response::Response, bool) {
+        let mut response = self.interact(id, rect);
+        let (focused, activated) = crate::widgets::focus_interact(self, id, response.clicked);
+        response.clicked |= activated;
+        (response, focused)
+    }
+
     /// Draw `f` inside the name scope `name`: every widget in it gets
     /// `name` as a segment of its path (see [`ui_tree`](crate::ui_tree)).
     pub fn named<R>(&mut self, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {

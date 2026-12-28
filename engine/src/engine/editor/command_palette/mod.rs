@@ -61,6 +61,11 @@ impl CommandRegistry {
         Self::default()
     }
 
+    /// Only `commands`, in this order.
+    pub fn of(commands: Vec<Command>) -> Self {
+        Self { commands }
+    }
+
     pub fn register(&mut self, command: Command) {
         if let Some(existing) = self
             .commands
@@ -87,18 +92,35 @@ impl CommandRegistry {
     }
 
     fn register_defaults(&mut self) {
+        use crate::engine::editor::scene_template::SceneTemplate;
         use crate::engine::editor::theme::Density;
         use crate::engine::rendering::rendering_3d::DebugView;
 
         let defaults = vec![
-            Command::new("file.new_scene", "File: New Scene", EditorAction::NewScene)
-                .with_keywords(["create", "empty"]),
+            Command::new(
+                "file.new_scene",
+                "File: New Scene",
+                EditorAction::NewScene(SceneTemplate::Basic),
+            )
+            .with_keywords(["create", "sky", "floor"]),
+            Command::new(
+                "file.new_empty_scene",
+                "File: New Empty Scene",
+                EditorAction::NewScene(SceneTemplate::Empty),
+            )
+            .with_keywords(["create"]),
             Command::new(
                 "file.open_scene",
                 "File: Open Scene",
                 EditorAction::OpenScene,
             )
             .with_keywords(["load", "scene"]),
+            Command::new(
+                "file.start_screen",
+                "File: Start Screen",
+                EditorAction::OpenStartScreen,
+            )
+            .with_keywords(["recent", "samples", "welcome"]),
             Command::new(
                 "file.save_scene",
                 "File: Save Scene",
@@ -109,6 +131,8 @@ impl CommandRegistry {
                 "File: Save Scene As",
                 EditorAction::SaveSceneAs(None),
             ),
+            Command::new("file.save_all", "File: Save All", EditorAction::SaveAll)
+                .with_keywords(["unsaved", "everything"]),
             Command::new("file.quit", "File: Quit", EditorAction::Quit),
             Command::new("edit.undo", "Edit: Undo", EditorAction::Undo).with_keywords(["history"]),
             Command::new("edit.redo", "Edit: Redo", EditorAction::Redo).with_keywords(["history"]),
@@ -260,9 +284,9 @@ impl CommandRegistry {
                 EditorAction::ReloadAllShaders,
             ),
             Command::new(
-                "engine.open_settings",
+                "engine.open_project_settings",
                 "Engine: Open Project Settings",
-                EditorAction::OpenSettings,
+                EditorAction::OpenProjectSettings,
             )
             .with_keywords(["open settings", "input settings"]),
             Command::new(
@@ -286,6 +310,31 @@ impl CommandRegistry {
         }
     }
 }
+
+/// The words of a palette, for what it is a list of.
+#[derive(Debug)]
+pub struct PaletteWords {
+    /// Its widgets are under this name.
+    pub name: &'static str,
+    pub hint: &'static str,
+    pub none: &'static str,
+    /// What Enter does.
+    pub enter: &'static str,
+}
+
+pub const COMMAND_WORDS: PaletteWords = PaletteWords {
+    name: "command palette",
+    hint: "Search commands\u{2026}",
+    none: "No matching commands",
+    enter: "run",
+};
+
+pub const SCENE_WORDS: PaletteWords = PaletteWords {
+    name: "open scene",
+    hint: "Open a scene\u{2026}",
+    none: "No matching scenes",
+    enter: "open",
+};
 
 #[derive(Debug, Default)]
 pub struct CommandPalette {

@@ -150,6 +150,10 @@ pub struct FramePacket {
     #[cfg(feature = "editor")]
     pub crusty_native_removals: Vec<crusty_gui::paint::TextureId>,
 
+    /// Send this frame's viewport back, as [`RenderEvent::ViewportPicture`].
+    #[cfg(feature = "editor")]
+    pub viewport_picture: Option<ViewportPicture>,
+
     // Render config
     pub render_mode: RenderMode,
     pub window_dimensions: [u32; 2],
@@ -194,6 +198,17 @@ pub struct CapturedFrame {
     pub rgba: Vec<u8>,
 }
 
+/// A frame's viewport, asked for as the picture of a scene. Comes back as it
+/// was sent, with the pixels.
+#[cfg(feature = "editor")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewportPicture {
+    /// The scene's key among the pictures.
+    pub scene: String,
+    /// When that frame was made.
+    pub at: std::time::SystemTime,
+}
+
 /// Events sent from the render thread back to the main thread.
 pub enum RenderEvent {
     RenderThreadReady {
@@ -235,6 +250,9 @@ pub enum RenderEvent {
     /// registered from [`FramePacket::crusty_native_registrations`].
     #[cfg(feature = "editor")]
     CrustyNativeRegistered(Vec<(String, crusty_gui::paint::TextureId)>),
+    /// What [`FramePacket::viewport_picture`] asked for.
+    #[cfg(feature = "editor")]
+    ViewportPicture(ViewportPicture, CapturedFrame),
 }
 
 impl FramePacket {
@@ -280,6 +298,8 @@ impl FramePacket {
             crusty_native_updates: Vec::new(),
             #[cfg(feature = "editor")]
             crusty_native_removals: Vec::new(),
+            #[cfg(feature = "editor")]
+            viewport_picture: None,
             render_mode: RenderMode::Standalone,
             window_dimensions,
             #[cfg(feature = "editor")]
@@ -326,6 +346,8 @@ impl FramePacket {
             crusty_native_registrations: Vec::new(),
             crusty_native_updates: Vec::new(),
             crusty_native_removals: Vec::new(),
+            #[cfg(feature = "editor")]
+            viewport_picture: None,
             render_mode: RenderMode::Editor,
             window_dimensions,
             viewport_dimensions,

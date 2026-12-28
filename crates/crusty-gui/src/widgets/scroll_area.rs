@@ -12,9 +12,13 @@ pub struct ScrollArea {
     stick_to_bottom: bool,
     inset: f32,
     spacing: Option<f32>,
+    reveal: Option<(f32, f32)>,
 }
 
 impl ScrollArea {
+    /// Taken from the width of content that is too tall.
+    pub const GUTTER: f32 = 14.0;
+
     pub fn new(max_height: f32) -> Self {
         Self {
             max_height,
@@ -22,6 +26,7 @@ impl ScrollArea {
             stick_to_bottom: false,
             inset: 8.0,
             spacing: None,
+            reveal: None,
         }
     }
 
@@ -29,6 +34,14 @@ impl ScrollArea {
     /// `spacing.item`). Set to 0 for contiguous rows (tree views, lists).
     pub fn spacing(mut self, v: f32) -> Self {
         self.spacing = Some(v);
+        self
+    }
+
+    /// Scroll as little as needed to show the content from `top` to `bottom`.
+    /// For the frame in which a key moved the selection there; on every frame
+    /// it would hold the wheel back.
+    pub fn reveal(mut self, top: f32, bottom: f32) -> Self {
+        self.reveal = Some((top, bottom));
         self
     }
 
@@ -76,14 +89,13 @@ impl ScrollArea {
         };
         let outer_rect = ui.allocate(Vec2::new(width, outer_h));
 
-        // 10px gutter with a 6px thumb centered in it; the track itself
-        // stays transparent.
-        let scrollbar_w = 10.0;
+        // A 6px thumb is centered in it; the track itself stays transparent.
+        let scrollbar_w = Self::GUTTER - 4.0;
         // Only reserve scrollbar space when the content actually overflows
         // (egui-like): otherwise the inner content spans the full width.
         let will_overflow = prev_content_h > outer_h + 0.5;
         let inner_width = if will_overflow {
-            (outer_rect.width() - scrollbar_w - 4.0).max(1.0)
+            (outer_rect.width() - Self::GUTTER).max(1.0)
         } else {
             outer_rect.width()
         };
@@ -142,6 +154,13 @@ impl ScrollArea {
             if wheel != 0.0 {
                 new_offset = (new_offset - wheel * 30.0).clamp(0.0, max_offset);
             }
+        }
+
+        if let Some((top, bottom)) = self.reveal {
+            new_offset = new_offset
+                .max(bottom - outer_rect.height())
+                .min(top)
+                .clamp(0.0, max_offset);
         }
 
         // Render scrollbar if there's overflow.

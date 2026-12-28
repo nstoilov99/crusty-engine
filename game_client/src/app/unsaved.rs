@@ -6,6 +6,7 @@
 //! comes back as an [`EditorAction`].
 
 use super::*;
+use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
 use rust_engine::engine::editor::{dock_crusty, SaveAsConflict};
 use std::collections::HashMap;
 
@@ -59,9 +60,8 @@ fn asset_document_of(tab: &str) -> Option<Document> {
         .filter(|(kind, _)| kind.document_name().is_some())
 }
 
-fn tab_of((kind, key): &Document) -> Option<String> {
-    let tab = EditorTab::from_window_kind(*kind, key.clone())?;
-    Some(dock_crusty::tab_id(&tab))
+fn tab_of((kind, key): &Document) -> Option<EditorTab> {
+    EditorTab::from_window_kind(*kind, key.clone())
 }
 
 impl App {
@@ -94,23 +94,29 @@ impl App {
 
     /// Dock tabs of the documents with unsaved edits.
     pub(super) fn dirty_document_tabs(&self) -> std::collections::HashSet<String> {
-        self.dirty_documents().iter().filter_map(tab_of).collect()
+        let documents = self.dirty_documents();
+        let tabs = documents.iter().filter_map(tab_of);
+        tabs.map(|tab| dock_crusty::tab_id(&tab)).collect()
     }
 
     pub(super) fn has_dirty_documents(&self) -> bool {
         !self.dirty_documents().is_empty()
     }
 
-    /// Scene tabs with unsaved edits, the active one first. A gizmo drag
-    /// counts before it ends. While the game runs, the active scene's edits
-    /// are the ones made before Play.
+    /// Whether the active scene has them, outside Play. A gizmo drag counts
+    /// before it ends.
+    pub(super) fn has_unsaved_edits(&self) -> bool {
+        self.editor.scene.command_history.is_dirty()
+            || self.editor.viewport.gizmo_handler.is_dragging()
+    }
+
+    /// Scene tabs with unsaved edits, the active one first. While the game
+    /// runs, the active scene's edits are the ones made before Play.
     fn dirty_scenes(&self) -> Vec<(SceneId, String)> {
         let scene = &self.editor.scene;
         let active_dirty = match &self.editor.play.snapshot {
             Some(snapshot) => snapshot.unsaved,
-            None => {
-                scene.command_history.is_dirty() || self.editor.viewport.gizmo_handler.is_dragging()
-            }
+            None => self.has_unsaved_edits(),
         };
         let active =
             active_dirty.then(|| (scene.registry.active_id, scene.current_scene_name.clone()));
@@ -121,32 +127,59 @@ impl App {
             .collect()
     }
 
-    /// Everything an exit would lose, one line each.
-    fn unsaved_work(&self) -> Vec<String> {
-        let mut unsaved: Vec<String> = self
+    /// Everything an exit would lose.
+    pub(super) fn unsaved_work(&self) -> Vec<UnsavedItem> {
+        let mut unsaved: Vec<UnsavedItem> = self
             .dirty_scenes()
             .into_iter()
-            .map(|(_, name)| format!("Scene: {name}"))
+            .map(|(id, name)| UnsavedItem {
+                text: format!("Scene: {name}"),
+                show: Some(MenuAction::ShowTab(EditorTab::Viewport(id))),
+            })
             .collect();
-        unsaved.extend(self.documents_to_save(true).into_iter().map(|(kind, key)| {
+        unsaved.extend(self.documents_to_save(true).iter().map(|document| {
+            let (kind, key) = document;
             let name = kind.document_name().unwrap_or("Document");
-            format!("{name}: {key}")
+            UnsavedItem {
+                text: format!("{name}: {key}"),
+                show: tab_of(document).map(MenuAction::ShowTab),
+            }
         }));
         if self.editor.ui.settings.project_dirty() {
-            unsaved.push("Project settings".to_string());
+            unsaved.push(UnsavedItem {
+                text: "Project settings".to_string(),
+                show: Some(MenuAction::OpenProjectSettings),
+            });
         }
         if let Some(dialog) = &self.editor.scene.anim_events_dialog {
             if dialog.is_dirty() {
-                unsaved.push(format!("Anim Events: {}", dialog.relative));
+                unsaved.push(UnsavedItem {
+                    text: format!("Anim Events: {}", dialog.relative),
+                    show: None,
+                });
             }
         }
         unsaved
     }
 
+    /// Bring an open tab to the front, in the window it is in.
+    pub(super) fn show_tab(&mut self, tab: EditorTab) {
+        let id = dock_crusty::tab_id(&tab);
+        let mut windows = self.crusty_floats.values_mut();
+        if let Some(float) = windows.find(|window| window.tree.contains_tab(&id)) {
+            float.tree.activate_tab(&id);
+            float.window.set_minimized(false);
+            float.window.focus_window();
+        } else {
+            self.editor.ui.crusty_dock.open_tab(tab);
+        }
+    }
+
     /// Whether the editor may exit now. With unsaved work it asks first and
     /// returns `false`.
     pub fn request_exit(&mut self) -> bool {
-        let unsaved = self.unsaved_work();
+        let unsaved = self.unsaved_work().into_iter().map(|item| item.text);
+        let unsaved: Vec<String> = unsaved.collect();
         if unsaved.is_empty() {
             return true;
         }
@@ -178,13 +211,14 @@ impl App {
     }
 
     fn exit_now(&mut self) {
-        self.save_layout_on_exit();
+        self.prepare_exit();
         println!("Closing...");
         std::process::exit(0);
     }
 
     /// The dialog's Save: write what `target` would lose, then close it.
     /// Stops at the first thing that cannot be saved, with everything open.
+    /// [`CloseTarget::Nothing`] is Save All.
     pub(super) fn save_and_close(&mut self, target: CloseTarget) {
         if let CloseTarget::Document { kind, key } = &target {
             match self.save_secondary_editor(*kind, key) {
@@ -194,13 +228,19 @@ impl App {
             return;
         }
         // The running world is not the scene; stopping brings the scene back.
-        if self.play_mode() != PlayMode::Edit {
+        let playing = self.play_mode() != PlayMode::Edit;
+        let keep_playing = playing && target == CloseTarget::Nothing;
+        if playing && !keep_playing {
             self.stop_play_mode();
         }
         let previous = self.editor.scene.registry.active_id;
         let mut scenes = self.dirty_scenes();
+        if keep_playing && !scenes.is_empty() {
+            scenes.clear();
+            self.push_action_unavailable("Save All", "scenes are saved after you stop play mode");
+        }
         match &target {
-            CloseTarget::App => {
+            CloseTarget::App | CloseTarget::Nothing => {
                 for (kind, key) in self.documents_to_save(true) {
                     if let Err(error) = self.save_secondary_editor(kind, &key) {
                         self.report_save_failure(&key, &error.to_string());
@@ -233,6 +273,8 @@ impl App {
             }
             let relative = self.editor.scene.current_scene_relative.clone();
             if let Err(error) = self.write_active_scene(relative, name.clone()) {
+                // The active scene is the one whose tab is in front.
+                self.editor.ui.crusty_dock.open_viewport_tab(id);
                 self.report_save_failure(&name, &error.to_string());
                 return;
             }
@@ -244,6 +286,7 @@ impl App {
     /// The dialog's Discard, and the last step of its Save.
     pub(super) fn discard_and_close(&mut self, target: CloseTarget) {
         match target {
+            CloseTarget::Nothing => {}
             CloseTarget::App => self.exit_now(),
             CloseTarget::Scene(id) => self.close_scene(id),
             CloseTarget::Document { kind, key } => self.close_document(kind, &key),
@@ -426,6 +469,7 @@ impl App {
         let Some(tab) = tab_of(&(kind, key.to_string())) else {
             return;
         };
+        let tab = dock_crusty::tab_id(&tab);
         self.editor.ui.crusty_dock.close_tab(&tab);
         for window in self.crusty_floats.values_mut() {
             window.tree.close_tab(&tab);
@@ -508,7 +552,6 @@ impl App {
     fn save_project_settings(&mut self) -> SaveResult {
         if self.editor.ui.settings.project_dirty() {
             self.editor.ui.settings.save_project()?;
-            self.apply_project_settings();
         }
         Ok(())
     }
@@ -536,7 +579,7 @@ mod tests {
             let tab = format!("{kind}:folder/name.ext");
             let document = asset_document_of(&tab).expect("a document");
             assert_eq!(document.1, "folder/name.ext");
-            assert_eq!(tab_of(&document).as_deref(), Some(tab.as_str()));
+            assert_eq!(tab_of(&document), dock_crusty::parse_tab(&tab));
         }
         for tab in ["viewport:0", "hierarchy", "console", "plugin:x"] {
             assert_eq!(asset_document_of(tab), None, "{tab}");

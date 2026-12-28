@@ -273,7 +273,7 @@ fn render_world_row(
     let style = ui.style();
     if is_selected {
         ui.painter()
-            .rect_filled(row_rect, style.rounding.small, style.palette.selection_fill);
+            .selected_row(row_rect, style.rounding.small, &style);
     } else if resp.hovered {
         ui.painter()
             .rect_filled(row_rect, style.rounding.small, style.palette.hover);
@@ -384,7 +384,7 @@ fn render_row(
     let style = ui.style();
     if is_selected {
         ui.painter()
-            .rect_filled(row_rect, style.rounding.small, style.palette.selection_fill);
+            .selected_row(row_rect, style.rounding.small, &style);
     } else if row_resp.hovered && !dragging && !is_renaming {
         ui.painter()
             .rect_filled(row_rect, style.rounding.small, style.palette.hover);

@@ -9,6 +9,7 @@ mod common;
 
 use common::project::{content, editor, editor_on, project, run};
 use common::{stderr, vulkan_support};
+use golden_image::{compare, read_png, Tolerance};
 use std::path::Path;
 use std::process::Output;
 
@@ -89,6 +90,8 @@ fn exit_saves_a_scene_without_a_file_through_save_as() {
     .concat();
     assert!(exited(&run(&dir, &steps)));
     assert_eq!(ducks(&dir, "scenes/second.scene"), 1);
+    // The exit waits for the cook that a save starts.
+    assert!(dir.join("content/collision/second/manifest.ron").exists());
 }
 
 #[test]
@@ -249,7 +252,7 @@ fn save_as_gives_the_keys_back() {
     let ask = [
         r#"Click(widget: "dock/new tab")"#,
         r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "toolbar/add/Sphere")"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("main")"#,
@@ -258,9 +261,9 @@ fn save_as_gives_the_keys_back() {
     ];
     let undo = [
         r#"AssertWidget(widget: "Save Scene As/name", exists: false)"#,
-        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sphere")"#,
         r#"Tap(key: KeyZ, with: [ControlLeft])"#,
-        r#"AssertWidget(widget: "dock/hierarchy/entities/Cube", exists: false)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sphere", exists: false)"#,
     ];
     let another = [r#"Type("2")"#, r#"Tap(key: Enter)"#];
     run(&dir, &[&ask[..], &another, &undo].concat());
@@ -657,6 +660,10 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
         r#"Click(widget: "Project Settings/Save")"#,
         saved,
+        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        saved,
         // Another page, but the search knows the names on this one.
         r#"Click(widget: "Project Settings/categories/Physics")"#,
         r#"Click(widget: "Project Settings/search")"#,
@@ -717,6 +724,231 @@ fn saved_input_actions_reach_all_open_scenes() {
         "KeyDown(KeyW)",
         r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: grounded, 0.00 m/s")"#,
         "KeyUp(KeyW)",
+    ];
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor
+        .current_dir(&dir)
+        .output()
+        .expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Save All writes everything that is unsaved, asks for the name of a scene
+/// that has none, and leaves it all open.
+#[test]
+fn save_all_saves_everything_and_keeps_it_open() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-save-all", &["curves/duck_hop.curve"]);
+    let curve = content(&dir, "curves/duck_hop.curve");
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &OPEN_THE_CURVE,
+        &[
+            EDIT_THE_CURVE,
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "3 unsaved")"#,
+            r#"Click(widget: "status/unsaved")"#,
+            r#"Click(widget: "status/unsaved/Save All")"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("new")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
+            r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
+        ],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 2);
+    assert_ne!(content(&dir, "curves/duck_hop.curve"), curve);
+}
+
+/// While the game runs, Save All saves the documents. The scene waits, and
+/// the game goes on.
+#[test]
+fn save_all_does_not_stop_the_game() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-save-all-play", &["curves/duck_hop.curve"]);
+    let curve = content(&dir, "curves/duck_hop.curve");
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &OPEN_THE_CURVE,
+        &[
+            EDIT_THE_CURVE,
+            r#"Tap(key: F5)"#,
+            // The mouse is the game's until then.
+            r#"Tap(key: F8)"#,
+            r#"Click(widget: "status/unsaved")"#,
+            r#"Click(widget: "status/unsaved/Save All")"#,
+            r#"AssertWidget(widget: "status/state", text: "Ejected")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+        ],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 1);
+    assert_ne!(content(&dir, "curves/duck_hop.curve"), curve);
+}
+
+/// A cook runs beside the editor, and the status bar shows it.
+#[test]
+fn a_cook_shows_in_the_status_bar_until_it_is_done() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-cook", &[]);
+    let replay = dir.join("cook.replay.ron");
+    // A headless run waits for the cook in the frame after it starts.
+    let steps = r#"(steps: [
+        (frame: 4, do: Click(widget: "menu/File")),
+        (frame: 9, do: Click(widget: "menu/File/Cook Collision")),
+        (frame: 12, do: AssertWidget(widget: "status/task", text: "Cooking collision 0%")),
+        (frame: 14, do: AssertWidget(widget: "status/task", exists: false)),
+    ])"#;
+    std::fs::write(&replay, steps).expect("writable");
+    let mut client = common::client();
+    client.current_dir(&dir);
+    client.args(["--scene", "scenes/demo.scene", "--size", "1280x720"]);
+    client.args(["--frames", "16", "--replay"]);
+    let output = client.arg(&replay).output().expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(dir.join("content/collision/demo/manifest.ron").exists());
+}
+
+/// Save All cooks a scene that is behind another tab by the time that is done.
+/// Its collision is there when the user comes back.
+#[test]
+fn a_scene_behind_another_tab_gets_its_new_collision() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("unsaved-parked-cook", &[scene]);
+    // A scene whose world file does not load does not stream.
+    let world = dir.join("content/world");
+    std::fs::create_dir_all(&world).expect("writable");
+    std::fs::write(world.join("locomotion_demo.world.ron"), "broken").expect("writable");
+    // The grid has lines only where there is cooked collision.
+    let grid = [
+        r#"Click(widget: "menu/Debug")"#,
+        r#"Click(widget: "menu/Debug/Collision Chunk Grid")"#,
+        r#"MoveTo(At(640, 300))"#,
+    ];
+    let steps = [
+        &[
+            r#"Click(widget: "dock/hierarchy/entities/Floor")"#,
+            r#"Tap(key: KeyD, with: [ControlLeft])"#,
+            r#"Click(widget: "dock/new tab")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Click(widget: "status/unsaved")"#,
+            r#"Click(widget: "status/unsaved/Save All")"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("new")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            r#"MoveTo(At(640, 300))"#,
+        ][..],
+        &grid,
+        &[r#"Capture("grid")"#],
+        &grid,
+        &[r#"Capture("off")"#],
+        &grid,
+        &[r#"Capture("again")"#],
+    ]
+    .concat();
+    let shots = dir.join("shots");
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor
+        .current_dir(&dir)
+        .arg("--capture")
+        .arg(&shots)
+        .output();
+    let output = output.expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let differing = |a: &str, b: &str| {
+        let [a, b] = [a, b].map(|name| {
+            let files = std::fs::read_dir(&shots).expect("captured").flatten();
+            let mut files = files.map(|file| file.path());
+            let end = format!("_{name}.png");
+            let file = files.find(|path| path.to_string_lossy().ends_with(&end));
+            read_png(&file.expect(name)).expect("a picture")
+        });
+        compare(&a, &b, Tolerance::default())
+            .expect("the same size")
+            .differing
+    };
+    // The character moves too.
+    let (grid, moves) = (differing("grid", "off"), differing("grid", "again"));
+    assert!(
+        grid > 2 * moves,
+        "{grid} pixels, and {moves} without the grid"
+    );
+}
+
+/// The scene that Save All stops at comes to the front.
+#[test]
+fn a_scene_that_cannot_be_saved_comes_to_the_front() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-stuck-scene", &[]);
+    let steps = [
+        &DUPLICATE_THE_DUCK[..],
+        &[
+            r#"Click(widget: "dock/new tab")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Click(widget: "status/unsaved")"#,
+            r#"Click(widget: "status/unsaved/Save All")"#,
+            r#"Click(widget: "Could Not Save/OK")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck")"#,
+        ],
+    ]
+    .concat();
+    let child = editor(&dir, &steps).spawn().expect("the client starts");
+    // A folder where the save puts its temporary file.
+    let in_the_way = format!("content/scenes/demo.scene.{}.tmp", child.id());
+    std::fs::create_dir(dir.join(in_the_way)).expect("writable");
+    let output = child.wait_with_output().expect("the client ends");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Save in the settings window gives the new values to the open scenes, as
+/// Ctrl+S does.
+#[test]
+fn the_settings_window_saves_values_that_the_game_uses() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("unsaved-gravity", &[scene]);
+    let steps = [
+        r#"Click(widget: "menu/Edit")"#,
+        r#"Click(widget: "menu/Edit/Project Settings…")"#,
+        r#"Click(widget: "Project Settings/categories/Physics")"#,
+        r#"DoubleClick(widget: "Project Settings/Gravity Z")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("40")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Project Settings/Save")"#,
+        r#"Tap(key: Escape)"#,
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Player")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Player")"#,
+        r#"Tap(key: F5)"#,
+        r#"MoveTo(At(640, 300))"#,
+        // It falls upwards.
+        r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: airborne, 0.00 m/s")"#,
     ];
     let mut editor = editor_on(scene, &dir, &steps);
     let output = editor

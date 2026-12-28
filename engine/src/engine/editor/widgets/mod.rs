@@ -37,9 +37,7 @@ fn record_segment(
 }
 
 /// A 3-ish-way segmented choice: one flat group, the active segment carrying
-/// the design system's **toggled-tool** treatment (`accent_soft` fill +
-/// `accent_active` border and text). That is an approved accent spend — the
-/// active tool is state, not decoration.
+/// [`selected_segment`](crusty_gui::paint::Painter::selected_segment).
 ///
 /// Returns the index that was clicked, if any. Shared by Editor Preferences
 /// ▸ Graph and the graph toolbar so the two can never drift apart.
@@ -119,12 +117,13 @@ fn segments<'a>(
         let hovered = resp.as_ref().is_some_and(|r| r.hovered);
 
         if is_active && enabled {
-            ui.painter().rect_filled(seg, rounding, pal.accent_soft);
-            ui.painter()
-                .rect_stroke(seg, rounding, style.metrics.border, pal.accent_active);
+            // Inside the border of the group, which is drawn last.
+            let inside = seg.shrink(style.metrics.border);
+            ui.painter().selected_segment(inside, rounding, &style);
         } else if is_active {
-            ui.painter()
-                .rect_stroke(seg, rounding, style.metrics.border, pal.stroke);
+            let inside = seg.shrink(style.metrics.border);
+            let fill = pal.header.lerp(pal.selection_fill, 0.5);
+            ui.painter().rect_filled(inside, rounding, fill);
         } else if hovered {
             // State ladder: hover is fill one step lighter *and* a
             // `stroke_strong` border — the fill alone leaves the segment
@@ -135,10 +134,11 @@ fn segments<'a>(
         }
 
         let text_color = if !enabled {
-            pal.text_disabled
-        } else if is_active {
-            pal.accent_active
-        } else if hovered {
+            match is_active {
+                true => pal.text_secondary,
+                false => pal.text_disabled,
+            }
+        } else if is_active || hovered {
             pal.text
         } else {
             pal.text_secondary

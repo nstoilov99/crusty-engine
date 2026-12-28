@@ -399,6 +399,12 @@ impl EditorCamera {
         self.orbit_distance = distance;
     }
 
+    pub fn look_at(&mut self, from: Vec3, target: Vec3) {
+        self.position = from;
+        self.target = target;
+        self.orbit_distance = target.distance(from);
+    }
+
     /// Look at the target from the side that `axis`, a world axis, points to,
     /// from as far away as now.
     pub fn look_from(&mut self, axis: Vec3) {

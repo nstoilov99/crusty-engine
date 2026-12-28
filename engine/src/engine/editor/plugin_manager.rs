@@ -432,10 +432,9 @@ fn state_glyph(state: &RowState, ui: &Ui) -> (&'static str, crusty_gui::math::Co
         RowState::BlockedMissingDependency { .. } => ("\u{2298}", st.warning, 12.0),
         RowState::NotInThisBuild => ("\u{2298}", pal.text_disabled, 12.0),
         RowState::EnabledWithWarnings => ("\u{25B2}", st.warning, 9.0),
-        // Pending = changed-but-not-applied, which is `status.overridden`'s
-        // orange in the mockup - distinct from the warning yellow the RESTART
-        // chip and the footer notice carry.
-        RowState::PendingEnable | RowState::PendingDisable => ("\u{25CF}", st.overridden, 8.0),
+        // Changed but not applied: the yellow of everything that waits for the
+        // user. The RESTART chip and the footer say what to do.
+        RowState::PendingEnable | RowState::PendingDisable => ("\u{25CF}", st.warning, 8.0),
         RowState::Enabled => ("\u{25CF}", st.success, 8.0),
         RowState::Disabled => ("\u{25CB}", pal.text_disabled, 9.0),
     }
@@ -850,7 +849,7 @@ fn draw_list(
             resp
         });
         if selected {
-            ui.painter().rect_filled(rect, 0.0, pal.selection_fill);
+            ui.painter().selected_row(rect, 0.0, &style);
         } else if resp.hovered {
             ui.painter().rect_filled(rect, 0.0, pal.hover);
         }

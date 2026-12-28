@@ -147,7 +147,7 @@ pub struct Motion {
 
 impl Style {
     /// Steel — the design system's default preset. Cool neutral surfaces,
-    /// steel-blue accent.
+    /// orange accent.
     pub fn steel() -> Self {
         Self {
             palette: Palette {
@@ -160,12 +160,12 @@ impl Style {
                 active: rgb(60, 62, 68),
                 stroke: rgb(55, 57, 63),
                 stroke_strong: rgb(74, 77, 85),
-                accent_active: rgb(79, 163, 232),
-                focus_ring: rgb(122, 187, 240),
-                accent_soft: rgb(79, 163, 232).with_alpha(0.15),
-                accent_text: rgb(14, 21, 32),
+                accent_active: rgb(242, 132, 48),
+                focus_ring: rgb(250, 172, 110),
+                accent_soft: rgb(242, 132, 48).with_alpha(0.15),
+                accent_text: rgb(0, 0, 0),
                 danger: rgb(179, 56, 47),
-                selection_fill: rgb(60, 70, 84),
+                selection_fill: rgb(58, 60, 66),
                 selection_text: Color::WHITE,
                 text: rgb(232, 234, 237),
                 text_secondary: rgb(170, 176, 182),

@@ -15,6 +15,7 @@ use super::dock_crusty::CrustyDockLayout;
 use super::form_row_crusty::{form_row, form_row_value};
 use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
+use super::scene_template::SceneTemplate;
 use super::theme::EditorTheme;
 use super::{CommandHistory, EditorTab};
 use crate::engine::ecs::resources::PlayMode;
@@ -143,8 +144,21 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 });
             }
             ui.menu_button("File", |ui| {
+                if ui.menu_item("New Scene") {
+                    action = MenuAction::NewScene(SceneTemplate::Basic);
+                }
+                if ui.menu_item("New Empty Scene") {
+                    action = MenuAction::NewScene(SceneTemplate::Empty);
+                }
+                if ui.menu_item("Open Scene\u{2026}") {
+                    action = MenuAction::OpenScene;
+                }
+                ui.separator();
                 if ui.menu_item("Save Scene (Ctrl+S)") {
                     action = MenuAction::SaveScene;
+                }
+                if ui.menu_item("Save All") {
+                    action = MenuAction::SaveAll;
                 }
                 if ui.menu_item("Cook Collision") {
                     action = MenuAction::CookCollision;
@@ -325,6 +339,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("Help", |ui| {
+                if ui.menu_item("Start Screen") {
+                    action = MenuAction::OpenStartScreen;
+                }
                 let _ = ui.menu_item("About");
                 ui.separator();
                 let dim = ui.style().palette.text_secondary;
@@ -433,17 +450,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
             }
         }
         BuildState::Building | BuildState::CopyingContent => {
-            let label = if build_dialog.state == BuildState::CopyingContent {
-                "Packing assets..."
-            } else {
-                "Building..."
-            };
-            let text = if let Some(start) = build_dialog.start_time {
-                format!("{} ({}s)", label, start.elapsed().as_secs())
-            } else {
-                label.to_string()
-            };
-            Label::new(text).show(ui);
+            Label::new(build_dialog.running().unwrap_or_default()).show(ui);
             Label::new("See Console for details.").show(ui);
         }
         BuildState::Success { binary_size } => {

@@ -210,14 +210,15 @@ pub struct SettingsState {
 
     pub project: ProjectConfig,
     pub project_saved: ProjectConfig,
-    project_open: bool,
+    pub project_open: bool,
     project_search: String,
     /// Selected Project Settings category.
     project_cat: usize,
     /// The Input page, saved with the others but in its own file.
-    pub input: InputPage,
+    input: InputPage,
     /// Why the last save of the project did not work.
     save_error: Option<String>,
+    to_apply: bool,
 
     /// Mirror of `WindowConfig.vsync`; the app persists changes + flags restart.
     pub vsync: VSyncMode,
@@ -278,6 +279,7 @@ impl SettingsState {
         Self {
             input: InputPage::new(input),
             save_error: None,
+            to_apply: false,
             prefs_applied: prefs.clone(),
             prefs,
             prefs_dirty_at: None,
@@ -298,6 +300,16 @@ impl SettingsState {
             restart_pending: false,
             plugins: super::plugin_manager::PluginManagerState::default(),
         }
+    }
+
+    /// True once after a save: the open scenes do not have the saved values
+    /// yet.
+    pub fn take_project_saved(&mut self) -> bool {
+        std::mem::take(&mut self.to_apply)
+    }
+
+    pub fn saved_input(&self) -> &InputActionSet {
+        self.input.saved()
     }
 
     pub fn project_dirty(&self) -> bool {
@@ -349,9 +361,16 @@ impl SettingsState {
         }
         if let Some(t) = self.prefs_dirty_at {
             if crate::engine::utils::clock::elapsed(t).as_millis() >= 500 {
-                let _ = self.prefs.save();
-                self.prefs_dirty_at = None;
+                self.save_prefs();
             }
+        }
+    }
+
+    /// Write the preferences if they changed since they were last written.
+    /// For the autosave, and for the exit, which does not wait for it.
+    pub fn save_prefs(&mut self) {
+        if self.prefs_dirty_at.take().is_some() {
+            let _ = self.prefs.save();
         }
     }
 
@@ -364,13 +383,15 @@ impl SettingsState {
     }
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        // First: when it fails, `project.ron` must stay unsaved too, since
-        // callers apply its values only after a save that worked.
-        self.input.save()?;
+        if self.input.dirty() {
+            self.input.save()?;
+            self.to_apply = true;
+        }
         if self.project != self.project_saved {
             let saved = self.project.save();
             saved.map_err(|error| format!("{PROJECT_FILE}: {error}"))?;
             self.project_saved = self.project.clone();
+            self.to_apply = true;
         }
         Ok(())
     }
@@ -490,7 +511,7 @@ fn shell_chrome(
         1.0,
         pal.stroke,
     );
-    let overridden = super::theme::Palette::invariant_status().overridden;
+    let changed = super::theme::Palette::invariant_status().warning;
     for (i, (name, rows)) in cats.iter().enumerate() {
         let r = Rect::from_min_size(
             Pos2::new(sidebar.min.x, sidebar.min.y + 6.0 + i as f32 * CAT_ROW_H),
@@ -508,7 +529,7 @@ fn shell_chrome(
             }
         });
         if is_sel {
-            ui.painter().rect_filled(r, 0.0, pal.selection_fill);
+            ui.painter().selected_row(r, 0.0, &style);
         } else if resp.hovered {
             ui.painter().rect_filled(r, 0.0, pal.hover);
         }
@@ -531,7 +552,7 @@ fn shell_chrome(
             ui.painter().rect_filled(
                 Rect::from_center_size(Pos2::new(r.max.x - 12.0, r.center().y), Vec2::splat(5.0)),
                 2.5,
-                overridden,
+                changed,
             );
         }
     }
@@ -781,7 +802,7 @@ fn keymap_row(
                     Vec2::splat(5.0),
                 ),
                 2.5,
-                status.overridden,
+                status.warning,
             );
         }
         // An action Pass C still owes reads as pending, not broken: dimmed
@@ -825,7 +846,7 @@ fn keymap_row(
                 Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 6.0),
                 "Press a key\u{2026}  (Esc cancels, Del unbinds)",
                 style.fonts.body,
-                status.overridden,
+                status.warning,
                 None,
             );
         } else {
@@ -987,7 +1008,7 @@ fn setting_row(
                     Vec2::splat(5.0),
                 ),
                 2.5,
-                status.overridden,
+                status.warning,
             );
         }
         let label_color = if modified {
@@ -2276,7 +2297,7 @@ fn draw_prefs_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
         .show(ui)
         .clicked
     {
-        state.prefs = EditorPrefs::default();
+        state.prefs.reset();
         state.vsync = VSyncMode::default();
     }
     let (text, color) = if state.restart_pending {

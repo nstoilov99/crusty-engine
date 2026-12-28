@@ -985,10 +985,9 @@ mod editor {
             (frame: 34, do: AssertWidget(widget: \"Save Scene As/name\", value: \"locomotion_demo\")),
             (frame: 35, do: Click(widget: \"Save Scene As/Cancel\")),
 
-            // A command the editor does not have yet answers with a toast
-            // (and this one opens the Assets tab, which Anim Events needs).
+            // A command the editor does not have yet answers with a toast.
             (frame: 40, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
-            (frame: 45, do: Type(\"Open Scene\")),
+            (frame: 45, do: Type(\"Find Entity\")),
             (frame: 48, do: Tap(key: Enter)),
             (frame: 54, do: AssertNamed),
             (frame: 54, do: AssertWidget(widget: \"toasts/1\")),
@@ -1001,7 +1000,9 @@ mod editor {
             (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
             (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
 
-            (frame: 75, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
+            // Anim Events is opened from the Assets tab.
+            (frame: 75, do: Click(widget: \"dock/tabs/assets\")),
+            (frame: 79, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
             {open}
             (frame: 98, do: AssertNamed),
             (frame: 99, do: Click(widget: \"Anim Events/Add Marker\")),
@@ -1013,6 +1014,76 @@ mod editor {
             open = open_asset(80, "Defeated.anim"),
         );
         dump("walk-dialogs", "112", Some(&steps));
+    }
+
+    /// What is behind the start screen gets no key and no click, and the
+    /// screen itself is used without the mouse.
+    #[test]
+    fn the_start_screen_keeps_the_keys() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const GRAPH: &str = "graph:graphs|runner_demo.graph";
+        let steps = format!(
+            "(steps: [
+            {open}
+            // Behind it: a graph, and an asset that is selected.
+            (frame: 26, do: Click(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
+            (frame: 30, do: Click(widget: \"menu/Help\")),
+            (frame: 35, do: Click(widget: \"menu/Help/Start Screen\")),
+            (frame: 40, do: Tap(key: Delete)),
+            (frame: 44, do: AssertWidget(widget: \"dock/assets/Delete Asset/Cancel\", exists: false)),
+            (frame: 44, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\", checked: true)),
+            // A new comment in the graph would take the keys that follow.
+            (frame: 44, do: MoveTo(At(640, 300))),
+            (frame: 46, do: Tap(key: KeyC, with: [ShiftLeft])),
+            (frame: 50, do: Tap(key: F5)),
+            (frame: 54, do: AssertWidget(widget: \"toolbar/stop\", enabled: false)),
+            // Two templates, Open Scene, Project Settings, the check box, the
+            // first sample. It is open, so its tab comes to the front.
+            (frame: 55, do: Tap(key: Tab)),
+            (frame: 57, do: Tap(key: Tab)),
+            (frame: 59, do: Tap(key: Tab)),
+            (frame: 61, do: Tap(key: Tab)),
+            (frame: 63, do: Tap(key: Tab)),
+            (frame: 65, do: Tap(key: Tab)),
+            (frame: 67, do: Tap(key: Enter)),
+            (frame: 71, do: AssertWidget(widget: \"Start/new scene/Basic\", exists: false)),
+            (frame: 71, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
+            (frame: 71, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
+        ])",
+            open = open_asset(8, "graphs/runner_demo.graph"),
+        );
+        dump("start-screen-keys", "74", Some(&steps));
+    }
+
+    /// The two palettes are never open together, and one that closed leaves
+    /// the keyboard to the editor.
+    #[test]
+    fn one_palette_at_a_time() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let steps = "(steps: [
+            (frame: 3, do: Click(widget: \"dock/hierarchy/entities/Floor\")),
+            (frame: 8, do: Click(widget: \"menu/File\")),
+            (frame: 13, do: Click(widget: \"menu/File/Open Scene…\")),
+            (frame: 18, do: AssertWidget(widget: \"open scene/search\")),
+            (frame: 19, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+            (frame: 23, do: AssertWidget(widget: \"open scene/search\", exists: false)),
+            (frame: 23, do: AssertWidget(widget: \"command palette/search\")),
+            (frame: 24, do: Type(\"Open Scene\")),
+            (frame: 26, do: Tap(key: Enter)),
+            (frame: 30, do: AssertWidget(widget: \"command palette/search\", exists: false)),
+            // Open already, with the selection it had.
+            (frame: 30, do: Type(\"locomotion_demo\")),
+            (frame: 33, do: Tap(key: Enter)),
+            (frame: 37, do: AssertWidget(widget: \"open scene/search\", exists: false)),
+            (frame: 37, do: AssertWidget(widget: \"dock/hierarchy/entities/Floor\", checked: true)),
+            (frame: 38, do: Tap(key: Delete)),
+            (frame: 43, do: AssertWidget(widget: \"dock/hierarchy/entities/Floor\", exists: false)),
+        ])";
+        dump("one-palette", "45", Some(steps));
     }
 
     /// The popups of the default layout: a tab's menu, the play settings,
@@ -1116,13 +1187,16 @@ mod editor {
              (frame: 16, do: Tap(key: Escape)),
              (frame: 17, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
              (frame: 18, do: Scroll(-20)),
-             (frame: 20, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
-             (frame: 24, do: AssertNamed),
-             (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
-             (frame: 27, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
-             (frame: 32, do: AssertNamed),",
+             // A Sky decides where the sun is, so without it.
+             (frame: 20, do: Click(widget: \"dock/hierarchy/entities/Sky\")),
+             (frame: 24, do: Tap(key: Delete)),
+             (frame: 29, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+             (frame: 33, do: AssertNamed),
+             (frame: 33, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
+             (frame: 36, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
+             (frame: 41, do: AssertNamed),",
         );
-        let mut frame = 33;
+        let mut frame = 42;
         add_all(
             &mut steps,
             &mut frame,
@@ -1165,6 +1239,41 @@ mod editor {
         frame += 14;
         let steps = format!("(steps: [{steps}])");
         dump("walk-inspector", &(frame + 1).to_string(), Some(&steps));
+    }
+
+    /// In a low window both sides of the start screen scroll, to what Tab goes
+    /// to as well. A click fails on what is out of view.
+    #[test]
+    fn tab_scrolls_a_low_start_screen() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let steps = r#"(steps: [
+            (frame: 3, do: Click(widget: "menu/Help")),
+            (frame: 7, do: Click(widget: "menu/Help/Start Screen")),
+            (frame: 12, do: AssertNamed),
+            // Basic, Empty, Open Scene, Project Settings.
+            (frame: 12, do: Tap(key: Tab)),
+            (frame: 14, do: Tap(key: Tab)),
+            (frame: 16, do: Tap(key: Tab)),
+            (frame: 18, do: Tap(key: Tab)),
+            (frame: 22, do: MoveTo(Widget("Start/actions/Project Settings…"))),
+            // The checkbox, and the samples in two rows.
+            (frame: 22, do: Tap(key: Tab)),
+            (frame: 24, do: Tap(key: Tab)),
+            (frame: 26, do: Tap(key: Tab)),
+            (frame: 28, do: Tap(key: Tab)),
+            (frame: 32, do: Click(widget: "Start/samples/Graph demo")),
+            (frame: 37, do: AssertWidget(widget: "Start/samples/Graph demo", exists: false)),
+        ])"#;
+        let dir = scratch("low-start-screen");
+        let mut command = client();
+        command
+            .args(SCENE)
+            .args(["--size", "640x360", "--frames", "39", "--replay"])
+            .arg(write(&dir, "steps.replay.ron", steps));
+        let output = command.output().expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
     }
 
     /// Each menu of the menu bar, open.

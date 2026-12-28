@@ -30,6 +30,8 @@ pub struct Window<'open> {
     close_on_click_outside: bool,
     auto_size: bool,
     anchor_center: bool,
+    title_bar: bool,
+    scrim: Option<f32>,
 }
 
 /// What [`Window::show`] did this frame.
@@ -53,6 +55,8 @@ impl<'open> Window<'open> {
             close_on_click_outside: false,
             auto_size: false,
             anchor_center: false,
+            title_bar: true,
+            scrim: None,
         }
     }
 
@@ -73,6 +77,7 @@ impl<'open> Window<'open> {
         self
     }
 
+    /// Without it, the width is that of [`default_size`](Self::default_size).
     pub fn resizable(mut self, v: bool) -> Self {
         self.resizable = v;
         self
@@ -99,6 +104,13 @@ impl<'open> Window<'open> {
         self
     }
 
+    /// How dark a [`modal`](Self::modal) makes what is behind it, 0..1,
+    /// instead of the style's.
+    pub fn scrim(mut self, alpha: f32) -> Self {
+        self.scrim = Some(alpha);
+        self
+    }
+
     /// Close (requires an [`open`](Self::open) handle) when the user
     /// presses the pointer outside the window.
     pub fn close_on_click_outside(mut self, v: bool) -> Self {
@@ -110,6 +122,13 @@ impl<'open> Window<'open> {
     /// moving it by the title bar.
     pub fn anchor_center(mut self, v: bool) -> Self {
         self.anchor_center = v;
+        self
+    }
+
+    /// Without one the body fills the window, and draws its own title and
+    /// close button. The title still names the window.
+    pub fn title_bar(mut self, v: bool) -> Self {
+        self.title_bar = v;
         self
     }
 
@@ -131,7 +150,12 @@ impl<'open> Window<'open> {
         } else {
             Order::Middle
         };
-        let title_h = style.fonts.body + 14.0;
+        let title_h = match self.title_bar {
+            true => style.fonts.body + 14.0,
+            false => 0.0,
+        };
+        let collapsible = self.collapsible && self.title_bar;
+        let has_close = self.title_bar && self.open.is_some();
         let min_size = Vec2::new(140.0, title_h + 60.0);
         let screen = ui.ctx().screen_rect();
 
@@ -143,11 +167,15 @@ impl<'open> Window<'open> {
             }
             (area.pos, area.size)
         };
+        if !self.resizable {
+            size.x = self.default_size.x;
+        }
         size = size.max(min_size);
         if self.anchor_center {
+            // Whole points keep its lines sharp.
             pos = Pos2::new(
-                screen.center().x - size.x * 0.5,
-                screen.center().y - size.y * 0.5,
+                (screen.center().x - size.x * 0.5).round(),
+                (screen.center().y - size.y * 0.5).round(),
             );
         }
 
@@ -232,8 +260,8 @@ impl<'open> Window<'open> {
             && !self.anchor_center
             && let Some(p) = pointer_pos
         {
-            let on_buttons = (self.collapsible && chev_rect.contains(p))
-                || (self.open.is_some() && close_rect.contains(p));
+            let on_buttons =
+                (collapsible && chev_rect.contains(p)) || (has_close && close_rect.contains(p));
             if title_rect.contains(p) && !on_buttons {
                 ui.ctx_mut().memory.active_widget = Some(drag_id);
                 let mem = ui.ctx_mut().memory.get_or_default(drag_id);
@@ -255,8 +283,8 @@ impl<'open> Window<'open> {
 
         if self.anchor_center {
             pos = Pos2::new(
-                screen.center().x - size.x * 0.5,
-                screen.center().y - size.y * 0.5,
+                (screen.center().x - size.x * 0.5).round(),
+                (screen.center().y - size.y * 0.5).round(),
             );
         }
         // Keep the whole window inside the screen.
@@ -271,7 +299,7 @@ impl<'open> Window<'open> {
 
         // Collapse toggle.
         let mut chev_hovered = false;
-        if self.collapsible {
+        if collapsible {
             chev_hovered = on_window && pointer_pos.is_some_and(|p| chev_rect.contains(p));
             if pointer_pressed && chev_hovered {
                 collapsed = !collapsed;
@@ -282,7 +310,8 @@ impl<'open> Window<'open> {
         let mut close_hovered = false;
         let mut close_requested = false;
         if self.open.is_some() {
-            close_hovered = on_window && pointer_pos.is_some_and(|p| close_rect.contains(p));
+            close_hovered =
+                has_close && on_window && pointer_pos.is_some_and(|p| close_rect.contains(p));
             if pointer_pressed && close_hovered {
                 close_requested = true;
             }
@@ -329,7 +358,7 @@ impl<'open> Window<'open> {
         if self.modal {
             ui.ctx_mut().paint.push(PaintCmd::Rect {
                 rect: screen,
-                color: Color::rgba(0.0, 0.0, 0.0, style.palette.scrim_alpha),
+                color: Color::BLACK.with_alpha(self.scrim.unwrap_or(style.palette.scrim_alpha)),
             });
         }
 
@@ -353,21 +382,23 @@ impl<'open> Window<'open> {
             sw: style.rounding.panel.sw * (1.0 - openness),
             se: style.rounding.panel.se * (1.0 - openness),
         };
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-            title_rect,
-            bar_round,
-            style.palette.active,
-        )));
+        if self.title_bar {
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
+                title_rect,
+                bar_round,
+                style.palette.active,
+            )));
+        }
 
         // Chevron (collapse) + title + close.
-        let title_text_x = if self.collapsible {
+        let title_text_x = if collapsible {
             chev_rect.max.x + 6.0
         } else {
             title_rect.min.x + 10.0
         };
-        {
+        if self.title_bar {
             let Ui { ctx, text, .. } = ui;
-            if self.collapsible {
+            if collapsible {
                 let chev_color = if chev_hovered {
                     style.palette.accent_active
                 } else {
@@ -391,7 +422,7 @@ impl<'open> Window<'open> {
                 style.palette.text,
                 None,
             );
-            if self.open.is_some() {
+            if has_close {
                 let cross = "\u{2715}";
                 let cross_size = text.measure(cross, style.fonts.small, None);
                 let cross_color = if close_hovered {
@@ -431,7 +462,7 @@ impl<'open> Window<'open> {
                 title_rect,
                 |_| {},
             );
-            if self.open.is_some() {
+            if has_close {
                 bar.record(
                     id.with("close"),
                     crate::ui_tree::WidgetKind::Button,
@@ -439,7 +470,7 @@ impl<'open> Window<'open> {
                     close_rect,
                 );
             }
-            if self.collapsible {
+            if collapsible {
                 bar.record(
                     id.with("collapse"),
                     crate::ui_tree::WidgetKind::Button,

@@ -1,0 +1,11 @@
+(
+    name: "Floor",
+    base_color_factor: (0.17, 0.175, 0.185, 1.0),
+    metallic_factor: 0.0,
+    roughness_factor: 0.9,
+    emissive_factor: (0.0, 0.0, 0.0),
+    albedo_texture: "",
+    normal_texture: "",
+    metallic_roughness_texture: "",
+    ao_texture: "",
+)

@@ -22,6 +22,7 @@ use super::asset_browser::{
     DragPayload, FolderNode, RenameTarget, ViewMode,
 };
 use super::icons::{own_colors, paint_icon};
+use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
 
 /// dnd payload carried while an asset card / row is dragged.
@@ -484,7 +485,7 @@ fn icon_toggle(
     // The tooltip is the name: the icon has no text.
     ui.name_next(&tooltip.to_lowercase());
     let resp = if let Some(&tex) = icons.get(stem) {
-        // Idle: bare icon. Active: lit accent-soft toggle (accent border).
+        // On: an accent icon on the selection surface.
         let rect = ui.allocate(Vec2::splat(20.0));
         let id = Id::new("ab_icon_toggle").with(stem);
         let resp = ui.interact(id, rect);
@@ -493,9 +494,7 @@ fn icon_toggle(
         }
         if active {
             ui.painter()
-                .rect_filled(rect, 3.0, style.palette.accent_soft);
-            ui.painter()
-                .rect_stroke(rect, 3.0, style.metrics.border, style.palette.accent_active);
+                .rect_filled(rect, 3.0, style.palette.selection_fill);
         } else if resp.hovered {
             ui.painter().rect_filled(rect, 3.0, style.palette.hover);
         }
@@ -640,6 +639,7 @@ fn render_toolbar(
             ui.name_next("size");
             Slider::new(&mut panel.grid_item_size, 48.0..=192.0)
                 .width(100.0)
+                .quiet()
                 .show(ui);
         }
     });
@@ -681,7 +681,10 @@ fn render_toolbar(
     let dim = ui.style().palette.text_secondary;
     let small = ui.style().fonts.small;
     let mono = crusty_gui::text::FontFamily::Mono;
-    let count_text = format!("{asset_count} assets");
+    let count_text = match asset_count {
+        1 => "1 asset".to_string(),
+        count => format!("{count} assets"),
+    };
     let sz = ui
         .painter()
         .measure_text_family(&count_text, small, None, mono);
@@ -708,14 +711,11 @@ fn crumb(ui: &mut Ui, id: Id, text: &str, path: &std::path::Path, selected: bool
     if let Some(node) = ui.record(id, WidgetKind::Button, text, rect) {
         node.checked = Some(selected);
     }
-    if selected {
-        ui.painter()
-            .rect_filled(rect, 3.0, style.palette.accent_soft);
-    } else if resp.hovered {
+    if resp.hovered && !selected {
         ui.painter().rect_filled(rect, 3.0, style.palette.hover);
     }
     let color = if selected {
-        style.palette.accent_text
+        style.palette.text
     } else {
         style.palette.text_secondary
     };
@@ -942,19 +942,6 @@ fn render_folder_node(
             n.checked = Some(is_selected)
         });
 
-        // Highlights hug the row content (chevron → label end) like the
-        // historical tree, not the full pane width.
-        let body_font = ui.style().fonts.body;
-        let name_w = ui.painter().measure_text(&node.name, body_font, None).x;
-        let hl_rect = Rect::from_min_max(
-            Pos2::new(left + indent, row_rect.min.y),
-            Pos2::new(
-                (left + indent + FOLDER_INDENT + 2.0 + 16.0 + 6.0 + name_w + 6.0)
-                    .min(row_rect.max.x),
-                row_rect.max.y,
-            ),
-        );
-
         let dragging_self = ui
             .ctx()
             .dnd
@@ -973,20 +960,19 @@ fn render_folder_node(
         if asset_hover || folder_hover {
             // Drop-into: 1px accent border, never repaint the row fill.
             ui.painter().rect_stroke(
-                hl_rect,
+                row_rect,
                 2.0,
                 style.metrics.border,
                 style.palette.accent_active,
             );
         } else if is_selected {
-            ui.painter()
-                .rect_filled(hl_rect, 2.0, style.palette.selection_fill);
+            ui.painter().selected_row(row_rect, 2.0, &style);
         } else if resp.hovered && !is_renaming {
-            ui.painter().rect_filled(hl_rect, 2.0, style.palette.hover);
+            ui.painter().rect_filled(row_rect, 2.0, style.palette.hover);
         }
         if dragging_self {
             ui.painter()
-                .rect_filled(hl_rect, 2.0, style.palette.window.with_alpha(0.55));
+                .rect_filled(row_rect, 2.0, style.palette.window.with_alpha(0.55));
         }
 
         // Chevron.
@@ -1428,7 +1414,7 @@ fn render_grid(
     // Square thumbnail well (mockup aspect-ratio:1) — square thumbnails
     // render undistorted.
     let thumb_h = card_w - 2.0;
-    let card_h = thumb_h + 2.0 + 32.0;
+    let card_h = thumb_h + 2.0 + 36.0;
     // Mockup grid rhythm: 14px outer padding, 10px tile gaps.
     let gap = 10.0;
     let inset = 14.0;
@@ -1493,11 +1479,11 @@ fn render_grid_card(
         n.checked = Some(is_selected)
     });
 
-    // Selection fills the card body + focus-ring border; the thumbnail well
-    // keeps its own bg so content never tints.
+    // Selection fills the card body and gets its line at the end; the
+    // thumbnail well keeps its own bg so content never tints.
     let style = ui.style();
     let (fill, border) = if is_selected {
-        (style.palette.selection_fill, style.palette.focus_ring)
+        (style.palette.selection_fill, style.palette.stroke_strong)
     } else if resp.hovered {
         (style.palette.elevated, style.palette.stroke_strong)
     } else {
@@ -1514,10 +1500,14 @@ fn render_grid_card(
     );
     ui.painter().rect_filled(thumb, 3.0, style.palette.window);
     if let Some(tex) = row.thumb {
+        let cut = match row.asset_type {
+            AssetType::Scene => scene_pictures::SQUARE_CUT,
+            _ => 0.0,
+        };
         ui.ctx_mut().paint.push(PaintCmd::Image {
             rect: thumb,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
+            uv_min: Pos2::new(cut, 0.0),
+            uv_max: Pos2::new(1.0 - cut, 1.0),
             tint: Color::WHITE,
             texture: tex,
         });
@@ -1588,7 +1578,8 @@ fn render_grid_card(
             None,
         );
         let type_text = row.asset_type.display_name().to_uppercase();
-        let type_col = if is_selected || resp.hovered {
+        // Beside the line of a selected card it would be one colour too many.
+        let type_col = if resp.hovered && !is_selected {
             type_color(row.asset_type)
         } else {
             style.palette.text_secondary
@@ -1608,6 +1599,10 @@ fn render_grid_card(
             None,
             crusty_gui::text::FontFamily::Mono,
         );
+    }
+
+    if is_selected {
+        selected_card_line(ui, card);
     }
 
     // Interactions.
@@ -1631,6 +1626,24 @@ fn render_grid_card(
         asset_context_menu(ui, panel, row, card);
     }
     ui.end_scope();
+}
+
+/// The line of a chosen card. One that the panel cuts off has it where it
+/// ends, on the fill that its caption would have been.
+fn selected_card_line(ui: &mut Ui, card: Rect) {
+    let style = ui.style();
+    let mut inside = card.shrink(style.metrics.border);
+    let end = ui.clip_rect().max.y - 1.0;
+    if inside.max.y > end {
+        if end - inside.min.y < 6.0 {
+            return;
+        }
+        inside.max.y = end;
+        let fill = Rect::from_min_max(Pos2::new(inside.min.x, end - 4.0), inside.max);
+        ui.painter()
+            .rect_filled(fill, 0.0, style.palette.selection_fill);
+    }
+    ui.painter().selection_line(inside, &style);
 }
 
 // ─── list view ──────────────────────────────────────────────────────────
@@ -1762,8 +1775,7 @@ fn render_list_row(
 
     let style = ui.style();
     if is_selected {
-        ui.painter()
-            .rect_filled(row_rect, 0.0, style.palette.selection_fill);
+        ui.painter().selected_row(row_rect, 0.0, &style);
     } else if resp.hovered && !is_renaming {
         ui.painter().rect_filled(row_rect, 0.0, style.palette.hover);
     }

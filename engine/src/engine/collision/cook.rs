@@ -78,15 +78,18 @@ struct SourceTri {
 ///
 /// `load_model` resolves a `MeshRenderer::mesh_path` to a loaded model
 /// (editor: model manager cache; CLI: filesystem/pak load). No file I/O
-/// happens here — callers write the returned bytes.
+/// happens here — callers write the returned bytes. `progress` is told how much
+/// is done, from 0 to 1.
 pub fn cook_scene(
     world: &World,
     scene_name: &str,
     manifest_cells: &[(uuid::Uuid, String)],
     load_model: &mut dyn FnMut(&str) -> Option<Arc<Model>>,
+    progress: &dyn Fn(f32),
 ) -> CookedScene {
     let mut warnings = Vec::new();
-    let mut tris = gather_mesh_triangles(world, manifest_cells, load_model, &mut warnings);
+    let mut tris =
+        gather_mesh_triangles(world, manifest_cells, load_model, progress, &mut warnings);
     tris.extend(gather_primitive_triangles(world, &mut warnings));
 
     let tris = subdivide_oversized(drop_degenerate(tris, &mut warnings), &mut warnings);
@@ -137,6 +140,7 @@ fn gather_mesh_triangles(
     world: &World,
     manifest_cells: &[(uuid::Uuid, String)],
     load_model: &mut dyn FnMut(&str) -> Option<Arc<Model>>,
+    progress: &dyn Fn(f32),
     warnings: &mut Vec<String>,
 ) -> Vec<SourceTri> {
     // (guid, mesh_path, world matrix). Entities and manifest cells merge into
@@ -169,7 +173,10 @@ fn gather_mesh_triangles(
     sources.sort_by_key(|(guid, _, _)| *guid.as_bytes());
 
     let mut out = Vec::new();
-    for (guid, mesh_path, m) in sources {
+    // Loading takes most of the time; the rest counts as one more mesh.
+    let steps = sources.len() + 1;
+    for (done, (guid, mesh_path, m)) in sources.into_iter().enumerate() {
+        progress(done as f32 / steps as f32);
         let geoms = if mesh_path.starts_with("__primitive__/") {
             let Some(geom) = primitive_collision_geometry(&mesh_path) else {
                 warnings.push(format!(
@@ -554,7 +561,7 @@ mod tests {
     fn cooks_fixed_cuboid_into_chunk() {
         let mut world = World::new();
         fixed_cuboid(&mut world, Vec3::new(10.0, 10.0, 0.0), 1.0);
-        let cooked = cook_scene(&world, "test", &[], &mut no_models);
+        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         assert_eq!(cooked.chunks.len(), 1);
         assert_eq!(cooked.chunks[0].0, IVec2::new(0, 0));
         let data = read_chunk(&cooked.chunks[0].1).unwrap();
@@ -575,7 +582,7 @@ mod tests {
             },
             StaticCollision,
         ));
-        let cooked = cook_scene(&world, "test", &[], &mut no_models);
+        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         assert!(cooked.warnings.is_empty(), "{:?}", cooked.warnings);
         assert_eq!(cooked.chunks.len(), 1);
         let data = read_chunk(&cooked.chunks[0].1).unwrap();
@@ -595,11 +602,11 @@ mod tests {
             },
             StaticCollision,
         ));
-        let via_entity = cook_scene(&world, "test", &[], &mut no_models);
+        let via_entity = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
 
         let empty = World::new();
         let cells = vec![(guid, "__primitive__/Cube".to_string())];
-        let via_manifest = cook_scene(&empty, "test", &cells, &mut no_models);
+        let via_manifest = cook_scene(&empty, "test", &cells, &mut no_models, &|_| {});
 
         assert!(!via_manifest.chunks.is_empty());
         assert_eq!(via_entity.chunks, via_manifest.chunks);
@@ -611,7 +618,7 @@ mod tests {
         let mut world = World::new();
         // Straddles the x = 64 chunk border.
         fixed_cuboid(&mut world, Vec3::new(CHUNK_SIZE, 10.0, 0.0), 1.0);
-        let cooked = cook_scene(&world, "test", &[], &mut no_models);
+        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         let coords: Vec<IVec2> = cooked.chunks.iter().map(|(c, _)| *c).collect();
         assert_eq!(coords, vec![IVec2::new(0, 0), IVec2::new(1, 0)]);
         // The -X face (x = 63) lies wholly in chunk (0,0), the +X face (x = 65)
@@ -637,7 +644,7 @@ mod tests {
             RigidBody::fixed(),
             Collider::cuboid(1.0, 1.0, 1.0).as_sensor(),
         ));
-        let cooked = cook_scene(&world, "test", &[], &mut no_models);
+        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         assert!(cooked.chunks.is_empty());
     }
 
@@ -651,8 +658,8 @@ mod tests {
             RigidBody::fixed(),
             Collider::capsule(1.0, 0.5),
         ));
-        let a = cook_scene(&world, "test", &[], &mut no_models);
-        let b = cook_scene(&world, "test", &[], &mut no_models);
+        let a = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
+        let b = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         assert_eq!(a.chunks, b.chunks);
         assert_eq!(a.manifest, b.manifest);
     }
@@ -663,7 +670,7 @@ mod tests {
         // single chunk holding a triangle bigger than the span limit.
         let mut world = World::new();
         fixed_cuboid(&mut world, Vec3::ZERO, 200.0);
-        let cooked = cook_scene(&world, "test", &[], &mut no_models);
+        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         assert!(cooked.warnings.iter().any(|w| w.contains("subdivided")));
         for (coord, bytes) in &cooked.chunks {
             let data = read_chunk(bytes).unwrap();

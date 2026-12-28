@@ -220,6 +220,9 @@ pub struct BuildDialog {
     copy_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
     /// Why this run may not build, when it may not.
     forbidden: Option<&'static str>,
+    /// The work that has to finish before a build can start, or go on to pack
+    /// the files. Set every frame by the editor.
+    pub wait_for: Option<String>,
 }
 
 impl Default for BuildDialog {
@@ -238,6 +241,7 @@ impl BuildDialog {
             build_thread: None,
             copy_thread: None,
             forbidden: None,
+            wait_for: None,
         }
     }
 
@@ -259,9 +263,9 @@ impl BuildDialog {
             }
         }
 
-        // Check build thread
+        // Check build thread. What it goes on with packs the project's files.
         if let Some(handle) = &self.build_thread {
-            if handle.is_finished() {
+            if handle.is_finished() && self.wait_for.is_none() {
                 let handle = self.build_thread.take().expect("checked is_finished");
                 match handle.join() {
                     Ok(Ok(binary_size)) if self.settings.target == BuildTarget::MpServer => {
@@ -318,18 +322,40 @@ impl BuildDialog {
         messages
     }
 
+    /// Whether it reads the project's files right now.
+    pub fn is_copying(&self) -> bool {
+        self.state == BuildState::CopyingContent
+    }
+
+    /// What the running build does and for how long.
+    pub fn running(&self) -> Option<String> {
+        let what = match self.state {
+            BuildState::Building if self.settings.target == BuildTarget::MpServer => {
+                "Publishing the server module"
+            }
+            BuildState::Building => "Building the game",
+            BuildState::CopyingContent => "Copying the game's files",
+            _ => return None,
+        };
+        let since = self.start_time.map(crate::engine::utils::clock::elapsed);
+        let seconds = since.unwrap_or_default().as_secs();
+        Some(format!("{what} {}:{:02}", seconds / 60, seconds % 60))
+    }
+
     pub fn start_build(&mut self) {
         if self.state == BuildState::Building || self.state == BuildState::CopyingContent {
             return;
         }
 
-        if let Some(reason) = self.forbidden {
+        let busy = self
+            .wait_for
+            .as_ref()
+            .map(|work| format!("Wait until this is done: {work}"));
+        if let Some(error) = self.forbidden.map(str::to_string).or(busy) {
             if let Ok(mut log) = self.build_log.lock() {
-                log.push(format!("ERROR: {reason}"));
+                log.push(format!("ERROR: {error}"));
             }
-            self.state = BuildState::Failed {
-                error: reason.to_string(),
-            };
+            self.state = BuildState::Failed { error };
             return;
         }
 
@@ -698,6 +724,16 @@ mod tests {
             log.iter().any(|l| l.contains("Save project settings")),
             "the reason has to reach the build log: {log:?}"
         );
+    }
+
+    /// It would pack a file that is still being written.
+    #[test]
+    fn a_build_waits_for_background_work() {
+        let mut dialog = BuildDialog::new();
+        dialog.wait_for = Some("Importing tree.fbx".to_string());
+        dialog.start_build();
+        let error = "Wait until this is done: Importing tree.fbx".to_string();
+        assert_eq!(dialog.state, BuildState::Failed { error });
     }
 
     #[test]

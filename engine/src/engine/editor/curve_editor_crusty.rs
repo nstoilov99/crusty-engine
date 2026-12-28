@@ -210,7 +210,7 @@ fn pill(
     let pad = st.spacing.padding;
     let mut p = ui.painter();
     if on {
-        p.rect_filled(rect, st.rounding.small, st.palette.accent_soft);
+        p.selected_segment(rect, st.rounding.small, &st);
     } else if resp.hovered {
         p.rect_filled(rect, st.rounding.small, st.palette.hover);
     }
@@ -218,15 +218,9 @@ fn pill(
         rect,
         st.rounding.small,
         st.metrics.border,
-        if on {
-            st.palette.accent_active
-        } else {
-            st.palette.stroke
-        },
+        st.palette.stroke,
     );
-    let color = if on {
-        st.palette.accent_active
-    } else if resp.hovered {
+    let color = if on || resp.hovered {
         st.palette.text
     } else {
         st.palette.text_secondary
@@ -614,7 +608,7 @@ fn sidebar(ui: &mut Ui, rect: Rect, s: f32, panel_id: Id, state: &mut CurveEdito
                         {
                             let mut p = ui.painter();
                             if sel {
-                                p.rect_filled(row, st.rounding.small, st.palette.selection_fill);
+                                p.selected_row(row, st.rounding.small, &st);
                             } else if resp.hovered {
                                 p.rect_filled(row, st.rounding.small, st.palette.hover);
                             }
