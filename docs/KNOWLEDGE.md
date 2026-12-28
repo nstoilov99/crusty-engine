@@ -241,7 +241,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   camera moves. Two images compare only when their offset is a whole number of texels
   along all three axes of the light. By default a texel is three of the cascade
   before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
-  1 mm along the light, a twentieth of the smallest texel, and closer across it.
+  0.1 mm along each of them. It needs another offset when the scene's sun moves:
+  with the one for the old sun, twice as many pixels differ.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its

@@ -1541,21 +1541,6 @@ fn render_grid_card(
     ui.painter()
         .rect_filled(edge, 0.0, type_color(row.asset_type));
 
-    if is_selected {
-        let mut inside = card.shrink(style.metrics.border);
-        let end = ui.clip_rect().max.y - 1.0;
-        if inside.max.y > end {
-            // The panel cuts the card off: the line goes where it ends, on
-            // the fill that the caption would have been.
-            inside.max.y = end;
-            let mut fill = inside;
-            fill.min.y = end - 4.0;
-            ui.painter()
-                .rect_filled(fill, 0.0, style.palette.selection_fill);
-        }
-        ui.painter().selection_line(inside, &style);
-    }
-
     // Label frame: name + mono type line (or the rename editor).
     let label_rect = Rect::from_min_max(
         Pos2::new(card.min.x + 6.0, edge.max.y + 4.0),
@@ -1616,6 +1601,10 @@ fn render_grid_card(
         );
     }
 
+    if is_selected {
+        selected_card_line(ui, card);
+    }
+
     // Interactions.
     if !is_renaming {
         if resp.clicked {
@@ -1637,6 +1626,24 @@ fn render_grid_card(
         asset_context_menu(ui, panel, row, card);
     }
     ui.end_scope();
+}
+
+/// The line of a chosen card. One that the panel cuts off has it where it
+/// ends, on the fill that its caption would have been.
+fn selected_card_line(ui: &mut Ui, card: Rect) {
+    let style = ui.style();
+    let mut inside = card.shrink(style.metrics.border);
+    let end = ui.clip_rect().max.y - 1.0;
+    if inside.max.y > end {
+        if end - inside.min.y < 6.0 {
+            return;
+        }
+        inside.max.y = end;
+        let fill = Rect::from_min_max(Pos2::new(inside.min.x, end - 4.0), inside.max);
+        ui.painter()
+            .rect_filled(fill, 0.0, style.palette.selection_fill);
+    }
+    ui.painter().selection_line(inside, &style);
 }
 
 // ─── list view ──────────────────────────────────────────────────────────

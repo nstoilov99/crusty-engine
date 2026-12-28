@@ -1187,13 +1187,16 @@ mod editor {
              (frame: 16, do: Tap(key: Escape)),
              (frame: 17, do: MoveTo(Widget(\"dock/hierarchy/entities/Block 11\"))),
              (frame: 18, do: Scroll(-20)),
-             (frame: 20, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
-             (frame: 24, do: AssertNamed),
-             (frame: 24, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
-             (frame: 27, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
-             (frame: 32, do: AssertNamed),",
+             // A Sky decides where the sun is, so without it.
+             (frame: 20, do: Click(widget: \"dock/hierarchy/entities/Sky\")),
+             (frame: 24, do: Tap(key: Delete)),
+             (frame: 29, do: Click(widget: \"dock/hierarchy/entities/Sun\")),
+             (frame: 33, do: AssertNamed),
+             (frame: 33, do: AssertWidget(widget: \"dock/inspector/Directional Light/Direction/y\")),
+             (frame: 36, do: Click(widget: \"dock/hierarchy/entities/Camera\")),
+             (frame: 41, do: AssertNamed),",
         );
-        let mut frame = 33;
+        let mut frame = 42;
         add_all(
             &mut steps,
             &mut frame,

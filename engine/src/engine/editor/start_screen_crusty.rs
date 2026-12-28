@@ -199,7 +199,7 @@ fn card_size(width: f32, columns: usize, square: bool) -> Vec2 {
 fn picture_height(width: f32, square: bool) -> f32 {
     match square {
         true => width,
-        false => width * 9.0 / 16.0,
+        false => (width * 9.0 / 16.0).round(),
     }
 }
 
