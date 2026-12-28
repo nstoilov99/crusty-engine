@@ -6,8 +6,8 @@
 
 mod common;
 
-use common::project::{project, run};
-use common::vulkan_support;
+use common::project::{editor_on, project, run};
+use common::{scratch, stderr, vulkan_support};
 
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
 const CLICK_THE_DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
@@ -509,4 +509,42 @@ fn f11_resumes_the_graph_it_is_pressed_on_and_is_full_size_elsewhere() {
     ]
     .map(on_graph);
     run(&dir, &steps.each_ref().map(String::as_str));
+}
+
+/// Flying away while ejected leaves the streamed world where the player is.
+#[test]
+fn the_world_stays_with_the_game_while_the_editor_flies() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let zone = |current: u32| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Zones", text: "4 (current: {current})")"#)
+    };
+    let fly = [
+        r#"MoveTo(At(640, 300))"#,
+        "MouseDown(Right)",
+        // Ten times as fast.
+        "Scroll(100)",
+        r#"KeyDown(KeyW)"#,
+        r#"MoveTo(At(640, 300))"#,
+        r#"MoveTo(At(640, 300))"#,
+        r#"KeyUp(KeyW)"#,
+        "MouseUp(Right)",
+    ];
+    let show = r#"Click(widget: "dock/hierarchy/world")"#;
+    let (here, there) = (zone(2), zone(3));
+    let ejected = [
+        &[r#"Tap(key: F5)"#, r#"Tap(key: F8)"#, show, &here][..],
+        &fly,
+        &[&here],
+    ]
+    .concat();
+    // The same flight in edit mode does take the world with it.
+    let editing = [&[show, &here][..], &fly, &[&there]].concat();
+    for steps in [editing, ejected] {
+        let dir = scratch("eject-streaming");
+        let output = editor_on("scenes/greybox.scene", &dir, &steps).output();
+        let output = output.expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
 }

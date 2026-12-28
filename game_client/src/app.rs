@@ -7194,13 +7194,18 @@ impl App {
         result
     }
 
-    /// Per-frame world streaming around the editor camera.
+    /// Per-frame world streaming around the camera.
     /// Inert for scenes without a world manifest.
     fn update_world_streaming(&mut self) {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        let center = self.editor.viewport.camera.position;
+        // Ejected, the ground stays under the player, wherever the editor flies.
+        let game = self.editor.play.ejected.then(|| self.game_camera());
+        let center = match game.flatten() {
+            Some((_, place)) => place.w_axis.truncate(),
+            None => self.editor.viewport.camera.position,
+        };
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
         if let Some(event) = output.zone_changed {
@@ -8307,20 +8312,23 @@ impl App {
             .unwrap_or(PlayMode::Edit)
     }
 
+    /// The game's active camera and where it is in the world.
+    fn game_camera(&self) -> Option<(hecs::Entity, glam::Mat4)> {
+        let world = &self.core.game_world;
+        let entity = rust_engine::engine::camera::active_camera(world.hecs())?;
+        let cache = world
+            .resource::<TransformCache>()
+            .expect("TransformCache resource missing");
+        Some((entity, cache.get_world(entity)))
+    }
+
     /// Syncs the editor camera from the first active ECS Camera entity,
     /// matching the standalone build's behavior exactly, and returns that entity.
     fn sync_camera_from_ecs(&mut self) -> Option<hecs::Entity> {
         let (vp_w, vp_h) = self.editor.viewport.size;
+        let (entity, world_mat) = self.game_camera()?;
         let world = self.core.game_world.hecs();
-        let cache = self
-            .core
-            .game_world
-            .resource::<TransformCache>()
-            .expect("TransformCache resource missing");
-
-        let entity = rust_engine::engine::camera::active_camera(world)?;
         let camera = world.get::<&Camera>(entity).ok()?;
-        let world_mat = cache.get_world(entity);
 
         let pos = world_mat.w_axis.truncate();
         let forward = world_mat.x_axis.truncate();
