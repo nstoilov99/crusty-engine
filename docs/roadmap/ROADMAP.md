@@ -730,8 +730,8 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 - Accounts by decision 6. Connecting makes none, for a client or a database. Until M17.4 a
   reducer for tests makes a player in any zone, with numbers of that zone's own, and
   the offline players that `server-gate` makes get such numbers too.
-- The client keeps one login for each server and world, not for each module name. Everything
-  keyed by `entity_id` gets the zone too.
+- The client keeps one login for each server and world, not for each module name. `NetId` in
+  `game_shared`, which has the zone, is the key wherever `entity_id` is one now.
 - Spawn points by decision 8. NPCs start around the spawn point of their zone, at
   least 12 m from a border, and stay in it.
 
@@ -798,7 +798,8 @@ two sides, by script.
 - `transit` and `moved_to` are public, and a client subscribes to its own rows, as with
   `own_player`. So the transfer id is no secret, and knowing it allows nothing.
 - `take_over` needs the transfer id and the `epoch`, and works once, only for the login that the
-  transfer is for. Whoever logged in since then keeps the player.
+  transfer is for. One that comes before the player is there changes nothing. Whoever logged in
+  since then keeps the player.
 - The wall of decision 3 in the shared movement code, on the server.
 - The limit of players in a zone is a setting, 250 by default. A login or a handoff to a full zone
   is refused; a rollback never is. Whoever lost the connection less than a minute ago keeps their
@@ -814,9 +815,10 @@ two sides, by script.
 
 **Acceptance:**
 - Live tests: cross and come back with every field compared; A to B to A, also while A has not yet
-  got its result; a login with an old memory of where the player was, and one in the zone they were handed to; the corner; a full zone; a
-  client that leaves in transit; two logins at once, through two zones, make one player; a second
-  login during a handoff.
+  got its result; a login with an old memory of where the player was, and one in the zone they
+  were handed to; the corner; a full zone; a client that leaves in transit, and one that cannot
+  connect to the neighbour; two logins at once, through two zones, make one player; a second login
+  during a handoff.
 - Live test of a result reducer that fails, after an admission and after a refusal: decision 2
   ends both rightly.
 - **Faults with 50 handoffs under way:** the old zone published anew, the new zone published anew,

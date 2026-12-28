@@ -1766,8 +1766,8 @@ Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent
 - A module can call a copy of itself: tried with one module in two databases.
 - One login is the same identity in every database of a server. The receiver of a call
   sees the calling database's identity as the sender. Anybody may call the same reducer.
-- `client_connected` also runs for a database that calls. Ours would make it an account.
-  If it refuses, the call is tried again for ever.
+- `client_connected` also runs for a database that calls, with that database as the sender. It must
+  not make an account for it, and must not refuse it: then the call is tried again for ever.
 
 ## Performance Gotchas
 
