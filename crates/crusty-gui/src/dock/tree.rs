@@ -117,6 +117,14 @@ impl DockNode {
         }
     }
 
+    /// True if `a` and `b` are tabs of one leaf.
+    pub fn share_leaf(&self, a: &str, b: &str) -> bool {
+        match self {
+            DockNode::Leaf(_) => self.contains_tab(a) && self.contains_tab(b),
+            DockNode::Split(split) => split.first.share_leaf(a, b) || split.second.share_leaf(a, b),
+        }
+    }
+
     /// Re-open a previously-closed panel by adding it as the active tab of the
     /// least-crowded leaf (fewest tabs), so reopened panels spread out instead
     /// of piling into one narrow column. No-op if it's already present. If the

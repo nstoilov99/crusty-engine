@@ -2,29 +2,14 @@
   {
     "frame": 11,
     "counters": {
-      "draw_calls": 5,
+      "draw_calls": 2,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 137981075,
+      "gpu_memory_bytes": 89236599,
       "has_last_frame": 1,
       "material_changes": 1,
-      "shadow_indirect_draws": [
-        1,
-        1,
-        1,
-        1
-      ],
-      "shadow_instances": [
-        2,
-        2,
-        2,
-        2
-      ],
-      "shadow_triangles": [
-        24,
-        24,
-        24,
-        24
-      ],
+      "shadow_indirect_draws": 1,
+      "shadow_instances": 2,
+      "shadow_triangles": 24,
       "triangles": 24,
       "visible_entities": 2,
       "visible_fingerprint": 6760386884218078822

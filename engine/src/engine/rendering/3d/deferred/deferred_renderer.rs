@@ -54,6 +54,7 @@ use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreate
 use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
+use vulkano::pipeline::graphics::rasterization::PolygonMode;
 use vulkano::pipeline::PipelineBindPoint;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
@@ -371,7 +372,7 @@ impl DeferredRenderer {
         height: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let gbuffer = GBuffer::new(device.clone(), allocator.clone(), width, height)?;
-        let (geometry_pass, geometry_pipeline) =
+        let (geometry_pass, geometry_pipelines) =
             GeometryPass::new(device.clone(), gbuffer.render_pass.clone())?;
 
         let hdr_render_pass = vulkano::single_pass_renderpass!(
@@ -559,15 +560,33 @@ impl DeferredRenderer {
         // --- Pipeline Registry ---
         let mut pipeline_registry = PipelineRegistry::new();
 
-        {
+        let geometry = [
+            (
+                PipelineId::Geometry,
+                Some(geometry_pipelines.filled),
+                "deferred/gbuffer.frag",
+                PolygonMode::Fill,
+            ),
+            (
+                PipelineId::GeometryWireframe,
+                geometry_pipelines.wireframe,
+                "deferred/wireframe.frag",
+                PolygonMode::Line,
+            ),
+        ];
+        #[cfg_attr(not(feature = "editor"), allow(unused_variables))]
+        for (id, pipeline, fragment, polygon_mode) in geometry {
+            let Some(pipeline) = pipeline else {
+                continue;
+            };
             #[cfg(feature = "editor")]
             let (gbuffer_rp, layout) = (gbuffer.render_pass.clone(), geometry_pass.layout());
 
             pipeline_registry.register(
-                PipelineId::Geometry,
-                geometry_pipeline,
+                id,
+                pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new("deferred/gbuffer.vert", "deferred/gbuffer.frag"),
+                ShaderSources::new("deferred/gbuffer.vert", fragment),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
@@ -576,6 +595,7 @@ impl DeferredRenderer {
                         layout.clone(),
                         vs,
                         fs,
+                        polygon_mode,
                     )
                     .map_err(|e| PipelineError::Vulkan(e.to_string()))
                 }),
@@ -947,6 +967,7 @@ impl DeferredRenderer {
         materials: &MaterialTable,
         light: &SceneLight,
         target: RenderTarget,
+        wireframe: bool,
         grid_visible: bool,
         camera: &CameraView,
         debug_draw: &DebugDrawData,
@@ -1115,6 +1136,7 @@ impl DeferredRenderer {
                         draws_ref,
                         materials,
                         geometry_set_ref,
+                        wireframe,
                         counters_ref,
                     )
                 },
@@ -1450,9 +1472,14 @@ impl DeferredRenderer {
         draws: &IndirectDraws,
         materials: &MaterialTable,
         skin_set: &Arc<DescriptorSet>,
+        wireframe: bool,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("geometry_pass");
+
+        let pipeline = self
+            .geometry_pass
+            .pipeline(&self.pipeline_registry, wireframe);
 
         let gbuffer_extent = self.gbuffer.framebuffer.extent();
         let viewport = vulkano::pipeline::graphics::viewport::Viewport {
@@ -1483,7 +1510,7 @@ impl DeferredRenderer {
                     ..Default::default()
                 },
             )?
-            .bind_pipeline_graphics(self.geometry_pass.pipeline(&self.pipeline_registry))?
+            .bind_pipeline_graphics(pipeline)?
             .set_viewport(0, smallvec![viewport])?
             .set_scissor(0, smallvec![scissor])?;
 
@@ -2520,6 +2547,7 @@ mod tests {
                         image: self.target.clone(),
                     },
                     false,
+                    false,
                     camera,
                     &DebugDrawData::empty(),
                     &self.settings,
@@ -2728,6 +2756,13 @@ mod tests {
         }
     }
 
+    /// The most pixels that anything moved, right or down. A NaN or an infinity in the
+    /// target is 65536 and more here, as `Stage::velocity` decodes it.
+    fn longest(velocity: &[Vec2]) -> f32 {
+        let along = velocity.iter().map(|v| v.abs().max_element());
+        along.fold(0.0, f32::max)
+    }
+
     #[test]
     fn a_point_behind_or_at_the_last_camera_has_a_velocity_that_can_be_used() {
         let Some(mut stage) = Stage::new() else {
@@ -2752,7 +2787,7 @@ mod tests {
 
         let mut away = front();
         away.target = away.position - Vec3::X;
-        assert!(velocity_after(away).iter().all(|v| *v == Vec2::ZERO));
+        assert_eq!(longest(&velocity_after(away)), 0.0);
 
         // The front of the cube was half a millimetre before the camera and 5 m
         // to its side: millions of pixels, more than a half float holds.
@@ -2760,8 +2795,7 @@ mod tests {
         close.position = PLACE + Vec3::new(-0.5005, 5.0, 0.0);
         close.target = close.position + Vec3::X;
         let velocity = velocity_after(close);
-        let longest = velocity.iter().map(|v| v.abs().max_element());
-        assert_eq!(longest.fold(0.0, f32::max), 65504.0);
+        assert_eq!(longest(&velocity), 65504.0);
     }
 
     /// Each time something moves, so a velocity would show.
@@ -2787,9 +2821,12 @@ mod tests {
             assert!(stage.depth().iter().any(|depth| *depth != 0.0), "drawn");
             // By pixel: which moved, and that the frame says so.
             let velocity = stage.velocity();
-            let any = velocity.iter().any(|v| *v != Vec2::ZERO);
             let has_last = stage.renderer.render_counters().has_last_frame;
-            assert!(has_last == 1 || !any);
+            assert!(
+                has_last == 1 || longest(&velocity) == 0.0,
+                "{}",
+                longest(&velocity)
+            );
             // Of the rows of the picture, the ones in which something moves.
             let rows = velocity.chunks(SIZE[0] as usize);
             let moving = rows.map(|row| row.iter().any(|v| *v != Vec2::ZERO));
@@ -2872,7 +2909,7 @@ mod tests {
             camera.jitter = Vec2::new(x as f32, y as f32);
             stage.draw(&camera, &things);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
-            assert!(stage.velocity().iter().all(|v| *v == Vec2::ZERO));
+            assert_eq!(longest(&stage.velocity()), 0.0);
             let picture = stage.picture();
             // All but the border.
             let shown = (y..height).flat_map(|row| (x..width).map(move |column| (row, column)));
