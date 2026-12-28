@@ -1220,8 +1220,7 @@ impl DeferredRenderer {
                     move |ctx| {
                         ctx.mark_write(light_clusters_res);
                         let set = this.light_cluster_frame_sets[slot].clone();
-                        this.light_cluster_pass
-                            .record(ctx.builder, set, camera.view)
+                        this.light_cluster_pass.record(ctx.builder, set, camera)
                     },
                 );
             }
@@ -2396,8 +2395,8 @@ mod tests {
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
+    use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
-    use crate::engine::rendering::render_thread::read_back;
     use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, Instance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{

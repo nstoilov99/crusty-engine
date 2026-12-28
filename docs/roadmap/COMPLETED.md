@@ -4964,7 +4964,7 @@ bytes more: the buffers for the lights.
 **What changed**
 
 - **The view is cut into clusters:** 16×9 tiles, and 24 slices along the depth. The first
-  slice ends at 1 m, each next one is 1.35 times as deep, and the last has no end.
+  slice ends at 1 m, each next one is 1.35 times as deep, and the last ends at the far plane.
 - **A compute pass writes which lights reach each cluster,** and a pixel goes through those
   of its own. A frame without point or spot lights has no such pass.
 - **`--every-light`** draws with the loop of M15.3, to compare with.

@@ -61,8 +61,12 @@ impl FrameUniforms {
 /// render thread gets them.
 pub const FRAME_SLOTS: usize = PALETTE_RING_REGIONS;
 
-/// What the passes share in a frame, one of each for each slot. In a pass's set the
-/// uniforms are binding 0, the lights 1 and their clusters 2.
+/// The uniforms are binding 0 of their set; the lights and their clusters, where a pass
+/// has them, are these (`local_lights.glsl` defines the same names).
+pub const LOCAL_LIGHTS_BINDING: u32 = 1;
+pub const LIGHT_CLUSTERS_BINDING: u32 = 2;
+
+/// What the passes share in a frame, one of each for each slot.
 pub struct FrameUniformRing {
     buffers: Vec<Subbuffer<FrameUniforms>>,
     /// The point and spot lights.
@@ -171,8 +175,8 @@ impl FrameUniformRing {
         let set = |slot: usize| {
             let writes = [
                 WriteDescriptorSet::buffer(0, self.buffers[slot].clone()),
-                WriteDescriptorSet::buffer(1, self.local_lights[slot].clone()),
-                WriteDescriptorSet::buffer(2, self.clusters[slot].clone()),
+                WriteDescriptorSet::buffer(LOCAL_LIGHTS_BINDING, self.local_lights[slot].clone()),
+                WriteDescriptorSet::buffer(LIGHT_CLUSTERS_BINDING, self.clusters[slot].clone()),
             ];
             let used =
                 |write: &WriteDescriptorSet| layout.bindings().contains_key(&write.binding());

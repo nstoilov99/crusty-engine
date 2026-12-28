@@ -13,6 +13,7 @@ layout(local_size_x = 64) in;
 
 layout(push_constant) uniform ClusterParams {
     mat4 view; // the camera's rotation
+    float far; // the camera's far plane: nothing drawn is beyond it
 } params;
 
 // How much of its distance from the camera a pixel's place may be off, by rounding here
@@ -34,10 +35,8 @@ void main() {
     uint cluster = gl_GlobalInvocationID.x;
     uvec3 at = uvec3(cluster, cluster / CLUSTERS.x, cluster / (CLUSTERS.x * CLUSTERS.y)) % CLUSTERS;
     float near = at.z == 0 ? 0.0 : slice_start(at.z);
-    // The last slice has all that is left. Depth 0 is the camera's far plane.
-    float far = at.z == CLUSTERS.z - 1
-        ? max(distance_ahead(vec2(0.5), 0.0) * 1.001, near)
-        : slice_start(at.z + 1);
+    // A far plane before the last slice leaves it empty; the box must still be a box.
+    float far = at.z == CLUSTERS.z - 1 ? max(params.far, near) : slice_start(at.z + 1);
     vec2 a = ray(vec2(at.xy) / vec2(CLUSTERS.xy));
     vec2 b = ray(vec2(at.xy + 1) / vec2(CLUSTERS.xy));
     vec2 low = min(a, b);

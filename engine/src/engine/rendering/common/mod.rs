@@ -1,6 +1,7 @@
 pub mod framebuffer;
 pub mod gpu_context;
 pub mod gpu_memory;
+pub mod readback;
 pub mod render_pass;
 pub mod renderer;
 pub mod scene_depth;
