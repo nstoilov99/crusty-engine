@@ -122,12 +122,15 @@ pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
+pub mod recent_scenes;
 pub mod relaunch;
 pub mod scene_tab;
 pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]
 pub mod settings_crusty;
+#[cfg(feature = "editor")]
+pub mod start_screen_crusty;
 #[cfg(feature = "editor")]
 pub mod status_bar_crusty;
 #[cfg(feature = "editor")]

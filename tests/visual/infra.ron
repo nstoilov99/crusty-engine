@@ -189,6 +189,15 @@
         replay: "tests/visual/replays/status_bar.replay.ron",
         size: (1280, 720),
     ),
+    // The start screen, after opening a scene from the list of scenes.
+    (
+        name: "start_screen",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 60,
+        replay: "tests/visual/replays/start_screen.replay.ron",
+        size: (1280, 720),
+    ),
     // The View menu, wireframe, collision, the compass and full size.
     (
         name: "viewport_view",

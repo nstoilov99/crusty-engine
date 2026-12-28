@@ -2,8 +2,8 @@
 
 Which existing editor each surface of this editor follows, and the one
 pattern to copy from it. Unreal is the default reference. Godot is the
-reference for scene composition and in-editor documentation, and Unity for
-the game UI designer and the command palette.
+reference for scene composition and in-editor documentation, Unity for the
+game UI designer and the command palette, and Blender for the start screen.
 
 Read this before designing or changing an editor surface. Visual style
 (tokens, states, spacing) is a separate matter: see
@@ -20,6 +20,7 @@ Read this before designing or changing an editor surface. Visual style
 | Outliner (Hierarchy) | Unreal | Filterable tree with folders, visibility and lock columns, prefab-instance badges |
 | Viewport and gizmos | Unreal | W / E / R modes, world/local toggle, a snapping bar inside the viewport, right-mouse fly; the tools float on the picture instead of taking a strip above it; the compass is clicked as in Unity |
 | Document tabs | Unreal | One row across the window, over everything that belongs to the open document; side panels keep their own tab bars |
+| Start screen | Blender | A panel over the open editor at start-up, with new, open, recent and samples; Escape and every choice close it |
 | Main toolbar | Unreal | One strip for the whole editor: Add on the left, then the play controls; an added entity lands where the camera looks and is selected |
 | Play controls | Unreal | One joined group of icons, names and keys in the tooltips, a play-mode dropdown at its end, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
 | Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property |
@@ -62,6 +63,7 @@ when you start work on a surface.
 | Content browser | Folder tree, thumbnails and a type filter exist | M18 |
 | Outliner | Not checked | M18 |
 | Viewport and gizmos | Tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18 |
+| Start screen | New, Open Scene, project settings, the last six scenes and three samples; also under Help. Scenes have no pictures | none |
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
 | Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | M18 |
 | Prefab composition | Basic prefabs; an instance keeps no link to its source | M18 |

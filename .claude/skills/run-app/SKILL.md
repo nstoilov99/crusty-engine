@@ -52,6 +52,8 @@ real screen.
 No logger is installed: only `println!` output and panics reach the log. A
 windowed run without `--smoke` never ends by itself and rewrites
 `editor_layout_crusty.ron` and `window_config.ron`; do not commit that churn.
+The editor starts with its start screen on top: Escape closes it, and
+`(show_start_screen: false)` in `editor_prefs.ron` keeps it away.
 
 ## Screenshots (Windows)
 

@@ -210,7 +210,7 @@ pub struct SettingsState {
 
     pub project: ProjectConfig,
     pub project_saved: ProjectConfig,
-    project_open: bool,
+    pub project_open: bool,
     project_search: String,
     /// Selected Project Settings category.
     project_cat: usize,
@@ -361,9 +361,16 @@ impl SettingsState {
         }
         if let Some(t) = self.prefs_dirty_at {
             if crate::engine::utils::clock::elapsed(t).as_millis() >= 500 {
-                let _ = self.prefs.save();
-                self.prefs_dirty_at = None;
+                self.save_prefs();
             }
+        }
+    }
+
+    /// Write the preferences if they changed since they were last written.
+    /// For the autosave, and for the exit, which does not wait for it.
+    pub fn save_prefs(&mut self) {
+        if self.prefs_dirty_at.take().is_some() {
+            let _ = self.prefs.save();
         }
     }
 
@@ -2290,7 +2297,7 @@ fn draw_prefs_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
         .show(ui)
         .clicked
     {
-        state.prefs = EditorPrefs::default();
+        state.prefs.reset();
         state.vsync = VSyncMode::default();
     }
     let (text, color) = if state.restart_pending {
