@@ -6849,6 +6849,18 @@ struct Question<'a> {
 /// meanwhile. `Some(true)` to go on; `Some(false)` when it was called off: by
 /// its button, with Escape, or by a press elsewhere.
 fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
+    let under = ui.area();
+    let answer = ask_body(ui, rect, modal, question);
+    ui.set_area(under);
+    if answer.is_some() {
+        ui.ctx_mut().modal_dismiss(modal);
+        // The buttons are gone, and the keys are the canvas's again.
+        ui.ctx_mut().clear_focus();
+    }
+    answer
+}
+
+fn ask_body(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
     if ui.ctx().modal_dismissed(modal).is_some() {
         return Some(false);
     }
@@ -6869,7 +6881,6 @@ fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> 
         ),
     );
     ui.ctx_mut().modal_push(modal, rect);
-    let under = ui.area();
     // A dialog, to the host too: no shortcut of the editor acts behind it.
     own_pointer_at(ui, modal, rect, Order::Modal);
     {
@@ -6927,10 +6938,6 @@ fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> 
             }
         },
     );
-    ui.set_area(under);
-    if answer.is_some() {
-        ui.ctx_mut().modal_dismiss(modal);
-    }
     answer
 }
 

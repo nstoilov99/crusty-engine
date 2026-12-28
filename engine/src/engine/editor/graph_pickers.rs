@@ -3,9 +3,7 @@
 //! disk stays the plain text it always was.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -34,8 +32,6 @@ const LIST_H: f32 = 280.0;
 /// must not run out of the list.
 const INDENT: f32 = 10.0;
 const MAX_INDENTS: usize = 8;
-/// How often the files that were read are looked at for a newer version.
-const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// What the project offers a node, put on the state by the host every frame.
 #[derive(Debug, Default, PartialEq)]
@@ -79,24 +75,15 @@ pub struct GraphLists {
     listed: Option<u64>,
     /// Per open animation graph: its revision, and its bones then.
     graphs: HashMap<String, (u64, Arc<Vec<GraphBone>>)>,
-    /// The bones of every `.mesh` and `.anim` read so far; none for a file
-    /// without, or one that could not be read.
-    read: HashMap<String, FileBones>,
-    rewritten: Vec<String>,
-    looked: Option<Instant>,
-}
-
-/// What was in a file, and when that was written.
-struct FileBones {
-    written: Option<SystemTime>,
-    bones: Arc<Vec<GraphBone>>,
+    /// The bones of every `.mesh` and `.anim` read so far. Read once, as all
+    /// that shows them does; a file that could not be read is not in here.
+    read: HashMap<String, Arc<Vec<GraphBone>>>,
 }
 
 /// Where the lists get what is in the files: the disk, or a test.
 struct Source<'a> {
     assets: &'a dyn AnimAssetLoader,
     graphs: &'a dyn AnimGraphLoader,
-    written: &'a dyn Fn(&str) -> Option<SystemTime>,
 }
 
 impl GraphLists {
@@ -115,30 +102,17 @@ impl GraphLists {
         if assets_changed || self.library.icons.len() != icons.len() {
             self.list(icons, registry);
         }
-        let root = Path::new("content");
         let disk = DiskAnimAssets {
-            content_root: root.into(),
+            content_root: "content".into(),
         };
         let source = Source {
             assets: &disk,
             graphs: &disk,
-            written: &|file| root.join(file).metadata().ok()?.modified().ok(),
         };
-        // A file that is written again tells nobody.
-        if self.looked.is_none_or(|at| at.elapsed() > LOOK_AGAIN) {
-            self.looked = Some(Instant::now());
-            self.forget_rewritten(&source);
-        }
         self.graphs.retain(|path, _| graphs.contains_key(path));
         for state in graphs.values_mut() {
             self.give_to(state, &source);
         }
-    }
-
-    /// The files the lists are made of that were written again since the last
-    /// call. For the host, which has the same files on the GPU and on screen.
-    pub fn take_rewritten(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.rewritten)
     }
 
     /// Find the skeletons again: a graph or a blend space, which another graph
@@ -169,16 +143,6 @@ impl GraphLists {
         self.meshes = meshes;
         self.listed = Some(registry.revision());
         self.graphs.clear();
-    }
-
-    fn forget_rewritten(&mut self, source: &Source) {
-        let is_old = |file: &String, seen: &mut FileBones| (source.written)(file) != seen.written;
-        let old = self.read.extract_if(is_old).map(|(file, _)| file);
-        let before = self.rewritten.len();
-        self.rewritten.extend(old);
-        if self.rewritten.len() != before {
-            self.graphs.clear();
-        }
     }
 
     fn give_to(&mut self, state: &mut GraphEditorState, source: &Source) {
@@ -228,33 +192,29 @@ impl GraphLists {
 
     fn bones_in(&mut self, file: &str, source: &Source) -> Arc<Vec<GraphBone>> {
         if let Some(seen) = self.read.get(file) {
-            return seen.bones.clone();
+            return seen.clone();
         }
-        // Asked before the file is read: written meanwhile, it is read again.
-        let written = (source.written)(file);
-        let bones = Arc::new(if file.ends_with(".mesh") {
-            let bones = source.assets.load_skeleton(file).unwrap_or_default();
+        let bones = if file.ends_with(".mesh") {
             let bone = |b: BoneData| GraphBone {
                 at: b.inverse_bind_matrix.inverse().w_axis.truncate().into(),
                 name: b.name,
                 parent: b.parent_index,
             };
-            bones.into_iter().map(bone).collect()
+            let bones = source.assets.load_skeleton(file);
+            bones.map(|all| all.into_iter().map(bone).collect::<Vec<_>>())
         } else {
-            let clips = source.assets.load_clips(file);
-            let names = clips.map(|set| set.bone_names).unwrap_or_default();
             let bone = |name| GraphBone {
                 name,
                 parent: None,
                 at: [0.0; 3],
             };
-            names.into_iter().map(bone).collect::<Vec<_>>()
-        });
-        let seen = FileBones {
-            written,
-            bones: bones.clone(),
+            let clips = source.assets.load_clips(file);
+            clips.map(|set| set.bone_names.into_iter().map(bone).collect())
         };
-        self.read.insert(file.to_string(), seen);
+        let Some(bones) = bones.map(Arc::new) else {
+            return Arc::default();
+        };
+        self.read.insert(file.to_string(), bones.clone());
         bones
     }
 }
@@ -862,42 +822,28 @@ mod tests {
     /// Files in memory: the bones of each, and a count of what was read.
     #[derive(Default)]
     struct Files {
-        bones: std::cell::RefCell<HashMap<&'static str, (u64, Vec<&'static str>)>>,
+        bones: std::cell::RefCell<HashMap<&'static str, Vec<&'static str>>>,
         reads: std::cell::Cell<usize>,
         nested: Option<GraphDoc>,
     }
 
     impl Files {
-        fn put(&self, file: &'static str, version: u64, bones: &[&'static str]) {
-            let bones = (version, bones.to_vec());
-            self.bones.borrow_mut().insert(file, bones);
+        fn put(&self, file: &'static str, bones: &[&'static str]) {
+            self.bones.borrow_mut().insert(file, bones.to_vec());
         }
 
         fn names(&self, file: &str) -> Option<Vec<String>> {
             self.reads.set(self.reads.get() + 1);
             let files = self.bones.borrow();
-            let (_, names) = files.get(file)?;
-            Some(names.iter().map(|n| n.to_string()).collect())
-        }
-
-        fn written(&self, file: &str) -> Option<SystemTime> {
-            let version = self.bones.borrow().get(file)?.0;
-            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(version))
-        }
-
-        fn source<'a>(&'a self, written: &'a dyn Fn(&str) -> Option<SystemTime>) -> Source<'a> {
-            Source {
-                assets: self,
-                graphs: self,
-                written,
-            }
+            Some(files.get(file)?.iter().map(|n| n.to_string()).collect())
         }
 
         /// The names of the bones `state` gets.
         fn give(&self, lists: &mut GraphLists, state: &mut GraphEditorState) -> Vec<String> {
-            let written = |file: &str| self.written(file);
-            let source = self.source(&written);
-            lists.forget_rewritten(&source);
+            let source = Source {
+                assets: self,
+                graphs: self,
+            };
             lists.give_to(state, &source);
             state.bones.iter().map(|b| b.name.clone()).collect()
         }
@@ -952,10 +898,10 @@ mod tests {
 
     fn files() -> Files {
         let files = Files::default();
-        files.put("a.mesh", 1, &[]);
-        files.put("b.mesh", 1, &["wheel"]);
-        files.put("c.mesh", 1, &["hips", "leg"]);
-        files.put("walk.anim", 1, &["leg"]);
+        files.put("a.mesh", &[]);
+        files.put("b.mesh", &["wheel"]);
+        files.put("c.mesh", &["hips", "leg"]);
+        files.put("walk.anim", &["leg"]);
         files
     }
 
@@ -983,17 +929,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_written_again_is_read_again() {
+    fn a_clip_that_was_missing_is_found_when_the_files_changed() {
         let (files, mut lists) = (files(), lists());
         let mut state = open(graph_with(CLIP_PROP, "run.anim"));
         // The clip is not there yet: any mesh with bones will do.
         assert_eq!(files.give(&mut lists, &mut state), ["wheel"]);
-        files.put("run.anim", 1, &["leg"]);
+        files.put("run.anim", &["leg"]);
+        lists.forget_skeletons();
         assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg"]);
-        // The host is told, which shows the files too.
-        assert_eq!(lists.take_rewritten(), ["run.anim"]);
-        files.put("c.mesh", 2, &["hips", "leg", "foot"]);
-        assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg", "foot"]);
     }
 
     #[test]

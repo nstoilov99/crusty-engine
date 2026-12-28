@@ -701,12 +701,6 @@ impl BlendSpaceEditorState {
         self.preview.forget_clips();
         self.preview_stale = true;
     }
-
-    /// Forget what the preview read from files (a mesh changed on disk).
-    pub fn forget_preview_files(&mut self) {
-        self.preview.forget_files();
-        self.preview_stale = true;
-    }
 }
 
 #[cfg(test)]

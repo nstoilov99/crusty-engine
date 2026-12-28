@@ -98,8 +98,8 @@ pub struct AnimGraphPreview {
     clip_bones: HashMap<String, Vec<String>>,
     /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton).
     mesh_bones: HashMap<String, Vec<String>>,
-    /// The mesh was written again under its old name: read its skeleton anew.
-    stale_skeleton: bool,
+    /// The meshes of the project when `mesh` was picked from them.
+    mesh_assets: Vec<String>,
     plan: Arc<AnimGraphPlan>,
     /// The compiler's refusal for the current revision, if any.
     compile_error: Option<String>,
@@ -138,7 +138,7 @@ impl Default for AnimGraphPreview {
             clips: HashMap::new(),
             clip_bones: HashMap::new(),
             mesh_bones: HashMap::new(),
-            stale_skeleton: false,
+            mesh_assets: Vec::new(),
             machine: AnimMachine::new(&plan),
             extra_machines: Vec::new(),
             root_clocks: Vec::new(),
@@ -176,14 +176,6 @@ impl AnimGraphPreview {
     pub fn forget_clips(&mut self) {
         self.clips.clear();
         self.compiled_revision = None;
-    }
-
-    /// Forget everything read from files (a clip or a mesh was written again)
-    /// and force a rebuild on the next tick.
-    pub fn forget_files(&mut self) {
-        self.forget_clips();
-        self.mesh_bones.clear();
-        self.stale_skeleton = true;
     }
 
     /// The strip's parameter edit, on the panel's own blackboard. `false` =
@@ -244,6 +236,12 @@ impl AnimGraphPreview {
         graphs: &dyn AnimGraphLoader,
         dt: f32,
     ) {
+        // Another mesh may be the first that fits now, as it is for the lists
+        // of bones (`GraphLists::skeleton`).
+        if self.mesh_assets != mesh_assets {
+            self.mesh_assets = mesh_assets.to_vec();
+            self.compiled_revision = None;
+        }
         let rebuilt = self.compiled_revision != Some(revision);
         if rebuilt {
             self.rebuild(doc, path, mesh_assets, assets, graphs);
@@ -320,8 +318,7 @@ impl AnimGraphPreview {
         } else {
             Some(chosen)
         };
-        if mesh != self.mesh || self.stale_skeleton {
-            self.stale_skeleton = false;
+        if mesh != self.mesh {
             self.mesh = mesh.clone();
             self.skeleton = mesh
                 .as_deref()
@@ -1053,29 +1050,14 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_written_again_gives_its_new_skeleton() {
-        /// `b.mesh` after it was imported again, with one bone more.
-        struct Again;
-        impl AnimAssetLoader for Again {
-            fn load_graph(&self, _: &str) -> Option<GraphDoc> {
-                None
-            }
-            fn load_clips(&self, rel: &str) -> Option<ClipSet> {
-                Mem.load_clips(rel)
-            }
-            fn load_skeleton(&self, rel: &str) -> Option<Vec<BoneData>> {
-                Mem.load_skeleton(if rel == "b.mesh" { "d.mesh" } else { rel })
-            }
-        }
+    fn a_new_mesh_that_fits_is_picked_without_an_edit() {
         let doc = two_state_doc();
         let mut p = AnimGraphPreview::default();
-        let count = |p: &AnimGraphPreview| p.skeleton.as_ref().map(|s| s.bones.len());
+        let old = ["d.mesh".to_string()];
+        p.tick_with(&doc, "graphs/t.animgraph", 1, &old, &Mem, &Mem, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("d.mesh"));
         tick(&mut p, &doc, 1, 0.0);
-        assert_eq!(count(&p), Some(2));
-        p.forget_files();
-        p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes(), &Again, &Mem, 0.0);
         assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
-        assert_eq!(count(&p), Some(3));
     }
 
     #[test]
