@@ -5060,7 +5060,7 @@ engine reads it.
 ## M17: Server scale II
 
 ### M17.1 Collision from a table
-**Status:** ✅ **Complete** (2026-12-28), in [#105](https://github.com/nstoilov99/crusty-engine/pull/105) (SpacetimeDB 2.19.0) and #PR2 (the table).
+**Status:** ✅ **Complete** (2026-12-28), in [#105](https://github.com/nstoilov99/crusty-engine/pull/105) (SpacetimeDB 2.19.0) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (the table).
 
 **Goal:** one module that runs any part of the world.
 
@@ -5096,9 +5096,20 @@ engine reads it.
 | The WASM parity suite and the live tests with collision from the table | ✅ The 23 live tests of `acceptance.rs`, twice, the parity suite among them |
 | A fill that stops halfway lets nobody in and goes on when repeated; changed collision takes effect while people walk; the same again sends nothing | ✅ Live, `cargo xtask collision-check` |
 | A client with other collision is refused | ✅ Live, when it connects and when the collision changes |
-| uniform-250 holds the M13 bars | ACC2 |
+| uniform-250 holds the M13 bars | ✅ One run of 10 minutes, below. Not the whole gate of M13.4 |
 | The first tick after a publish is no slower | The same within a fraction of a millisecond, 12 publishes each with 50 bots: the store takes 17.0 ms (median) from the table and 16.7 ms from the module; the tick that builds it at most 19.2 against 18.7 ms |
 | `publish.ps1` | **Not run.** `cargo xtask fill-collision`, which it calls, was tried on a local server as `host` uses it, and not on one elsewhere |
+
+**uniform-250,** on the agent machine; before is #105:
+
+| | Bar | before, 3 min, two runs | after, 3 min | after, 10 min |
+|---|---|---|---|---|
+| Ticks per second, worst minute | 19.5 | 20.0 / 20.0 | 20.0 | 20.0 |
+| `move_tick` p95 | 35 ms | 5.89 / 5.74 ms | 5.79 ms | 5.82 ms |
+| `move_tick` maximum | 50 ms | 6.8 / 6.3 ms | 6.33 ms | 6.95 ms |
+| Round trip p95 | 80 ms | 10.4 / 10.2 ms | 9.81 ms | 10.3 ms |
+| Predictions corrected | none | 0.6% | 0.5% | 0.5% |
+| Server memory, highest | none for this run | 510 / 516 MiB | 486 MiB | 492 MiB |
 
 **Deferred ledger**
 
