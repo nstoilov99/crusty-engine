@@ -60,6 +60,10 @@ struct Scene {
     replay: Option<String>,
     #[serde(default)]
     camera_path: Option<String>,
+    /// Passes that are reported as one number too, their sum in each frame. The
+    /// percentiles of the passes do not add up to its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    together: Vec<String>,
     /// More arguments for the client. A file named here is not part of the
     /// scene's [`fingerprint`]; give it a field.
     #[serde(default)]
@@ -85,8 +89,9 @@ struct Frame {
 }
 
 impl Frame {
-    /// Everything measured of this frame, by the name it is reported under.
-    fn values(&self) -> Vec<(String, f64)> {
+    /// Everything measured of this frame, by the name it is reported under, and the sum
+    /// of the passes `together`.
+    fn values(&self, together: &[String]) -> Vec<(String, f64)> {
         let gpu = self.passes.iter().map(|(_, ms)| ms).sum();
         let mut values = vec![
             ("cpu frame".to_string(), self.cpu_ms),
@@ -95,6 +100,14 @@ impl Frame {
         ];
         let passes = self.passes.iter();
         values.extend(passes.map(|(name, ms)| (format!("{GPU} {name}"), *ms)));
+        if !together.is_empty() {
+            let passes = self
+                .passes
+                .iter()
+                .filter(|(name, _)| together.contains(name));
+            let name = format!("{GPU} {}", together.join(" + "));
+            values.push((name, passes.map(|(_, ms)| ms).sum()));
+        }
         values
     }
 
@@ -341,6 +354,16 @@ fn summarize(scene: &Scene, files: String, runs: &[Run]) -> Result<SceneReport, 
     if runs.iter().any(|run| run.frames.len() != scene.frames) {
         return Err(format!("{}: a run stopped early", scene.name));
     }
+    let known = |pass: &&String| {
+        let passes = runs[0].frames[WARM_UP].passes.iter();
+        passes.clone().any(|(name, _)| name == *pass)
+    };
+    if let Some(unknown) = scene.together.iter().find(|pass| !known(pass)) {
+        return Err(format!(
+            "{}: `together` names no pass: {unknown}",
+            scene.name
+        ));
+    }
     // By name, in the order they were first seen.
     let mut samples: Vec<(String, Vec<f64>)> = Vec::new();
     for frame in WARM_UP..scene.frames {
@@ -349,7 +372,10 @@ fn summarize(scene: &Scene, files: String, runs: &[Run]) -> Result<SceneReport, 
         if !frames.iter().all(|f| f.draws_the_same_as(frames[0])) {
             return Err(format!("{}: the runs differ in frame {frame}", scene.name));
         }
-        let measured: Vec<_> = frames.iter().map(|frame| frame.values()).collect();
+        let measured: Vec<_> = frames
+            .iter()
+            .map(|frame| frame.values(&scene.together))
+            .collect();
         for (index, (name, _)) in measured[0].iter().enumerate() {
             let times = measured.iter().map(|run| run[index].1).collect();
             let time = fastest(times);
@@ -576,6 +602,7 @@ mod tests {
             frames,
             replay: None,
             camera_path: None,
+            together: Vec::new(),
             args: Vec::new(),
         }
     }
@@ -680,6 +707,37 @@ mod tests {
                 ("gpu ui", 0.5, 0.5),
             ])
         );
+    }
+
+    /// Not the sum of their percentiles.
+    #[test]
+    fn passes_can_be_reported_together() {
+        let mut scene = scene(WARM_UP + 3);
+        let run = |pairs: &[(f64, f64)]| Run {
+            device: String::new(),
+            driver: String::new(),
+            frames: (0..scene.frames)
+                .map(|i| {
+                    let (a, b) = pairs[i.saturating_sub(WARM_UP)];
+                    Frame {
+                        cpu_ms: 0.0,
+                        record_ms: 0.0,
+                        passes: vec![("a".into(), a), ("b".into(), b), ("c".into(), 9.0)],
+                        counters: serde_json::Value::Null,
+                    }
+                })
+                .collect(),
+        };
+        let runs = [run(&[(0.25, 1.5), (0.75, 1.0), (0.25, 1.0)])];
+        scene.together = vec!["a".into(), "b".into()];
+        let report = summarize(&scene, String::new(), &runs).expect("a report");
+        let p50 = |name| report.get(name).expect("measured").p50;
+        assert_eq!(
+            [p50("gpu a"), p50("gpu b"), p50("gpu a + b")],
+            [0.25, 1.0, 1.75]
+        );
+        scene.together.push("d".into());
+        assert!(summarize(&scene, String::new(), &runs).is_err());
     }
 
     #[test]

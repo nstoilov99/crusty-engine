@@ -6,6 +6,7 @@
 //! initialization to validate GPU object construction off the main thread.
 
 use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
+use crate::engine::rendering::common::readback::read_back;
 use crate::engine::rendering::counters::RenderCounters;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
@@ -13,7 +14,8 @@ use crate::engine::rendering::frame_packet::{
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
+    CullCheck, DeferredRenderer, LocalLightSet, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
+    FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -636,7 +638,10 @@ impl RenderThread {
                             &packet.meshes,
                             &packet.materials,
                             &packet.light_data,
-                            &packet.local_lights,
+                            LocalLightSet {
+                                lights: &packet.local_lights,
+                                every_light: packet.every_light,
+                            },
                             render_target,
                             packet.is_wireframe(),
                             packet.grid_visible,
@@ -799,7 +804,10 @@ impl RenderThread {
                         &packet.meshes,
                         &packet.materials,
                         &packet.light_data,
-                        &packet.local_lights,
+                        LocalLightSet {
+                            lights: &packet.local_lights,
+                            every_light: packet.every_light,
+                        },
                         render_target,
                         packet.is_wireframe(),
                         packet.grid_visible,
@@ -1128,6 +1136,9 @@ impl FrameAck<'_> {
             if let Err(e) = self.check_culling(gpu, deferred, packet, check) {
                 self.fail(format!("checking the culling: {e}"));
             }
+            if let Err(e) = self.check_clusters(gpu, deferred, packet) {
+                self.fail(format!("checking the light clusters: {e}"));
+            }
         }
         if capture_frames.contains(&self.frame_number) {
             match read_back_rgba(gpu, target) {
@@ -1175,6 +1186,23 @@ impl FrameAck<'_> {
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;
             self.counters.shadow_triangles[cascade] = seen.triangles;
+        }
+        Ok(())
+    }
+
+    /// Whether every pixel's cluster has the lights that reach it, and how many the
+    /// fullest one has.
+    fn check_clusters(
+        &mut self,
+        gpu: &GpuContext,
+        deferred: &RecordedFrame,
+        packet: &FramePacket,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(clusters) = &deferred.clusters {
+            let camera = packet.camera.position;
+            let lights = packet.local_lights.iter();
+            let lights: Vec<_> = lights.map(|light| light.relative_to(camera)).collect();
+            self.counters.max_lights_in_cluster = clusters.check(gpu, &lights)?.most_lights;
         }
         Ok(())
     }
@@ -1232,51 +1260,6 @@ fn read_back_rgba(
         size: [width, height],
         rgba,
     })
-}
-
-/// The bytes of a finished image.
-pub(crate) fn read_back(
-    gpu: &GpuContext,
-    target: &Arc<Image>,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-    use vulkano::command_buffer::{
-        AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo,
-    };
-    use vulkano::memory::allocator::MemoryTypeFilter;
-
-    let [width, height, _] = target.extent();
-    let readback = Buffer::new_slice::<u8>(
-        gpu.memory_allocator.clone(),
-        BufferCreateInfo {
-            usage: BufferUsage::TRANSFER_DST,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_HOST
-                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-            ..Default::default()
-        },
-        u64::from(width) * u64::from(height) * target.format().block_size(),
-    )?;
-    let mut copy = AutoCommandBufferBuilder::primary(
-        gpu.command_buffer_allocator.clone(),
-        gpu.queue.queue_family_index(),
-        CommandBufferUsage::OneTimeSubmit,
-    )?;
-    copy.copy_image_to_buffer(CopyImageToBufferInfo::image_buffer(
-        target.clone(),
-        readback.clone(),
-    ))?;
-    let fence = {
-        let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
-        vulkano::sync::now(gpu.device.clone())
-            .then_execute(gpu.queue.clone(), copy.build()?)?
-            .then_signal_fence_and_flush()?
-    };
-    fence.wait(None)?;
-    let bytes = readback.read()?.to_vec();
-    Ok(bytes)
 }
 
 /// Tells whoever waits for a ring slot that no more will come free.

@@ -53,5 +53,8 @@ It runs the standalone client with these flags, which need `--headless`:
 `--bench-lights <n>`
 - Makes night and adds `n` lights over the boxes of `--bench-world`, which it needs: of four, three are point lights and one is a spot light
 
+`--every-light`
+- Each pixel goes through every point and spot light, not only through those near it: slow, to compare the picture with
+
 `--offset <x>,<y>`
 - Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`

@@ -56,6 +56,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--camera-path",
     "--bench-world",
     "--bench-lights",
+    "--every-light",
     "--offset",
 ];
 
@@ -66,6 +67,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--camera-path",
     "--bench-world",
     "--bench-lights",
+    "--every-light",
     "--offset",
 ];
 
@@ -105,9 +107,16 @@ pub struct HeadlessOptions {
     /// `--bench-lights`: how many lights to spawn over them.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_lights: usize,
+    /// `--every-light`: `FramePacket::every_light`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub every_light: bool,
     /// `--offset`: how far to move the scene, in metres along X and Y.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub offset: Vec2,
+}
+
+fn is_given(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name) || arg_value(args, name).is_some()
 }
 
 /// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
@@ -136,10 +145,7 @@ impl HeadlessOptions {
         if !args.iter().any(|a| a == "--headless") {
             // Silently ignoring `--frames 120` would open a window that
             // never closes, which is the opposite of what was asked.
-            return match HEADLESS_ONLY
-                .iter()
-                .find(|name| arg_value(args, name).is_some())
-            {
+            return match HEADLESS_ONLY.iter().find(|name| is_given(args, name)) {
                 Some(name) => Err(format!("{name} needs --headless")),
                 None => Ok(None),
             };
@@ -156,8 +162,7 @@ impl HeadlessOptions {
         }
 
         if cfg!(feature = "editor") {
-            let given = |name: &&&str| arg_value(args, name).is_some();
-            if let Some(name) = STANDALONE_ONLY.iter().find(given) {
+            if let Some(name) = STANDALONE_ONLY.iter().find(|name| is_given(args, name)) {
                 return Err(format!("{name} needs the standalone build"));
             }
         }
@@ -233,6 +238,7 @@ impl HeadlessOptions {
             camera_path,
             bench_world,
             bench_lights,
+            every_light: is_given(args, "--every-light"),
             offset,
         }))
     }
@@ -840,11 +846,14 @@ mod tests {
             "10000",
             "--bench-lights",
             "1024",
+            "--every-light",
             "--offset",
             "4000,-8.5",
         ])
         .expect("parses");
         assert_eq!((given.bench_world, given.bench_lights), (10_000, 1024));
+        assert!(given.every_light);
+        assert!(!options(&[]).expect("parses").every_light);
         assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
         for (bad, names) in [
             (vec!["--bench-world", "many"], "--bench-world"),
@@ -889,10 +898,11 @@ mod tests {
             has_last_frame: 11,
             lights: 12,
             lights_in_view: 13,
+            max_lights_in_cluster: 14,
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 13);
+        assert_eq!(fields.len(), 14);
         for (name, value) in fields {
             let value = match value.as_array() {
                 Some(cascades) => cascades.iter().map(|n| n.as_u64()).sum(),
@@ -956,7 +966,7 @@ mod tests {
             "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 18446744073709551615,\n",
             "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0,\n",
-            "        \"lights\": 0,\n        \"lights_in_view\": 0\n      }\n    },\n",
+            "        \"lights\": 0,\n        \"lights_in_view\": 0,\n        \"max_lights_in_cluster\": 0\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
@@ -966,7 +976,7 @@ mod tests {
             "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 0,\n",
             "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0,\n",
-            "        \"lights\": 0,\n        \"lights_in_view\": 0\n      }\n    }\n",
+            "        \"lights\": 0,\n        \"lights_in_view\": 0,\n        \"max_lights_in_cluster\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",
         );

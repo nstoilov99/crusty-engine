@@ -46,6 +46,8 @@ pub struct StandaloneApp {
     bench_world: usize,
     /// `--bench-lights`.
     bench_lights: usize,
+    /// `--every-light`.
+    every_light: bool,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -397,6 +399,7 @@ impl StandaloneApp {
             camera_path,
             bench_world: headless.map_or(0, |o| o.bench_world),
             bench_lights: headless.map_or(0, |o| o.bench_lights),
+            every_light: headless.is_some_and(|o| o.every_light),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -893,6 +896,7 @@ impl StandaloneApp {
             packet.camera.position,
         );
         packet.local_lights = lights;
+        packet.every_light = self.every_light;
         if let Some(message) = warning {
             eprintln!("render: {message}");
         }

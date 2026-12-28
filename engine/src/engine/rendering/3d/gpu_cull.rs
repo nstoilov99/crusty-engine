@@ -15,7 +15,8 @@ use super::mesh_manager::GpuMesh;
 use super::shadow::CASCADES;
 use super::skinning::{InstanceData, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS};
 use crate::engine::math::{Aabb, Frustum};
-use crate::engine::rendering::common::gpu_context::{lock_queue_submit, GpuContext};
+use crate::engine::rendering::common::gpu_context::GpuContext;
+use crate::engine::rendering::common::readback::{self, copy_to_host};
 use crate::engine::rendering::common::GpuAllocator;
 use glam::Mat4;
 use std::error::Error;
@@ -23,8 +24,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::{
-    AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferInfo, DrawIndexedIndirectCommand,
-    PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
+    AutoCommandBufferBuilder, DrawIndexedIndirectCommand, PrimaryAutoCommandBuffer,
 };
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
@@ -35,7 +35,6 @@ use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{
     ComputePipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 };
-use vulkano::sync::GpuFuture;
 
 mod shaders {
     vulkano_shaders::shader! {
@@ -414,20 +413,11 @@ impl IndirectDraws {
         gpu: &GpuContext,
         views: usize,
     ) -> Result<Vec<Vec<(DrawIndexedIndirectCommand, Vec<u32>)>>, Box<dyn Error>> {
-        let mut builder = AutoCommandBufferBuilder::primary(
-            gpu.command_buffer_allocator.clone(),
-            gpu.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )?;
-        let visible = copy_to_host(gpu, &mut builder, &self.visible)?;
-        let commands = copy_to_host(gpu, &mut builder, &self.commands)?;
-        let counts = copy_to_host(gpu, &mut builder, &self.counts)?;
-        let commands_done = builder.build()?.execute(gpu.queue.clone())?;
-        let fence = {
-            let _submit_guard = lock_queue_submit();
-            commands_done.then_signal_fence_and_flush()?
-        };
-        fence.wait(None)?;
+        let mut copies = readback::commands(gpu)?;
+        let visible = copy_to_host(gpu, &mut copies, &self.visible)?;
+        let commands = copy_to_host(gpu, &mut copies, &self.commands)?;
+        let counts = copy_to_host(gpu, &mut copies, &self.counts)?;
+        readback::submit_and_wait(gpu, copies)?;
         let (visible, commands, counts) = (visible.read()?, commands.read()?, counts.read()?);
 
         let mut result = Vec::new();
@@ -529,28 +519,6 @@ pub struct SeenByView {
     pub fingerprint: u64,
     /// Instances that the GPU decided otherwise.
     pub differ: u32,
-}
-
-fn copy_to_host<T: BufferContents>(
-    gpu: &GpuContext,
-    builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-    from: &Subbuffer<[T]>,
-) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
-    let to = Buffer::new_slice(
-        gpu.memory_allocator.clone(),
-        BufferCreateInfo {
-            usage: BufferUsage::TRANSFER_DST,
-            ..Default::default()
-        },
-        AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_HOST
-                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-            ..Default::default()
-        },
-        from.len(),
-    )?;
-    builder.copy_buffer(CopyBufferInfo::buffers(from.clone(), to.clone()))?;
-    Ok(to)
 }
 
 impl GpuCull {
@@ -949,25 +917,12 @@ mod tests {
                 [self.instances.as_slice(), &[spare]].concat(),
             )
             .expect("a buffer");
-            let mut builder = AutoCommandBufferBuilder::primary(
-                gpu.command_buffer_allocator.clone(),
-                gpu.queue.queue_family_index(),
-                CommandBufferUsage::OneTimeSubmit,
-            )
-            .expect("a builder");
+            let mut builder = readback::commands(gpu).expect("a builder");
             let draws = self
                 .cull
                 .record(&mut builder, 0, &instances, &self.meshes, views)
                 .expect("recorded");
-            builder
-                .build()
-                .expect("commands")
-                .execute(gpu.queue.clone())
-                .expect("submitted")
-                .then_signal_fence_and_flush()
-                .expect("flushed")
-                .wait(None)
-                .expect("finished");
+            readback::submit_and_wait(gpu, builder).expect("done");
             let check = CullCheck {
                 instances: self.instances.clone(),
                 hashes: vec![1; self.instances.len()],
@@ -1233,12 +1188,7 @@ mod tests {
             scene.instances.clone(),
         )
         .expect("a buffer");
-        let mut builder = AutoCommandBufferBuilder::primary(
-            gpu.command_buffer_allocator.clone(),
-            gpu.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )
-        .expect("a builder");
+        let mut builder = readback::commands(&gpu).expect("a builder");
         let draws = scene
             .cull
             .record(

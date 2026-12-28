@@ -436,8 +436,8 @@ scene with 1,024 lights.
   light with shadows, with 768 point and 256 spot lights from a fixed seed. All
   1,024 go to the GPU in every frame. In the captured frame at least 500 of them
   reach into the view and some cluster holds at least 16.
-- **At most 64 lights in any cluster** is counted before the list is cut off
-  at 64, so a full cluster cannot hide lights.
+- **At most 64 lights in any cluster:** a cluster has room for all 1,024 and leaves none
+  out, so the count hides nothing.
 - **Shadow draw calls** are compared in every scenario of `verify`, not only in
   one. There is one call for each block and view, so this holds by itself; that each
   cascade draws the right casters is shown by the counters and tests of M15.2.
@@ -489,46 +489,6 @@ scene with 1,024 lights.
 `game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
 goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
 in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
-
-### M15.4 Clusters
-
-**Goal:** the cost of a pixel depends on the lights that reach it, not on those
-in the scene.
-
-**Scope:**
-- The view is cut into tiles and, along the depth, into slices that grow with the
-  distance; 16×9×24 to begin with. The task measures and fixes the numbers.
-- A compute pass tests a sphere around each light, for a spot light around its cone,
-  against each cluster and writes the light's index. The test may let too many
-  through, never too few. Lists are in the order of the lights, so runs are equal.
-- The cluster's bounds use the same projection as the pixels, with the jitter.
-- The lighting pass reads the list of its pixel's cluster. In a cluster with more
-  than 64 lights it runs the loop over all of them: slower, and still right. A flag
-  for headless runs takes the loop everywhere.
-- Counters `max_lights_in_cluster` (before the cut at 64) and
-  `clusters_over_limit`.
-- A debug view: lights per cluster as a heat map.
-- If a cluster of `bench_lights` holds more than 64, the lights or the camera may
-  move. Its golden is then made again with the loop.
-
-**Out of scope:** clusters for particles and transparent surfaces; more than 1,024
-lights; a test of the cone itself, unless the 64 or the 1.5 ms need it.
-
-**Depends on:** M15.3.
-
-**Acceptance:**
-- `bench_lights` has an exact golden, drawn with the clusters, and exact counters. A
-  second scenario draws it with the loop and is compared with that image, at the
-  golden tolerance.
-- At most 64 lights in any cluster there, as a limit in the scenario.
-- Test on a device: for every pixel of `bench_lights`, each light that gives it any
-  light is in the list of its cluster.
-- Tests, each equal to the loop: no light, a camera inside a light, a light that
-  crosses the near plane, 65 lights in one cluster, a jittered projection, a picture
-  whose size the tiles do not divide.
-- Tier 2: assignment and lighting at most 1.5 ms on `bench_lights`.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
 
 ### M15.5 Sky and time of day
 

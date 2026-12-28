@@ -23,6 +23,7 @@ layout(location = 0) out vec4 out_color;
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
 #include "shadow_cascades.glsl"
+#include "local_lights.glsl"
 
 // `DebugView`'s numbers. A test keeps them in this order.
 const uint VIEW_NORMAL = 1u;
@@ -32,6 +33,7 @@ const uint VIEW_DEPTH = 4u;
 const uint VIEW_VELOCITY = 5u;
 const uint VIEW_OCCLUSION = 6u;
 const uint VIEW_CASCADES = 7u;
+const uint VIEW_LIGHTS = 8u;
 
 const vec3 CASCADE_COLORS[SHADOW_CASCADES] = vec3[](
     vec3(0.8, 0.2, 0.2), vec3(0.2, 0.7, 0.2), vec3(0.2, 0.4, 0.9), vec3(0.8, 0.7, 0.2));
@@ -45,6 +47,24 @@ vec3 cascade_color(vec3 relative_pos) {
         color += weights[cascade] * CASCADE_COLORS[cascade];
     }
     return color;
+}
+
+// How many lights the cluster of a pixel has: from black for none over blue, green and
+// red to white for 64 and more.
+vec3 lights_color(float depth) {
+    if (local_lights.count == 0) {
+        return vec3(0.0);
+    }
+    uint cluster = light_cluster(frag_uv, distance_ahead(frag_uv, depth));
+    int lights = 0;
+    for (int word = 0; word < LIGHT_WORDS; word++) {
+        lights += bitCount(light_clusters[cluster].lights[word]);
+    }
+    const vec3 COLORS[] = vec3[](
+        vec3(0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(1.0));
+    float at = min(float(lights) / 16.0, 4.0);
+    int from = min(int(at), 3);
+    return mix(COLORS[from], COLORS[from + 1], at - float(from));
 }
 
 // The target encodes what it gets as sRGB. This undoes it: the byte in the
@@ -92,10 +112,14 @@ void main() {
         // Red, green, blue and yellow, from the smallest box on.
         color = as_byte(cascade_color(relative_position(frag_uv, depth)));
         break;
+    case VIEW_LIGHTS:
+        color = as_byte(lights_color(depth));
+        break;
     }
     // What the surface views show where there is no surface.
     bool surface = params.view == VIEW_NORMAL || params.view == VIEW_ALBEDO
-        || params.view == VIEW_MATERIAL || params.view == VIEW_CASCADES;
+        || params.view == VIEW_MATERIAL || params.view == VIEW_CASCADES
+        || params.view == VIEW_LIGHTS;
     if (depth == 0.0 && surface) {
         color = vec3(0.0);
     }

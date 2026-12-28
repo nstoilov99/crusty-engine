@@ -45,7 +45,7 @@ impl GBuffer {
         // Create render pass for G-Buffer
         let render_pass = create_gbuffer_render_pass(device.clone())?;
 
-        // A test copies some of them back.
+        // A test copies the velocities back.
         let read_back = if cfg!(test) {
             ImageUsage::TRANSFER_SRC
         } else {
@@ -72,9 +72,10 @@ impl GBuffer {
         let material = attachment(material, color)?;
         let emissive = attachment(emissive, color)?;
         let velocity = attachment(velocity, color | read_back)?;
+        // `TRANSFER_SRC`: a captured frame's lights are checked with it.
         let depth = attachment(
             Format::D32_SFLOAT,
-            ImageUsage::DEPTH_STENCIL_ATTACHMENT | read_back,
+            ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::TRANSFER_SRC,
         )?;
 
         // Create framebuffer

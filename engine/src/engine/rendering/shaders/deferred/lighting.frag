@@ -20,31 +20,16 @@ layout(push_constant) uniform LightData {
     float shadow_enabled;
 } lights;
 
-struct LocalLight {
-    vec3 position; // relative to the camera
-    float radius;
-    vec3 color; // times the intensity
-    uint falloff;
-    vec3 direction; // of a spot light, unit length
-    float outer_cos;
-    float cone_scale; // 1 / (inner_cos - outer_cos)
-};
-
 // `LightFalloff`, whose discriminants these are.
 #define FALLOFF_LINEAR 0u
 #define FALLOFF_QUADRATIC 1u
 #define FALLOFF_INVERSE_SQUARE 2u
 
-// The frame's set: the uniforms, and the lights beside them (`FrameUniformRing`).
+// The frame's set: the uniforms, the lights and their clusters (`FrameUniformRing`).
 #define FRAME_SET 3
 #define FRAME_BINDING 0
-#define LOCAL_LIGHTS_BINDING 1 // `frame_uniforms::LOCAL_LIGHTS_BINDING`
 #include "frame_uniforms.glsl"
-
-layout(std430, set = FRAME_SET, binding = LOCAL_LIGHTS_BINDING) readonly buffer LocalLights {
-    uint count;
-    LocalLight lights[];
-} local_lights;
+#include "local_lights.glsl"
 
 #define SHADOW_SET 1
 #include "sun_shadow.glsl"
@@ -139,6 +124,23 @@ float cone_share(LocalLight light, vec3 L) {
     return x * x;
 }
 
+// What a surface sends to the eye of one light.
+vec3 from_local_light(uint i, vec3 relative_pos, vec3 N, vec3 V, vec3 albedo, float roughness,
+                      float metallic) {
+    LocalLight light = local_lights.lights[i];
+    vec3 to_light = light.position - relative_pos;
+    float distance = length(to_light);
+    if (distance >= light.radius) {
+        return vec3(0.0);
+    }
+    vec3 L = to_light / max(distance, 1e-4);
+    float share = distance_share(light, distance) * cone_share(light, L);
+    if (share <= 0.0) {
+        return vec3(0.0);
+    }
+    return reflected(N, V, L, light.color * share, albedo, roughness, metallic);
+}
+
 void main() {
     // Reversed depth: 0 is where nothing was drawn.
     float depth = texture(g_depth, frag_uv).r;
@@ -175,17 +177,23 @@ void main() {
 
     vec3 color = ambient + shadow * Lo + emissive;
 
-    for (uint i = 0; i < local_lights.count; i++) {
-        LocalLight light = local_lights.lights[i];
-        vec3 to_light = light.position - relative_pos;
-        float distance = length(to_light);
-        if (distance >= light.radius) {
-            continue;
+    if (local_lights.has_clusters == 0) {
+        for (uint i = 0; i < local_lights.count; i++) {
+            color += from_local_light(i, relative_pos, N, V, albedo, roughness, metallic);
         }
-        vec3 L = to_light / max(distance, 1e-4);
-        float share = distance_share(light, distance) * cone_share(light, L);
-        if (share > 0.0) {
-            color += reflected(N, V, L, light.color * share, albedo, roughness, metallic);
+    } else if (local_lights.count > 0) {
+        // The same order, so the same sum.
+        uint cluster = light_cluster(frag_uv, distance_ahead(frag_uv, depth));
+        uint words = light_clusters[cluster].words;
+        while (words != 0) {
+            uint word = findLSB(words);
+            words &= words - 1;
+            uint bits = light_clusters[cluster].lights[word];
+            while (bits != 0) {
+                uint i = word * 32 + findLSB(bits);
+                bits &= bits - 1;
+                color += from_local_light(i, relative_pos, N, V, albedo, roughness, metallic);
+            }
         }
     }
 

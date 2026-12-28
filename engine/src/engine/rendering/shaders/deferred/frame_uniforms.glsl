@@ -30,6 +30,12 @@ vec3 relative_position(vec2 uv, float depth) {
     return p.xyz / p.w;
 }
 
+// How far ahead of the camera that is, along the view. Not from the position: at the edge
+// of a wide picture that is long, and the small number would be lost in it.
+float distance_ahead(vec2 uv, float depth) {
+    return 1.0 / (frame.relative_from_clip * vec4(uv * 2.0 - 1.0, depth, 1.0)).w;
+}
+
 // A mesh's position, from a camera. The camera goes from the instance's
 // position first: at 4 km a float steps by a quarter of a millimetre, and this
 // difference is exact. `w` is the sum of the joint weights, which a mesh file

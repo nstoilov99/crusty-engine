@@ -45,6 +45,10 @@ pub struct RenderCounters {
     /// Those whose sphere touches the camera's view.
     #[serde(default)]
     pub lights_in_view: u32,
+    /// Lights of the cluster of the view that has the most. Only in a frame that is
+    /// checked (`xtask verify`) and whose pixels read the clusters; else 0.
+    #[serde(default)]
+    pub max_lights_in_cluster: u32,
 }
 
 impl RenderCounters {
@@ -70,6 +74,7 @@ impl RenderCounters {
             "has_last_frame" => self.has_last_frame.into(),
             "lights" => self.lights.into(),
             "lights_in_view" => self.lights_in_view.into(),
+            "max_lights_in_cluster" => self.max_lights_in_cluster.into(),
             _ => return None,
         })
     }
@@ -123,6 +128,7 @@ mod tests {
             has_last_frame: 11,
             lights: 12,
             lights_in_view: 13,
+            max_lights_in_cluster: 14,
         };
         let RenderCounters {
             draw_calls,
@@ -138,6 +144,7 @@ mod tests {
             has_last_frame,
             lights,
             lights_in_view,
+            max_lights_in_cluster,
         } = counters.clone();
         for (name, value) in [
             ("draw_calls", u64::from(draw_calls)),
@@ -162,6 +169,7 @@ mod tests {
             ("has_last_frame", has_last_frame.into()),
             ("lights", lights.into()),
             ("lights_in_view", lights_in_view.into()),
+            ("max_lights_in_cluster", max_lights_in_cluster.into()),
         ] {
             assert_eq!(counters.get(name), Some(value), "{name}");
         }

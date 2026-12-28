@@ -85,6 +85,7 @@ const DEBUG_VIEW_KEYS: [KeyCode; DebugView::ALL.len()] = [
     KeyCode::Digit6,
     KeyCode::Digit7,
     KeyCode::Digit8,
+    KeyCode::Digit9,
 ];
 
 /// Handle debug view toggles ([`DEBUG_VIEW_KEYS`])

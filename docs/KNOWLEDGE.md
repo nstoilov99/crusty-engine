@@ -265,9 +265,8 @@ let sun = DirectionalLight {
 - **The uniforms are in `frame_uniforms.glsl`,** which a shader includes after it
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy. A pass that
-  reads the lights too declares them in `FRAME_SET` at `LOCAL_LIGHTS_BINDING`
-  (`frame_uniforms::LOCAL_LIGHTS_BINDING`) and takes its sets from
-  `FrameUniformRing::sets_with_lights`.
+  reads the lights and their clusters too includes `local_lights.glsl` after it.
+  `FrameUniformRing::sets` fills in what the pass's layout has.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
@@ -1432,7 +1431,7 @@ pub struct EntityRef {
 
 ## Debug Views (M15.1)
 
-- **Keys 2 to 8** with the pointer over the editor's viewport (0 goes back), the command palette's
+- **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
   "Render: Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which
@@ -1441,6 +1440,8 @@ pub struct EntityRef {
   channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
 - **The occlusion view computes occlusion** even when the settings have it off. The
   lit picture is then not computed at all, so do not take timings with a view on.
+- **Lights per Cluster** goes from black over blue (16), green (32) and red (48) to white
+  (64 and more). The squares are the tiles, the steps along the ground the slices.
 - **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
   palette commands come from the list), a case in the shader and a key in
   `input_handler::handle_debug_views`. One of a new target also needs that target in

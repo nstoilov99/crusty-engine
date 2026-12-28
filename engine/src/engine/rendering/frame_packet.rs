@@ -98,6 +98,9 @@ pub struct FramePacket {
     /// [`MAX_LOCAL_LIGHTS`](crate::engine::rendering::rendering_3d::MAX_LOCAL_LIGHTS),
     /// the nearest to the camera.
     pub local_lights: Vec<LocalLight>,
+    /// Every pixel goes through all of them, not only through those of its cluster. Slow:
+    /// what the clusters are compared with.
+    pub every_light: bool,
     pub camera: CameraView,
     wireframe: bool,
     pub grid_visible: bool,
@@ -252,6 +255,7 @@ impl FramePacket {
             materials,
             light_data,
             local_lights: Vec::new(),
+            every_light: false,
             camera,
             wireframe: false,
             grid_visible,
@@ -302,6 +306,7 @@ impl FramePacket {
             materials,
             light_data,
             local_lights: Vec::new(),
+            every_light: false,
             camera,
             wireframe: false,
             grid_visible,
