@@ -1,6 +1,6 @@
 use crate::context::Ui;
 use crate::id::Id;
-use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crate::math::{Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 
@@ -192,19 +192,12 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
         }
 
         // ── Render
-        let bg_color = if is_selected {
-            style.palette.selection_fill
+        if is_selected {
+            ui.painter()
+                .selected_row(row_rect, style.rounding.small, &style);
         } else if row_hovered {
-            style.palette.hover
-        } else {
-            Color::TRANSPARENT
-        };
-        if bg_color.a > 0.0 {
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-                row_rect,
-                style.rounding.small,
-                bg_color,
-            )));
+            ui.painter()
+                .rect_filled(row_rect, style.rounding.small, style.palette.hover);
         }
 
         // Chevron — two strokes, not a glyph: stays crisp, monochrome, and

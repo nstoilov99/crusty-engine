@@ -47,7 +47,6 @@ pub fn tab_id(tab: &EditorTab) -> String {
         EditorTab::AssetBrowser => "assets".to_string(),
         EditorTab::Console => "console".to_string(),
         EditorTab::Profiler => "profiler".to_string(),
-        EditorTab::InputSettings => "input_settings".to_string(),
         EditorTab::MeshEditor(key) => format!("mesh:{key}"),
         EditorTab::GraphEditor(key) => format!("graph:{key}"),
         EditorTab::CurveEditor(key) => format!("curve:{key}"),
@@ -100,7 +99,6 @@ pub fn parse_tab(id: &str) -> Option<EditorTab> {
         "assets" => Some(EditorTab::AssetBrowser),
         "console" => Some(EditorTab::Console),
         "profiler" => Some(EditorTab::Profiler),
-        "input_settings" => Some(EditorTab::InputSettings),
         "graph_details" => Some(EditorTab::GraphDetails),
         "graph_variables" => Some(EditorTab::GraphVariables),
         "anim_preview" => Some(EditorTab::AnimPreview),
@@ -878,6 +876,20 @@ impl CrustyDockLayout {
         // never also stored, and the marker never reaches the live tree.
         layout.profiles.remove(&layout.active);
         while layout.tree.close_tab(DOCUMENTS_TAB) {}
+        let Self {
+            tree,
+            profiles,
+            own,
+            shelved,
+            ..
+        } = &mut layout;
+        let stored = profiles.values_mut();
+        let stored = stored.chain(shelved.values_mut().flat_map(BTreeMap::values_mut));
+        let stored = stored.map(|profile| &mut profile.tree);
+        std::iter::once(tree)
+            .chain(stored)
+            .chain(own.values_mut())
+            .for_each(close_unknown_tabs);
         layout.settle();
         Some(layout)
     }
@@ -891,6 +903,18 @@ impl CrustyDockLayout {
             return Self::default();
         }
         Self::load(&Self::default_layout_path()).unwrap_or_default()
+    }
+}
+
+/// Closes the panels the editor no longer has, which a layout file from before
+/// may still name.
+fn close_unknown_tabs(tree: &mut DockNode) {
+    let mut tabs = Vec::new();
+    collect_tabs(tree, &mut tabs);
+    for tab in tabs {
+        if tab != DOCUMENTS_TAB && parse_tab(&tab).is_none() {
+            tree.close_tab(&tab);
+        }
     }
 }
 
@@ -2394,6 +2418,28 @@ mod tests {
         let text = ron::to_string(&layout).unwrap();
         let back = CrustyDockLayout::from_ron(&text).unwrap();
         assert!(!back.tree.contains_tab(DOCUMENTS_TAB));
+    }
+
+    /// Input Settings was a panel once.
+    #[test]
+    fn a_panel_that_is_gone_leaves_the_layouts() {
+        let with = |tab: &str| DockNode::tabs([tab, "input_settings"].map(String::from));
+        let mut layout = CrustyDockLayout::new();
+        layout.tree.add_tab("input_settings");
+        let stored = ProfileLayout {
+            tree: with(DOCUMENTS_TAB),
+            state: DockState::default(),
+        };
+        layout.profiles.insert(LayoutProfile::Curve, stored);
+        layout.own.insert("Mine".into(), with("hierarchy"));
+
+        let text = ron::to_string(&layout).unwrap();
+        let back = CrustyDockLayout::from_ron(&text).unwrap();
+        assert!(!ron::to_string(&back).unwrap().contains("input_settings"));
+        assert!(back.profiles[&LayoutProfile::Curve]
+            .tree
+            .contains_tab(DOCUMENTS_TAB));
+        assert!(back.own["Mine"].contains_tab("hierarchy"));
     }
 
     #[test]

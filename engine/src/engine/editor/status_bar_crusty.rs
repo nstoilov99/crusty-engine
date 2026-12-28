@@ -1,17 +1,22 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: panel toggle chips on the left; on the right, separated by
+//! 28px strip: panel toggle chips on the left, the errors and warnings behind
+//! the Console's, then what runs in the background; on the right, separated by
 //! hairlines, the unsaved count with Save beside it, and whether the game runs.
 
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::paint::TextureId;
-use crusty_gui::text::FontFamily;
-use crusty_gui::ui_tree::WidgetKind;
 
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
+use crusty_gui::response::Response;
+use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::ui_tree::WidgetKind;
+use crusty_gui::widgets::{show_tooltip_for, Label, Popup};
+
+use super::console::{ConsoleLog, LogFilter, LogLevel};
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
@@ -23,15 +28,25 @@ use crate::engine::ecs::resources::PlayMode;
 pub struct StatusBarCtx<'a> {
     pub dock_state: &'a mut CrustyDockLayout,
     pub theme: &'a EditorTheme,
-    /// Console error count — shown as a pill on the Console chip when > 0.
-    pub error_count: usize,
-    /// Unsaved scenes/assets, warning-tinted when > 0.
-    pub unsaved_count: usize,
+    /// Counted beside the Console chip.
+    pub messages: &'a ConsoleLog,
+    /// The Console's: a click on a count shows only those messages.
+    pub log_filter: &'a mut LogFilter,
+    /// What runs in the background, with its progress.
+    pub task: Option<&'a str>,
+    pub unsaved: &'a [UnsavedItem],
     pub save: SaveTarget<'a>,
     pub play: PlayView,
     pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
+}
+
+/// Something with changes that are not saved.
+pub struct UnsavedItem {
+    pub text: String,
+    /// What brings it to the front, unless it is there already.
+    pub show: Option<MenuAction>,
 }
 
 /// What Ctrl+S and the Save button write now.
@@ -44,6 +59,11 @@ pub struct SaveTarget<'a> {
 
 const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
+/// Unsaved items in the list before it only counts the rest.
+const LISTED: usize = 12;
+const UNSAVED_MENU_W: f32 = 280.0;
+/// The least room the running task needs.
+const TASK_MIN_W: f32 = 60.0;
 
 pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> MenuAction {
     let mut action = MenuAction::None;
@@ -64,6 +84,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     );
 
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
+    let cy = rect.center().y;
     let mut x = rect.min.x + 8.0;
 
     // ── panel toggle chips (icon + label, per the mockup)
@@ -71,23 +92,21 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
         let Some((label, icon, own_colors)) = chip_look(&tab) else {
             continue;
         };
-        let errors = if tab == EditorTab::Console {
-            ctx.error_count
-        } else {
-            0
-        };
+        let is_console = tab == EditorTab::Console;
         let chip = Chip {
             tab,
             label,
             icon,
             own_colors,
-            errors,
         };
         x = panel_chip(ui, &mut ctx, x, chip_y, chip);
+        if is_console {
+            x = message_counts(ui, &mut ctx, x, cy);
+        }
     }
+    let task_x = x + 12.0;
 
     // ── right clusters (right-to-left): state · Save · unsaved
-    let cy = rect.center().y;
     let mut rx = rect.max.x - 10.0;
 
     let state = state_label(ctx.play);
@@ -116,24 +135,125 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
     rx = hairline(ui, rx, cy);
 
-    let (left, action) = save_button(ui, rx + 4.0, chip_y, &ctx);
-    rx = left - 4.0;
+    let (left, mut action) = save_button(ui, rx + 4.0, chip_y, &ctx);
+    let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
 
-    let unsaved_text = format!("{} unsaved", ctx.unsaved_count);
-    let unsaved_col = if ctx.unsaved_count > 0 {
-        ctx.theme.palette.status.warning
-    } else {
-        style.palette.text_secondary
-    };
-    let tw = mono_width(ui, &unsaved_text);
-    rx -= tw;
-    mono_text(
-        ui,
-        Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5),
-        &unsaved_text,
-        unsaved_col,
-    );
+    if let Some(task) = ctx.task {
+        task_text(ui, task_x, left - 12.0, cy, task);
+    }
     action
+}
+
+/// The running task between `left` and `right`.
+fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) {
+    if right - left < TASK_MIN_W {
+        return;
+    }
+    let style = ui.style();
+    let size = style.fonts.body;
+    let text = ui.painter().elide(task, size, right - left, Elide::End);
+    let at = Pos2::new(left, cy - size * 1.25 * 0.5);
+    let color = style.palette.text_secondary;
+    let used = ui.painter().text(at, &text, size, color, None);
+    let id = ui.alloc_id("task");
+    ui.name_next("task");
+    ui.record(id, WidgetKind::Label, task, Rect::from_min_size(at, used));
+}
+
+/// How much is unsaved, with its right edge at `right`: a click lists it.
+/// Returns the left edge.
+fn unsaved_button(
+    ui: &mut Ui,
+    right: f32,
+    y: f32,
+    ctx: &StatusBarCtx,
+    action: &mut MenuAction,
+) -> f32 {
+    let style = ui.style();
+    let count = ctx.unsaved.len();
+    let text = format!("{count} unsaved");
+    let width = mono_width(ui, &text) + 12.0;
+    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
+    let id = ui.alloc_id("unsaved");
+    let popup = id.with("popup");
+    let resp = ui.interact(id, rect);
+    ui.name_next("unsaved");
+    if let Some(node) = ui.record(id, WidgetKind::Button, &text, rect) {
+        node.enabled = count > 0;
+    }
+    if count == 0 {
+        // Saved another way while the list was open.
+        Popup::close(ui, popup);
+    } else if resp.clicked {
+        Popup::toggle(ui, popup);
+    }
+    let is_open = Popup::is_open(ui, popup);
+    if count > 0 && (resp.hovered || is_open) {
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
+    }
+    let color = match count {
+        0 => style.palette.text_secondary,
+        _ => ctx.theme.palette.status.warning,
+    };
+    let at = Pos2::new(rect.min.x + 6.0, rect.center().y - MONO_SIZE * 1.25 * 0.5);
+    mono_text(ui, at, &text, color);
+    if count > 0 && resp.hovered && !is_open {
+        show_tooltip_for(ui, rect, "Show what is unsaved");
+    }
+    ui.named("unsaved", |ui| {
+        Popup::new(popup, rect, UNSAVED_MENU_W)
+            .show(ui, |ui| unsaved_rows(ui, ctx.unsaved, action));
+    });
+    rect.min.x
+}
+
+/// Save All is last: the list opens upwards, so that is next to the pointer.
+fn unsaved_rows(ui: &mut Ui, unsaved: &[UnsavedItem], action: &mut MenuAction) {
+    ui.named("items", |ui| {
+        for item in unsaved.iter().take(LISTED) {
+            if ui.menu_item_enabled(&item.text, item.show.is_some()) {
+                *action = item.show.clone().unwrap_or(MenuAction::None);
+            }
+        }
+    });
+    if unsaved.len() > LISTED {
+        let more = format!("and {} more", unsaved.len() - LISTED);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            let dim = ui.style().palette.text_secondary;
+            Label::new(more).color(dim).show(ui);
+        });
+    }
+    ui.separator();
+    if ui.menu_item("Save All") {
+        *action = MenuAction::SaveAll;
+    }
+}
+
+/// The errors and the warnings in the Console, each with a pill of its own.
+/// Returns the next cursor x.
+fn message_counts(ui: &mut Ui, ctx: &mut StatusBarCtx, mut x: f32, cy: f32) -> f32 {
+    let status = &ctx.theme.palette.status;
+    let (_, warnings, errors) = ctx.messages.counts();
+    let kinds = [
+        ("error", errors, status.error, LogLevel::Error),
+        ("warning", warnings, status.warning, LogLevel::Warning),
+    ];
+    for (name, count, color, level) in kinds {
+        if count == 0 {
+            continue;
+        }
+        let pill = count_pill(ui, x, cy, name, count, color);
+        if pill.clicked {
+            *ctx.log_filter = LogFilter::only(level);
+            if !ctx.dock_state.is_tab_showing(&EditorTab::Console) {
+                ctx.dock_state.open_tab(EditorTab::Console);
+            }
+        }
+        x = pill.rect.max.x + 4.0;
+    }
+    x
 }
 
 /// Save, with its right edge at `right`. Returns its left edge and what a
@@ -178,8 +298,6 @@ struct Chip<'a> {
     icon: &'a str,
     /// The icon is drawn in colours of its own, not the text colour.
     own_colors: bool,
-    /// Shown as a pill when > 0.
-    errors: usize,
 }
 
 /// One toggle chip; returns the next cursor x.
@@ -189,7 +307,6 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
         label,
         icon,
         own_colors,
-        errors,
     } = spec;
     let style = ui.style();
     let font = style.fonts.body;
@@ -197,32 +314,23 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
     let icon_w = if icon_tex.is_some() { 21.0 } else { 0.0 };
     let label_w = ui.text_mut().measure(label, font, None).x;
 
-    // Error pill (mono count on a translucent error fill).
-    let pill = (errors > 0).then(|| {
-        let t = errors.to_string();
-        let w = ui
-            .text_mut()
-            .measure_family(&t, style.fonts.small, None, FontFamily::Mono)
-            .x;
-        (t, w + 10.0)
-    });
-    let pill_w = pill.as_ref().map_or(0.0, |(_, w)| w + 6.0);
-
-    let chip = Rect::from_min_size(
-        Pos2::new(x, y),
-        Vec2::new(icon_w + label_w + 18.0 + pill_w, CHIP_H),
-    );
+    let chip = Rect::from_min_size(Pos2::new(x, y), Vec2::new(icon_w + label_w + 18.0, CHIP_H));
     let id = ui.alloc_id(("status_chip", label));
     let resp = ui.interact(id, chip);
 
     // Lit for the panel that can be seen: all three are open most of the time.
     let is_showing = ctx.dock_state.is_tab_showing(&tab);
-    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, label, chip) {
+    if let Some(node) = ui.record(id, WidgetKind::Button, label, chip) {
         node.checked = Some(is_showing);
     }
-    if is_showing || resp.hovered {
-        ui.painter()
-            .rect_filled(chip, style.rounding.small, style.palette.hover);
+    // No accent: the panel's own tab, just above, has the line.
+    let fill = match (is_showing, resp.hovered) {
+        (true, _) => Some(style.palette.selection_fill),
+        (false, true) => Some(style.palette.hover),
+        (false, false) => None,
+    };
+    if let Some(fill) = fill {
+        ui.painter().rect_filled(chip, style.rounding.small, fill);
     }
     let text_col = if is_showing {
         style.palette.text
@@ -249,37 +357,6 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
         None,
     );
 
-    if let Some((count, w)) = pill {
-        let err = ctx.theme.palette.status.error;
-        let pr = Rect::from_min_size(
-            Pos2::new(
-                chip.min.x + 9.0 + icon_w + label_w + 6.0,
-                chip.center().y - 7.0,
-            ),
-            Vec2::new(w, 14.0),
-        );
-        ui.painter().rect_filled(pr, 7.0, err.with_alpha(0.15));
-        let tint = crusty_gui::math::Color::rgba(
-            err.r + (1.0 - err.r) * 0.4,
-            err.g + (1.0 - err.g) * 0.4,
-            err.b + (1.0 - err.b) * 0.4,
-            1.0,
-        );
-        let small = style.fonts.small;
-        let tw = ui
-            .painter()
-            .measure_text_family(&count, small, None, FontFamily::Mono)
-            .x;
-        ui.painter().text_family(
-            Pos2::new(pr.center().x - tw * 0.5, pr.center().y - small * 1.25 * 0.5),
-            &count,
-            small,
-            tint,
-            None,
-            FontFamily::Mono,
-        );
-    }
-
     if resp.hovered {
         let tip = match ctx.bottom_panel_key {
             _ if !is_showing => format!("Show {label}"),
@@ -287,13 +364,54 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
             Some(key) => format!("Hide the bottom panel ({key})"),
             None => "Hide the bottom panel".to_string(),
         };
-        crusty_gui::widgets::show_tooltip_for(ui, chip, &tip);
+        show_tooltip_for(ui, chip, &tip);
     }
     if resp.clicked {
         ctx.dock_state.toggle_panel(tab);
     }
 
     chip.max.x + 4.0
+}
+
+/// A number on a pill in a translucent `color`: how many of `name` there are.
+fn count_pill(ui: &mut Ui, x: f32, cy: f32, name: &str, count: usize, color: Color) -> Response {
+    let style = ui.style();
+    let small = style.fonts.small;
+    let text = count.to_string();
+    let text_w = ui
+        .painter()
+        .measure_text_family(&text, small, None, FontFamily::Mono)
+        .x;
+    // As high as a chip to click, with a smaller pill in it.
+    let min = Pos2::new(x, cy - CHIP_H * 0.5);
+    let rect = Rect::from_min_size(min, Vec2::new(text_w + 10.0, CHIP_H));
+    let id = ui.alloc_id(("status_count", name));
+    let resp = ui.interact(id, rect);
+    ui.name_next(name);
+    ui.record(id, WidgetKind::Button, &text, rect);
+
+    let pill = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 14.0));
+    let alpha = if resp.hovered { 0.3 } else { 0.15 };
+    ui.painter().rect_filled(pill, 7.0, color.with_alpha(alpha));
+    let lighter = |c: f32| c + (1.0 - c) * 0.4;
+    let tint = Color::rgba(lighter(color.r), lighter(color.g), lighter(color.b), 1.0);
+    ui.painter().text_family(
+        Pos2::new(pill.min.x + 5.0, cy - small * 1.25 * 0.5),
+        &text,
+        small,
+        tint,
+        None,
+        FontFamily::Mono,
+    );
+    if resp.hovered {
+        let plural = if count == 1 { "" } else { "s" };
+        show_tooltip_for(
+            ui,
+            rect,
+            &format!("Show {count} {name}{plural} in the Console"),
+        );
+    }
+    resp
 }
 
 /// 1×14px vertical separator; returns the next right-edge x.
@@ -305,7 +423,7 @@ fn hairline(ui: &mut Ui, rx: f32, cy: f32) -> f32 {
     x - 10.0
 }
 
-fn mono_text(ui: &mut Ui, pos: Pos2, s: &str, color: crusty_gui::math::Color) {
+fn mono_text(ui: &mut Ui, pos: Pos2, s: &str, color: Color) {
     ui.painter()
         .text_family(pos, s, MONO_SIZE, color, None, FontFamily::Mono);
 }

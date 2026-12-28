@@ -2965,7 +2965,9 @@ fn overlay_has_focus(ui: &Ui, state: &GraphEditorState) -> bool {
 /// shield the machine underneath, but must not count as "an open modal" for
 /// its own body — only things stacked above it do.
 fn overlay_has_focus_excl(ui: &Ui, state: &GraphEditorState, own_modal: Option<Id>) -> bool {
-    state.palette.is_some()
+    // A dialog of the editor over the whole window.
+    ui.ctx().modal_window_open()
+        || state.palette.is_some()
         || state.find.is_some()
         || state.editing.is_some()
         // The variables strip's two transient surfaces: the Get/Set choice and
@@ -3213,7 +3215,10 @@ fn draw_and_interact(
         exec,
         anim_flow.as_ref().map(|l| &l.segs),
     );
-    let hovered_wire = wire_under(&wires, ui.ctx().input.pointer_pos);
+    // A dialog over the editor takes the pointer from the whole canvas.
+    let behind_dialog = ui.ctx().modal_window_open();
+    let pointer = ui.ctx().input.pointer_pos.filter(|_| !behind_dialog);
+    let hovered_wire = wire_under(&wires, pointer);
     // Set when Alt+click removed a wire this frame, so nothing downstream
     // treats the same press as a reroute grab or a selection change.
     let mut alt_broke_wire = false;
@@ -3331,12 +3336,12 @@ fn draw_and_interact(
     );
 
     // Interactions.
-    let pointer_world = scope.pointer_world(ui);
+    let pointer_world = scope.pointer_world(ui).filter(|_| !behind_dialog);
     let pointer_screen = ui.ctx().input.pointer_pos;
     let pointer_down = ui.ctx().input.pointer_down;
-    let pointer_pressed = ui.ctx().input.pointer_pressed;
+    let pointer_pressed = ui.ctx().input.pointer_pressed && !behind_dialog;
     let released = ui.ctx().input.pointer_released;
-    let right_pressed = ui.ctx().input.right_pressed;
+    let right_pressed = ui.ctx().input.right_pressed && !behind_dialog;
     let mods = ui.ctx().input.modifiers;
     let shift = mods.contains(Modifiers::SHIFT);
     let alt = mods.contains(Modifiers::ALT);
@@ -5966,7 +5971,7 @@ fn rule_peek_overlay(
             (promote_r, promote_text, &promote_resp),
         ] {
             if resp.hovered {
-                p.rect_filled(r, st.rounding.small, st.palette.selection_fill);
+                p.rect_filled(r, st.rounding.small, st.palette.hover);
             }
             p.text_family(
                 Pos2::new(r.min.x + pad * 0.25, cy - font * 0.62),
@@ -7054,7 +7059,7 @@ fn palette_popover(
             );
             let hot = i == cursor;
             if hot {
-                pt.rect_filled(row, st.rounding.small, st.palette.selection_fill);
+                pt.selected_row(row, st.rounding.small, &st);
             }
             let (label, tag, dim) = if i < entries.len() {
                 let e = &entries[i];
@@ -7265,9 +7270,7 @@ const BREAK_BADGE_R: f32 = 1.15;
 ///
 /// **Nothing else goes here.** A second control from the Preferences ▸ Graph
 /// sections would become a competing settings surface — the panels doc's
-/// explicit rule. The segmented control is the documented toggled-tool
-/// treatment (`accent_soft` fill + accent border), one of the few approved
-/// accent spends on this surface.
+/// explicit rule.
 #[allow(clippy::too_many_arguments)]
 fn graph_toolbar(
     ui: &mut Ui,
@@ -7740,7 +7743,7 @@ fn instance_picker(
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
         if is_bound {
-            p.rect_filled(row, Rounding::ZERO, st.palette.selection_fill);
+            p.selected_row(row, Rounding::ZERO, st);
         } else if resp.hovered {
             p.rect_filled(row, Rounding::ZERO, st.palette.hover);
         }
@@ -8341,7 +8344,7 @@ fn anim_preview_picker(
         let is_bound = bound == Some(inst.id);
         let mut p = ui.painter();
         if is_bound {
-            p.rect_filled(row, Rounding::ZERO, st.palette.selection_fill);
+            p.selected_row(row, Rounding::ZERO, st);
         } else if resp.hovered {
             p.rect_filled(row, Rounding::ZERO, st.palette.hover);
         }
@@ -9432,7 +9435,7 @@ fn var_row(
         Pos2::new(rect.max.x, rect.min.y + st.metrics.row_height),
     );
     if selected {
-        p.rect_filled(rect, st.rounding.small, st.palette.selection_fill);
+        p.selected_row(rect, st.rounding.small, st);
     } else if mismatch.is_some() {
         // A problem state is visible at rest: the faintest possible wash, so
         // the row reads as flagged without competing with selection.
@@ -10397,7 +10400,7 @@ fn var_drop_popup(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegi
         ui.record(id, WidgetKind::MenuItem, text, row);
         let mut p = ui.painter();
         if resp.hovered {
-            p.rect_filled(row, st.rounding.small, st.palette.selection_fill);
+            p.rect_filled(row, st.rounding.small, st.palette.hover);
         }
         p.text(
             Pos2::new(row.min.x + pad * 0.5, row.center().y - st.fonts.body * 0.62),

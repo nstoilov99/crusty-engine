@@ -443,6 +443,14 @@ impl Context {
         self.modal_any_open() || self.memory.modal_window_open()
     }
 
+    /// Was a modal window drawn last frame? For a panel that reads the pointer
+    /// or a key by itself: it is behind the window, unless the window is its
+    /// own.
+    #[inline]
+    pub fn modal_window_open(&self) -> bool {
+        self.memory.modal_window_open()
+    }
+
     /// Is `p` inside any open transient surface?
     #[inline]
     pub fn modal_contains(&self, p: Pos2) -> bool {

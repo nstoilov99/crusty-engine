@@ -67,6 +67,7 @@ pub enum CookedCollision {
     Missing,
     /// The scene has no file yet, or edits its file does not have.
     Unsaved,
+    Cooking,
 }
 
 /// What the panel shows while nothing is selected.
@@ -308,6 +309,7 @@ fn render_scene_settings(
                     CookedCollision::Current => ("Cooked", status.success),
                     CookedCollision::Missing => ("Needs cooking", status.warning),
                     CookedCollision::Unsaved => ("Cooked when you save", dim),
+                    CookedCollision::Cooking => ("Cooking…", dim),
                 };
                 row_text(ui, text, Some(color));
                 let tip = "Build the game's collision from this scene's meshes. \
@@ -1262,8 +1264,7 @@ fn asset_ref_picker(
             }
             let style = ui.style();
             if is_current {
-                ui.painter()
-                    .rect_filled(r, 3.0, style.palette.selection_fill);
+                ui.painter().selected_row(r, 3.0, &style);
             } else if resp.hovered {
                 ui.painter().rect_filled(r, 3.0, style.palette.hover);
             }
@@ -2391,13 +2392,15 @@ fn movement_status(ui: &mut Ui, world: &World, entity: Entity) {
     };
     let dim = ui.style().palette.text_secondary;
     ui.add_space(4.0);
-    Label::new(format!(
+    let status = format!(
         "Character: {}, {:.2} m/s",
         if cm.grounded { "grounded" } else { "airborne" },
         cm.horizontal_speed
-    ))
-    .color(dim)
-    .show(ui);
+    );
+    let line = Label::new(&status).color(dim).show(ui);
+    let id = ui.alloc_id("Character");
+    ui.name_next("Character");
+    ui.record(id, WidgetKind::Label, &status, line.rect);
 }
 
 fn edit_character_movement(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {

@@ -96,7 +96,8 @@ mod input_action_editor;
 mod input_context_editor;
 #[cfg(feature = "editor")]
 pub mod input_editors_crusty;
-mod input_settings_panel;
+mod input_labels;
+mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;
 mod inspector_panel;
@@ -121,12 +122,17 @@ pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
+pub mod recent_scenes;
 pub mod relaunch;
+pub mod scene_pictures;
 pub mod scene_tab;
+pub mod scene_template;
 pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]
 pub mod settings_crusty;
+#[cfg(feature = "editor")]
+pub mod start_screen_crusty;
 #[cfg(feature = "editor")]
 pub mod status_bar_crusty;
 #[cfg(feature = "editor")]
@@ -159,7 +165,6 @@ pub use hierarchy_panel::*;
 pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
 pub use input_action_editor::{InputActionEditor, InputActionEditorState};
 pub use input_context_editor::{InputContextEditor, InputContextEditorState};
-pub use input_settings_panel::InputSettingsPanel;
 pub use inspector_panel::*;
 pub use menu_bar::*;
 pub use new_entity::NewEntity;

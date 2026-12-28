@@ -344,12 +344,8 @@ impl Ui<'_> {
                 }
             }
 
-            // The dropdown panel is itself painted with `surface_hover`, so a
-            // `surface_hover` row would be invisible. Use `surface_active` for
-            // hover and an accent wash while the button is pressed so the user
-            // gets clear hover *and* click feedback.
             let highlight = if is_active {
-                Some(style.palette.accent_active.with_alpha(0.45))
+                Some(style.palette.hover)
             } else if hovered {
                 Some(style.palette.active)
             } else {

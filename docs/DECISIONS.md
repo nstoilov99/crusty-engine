@@ -547,6 +547,7 @@ Use **SpacetimeDB** as the networking and persistence backend: server logic as R
 - TCP head-of-line blocking rules out twitch-action gameplay; acceptable for the target genre
 - Module globals can't hold state — all server state lives in tables; server code style differs from client
 - Single-machine bound per module — sharding/zoning strategy must come from the Net-0 spike results
+  *Added 2026-12-28:* [ADR 0006](adr/0006-zone-databases-and-handoff.md), one database for each zone, all on one server or cluster.
 - The `game_shared` command interface is mandatory discipline: no SpacetimeDB types leak into engine/client code
 - **Fallback** (if the spike fails): custom Rust server with renet/QUIC behind the same command interface
 

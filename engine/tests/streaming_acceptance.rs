@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::{IVec2, Mat4, Vec3};
@@ -69,7 +69,7 @@ impl Harness {
 
     /// One streaming update; returns the main-thread time in ms.
     fn tick(&mut self, center: Vec3) -> f32 {
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let mut ctx = StreamingCtx {
             world: &mut self.world,
             meshes: &mut self.meshes,
@@ -208,6 +208,28 @@ fn synchronous_streaming_finishes_inside_one_update() {
         at_home.keys().any(|c| !resident.contains_key(c)),
         "cells behind the move unloaded"
     );
+    h.flush();
+}
+
+/// Between two requests nothing is pending, and the world is not there yet.
+#[test]
+fn a_world_loads_until_its_last_cell_is_there() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.config.max_in_flight = 1;
+    let home = Vec3::new(32.0, 32.0, 10.0);
+    let expected = h.expected_ring(IVec2::ZERO);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    h.tick(home);
+    while h.streamer.is_loading() {
+        assert!(Instant::now() < deadline, "it did not load");
+        std::thread::sleep(Duration::from_millis(1));
+        h.tick(home);
+    }
+    assert_eq!(h.streamer.resident_cell_count(), expected);
     h.flush();
 }
 

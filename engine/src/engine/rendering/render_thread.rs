@@ -780,7 +780,24 @@ impl RenderThread {
                     };
 
                     if let Some(fence) = submit_result {
-                        fence_slots[slot] = Some(InFlight::new(fence, packet));
+                        let frame = InFlight::new(fence, packet);
+                        let picture = &frame.held().viewport_picture;
+                        let drawn = viewport_texture.as_ref().filter(|_| deferred.is_some());
+                        if let (Some(picture), Some(vt)) = (picture, drawn) {
+                            // Now: the next frame draws over it. And not before
+                            // this one is drawn: nothing else orders the copy
+                            // after it.
+                            let pixels = frame.wait(None).map_err(Into::into);
+                            match pixels.and_then(|()| read_back_rgba(gpu, &vt.image())) {
+                                Ok(pixels) => {
+                                    let event =
+                                        RenderEvent::ViewportPicture(picture.clone(), pixels);
+                                    let _ = response.send(event);
+                                }
+                                Err(e) => eprintln!("reading the viewport back failed: {e}"),
+                            }
+                        }
+                        fence_slots[slot] = Some(frame);
                         palette_guard.disarm();
                     }
                 }

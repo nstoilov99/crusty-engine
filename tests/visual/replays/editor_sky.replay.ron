@@ -1,21 +1,26 @@
 // A sky from the Add menu, late in the day. In Play its hour runs, and after Stop it is
 // what it was.
 (steps: [
-    (frame: 3, do: Click(widget: "toolbar/add")),
-    (frame: 7, do: Click(widget: "toolbar/add/Sky")),
-    (frame: 12, do: AssertWidget(widget: "dock/hierarchy/entities/Sky", checked: true)),
-    (frame: 13, do: Click(widget: "dock/inspector/Sky/Hour")),
-    (frame: 17, do: Type("17")),
-    (frame: 19, do: Tap(key: Enter)),
-    (frame: 21, do: Click(widget: "dock/inspector/Sky/Day Length")),
-    (frame: 25, do: Type("1")),
-    (frame: 27, do: Tap(key: Enter)),
-    (frame: 32, do: Capture("evening")),
-    (frame: 33, do: Click(widget: "toolbar/play")),
+    // The scene's own sky goes first.
+    (frame: 1, do: Click(widget: "dock/hierarchy/search")),
+    (frame: 5, do: Type("Sky")),
+    (frame: 9, do: Click(widget: "dock/hierarchy/entities/Sky")),
+    (frame: 13, do: Tap(key: Delete)),
+    (frame: 17, do: Click(widget: "toolbar/add")),
+    (frame: 21, do: Click(widget: "toolbar/add/Sky")),
+    (frame: 26, do: AssertWidget(widget: "dock/hierarchy/entities/Sky", checked: true)),
+    (frame: 27, do: Click(widget: "dock/inspector/Sky/Hour")),
+    (frame: 31, do: Type("17")),
+    (frame: 33, do: Tap(key: Enter)),
+    (frame: 35, do: Click(widget: "dock/inspector/Sky/Day Length")),
+    (frame: 39, do: Type("1")),
+    (frame: 41, do: Tap(key: Enter)),
+    (frame: 46, do: Capture("evening")),
+    (frame: 47, do: Click(widget: "toolbar/play")),
     // A day is a minute long: the sun is half an hour lower.
-    (frame: 110, do: Capture("playing")),
+    (frame: 124, do: Capture("playing")),
     // The game has the mouse until F1.
-    (frame: 110, do: Tap(key: F1)),
-    (frame: 112, do: Click(widget: "toolbar/stop")),
-    (frame: 118, do: AssertWidget(widget: "dock/inspector/Sky/Hour", value: "17.0 h")),
+    (frame: 124, do: Tap(key: F1)),
+    (frame: 126, do: Click(widget: "toolbar/stop")),
+    (frame: 132, do: AssertWidget(widget: "dock/inspector/Sky/Hour", value: "17.0 h")),
 ])

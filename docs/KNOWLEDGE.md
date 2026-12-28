@@ -241,7 +241,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   camera moves. Two images compare only when their offset is a whole number of texels
   along all three axes of the light. By default a texel is three of the cascade
   before, so the largest, 0.527 m, serves them all. `reference_ssao_4km` hits it to
-  1 mm along the light, a twentieth of the smallest texel, and closer across it.
+  0.1 mm along each of them. It needs another offset when the scene's sun moves:
+  with the one for the old sun, twice as many pixels differ.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
@@ -368,6 +369,14 @@ press for the game.
   `from_window_kind`). It does not ask for the rest: add its state to `documents_to_save` and
   `close_document` there, and its save to `save_secondary_editor` in `app.rs`. That gives it the
   dot on its tab, the question on close and its line in the exit dialog.
+- **Save All is a close of nothing** (`CloseTarget::Nothing`): the same list and the same save as
+  the exit. The status bar's "N unsaved" shows that list.
+- **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread
+  (cooking collision, importing models), the main thread takes over what it made, and the status
+  bar shows it. An exit waits for all jobs, and Play for the cooks. A job waits while a build
+  copies the project's files, and a build does not copy them while a job runs. A cook that is
+  still held when the game starts runs after it stops. A headless run waits for a job in the
+  frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
@@ -1631,12 +1640,18 @@ pub struct EntityRef {
   your normal login gets a 401. An editor layout saved before this may still
   name port 3000: that starts a second server there, or fails if one of yours
   is on it. Set the port to 3100 in the play settings.
-- **A client keeps one login per module name and local port**, and one for all
-  servers elsewhere (`credentials_key` in `game_client_net`); `--net-id <name>`
-  keeps a separate one. Two clients with one login put each other out of the
-  world, the editor included: give a second one a `--net-id`. When a server refuses it, the client takes a new one
-  and is a new player there. So two checkouts that take turns on one port lose
-  each other's players: give one of them another `--port`.
+- **A client keeps one login per module name and server** (`credentials_key` in
+  `game_client_net`): a server on this machine by its port, one elsewhere by its
+  address and port. The same server under another name or IP counts as another
+  one, and the client is a new player there. `--net-id <name>` keeps a separate
+  login. Until CRU-135 all servers elsewhere shared one file,
+  `rust-engine-<module>` (`rust-engine-<module>-<name>` with a `--net-id`). To get
+  that player back, join once, then replace the new file in
+  `~/.spacetimedb_client_credentials/` with the old one, under the new one's name.
+  Two clients with one login put each other out of the world, the editor
+  included: give a second one a `--net-id`. When a server refuses a login, the
+  client takes a new one and is a new player there. So two checkouts that take
+  turns on one port lose each other's players: give one of them another `--port`.
 - **On Windows a child inherits handles you never see.** cargo passes its own
   output on beside the copies xtask uses, so a server that is to stay must get
   none of them (`detach` in `spacetime.rs`), or whoever reads the output waits
@@ -1739,6 +1754,35 @@ pub struct EntityRef {
   `perf-<pid>.map`; libc shows as `[unknown]` as well, so go by the file.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
+
+## Inter-database Call Gotchas (M17)
+
+A module can call a reducer of another database (`spacetimedb::outbox!`, `#[reducer(on_result(..))]`).
+Tried on 2026-12-28 with SpacetimeDB 2.16.3 and two small databases on the agent server, or taken from
+[its documentation](https://spacetimedb.com/docs/databases/inter-database-communication):
+
+- **A call between databases runs exactly once,** also over a crash. In trials with
+  `kill -9` none was lost or doubled. Calls through one outbox to one database stay in
+  order, with one under way at a time.
+  Alone, a call arrives after 5 ms and its result is back after 11 ms. But only one at
+  a time makes about 80 a second: the last of 50 queued at once arrives after 0.6 s.
+  From 2.17.0 up to 16 are under way, by its release notes.
+- **The reducer that gets the result runs once,** and hears only success or an error. If it
+  fails, its changes are lost, the call is deleted all the same, and nothing runs it again.
+- **A call cannot be taken back.** While its target does not answer it waits, for ever if
+  need be, and those behind it as well.
+- **After a start of the server a database sleeps until somebody contacts it,** and its
+  calls wait with it.
+- **Publishing a changed module:** with a reducer added the connections stayed, and calls were
+  held up for 29 ms at most. With a column added it took 0.6 s, disconnected the clients of that
+  database only and kept the rows. The database itself stays open; only a start of the server
+  reads it from disk.
+- Databases can call each other only on one server or cluster.
+- A module can call a copy of itself: tried with one module in two databases.
+- One login is the same identity in every database of a server. The receiver of a call
+  sees the calling database's identity as the sender. Anybody may call the same reducer.
+- `client_connected` also runs for a database that calls, with that database as the sender. It must
+  not make an account for it, and must not refuse it: then the call is tried again for ever.
 
 ## Performance Gotchas
 

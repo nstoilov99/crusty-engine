@@ -4,6 +4,7 @@
 //! This avoids closure-vs-borrow-checker issues by keeping actions as plain data.
 
 use crate::engine::editor::scene_tab::SceneId;
+use crate::engine::editor::scene_template::SceneTemplate;
 use crate::engine::editor::secondary_kind::SecondaryWindowKind;
 use crate::engine::editor::theme::Density;
 use crate::engine::rendering::rendering_3d::DebugView;
@@ -16,9 +17,14 @@ use crate::engine::rendering::rendering_3d::DebugView;
 #[derive(Clone, Debug)]
 pub enum EditorAction {
     // --- File ---
-    NewScene,
+    NewScene(SceneTemplate),
+    /// Ask which one.
     OpenScene,
+    /// Content-relative.
+    OpenSceneFile(String),
+    OpenStartScreen,
     SaveScene,
+    SaveAll,
     SaveSceneAs(Option<std::path::PathBuf>),
     Quit,
 
@@ -69,7 +75,7 @@ pub enum EditorAction {
 
     // --- Engine ---
     ReloadAllShaders,
-    OpenSettings,
+    OpenProjectSettings,
 
     // --- Graph editor (Task 40) — act on the focused graph tab ---
     GraphSaveGraph,
@@ -82,6 +88,8 @@ pub enum EditorAction {
 /// What a "save changes?" dialog is about to close.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseTarget {
+    /// Nothing: everything is saved and stays open.
+    Nothing,
     /// The whole application.
     App,
     Scene(SceneId),

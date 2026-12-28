@@ -757,6 +757,11 @@ the very packet it is building. Both indices derive from the one packet counter
   - `PipelineRegistry` (editor only): an `ArcSwap` per pipeline; the main
     thread stores a rebuilt shader's pipeline, the render thread loads it
     once per frame.
+- **The way back** is the `RenderEvent` channel, owned data too: the ids of new
+  textures, errors, and in the editor the pixels of the viewport for the scene that
+  `FramePacket::viewport_picture` names. For those the render thread waits until the GPU
+  has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
+  them to `.thumbnails/` (`scene_pictures.rs`).
 - **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
   a mesh, the render thread copies it in a submission of its own before the
   next frame it submits. In the store and not in a packet, so a dropped packet
@@ -1610,6 +1615,14 @@ Edit ──(Play)──> Playing ──(Pause)──> Paused
   ^                 │                    │
   └────(Stop)───────┴────(Stop)──────────┘
 ```
+
+**Eject** (F8, `App::toggle_eject`) is a flag beside this state, not a fourth one. It can be
+set while Playing or Paused, survives a pause and ends with Stop. While it is set:
+
+- the camera and the mouse are the editor's, and F1 does nothing;
+- the game runs without input (`input::with_input_hidden`), and going back calls
+  `InputManager::release_all`: `KNOWLEDGE.md` ▸ Input while ejected;
+- world streaming stays centred on the game's camera.
 
 ### Snapshot/Restore
 

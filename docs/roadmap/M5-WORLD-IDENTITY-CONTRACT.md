@@ -158,8 +158,9 @@ M7 (death effects) and M8 (scope churn at scale) need it already correct.
 ### 4.1 Token persistence
 
 - On first successful connect, the SDK-issued auth token is persisted to
-  `<user data dir>/rust-engine/net/credentials.ron` (plaintext file, dev
-  policy; production credential storage is explicitly out of M5 scope).
+  `~/.spacetimedb_client_credentials/`, in a file for each module name and
+  server (plaintext, dev policy; production credential storage is explicitly
+  out of M5 scope).
 - Every reconnect presents the stored token (`with_token`), so the
   SpacetimeDB `Identity` — and therefore the `account` row, `character_id`,
   and owned player row — survive client restarts. **This is the reconnect

@@ -179,6 +179,39 @@ fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
     run(&dir, &[&open[..], &named, &quit, &[asked_not]].concat());
 }
 
+/// The tools of the viewport have letters, which are text while a field has the
+/// keyboard, also when the mouse is over the viewport.
+#[test]
+fn letters_typed_in_a_field_do_not_choose_a_tool() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-tools", &[]);
+    let over = r#"MoveTo(At(640, 300))"#;
+    let scale = r#"AssertWidget(widget: "dock/viewport:0/scale", checked: true)"#;
+    let translate = r#"AssertWidget(widget: "dock/viewport:0/translate", checked: true)"#;
+    run(
+        &dir,
+        &[
+            over,
+            r#"Type("r")"#,
+            scale,
+            r#"Type("w")"#,
+            translate,
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/Open Scene…")"#,
+            over,
+            r#"Type("greybox")"#,
+            translate,
+            r#"Tap(key: Escape)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            over,
+            r#"Type("r")"#,
+            translate,
+        ],
+    );
+}
+
 /// A project with more prefabs than fit under the Add menu: the last one is
 /// reached by scrolling.
 #[test]
@@ -293,6 +326,31 @@ fn a_scene_that_is_dropped_is_the_active_one() {
             r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
             r#"AssertWidget(widget: "dock/viewport:1/translate")"#,
             &not_shown,
+        ],
+    );
+}
+
+/// A new scene moves the camera of its own tab only.
+#[test]
+fn each_scene_tab_keeps_its_view() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-scene-view", &[]);
+    let from_the_top =
+        r#"AssertWidget(widget: "dock/viewport:0/compass/z", text: "Look from the bottom (-Z)")"#;
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/viewport:0/compass/z")"#,
+            from_the_top,
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/New Scene")"#,
+            r#"AssertWidget(widget: "dock/viewport:1/compass/z", text: "Look from the top (+Z)")"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            from_the_top,
+            r#"Click(widget: "dock/tabs/viewport:1")"#,
+            r#"AssertWidget(widget: "dock/viewport:1/compass/z", text: "Look from the top (+Z)")"#,
         ],
     );
 }

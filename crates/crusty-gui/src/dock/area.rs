@@ -839,6 +839,7 @@ fn show_leaf<F>(
             ctx,
             text,
             tab_bar,
+            leaf.strip,
             &mut leaf.tabs,
             &mut leaf.active,
             state,
@@ -1068,6 +1069,7 @@ fn draw_tabs(
     ctx: &mut Context,
     text: &mut TextRenderer,
     tab_bar_rect: Rect,
+    strip: bool,
     tabs: &mut Vec<TabId>,
     active: &mut usize,
     state: &mut DockState,
@@ -1147,7 +1149,8 @@ fn draw_tabs(
         let hovered = ctx.pointer_over(None, hit_rect);
         // Inactive tabs sit flat on the bar (no chip fill); the active tab
         // is filled with the panel color so it merges with the body below,
-        // capped by an accent line along its top edge.
+        // capped by a line along its top edge: the accent where the keyboard
+        // goes and on the open document, neutral in the other panels.
         if is_active {
             ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
                 tab_rect,
@@ -1158,10 +1161,15 @@ fn draw_tabs(
                 tab_rect.min,
                 Pos2::new(tab_rect.max.x, tab_rect.min.y + 2.0),
             );
+            let line_color = if strip || state.focused_tab.as_ref() == Some(tab) {
+                style.palette.accent_active
+            } else {
+                style.palette.stroke_strong
+            };
             ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
                 top_line,
                 Rounding::same(1.0),
-                style.palette.accent_active,
+                line_color,
             )));
         } else if hovered {
             ctx.paint.push(PaintCmd::Rrect(RectShape::fill(

@@ -256,7 +256,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    if in_panel && !camera_dragging && !ctx.game_has_mouse {
+    let typing = ui.ctx().text_was_focused();
+    if in_panel && !camera_dragging && !ctx.game_has_mouse && !typing {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -717,10 +718,9 @@ fn separator(ui: &mut Ui, group: Rect, x: f32) -> f32 {
     x + SEPARATOR_W
 }
 
-/// Toolbar icon button (26×24, 3px radius). Toggled-on state uses the
-/// accent-soft fill with an accent border and accent icon per the design
-/// system; at rest the button is flat on the panel. `name` is its path in
-/// the UI tree.
+/// Toolbar icon button (26×24, 3px radius), flat on the panel at rest. On, it
+/// has the selection surface and an accent icon, or the line under an icon that
+/// keeps its own colours. `name` is its path in the UI tree.
 #[allow(clippy::too_many_arguments)]
 fn pill_button(
     ui: &mut Ui,
@@ -744,17 +744,19 @@ fn pill_button(
         node.checked = Some(selected);
     }
     let rounding = style.rounding.small;
-    if selected {
+    if selected && tint.is_some() {
+        ui.painter().selected_segment(rect, rounding, &style);
+    } else if selected {
         ui.painter()
-            .rect_filled(rect, rounding, style.palette.accent_soft);
-        ui.painter()
-            .rect_stroke(rect, rounding, 1.0, style.palette.accent_active);
+            .rect_filled(rect, rounding, style.palette.selection_fill);
     } else if resp.hovered {
         ui.painter()
             .rect_filled(rect, rounding, style.palette.hover);
     }
 
-    let tint = tint.unwrap_or(if resp.hovered {
+    let tint = tint.unwrap_or(if selected {
+        style.palette.accent_active
+    } else if resp.hovered {
         style.palette.text
     } else {
         style.palette.text_secondary
@@ -885,7 +887,7 @@ fn split_button_chrome(
                 ne: 0.0,
                 se: 0.0,
             },
-            style.palette.accent_soft,
+            style.palette.selection_fill,
         );
     }
     ui.painter().line_segment(
