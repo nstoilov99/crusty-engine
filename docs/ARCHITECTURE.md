@@ -373,6 +373,11 @@ state chip); the host records both through `record_skinned_preview` in `app.rs`.
    - R: Scale mode
    - Q: Toggle local/world space
 
+4. **What is shown**
+   - View menu on the picture: lit or wireframe, grid, gizmos, collision
+   - Compass: click an axis to look along it, again for the opposite side
+   - F11: the view fills the window, and back
+
 ## Physics Integration
 
 Rapier 3D integration with automatic ECS synchronization:

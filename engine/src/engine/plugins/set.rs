@@ -449,10 +449,11 @@ impl PluginSet {
     pub fn run_debug_draw(
         &mut self,
         world: &hecs::World,
+        options: crate::engine::debug_draw::DebugDrawOptions,
         buffer: &mut crate::engine::debug_draw::DebugDrawBuffer,
     ) {
         for (_id, callback) in &mut self.debug_draws {
-            callback(world, buffer);
+            callback(world, options, buffer);
         }
     }
 

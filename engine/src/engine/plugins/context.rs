@@ -12,7 +12,7 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 
-use crate::engine::debug_draw::DebugDrawBuffer;
+use crate::engine::debug_draw::{DebugDrawBuffer, DebugDrawOptions};
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::resources::Resources;
 use crate::engine::ecs::schedule::{RunCriteria, Schedule, Stage, System};
@@ -31,13 +31,13 @@ pub type WorldLoadedFn =
     Box<dyn FnMut(&mut hecs::World, &mut Resources) -> Result<(), PluginError> + Send + Sync>;
 
 /// A debug-overlay contributor, run wherever the engine has a
-/// [`DebugDrawBuffer`] to fill (today: the editor's frame path, under
-/// `debug_assertions`).
+/// [`DebugDrawBuffer`] to fill (today: the editor's frame path).
 ///
 /// The engine owns *when* this runs; the plugin owns *what* it draws. That
 /// keeps the collider overlay off the screen entirely when its plugin is
 /// disabled, without the render path knowing anything about physics.
-pub type DebugDrawFn = Box<dyn FnMut(&hecs::World, &mut DebugDrawBuffer) + Send + Sync>;
+pub type DebugDrawFn =
+    Box<dyn FnMut(&hecs::World, DebugDrawOptions, &mut DebugDrawBuffer) + Send + Sync>;
 
 /// What a plugin actually registered — collected during staging so the Plugin
 /// Manager gets its per-plugin counts with zero bookkeeping from authors.
@@ -216,7 +216,10 @@ impl PluginContext {
     /// has a debug-draw buffer; a disabled plugin draws nothing at all.
     pub fn register_debug_draw(
         &mut self,
-        callback: impl FnMut(&hecs::World, &mut DebugDrawBuffer) + Send + Sync + 'static,
+        callback: impl FnMut(&hecs::World, DebugDrawOptions, &mut DebugDrawBuffer)
+            + Send
+            + Sync
+            + 'static,
     ) -> &mut Self {
         self.debug_draws.push(Box::new(callback));
         self

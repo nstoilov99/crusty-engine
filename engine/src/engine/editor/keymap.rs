@@ -360,6 +360,7 @@ actions! {
 
     // ── View
     TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
+    TOGGLE_FULL_SIZE => "view.toggle_full_size", "Toggle Full Size", "View", Global, Live;
 
     // ── Wires
     STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
@@ -929,6 +930,7 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         (Action::REDO, cs(&["Ctrl+Y", "Ctrl+Shift+Z"])),
         // Unreal's Content Drawer key.
         (Action::TOGGLE_BOTTOM_PANEL, c("Ctrl+Space")),
+        (Action::TOGGLE_FULL_SIZE, c("F11")),
         (Action::STRAIGHTEN, c("Q")),
         (Action::NUDGE_UP, c("Up")),
         (Action::NUDGE_DOWN, c("Down")),
@@ -977,9 +979,10 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // context is consulted and without looking at modifiers — so F5,
         // Shift+F5 and Ctrl+F5 all toggle play, and a GraphTab binding on any
         // of them would resume the debugger *and* end the session that owns
-        // it. F6 is Pause/Resume play for the same reason. F11 is free, keeps
-        // the debugger in the function-key family the other two Debugging
-        // actions already live in, and is one key from Step.
+        // it. F6 is Pause/Resume play for the same reason. F11 keeps the
+        // debugger in the function-key family the other two Debugging actions
+        // already live in, and is one key from Step. It is Full Size too: the
+        // host acts on it after the panels, when no graph took it.
         //
         // Step keeps the mockup's F10 exactly: nothing binds it, and no
         // Canvas-context binding shadows it (the P6c lesson — a Canvas chord

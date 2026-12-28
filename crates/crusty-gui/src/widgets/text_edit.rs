@@ -331,15 +331,11 @@ impl<'a> TextEdit<'a> {
 
         // ── Background + border (focus = 1px focus_ring swap, no glow).
         let fill = self.fill.unwrap_or(style.palette.input);
-        let stroke = lerp_color(
-            lerp_color(
-                style.palette.stroke,
-                style.palette.stroke_strong,
-                hover_anim,
-            ),
-            style.palette.focus_ring,
-            focus_anim,
-        );
+        let stroke = style
+            .palette
+            .stroke
+            .lerp(style.palette.stroke_strong, hover_anim)
+            .lerp(style.palette.focus_ring, focus_anim);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(
             RectShape::fill(rect, style.rounding.widget, fill)
                 .with_stroke(style.metrics.border, stroke),
@@ -593,17 +589,4 @@ fn byte_index_at_x(
         idx = next_boundary(value, idx);
     }
     best
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    Color::rgba(
-        lerp(a.r, b.r, t),
-        lerp(a.g, b.g, t),
-        lerp(a.b, b.b, t),
-        lerp(a.a, b.a, t),
-    )
 }
