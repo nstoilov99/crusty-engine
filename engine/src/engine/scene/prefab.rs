@@ -1,8 +1,7 @@
 //! Prefab system for reusable entity templates
 
 use super::scene_format::{
-    CameraProjectionData, ColliderShapeData, ComponentData, EntityData, LightFalloffData,
-    RigidBodyTypeData,
+    CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RigidBodyTypeData,
 };
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
@@ -169,14 +168,14 @@ impl Prefab {
                     color,
                     intensity,
                     shadow_enabled,
-                    shadow_bias,
+                    shadow_normal_offset,
                 } => {
                     builder.add(DirectionalLight {
                         direction: Vec3::new(direction[0], direction[1], direction[2]),
                         color: Vec3::new(color[0], color[1], color[2]),
                         intensity: *intensity,
                         shadow_enabled: *shadow_enabled,
-                        shadow_bias: *shadow_bias,
+                        shadow_normal_offset: *shadow_normal_offset,
                     });
                 }
                 ComponentData::PointLight {
@@ -191,12 +190,28 @@ impl Prefab {
                         intensity: *intensity,
                         radius: *radius,
                         shadow_enabled: *shadow_enabled,
-                        falloff: match falloff {
-                            LightFalloffData::Linear => LightFalloff::Linear,
-                            LightFalloffData::Quadratic => LightFalloff::Quadratic,
-                            LightFalloffData::InverseSquare => LightFalloff::InverseSquare,
-                        },
+                        falloff: (*falloff).into(),
                     });
+                }
+                ComponentData::SpotLight {
+                    color,
+                    intensity,
+                    radius,
+                    inner_angle,
+                    outer_angle,
+                    falloff,
+                } => {
+                    builder.add(SpotLight {
+                        color: Vec3::from(*color),
+                        intensity: *intensity,
+                        radius: *radius,
+                        inner_angle: *inner_angle,
+                        outer_angle: *outer_angle,
+                        falloff: (*falloff).into(),
+                    });
+                }
+                ComponentData::Sky(sky) => {
+                    builder.add(*sky);
                 }
                 ComponentData::RigidBody {
                     body_type,

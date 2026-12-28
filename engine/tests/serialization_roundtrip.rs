@@ -8,7 +8,10 @@ mod common;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::physics::{Collider, RigidBody};
-use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string};
+use rust_engine::engine::scene::scene_format::ComponentData;
+use rust_engine::engine::scene::{
+    load_scene_from_string, serialize_entity_to_string, serialize_scene_to_string, Prefab,
+};
 
 use common::assert_approx_eq;
 
@@ -119,7 +122,7 @@ fn directional_light_roundtrip() {
             color: glam::Vec3::new(1.0, 0.9, 0.8),
             intensity: 2.5,
             shadow_enabled: true,
-            shadow_bias: 0.01,
+            shadow_normal_offset: 2.5,
         },
     ));
 
@@ -127,7 +130,39 @@ fn directional_light_roundtrip() {
     for (_, light) in new_world.query::<&DirectionalLight>().iter() {
         common::assert_approx_eq(light.intensity, 2.5, 0.01);
         assert!(light.shadow_enabled);
+        assert_eq!(light.shadow_normal_offset, 2.5);
     }
+}
+
+/// Files from before M15.2 have a bias in another unit under another name.
+#[test]
+fn an_old_shadow_bias_is_dropped() {
+    let light = r#"(
+        type: "DirectionalLight",
+        direction: (0.0, 0.0, -1.0),
+        color: (1.0, 1.0, 1.0),
+        intensity: 1.0,
+        shadow_enabled: true,
+        shadow_bias: 0.005,
+    )"#;
+    let entity = format!(r#"(name: "Sun", components: [{light}])"#);
+    let scene = format!(r#"(version: "1.0", name: "Old", entities: [{entity}])"#);
+    let prefab = format!(r#"(name: "Old", description: "", template: {entity})"#);
+
+    let mut world = hecs::World::new();
+    load_scene_from_string(&mut world, &scene).expect("an old scene");
+    let prefab: Prefab = ron::from_str(&prefab).expect("an old prefab");
+    prefab.instantiate(&mut world);
+
+    let mut lights = world.query::<&DirectionalLight>();
+    let offsets: Vec<f32> = lights
+        .iter()
+        .map(|(_, light)| light.shadow_normal_offset)
+        .collect();
+    assert_eq!(
+        offsets,
+        [DirectionalLight::default().shadow_normal_offset; 2]
+    );
 }
 
 #[test]
@@ -141,16 +176,80 @@ fn point_light_roundtrip() {
             color: glam::Vec3::new(1.0, 0.5, 0.0),
             intensity: 5.0,
             radius: 20.0,
-            shadow_enabled: false,
+            shadow_enabled: true,
             falloff: LightFalloff::InverseSquare,
         },
     ));
 
     let new_world = roundtrip(&world, &[entity]);
-    for (_, light) in new_world.query::<&PointLight>().iter() {
-        common::assert_approx_eq(light.intensity, 5.0, 0.01);
-        common::assert_approx_eq(light.radius, 20.0, 0.01);
-    }
+    let mut lights = new_world.query::<&PointLight>();
+    let lights: Vec<_> = lights.iter().map(|(_, light)| *light).collect();
+    let [light] = lights[..] else {
+        panic!("{} lights", lights.len());
+    };
+    assert_eq!(light.color, glam::Vec3::new(1.0, 0.5, 0.0));
+    assert_eq!((light.intensity, light.radius), (5.0, 20.0));
+    assert!(light.shadow_enabled);
+    assert_eq!(light.falloff, LightFalloff::InverseSquare);
+}
+
+#[test]
+fn a_spot_light_survives_scenes_and_prefabs() {
+    let light = SpotLight {
+        color: glam::Vec3::new(1.0, 0.5, 0.25),
+        intensity: 5.0,
+        radius: 20.0,
+        inner_angle: 12.5,
+        outer_angle: 60.0,
+        falloff: LightFalloff::InverseSquare,
+    };
+    let mut world = hecs::World::new();
+    let entity = world.spawn((
+        Name::new("Spot"),
+        EntityGuid::new(),
+        Transform::default(),
+        light,
+    ));
+
+    let mut loaded = roundtrip(&world, &[entity]);
+    let template = serialize_entity_to_string(&world, entity).expect("a template");
+    let prefab = format!(r#"(name: "Spot", description: "", template: {template})"#);
+    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
+    prefab.instantiate(&mut loaded);
+    let lights: Vec<_> = loaded.query::<&SpotLight>().iter().map(|e| *e.1).collect();
+    assert_eq!(lights, [light; 2]);
+}
+
+#[test]
+fn a_sky_survives_scenes_and_prefabs() {
+    let sky = Sky {
+        hour: 17.25,
+        day_minutes: 40.0,
+        tilt: -12.5,
+        air: 1.5,
+        haze: 0.25,
+        fog: 2.5,
+        fog_base: -3.0,
+        fog_falloff: 25.0,
+    };
+    let mut world = hecs::World::new();
+    let entity = world.spawn((Name::new("Sky"), EntityGuid::new(), sky));
+
+    let mut loaded = roundtrip(&world, &[entity]);
+    let template = serialize_entity_to_string(&world, entity).expect("a template");
+    let prefab = format!(r#"(name: "Sky", description: "", template: {template})"#);
+    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
+    prefab.instantiate(&mut loaded);
+    let skies: Vec<_> = loaded.query::<&Sky>().iter().map(|e| *e.1).collect();
+    assert_eq!(skies, [sky; 2]);
+
+    // A file that does not say everything gets the rest from the default.
+    let data: ComponentData = ron::from_str(r#"(type: "Sky", hour: 7.0)"#).expect("a sky");
+    let expected = Sky {
+        hour: 7.0,
+        ..Sky::default()
+    };
+    assert!(matches!(data, ComponentData::Sky(sky) if sky == expected));
 }
 
 #[test]

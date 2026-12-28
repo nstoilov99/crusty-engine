@@ -64,7 +64,7 @@ src/engine/
 │       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
 │       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
-│       └── shadow.rs       # Shadow mapping
+│       └── shadow.rs       # The sun's shadow map and its cascades
 │
 ├── ecs/            # Entity Component System
 │   ├── components.rs   # Core components (Transform, MeshRenderer, etc.)
@@ -146,7 +146,9 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
    │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
-   │   ├── lighting: reads gbuffer, writes the HDR picture
+   │   ├── light_clusters (with point or spot lights): writes which lights reach what
+   │   ├── sky (with a `Sky`): writes the sky's colour by direction
+   │   ├── lighting: reads gbuffer, light clusters and sky, writes the HDR picture
    │   ├── composite: reads the HDR picture, writes target
    │   │   (or debug_view: reads gbuffer, writes target)
    │   ├── grid (optional): reads depth, modifies target
@@ -155,10 +157,10 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    └── Compile (topological sort + culling)
 
 3. Cull on the GPU (outside graph, `3d/gpu_cull.rs`)
-   └── For the camera and the shadow box: the instances each sees, and its draws
+   └── For the camera and each shadow cascade: the instances it sees, and its draws
 
 4. Execute Passes (in graph-determined order)
-   ├── Shadow Pass → Shadow map
+   ├── Shadow Pass → Shadow map, once for each cascade
    ├── Geometry Pass → G-Buffer
    ├── Lighting Pass → HDR picture (not with a debug view)
    ├── Composite Pass, or Debug View Pass → Target image
@@ -269,6 +271,8 @@ them where the plugin registers it.
 | `Camera` | Camera parameters (FOV, near, far) |
 | `DirectionalLight` | Sun-like light |
 | `PointLight` | Local light source |
+| `SpotLight` | Cone of light along the entity's forward axis |
+| `Sky` | Sky and time of day, one for a scene |
 | `RigidBody` | Physics body |
 | `Collider` | Physics collision shape |
 
@@ -778,7 +782,8 @@ the very packet it is building. Both indices derive from the one packet counter
 Skinned and unskinned meshes share the gbuffer/shadow vertex shaders, so
 both ride one instanced path. A second SSBO ring (parallel cursor in
 `SkinningBackend`, same regions, same handshake) carries per-instance
-`InstanceData { model, palette_base, material, mesh, rank, last }` (96 B std430);
+`InstanceData { model, palette_base, material, mesh, rank, last, shadows }`
+(96 B std430);
 unskinned meshes use `palette_base = 0` (identity at
 element 0 of every palette region).
 
@@ -788,24 +793,25 @@ element 0 of every palette region).
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
-  the camera and the shadow box. Five compute passes: test each instance's box
+  the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box
   and set a bit at (mesh, rank); count the bits, in two steps; write each seen
   instance to its place in `visible`; write one command for each mesh that has
   any, and their number for each block. A place follows from mesh and rank
   alone, so the order is the same in every run.
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
-  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry and
-  the shadow pass have a set each, with their view's part of `visible`.
+  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
+  and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
-  always drawn into the shadow map.
+  always drawn into every cascade.
+- **A cascade sees only what casts a shadow** (`InstanceData::shadows`), skinned or not.
 - **The CPU's test is the reference.** In a frame that is captured, the render
   thread reads the GPU's commands back, compares them with
   `Frustum::aabb_margin` for each instance, and takes the counters of instances
   and triangles and the fingerprint from the CPU's answer.
-- **No push constants** in these passes: the matrices are in the frame's
-  uniforms (`deferred/frame_uniforms.rs`), one buffer per ring slot, which the
-  renderer writes from `packet.camera` and `packet.light_data`. Geometry,
-  shadow, SSAO and lighting all read them. Set 0 is `{palette region, frame
+- **No matrices in push constants:** they are in the frame's uniforms
+  (`deferred/frame_uniforms.rs`), and a cascade's pass gets its number. There is one
+  buffer per ring slot, which the renderer writes from `packet.camera`, `packet.light_data`
+  and `packet.shadows`. Geometry, shadow, SSAO, lighting and the debug views all read them. Set 0 is `{palette region, frame
   uniforms, instance region, visible instances}`, and in the geometry pass the
   last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
   per slot and rebuilt only on ring growth. The
@@ -841,9 +847,71 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
 
 `FramePacket::debug_view` says what the frame shows. For anything but
 `DebugView::None` the graph has the pass `debug_view` (`deferred/debug_view_pass.rs`)
-in place of `composite`: it draws one target of the G-buffer, or the ambient
-occlusion, to the same image. The lit picture has no reader then, and the graph
-leaves out the passes that make it. With no view on, nothing is added to the frame.
+in place of `composite`: it draws one target of the G-buffer, the ambient occlusion,
+which shadow cascade each point is in, or how many lights its cluster has, to the same
+image. The lit picture has no reader then, and the graph leaves out the passes that make
+it. With no view on, nothing is added to the frame.
+
+### Sky and time of day
+
+A scene with a `Sky` gets its light outdoors from the hour. Without one nothing changes.
+What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphere.rs`.
+
+- **`render_loop::OutdoorLight`** makes the frame's `SceneLight` from the first
+  `DirectionalLight` and the first `Sky`. It writes neither: a scene does not change by
+  being looked at. The light keeps its colour, intensity and shadows; the sky decides
+  where it comes from and what the air leaves of it.
+- **`Atmosphere`** (`3d/atmosphere.rs`) is the air, after Hillaire 2020: tables of the
+  sunlight that is left at each height, and of what light that was scattered more than once
+  adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
+  `Atmosphere::color` is the colour towards a direction, `light` that of an hour: the sun,
+  and the light from everywhere else for what faces up and what faces down.
+- **The sun goes around one axis,** `SunPath::axis`. The shadow maps have it as their up,
+  so they do not flip when the sun passes overhead (`shadow::cascades_around`). It fades to
+  nothing at the horizon, and then casts no shadow.
+- **The picture gets it from `sky.glsl`:** `sky(towards)` is the colour in linear light,
+  `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
+  (`deferred/sky_pass.rs`) works it out for 128×128 directions each frame, from the tables
+  of the `Atmosphere`; the lighting pass reads that where nothing is drawn, and for
+  the fog. Reflections are to read the same function. The shader has the formula of
+  `Atmosphere::color` once more, and a test on a device holds the two against each other.
+- **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
+  it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
+  height; the sum along the ray is a formula, which a test holds against small steps. The
+  lighting pass puts it on what it lights, not on what is drawn later (particles, grid).
+- **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
+  `Sky::hour` is as good: a clock that all players share can come later.
+
+### Point and spot lights
+
+`render_loop::LocalLightGather` puts them in `FramePacket::local_lights`: no hidden
+ones, no test against the view, in the order of their entities. The packet holds at most
+1,024 (`MAX_LOCAL_LIGHTS`), the nearest to the camera; the Console says so when a scene
+starts to have more. Lights with a number that is none or infinite are left out. Their
+positions are in the world, because the editor's interface can still move the packet's
+camera. Which lights are the nearest was decided before that, so when the editor's camera
+jumps in a scene with more than 1,024, the choice is one frame old. The renderer writes
+them, relative to that camera, to a storage buffer beside the frame uniforms, one for each
+ring slot (`FrameSetRing`). They cast no shadows.
+
+**Clusters** (`deferred/light_clusters.rs`, `local_lights.glsl`): the view is cut into
+16×9 tiles and 24 slices along the depth. The pass `light_clusters` sets, for each of these,
+a bit for each light whose sphere touches the box around it. `lighting.frag` goes through
+the bits of its pixel's cluster, in the order of the lights, with the surface model of the
+sun. The test may let a light through that reaches no pixel there, and its spheres are
+larger than they are by what rounding can move a pixel, so it leaves none out: the picture
+is, to the last bit, that of the loop over every light (`FramePacket::every_light`). A frame that has no lights, or shows another debug view than
+theirs, has no such pass.
+
+In captured frames the counters `lights` and `lights_in_view` say how many there are and how
+many spheres are not wholly outside one plane of the view, which near its corners is a few
+more than touch it. `max_lights_in_cluster` is the most in one cluster. A captured frame with
+clusters fails if a pixel is in reach of a light that its cluster does not have
+(`DrawnClusters::check`).
+
+For the lighting pass the editor does not reload `local_lights.glsl` and
+`frame_uniforms.glsl`: the compute shader, which it cannot reload, and Rust have to agree
+with them.
 
 ### Material table
 
@@ -906,9 +974,9 @@ comes from a serial pre-pass reading `AnimViewInfo` (camera position +
 frustum, previous frame's camera; absent ⇒ full rate — tests, tools
 and previews are unaffected): distance buckets with intervals `[1, 2, 4,
 8]` frames, hysteresis, and entity-id stagger so buckets don't beat.
-Off-frustum entities clamp to the slowest interval rather than freezing
-(their shadows keep moving, and only the render thread knows which casters
-the shadow box holds). Forced evaluation overrides the bucket: active
+While the sun casts shadows, an entity off screen that casts one gets the interval
+for its distance too: its shadow may be in view, and only the render thread knows
+which are. Others get the slowest one, and never freeze. Forced evaluation overrides the bucket: active
 crossfade/transition, active play-once, an event fired this tick, first
 visible frame, first frame after arming, and the external hook
 (`throttle.force_eval_external`, set by serial systems — foot-lock edges
@@ -1774,14 +1842,15 @@ cargo xtask bench ──► one release build of the standalone client
 | Who has one | The render thread, from `OffscreenConfig::timings` | Only a headless run with `--timings`. Every other run records the commands it always did. The queries are read after the frame's fence, and `FrameFinished` carries them as `FrameTimings`. |
 | The first mark | `GpuTimer::start` | A command buffer of its own, before the frame's others, because vulkano moves barriers to the front of the buffer they are in. |
 | The UI's mark | `CrustyRenderer::record` | Leaves the UI's command buffer open, so that the mark is its last command. |
-| Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size and `PostProcessingSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
+| Quality presets | `presets/<name>.ron`, `rendering/quality.rs` | The frame size, `PostProcessingSettings` and `ShadowSettings`. `floor` is the defaults at 1080p, which a test holds it to. |
 | Bench worlds | `--bench-world N`, `game_client/src/bench_world.rs` | N static boxes on a jittered grid, of 50 meshes and 20 materials (`content/scenes/bench/`), each drawn from the seed on its own. A test pins the hash of the world, so every platform and every renderer gets the same one. |
+| Bench lights | `--bench-lights N`, `game_client/src/bench_world.rs` | Night, with N lights over the boxes: of four, three are point lights and one is a spot light. |
 | Camera path | `--camera-path`, `game_client/src/camera_path.rs` | Timed positions and targets, Z-up. Applied after the scene's own camera; a streamed world follows it. |
 | The command | `tools/xtask/src/bench.rs` | Builds, runs, combines, compares. `--check` fails when no baseline matches this machine; `--bless` makes this run the baseline. |
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
-`--timings`, `--preset`, `--camera-path`, `--bench-world` and `--offset` work
-in the standalone build and with `--headless` only.
+`--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
+`--hour`, `--day-minutes` and `--offset` work in the standalone build and with `--headless` only.
 
 ## Future Architecture Plans
 

@@ -25,7 +25,7 @@ use crate::engine::assets::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, RawAnimationClip,
 };
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{MeshRenderer, Transform};
+use crate::engine::ecs::components::{DirectionalLight, MeshRenderer, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::{run_system, System};
 
@@ -4253,6 +4253,45 @@ fn entering_the_frustum_forces_an_immediate_evaluation() {
         revision_of(&h, e) > r0,
         "first visible frame evaluated immediately"
     );
+}
+
+/// A shadow can be on screen when what casts it is not.
+#[test]
+fn off_screen_the_rate_follows_the_distance_while_the_sun_casts_shadows() {
+    for (shadow_enabled, expected) in [(true, [8, 1, 1, 1]), (false, [1; 4])] {
+        let mut h = throttled_harness(two_state_doc());
+        h.world.spawn((DirectionalLight {
+            shadow_enabled,
+            ..Default::default()
+        },));
+        // Near, far, near without a shadow of its own, and near and hidden.
+        let kinds = [
+            (-5.0, true, true),
+            (-200.0, true, true),
+            (-5.0, false, true),
+            (-5.0, true, false),
+        ];
+        let entities = kinds.map(|(x, cast_shadows, visible)| {
+            let mesh = MeshRenderer {
+                cast_shadows,
+                visible,
+                ..Default::default()
+            };
+            h.world.spawn((
+                ahead(x),
+                mesh,
+                AnimGraphRunner::new(GRAPH),
+                SkeletonInstance::from_bones(synthetic_bones()),
+            ))
+        });
+        h.tick(); // arm
+        let before = entities.map(|e| revision_of(&h, e));
+        for _ in 0..8 {
+            h.tick();
+        }
+        let evaluated = [0, 1, 2, 3].map(|i| revision_of(&h, entities[i]) - before[i]);
+        assert_eq!(evaluated, expected, "shadows: {shadow_enabled}");
+    }
 }
 
 // ---------------------------------------------------------------------------

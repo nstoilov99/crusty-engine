@@ -6,7 +6,7 @@
 use glam::Vec3;
 use rust_engine::engine::camera::right_of;
 use rust_engine::engine::input::action::KeyCode;
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::InputManager;
 use rust_engine::Renderer;
 
@@ -75,23 +75,26 @@ pub fn handle_camera_rotation(renderer: &mut Renderer, input: &InputManager, loo
     }
 }
 
-/// Handle debug view toggles (keys 0 and 2-7)
+/// The keys of [`DebugView::ALL`], in its order. 1 is left out.
+const DEBUG_VIEW_KEYS: [KeyCode; DebugView::ALL.len()] = [
+    KeyCode::Digit0,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
+/// Handle debug view toggles ([`DEBUG_VIEW_KEYS`])
 #[allow(dead_code)]
 pub fn handle_debug_views(input: &InputManager, current_view: &mut DebugView) {
-    let view_mappings: &[(KeyCode, DebugView)] = &[
-        (KeyCode::Digit0, DebugView::None),
-        (KeyCode::Digit2, DebugView::Normal),
-        (KeyCode::Digit3, DebugView::Albedo),
-        (KeyCode::Digit4, DebugView::Material),
-        (KeyCode::Digit5, DebugView::Depth),
-        (KeyCode::Digit6, DebugView::Velocity),
-        (KeyCode::Digit7, DebugView::Occlusion),
-    ];
-
-    for (key, view) in view_mappings {
-        if input.is_key_just_pressed(*key) {
-            *current_view = *view;
-            println!("Debug view: {}", view.label());
+    for (key, (view, _, label)) in DEBUG_VIEW_KEYS.into_iter().zip(DebugView::ALL) {
+        if input.is_key_just_pressed(key) {
+            *current_view = view;
+            println!("Debug view: {label}");
             break;
         }
     }

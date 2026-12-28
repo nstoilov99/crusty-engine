@@ -37,14 +37,18 @@ pub enum DebugView {
     Velocity = 5,
     /// Also computed when the settings have it off.
     Occlusion = 6,
+    /// Which cascade of the sun's shadow map each point is in.
+    Cascades = 7,
+    /// How many point and spot lights reach each part of the view.
+    Lights = 8,
 }
 
 impl DebugView {
     /// Every view with its name, as `--debug-view` takes it, and the label the
     /// editor shows, in the order of the numbers
-    /// (`tests::all_is_in_the_order_of_the_numbers`). The palette commands come
-    /// from this list; the keys are in `input_handler::handle_debug_views`.
-    pub const ALL: [(Self, &'static str, &'static str); 7] = [
+    /// (`tests::all_is_in_the_order_of_the_numbers`). The palette and the key
+    /// table come from this list.
+    pub const ALL: [(Self, &'static str, &'static str); 9] = [
         (Self::None, "none", "None"),
         (Self::Normal, "normal", "Normal"),
         (Self::Albedo, "albedo", "Albedo"),
@@ -52,12 +56,9 @@ impl DebugView {
         (Self::Depth, "depth", "Depth"),
         (Self::Velocity, "velocity", "Velocity"),
         (Self::Occlusion, "occlusion", "Ambient Occlusion"),
+        (Self::Cascades, "cascades", "Shadow Cascades"),
+        (Self::Lights, "lights", "Lights per Cluster"),
     ];
-
-    /// The label the editor shows.
-    pub fn label(self) -> &'static str {
-        Self::ALL[self as usize].2
-    }
 }
 
 impl std::str::FromStr for DebugView {
@@ -161,7 +162,7 @@ impl super::pass::DeferredPass for DebugViewPass {
 mod tests {
     use super::DebugView;
 
-    /// The shader's `VIEW_*` constants, `label` and `pictures[view as usize]`
+    /// The shader's `VIEW_*` constants and `pictures[view as usize]`
     /// in the renderer's tests count on it.
     #[test]
     fn all_is_in_the_order_of_the_numbers() {

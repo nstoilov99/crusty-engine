@@ -3,10 +3,18 @@
 //
 // Relative means world axes around the camera's position, so that no large
 // numbers meet far from the origin.
+#define SHADOW_CASCADES 4  // `shadow::CASCADES`
+
 layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     mat4 clip_from_relative;
     mat4 relative_from_clip;
-    mat4 shadow_from_relative;  // to the shadow map's clip space
+    // To the clip space of each cascade of the shadow map (`shadow::Cascade`).
+    mat4 shadow_from_relative[SHADOW_CASCADES];
+    // How wide a texel of each cascade is, in metres. 0 if there is no shadow.
+    vec4 shadow_texels;
+    // From that clip space to texels from the middle of the box, a cube: `clip * xyz`,
+    // and `w` more in depth. `x` and `y` are half the map's width, in every cascade.
+    vec4 shadow_texels_from_clip[SHADOW_CASCADES];
     // The last frame's `clip_from_relative`, with this frame's jitter: the jitter
     // is then no motion.
     mat4 last_clip_from_relative;
@@ -20,6 +28,12 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
 vec3 relative_position(vec2 uv, float depth) {
     vec4 p = frame.relative_from_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
     return p.xyz / p.w;
+}
+
+// How far ahead of the camera that is, along the view. Not from the position: at the edge
+// of a wide picture that is long, and the small number would be lost in it.
+float distance_ahead(vec2 uv, float depth) {
+    return 1.0 / (frame.relative_from_clip * vec4(uv * 2.0 - 1.0, depth, 1.0)).w;
 }
 
 // A mesh's position, from a camera. The camera goes from the instance's

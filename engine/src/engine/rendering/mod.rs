@@ -14,11 +14,12 @@ pub mod shader_compiler;
 
 #[path = "3d"]
 pub mod rendering_3d {
+    mod atmosphere;
     pub mod deferred;
     mod geometry_pool;
     mod geometry_store;
     pub mod gpu_cull;
-    pub mod light;
+    mod local_lights;
     pub mod material;
     pub mod material_instance;
     pub mod mesh;
@@ -27,10 +28,12 @@ pub mod rendering_3d {
     pub mod skinning;
     pub mod vertex;
 
+    pub use atmosphere::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
+    pub use deferred::sky_pass::DrawnSky;
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};
-    pub use gpu_cull::{CullCheck, DrawList, DrawnMesh, FrameDraws, Owner};
-    pub use light::{AmbientLight, DirectionalLight, PointLight};
+    pub use gpu_cull::{CullCheck, DrawInstance, DrawList, DrawnMesh, FrameDraws, Owner};
+    pub use local_lights::{LocalLight, MAX_LOCAL_LIGHTS};
     pub use material::{Material, MaterialStore, MaterialTable};
     pub use material_instance::MaterialInstanceDef;
     pub use mesh::{create_cube, create_plane};

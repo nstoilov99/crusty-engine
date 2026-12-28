@@ -6,7 +6,7 @@
 use crate::engine::editor::scene_tab::SceneId;
 use crate::engine::editor::secondary_kind::SecondaryWindowKind;
 use crate::engine::editor::theme::Density;
-use crate::engine::rendering::rendering_3d::deferred::deferred_renderer::DebugView;
+use crate::engine::rendering::rendering_3d::DebugView;
 
 /// All possible editor actions. Each command palette entry, menu item, context
 /// menu option, and keyboard shortcut maps to one of these variants.

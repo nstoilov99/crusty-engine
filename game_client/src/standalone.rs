@@ -7,11 +7,12 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Transform};
+use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::ecs::sky::{self, SkyClockSystem};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -23,7 +24,7 @@ use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem}
 use rust_engine::engine::physics::PhysicsWorld;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
-use rust_engine::engine::rendering::rendering_3d::deferred_renderer::DebugView;
+use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
@@ -39,10 +40,19 @@ pub struct StandaloneApp {
     output: crate::headless::Output,
     /// `--preset`'s settings, or the defaults.
     post_processing: rust_engine::engine::rendering::rendering_3d::PostProcessingSettings,
+    shadows: rust_engine::engine::rendering::rendering_3d::shadow::ShadowSettings,
     /// `--camera-path`, and the seconds one frame advances it by.
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
     /// `--bench-world`.
     bench_world: usize,
+    /// `--bench-lights`.
+    bench_lights: usize,
+    /// `--every-light`.
+    every_light: bool,
+    /// `--hour`.
+    hour: Option<f32>,
+    /// `--day-minutes`.
+    day_minutes: Option<f32>,
     /// `--offset`.
     offset: glam::Vec2,
     pub renderer: Renderer,
@@ -81,6 +91,8 @@ pub struct StandaloneApp {
     /// What was still missing after the last [`Self::resolve_assets`], so that no
     /// frame tries it again.
     failed_paths: HashSet<String>,
+    outdoor_light: render_loop::OutdoorLight,
+    local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
@@ -221,6 +233,11 @@ impl StandaloneApp {
             EnhancedInputSystem,
             EnhancedInputSystem::stage(),
             EnhancedInputSystem::descriptor(),
+        );
+        schedule.add_system_described(
+            SkyClockSystem,
+            SkyClockSystem::stage(),
+            SkyClockSystem::descriptor(),
         );
         schedule.add_system_described(
             AnimationUpdateSystem,
@@ -378,8 +395,8 @@ impl StandaloneApp {
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
         let preset = headless.and_then(|options| options.preset.as_ref());
-        let post_processing = preset
-            .map(|(_, preset)| preset.post_processing.clone())
+        let (post_processing, shadows) = preset
+            .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
             .unwrap_or_default();
         let camera_path = match headless.and_then(|o| Some((o.camera_path.as_ref()?, o.dt))) {
             Some((file, dt)) => Some((crate::camera_path::CameraPath::load(file)?, dt)),
@@ -389,8 +406,13 @@ impl StandaloneApp {
         let mut app = Self {
             output: start.into_output(&renderer),
             post_processing,
+            shadows,
             camera_path,
             bench_world: headless.map_or(0, |o| o.bench_world),
+            bench_lights: headless.map_or(0, |o| o.bench_lights),
+            every_light: headless.is_some_and(|o| o.every_light),
+            hour: headless.and_then(|o| o.hour),
+            day_minutes: headless.and_then(|o| o.day_minutes),
             offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
@@ -416,6 +438,8 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             failed_paths: HashSet::new(),
+            outdoor_light: Default::default(),
+            local_lights: Default::default(),
             world_ready: false,
             plane_mesh_index,
             cube_mesh_index,
@@ -488,6 +512,19 @@ impl StandaloneApp {
         if self.bench_world > 0 {
             let world = self.game_world.hecs_mut();
             crate::bench_world::spawn(world, &self.asset_manager, self.bench_world)?;
+        }
+        if self.bench_lights > 0 {
+            let world = self.game_world.hecs_mut();
+            crate::bench_world::spawn_lights(world, self.bench_lights, self.bench_world);
+        }
+        if let Some(hour) = self.hour {
+            let world = self.game_world.hecs();
+            let sky = sky::sky_entity(world).and_then(|e| world.get::<&mut Sky>(e).ok());
+            let mut sky = sky.ok_or(format!("--hour: '{scene_relative}' has no Sky"))?;
+            sky.hour = hour;
+            if let Some(day_minutes) = self.day_minutes {
+                sky.day_minutes = day_minutes;
+            }
         }
         if self.offset != glam::Vec2::ZERO {
             // Its cells are baked where they stand.
@@ -840,7 +877,7 @@ impl StandaloneApp {
             &mut self.draw_list,
             self.output.captures(self.frame_number),
         )?;
-        let light_data = render_loop::prepare_light_data(self.game_world.hecs());
+        let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
 
         {
             let tc = self
@@ -872,9 +909,23 @@ impl StandaloneApp {
             self.frame_number,
             std::mem::take(&mut self.plankton_emitter_buffer),
         );
+        packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        let (lights, warning) = self.local_lights.gather(
+            self.game_world.hecs(),
+            self.game_world
+                .resource::<TransformCache>()
+                .expect("TransformCache resource missing"),
+            packet.camera.position,
+        );
+        packet.local_lights = lights;
+        packet.every_light = self.every_light;
+        if let Some(message) = warning {
+            eprintln!("render: {message}");
+        }
         packet.post_processing = self.post_processing.clone();
+        packet.shadows = self.shadows.clone();
         packet.debug_view = self.debug_view;
         self.frame_number += 1;
 

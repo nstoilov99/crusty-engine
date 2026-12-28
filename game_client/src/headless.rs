@@ -16,7 +16,7 @@
 //!
 //! `--timings out.json` writes what every frame cost: main thread, render
 //! thread, and the GPU time of each pass. `--preset floor` takes the size
-//! and the post-processing from `presets/floor.ron`, and `--camera-path`
+//! and the renderer's settings from `presets/floor.ron`, and `--camera-path`
 //! flies the camera (`crate::camera_path`). These three are for
 //! `cargo xtask bench` and work in the standalone build only.
 
@@ -55,6 +55,10 @@ const HEADLESS_ONLY: &[&str] = &[
     "--preset",
     "--camera-path",
     "--bench-world",
+    "--bench-lights",
+    "--every-light",
+    "--hour",
+    "--day-minutes",
     "--offset",
 ];
 
@@ -64,6 +68,10 @@ const STANDALONE_ONLY: &[&str] = &[
     "--preset",
     "--camera-path",
     "--bench-world",
+    "--bench-lights",
+    "--every-light",
+    "--hour",
+    "--day-minutes",
     "--offset",
 ];
 
@@ -92,7 +100,7 @@ pub struct HeadlessOptions {
     pub capture_names: BTreeMap<u64, String>,
     /// `--timings`: where to write what each frame cost.
     pub timings: Option<PathBuf>,
-    /// `--preset`: the size and post-processing, by the preset's name.
+    /// `--preset`: the size and the renderer's settings, by the preset's name.
     pub preset: Option<(String, QualityPreset)>,
     /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
@@ -100,9 +108,25 @@ pub struct HeadlessOptions {
     /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_world: usize,
+    /// `--bench-lights`: how many lights to spawn over them.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub bench_lights: usize,
+    /// `--every-light`: `FramePacket::every_light`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub every_light: bool,
+    /// `--hour`: what the scene's `Sky` starts with.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub hour: Option<f32>,
+    /// `--day-minutes`: how long its day is, if the hour is given too.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub day_minutes: Option<f32>,
     /// `--offset`: how far to move the scene, in metres along X and Y.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub offset: Vec2,
+}
+
+fn is_given(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name) || arg_value(args, name).is_some()
 }
 
 /// `--validate`: turn on the Vulkan validation layer. Not headless-only, it
@@ -131,10 +155,7 @@ impl HeadlessOptions {
         if !args.iter().any(|a| a == "--headless") {
             // Silently ignoring `--frames 120` would open a window that
             // never closes, which is the opposite of what was asked.
-            return match HEADLESS_ONLY
-                .iter()
-                .find(|name| arg_value(args, name).is_some())
-            {
+            return match HEADLESS_ONLY.iter().find(|name| is_given(args, name)) {
                 Some(name) => Err(format!("{name} needs --headless")),
                 None => Ok(None),
             };
@@ -151,8 +172,7 @@ impl HeadlessOptions {
         }
 
         if cfg!(feature = "editor") {
-            let given = |name: &&&str| arg_value(args, name).is_some();
-            if let Some(name) = STANDALONE_ONLY.iter().find(given) {
+            if let Some(name) = STANDALONE_ONLY.iter().find(|name| is_given(args, name)) {
                 return Err(format!("{name} needs the standalone build"));
             }
         }
@@ -198,6 +218,22 @@ impl HeadlessOptions {
                 .ok_or(format!("--offset: expected x,y in metres, got '{v}'"))?,
             None => Vec2::ZERO,
         };
+        let hour = match arg_value(args, "--hour") {
+            Some(v) => Some(
+                v.parse()
+                    .ok()
+                    .filter(|hour| (0.0..=24.0).contains(hour))
+                    .ok_or(format!("--hour: expected 0 to 24, got '{v}'"))?,
+            ),
+            None if is_given(args, "--hour") => return Err("--hour: expected 0 to 24".into()),
+            None => None,
+        };
+        let day_minutes = arg_value(args, "--day-minutes")
+            .and_then(|v| v.parse().ok())
+            .filter(|minutes: &f32| *minutes > 0.0 && minutes.is_finite());
+        if is_given(args, "--day-minutes") && (day_minutes.is_none() || hour.is_none()) {
+            return Err("--day-minutes: expected more than 0, and an --hour to start at".into());
+        }
         let debug_view = match arg_value(args, "--debug-view") {
             Some(name) => name.parse().map_err(|e| format!("--debug-view: {e}"))?,
             None => DebugView::None,
@@ -205,6 +241,11 @@ impl HeadlessOptions {
         let camera_path = arg_value(args, "--camera-path").map(PathBuf::from);
         if offset != Vec2::ZERO && camera_path.is_some() {
             return Err("--offset does not move a --camera-path".into());
+        }
+        let bench_world = parsed(args, "--bench-world", 0)?;
+        let bench_lights = parsed(args, "--bench-lights", 0)?;
+        if bench_lights > 0 && bench_world == 0 {
+            return Err("--bench-lights needs --bench-world <n>".into());
         }
         Ok(Some(Self {
             size,
@@ -221,7 +262,11 @@ impl HeadlessOptions {
             timings,
             preset,
             camera_path,
-            bench_world: parsed(args, "--bench-world", 0)?,
+            bench_world,
+            bench_lights,
+            every_light: is_given(args, "--every-light"),
+            hour,
+            day_minutes,
             offset,
         }))
     }
@@ -790,6 +835,7 @@ mod tests {
         let preset = QualityPreset {
             size: [1920, 1080],
             post_processing: Default::default(),
+            shadows: Default::default(),
         };
         assert_eq!(frame_size(None, Some(&preset)), Ok([1920, 1080]));
         let both = frame_size(Some("320x200".into()), Some(&preset));
@@ -823,11 +869,35 @@ mod tests {
             let list: Vec<&str> = ["game", "--headless"].iter().chain(list).copied().collect();
             HeadlessOptions::from_args(&args(&list)).map(|o| o.expect("headless"))
         };
-        let given = options(&["--bench-world", "10000", "--offset", "4000,-8.5"]).expect("parses");
-        assert_eq!(given.bench_world, 10_000);
+        let given = options(&[
+            "--bench-world",
+            "10000",
+            "--bench-lights",
+            "1024",
+            "--every-light",
+            "--hour",
+            "17.5",
+            "--day-minutes",
+            "0.5",
+            "--offset",
+            "4000,-8.5",
+        ])
+        .expect("parses");
+        assert_eq!((given.bench_world, given.bench_lights), (10_000, 1024));
+        assert!(given.every_light);
+        assert_eq!((given.hour, given.day_minutes), (Some(17.5), Some(0.5)));
+        assert!(!options(&[]).expect("parses").every_light);
         assert_eq!(given.offset, Vec2::new(4000.0, -8.5));
         for (bad, names) in [
             (vec!["--bench-world", "many"], "--bench-world"),
+            (vec!["--bench-lights", "many"], "--bench-lights"),
+            (vec!["--bench-lights", "8"], "--bench-world"),
+            (vec!["--hour", "25"], "--hour"),
+            (vec!["--hour", "noon"], "--hour"),
+            (vec!["--hour"], "--hour"),
+            (vec!["--day-minutes", "1"], "--hour"),
+            (vec!["--hour", "1", "--day-minutes", "0"], "--day-minutes"),
+            (vec!["--hour", "1", "--day-minutes", "inf"], "--day-minutes"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
             // The path says where the camera is, and would stay behind.
@@ -859,20 +929,27 @@ mod tests {
             material_changes: 3,
             visible_entities: 4,
             geometry_indirect_draws: 6,
-            shadow_indirect_draws: 8,
-            shadow_instances: 9,
-            shadow_triangles: 10,
+            shadow_indirect_draws: [8, 1, 0, 0],
+            shadow_instances: [9, 0, 2, 0],
+            shadow_triangles: [10, 0, 0, 3],
             visible_fingerprint: u64::MAX,
             gpu_memory_bytes: 5_000_000_000,
             has_last_frame: 11,
+            lights: 12,
+            lights_in_view: 13,
+            max_lights_in_cluster: 14,
         };
         let serialized = serde_json::to_value(&counters).expect("serializes");
         let fields = serialized.as_object().expect("an object");
-        assert_eq!(fields.len(), 11);
+        assert_eq!(fields.len(), 14);
         for (name, value) in fields {
-            assert_eq!(counters.get(name), value.as_u64(), "{name}");
+            let value = match value.as_array() {
+                Some(cascades) => cascades.iter().map(|n| n.as_u64()).sum(),
+                None => value.as_u64(),
+            };
+            assert_eq!(counters.get(name), value, "{name}");
         }
-        assert_eq!(counters.get("lights"), None);
+        assert_eq!(counters.get("lamps"), None);
     }
 
     #[test]
@@ -897,7 +974,7 @@ mod tests {
                         triangles: 100,
                         material_changes: 3,
                         visible_entities: 16,
-                        shadow_instances: 20,
+                        shadow_instances: [20, 21, 22, 23],
                         visible_fingerprint: u64::MAX,
                         gpu_memory_bytes: 5_000_000_000,
                         ..Default::default()
@@ -923,18 +1000,22 @@ mod tests {
             "      \"counters\": {\n        \"draw_calls\": 6,\n        \"triangles\": 100,\n",
             "        \"material_changes\": 3,\n        \"visible_entities\": 16,\n",
             "        \"geometry_indirect_draws\": 0,\n",
-            "        \"shadow_indirect_draws\": 0,\n",
-            "        \"shadow_instances\": 20,\n        \"shadow_triangles\": 0,\n",
+            "        \"shadow_indirect_draws\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
+            "        \"shadow_instances\": [\n          20,\n          21,\n          22,\n          23\n        ],\n",
+            "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 18446744073709551615,\n",
-            "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0\n      }\n    },\n",
+            "        \"gpu_memory_bytes\": 5000000000,\n        \"has_last_frame\": 0,\n",
+            "        \"lights\": 0,\n        \"lights_in_view\": 0,\n        \"max_lights_in_cluster\": 0\n      }\n    },\n",
             "    {\n      \"frame\": 7,\n      \"image\": \"frame_00007_after_undo.png\",\n",
             "      \"counters\": {\n        \"draw_calls\": 0,\n        \"triangles\": 0,\n",
             "        \"material_changes\": 0,\n        \"visible_entities\": 0,\n",
             "        \"geometry_indirect_draws\": 0,\n",
-            "        \"shadow_indirect_draws\": 0,\n",
-            "        \"shadow_instances\": 0,\n        \"shadow_triangles\": 0,\n",
+            "        \"shadow_indirect_draws\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
+            "        \"shadow_instances\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
+            "        \"shadow_triangles\": [\n          0,\n          0,\n          0,\n          0\n        ],\n",
             "        \"visible_fingerprint\": 0,\n",
-            "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0\n      }\n    }\n",
+            "        \"gpu_memory_bytes\": 0,\n        \"has_last_frame\": 0,\n",
+            "        \"lights\": 0,\n        \"lights_in_view\": 0,\n        \"max_lights_in_cluster\": 0\n      }\n    }\n",
             "  ]\n",
             "}\n",
         );

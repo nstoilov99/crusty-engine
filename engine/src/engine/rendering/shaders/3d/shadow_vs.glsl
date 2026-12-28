@@ -29,6 +29,7 @@ struct InstanceData {
     uint mesh;
     uint rank;
     uint last;
+    uint shadows;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -36,6 +37,10 @@ layout(set = 0, binding = 2) readonly buffer Instances {
 layout(set = 0, binding = 3) readonly buffer Visible {
     uint visible[];
 };
+
+layout(push_constant) uniform Target {
+    uint cascade;
+} target;
 
 void main() {
     uint instance = visible[gl_InstanceIndex];
@@ -52,5 +57,6 @@ void main() {
     vec4 skinned_pos = skin_matrix * vec4(position, 1.0);
 
     // Transform vertex to light space
-    gl_Position = frame.shadow_from_relative * relative_from_model(model, skinned_pos, frame.camera_position);
+    gl_Position = frame.shadow_from_relative[target.cascade]
+        * relative_from_model(model, skinned_pos, frame.camera_position);
 }

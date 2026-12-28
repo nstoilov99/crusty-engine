@@ -22,6 +22,9 @@ pub fn shader_dir() -> PathBuf {
 pub struct ShaderSources {
     pub vertex: PathBuf,
     pub fragment: PathBuf,
+    /// Files that a shader which is not rebuilt shares with these, and what was in them
+    /// when the editor was built: with another content the two would not agree.
+    fixed: Vec<(PathBuf, &'static str)>,
 }
 
 #[cfg(feature = "editor")]
@@ -32,7 +35,29 @@ impl ShaderSources {
         Self {
             vertex: dir.join(vertex),
             fragment: dir.join(fragment),
+            fixed: Vec::new(),
         }
+    }
+
+    /// `built` is what the editor was built with (`include_str!`).
+    pub fn with_fixed(mut self, file: &str, built: &'static str) -> Self {
+        self.fixed.push((shader_dir().join(file), built));
+        self
+    }
+
+    fn check_fixed(&self) -> Result<(), super::shader_compiler::ShaderError> {
+        for (path, built) in &self.fixed {
+            let now = std::fs::read_to_string(path);
+            if !now.is_ok_and(|now| now.lines().eq(built.lines())) {
+                return Err(super::shader_compiler::ShaderError {
+                    path: path.clone(),
+                    line: None,
+                    column: None,
+                    message: "a change here needs a rebuild of the editor".to_string(),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Whether one of these files is in it, as the files are now.
@@ -127,6 +152,7 @@ impl RegistryEntry {
         device: &Arc<vulkano::device::Device>,
     ) -> Result<(), PipelineError> {
         use super::shader_compiler::ShaderKind;
+        self.sources.check_fixed().map_err(PipelineError::Shader)?;
         let vs = compiler
             .compile(&self.sources.vertex, ShaderKind::Vertex)
             .map_err(PipelineError::Shader)?;
@@ -268,11 +294,28 @@ mod tests {
         let sources = ShaderSources {
             vertex: vertex.clone(),
             fragment: main.clone(),
+            fixed: Vec::new(),
         };
         for file in [vertex, main, outer, inner] {
             assert!(sources.uses(&[unused.clone(), file.clone()]), "{file:?}");
         }
         assert!(!sources.uses(&[unused]));
         std::fs::remove_dir_all(dir).expect("removed");
+    }
+
+    #[test]
+    fn a_file_that_others_were_built_with_must_not_change() {
+        let sources = || ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag");
+        let file = "deferred/local_lights.glsl";
+        let built = include_str!("shaders/deferred/local_lights.glsl");
+        assert!(sources().with_fixed(file, built).check_fixed().is_ok());
+        let error = sources().with_fixed(file, "another").check_fixed();
+        let error = error
+            .expect_err("it is not what it was built with")
+            .to_string();
+        assert!(
+            error.contains("local_lights.glsl") && error.contains("rebuild"),
+            "{error}"
+        );
     }
 }

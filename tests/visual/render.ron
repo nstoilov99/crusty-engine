@@ -20,6 +20,27 @@
         args: ["--bench-world", "100000", "--camera-path", "benchmarks/bench_100k.camera.ron", "--dt", "4"],
         limits: {"gpu_memory_bytes": 3000000000},
     ),
+    // 1,024 point and spot lights at night.
+    (
+        name: "bench_lights",
+        scene: "scenes/bench/bench.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor",
+        args: ["--bench-world", "10000", "--bench-lights", "1024", "--camera-path", "benchmarks/bench_lights.camera.ron"],
+        limits: {"gpu_memory_bytes": 3000000000, "max_lights_in_cluster": 64},
+    ),
+    // The same, with every light for every pixel, against the same image.
+    (
+        name: "bench_lights_every",
+        scene: "scenes/bench/bench.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor",
+        args: ["--bench-world", "10000", "--bench-lights", "1024", "--every-light", "--camera-path", "benchmarks/bench_lights.camera.ron"],
+        limits: {"gpu_memory_bytes": 3000000000},
+        golden_of: "bench_lights",
+    ),
     // The reference scene with ambient occlusion.
     (
         name: "reference_ssao",
@@ -37,7 +58,7 @@
         frames: 1,
         capture: [0],
         preset: "floor_ssao",
-        args: ["--offset", "3999.98312,3999.99845"],
+        args: ["--offset", "3998.9169,4002.02223"],
         golden_of: "reference_ssao",
         tolerance: (channel: 2, fraction: 0.0005),
     ),
@@ -69,6 +90,24 @@
         features: ["editor"],
         frames: 35,
         replay: "tests/visual/replays/editor_play.replay.ron",
+        size: (1280, 720),
+    ),
+    // A spot light, placed and turned.
+    (
+        name: "editor_spot_light",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 50,
+        replay: "tests/visual/replays/editor_spot_light.replay.ron",
+        size: (1280, 720),
+    ),
+    // A sky, whose hour runs in Play and not in the scene.
+    (
+        name: "editor_sky",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 120,
+        replay: "tests/visual/replays/editor_sky.replay.ron",
         size: (1280, 720),
     ),
     // A debug view, by its flag in the game and by its keys in the editor.

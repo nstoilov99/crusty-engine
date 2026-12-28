@@ -1,8 +1,8 @@
 //! Scene serialization and deserialization
 
 use super::scene_format::{
-    CameraProjectionData, ColliderShapeData, ComponentData, EntityData, LightFalloffData,
-    RenderModeData, RigidBodyTypeData, SceneFile, SpawnShapeData, UpdateModuleData,
+    CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RenderModeData,
+    RigidBodyTypeData, SceneFile, SpawnShapeData, UpdateModuleData,
 };
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
@@ -100,7 +100,7 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
             color: [dir_light.color.x, dir_light.color.y, dir_light.color.z],
             intensity: dir_light.intensity,
             shadow_enabled: dir_light.shadow_enabled,
-            shadow_bias: dir_light.shadow_bias,
+            shadow_normal_offset: dir_light.shadow_normal_offset,
         });
     }
 
@@ -114,12 +114,23 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
             intensity: point_light.intensity,
             radius: point_light.radius,
             shadow_enabled: point_light.shadow_enabled,
-            falloff: match point_light.falloff {
-                LightFalloff::Linear => LightFalloffData::Linear,
-                LightFalloff::Quadratic => LightFalloffData::Quadratic,
-                LightFalloff::InverseSquare => LightFalloffData::InverseSquare,
-            },
+            falloff: point_light.falloff.into(),
         });
+    }
+
+    if let Ok(light) = world.get::<&SpotLight>(entity) {
+        components.push(ComponentData::SpotLight {
+            color: light.color.into(),
+            intensity: light.intensity,
+            radius: light.radius,
+            inner_angle: light.inner_angle,
+            outer_angle: light.outer_angle,
+            falloff: light.falloff.into(),
+        });
+    }
+
+    if let Ok(sky) = world.get::<&Sky>(entity) {
+        components.push(ComponentData::Sky(*sky));
     }
 
     if world.get::<&Player>(entity).is_ok() {
@@ -561,14 +572,14 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 color,
                 intensity,
                 shadow_enabled,
-                shadow_bias,
+                shadow_normal_offset,
             } => {
                 builder.add(DirectionalLight {
                     direction: Vec3::new(direction[0], direction[1], direction[2]),
                     color: Vec3::new(color[0], color[1], color[2]),
                     intensity: *intensity,
                     shadow_enabled: *shadow_enabled,
-                    shadow_bias: *shadow_bias,
+                    shadow_normal_offset: *shadow_normal_offset,
                 });
             }
             ComponentData::PointLight {
@@ -583,12 +594,28 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                     intensity: *intensity,
                     radius: *radius,
                     shadow_enabled: *shadow_enabled,
-                    falloff: match falloff {
-                        LightFalloffData::Linear => LightFalloff::Linear,
-                        LightFalloffData::Quadratic => LightFalloff::Quadratic,
-                        LightFalloffData::InverseSquare => LightFalloff::InverseSquare,
-                    },
+                    falloff: (*falloff).into(),
                 });
+            }
+            ComponentData::SpotLight {
+                color,
+                intensity,
+                radius,
+                inner_angle,
+                outer_angle,
+                falloff,
+            } => {
+                builder.add(SpotLight {
+                    color: Vec3::from(*color),
+                    intensity: *intensity,
+                    radius: *radius,
+                    inner_angle: *inner_angle,
+                    outer_angle: *outer_angle,
+                    falloff: (*falloff).into(),
+                });
+            }
+            ComponentData::Sky(sky) => {
+                builder.add(*sky);
             }
             ComponentData::RigidBody {
                 body_type,

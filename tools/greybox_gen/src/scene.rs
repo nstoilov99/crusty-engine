@@ -1,13 +1,15 @@
 //! Scene + world-manifest emission.
 //!
 //! v2 (M4): terrain cells live only in the world manifest — the scene holds
-//! just the sun, camera and gym. The streamer spawns cell entities at runtime
-//! (identity transform — world placement is baked into the mesh) using the
+//! just the sun, the sky, the camera and the gym. The streamer spawns cell
+//! entities at runtime (identity transform — world placement is baked into the
+//! mesh) using the
 //! manifest's `root_entity_guid`. GUIDs are derived deterministically from
 //! (seed, kind, coord) so regeneration preserves identity (M4/M5 rely on
 //! stable GUIDs for spawn/despawn and replication).
 
 use game_shared::world_manifest::{CellEntry, ControllerRef, SpawnPoint, WorldManifest, ZoneEntry};
+use rust_engine::engine::ecs::components::{DirectionalLight, Sky};
 use rust_engine::engine::scene::scene_format::{ComponentData, EntityData, SceneFile};
 
 use crate::params::{CELL_SIZE, JUMP_GAP, MAX_CELL, MIN_CELL, SEED, SLOPE_LIMIT_DEG, STEP_HEIGHT};
@@ -92,10 +94,21 @@ pub fn build_scene() -> SceneFile {
         components: vec![ComponentData::DirectionalLight {
             direction: [0.4, 0.3, -0.85],
             color: [1.0, 1.0, 1.0],
-            intensity: 1.0,
-            shadow_enabled: false,
-            shadow_bias: 0.005,
+            intensity: 4.0,
+            shadow_enabled: true,
+            shadow_normal_offset: DirectionalLight::default().shadow_normal_offset,
         }],
+    });
+    entities.push(EntityData {
+        name: "Sky".into(),
+        guid: Some(det_guid("sky", 0, 0)),
+        // Thick and low, to show in a world that ends after a few hundred metres.
+        components: vec![ComponentData::Sky(Sky {
+            fog: 12.0,
+            fog_base: 6.0,
+            fog_falloff: 15.0,
+            ..Sky::default()
+        })],
     });
     entities.push(EntityData {
         name: "Main Camera".into(),
@@ -247,6 +260,6 @@ mod tests {
         let (name, roots) =
             load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap()).unwrap();
         assert_eq!(name, "Greybox World");
-        assert_eq!(roots.len(), 2 + crate::gym::gym_entities().len());
+        assert_eq!(roots.len(), 3 + crate::gym::gym_entities().len());
     }
 }

@@ -33,9 +33,12 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::sky::{
+    self, checked_sky, SKY_FOG_BASE_RANGE, SKY_FOG_FALLOFF_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
+};
 use crate::engine::ecs::{
     Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
-    PointLight, SpawnShape, Transform, UpdateModule,
+    PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
 use crate::engine::scene::serialize_entity_to_string;
@@ -116,6 +119,8 @@ enum ComponentAction {
     RemoveMeshRenderer,
     RemoveDirectionalLight,
     RemovePointLight,
+    RemoveSpotLight,
+    RemoveSky,
     RemoveRigidBody,
     RemoveCollider,
     RemoveGraphRunner,
@@ -1486,6 +1491,18 @@ fn render_components(
     {
         action = Some(ComponentAction::RemovePointLight);
     }
+    if (panel.matches_filter("spot") || panel.matches_filter("light"))
+        && p.has(ComponentPresence::SPOT_LIGHT)
+        && edit_spot_light(ui, world, entity, picker!())
+    {
+        action = Some(ComponentAction::RemoveSpotLight);
+    }
+    if (panel.matches_filter("sky") || panel.matches_filter("sun") || panel.matches_filter("light"))
+        && p.has(ComponentPresence::SKY)
+        && edit_sky(ui, world, entity)
+    {
+        action = Some(ComponentAction::RemoveSky);
+    }
     if (panel.matches_filter("rigid")
         || panel.matches_filter("body")
         || panel.matches_filter("physics"))
@@ -1603,6 +1620,12 @@ fn render_components(
             }
             ComponentAction::RemovePointLight => {
                 let _ = world.remove_one::<PointLight>(entity);
+            }
+            ComponentAction::RemoveSpotLight => {
+                let _ = world.remove_one::<SpotLight>(entity);
+            }
+            ComponentAction::RemoveSky => {
+                let _ = world.remove_one::<Sky>(entity);
             }
             ComponentAction::RemoveRigidBody => {
                 let _ = world.remove_one::<RigidBody>(entity);
@@ -1901,12 +1924,32 @@ fn edit_mesh_renderer(
     })
 }
 
+fn direction_row(ui: &mut Ui, dir: &mut [f32; 3]) {
+    property_row(ui, "Direction", |ui| {
+        let field_bg = ui.style().palette.input;
+        for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
+            // `Direction/x`, as a position's fields are named.
+            ui.name_next(&prefix[..1].to_lowercase());
+            DragValue::new(v)
+                .prefix(prefix)
+                .speed(0.01)
+                .range(-1.0..=1.0)
+                .width(62.0)
+                .height(FIELD_H)
+                .fill(field_bg)
+                .show(ui);
+            ui.add_space(4.0);
+        }
+    });
+}
+
 fn edit_directional_light(
     ui: &mut Ui,
     world: &mut World,
     entity: Entity,
     picker: &mut Picker,
 ) -> bool {
+    let has_sky = sky::sky(world).is_some();
     let Ok(mut light) = world.get::<&mut DirectionalLight>(entity) else {
         return false;
     };
@@ -1921,22 +1964,17 @@ fn edit_directional_light(
             light.direction.z = 0.0;
         }
         let mut dir = [light.direction.x, light.direction.y, light.direction.z];
-        property_row(ui, "Direction", |ui| {
-            let field_bg = ui.style().palette.input;
-            for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
-                // `Direction/x`, as a position's fields are named.
-                ui.name_next(&prefix[..1].to_lowercase());
-                DragValue::new(v)
-                    .prefix(prefix)
-                    .speed(0.01)
-                    .range(-1.0..=1.0)
-                    .width(62.0)
-                    .height(FIELD_H)
-                    .fill(field_bg)
-                    .show(ui);
-                ui.add_space(4.0);
-            }
-        });
+        if has_sky {
+            let dim = ui.style().palette.text_secondary;
+            property_row(ui, "Direction", |ui| {
+                Label::new("From the hour of the Sky").color(dim).show(ui);
+            });
+            Label::new("Color and intensity are those of a high sun on a clear day")
+                .color(dim)
+                .show(ui);
+        } else {
+            direction_row(ui, &mut dir);
+        }
         // Normalized on an edit only: drawing must not change the scene.
         let edited = Vec3::new(dir[0], dir[1], dir[2]);
         if edited != light.direction {
@@ -1953,16 +1991,16 @@ fn edit_directional_light(
 
         Checkbox::new(&mut light.shadow_enabled, "Cast Shadows").show(ui);
         if light.shadow_enabled {
-            if !light.shadow_bias.is_finite() {
-                light.shadow_bias = 0.005;
+            if !light.shadow_normal_offset.is_finite() {
+                light.shadow_normal_offset = DirectionalLight::default().shadow_normal_offset;
             }
             drag_row(
                 ui,
-                "Shadow Bias",
-                &mut light.shadow_bias,
-                0.001,
-                0.0..=0.1,
-                "",
+                "Normal Offset",
+                &mut light.shadow_normal_offset,
+                0.05,
+                0.0..=10.0,
+                " texels",
             );
         }
     })
@@ -1988,26 +2026,116 @@ fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut
         slider_row(ui, "Intensity", &mut light.intensity, 0.0..=100.0, "");
         drag_row(ui, "Radius", &mut light.radius, 0.1, 0.1..=1000.0, "");
 
-        property_row(ui, "Falloff", |ui| {
-            ComboBox::new("pl_falloff")
-                .selected_text(format!("{:?}", light.falloff))
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    SelectableValue::new(&mut light.falloff, LightFalloff::Linear, "Linear")
-                        .show(ui);
-                    SelectableValue::new(&mut light.falloff, LightFalloff::Quadratic, "Quadratic")
-                        .show(ui);
-                    SelectableValue::new(
-                        &mut light.falloff,
-                        LightFalloff::InverseSquare,
-                        "Inverse Square",
-                    )
-                    .show(ui);
-                });
-        });
-
-        Checkbox::new(&mut light.shadow_enabled, "Cast Shadows").show(ui);
+        falloff_row(ui, "pl_falloff", &mut light.falloff);
     })
+}
+
+fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Picker) -> bool {
+    let Ok(mut light) = world.get::<&mut SpotLight>(entity) else {
+        return false;
+    };
+    component_section(ui, "Spot Light", cat("lights"), true, |ui| {
+        let default = SpotLight::default();
+        let light = &mut *light;
+        for (value, default) in [
+            (&mut light.intensity, default.intensity),
+            (&mut light.radius, default.radius),
+            (&mut light.inner_angle, default.inner_angle),
+            (&mut light.outer_angle, default.outer_angle),
+        ] {
+            if !value.is_finite() {
+                *value = default;
+            }
+        }
+
+        let mut color = light.color.to_array();
+        if color_row(ui, "spot_light_color", "Color", &mut color, picker) {
+            light.color = Vec3::from(color);
+        }
+        slider_row(ui, "Intensity", &mut light.intensity, 0.0..=100.0, "");
+        drag_row(ui, "Radius", &mut light.radius, 0.1, 0.1..=1000.0, "");
+
+        // The one that is edited takes the other along.
+        let (inner, outer) = (light.inner_angle, light.outer_angle);
+        slider_row(ui, "Inner Angle", &mut light.inner_angle, 0.0..=90.0, "°");
+        slider_row(ui, "Outer Angle", &mut light.outer_angle, 0.0..=90.0, "°");
+        if light.inner_angle != inner {
+            light.outer_angle = light.outer_angle.max(light.inner_angle);
+        } else if light.outer_angle != outer {
+            light.inner_angle = light.inner_angle.min(light.outer_angle);
+        }
+
+        falloff_row(ui, "spot_falloff", &mut light.falloff);
+    })
+}
+
+fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
+    let is_used = sky::sky_entity(world) == Some(entity);
+    let Ok(mut sky) = world.get::<&mut Sky>(entity) else {
+        return false;
+    };
+    component_section(ui, "Sky", cat("lights"), true, |ui| {
+        if !is_used {
+            let warning = super::theme::Palette::invariant_status().warning;
+            Label::new("The scene has another Sky, which is the one that counts")
+                .color(warning)
+                .show(ui);
+        }
+        // To look at a sky does not change it.
+        let shown = checked_sky(&sky);
+        let mut edited = shown;
+
+        slider_row(ui, "Hour", &mut edited.hour, 0.0..=24.0, " h");
+        // How long a day is in Play; at 0 the hour stands still.
+        drag_row(
+            ui,
+            "Day Length",
+            &mut edited.day_minutes,
+            0.1,
+            0.0..=shown.day_minutes.max(1440.0),
+            " min",
+        );
+        slider_row(ui, "Sun Tilt", &mut edited.tilt, -90.0..=90.0, "°");
+        slider_row(ui, "Air", &mut edited.air, 0.0..=SKY_MAX_AMOUNT, "");
+        slider_row(ui, "Haze", &mut edited.haze, 0.0..=SKY_MAX_AMOUNT, "");
+        drag_row(ui, "Fog", &mut edited.fog, 0.02, 0.0..=SKY_MAX_FOG, " /km");
+        drag_row(
+            ui,
+            "Fog Base",
+            &mut edited.fog_base,
+            0.5,
+            SKY_FOG_BASE_RANGE,
+            " m",
+        );
+        drag_row(
+            ui,
+            "Fog Falloff",
+            &mut edited.fog_falloff,
+            0.5,
+            SKY_FOG_FALLOFF_RANGE,
+            " m",
+        );
+        if edited != shown {
+            *sky = edited;
+        }
+    })
+}
+
+fn falloff_row(ui: &mut Ui, id: &str, falloff: &mut LightFalloff) {
+    property_row(ui, "Falloff", |ui| {
+        ComboBox::new(id)
+            .selected_text(format!("{falloff:?}"))
+            .width(140.0)
+            .show_ui(ui, |ui| {
+                for (value, label) in [
+                    (LightFalloff::Linear, "Linear"),
+                    (LightFalloff::Quadratic, "Quadratic"),
+                    (LightFalloff::InverseSquare, "Inverse Square"),
+                ] {
+                    SelectableValue::new(falloff, value, label).show(ui);
+                }
+            });
+    });
 }
 
 /// The passive note shown on physics components when `physics_rapier` is not
@@ -3026,6 +3154,13 @@ fn edit_particle_effect(
 
 // ── Add Component ────────────────────────────────────────────────────────
 
+/// A light without a place is not drawn, and what held a sun may have none.
+fn ensure_transform(world: &mut World, entity: Entity) {
+    if !world.satisfies::<&Transform>(entity).unwrap_or(true) {
+        let _ = world.insert_one(entity, Transform::default());
+    }
+}
+
 fn render_add_component(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -3038,6 +3173,10 @@ fn render_add_component(
     let has_camera = p.has(ComponentPresence::CAMERA);
     let has_dir_light = p.has(ComponentPresence::DIR_LIGHT);
     let has_point_light = p.has(ComponentPresence::POINT_LIGHT);
+    let has_spot_light = p.has(ComponentPresence::SPOT_LIGHT);
+    // An entity is a camera or one light.
+    let taken = has_camera || has_dir_light || has_point_light || has_spot_light;
+    let has_sky = sky::sky(world).is_some();
 
     let warning = super::theme::Palette::invariant_status().warning;
     if has_rigidbody && !has_collider {
@@ -3072,16 +3211,27 @@ fn render_add_component(
                     .clicked
             };
 
-            if !has_camera && entry(ui, "Camera", has_dir_light || has_point_light) {
+            if !has_camera && entry(ui, "Camera", taken) {
                 let _ = world.insert_one(entity, Camera::default());
                 added = true;
             }
-            if !has_dir_light && entry(ui, "Directional Light", has_camera || has_point_light) {
+            if !has_dir_light && entry(ui, "Directional Light", taken) {
                 let _ = world.insert_one(entity, DirectionalLight::default());
                 added = true;
             }
-            if !has_point_light && entry(ui, "Point Light", has_camera || has_dir_light) {
+            if !has_point_light && entry(ui, "Point Light", taken) {
                 let _ = world.insert_one(entity, PointLight::default());
+                ensure_transform(world, entity);
+                added = true;
+            }
+            if !has_spot_light && entry(ui, "Spot Light", taken) {
+                let _ = world.insert_one(entity, SpotLight::default());
+                ensure_transform(world, entity);
+                added = true;
+            }
+            // A scene has one.
+            if !p.has(ComponentPresence::SKY) && entry(ui, "Sky", has_sky) {
+                let _ = world.insert_one(entity, Sky::default());
                 added = true;
             }
             if !p.has(ComponentPresence::MESH_RENDERER) && entry(ui, "Mesh Renderer", false) {

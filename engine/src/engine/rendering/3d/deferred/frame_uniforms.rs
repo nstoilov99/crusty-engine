@@ -1,12 +1,14 @@
-//! The matrices of one frame, relative to the camera, and the buffers they
-//! cross in.
+//! The matrices and the lights of one frame, relative to the camera, and the
+//! buffers they cross in.
 
 use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
+use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use glam::{Mat4, Vec2, Vec4};
+use crate::engine::rendering::rendering_3d::{Atmosphere, LocalLight, MAX_LOCAL_LIGHTS};
+use glam::{Vec2, Vec3, Vec4};
 use std::sync::Arc;
-use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
+use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
@@ -15,16 +17,16 @@ use vulkano::pipeline::PipelineLayout;
 /// The struct that `vulkano_shaders` makes of `frame_uniforms.glsl`, which every
 /// shader that reads it includes.
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
+use super::light_clusters::{LightCluster, LocalLights, CLUSTER_COUNT};
+use super::sky_pass::{DrawnSky, SkyTables, SkyUniforms, SkyView};
 
 impl FrameUniforms {
-    /// `shadow_from_relative` is the shadow map's clip space from camera-relative
-    /// space (`shadow::shadow_from_relative`), `None` when the light casts no
-    /// shadow. `last` is the last frame's camera, `None` when nothing is known of
-    /// it. Both cameras get this frame's jitter (`camera.jitter`) in their
-    /// projection.
+    /// `cascades` are those of the sun's shadow, `None` when the light casts none.
+    /// `last` is the last frame's camera, `None` when nothing is known of it. Both
+    /// cameras get this frame's jitter (`camera.jitter`) in their projection.
     pub fn new(
         camera: &CameraView,
-        shadow_from_relative: Option<Mat4>,
+        cascades: Option<&[Cascade; CASCADES]>,
         last: Option<&CameraView>,
         render_size: Vec2,
     ) -> Self {
@@ -40,9 +42,13 @@ impl FrameUniforms {
         Self {
             clip_from_relative: clip_from_relative.to_cols_array_2d(),
             relative_from_clip: clip_from_relative.inverse().to_cols_array_2d(),
-            shadow_from_relative: shadow_from_relative
-                .unwrap_or(Mat4::IDENTITY)
-                .to_cols_array_2d(),
+            shadow_from_relative: cascades.map_or([[[0.0; 4]; 4]; CASCADES], |cascades| {
+                cascades.map(|cascade| cascade.clip_from_relative.to_cols_array_2d())
+            }),
+            shadow_texels: cascades.map_or([0.0; CASCADES], |all| all.map(|c| c.texel)),
+            shadow_texels_from_clip: cascades.map_or([[0.0; 4]; CASCADES], |all| {
+                all.map(|cascade| cascade.texels_from_clip.to_array())
+            }),
             last_clip_from_relative: last_clip_from_relative.to_cols_array_2d(),
             camera_position: camera.position.into(),
             has_last: has_last.into(),
@@ -56,28 +62,96 @@ impl FrameUniforms {
 /// render thread gets them.
 pub const FRAME_SLOTS: usize = PALETTE_RING_REGIONS;
 
-pub struct FrameUniformRing {
+/// The uniforms are binding 0 of their set; the lights and their clusters, where a pass
+/// has them, are these (`local_lights.glsl` defines the same names).
+pub const LOCAL_LIGHTS_BINDING: u32 = 1;
+pub const LIGHT_CLUSTERS_BINDING: u32 = 2;
+/// And the sky (`sky.glsl`, `sky_view.comp`).
+pub const SKY_BINDING: u32 = 3;
+pub const SKY_VIEW_BINDING: u32 = 4;
+pub const SKY_TABLES_BINDING: u32 = 5;
+
+/// What the passes share in a frame, one of each for each slot.
+pub struct FrameSetRing {
     buffers: Vec<Subbuffer<FrameUniforms>>,
+    /// The point and spot lights.
+    local_lights: Vec<Subbuffer<LocalLights>>,
+    /// Which of them reach what. `LightClusterPass` writes them.
+    clusters: Vec<Subbuffer<[LightCluster]>>,
+    sky: Vec<Subbuffer<SkyUniforms>>,
+    /// The sky by direction. `SkyPass` writes it.
+    sky_views: Vec<Subbuffer<SkyView>>,
+    /// What it is worked out from, and the air that each is of.
+    sky_tables: Vec<(Subbuffer<SkyTables>, Option<Arc<Atmosphere>>)>,
 }
 
-impl FrameUniformRing {
+impl FrameSetRing {
     pub fn new(allocator: &Arc<GpuAllocator>) -> Result<Self, Box<dyn std::error::Error>> {
-        let make = |_| {
-            Buffer::new_sized(
+        /// By the CPU, every frame.
+        const WRITTEN: MemoryTypeFilter =
+            MemoryTypeFilter::PREFER_DEVICE.union(MemoryTypeFilter::HOST_SEQUENTIAL_WRITE);
+        let memory = || AllocationCreateInfo {
+            memory_type_filter: WRITTEN,
+            ..Default::default()
+        };
+        fn sized<T: BufferContents>(
+            allocator: &Arc<GpuAllocator>,
+            usage: BufferUsage,
+            memory_type_filter: MemoryTypeFilter,
+        ) -> Result<Vec<Subbuffer<T>>, Box<dyn std::error::Error>> {
+            let one = |_| {
+                let info = BufferCreateInfo {
+                    usage,
+                    ..Default::default()
+                };
+                let memory = AllocationCreateInfo {
+                    memory_type_filter,
+                    ..Default::default()
+                };
+                Ok(Buffer::new_sized(allocator.clone(), info, memory)?)
+            };
+            (0..FRAME_SLOTS).map(one).collect()
+        }
+        let lights = |_| {
+            Buffer::new_unsized(
                 allocator.clone(),
                 BufferCreateInfo {
-                    usage: BufferUsage::UNIFORM_BUFFER,
+                    usage: BufferUsage::STORAGE_BUFFER,
+                    ..Default::default()
+                },
+                memory(),
+                MAX_LOCAL_LIGHTS as u64,
+            )
+        };
+        let clusters = |_| {
+            Buffer::new_slice(
+                allocator.clone(),
+                BufferCreateInfo {
+                    // `TRANSFER_SRC`: a captured frame's are checked.
+                    usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_SRC,
                     ..Default::default()
                 },
                 AllocationCreateInfo {
-                    memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
-                        | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+                    memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
                     ..Default::default()
                 },
+                CLUSTER_COUNT as u64,
             )
         };
         Ok(Self {
-            buffers: (0..FRAME_SLOTS).map(make).collect::<Result<_, _>>()?,
+            buffers: sized(allocator, BufferUsage::UNIFORM_BUFFER, WRITTEN)?,
+            local_lights: (0..FRAME_SLOTS).map(lights).collect::<Result<_, _>>()?,
+            clusters: (0..FRAME_SLOTS).map(clusters).collect::<Result<_, _>>()?,
+            sky: sized(allocator, BufferUsage::UNIFORM_BUFFER, WRITTEN)?,
+            sky_views: sized(
+                allocator,
+                BufferUsage::STORAGE_BUFFER,
+                MemoryTypeFilter::PREFER_DEVICE,
+            )?,
+            sky_tables: sized(allocator, BufferUsage::STORAGE_BUFFER, WRITTEN)?
+                .into_iter()
+                .map(|buffer| (buffer, None))
+                .collect(),
         })
     }
 
@@ -90,12 +164,56 @@ impl FrameUniformRing {
         Ok(())
     }
 
+    /// The sky of the frame, `None` when its scene has none.
+    pub fn write_sky(
+        &mut self,
+        slot: usize,
+        sky: Option<&DrawnSky>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(sky) = sky else {
+            self.sky[slot].write()?.exists = 0;
+            return Ok(());
+        };
+        *self.sky[slot].write()? = sky.uniforms();
+        let (tables, of) = &mut self.sky_tables[slot];
+        if !of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &sky.air)) {
+            tables.write()?.write(&sky.air);
+            *of = Some(sky.air.clone());
+        }
+        Ok(())
+    }
+
+    /// The lights of the frame, as many as the buffer holds (`MAX_LOCAL_LIGHTS`; the
+    /// packet brings no more), and whether the frame's clusters say which of them reach a
+    /// pixel. Returns how many that is.
+    pub fn write_local_lights(
+        &self,
+        slot: usize,
+        camera: Vec3,
+        lights: &[LocalLight],
+        has_clusters: bool,
+    ) -> Result<usize, Box<dyn std::error::Error>> {
+        debug_assert!(lights.len() <= MAX_LOCAL_LIGHTS);
+        let lights = &lights[..lights.len().min(MAX_LOCAL_LIGHTS)];
+        let mut buffer = self.local_lights[slot].write()?;
+        buffer.has_clusters = u32::from(has_clusters).into();
+        buffer.count = lights.len() as u32;
+        for (to, light) in buffer.lights.iter_mut().zip(lights) {
+            *to = light.relative_to(camera).into();
+        }
+        Ok(lights.len())
+    }
+
     pub fn buffer(&self, slot: usize) -> &Subbuffer<FrameUniforms> {
         &self.buffers[slot]
     }
 
-    /// For a pass whose set `index` holds nothing but the uniforms: one
-    /// descriptor set for each slot.
+    pub fn clusters(&self, slot: usize) -> &Subbuffer<[LightCluster]> {
+        &self.clusters[slot]
+    }
+
+    /// The set `index` of a pass, one for each slot, with those of the buffers that its
+    /// layout has.
     pub fn sets(
         &self,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
@@ -103,14 +221,24 @@ impl FrameUniformRing {
         index: usize,
     ) -> Result<Vec<Arc<DescriptorSet>>, Box<dyn std::error::Error>> {
         let layout = &layout.set_layouts()[index];
-        let set = |buffer: &Subbuffer<FrameUniforms>| {
+        let set = |slot: usize| {
+            let writes = [
+                WriteDescriptorSet::buffer(0, self.buffers[slot].clone()),
+                WriteDescriptorSet::buffer(LOCAL_LIGHTS_BINDING, self.local_lights[slot].clone()),
+                WriteDescriptorSet::buffer(LIGHT_CLUSTERS_BINDING, self.clusters[slot].clone()),
+                WriteDescriptorSet::buffer(SKY_BINDING, self.sky[slot].clone()),
+                WriteDescriptorSet::buffer(SKY_VIEW_BINDING, self.sky_views[slot].clone()),
+                WriteDescriptorSet::buffer(SKY_TABLES_BINDING, self.sky_tables[slot].0.clone()),
+            ];
+            let used =
+                |write: &WriteDescriptorSet| layout.bindings().contains_key(&write.binding());
             Ok(DescriptorSet::new(
                 descriptor_set_allocator.clone(),
                 layout.clone(),
-                [WriteDescriptorSet::buffer(0, buffer.clone())],
+                writes.into_iter().filter(used),
                 [],
             )?)
         };
-        self.buffers.iter().map(set).collect()
+        (0..FRAME_SLOTS).map(set).collect()
     }
 }
