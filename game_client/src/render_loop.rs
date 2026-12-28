@@ -263,7 +263,7 @@ impl OutdoorLight {
             self.of_sky(&sky, sun)
         });
         if let Some(DrawnSky { light, .. }) = &sky {
-            scene.directional_light_dir = (-light.to_sun).into();
+            scene.directional_light_dir = (-light.path.to_sun).into();
             scene.directional_light_color = light.sun.into();
             scene.directional_light_intensity = 1.0;
             scene.ambient_above = light.above.into();
@@ -581,7 +581,7 @@ mod tests {
         assert_eq!(night.directional_light_color, [0.0; 3]);
         assert_eq!(night.shadow_enabled, 0.0);
         assert!(night.ambient_above[2] > 0.0);
-        assert!(light.light.to_sun.z < 0.0);
+        assert!(light.light.path.to_sun.z < 0.0);
         assert_eq!(
             world
                 .query_mut::<&EcsDirectionalLight>()

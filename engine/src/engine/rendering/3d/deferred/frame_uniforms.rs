@@ -5,7 +5,7 @@ use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use crate::engine::rendering::rendering_3d::{LocalLight, MAX_LOCAL_LIGHTS};
+use crate::engine::rendering::rendering_3d::{Atmosphere, LocalLight, MAX_LOCAL_LIGHTS};
 use glam::{Vec2, Vec3, Vec4};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -170,15 +170,15 @@ impl FrameUniformRing {
         slot: usize,
         sky: Option<&DrawnSky>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let Some(DrawnSky { air, light }) = sky else {
+        let Some(sky) = sky else {
             self.sky[slot].write()?.exists = 0;
             return Ok(());
         };
-        *self.sky[slot].write()? = air.uniforms(light);
+        *self.sky[slot].write()? = sky.uniforms();
         let (tables, of) = &mut self.sky_tables[slot];
-        if !of.as_ref().is_some_and(|of| Arc::ptr_eq(of, air)) {
-            air.tables(&mut *tables.write()?);
-            *of = Some(air.clone());
+        if !of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &sky.air)) {
+            tables.write()?.write(&sky.air);
+            *of = Some(sky.air.clone());
         }
         Ok(())
     }

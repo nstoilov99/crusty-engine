@@ -474,7 +474,7 @@ fn the_ground_is_fully_lit_all_day() {
                 ..Sky::default()
             };
             let light = Atmosphere::new(&sky).light(&sky, Vec3::ONE);
-            stage.light.directional_light_dir = (-light.to_sun).into();
+            stage.light.directional_light_dir = (-light.path.to_sun).into();
             stage.sky = Some(DrawnSky {
                 air: Arc::new(Atmosphere::new(&sky)),
                 light,
@@ -487,7 +487,7 @@ fn the_ground_is_fully_lit_all_day() {
             );
 
             // And there is a shadow where one belongs.
-            let model = Mat4::from_translation(at + light.to_sun * 30.0)
+            let model = Mat4::from_translation(at + light.path.to_sun * 30.0)
                 * Mat4::from_scale(Vec3::splat(3.0));
             let roof = thing(roof, &cube, model);
             stage.draw(&walker(at), &[thing(floor, &cube, ground.floor(at)), roof]);

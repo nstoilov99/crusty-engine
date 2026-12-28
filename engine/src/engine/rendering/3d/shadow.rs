@@ -228,7 +228,7 @@ mod tests {
             };
             let light = air.light(&sky, Vec3::ONE);
             let settings = ShadowSettings::default();
-            cascades(-light.to_sun, light.axis, Vec3::ZERO, &settings)[0]
+            cascades(-light.path.to_sun, light.path.axis, Vec3::ZERO, &settings)[0]
                 .texels_from_middle(Vec3::new(10.0, 5.0, 0.0))
         };
         for minute in -30..30 {

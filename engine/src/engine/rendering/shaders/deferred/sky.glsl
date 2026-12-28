@@ -21,8 +21,9 @@ layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
 } sky_frame;
 
 // The sky by direction: across, how far around from the sun, half the way; up, from the
-// horizon to straight above. Both closer together at the start.
-const uvec2 SKY_VIEW = uvec2(128, 64);
+// horizon to straight above. Both closer together at the start, and up most: just after
+// sunset the edge of the ground's shadow is a narrow band over the horizon.
+const uvec2 SKY_VIEW = uvec2(128, 128);
 
 layout(std430, set = FRAME_SET, binding = SKY_VIEW_BINDING) SKY_ACCESS buffer SkyView {
     vec4 colors[SKY_VIEW.x * SKY_VIEW.y];
@@ -47,7 +48,8 @@ vec3 sky_row(uvec2 at, float along) {
 vec3 sky(vec3 towards) {
     float around = acos(clamp(dot(sky_side(towards), sky_side(sky_frame.to_sun)), -1.0, 1.0));
     float up = asin(clamp(towards.z, 0.0, 1.0));
-    vec2 at = sqrt(vec2(around / SKY_PI, up / (SKY_PI / 2.0))) * vec2(SKY_VIEW - 1);
+    vec2 at = vec2(sqrt(around / SKY_PI), pow(up / (SKY_PI / 2.0), 1.0 / 3.0));
+    at *= vec2(SKY_VIEW - 1);
     uvec2 corner = min(uvec2(at), SKY_VIEW - 2);
     vec2 past = at - vec2(corner);
     return mix(sky_row(corner, past.x), sky_row(corner + uvec2(0, 1), past.x), past.y);
@@ -58,6 +60,6 @@ vec3 sky(vec3 towards) {
 vec3 sun_disc(vec3 towards) {
     // As good as the angle for one this small, where a cosine has few digits left.
     float away = distance(towards, sky_frame.to_sun);
-    float share = towards.z < 0.0 ? 0.0 : smoothstep(0.0050, 0.0044, away);
+    float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(0.0044, 0.0050, away);
     return sky_frame.disc * share;
 }

@@ -1,8 +1,7 @@
 //! Works out the sky of a frame by direction, for whoever reads it (`sky.glsl`).
 
 use super::frame_uniforms::FrameUniformRing;
-use crate::engine::rendering::rendering_3d::Atmosphere;
-use crate::engine::rendering::rendering_3d::SkyLight;
+use crate::engine::rendering::rendering_3d::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
@@ -24,7 +23,7 @@ pub mod sky_view_cs {
 pub use sky_view_cs::{Sky as SkyUniforms, SkyTables, SkyView};
 
 /// `SKY_VIEW` of `sky.glsl`, and how many of it a group of `sky_view.comp` works out.
-const VIEW: [u32; 2] = [128, 64];
+const VIEW: [u32; 2] = [128, 128];
 const GROUP: [u32; 2] = [8, 8];
 const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16);
 
@@ -33,6 +32,39 @@ const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16)
 pub struct DrawnSky {
     pub air: Arc<Atmosphere>,
     pub light: SkyLight,
+}
+
+impl DrawnSky {
+    pub fn uniforms(&self) -> SkyUniforms {
+        let (light, air) = (&self.light, self.air.at_the_ground());
+        SkyUniforms {
+            to_sun: light.path.to_sun.into(),
+            exists: 1,
+            above_air: light.above_air.into(),
+            haze_scatters: air.haze_scatters,
+            disc: light.disc.into(),
+            haze_lost: air.haze_lost,
+            night: light.night.to_array().into(),
+            air_scatters: air.scatters.to_array().into(),
+            ozone_absorbs: air.ozone_absorbs.to_array(),
+        }
+    }
+}
+
+const fn texels(table: [usize; 2]) -> usize {
+    table[0] * table[1]
+}
+const _: () = assert!(size_of::<SkyTables>() == (texels(SUN_TABLE) + texels(REST_TABLE)) * 16);
+
+impl SkyTables {
+    pub fn write(&mut self, air: &Atmosphere) {
+        let [sun, rest] = air.tables();
+        for (to, from) in [(&mut self.sun[..], sun), (&mut self.rest[..], rest)] {
+            for (to, from) in to.iter_mut().zip(from) {
+                *to = from.extend(0.0).into();
+            }
+        }
+    }
 }
 
 pub struct SkyPass {

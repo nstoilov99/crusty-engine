@@ -28,7 +28,7 @@ pub mod rendering_3d {
     pub mod skinning;
     pub mod vertex;
 
-    pub use atmosphere::{Atmosphere, SkyLight};
+    pub use atmosphere::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
     pub use deferred::sky_pass::DrawnSky;
     pub use deferred::*;
     pub use geometry_store::{GeometryStore, MeshGeometry};

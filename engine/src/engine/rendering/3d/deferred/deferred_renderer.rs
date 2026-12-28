@@ -1013,7 +1013,7 @@ impl DeferredRenderer {
         // Once, for the shadow passes and the cull alike.
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();
-            let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.light.axis);
+            let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.light.path.axis);
             cascades(direction, up, camera_pos, shadows)
         });
         let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
@@ -2725,6 +2725,8 @@ mod tests {
         let (exponent, mantissa) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
         let size = match exponent {
             0 => mantissa * 2f32.powi(-24),
+            31 if mantissa == 0.0 => f32::INFINITY,
+            31 => f32::NAN,
             _ => (1024.0 + mantissa) * 2f32.powi(exponent - 25),
         };
         if bits >> 15 == 1 {

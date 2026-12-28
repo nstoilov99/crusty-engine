@@ -48,6 +48,7 @@ pub fn checked_sky(sky: &Sky) -> Sky {
 }
 
 /// Where the sun is at an hour.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SunPath {
     /// Towards the sun, a unit vector.
     pub to_sun: Vec3,

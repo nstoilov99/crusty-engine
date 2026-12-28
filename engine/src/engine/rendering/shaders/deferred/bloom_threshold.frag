@@ -23,5 +23,6 @@ void main() {
     soft = soft * soft / (4.0 * knee + 0.00001);
     float contribution = max(soft, brightness - params.threshold) / max(brightness, 0.00001);
 
-    out_color = vec4(color * max(contribution, 0.0), 1.0);
+    // Up to six sizes of this are added up, in half floats that end at 65,504.
+    out_color = vec4(min(color * max(contribution, 0.0), vec3(10000.0)), 1.0);
 }

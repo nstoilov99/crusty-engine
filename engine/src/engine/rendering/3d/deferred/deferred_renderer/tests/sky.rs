@@ -1,6 +1,6 @@
 //! The drawn sky, held against the one the CPU works out.
 
-use super::{some_entities, Stage, Thing, SIZE};
+use super::{some_entities, Stage, Thing, FRAME_SLOTS, SIZE};
 use crate::engine::camera::Camera3D;
 use crate::engine::ecs::components::Sky;
 use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky};
@@ -42,13 +42,17 @@ fn the_drawn_sky_is_the_one_the_cpu_works_out() {
     };
     let sun = Vec3::new(3.0, 2.5, 2.0);
     let (mut most, mut discs) = (0.0f32, 0);
-    for (hour, tilt, air, haze) in [
-        (12.0, 30.0, 1.0, 1.0),
-        (12.0, 0.0, 1.0, 1.0),
-        (17.7, 30.0, 1.0, 1.0),
-        (18.3, 30.0, 1.0, 1.0),
-        (15.0, 50.0, 2.0, 4.0),
-        (0.0, 30.0, 1.0, 1.0),
+    // The last number is how far off it may be.
+    for (hour, tilt, air, haze, limit) in [
+        (12.0, 30.0, 1.0, 1.0, 0.03),
+        (12.0, 0.0, 1.0, 1.0, 0.03),
+        (17.7, 30.0, 1.0, 1.0, 0.03),
+        (18.3, 30.0, 1.0, 1.0, 0.03),
+        (15.0, 50.0, 2.0, 4.0, 0.03),
+        (18.08, 30.0, 1.0, 1.0, 0.03),
+        // In thin air the edge of the ground's shadow is half a degree of the sky.
+        (18.04, 30.0, 0.1, 0.1, 0.12),
+        (0.0, 30.0, 1.0, 1.0, 0.03),
     ] {
         let sky = Sky {
             hour,
@@ -60,10 +64,11 @@ fn the_drawn_sky_is_the_one_the_cpu_works_out() {
         let sky = drawn(sky, sun);
         let (light, air) = (sky.light, sky.air.clone());
         stage.sky = Some(sky);
-        let to_sun = light.to_sun;
+        let to_sun = light.path.to_sun;
         for towards in [
             to_sun,
             Vec3::new(-to_sun.x, -to_sun.y, 0.3),
+            Vec3::new(-to_sun.x, -to_sun.y, 0.0),
             Vec3::new(0.6, 0.3, 0.1),
             Vec3::new(0.02, 0.01, 1.0),
             Vec3::new(0.5, -0.8, -0.4),
@@ -72,20 +77,21 @@ fn the_drawn_sky_is_the_one_the_cpu_works_out() {
             stage.draw(&camera.view(), &[]);
             for (color, towards) in stage.hdr().into_iter().zip(directions(&camera)) {
                 let away = towards.distance(to_sun);
-                let expected = air.sky(towards, to_sun) * light.above_air + light.night;
+                let expected = air.color(&light, towards);
                 match away {
                     // The edge of the disc.
                     0.0042..0.0052 => continue,
                     0.0..0.0042 if towards.z > 0.0 => {
                         discs += 1;
-                        let disc = (expected + light.disc) * 0.98;
-                        assert!(color.cmpge(disc).all(), "{hour} {towards}: {color}");
+                        let disc = expected + light.disc;
+                        let off = (color - disc).abs() / disc;
+                        assert!(off.max_element() < 0.02, "{hour} {towards}: {color}");
                     }
                     _ => {
                         let off = (color - expected).abs() / (expected + 1e-4);
-                        most = most.max(off.max_element());
+                        most = most.max(off.max_element() / limit);
                         assert!(
-                            off.max_element() < 0.03,
+                            off.max_element() < limit,
                             "{hour} {towards}: {color}, not {expected}"
                         );
                     }
@@ -93,7 +99,7 @@ fn the_drawn_sky_is_the_one_the_cpu_works_out() {
             }
         }
     }
-    eprintln!("[off by {most} at most, {discs} pixels of the sun");
+    eprintln!("[{most} of the limit at most, {discs} pixels of the sun");
     assert!(discs > 5, "{discs}");
 }
 
@@ -122,4 +128,46 @@ fn the_sky_is_only_where_nothing_is_drawn() {
     let (above, below) = hdr.split_at(hdr.len() / 2);
     assert!(above.iter().all(|color| color.min_element() > 0.0));
     assert!(below.iter().all(|color| *color == Vec3::ZERO));
+}
+
+/// Each slot of the frames in flight has a sky of its own.
+#[test]
+fn a_sky_changes_and_goes_in_every_slot() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let camera = looking(Vec3::new(1.0, 0.0, 0.2));
+    let hazy = Sky {
+        haze: 4.0,
+        ..Sky::default()
+    };
+    let pictures = [Some(Sky::default()), Some(hazy), None].map(|sky| {
+        stage.sky = sky.map(|sky| drawn(sky, Vec3::ONE));
+        let pictures = [(); FRAME_SLOTS + 1].map(|()| {
+            stage.draw(&camera.view(), &[]);
+            stage.hdr()
+        });
+        assert!(pictures.iter().all(|picture| *picture == pictures[0]));
+        pictures.into_iter().next().expect("a picture")
+    });
+    assert!(pictures[0] != pictures[1]);
+    assert!(pictures[2].iter().all(|color| *color == Vec3::ZERO));
+}
+
+/// Bloom adds up its sizes, and the picture of the sun is still one.
+#[test]
+fn a_sun_that_is_too_bright_is_white() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    stage.settings.bloom_enabled = true;
+    stage.settings.bloom_intensity = 1.0;
+    let sky = drawn(Sky::default(), Vec3::splat(1e6));
+    let mut camera = looking(sky.light.path.to_sun);
+    camera.fov = 0.02;
+    stage.sky = Some(sky);
+    stage.draw(&camera.view(), &[]);
+    assert!(stage.hdr().iter().all(|color| color.is_finite()));
+    let [b, g, r, _] = stage.picture()[(SIZE[0] * (SIZE[1] + 1) / 2) as usize];
+    assert_eq!([r, g, b], [255; 3]);
 }

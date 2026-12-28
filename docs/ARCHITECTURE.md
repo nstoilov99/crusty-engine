@@ -857,12 +857,12 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
   `Atmosphere::sky` is the colour towards a direction, `light` that of an hour: the sun,
   and the light from everywhere else for what faces up and what faces down.
-- **The sun goes around one axis,** `SkyLight::axis`. The shadow maps have it as their up,
+- **The sun goes around one axis,** `SunPath::axis`. The shadow maps have it as their up,
   so they do not flip when the sun passes overhead (`shadow::cascades`). It fades to
   nothing at the horizon, and then casts no shadow.
 - **The picture gets it from `sky.glsl`:** `sky(towards)` is the colour in linear light,
   `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
-  (`deferred/sky_pass.rs`) works it out for 128×64 directions each frame, from the tables
+  (`deferred/sky_pass.rs`) works it out for 128×128 directions each frame, from the tables
   of the `Atmosphere`; the lighting pass reads that where nothing is drawn. Fog and
   reflections are to read the same function. The shader has the formula of
   `Atmosphere::sky` once more, and a test on a device holds the two against each other.
