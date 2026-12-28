@@ -10,6 +10,7 @@ use super::shadow_mesh::{self, LEVELS};
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
+use std::borrow::Cow;
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -206,12 +207,17 @@ impl GeometryStore {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
-        let mut indices = indices.to_vec();
+        if indices.iter().any(|&i| i as usize >= vertices.len()) {
+            return Err("a mesh whose triangles name vertices that it does not have".into());
+        }
+        let coarse = shadow_mesh::coarse_levels(vertices, indices);
         let mut level_ends = [u32::try_from(indices.len())?; LEVELS];
-        let coarse = shadow_mesh::coarse_levels(vertices, &indices);
-        for (end, level) in level_ends[1..].iter_mut().zip(coarse) {
-            indices.extend(level);
-            *end = u32::try_from(indices.len())?;
+        for (i, level) in coarse.iter().enumerate() {
+            level_ends[i + 1] = level_ends[i] + u32::try_from(level.len())?;
+        }
+        let mut indices = Cow::Borrowed(indices);
+        if coarse.iter().any(|level| !level.is_empty()) {
+            indices.to_mut().extend(coarse.iter().flatten());
         }
         let vertex_count = u32::try_from(vertices.len())?;
         let staged_vertices = self.stage(vertices)?;
@@ -358,7 +364,7 @@ mod tests {
             position: [id as f32, i as f32, 0.0],
             ..Default::default()
         };
-        let index = |i| id * 1000 + i;
+        let index = |i| (id * 3 + i) % vertices;
         (
             (0..vertices).map(vertex).collect(),
             (0..indices).map(index).collect(),
@@ -444,6 +450,16 @@ mod tests {
         let (vertices, indices) = data(id, mesh.range.vertex_count, mesh.range.index_count);
         let positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
         assert!(read_back(gpu, mesh) == (positions, indices), "mesh {id}");
+    }
+
+    #[test]
+    fn a_triangle_without_its_vertices_is_refused() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let add = |indices: &[u32]| gpu.geometry.add(&[Vertex3D::default(); 3], indices);
+        assert!(add(&[0, 1, 2]).is_ok());
+        assert!(add(&[0, 1, 3]).is_err());
     }
 
     #[test]

@@ -4,12 +4,14 @@
 //! A character has tens of thousands of triangles, and each cascade draws every
 //! character near the camera. A coarse level merges the vertices of a small cell
 //! into one of them. It uses the mesh's own vertices, so it is only a list of
-//! indices, and it bends with the bones as the mesh does.
+//! indices, and it bends with the bones as the mesh does. Bones that enlarge the mesh
+//! enlarge the cells too, and nothing takes that into account.
 
 use super::Vertex3D;
 use std::collections::{HashMap, HashSet};
 
-/// How wide the cells of each coarse level are, in metres, from fine to coarse.
+/// How wide the cells of each coarse level are, from fine to coarse, in the mesh's own
+/// units, which are metres.
 /// A third of a texel ([`CELL_IN_TEXELS`]) of the outer cascades of
 /// `ShadowSettings::default`.
 const CELLS: [f32; 3] = [0.019, 0.058, 0.175];
@@ -45,15 +47,15 @@ pub(super) fn coarse_levels(vertices: &[Vertex3D], indices: &[u32]) -> [Vec<u32>
     })
 }
 
-/// The bone that moves a vertex most.
-fn bone(vertex: &Vertex3D) -> u32 {
+/// The bone that moves a vertex most, or `None` without any.
+fn bone(vertex: &Vertex3D) -> Option<u32> {
     let mut most = 0;
     for i in 1..4 {
         if vertex.joint_weights[i] > vertex.joint_weights[most] {
             most = i;
         }
     }
-    vertex.joint_indices[most]
+    (vertex.joint_weights[most] > 0.0).then_some(vertex.joint_indices[most])
 }
 
 /// The triangles with each vertex moved to the one that stands for its cell. Those
@@ -67,25 +69,30 @@ fn merged(vertices: &[Vertex3D], indices: &[u32], cell: f32) -> Vec<u32> {
     }
     let mut cells: Vec<Cell> = Vec::new();
     let mut numbers = HashMap::new();
-    let cell_of: Vec<usize> = vertices
-        .iter()
-        .map(|vertex| {
-            let key = vertex.position.map(|x| (x / cell).floor() as i32);
-            let number = *numbers.entry((key, bone(vertex))).or_insert(cells.len());
-            if number == cells.len() {
-                cells.push(Cell {
-                    sum: glam::Vec3::ZERO,
-                    count: 0.0,
-                    nearest: (f32::INFINITY, 0),
-                });
-            }
-            cells[number].sum += glam::Vec3::from(vertex.position);
-            cells[number].count += 1.0;
-            number
-        })
-        .collect();
-    for (i, vertex) in vertices.iter().enumerate() {
-        let cell = &mut cells[cell_of[i]];
+    // By vertex, for those that a triangle has.
+    let mut cell_of = vec![None; vertices.len()];
+    for &i in indices {
+        let (i, vertex) = (i as usize, &vertices[i as usize]);
+        if cell_of[i].is_some() {
+            continue;
+        }
+        let key = vertex.position.map(|x| (x / cell).floor() as i32);
+        let number = *numbers.entry((key, bone(vertex))).or_insert(cells.len());
+        if number == cells.len() {
+            cells.push(Cell {
+                sum: glam::Vec3::ZERO,
+                count: 0.0,
+                nearest: (f32::INFINITY, i as u32),
+            });
+        }
+        cells[number].sum += glam::Vec3::from(vertex.position);
+        cells[number].count += 1.0;
+        cell_of[i] = Some(number);
+    }
+    for (i, (vertex, cell)) in vertices.iter().zip(&cell_of).enumerate() {
+        let Some(cell) = cell.map(|cell: usize| &mut cells[cell]) else {
+            continue;
+        };
         let off = (cell.sum / cell.count).distance_squared(vertex.position.into());
         if off < cell.nearest.0 {
             cell.nearest = (off, i as u32);
@@ -97,7 +104,9 @@ fn merged(vertices: &[Vertex3D], indices: &[u32], cell: f32) -> Vec<u32> {
         .as_chunks::<3>()
         .0
         .iter()
-        .map(|triangle| triangle.map(|i| cells[cell_of[i as usize]].nearest.1))
+        .map(|triangle| {
+            triangle.map(|i| cell_of[i as usize].map_or(i, |cell| cells[cell].nearest.1))
+        })
         .filter(|&[a, b, c]| {
             // The shadow pass draws both sides, so the order does not matter.
             let mut same = [a, b, c];
@@ -139,23 +148,49 @@ pub(super) mod tests {
         (vertices.collect(), indices.collect())
     }
 
+    /// Three corners far apart, and beside each another one: of another bone, that no
+    /// triangle has, and one that the corner merges with.
     #[test]
-    fn a_vertex_moves_less_than_its_cell_and_stays_with_its_bone() {
+    fn only_vertices_of_one_bone_and_with_triangles_merge() {
+        let at = |x: f32, y: f32, bone| Vertex3D {
+            position: [x, y, 0.0],
+            joint_indices: [bone, 0, 0, 0],
+            ..Default::default()
+        };
+        let vertices = [
+            at(0.01, 0.01, 1),
+            at(0.012, 0.01, 2),
+            at(5.01, 0.01, 1),
+            // Nearer to the middle of the cell than what the triangles have.
+            at(5.012, 0.01, 1),
+            at(0.01, 5.01, 1),
+            at(0.012, 5.01, 1),
+            at(5.014, 0.01, 1),
+        ];
+        let triangles = merged(&vertices, &[0, 2, 4, 1, 6, 5, 0, 6, 5], 0.019);
+        let [first, second] = triangles.as_chunks::<3>().0 else {
+            panic!("the third is the first again: {triangles:?}");
+        };
+        assert_eq!((first[0], second[0]), (0, 1), "a vertex for each bone");
+        assert_eq!(first[1..], second[1..], "the rest merged");
+        assert_ne!(first[1], 3, "no triangle has it");
+    }
+
+    #[test]
+    fn a_vertex_stays_in_its_cell() {
         let (vertices, indices) = skinned_ball();
         for cell in CELLS {
-            let cells = |i: u32| {
-                let vertex = &vertices[i as usize];
-                (vertex.position.map(|x| (x / cell).floor()), bone(vertex))
+            let place = |i: &u32| {
+                let vertex = &vertices[*i as usize];
+                (
+                    vertex.position.map(|x| (x / cell).floor() as i32),
+                    bone(vertex),
+                )
             };
-            let kept: HashSet<_> = merged(&vertices, &indices, cell)
-                .into_iter()
-                .map(|i| {
-                    let (at, bone) = cells(i);
-                    (at.map(|x| x as i32), bone, i)
-                })
-                .collect();
-            let places: HashSet<_> = kept.iter().map(|&(at, bone, _)| (at, bone)).collect();
-            assert_eq!(kept.len(), places.len(), "{cell}: one vertex for each cell");
+            let kept: HashSet<_> = merged(&vertices, &indices, cell).into_iter().collect();
+            assert!(kept.len() > 10, "{cell}");
+            let places: HashSet<_> = kept.iter().map(place).collect();
+            assert_eq!(kept.len(), places.len(), "{cell}: one for each cell");
         }
     }
 

@@ -788,8 +788,9 @@ fn the_debug_view_colours_the_cascades() {
 }
 
 /// Somebody 1.8 m tall with arms as thin as 8 cm, of 49,152 triangles on 3 bones. With
-/// `coarse`, the mesh has the levels that the outer cascades draw.
-fn figure(stage: &Stage, coarse: bool) -> (GpuMesh, Vec<Vertex3D>) {
+/// a `pose`, the bones have moved the vertices, and the mesh has none and no coarse
+/// levels.
+fn figure(stage: &Stage, pose: Option<&[Mat4; 3]>) -> (GpuMesh, Vec<Vertex3D>) {
     // Where each part is, and how large.
     let parts = [
         ([0.0, 0.0, 1.66], [0.18, 0.18, 0.26]),
@@ -806,10 +807,13 @@ fn figure(stage: &Stage, coarse: bool) -> (GpuMesh, Vec<Vertex3D>) {
         indices.extend(triangles.iter().map(|i| first + i));
         vertices.extend(ball.iter().map(|vertex| {
             let on_ball = Vec3::from(vertex.position);
+            let (position, normal) = (at + on_ball * size, (on_ball / size).normalize());
+            let bone = pose.map(|pose| pose[vertex.joint_indices[0] as usize]);
+            let moved = bone.unwrap_or(Mat4::IDENTITY);
             Vertex3D {
-                position: (at + on_ball * size).into(),
-                normal: (on_ball / size).normalize().into(),
-                joint_indices: if coarse { vertex.joint_indices } else { [0; 4] },
+                position: moved.transform_point3(position).into(),
+                normal: moved.transform_vector3(normal).into(),
+                joint_indices: bone.map_or(vertex.joint_indices, |_| [0; 4]),
                 ..*vertex
             }
         }));
@@ -829,9 +833,12 @@ fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
         return;
     };
     let [floor, somebody] = some_entities();
-    let (whole, vertices) = figure(&stage, false);
-    let (coarse, _) = figure(&stage, true);
-    let bones = [Mat4::IDENTITY; 3];
+    // The upper half of each part leans forward, the lower one back.
+    let lean =
+        |angle: f32, x: f32| Mat4::from_translation(Vec3::X * x) * Mat4::from_rotation_y(angle);
+    let bones = [Mat4::IDENTITY, lean(0.3, 0.05), lean(-0.2, 0.1)];
+    let (whole, vertices) = figure(&stage, Some(&bones));
+    let (coarse, _) = figure(&stage, None);
     let eye = Vec3::new(30.0, 20.0, 5.0);
     for degrees in [15.0, 45.0, 80.0] {
         let slope = Slope::new(degrees, false);
@@ -858,9 +865,12 @@ fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
                 let mut figure = thing(somebody, mesh, place);
                 figure.palette = palette;
                 stage.draw(&walker(eye), &[ground, figure]);
-                probe.shades(&stage, &points)
+                let triangles = stage.seen()[1 + cascade].triangles;
+                (probe.shades(&stage, &points), triangles)
             };
-            let (of_whole, of_coarse) = (shades(&whole, &[]), shades(&coarse, &bones[..]));
+            let (of_whole, all) = shades(&whole, &[]);
+            let (of_coarse, some) = shades(&coarse, &bones[..]);
+            assert!(some < all / 2, "{cascade}: {some} triangles of {all}");
             let to_sun = -LIGHT.normalize();
             for (what, range) in [("floor", 0..4096), ("skin", 4096..points.len())] {
                 let (mut most, mut sum, mut shadow) = (0.0f32, 0.0, 0.0);
