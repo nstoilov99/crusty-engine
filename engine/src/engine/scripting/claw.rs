@@ -36,10 +36,10 @@ use claw::rt_core::Vec3 as ScriptVec3;
 use claw::rt_host::{Batch, Field, Host, Module, Row, Seen, ABI_VERSION, SEEN, STARTED, STOPPED};
 use node_graph_exec::{LogLevel, Value};
 
-use super::log_sink::{GraphLogEntry, GraphLogSink};
+use super::log_sink::{flush_logs, GraphLogEntry};
 use super::{claw_script_changes, ClawScript};
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{Name, Transform};
+use crate::engine::ecs::components::{name_of, Name, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 
@@ -589,16 +589,7 @@ unsafe extern "C" fn host_failed(
 }
 
 fn report(logs: &mut Vec<GraphLogEntry>, level: LogLevel, script: &str, who: &str, what: String) {
-    let entry = GraphLogEntry::script(level, script, who, what);
-    println!("{}", entry.line());
-    logs.push(entry);
-}
-
-fn name_of(world: &hecs::World, entity: hecs::Entity) -> String {
-    match world.get::<&Name>(entity) {
-        Ok(n) => n.0.clone(),
-        Err(_) => format!("{entity:?}"),
-    }
+    GraphLogEntry::script(level, script, who, what).emit(logs);
 }
 
 /// Runs every [`ClawScript`].
@@ -756,7 +747,7 @@ impl System for ClawScriptSystem {
             let row = Row::new(entity.to_bits().get(), number, 0, slot);
             commands.insert(entity, ClawInstance(row));
         }
-        flush(resources, logs);
+        flush_logs(resources, logs);
     }
 
     fn run(
@@ -898,7 +889,7 @@ impl System for ClawScriptSystem {
             let who = name_of(world, entity);
             report(&mut logs, LogLevel::Warning, "", &who, what);
         }
-        flush(resources, logs);
+        flush_logs(resources, logs);
     }
 
     fn name(&self) -> &str {
@@ -914,9 +905,9 @@ impl System for ClawScriptSystem {
 unsafe fn mark_moved(rows: *const Row, ran: usize, moved: &[u64], commands: &mut CommandBuffer) {
     if moved.len() == ran {
         let rows = std::slice::from_raw_parts(rows, ran);
-        commands.mark_transforms_dirty(rows.iter().map(|r| r.entity));
+        commands.mark_transforms_dirty_bits(rows.iter().map(|r| r.entity));
     } else {
-        commands.mark_transforms_dirty(moved.iter().copied());
+        commands.mark_transforms_dirty_bits(moved.iter().copied());
     }
 }
 
@@ -927,13 +918,5 @@ fn argument(v: &Value) -> [u32; 4] {
         Value::Bool(b) => [u32::from(*b), 0, 0, 0],
         Value::Vec3([x, y, z]) => [x.to_bits(), y.to_bits(), z.to_bits(), 0],
         _ => [0; 4],
-    }
-}
-
-fn flush(resources: &mut Resources, logs: Vec<GraphLogEntry>) {
-    if let Some(sink) = resources.get_mut::<GraphLogSink>() {
-        for entry in logs {
-            sink.push(entry);
-        }
     }
 }
