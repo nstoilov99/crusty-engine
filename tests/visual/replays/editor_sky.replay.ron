@@ -14,6 +14,8 @@
     (frame: 33, do: Click(widget: "toolbar/play")),
     // A day is a minute long: the sun is half an hour lower.
     (frame: 110, do: Capture("playing")),
-    (frame: 111, do: Click(widget: "toolbar/stop")),
+    // The game has the mouse until F1.
+    (frame: 110, do: Tap(key: F1)),
+    (frame: 112, do: Click(widget: "toolbar/stop")),
     (frame: 118, do: AssertWidget(widget: "dock/inspector/Sky/Hour", value: "17.0 h")),
 ])
