@@ -1,6 +1,6 @@
 //! Works out the sky of a frame by direction, for whoever reads it (`sky.glsl`).
 
-use super::frame_uniforms::FrameUniformRing;
+use super::frame_uniforms::FrameBufferRing;
 use crate::engine::ecs::components::Sky;
 use crate::engine::ecs::sky::checked_sky;
 use crate::engine::rendering::rendering_3d::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
@@ -113,7 +113,7 @@ pub struct SkyPass {
 impl SkyPass {
     pub fn new(
         device: Arc<Device>,
-        frame: &FrameUniformRing,
+        frame: &FrameBufferRing,
         descriptor_sets: &Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn Error>> {
         let main = sky_view_cs::load(device.clone())?

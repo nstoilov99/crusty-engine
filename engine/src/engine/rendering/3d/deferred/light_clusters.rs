@@ -3,7 +3,7 @@
 //! The view is cut into 16×9 tiles, and each of these along the depth into 24 slices.
 //! `light_clusters.comp` sets a bit for each light that reaches such a cluster, and the
 //! lighting pass goes through the bits of its pixel's cluster (`local_lights.glsl`).
-//! The buffer of clusters is one of `FrameUniformRing`'s, one per slot, bound with the
+//! The buffer of clusters is one of `FrameBufferRing`'s, one per slot, bound with the
 //! lights to every pass on the frame set.
 
 use super::frame_uniforms::FrameUniforms;

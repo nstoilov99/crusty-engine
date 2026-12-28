@@ -266,7 +266,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   defines `FRAME_SET` and `FRAME_BINDING`. Rust uses the struct that
   `vulkano_shaders` generates from it, so there is no second copy. A pass that
   reads the lights and their clusters too includes `local_lights.glsl` after it.
-  `FrameUniformRing::sets` fills in what the pass's layout has.
+  `FrameBufferRing::sets` fills in what the pass's layout has.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 

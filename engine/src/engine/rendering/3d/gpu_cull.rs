@@ -96,7 +96,7 @@ pub struct Owner {
 
 /// An instance to draw, for [`DrawList::add`].
 #[derive(Clone, Copy)]
-pub struct Instance {
+pub struct DrawInstance {
     pub model: Mat4,
     /// Where its palette is ([`InstanceData::palette_base`]).
     pub palette_base: u32,
@@ -105,7 +105,7 @@ pub struct Instance {
     pub receives_shadows: bool,
 }
 
-impl Instance {
+impl DrawInstance {
     /// An instance of `model` with the fallback palette and material, casting
     /// and receiving shadows: what an unconfigured `MeshRenderer` means.
     pub const fn new(model: Mat4) -> Self {
@@ -150,7 +150,7 @@ impl DrawList {
         owner: Option<Owner>,
         mesh_index: usize,
         mesh: &GpuMesh,
-        instance: Instance,
+        instance: DrawInstance,
     ) {
         if owner != self.owner {
             self.owner = owner;
@@ -1039,7 +1039,7 @@ mod tests {
         assert_eq!(seen, 3000);
     }
 
-    const INSTANCE: Instance = Instance::new(Mat4::IDENTITY);
+    const INSTANCE: DrawInstance = DrawInstance::new(Mat4::IDENTITY);
 
     #[test]
     fn the_list_gives_each_mesh_a_place_and_each_instance_a_rank() {

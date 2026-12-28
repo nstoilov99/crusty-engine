@@ -2,7 +2,7 @@ use super::bloom_pass::{BloomPass, BloomSamplePush, BloomThresholdPush};
 use super::composite_pass::{CompositePass, CompositePushConstants};
 pub use super::debug_view_pass::DebugView;
 use super::debug_view_pass::{debug_view_fs, DebugViewPass};
-use super::frame_uniforms::{FrameUniformRing, FrameUniforms, FRAME_SLOTS};
+use super::frame_uniforms::{FrameBufferRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::{GridPass, GridPushConstants};
@@ -36,7 +36,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, LocalLightSet, MaterialTable};
+use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, MaterialTable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -94,7 +94,7 @@ pub struct DeferredRenderer {
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
     cull: GpuCull,
-    frame_uniforms: FrameUniformRing,
+    frame_uniforms: FrameBufferRing,
     /// By slot: `frame_uniforms` as each of these passes binds it.
     ssao_frame_sets: Vec<Arc<DescriptorSet>>,
     light_cluster_frame_sets: Vec<Arc<DescriptorSet>>,
@@ -635,7 +635,7 @@ impl DeferredRenderer {
             descriptor_set_allocator.clone(),
             FRAME_SLOTS,
         )?;
-        let frame_uniforms = FrameUniformRing::new(&allocator)?;
+        let frame_uniforms = FrameBufferRing::new(&allocator)?;
         let ssao_frame_sets =
             frame_uniforms.sets(&descriptor_set_allocator, ssao_pass.ssao_layout(), 2)?;
         let sky_pass = SkyPass::new(device.clone(), &frame_uniforms, &descriptor_set_allocator)?;
@@ -981,6 +981,7 @@ impl DeferredRenderer {
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
     /// done: the buffer does not hold the textures. The same goes for `meshes`.
+    /// `every_light` is `FramePacket::every_light`.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -988,7 +989,7 @@ impl DeferredRenderer {
         materials: &MaterialTable,
         light: &SceneLight,
         sky: Option<&DrawnSky>,
-        local_lights: LocalLightSet,
+        local_lights: &[LocalLight],
         target: RenderTarget,
         grid_visible: bool,
         camera: &CameraView,
@@ -996,6 +997,7 @@ impl DeferredRenderer {
         settings: &PostProcessingSettings,
         shadows: &ShadowSettings,
         debug_view: DebugView,
+        every_light: bool,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
         mut timer: Option<&mut GpuTimer>,
@@ -1047,9 +1049,9 @@ impl DeferredRenderer {
             FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
         // Whether the pass that writes the clusters runs, for the picture or the view of
         // them. The shader has to know: without it they are those of an older frame.
-        let has_clusters = !local_lights.lights.is_empty()
+        let has_clusters = !local_lights.is_empty()
             && match debug_view {
-                DebugView::None => !local_lights.every_light,
+                DebugView::None => !every_light,
                 view => view == DebugView::Lights,
             };
         let PreparedFrame {
@@ -1065,7 +1067,7 @@ impl DeferredRenderer {
                 uniforms,
                 camera_pos,
                 sky,
-                local_lights.lights,
+                local_lights,
                 has_clusters,
                 meshes,
                 &views,
@@ -2441,7 +2443,7 @@ mod tests {
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
-    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, Instance, SeenByView};
+    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, DrawInstance, SeenByView};
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
         create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
@@ -2631,12 +2633,12 @@ mod tests {
                     Some(owner),
                     mesh_index,
                     thing.mesh,
-                    Instance {
+                    DrawInstance {
                         palette_base,
                         material: self.material,
                         casts_shadows: !self.not_casting.contains(&thing.entity),
                         receives_shadows: !self.not_receiving.contains(&thing.entity),
-                        ..Instance::new(thing.model)
+                        ..DrawInstance::new(thing.model)
                     },
                 );
             }
@@ -2653,10 +2655,7 @@ mod tests {
                     self.materials.table(),
                     &self.light,
                     self.sky.as_ref(),
-                    LocalLightSet {
-                        lights: &self.local_lights,
-                        every_light: self.every_light,
-                    },
+                    &self.local_lights,
                     RenderTarget::Texture {
                         image: self.target.clone(),
                     },
@@ -2666,6 +2665,7 @@ mod tests {
                     &self.settings,
                     &self.shadows,
                     self.debug_view,
+                    self.every_light,
                     &[],
                     Some(&palette),
                     None,

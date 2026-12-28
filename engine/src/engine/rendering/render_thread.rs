@@ -14,8 +14,7 @@ use crate::engine::rendering::frame_packet::{
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, LocalLightSet, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
-    FIRST_CASCADE_VIEW,
+    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -639,10 +638,7 @@ impl RenderThread {
                             &packet.materials,
                             &packet.light_data,
                             packet.sky.as_ref(),
-                            LocalLightSet {
-                                lights: &packet.local_lights,
-                                every_light: packet.every_light,
-                            },
+                            &packet.local_lights,
                             render_target,
                             packet.grid_visible,
                             &packet.camera,
@@ -650,6 +646,7 @@ impl RenderThread {
                             &packet.post_processing,
                             &packet.shadows,
                             packet.debug_view,
+                            packet.every_light,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
                             None,
@@ -805,10 +802,7 @@ impl RenderThread {
                         &packet.materials,
                         &packet.light_data,
                         packet.sky.as_ref(),
-                        LocalLightSet {
-                            lights: &packet.local_lights,
-                            every_light: packet.every_light,
-                        },
+                        &packet.local_lights,
                         render_target,
                         packet.grid_visible,
                         &packet.camera,
@@ -816,6 +810,7 @@ impl RenderThread {
                         &packet.post_processing,
                         &packet.shadows,
                         packet.debug_view,
+                        packet.every_light,
                         &packet.plankton_emitters,
                         packet.palette.as_ref(),
                         timer.as_mut(),
@@ -1636,7 +1631,7 @@ mod tests {
     fn a_caster_behind_the_camera_still_casts_its_shadow() {
         use crate::engine::camera::Camera3D;
         use crate::engine::rendering::rendering_3d::{
-            CullCheck, DrawList, GpuMesh, Instance, SkinningBackend, Vertex3D,
+            CullCheck, DrawInstance, DrawList, GpuMesh, SkinningBackend, Vertex3D,
         };
         use glam::{Mat4, Vec3};
         let Some(gpu) = GpuContext::for_tests() else {
@@ -1679,9 +1674,9 @@ mod tests {
         let mut middles = Vec::new();
         for frame_number in 0..2 {
             let mut list = DrawList::default();
-            list.add(None, 0, &square, Instance::new(ground));
+            list.add(None, 0, &square, DrawInstance::new(ground));
             if frame_number == 1 {
-                list.add(None, 0, &square, Instance::new(caster));
+                list.add(None, 0, &square, DrawInstance::new(caster));
             }
             let mut frame = list.finish();
             skinning.begin_frame(frame_number).expect("a free region");

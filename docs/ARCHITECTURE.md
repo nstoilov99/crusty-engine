@@ -883,7 +883,7 @@ positions are in the world, because the editor's interface can still move the pa
 camera. Which lights are the nearest was decided before that, so when the editor's camera
 jumps in a scene with more than 1,024, the choice is one frame old. The renderer writes
 them, relative to that camera, to a storage buffer beside the frame uniforms, one for each
-ring slot (`FrameUniformRing`). They cast no shadows.
+ring slot (`FrameBufferRing`). They cast no shadows.
 
 **Clusters** (`deferred/light_clusters.rs`, `local_lights.glsl`): the view is cut into
 16×9 tiles and 24 slices along the depth. The pass `light_clusters` sets, for each of these,
