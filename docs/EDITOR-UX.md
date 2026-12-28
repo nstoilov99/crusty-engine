@@ -2,8 +2,8 @@
 
 Which existing editor each surface of this editor follows, and the one
 pattern to copy from it. Unreal is the default reference. Godot is the
-reference for scene composition and in-editor documentation, and Unity for
-the game UI designer and the command palette.
+reference for scene composition and in-editor documentation, Unity for the
+game UI designer and the command palette, and Blender for the start screen.
 
 Read this before designing or changing an editor surface. Visual style
 (tokens, states, spacing) is a separate matter: see

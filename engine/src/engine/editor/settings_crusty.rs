@@ -366,7 +366,8 @@ impl SettingsState {
         }
     }
 
-    /// Write changed preferences now: the editor exits.
+    /// Write the preferences if they changed since they were last written.
+    /// For the autosave, and for the exit, which does not wait for it.
     pub fn save_prefs(&mut self) {
         if self.prefs_dirty_at.take().is_some() {
             let _ = self.prefs.save();
@@ -2296,9 +2297,7 @@ fn draw_prefs_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
         .show(ui)
         .clicked
     {
-        let recent_scenes = std::mem::take(&mut state.prefs.recent_scenes);
-        state.prefs = EditorPrefs::default();
-        state.prefs.recent_scenes = recent_scenes;
+        state.prefs.reset();
         state.vsync = VSyncMode::default();
     }
     let (text, color) = if state.restart_pending {

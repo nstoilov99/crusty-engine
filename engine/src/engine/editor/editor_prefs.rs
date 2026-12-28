@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use super::graph_prefs::GraphPrefs;
 use super::play_settings::PlaySettings;
-use super::start_screen_crusty::RecentScene;
+use super::recent_scenes::RecentScene;
 use super::theme::EditorTheme;
 
 pub const PREFS_FILE: &str = "editor_prefs.ron";
@@ -161,6 +161,15 @@ impl Default for EditorPrefs {
 }
 
 impl EditorPrefs {
+    /// Back to the defaults. The scenes used last are no preference and stay.
+    pub fn reset(&mut self) {
+        let recent_scenes = std::mem::take(&mut self.recent_scenes);
+        *self = Self {
+            recent_scenes,
+            ..Self::default()
+        };
+    }
+
     pub fn path() -> PathBuf {
         PathBuf::from(PREFS_FILE)
     }
