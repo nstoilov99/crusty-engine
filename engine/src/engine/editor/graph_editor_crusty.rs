@@ -15,6 +15,7 @@
 //! one [`ZoomLod`] value derived once per frame, never by scattered zoom
 //! comparisons.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
@@ -3259,6 +3260,10 @@ fn palette_modal_id(state: &GraphEditorState) -> Id {
     Id::ROOT.with(("graph_palette_overlay", state.path.as_str()))
 }
 
+fn question_modal_id(state: &GraphEditorState) -> Id {
+    Id::ROOT.with(("graph_question", state.path.as_str()))
+}
+
 /// Give the pointer over `rect` to the popup `id` and to what `ui` draws from
 /// here on, and to nothing under it. The caller puts `ui`'s area back.
 fn own_pointer(ui: &mut Ui, id: Id, rect: Rect) {
@@ -5954,6 +5959,10 @@ fn rule_canvas_pass(
     let child = &mut *scope.child;
     child.library = state.library.clone();
     child.bones = state.bones.clone();
+    // The variables are the graph's, and so is the strip a key pressed over
+    // the rule opens and closes.
+    child.vars.open = state.vars.open;
+    child.vars.docked = state.vars.docked;
 
     let mut view = child.view;
     let mut annotation_menu_at: Option<Pos2> = None;
@@ -6013,6 +6022,7 @@ fn rule_canvas_pass(
         view = v;
     }
     child.view = view;
+    state.vars.open = child.vars.open;
 
     // A parameter dropped on the rule canvas places a Get outright — a rule
     // only reads, so there is no Get/Set question to ask.
@@ -6628,6 +6638,19 @@ fn draw_toasts(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState) {
     }
 }
 
+/// The nodes a search finds, in the order of the document. `geoms` is in paint
+/// order, which a selected node ends: stepping by that, a search would select
+/// its way back to the same node.
+fn find_matches(doc: &GraphDoc, geoms: &[NodeGeom], find: &FindState) -> Vec<u64> {
+    let found: BTreeSet<u64> = geoms
+        .iter()
+        .filter(|g| find.matches(&g.title, &g.title))
+        .map(|g| g.id)
+        .collect();
+    let ids = doc.nodes.iter().map(|n| n.id);
+    ids.filter(|id| found.contains(id)).collect()
+}
+
 /// Find-in-graph: a small field at the canvas' top edge. Non-matching nodes
 /// dim to 45%; `Enter` cycles the matches, framing each; `Esc` closes and
 /// clears the dim. Session-only — a search is a thought, not a document.
@@ -6685,6 +6708,8 @@ fn find_overlay(
                 .hint("Find in graph\u{2026}")
                 .width(w - pad)
                 .request_focus(find.first_frame)
+                // The next Enter goes on to the next match.
+                .keep_focus_on_submit(true)
                 .show_full(ui);
             submitted = out.submitted;
             cancelled = out.cancelled;
@@ -6700,11 +6725,7 @@ fn find_overlay(
         return;
     }
 
-    let matches: Vec<u64> = geoms
-        .iter()
-        .filter(|g| find.matches(&g.title, &g.title))
-        .map(|g| g.id)
-        .collect();
+    let matches = find_matches(&state.doc, geoms, &find);
     // Nodes inside embedded rules count too (ticket 05, spec story 22):
     // a search must never silently skip a rule. They cycle after the
     // canvas's own hits; landing on one opens the peek.
@@ -6756,27 +6777,72 @@ fn find_overlay(
     }
 }
 
-/// The purge confirm step. Destructive actions confirm with a count; the
-/// filled danger button lives in the dialog, per the design system.
+/// The purge confirm step. Destructive actions confirm with a count.
 fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry: &NodeRegistry) {
     let Some(ids) = state.purge_confirm.clone() else {
         return;
     };
+    let n = ids.len();
+    let (nodes, them) = if n == 1 {
+        ("node", "it")
+    } else {
+        ("nodes", "them")
+    };
+    let question = Question {
+        title: &format!("Purge {n} unused {nodes}?"),
+        detail: &format!("The graph does the same without {them}."),
+        verb: "Purge",
+        danger: true,
+    };
+    let Some(purge) = ask(ui, rect, question_modal_id(state), &question) else {
+        return;
+    };
+    state.purge_confirm = None;
+    if purge {
+        state.purge_nodes(&ids, registry);
+        println!("graph: purged {n} unused {nodes}");
+    }
+}
+
+/// What [`ask`] puts to the author.
+struct Question<'a> {
+    title: &'a str,
+    detail: &'a str,
+    /// What the button that goes on says.
+    verb: &'a str,
+    danger: bool,
+}
+
+/// Ask a question over the canvas `rect`, which is dimmed and takes no input
+/// meanwhile. `Some(true)` to go on; `Some(false)` when it was called off: by
+/// its button, with Escape, or by a press elsewhere.
+fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
+    if ui.ctx().modal_dismissed(modal).is_some() {
+        return Some(false);
+    }
     let st = ui.style();
     let pad = st.spacing.padding;
-    let n = ids.len();
-    let text = format!("Purge {n} unused node{}?", if n == 1 { "" } else { "s" });
     let font = st.fonts.body;
-    let w = ui.painter().measure_text(&text, font, None).x + pad * 2.0;
+    // The detail is a sentence or three of consequence, so it wraps to a fixed
+    // measure instead of stretching the dialog across the canvas.
+    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
+    let detail_h = (ui.painter())
+        .measure_text(question.detail, st.fonts.small, Some(text_w))
+        .y;
     let panel = Rect::from_center_size(
         Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(w.max(240.0), st.metrics.control_height * 2.0 + pad * 3.0),
+        Vec2::new(
+            text_w + pad * 2.0,
+            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
+        ),
     );
+    ui.ctx_mut().modal_push(modal, rect);
+    let under = ui.area();
+    own_pointer(ui, modal, rect);
     {
         let mut p = ui.painter();
-        // A scrim dims what is behind it and still shows it — that is the
-        // whole point. Glass mode would blur the graph away entirely, so the
-        // user could not see what they are about to purge.
+        // A scrim dims what is behind it and still shows it. Glass mode would
+        // blur the graph away entirely, and with it what the question is about.
         p.rect_filled_translucent(
             rect,
             Rounding::ZERO,
@@ -6789,50 +6855,50 @@ fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry
             st.metrics.border,
             st.palette.stroke_strong,
         );
+        let at = Pos2::new(panel.min.x + pad, panel.min.y + pad);
+        p.text(at, question.title, font, st.palette.text, None);
         p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad),
-            &text,
-            font,
-            st.palette.text,
-            None,
+            Pos2::new(at.x, at.y + font * 1.6),
+            question.detail,
+            st.fonts.small,
+            st.palette.text_secondary,
+            Some(text_w),
         );
     }
-    let bw = 84.0;
-    let by = panel.max.y - pad - st.metrics.control_height;
-    let (mut purge, mut cancel) = (false, false);
+    let button = Vec2::new(104.0, st.metrics.control_height);
+    let buttons = Vec2::new(button.x * 2.0 + st.spacing.item, button.y);
+    let mut answer = None;
     ui.run_at(
         Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - bw * 2.0 - st.spacing.item, by),
-            Vec2::new(bw * 2.0 + st.spacing.item, st.metrics.control_height),
+            Pos2::new(panel.max.x - pad - buttons.x, panel.max.y - pad - buttons.y),
+            buttons,
         ),
         Direction::LeftToRight,
-        Id::new("graph_purge_confirm"),
+        modal.with("buttons"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: st.spacing.item,
         },
         |ui| {
-            cancel = Button::new("Cancel")
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
-            purge = Button::new("Purge")
-                .danger()
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
+            if Button::new("Cancel").exact_size(button).show(ui).clicked {
+                answer = Some(false);
+            }
+            let go = Button::new(question.verb).exact_size(button);
+            let go = if question.danger {
+                go.danger()
+            } else {
+                go.primary()
+            };
+            if go.show(ui).clicked {
+                answer = Some(true);
+            }
         },
     );
-    if purge {
-        state.purge_nodes(&ids, registry);
-        println!(
-            "graph: purged {n} unused node{}",
-            if n == 1 { "" } else { "s" }
-        );
-        state.purge_confirm = None;
-    } else if cancel {
-        state.purge_confirm = None;
+    ui.set_area(under);
+    if answer.is_some() {
+        ui.ctx_mut().modal_dismiss(modal);
     }
+    answer
 }
 
 /// The front-most annotation under a world point — comments sit above groups,
@@ -7342,6 +7408,8 @@ fn palette_popover(
     ui.set_area(under);
     if state.palette.is_none() {
         ui.ctx_mut().modal_dismiss(palette_modal_id(state));
+        // The search is gone, and the keys are the canvas's again.
+        ui.ctx_mut().clear_focus();
     }
 }
 
@@ -7705,8 +7773,6 @@ fn palette_body(
         return;
     };
     state.palette = None;
-    // The search is gone, and the keys are the canvas's again.
-    ui.ctx_mut().clear_focus();
     if i >= entries.len() {
         match &extras[i - entries.len()].1 {
             PaletteExtra::Comment => state.add_comment(p.world, registry),
@@ -11020,8 +11086,6 @@ fn var_confirm_dialog(
     let Some(confirm) = state.vars.confirm.clone() else {
         return;
     };
-    let st = ui.style();
-    let pad = st.spacing.padding;
     let label = |slug: &str| {
         state
             .doc
@@ -11078,82 +11142,16 @@ fn var_confirm_dialog(
             true,
         ),
     };
-    let font = st.fonts.body;
-    // The detail is a sentence or three of consequence, so it wraps to a fixed
-    // measure instead of stretching the dialog across the canvas.
-    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
-    let detail_h = {
-        let mut p = ui.painter();
-        p.measure_text(&detail, st.fonts.small, Some(text_w)).y
+    let question = Question {
+        title: &title,
+        detail: &detail,
+        verb,
+        danger,
     };
-    let panel = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(
-            text_w + pad * 2.0,
-            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
-        ),
-    );
-    {
-        let mut p = ui.painter();
-        p.rect_filled_translucent(
-            rect,
-            Rounding::ZERO,
-            Color::BLACK.with_alpha(st.palette.scrim_alpha),
-        );
-        p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.panel,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad),
-            &title,
-            font,
-            st.palette.text,
-            None,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad + font * 1.6),
-            &detail,
-            st.fonts.small,
-            st.palette.text_secondary,
-            Some(text_w),
-        );
-    }
-    let bw = 104.0;
-    let by = panel.max.y - pad - st.metrics.control_height;
-    let (mut go, mut cancel) = (false, false);
-    ui.run_at(
-        Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - bw * 2.0 - st.spacing.item, by),
-            Vec2::new(bw * 2.0 + st.spacing.item, st.metrics.control_height),
-        ),
-        Direction::LeftToRight,
-        Id::new("graph_var_confirm"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item,
-        },
-        |ui| {
-            cancel = Button::new("Cancel")
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
-            let go_b = Button::new(verb).exact_size(Vec2::new(bw, st.metrics.control_height));
-            let go_b = if danger {
-                go_b.danger()
-            } else {
-                go_b.primary()
-            };
-            go = go_b.show(ui).clicked;
-        },
-    );
-    if cancel || ui.ctx().input.key_pressed(Key::Escape) {
-        state.vars.confirm = None;
+    let Some(go) = ask(ui, rect, question_modal_id(state), &question) else {
         return;
-    }
+    };
+    state.vars.confirm = None;
     if go {
         match confirm {
             VarConfirm::Retype { slug, ty, .. } => {
@@ -11168,7 +11166,6 @@ fn var_confirm_dialog(
                 }
             }
         }
-        state.vars.confirm = None;
     }
 }
 
@@ -11187,8 +11184,6 @@ fn payload_confirm_dialog(
     let Some(confirm) = state.payload.confirm.clone() else {
         return;
     };
-    let st = ui.style();
-    let pad = st.spacing.padding;
     let slug = confirm.slug().to_string();
     let (readers, graphs) = confirm.counts();
     let plural = |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
@@ -11220,78 +11215,16 @@ fn payload_confirm_dialog(
             false,
         ),
     };
-    // The detail is two or three lines of consequence, so it wraps to a fixed
-    // measure instead of stretching the dialog off the canvas.
-    let font = st.fonts.body;
-    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
-    let detail_h = {
-        let mut p = ui.painter();
-        p.measure_text(&detail, st.fonts.small, Some(text_w)).y
+    let question = Question {
+        title: &title,
+        detail: &detail,
+        verb,
+        danger,
     };
-    let panel = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(
-            text_w + pad * 2.0,
-            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
-        ),
-    );
-    {
-        let mut p = ui.painter();
-        p.rect_filled_translucent(
-            rect,
-            Rounding::ZERO,
-            Color::BLACK.with_alpha(st.palette.scrim_alpha),
-        );
-        p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.panel,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad),
-            &title,
-            font,
-            st.palette.text,
-            None,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad + font * 1.6),
-            &detail,
-            st.fonts.small,
-            st.palette.text_secondary,
-            Some(text_w),
-        );
-    }
-    let bw = 92.0;
-    let by = panel.max.y - pad - st.metrics.control_height;
-    let (mut go, mut cancel) = (false, false);
-    ui.run_at(
-        Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - bw * 2.0 - st.spacing.item, by),
-            Vec2::new(bw * 2.0 + st.spacing.item, st.metrics.control_height),
-        ),
-        Direction::LeftToRight,
-        Id::new("graph_payload_confirm"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item,
-        },
-        |ui| {
-            cancel = Button::new("Cancel")
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
-            let b = Button::new(verb).exact_size(Vec2::new(bw, st.metrics.control_height));
-            let b = if danger { b.danger() } else { b.primary() };
-            go = b.show(ui).clicked;
-        },
-    );
-    if cancel || ui.ctx().input.key_pressed(Key::Escape) {
-        state.payload.confirm = None;
+    let Some(go) = ask(ui, rect, question_modal_id(state), &question) else {
         return;
-    }
+    };
+    state.payload.confirm = None;
     if go {
         match confirm {
             PayloadConfirm::Remove { node, slug, .. } => {
@@ -11303,7 +11236,6 @@ fn payload_confirm_dialog(
                 state.rename_payload_field(node, &slug, &name, registry);
             }
         }
-        state.payload.confirm = None;
     }
 }
 
@@ -14015,7 +13947,7 @@ fn config_cell_w(
         // The picture in front, and the arrow.
         (_, Some(_)) => (own + m.icon_w * 2.0).max(m.config_value_w()),
         (InlineKind::Choice { .. }, _) => {
-            let own = dropdown_w(p, kind, &state.doc, m, st);
+            let own = dropdown_w(p, kind, m, st);
             (own + m.icon_w).max(m.config_value_w())
         }
         (InlineKind::Bool(_), _) => m.icon_w,
@@ -14053,26 +13985,25 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
                 .clamp(BASE_VEC_FIELD_W * m.scale, BASE_VEC_FIELD_W_MAX * m.scale);
             field * *len as f32 + BASE_VEC_GAP * m.scale * (*len as f32 - 1.0)
         }
-        InlineKind::Enum { .. } => dropdown_w(p, kind, &GraphDoc::default(), m, st),
+        InlineKind::Enum { .. } => dropdown_w(p, kind, m, st),
         _ => m.value_w,
     }
 }
 
-/// A dropdown sizes its closed box to the longest option. The chrome mirrors
+/// A dropdown sizes its closed box to the longest value of the enum. A graph
+/// can have a hundred variables, so theirs fits the chosen one. The chrome mirrors
 /// the `ComboBox` trigger: 16 of text insets, 4 text→arrow gap, the arrow
 /// itself, a little slack. The usual cap applies, but yields whenever even the
 /// *current* value would not fit whole — the selected value never truncates.
-fn dropdown_w(
-    p: &mut Painter,
-    kind: &InlineKind,
-    doc: &GraphDoc,
-    m: &GraphMetrics,
-    st: &Style,
-) -> f32 {
+fn dropdown_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Style) -> f32 {
     let mut text_w = |s: &str| p.measure_text(s, st.fonts.body * NODE_TEXT, None).x;
     let own = text_w(&kind.chosen());
-    let options = kind.options(doc);
-    let longest = options.iter().fold(own, |w, (_, l)| w.max(text_w(l)));
+    let longest = match kind {
+        InlineKind::Enum { variants, .. } => variants
+            .iter()
+            .fold(own, |w, v| w.max(text_w(&enum_words(v)))),
+        _ => own,
+    };
     let chrome = 22.0 + p.measure_text("\u{25BC}", st.fonts.body, None).x;
     (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(own + chrome))
 }
@@ -14284,18 +14215,19 @@ pub(super) fn inline_widget(
             InlineKind::Enum { value, .. } | InlineKind::Choice { value, .. } => {
                 // `SelectableValue` wants a `Copy` value, so the selection is
                 // carried as an index and mapped back to the string.
-                let options = kind.options(&state.doc);
-                let now = options.iter().position(|(v, _)| v == value);
-                let mut picked = now.unwrap_or(usize::MAX);
+                // Nothing of the list is made while it is closed.
+                let options = OnceCell::new();
+                let options = || options.get_or_init(|| kind.options(&state.doc));
+                let mut picked = None;
                 // The open list renders every item fully: each row paints 8px
                 // insets plus the right-aligned ✓, so the popup grows to its
                 // widest row instead of clipping it (fonts here are already
                 // at the size of the editor, whatever the zoom of the canvas is).
-                let popup_w = {
+                let popup_w = |ui: &mut Ui| {
                     let font = saved.fonts.body;
                     let mut p = ui.painter();
                     let check = p.measure_text("\u{2713}", font, None).x;
-                    let longest = options
+                    let longest = options()
                         .iter()
                         .fold(0.0f32, |w, (_, l)| w.max(p.measure_text(l, font, None).x));
                     (longest + check + 28.0).max(cell.width())
@@ -14317,24 +14249,26 @@ pub(super) fn inline_widget(
                     .selected_text(kind.chosen())
                     .width(cell.width())
                     .height(cell.height())
-                    .popup_width(popup_w)
-                    .show_ui(ui, |ui| {
+                    .show_fitted_ui(ui, popup_w, |ui| {
                         ui.ctx_mut().style = saved;
-                        for (i, (_, label)) in options.iter().enumerate() {
-                            SelectableValue::new(&mut picked, i, label.as_str()).show(ui);
+                        let now = options().iter().position(|(v, _)| v == value);
+                        let mut at = now.unwrap_or(usize::MAX);
+                        for (i, (_, label)) in options().iter().enumerate() {
+                            SelectableValue::new(&mut at, i, label.as_str()).show(ui);
+                        }
+                        if at != now.unwrap_or(usize::MAX) {
+                            picked = options().get(at).map(|(v, _)| v.clone());
                         }
                         ui.ctx_mut().style = field_style;
                     });
-                if picked != now.unwrap_or(usize::MAX) {
-                    if let Some((v, _)) = options.get(picked) {
-                        // The write-back shape follows the *variant*, not the
-                        // widget: `var` is a `Str` on disk and must stay one,
-                        // or `DocDescriptors` stops resolving the node.
-                        changed = Some(match kind {
-                            InlineKind::Choice { .. } => PropValue::Str(v.clone()),
-                            _ => PropValue::Enum(v.clone()),
-                        });
-                    }
+                if let Some(v) = picked {
+                    // The write-back shape follows the *variant*, not the
+                    // widget: `var` is a `Str` on disk and must stay one, or
+                    // `DocDescriptors` stops resolving the node.
+                    changed = Some(match kind {
+                        InlineKind::Choice { .. } => PropValue::Str(v),
+                        _ => PropValue::Enum(v),
+                    });
                 }
             }
             InlineKind::Vector { v, len } => {
@@ -15755,6 +15689,34 @@ mod tests {
             value_x: 0.0,
             pins: vec![pin(REROUTE_IN, false), pin(REROUTE_OUT, true)],
         }
+    }
+
+    /// Each hit is selected, and a selected node is painted last.
+    #[test]
+    fn a_search_steps_through_every_node_it_finds() {
+        let m = GraphMetrics::new(&Style::steel());
+        let doc = GraphDoc {
+            nodes: [1, 2, 3, 4].map(|id| test_node(id, "delay")).into(),
+            ..GraphDoc::default()
+        };
+        let find = FindState {
+            query: "delay".into(),
+            ..Default::default()
+        };
+        let mut selected = 0;
+        let mut visited = Vec::new();
+        for cursor in 0..4 {
+            let mut geoms = [1, 2, 3, 4].map(|id| NodeGeom {
+                id,
+                title: if id == 3 { "Print" } else { "Delay" }.into(),
+                ..reroute_geom(&m, Pos2::ZERO, false)
+            });
+            geoms.sort_by_key(|g| g.id == selected);
+            let found = find_matches(&doc, &geoms, &find);
+            selected = found[cursor % found.len()];
+            visited.push(selected);
+        }
+        assert_eq!(visited, [1, 2, 4, 1]);
     }
 
     /// A state left of the ENTRY of a machine is not where the machine starts.

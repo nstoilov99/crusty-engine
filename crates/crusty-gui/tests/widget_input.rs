@@ -157,3 +157,27 @@ fn a_surface_that_is_no_area_is_told_from_one_that_is() {
         assert!(ctx.modal_without_area_contains(None, left));
     });
 }
+
+#[test]
+fn the_width_of_a_list_is_asked_only_while_it_is_open() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut asked = 0;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui| {
+            let width = |_: &mut Ui| {
+                asked += 1;
+                180.0
+            };
+            field = ComboBox::new("Mode")
+                .width(120.0)
+                .show_fitted_ui(ui, width, |_| {})
+                .rect;
+        });
+        (asked, field)
+    };
+    let (closed, field) = frame(&mut h, Vec::new());
+    assert_eq!(closed, 0);
+    let (open, _) = frame(&mut h, common::click(field.center()));
+    assert_eq!(open, 1);
+}

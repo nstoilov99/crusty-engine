@@ -139,7 +139,8 @@ fn tier_of(name: &str, id: &str, q: &str) -> Option<MatchTier> {
     if word(&name) || word(&id) {
         return Some(MatchTier::WholeWord);
     }
-    if name.contains(q) {
+    // "add float" finds "Add (Float)".
+    if q.split_whitespace().all(|w| name.contains(w)) {
         return Some(MatchTier::NameSubstring);
     }
     if id.contains(q) {
@@ -276,6 +277,14 @@ mod tests {
             r.register(d).unwrap();
         }
         r
+    }
+
+    #[test]
+    fn words_find_a_name_whatever_is_between_them() {
+        let tier = |q| tier_of("Add (Float)", "math_add_f32", q);
+        assert_eq!(tier("add float"), Some(MatchTier::NameSubstring));
+        assert_eq!(tier("float add"), Some(MatchTier::NameSubstring));
+        assert_eq!(tier("add int"), None);
     }
 
     #[test]

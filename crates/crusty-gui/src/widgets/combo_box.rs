@@ -107,6 +107,28 @@ impl ComboBox {
     }
 
     pub fn show_ui<R>(self, ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> Response {
+        let popup_width = self.popup_width;
+        let width = self.width;
+        self.show_fitted_ui(
+            ui,
+            move |ui| {
+                popup_width
+                    .or(width)
+                    .unwrap_or_else(|| ui.available().width().min(220.0))
+            },
+            body,
+        )
+    }
+
+    /// [`show_ui`](Self::show_ui) with a list as wide as `popup_width` says,
+    /// which is asked only while the list is open: measuring every option for
+    /// a closed box is wasted.
+    pub fn show_fitted_ui<R>(
+        self,
+        ui: &mut Ui,
+        popup_width: impl FnOnce(&mut Ui) -> f32,
+        body: impl FnOnce(&mut Ui) -> R,
+    ) -> Response {
         let style = ui.style();
         let id = ui.alloc_id(("combo", &self.id_source));
         let width = self
@@ -257,7 +279,7 @@ impl ComboBox {
         let focus_id = id.with("popup_focus");
         let mut measured_h = None;
         if is_open {
-            let popup_w = self.popup_width.unwrap_or(width);
+            let popup_w = popup_width(ui);
             let dropdown_root = id.with("popup");
             let dropdown_pos =
                 super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, trigger_h, 2.0);

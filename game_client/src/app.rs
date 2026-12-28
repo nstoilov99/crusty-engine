@@ -2287,6 +2287,13 @@ impl App {
                             }
                         }
                     }
+                    // The model is in new places on the GPU, and its skeleton
+                    // may be another one.
+                    #[cfg(feature = "editor")]
+                    for preview in self.editor.scene.anim_previews.values_mut() {
+                        preview.forget_files();
+                        preview.gpu_mesh = None;
+                    }
                     println!("Auto-reload complete: {}", path);
                 }
                 ReloadEvent::AudioChanged { path } => {
@@ -4105,7 +4112,12 @@ impl App {
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
             let graph_lists = &mut self.editor.scene.graph_lists;
-            graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry);
+            let rewritten =
+                graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry);
+            if rewritten {
+                let previews = self.editor.scene.anim_previews.values_mut();
+                previews.for_each(|preview| preview.forget_files());
+            }
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;

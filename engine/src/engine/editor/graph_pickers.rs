@@ -99,16 +99,17 @@ struct Source<'a> {
 }
 
 impl GraphLists {
-    /// Put the lists on the open graphs. Called once a frame.
+    /// Put the lists on the open graphs. Called once a frame. `true` when a
+    /// file they are made of was written again.
     pub fn give(
         &mut self,
         graphs: &mut HashMap<String, GraphEditorState>,
         icons: &HashMap<String, TextureId>,
         registry: &AssetRegistry,
-    ) {
+    ) -> bool {
         if graphs.is_empty() {
             *self = Self::default();
-            return;
+            return false;
         }
         let assets_changed = self.listed != Some(registry.revision());
         if assets_changed || self.library.icons.len() != icons.len() {
@@ -124,14 +125,16 @@ impl GraphLists {
             written: &|file| root.join(file).metadata().ok()?.modified().ok(),
         };
         // A file that is written again tells nobody.
+        let mut rewritten = false;
         if self.looked.is_none_or(|at| at.elapsed() > LOOK_AGAIN) {
             self.looked = Some(Instant::now());
-            self.forget_rewritten(&source);
+            rewritten = self.forget_rewritten(&source);
         }
         self.graphs.retain(|path, _| graphs.contains_key(path));
         for state in graphs.values_mut() {
             self.give_to(state, &source);
         }
+        rewritten
     }
 
     /// Find the skeletons again: a graph or a blend space, which another graph
@@ -164,13 +167,15 @@ impl GraphLists {
         self.graphs.clear();
     }
 
-    fn forget_rewritten(&mut self, source: &Source) {
+    fn forget_rewritten(&mut self, source: &Source) -> bool {
         let before = self.read.len();
         self.read
             .retain(|file, seen| (source.written)(file) == seen.written);
-        if self.read.len() != before {
+        let rewritten = self.read.len() != before;
+        if rewritten {
             self.graphs.clear();
         }
+        rewritten
     }
 
     fn give_to(&mut self, state: &mut GraphEditorState, source: &Source) {
@@ -337,8 +342,7 @@ impl Pick {
     pub fn shown(self, value: &str) -> String {
         match self {
             Self::File(_) => stem(value).to_string(),
-            Self::Bone => bone_label(value.trim()).to_string(),
-            Self::Limb => bone_label(names(value).last().unwrap_or("")).to_string(),
+            Self::Bone | Self::Limb => bone_label(names(value).last().unwrap_or("")).to_string(),
             Self::LimbStart => bone_label(names(value).next().unwrap_or("")).to_string(),
             Self::LimbBend => bone_label(names(value).nth(1).unwrap_or("")).to_string(),
             Self::Bones => {
@@ -381,8 +385,23 @@ fn toggle_bone(bones: &[GraphBone], value: &str, at: usize) -> String {
     let kept = (0..bones.len())
         .filter(|&i| chosen[i] && !covered(bones, &chosen, i))
         .map(|i| bones[i].name.as_str());
-    let unknown = names(value).filter(|n| !bones.iter().any(|b| b.name == *n));
-    kept.chain(unknown).collect::<Vec<_>>().join(", ")
+    kept.chain(unknown_names(bones, value))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The names in `value` that no bone has: the skeleton was changed, or it is
+/// another one.
+fn unknown_names<'a>(bones: &[GraphBone], value: &'a str) -> Vec<&'a str> {
+    names(value)
+        .filter(|n| !bones.iter().any(|b| b.name == *n))
+        .collect()
+}
+
+/// `value` without `gone`.
+fn without(value: &str, gone: &str) -> String {
+    let kept: Vec<&str> = names(value).filter(|n| *n != gone).collect();
+    kept.join(", ")
 }
 
 /// The limb that ends at bone `at`, from the top: thigh, shin, foot. `None`
@@ -481,6 +500,13 @@ pub struct PickField<'a> {
 }
 
 impl PickField<'_> {
+    /// Whether the value has as many bones as the field asks for. An IK that
+    /// was changed from one kind to the other still has those of before.
+    fn is_whole(&self) -> bool {
+        let wanted = if self.pick == Pick::Limb { 3 } else { 1 };
+        names(self.value).count() == wanted
+    }
+
     /// Whether there is anything to pick from. Without it the caller shows a
     /// plain text field.
     pub fn has_options(&self) -> bool {
@@ -582,7 +608,7 @@ impl PickField<'_> {
     fn bone_rows(&self, ui: &mut Ui, wanted: &str, s: f32) -> Option<String> {
         let current = names(self.value).last().unwrap_or("");
         // The end of a limb chosen again leaves the start and the bend alone.
-        let is_whole = self.pick != Pick::Limb || names(self.value).count() == 3;
+        let is_whole = self.is_whole();
         let mut picked = None;
         for i in tree_order(self.bones) {
             let bone = &self.bones[i];
@@ -633,6 +659,20 @@ impl PickField<'_> {
             .map(|b| names(self.value).any(|n| n == b.name))
             .collect();
         let mut picked = None;
+        // First what the skeleton does not have: it is nowhere in the tree,
+        // and the graph has an error until it is taken out.
+        for (row, name) in unknown_names(self.bones, self.value).iter().enumerate() {
+            let label = bone_label(name);
+            if !label.to_lowercase().contains(wanted) {
+                continue;
+            }
+            let mut on = true;
+            ui.name_next(&format!("missing {}", row + 1));
+            Checkbox::new(&mut on, format!("{label} (missing)")).show(ui);
+            if !on {
+                picked = Some(without(self.value, name));
+            }
+        }
         for i in tree_order(self.bones) {
             let bone = &self.bones[i];
             if !self.wants(bone, wanted) {
@@ -783,6 +823,37 @@ mod tests {
         assert!(!Pick::LimbStart.is_possible(&bones, "Thigh, Shin, gone"));
     }
 
+    #[test]
+    fn a_bone_the_skeleton_lost_can_be_taken_out() {
+        let bones = skeleton();
+        let value = "rig:Tail, rig:Hand, rig:Wing";
+        assert_eq!(unknown_names(&bones, value), ["rig:Tail", "rig:Wing"]);
+        assert_eq!(without(value, "rig:Tail"), "rig:Hand, rig:Wing");
+        assert_eq!(without("rig:Tail", "rig:Tail"), "");
+    }
+
+    #[test]
+    fn the_end_of_an_old_limb_is_not_yet_the_one_bone_to_turn() {
+        let library = GraphLibrary::default();
+        let style = Style::default();
+        let is_whole = |pick, value| {
+            let field = PickField {
+                pick,
+                value,
+                empty: "",
+                library: &library,
+                bones: &[],
+                inert_end: 0.0,
+                list_style: &style,
+            };
+            field.is_whole()
+        };
+        let limb = "rig:Arm, rig:ForeArm, rig:Hand";
+        assert!(is_whole(Pick::Limb, limb) && !is_whole(Pick::Bone, limb));
+        assert!(is_whole(Pick::Bone, "rig:Hand") && !is_whole(Pick::Limb, "rig:Hand"));
+        assert_eq!(Pick::Bone.shown(limb), "Hand");
+    }
+
     // ---- the skeleton of a graph -------------------------------------------
 
     /// Files in memory: the bones of each, and a count of what was read.
@@ -806,17 +877,23 @@ mod tests {
             Some(names.iter().map(|n| n.to_string()).collect())
         }
 
-        /// The names of the bones `state` gets.
-        fn give(&self, lists: &mut GraphLists, state: &mut GraphEditorState) -> Vec<String> {
-            let written = |file: &str| {
-                let (version, _) = *self.bones.borrow().get(file)?;
-                Some(SystemTime::UNIX_EPOCH + Duration::from_secs(version))
-            };
-            let source = Source {
+        fn written(&self, file: &str) -> Option<SystemTime> {
+            let version = self.bones.borrow().get(file)?.0;
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(version))
+        }
+
+        fn source<'a>(&'a self, written: &'a dyn Fn(&str) -> Option<SystemTime>) -> Source<'a> {
+            Source {
                 assets: self,
                 graphs: self,
-                written: &written,
-            };
+                written,
+            }
+        }
+
+        /// The names of the bones `state` gets.
+        fn give(&self, lists: &mut GraphLists, state: &mut GraphEditorState) -> Vec<String> {
+            let written = |file: &str| self.written(file);
+            let source = self.source(&written);
             lists.forget_rewritten(&source);
             lists.give_to(state, &source);
             state.bones.iter().map(|b| b.name.clone()).collect()
@@ -910,7 +987,10 @@ mod tests {
         assert_eq!(files.give(&mut lists, &mut state), ["wheel"]);
         files.put("run.anim", 1, &["leg"]);
         assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg"]);
+        assert!(!lists.forget_rewritten(&files.source(&|f| files.written(f))));
         files.put("c.mesh", 2, &["hips", "leg", "foot"]);
+        // The Preview is told, which reads the files for itself.
+        assert!(lists.forget_rewritten(&files.source(&|f| files.written(f))));
         assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg", "foot"]);
     }
 
